@@ -41,7 +41,7 @@ export async function completeSignIn(url: string, vault: VerifierVault, profile:
   clearPendingSignIn()
   const verifier = await vault.take()
   if (!verifier) return { kind: "failed", message: HANDOFF_LOST }
-  const result = await redeemHandoff(link, verifier)
+  const result = await redeemHandoff(link, verifier, profile)
   if (result.kind === "ok") return { kind: "signed_in", session: result.session }
   if (result.kind === "expired") return { kind: "expired", message: HANDOFF_EXPIRED }
   if (result.kind === "refused") return { kind: "refused", message: HANDOFF_REFUSED }

@@ -444,7 +444,7 @@ describe("Talk in the app", () => {
       if (path === "/api/conversations") return Response.json({ conversations: [] })
       return Response.json({ approvals: [] })
     }))
-    const values = new Map([["session", JSON.stringify({ accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org-a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app" })]])
+    const values = new Map([["session", JSON.stringify({ accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org-a", environment: "production", apiBase: "https://gravitre-saas-backend-production.up.railway.app", appBase: "https://gravitre.app" })]])
     const store: SecureStore = { kind: "native", async get(n) { return values.get(n) ?? null }, async set(n, v) { values.set(n, v) }, async delete(n) { values.delete(n) } }
     const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     await act(async () => root.render(<App keeper={createSessionKeeper(store)} openWeb={async () => true} listenForLinks={() => () => {}} />))
@@ -477,7 +477,7 @@ describe("Talk in the app", () => {
       if (path === "/api/conversations/c9/messages") return Response.json({ messages: [{ id: "m1", role: "user", content: "Who is overdue?" }, { id: "m2", role: "assistant", content: "Three customers." }] })
       return Response.json({ approvals: [] })
     }))
-    const values = new Map([["session", JSON.stringify({ accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org-a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app" })]])
+    const values = new Map([["session", JSON.stringify({ accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org-a", environment: "production", apiBase: "https://gravitre-saas-backend-production.up.railway.app", appBase: "https://gravitre.app" })]])
     const store: SecureStore = { kind: "native", async get(n) { return values.get(n) ?? null }, async set(n, v) { values.set(n, v) }, async delete(n) { values.delete(n) } }
     const flush = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)) })
     await act(async () => root.render(<App keeper={createSessionKeeper(store)} openWeb={async () => true} listenForLinks={() => () => {}} />))

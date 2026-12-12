@@ -13,7 +13,7 @@ import type { SecureStore } from "../lib/secure-store"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const API = "https://api.gravitre.app"
+const API = "https://gravitre-saas-backend-production.up.railway.app"
 const session = {
   accessToken: "access-1", refreshToken: "refresh-1", expiresAt: null as number | null,
   orgId: "org-a", environment: "production", apiBase: API, appBase: "https://gravitre.app",

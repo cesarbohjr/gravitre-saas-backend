@@ -43,6 +43,6 @@ export function parseHandoffLink(url: string, profile: PhoneProfile): HandoffLin
   return parseShared(url, profile)
 }
 
-export function redeemHandoff(link: HandoffLink, verifier: string): Promise<Redemption> {
-  return redeemShared(link, verifier, "mobile")
+export function redeemHandoff(link: HandoffLink, verifier: string, profile: PhoneProfile): Promise<Redemption> {
+  return redeemShared(link, verifier, "mobile", profile)
 }

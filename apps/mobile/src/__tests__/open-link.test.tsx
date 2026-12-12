@@ -47,7 +47,7 @@ describe("phone links into an approval or assignment: format", () => {
 
 const session = {
   accessToken: "access", refreshToken: "refresh", expiresAt: null,
-  orgId: "org-a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app",
+  orgId: "org-a", environment: "production", apiBase: "https://gravitre-saas-backend-production.up.railway.app", appBase: "https://gravitre.app",
 }
 let me = {
   user_id: "u-1", email: "op@example.com", org_id: "org-a",

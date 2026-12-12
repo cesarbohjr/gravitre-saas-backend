@@ -375,7 +375,7 @@ export default function App() {
         setNotice(HANDOFF_LOST)
         return
       }
-      const result = await redeemHandoff(link, verifier, "desktop")
+      const result = await redeemHandoff(link, verifier, "desktop", BUILD_PROFILE)
       if (result.kind !== "ok") {
         setNotice(redemptionMessage(result))
         return
