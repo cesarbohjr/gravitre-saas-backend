@@ -30,8 +30,9 @@ const securityHeaders = [
       "font-src 'self' data:",
       // connect-src already allows https:; sandbox/production Plaid APIs covered.
       "connect-src 'self' https: wss:",
-      // Stripe Payment Element + Plaid Link frames + GTM noscript iframe.
-      "frame-src 'self' https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://m.stripe.network https://cdn.plaid.com https://*.plaid.com https://www.googletagmanager.com",
+      // Stripe Payment Element + Plaid Link frames + GTM noscript iframe + Nango hosted Connect UI
+      // (Freshservice API key entry: the key is typed there, never in a Gravitre form).
+      "frame-src 'self' https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://m.stripe.network https://cdn.plaid.com https://*.plaid.com https://www.googletagmanager.com https://connect.nango.dev",
       "frame-ancestors 'none'",
     ].join("; "),
   },

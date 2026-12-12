@@ -1,0 +1,1074 @@
+{
+ "configured": true,
+ "inventoryChecked": true,
+ "connectors": [
+  {
+   "vendor": "servicenow",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [
+    {
+     "key": "hostname",
+     "label": "ServiceNow Domain",
+     "required": true,
+     "format": "hostname",
+     "example": "domain.service-now.com"
+    }
+   ],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "connectsecure",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "sage_intacct",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "TWO_STEP",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "front",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "gong",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "highlevel",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "instantly",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "smartlead",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "quickmail",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "hunter",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "snov",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "emailable",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "millionverifier",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "attio",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "close",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "ashby",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "hibob",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "ukg_pro",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "box",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "dropbox",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "zoom",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "discord",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "sap_s4hana_cloud",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "sharepoint_online",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "freshservice",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [
+    {
+     "key": "subdomain",
+     "label": "Freshservice subdomain",
+     "required": true,
+     "pattern": "^[a-z0-9_-]+$",
+     "example": "subdomain"
+    }
+   ],
+   "actions": [
+    "freshservice.tickets.activities",
+    "freshservice.tickets.get",
+    "freshservice.tickets.list",
+    "freshservice.tickets.update_status"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "kustomer",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "helpscout",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "copper",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "zoho_crm",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [
+    {
+     "key": "extension",
+     "label": "Domain Extension",
+     "required": false,
+     "enum": [
+      "com",
+      "eu",
+      "in",
+      "com.au",
+      "com.cn",
+      "jp"
+     ]
+    }
+   ],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "lever",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "deel",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "rippling",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "personio",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "OAUTH2_CC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "ramp",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "brex",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "chargebee",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "docusign",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "dropbox_sign",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "pax8",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "OAUTH2_CC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "autotask",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "halo_psa",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "OAUTH2_CC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "syncro",
+   "available": false,
+   "setupReason": "provider_not_supported",
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "huntress",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "sentinelone",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "crowdstrike",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "OAUTH2_CC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "okta",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [
+    {
+     "key": "subdomain",
+     "label": "Okta Domain",
+     "required": true,
+     "pattern": "^[a-z0-9_-]+$",
+     "example": "domain"
+    }
+   ],
+   "actions": [
+    "okta.apps.list",
+    "okta.groups.list",
+    "okta.system_logs.list",
+    "okta.users.factors.list",
+    "okta.users.get",
+    "okta.users.suspend"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "jumpcloud",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "duo",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "onepassword",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "microsoft_intune",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "OAUTH2_CC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "jamf_pro",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "OAUTH2_CC",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "braintree",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "recurly",
+   "available": false,
+   "setupReason": "provider_not_supported",
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "authorization_only"
+  },
+  {
+   "vendor": "aircall",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [
+    "aircall.users.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "bitbucket",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [
+    "bitbucket.profile.get"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "cal_com",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [
+    "cal_com.profile.get"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "digitalocean",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [
+    "digitalocean.account.get"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "discourse",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [
+    "discourse.categories.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "drata",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [
+    "drata.personnel.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "factorial",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [
+    "factorial.employees.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "harvest",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [
+    "harvest.profile.get"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "humaans",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [
+    "humaans.people.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "ironclad",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [
+    {
+     "key": "subdomain",
+     "label": "Subdomain",
+     "required": true,
+     "enum": [
+      "na1",
+      "demo",
+      "eu1",
+      "preview"
+     ]
+    }
+   ],
+   "actions": [
+    "ironclad.workflows.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "klaviyo",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [
+    "klaviyo.lists.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "lemlist",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [],
+   "actions": [
+    "lemlist.campaigns.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "metabase",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [
+    "metabase.profile.get"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "ninjaone",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [
+    {
+     "key": "instance",
+     "label": "Instance",
+     "required": true,
+     "enum": [
+      "app.ninjarmm.com",
+      "us2.ninjarmm.com",
+      "eu.ninjarmm.com",
+      "ca.ninjarmm.com",
+      "oc.ninjarmm.com"
+     ],
+     "format": "hostname"
+    }
+   ],
+   "actions": [
+    "ninjaone.devices.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "pandadoc",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [
+    {
+     "key": "region",
+     "label": "Region",
+     "required": true,
+     "enum": [
+      "pandadoc.com",
+      "pandadoc.eu"
+     ]
+    }
+   ],
+   "actions": [
+    "pandadoc.documents.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "productboard",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [
+    "productboard.features.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "recharge",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [
+    "recharge.customers.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "smartsheet",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [
+    {
+     "key": "app_host",
+     "label": "App Host",
+     "required": false,
+     "pattern": "^(app\\.smartsheet\\.com|app\\.test\\.smartsheet\\.com)$",
+     "example": "app.smartsheet.com"
+    },
+    {
+     "key": "domain",
+     "label": "Domain",
+     "required": true,
+     "enum": [
+      "smartsheet.com",
+      "smartsheet.eu",
+      "smartsheet.au",
+      "smartsheetgov.com",
+      "test.smartsheet.com"
+     ]
+    }
+   ],
+   "actions": [
+    "smartsheet.profile.get"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "teamwork",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [
+    "teamwork.projects.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "typeform",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [
+    {
+     "key": "authHost",
+     "label": "Authorization host",
+     "required": true,
+     "enum": [
+      "api.typeform.com",
+      "api.typeform.eu"
+     ]
+    },
+    {
+     "key": "apiHost",
+     "label": "API host",
+     "required": true,
+     "enum": [
+      "api.typeform.com",
+      "api.eu.typeform.com",
+      "api.typeform.eu"
+     ]
+    }
+   ],
+   "actions": [
+    "typeform.forms.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "webflow",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [
+    "webflow.sites.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "wrike",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [
+    {
+     "key": "host",
+     "label": "Domain",
+     "required": true,
+     "format": "hostname"
+    }
+   ],
+   "actions": [
+    "wrike.contacts.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "toggl",
+   "available": false,
+   "setupReason": "interactive_oauth_unavailable",
+   "nativeFallback": false,
+   "authMode": "BASIC",
+   "inputFields": [],
+   "actions": [
+    "toggl.profile.get"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "todoist",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [
+    "todoist.projects.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "sentry",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [
+    "sentry.organizations.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "freshsales",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [
+    "freshsales.contacts.get"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "miro",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [
+    "miro.boards.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "pennylane",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [
+    "pennylane.customers.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "talentlms",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "API_KEY",
+   "inputFields": [],
+   "actions": [
+    "talentlms.users.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "contentful",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": false,
+   "authMode": "OAUTH2",
+   "inputFields": [
+    {
+     "key": "subdomain",
+     "label": "Contentful Domain",
+     "required": true,
+     "pattern": "^[a-z0-9_-]+$",
+     "example": "domain"
+    }
+   ],
+   "actions": [
+    "contentful.spaces.list"
+   ],
+   "support": "actions_supported"
+  },
+  {
+   "vendor": "slack",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": true,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "native_actions"
+  },
+  {
+   "vendor": "google_ads",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": true,
+   "authMode": "OAUTH2",
+   "inputFields": [
+    {
+     "key": "login_customer_id",
+     "label": "Login Customer ID",
+     "required": false,
+     "pattern": "^[0-9]{10}$"
+    }
+   ],
+   "actions": [],
+   "support": "native_actions"
+  },
+  {
+   "vendor": "google_analytics",
+   "available": true,
+   "setupReason": null,
+   "nativeFallback": true,
+   "authMode": "OAUTH2",
+   "inputFields": [],
+   "actions": [],
+   "support": "native_actions"
+  }
+ ]
+}
