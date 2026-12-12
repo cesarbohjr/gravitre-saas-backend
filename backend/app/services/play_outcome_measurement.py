@@ -146,7 +146,7 @@ def read_params(recipe: VerificationRecipeConfig, record_id: str, windows: dict[
     return params
 
 
-def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
+def tool_reader(client: Any, org_id: str, settings: Any = None, *, environment_name: str) -> RecordReader:
     """Re-read records through the canonical catalog read path (audited, rate limited)."""
     from app.config import get_settings
     from app.services.tool_service import invoke_tool
@@ -157,7 +157,7 @@ def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
         client=client,
         org_id=org_id,
         actor_id=MEASUREMENT_ACTOR,
-        environment_name="production",
+        environment_name=environment_name,
     )
 
     def read(recipe: VerificationRecipeConfig, record_id: str, windows: dict[str, Any]) -> dict[str, Any]:
@@ -549,6 +549,26 @@ def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: i
     return list(q.order("created_at", desc=False).limit(max(1, min(int(limit), 1000))).execute().data or [])
 
 
+def _measurement_environment(client: Any, org_id: str, row: dict[str, Any]) -> str:
+    """Resolve the current environment from the tenant-owned originating run."""
+    run_id = row.get("workflow_run_id")
+    if not run_id or row.get("org_id") != org_id:
+        raise ValueError("measurement requires an organization-scoped run")
+    runs = client.table("workflow_runs").select("environment,environment_id").eq(
+        "org_id", org_id).eq("id", run_id).limit(2).execute().data or []
+    if len(runs) != 1:
+        raise ValueError("measurement run unavailable")
+    name, env_id = runs[0].get("environment"), runs[0].get("environment_id")
+    if not isinstance(name, str) or not name.strip() or not env_id:
+        raise ValueError("measurement run has no bound environment")
+    environments = client.table("environments").select("id").eq(
+        "org_id", org_id).eq("id", env_id).eq("name", name).eq(
+        "is_active", True).limit(2).execute().data or []
+    if len(environments) != 1:
+        raise ValueError("measurement environment unavailable")
+    return name
+
+
 def measure_record_now(
     client: Any,
     org_id: str,
@@ -566,12 +586,18 @@ def measure_record_now(
 
         now = now or _now()
         types = [record_type] if record_type else sorted({r.record_type for _, r in verification_recipes() if r.source_system == system})
-        reader = reader or tool_reader(client, org_id, settings)
         total = MeasurementSummary()
         for rtype in types:
             key = record_key(system, rtype, record_id)
             for row in _actioned_rows(client, org_id=org_id, since=now - timedelta(days=MAX_LOOKBACK_DAYS), limit=50, record=key):
-                total.merge(measure_actioned_row(client, org_id, row, reader=reader, now=now, only_record=key))
+                try:
+                    row_reader = reader if reader is not None else tool_reader(
+                        client, org_id, settings,
+                        environment_name=_measurement_environment(client, org_id, row))
+                    total.merge(measure_actioned_row(client, org_id, row, reader=row_reader, now=now, only_record=key))
+                except Exception as exc:
+                    total.errors += 1
+                    logger.warning("play_measurement_row_failed outcome_id=%s err=%s", row.get("id"), exc)
         return total.verified
     except Exception as exc:  # noqa: BLE001
         logger.warning("play_measure_record_now_failed org_id=%s system=%s err=%s", org_id, system, exc)
@@ -595,16 +621,20 @@ def measure_pending_play_results(
     except Exception as exc:  # noqa: BLE001
         logger.warning("play_measurement_scan_failed org_id=%s err=%s", org_id, exc)
         return {**total.as_dict(), "scanned": 0}
-    readers: dict[str, RecordReader] = {}
+    readers: dict[tuple[str, str], RecordReader] = {}
     for row in rows:
         row_org = str(row.get("org_id") or "")
         if not row_org:
             continue
-        if reader is not None:
-            row_reader = reader
-        else:
-            row_reader = readers.setdefault(row_org, tool_reader(client, row_org, settings))
         try:
+            if reader is not None:
+                row_reader = reader
+            else:
+                environment = _measurement_environment(client, row_org, row)
+                key = (row_org, environment)
+                if key not in readers:
+                    readers[key] = tool_reader(client, row_org, settings, environment_name=environment)
+                row_reader = readers[key]
             total.merge(measure_actioned_row(client, row_org, row, reader=row_reader, now=now))
         except Exception as exc:  # noqa: BLE001
             total.errors += 1
