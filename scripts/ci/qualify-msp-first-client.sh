@@ -415,6 +415,12 @@ if [[ ${MSP_BOOTSTRAP_ONLY:-} == 1 ]]; then
   echo 'Bootstrap verified; disposable stack handed to the caller'
   exit 0
 fi
+# PostgreSQL server binaries for the focused transactional controls (tests/db/*_pg.py).
+# They run a private cluster on a unix socket only, so they need no allowed port.
+sudo apt-get update -y -q >/dev/null
+sudo apt-get install -y -q postgresql postgresql-client >/dev/null
+pg_bin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
+test -x "$pg_bin/initdb"
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin mspfixture
 uid=$(id -u mspfixture)
 sudo chown -R mspfixture "$d/config"
@@ -430,13 +436,38 @@ done
 for fw in iptables ip6tables; do sudo "$fw" -A MSPFIXTURE -j REJECT; done
 cd "$d/backend"
 rc=0
+# The MSP owner/client test, Core's registered workspace-creation test, and the
+# focused PostgreSQL controls for the workspace transaction run on this exact tree.
+qualification_tests=(
+  tests/integration/test_msp_owner_create.py
+  tests/integration/test_workspace_creation_registered.py
+  tests/db/test_atomic_workspace_creation_pg.py
+)
 sudo -u mspfixture env -i PATH=/usr/bin:/bin HOME="$d/config" MSP_LOCAL_CONFIG="$d/config/local.json" \
-  PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
-  "$d/venv/bin/python" -m pytest --noconftest -p no:cacheprovider --tb=no -q \
-  tests/integration/test_msp_owner_create.py >"$d/test.log" 2>&1 || rc=$?
+  GRAVITRE_PG_BIN="$pg_bin" PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+  "$d/venv/bin/python" -m pytest --noconftest -p no:cacheprovider --tb=no -q -rfEs \
+  --junitxml="$d/config/junit.xml" "${qualification_tests[@]}" >"$d/test.log" 2>&1 || rc=$?
 for fw in iptables ip6tables; do
   sudo "$fw" -L MSPFIXTURE -vxn | awk '$3=="REJECT" {seen++; attempts+=$1} END {print "denied packets:",attempts+0; exit !(seen==1 && attempts==0)}'
 done
 if (( rc != 0 )); then echo "MSP qualification failed (pytest exit $rc); no acceptance result"; exit "$rc"; fi
-grep -Eq '^1 passed([, ]|$)' "$d/test.log"
-echo 'MSP owner/create/readback and recovery passed; zero nonlocal application packets.'
+# Every listed file must contribute passing tests; any skip, failure or error rejects
+# the run, so a missing PostgreSQL binary or stack config cannot pass as green.
+junit_check=$(cat <<'PY'
+import sys, xml.etree.ElementTree as ET
+modules = {f[:-3].replace("/", "."): f for f in sys.argv[1:]}
+counts = {f: [0, 0] for f in sys.argv[1:]}
+for case in ET.parse(sys.stdin).getroot().iter("testcase"):
+    cls = case.get("classname", "")
+    f = next((f for m, f in modules.items() if cls == m or cls.startswith(m + ".")), None)
+    if f is None:
+        sys.exit("unexpected test " + cls)
+    bad = any(case.find(t) is not None for t in ("failure", "error", "skipped"))
+    counts[f][bad] += 1
+for f, (ok, bad) in counts.items():
+    print(f"{f}: {ok} passed, {bad} not passed")
+sys.exit(0 if all(ok and not bad for ok, bad in counts.values()) else 1)
+PY
+)
+sudo cat "$d/config/junit.xml" | python3 -c "$junit_check" "${qualification_tests[@]}"
+echo 'MSP owner/create, registered workspace creation and transactional controls passed; zero nonlocal application packets.'
