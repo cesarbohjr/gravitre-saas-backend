@@ -146,7 +146,7 @@ def read_params(recipe: VerificationRecipeConfig, record_id: str, windows: dict[
     return params
 
 
-def tool_reader(client: Any, org_id: str, settings: Any = None, *, environment_name: str, connector_id: str) -> RecordReader:
+def tool_reader(client: Any, org_id: str, settings: Any = None, *, environment_name: str, connector_id: str, provider_binding: dict[str, Any] | None = None) -> RecordReader:
     """Re-read records through the canonical catalog read path (audited, rate limited)."""
     from app.config import get_settings
     from app.services.tool_service import invoke_tool
@@ -161,14 +161,26 @@ def tool_reader(client: Any, org_id: str, settings: Any = None, *, environment_n
         connector_id=connector_id,
     )
 
+    def matches_account(result: Any, record_id: str) -> bool:
+        if result.connector_id != connector_id:
+            return False
+        if provider_binding is None:
+            return True
+        ticket = result.data.get("ticket") if isinstance(result.data, dict) else None
+        return (isinstance(ticket, dict)
+                and str(ticket.get("id")) == str(record_id)
+                and str(ticket.get("id")) == str(provider_binding["arguments"]["ticket_id"])
+                and str(ticket.get("workspace_id")) == str(provider_binding["providerWorkspaceId"])
+                and str(ticket.get("client_id")) == str(provider_binding["providerClientId"]))
+
     def read(recipe: VerificationRecipeConfig, record_id: str, windows: dict[str, Any]) -> dict[str, Any]:
         current = invoke_tool(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=False))
-        if current.connector_id != connector_id:
+        if not matches_account(current, record_id):
             return {"current": None, "baseline": None}
         baseline = None
         if recipe.baseline_read:
             baseline = invoke_tool(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=True))
-            if baseline.connector_id != connector_id:
+            if not matches_account(baseline, record_id):
                 return {"current": None, "baseline": None}
         return {
             "current": current.data if current.success else None,
@@ -595,16 +607,17 @@ def _measurement_connector(client: Any, org_id: str, environment: str, row: dict
     return connector_id
 
 
-def _default_reader_scope(client: Any, org_id: str, row: dict[str, Any]) -> tuple[str, str]:
+def _default_reader_scope(client: Any, org_id: str, row: dict[str, Any]) -> tuple[str, str, dict[str, Any] | None]:
     environment = _measurement_environment(client, org_id, row)
     connector = _measurement_connector(client, org_id, environment, row)
     meta = row.get("metadata") or {}
+    binding = None
     if meta.get("objective_id"):
-        runs = client.table("workflow_runs").select("definition").eq(
+        runs = client.table("workflow_runs").select("definition_snapshot").eq(
             "org_id", org_id).eq("id", row["workflow_run_id"]).limit(2).execute().data or []
         if len(runs) != 1:
             raise ValueError("measurement requires original Objective definition")
-        definition = runs[0].get("definition") or {}
+        definition = runs[0].get("definition_snapshot") or {}
         binding = definition.get("_core_objective_binding")
         if not isinstance(binding, dict):
             raise ValueError("measurement requires sealed provider account binding")
@@ -619,7 +632,7 @@ def _default_reader_scope(client: Any, org_id: str, row: dict[str, Any]) -> tupl
                                 ("providerClientId", "freshservice_client_id")):
             if not binding.get(sealed) or str(binding[sealed]) != str(config.get(current)):
                 raise ValueError("measurement provider account differs from sealed binding")
-    return environment, connector
+    return environment, connector, binding
 
 
 def measure_record_now(
@@ -647,9 +660,9 @@ def measure_record_now(
                     if reader is not None:
                         row_reader = reader
                     else:
-                        environment, connector = _default_reader_scope(client, org_id, row)
+                        environment, connector, binding = _default_reader_scope(client, org_id, row)
                         row_reader = tool_reader(client, org_id, settings,
-                                                 environment_name=environment, connector_id=connector)
+                                                 environment_name=environment, connector_id=connector, provider_binding=binding)
                     total.merge(measure_actioned_row(client, org_id, row, reader=row_reader, now=now, only_record=key))
                 except Exception as exc:
                     total.errors += 1
@@ -677,7 +690,7 @@ def measure_pending_play_results(
     except Exception as exc:  # noqa: BLE001
         logger.warning("play_measurement_scan_failed org_id=%s err=%s", org_id, exc)
         return {**total.as_dict(), "scanned": 0}
-    readers: dict[tuple[str, str, str], RecordReader] = {}
+    readers: dict[tuple[str, str, str, str], RecordReader] = {}
     for row in rows:
         row_org = str(row.get("org_id") or "")
         if not row_org:
@@ -686,10 +699,10 @@ def measure_pending_play_results(
             if reader is not None:
                 row_reader = reader
             else:
-                environment, connector = _default_reader_scope(client, row_org, row)
-                key = (row_org, environment, connector)
+                environment, connector, binding = _default_reader_scope(client, row_org, row)
+                key = (row_org, environment, connector, str(row.get('workflow_run_id')) if binding else '')
                 if key not in readers:
-                    readers[key] = tool_reader(client, row_org, settings, environment_name=environment, connector_id=connector)
+                    readers[key] = tool_reader(client, row_org, settings, environment_name=environment, connector_id=connector, provider_binding=binding)
                 row_reader = readers[key]
             total.merge(measure_actioned_row(client, row_org, row, reader=row_reader, now=now))
         except Exception as exc:  # noqa: BLE001
