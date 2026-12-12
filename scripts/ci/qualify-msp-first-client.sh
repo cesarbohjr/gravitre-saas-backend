@@ -416,11 +416,29 @@ if [[ ${MSP_BOOTSTRAP_ONLY:-} == 1 ]]; then
   exit 0
 fi
 # PostgreSQL server binaries for the focused transactional controls (tests/db/*_pg.py).
-# They run a private cluster on a unix socket only, so they need no allowed port.
-sudo apt-get update -y -q >/dev/null
-sudo apt-get install -y -q postgresql postgresql-client >/dev/null
+# The tests start their own private cluster on a unix socket only. Never start or
+# create a package-managed cluster: use preinstalled binaries when present, and
+# otherwise install with service starts refused and no main cluster created.
+if compgen -G '/usr/lib/postgresql/*/bin/initdb' >/dev/null; then
+  pg_source=preinstalled
+else
+  pg_source=installed
+  printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d >/dev/null
+  sudo chmod 755 /usr/sbin/policy-rc.d
+  sudo install -d /etc/postgresql-common/createcluster.d
+  echo 'create_main_cluster = false' | sudo tee /etc/postgresql-common/createcluster.d/msp-no-main.conf >/dev/null
+  sudo apt-get update -y -q >/dev/null
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql postgresql-client >/dev/null
+  sudo rm -f /usr/sbin/policy-rc.d
+fi
 pg_bin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
 test -x "$pg_bin/initdb"
+online=0
+if command -v pg_lsclusters >/dev/null; then
+  online=$(pg_lsclusters --no-header 2>/dev/null | awk '$4 ~ /^online/' | wc -l)
+fi
+echo "PostgreSQL binaries: $pg_source $pg_bin; package-managed clusters online: $online"
+(( online == 0 ))
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin mspfixture
 uid=$(id -u mspfixture)
 sudo chown -R mspfixture "$d/config"
