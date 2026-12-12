@@ -1,0 +1,19 @@
+{
+  "_source": "Freshservice API v2, View all Ticket Activities: GET /api/v2/tickets/{id}/activities. Response envelope {\"activities\": [...]}, each with actor {id, name}, content, sub_contents and created_at. Shape from memory of the published API docs, not re-verified in this environment; values synthetic. Gravitre's executor passes the envelope through and reads no field of it.",
+  "activities": [
+    {
+      "highlight": false,
+      "actor": {"id": 1000000002, "name": "Synthetic Technician"},
+      "content": " added a private note",
+      "sub_contents": ["Waiting on the requester to confirm the laptop model."],
+      "created_at": "2026-12-08T17:30:00Z"
+    },
+    {
+      "highlight": false,
+      "actor": {"id": 1000000001, "name": "Synthetic Requester"},
+      "content": " created the ticket",
+      "sub_contents": [],
+      "created_at": "2026-12-08T16:00:00Z"
+    }
+  ]
+}

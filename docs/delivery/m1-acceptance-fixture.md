@@ -7,7 +7,7 @@ Provider-free. For the disposable stack only. Fixture results are not a certific
 | Piece | Path | What it is |
 |---|---|---|
 | Nango + Freshservice stand-in | `backend/tests/e2e/nango_freshservice_fixture_server.py` | Loopback HTTP server. The backend reaches it through the existing `NANGO_API_BASE_URL` setting. No product flag. |
-| Provider response fixtures | `backend/tests/services/fixtures/freshservice/{ticket_view,nango_connection}.json` | Documented-shape bodies, values synthetic. Each file's `_source` says what was and wasn't verified. |
+| Provider response fixtures | `backend/tests/services/fixtures/freshservice/{ticket_view,ticket_activities,nango_connection}.json` | Documented-shape bodies, values synthetic. Each file's `_source` says what was and wasn't verified. |
 | Self-test of the stand-in | `backend/tests/e2e/test_nango_freshservice_fixture.py` | Real managed-auth router (uvicorn), signed webhook, availability, pre-write binding and executor over HTTP. |
 | Pre-write binding on the write spine | `backend/tests/db/test_freshservice_prewrite_binding_pg.py` | Verified, account moved, ticket moved, tenant moved. |
 | Receipt and restart contract | `backend/tests/db/test_receipt_finalization_restart_pg.py` | A lost or late settle, restart, reconciliation and replay. |
@@ -37,6 +37,7 @@ The stand-in binds to 127.0.0.1, refuses a wrong bearer key (401) and an unknown
 | 5 | Active definition | Marketplace install of `msp3-play-sla-rescue` (system-managed version) | Needs no `versioning` entitlement, so Node plan policy is unchanged. Install-check needs the executable Freshservice connection from step 2. |
 | 6 | Objective confirmation | Objective confirm → `_core_objective_binding` sealed on the prepared run | Refused (`clarification_required`) without a valid `freshservice_subdomain` pin. |
 | 7 | Separate review | `POST /api/workflows/runs/{id}/approve` | The requester gets 403 `reason=requester`; a distinct eligible reviewer gets 200. |
+| 7a | Evidence reads (steps 0–1) | Worker → `invoke_tool` | Stand-in serves `GET /api/v2/tickets/{id}` (step 0, `ticket_view.json`) and `GET /api/v2/tickets/{id}/activities` (step 1, the fixed synthetic `ticket_activities.json`). Both are recorded in `reads`, neither writes. Step 2 (analysis) makes no provider call. |
 | 8 | Governed write | Worker → `invoke_tool` | Stand-in sees `GET /api/v2/tickets/{id}` then exactly one `PUT`. |
 | 9 | Independent outcome | ACTIONED → Outcome Pack measurement | The measurement reader is owned by #643. Core's evidence uses a fixture SLA reader. |
 
@@ -68,7 +69,7 @@ FROM write_invoke_idempotency WHERE authority_run_id = :RUN;
 -- → 1, 'completed', true, true
 ```
 
-- Stand-in: `GET /_fixture/state` → `writes` has exactly one `{ticket_id, body: {"status": <sealed status>}}` on the bound `connection_id`. `reads` has the pre-write ticket read.
+- Stand-in: `GET /_fixture/state` → `writes` has exactly one `{ticket_id, body: {"status": <sealed status>}}` on the bound `connection_id`. `reads` entries are `{connection_id, ticket_id, resource}` with `resource` `ticket` or `activities`. For one run expect, in order: the step-0 ticket read, the step-1 activities read, then the pre-write ticket read.
 - Before measurement: no `VERIFIED SUCCESS` row and no Objective credit. The ACTIONED row has `metadata.objective_credit_basis = 'durable_receipt'` and `metadata.governed_receipt.receiptId` equal to the receipt `id`.
 - After measurement: one credit for `tickets_resolved_within_sla` on the same run.
 
@@ -99,6 +100,7 @@ Move provider state after approval with `POST /_fixture/mutate`. In every case: 
 2. **Readiness cache.** `connection_health` caches auth status for 20 s per process, and the webhook doesn't invalidate it. A readiness read within 20 s of connecting, on the same process, can still say not executable (fails closed).
 3. **Provider fields not re-verified here:**
    - Freshservice ticket `client_id`.
+   - The ticket-activities envelope (`activities[]` with `actor`, `content`, `sub_contents`, `created_at`). Gravitre passes it through and reads no field of it.
    - Nango connect-session response fields beyond `data.token` and `expires_at`.
    - Nango auth-webhook fields beyond those the handler reads (`type`, `operation`, `success`, `connectionId`, `providerConfigKey`, `tags`).
    - The stand-in's error bodies, which are not modeled.

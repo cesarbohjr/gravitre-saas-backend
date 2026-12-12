@@ -34,6 +34,12 @@ Nango surface served (what ``app.connectors.nango_client`` and ``managed_setup``
 * ``GET|PUT /proxy/api/v2/tickets/{id}``: Freshservice API v2 "View a Ticket" /
   "Update a Ticket" from ``ticket_view.json``. Requires ``Connection-Id`` and
   ``Provider-Config-Key`` of an authorized connection.
+* ``GET /proxy/api/v2/tickets/{id}/activities``: Freshservice API v2 "View all Ticket
+  Activities", the fixed synthetic body in ``ticket_activities.json`` (step 1 of the
+  SLA Rescue Play). Same connection checks; read-only.
+
+Every provider read is recorded in ``reads`` as ``{connection_id, ticket_id, resource}``
+with ``resource`` ``"ticket"`` or ``"activities"``.
 
 Operator surface (the test driver, never the backend):
 
@@ -65,6 +71,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 FIXTURES = Path(__file__).resolve().parents[1] / "services" / "fixtures" / "freshservice"
 INTEGRATION = "freshservice"
 _TICKET_PATH = re.compile(r"^/proxy/api/v2/tickets/(\d+)$")
+_ACTIVITIES_PATH = re.compile(r"^/proxy/api/v2/tickets/(\d+)/activities$")
 
 
 def _load(name: str) -> dict[str, Any]:
@@ -82,6 +89,7 @@ class FixtureState:
         self.sessions: dict[str, dict[str, Any]] = {}
         self.connections: dict[str, dict[str, Any]] = {}
         self.ticket = _load("ticket_view.json")
+        self.activities = _load("ticket_activities.json")
         self.writes: list[dict[str, Any]] = []
         self.reads: list[dict[str, Any]] = []
 
@@ -158,15 +166,18 @@ def _handler(state: FixtureState):
                 if conn is None or conn["provider_config_key"] != key:
                     return self._json(404, {"error": {"code": "unknown_connection"}})
                 return self._json(200, conn)
-            match = _TICKET_PATH.match(url.path)
-            if match and (conn := self._connection()) is not None:
+            for pattern, resource in ((_TICKET_PATH, "ticket"), (_ACTIVITIES_PATH, "activities")):
+                match = pattern.match(url.path)
+                if match is None:
+                    continue
+                if (conn := self._connection()) is None:
+                    return None
                 with state.lock:
-                    state.reads.append({"connection_id": conn["connection_id"], "ticket_id": int(match[1])})
+                    state.reads.append({"connection_id": conn["connection_id"], "ticket_id": int(match[1]),
+                                        "resource": resource})
                     if int(match[1]) != state.ticket["ticket"]["id"]:
                         return self._json(404, {"fixture": "ticket not in this fixture; error body not modeled"})
-                    return self._json(200, state.ticket)
-            if match:
-                return None
+                    return self._json(200, state.ticket if resource == "ticket" else state.activities)
             return self._json(404, {"error": {"code": "not_found"}})
 
         def do_PUT(self):  # noqa: N802
