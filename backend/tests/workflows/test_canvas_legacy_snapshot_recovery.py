@@ -29,6 +29,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from app.marketplace.schemas import validate_asset_payload
 from app.marketplace.seed_catalog import catalog_assets_by_slug
 from app.marketplace.seed_service import upsert_catalog_asset
 from app.marketplace import service as marketplace_service
@@ -102,8 +103,16 @@ class _WritableClient(_Client):
 def _legacy_db() -> dict[str, list]:
     """A Play installed at v1 before its asset had any version snapshot."""
     db = _seed(with_snapshot=False)
-    db["marketplace_assets"][0].update(slug=PLAY, publisher_id=PUBLISHER, org_id=None, status="published",
-                                       visibility="public")
+    seeded = catalog_assets_by_slug()[PLAY]
+    validated = validate_asset_payload(  # the versioned fields exactly as the seed stored them
+        asset_type=seeded.asset_type, config=seeded.config, install_variables=seeded.install_variables,
+        required_connectors=seeded.required_connectors, publish=True,
+    )
+    db["marketplace_assets"][0].update(
+        slug=PLAY, publisher_id=PUBLISHER, org_id=None, status="published", visibility="public",
+        config=validated["config"], required_connectors=validated["required_connectors"],
+        required_permissions=[], install_variables=validated["install_variables"],
+    )
     return db
 
 

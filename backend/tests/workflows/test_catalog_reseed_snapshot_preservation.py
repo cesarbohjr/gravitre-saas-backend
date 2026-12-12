@@ -4,15 +4,13 @@ Disposable, offline, test-only. Nothing here changes product code, backfills or
 rewrites a snapshot, or touches a shared catalog. The rows live in memory and the
 real ``upsert_catalog_asset`` and canvas save route run against them.
 
-Scenario: an org installs the catalog SLA Rescue Play at v1. The catalog entry then
+Scenario (in memory; the PostgreSQL run is ``tests/db/test_catalog_seed_version_guard_pg.py``): an org installs the catalog SLA Rescue Play at v1. The catalog entry then
 changes (an added runtime input, ``OTHER_ID``) and is seeded again.
 
-* **Ordinary seed path** (``upsert_catalog_asset`` -> plain update): observed to
-  overwrite the v1 snapshot in place and keep ``current_version`` at 1. The
-  installed v1 snapshot is *not* preserved, so the v1 install's canvas starts
-  accepting ``$OTHER_ID``. The two preservation assertions are recorded as strict
-  xfails: they fail today, and if the seed path ever starts preserving snapshots they
-  will XPASS and flag that this file needs updating.
+* **Ordinary seed path** (``upsert_catalog_asset`` -> plain update): before the
+  guard it overwrote the v1 snapshot in place (7658018526). It now refuses the
+  changed entry for that asset (``CatalogVersionChangeRequired``) and writes
+  nothing; an unchanged entry rewrites no snapshot.
 * **Control, the versioned enrichment path** (``_update_approved_enrichment``, the
   same function the seed routes approved tranches to): keeps the v1 snapshot,
   appends v2, and moves ``current_version`` to 2. The v1 install still refuses
@@ -23,6 +21,7 @@ itself, independently of what the database rows say afterwards.
 """
 from __future__ import annotations
 
+import copy
 import dataclasses
 from unittest.mock import patch
 
@@ -30,7 +29,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.marketplace.seed_catalog import catalog_assets_by_slug
-from app.marketplace.seed_service import upsert_catalog_asset
+from app.marketplace.seed_service import CatalogVersionChangeRequired, upsert_catalog_asset
 from tests.workflows.test_builder_declared_runtime_inputs import EXPECTED_SOURCES, PLAY, _sources, _steps
 from tests.workflows.test_canvas_legacy_snapshot_recovery import PUBLISHER, _WritableClient
 from tests.workflows.test_canvas_save_play_declared_inputs import (
@@ -82,38 +81,39 @@ def _snapshot(db, asset_id, version):
     return rows[0]
 
 
-# --- Ordinary seed path -------------------------------------------------------
+# --- Ordinary seed path (guarded) ----------------------------------------------
+# Before the guard, the ordinary seed overwrote v1 in place and kept current_version 1
+# (7658018526: v1's runtime_inputs gained OTHER_ID and the v1 install's canvas
+# accepted $OTHER_ID). The guard refuses that change for the asset instead.
 
-def test_ordinary_reseed_overwrites_v1_in_place_observed():
-    """What happens today, recorded as observed behaviour."""
+def _rows(db):
+    return copy.deepcopy((db["marketplace_assets"], db["marketplace_asset_versions"], db["marketplace_installs"]))
+
+
+def test_ordinary_reseed_of_a_changed_entry_is_refused_and_changes_nothing(save):  # noqa: F811
     db, asset_id = _installed_catalog_play()
-    with _no_enrichment():
+    before = _rows(db)
+    with _no_enrichment(), pytest.raises(CatalogVersionChangeRequired) as refused:
         upsert_catalog_asset(_WritableClient(db), PUBLISHER, CHANGED)
-    assert db["marketplace_assets"][0]["current_version"] == 1
-    assert [int(s["version_number"]) for s in db["marketplace_asset_versions"]] == [1]
-    assert frozenset(_snapshot(db, asset_id, 1)["config"]["runtime_inputs"]) == CHANGED_INPUTS
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="ordinary seed path replaces the installed v1 snapshot (7657916219)")
-def test_ordinary_reseed_preserves_the_installed_v1_snapshot():
-    db, asset_id = _installed_catalog_play()
-    with _no_enrichment():
-        upsert_catalog_asset(_WritableClient(db), PUBLISHER, CHANGED)
+    assert refused.value.slug == PLAY and refused.value.fields == ("config",)
+    assert refused.value.current_version == 1
+    assert _rows(db) == before
     assert frozenset(_snapshot(db, asset_id, 1)["config"]["runtime_inputs"]) == ORIGINAL_INPUTS
 
-
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="after an ordinary reseed the v1 install's canvas accepts the new input (7657916219)")
-def test_ordinary_reseed_keeps_the_v1_install_from_binding_the_new_input(save):  # noqa: F811
-    db, _ = _installed_catalog_play()
-    with _no_enrichment():
-        upsert_catalog_asset(_WritableClient(db), PUBLISHER, CHANGED)
-    try:
+    # The v1 install is unaffected: unchanged save passes, the new input is refused.
+    assert _sources(save(db)["definition"]) == EXPECTED_SOURCES
+    with pytest.raises(HTTPException) as widened:
         save(db, _steps("$OTHER_ID"))
-    except HTTPException as refused:
-        assert "$OTHER_ID" in str(refused.detail)
-        return
-    raise AssertionError("v1 install saved a canvas binding $OTHER_ID, which v1 never published")
+    assert "$OTHER_ID" in str(widened.value.detail)
+
+
+def test_ordinary_reseed_of_an_unchanged_entry_rewrites_no_snapshot():
+    db, asset_id = _installed_catalog_play()
+    snapshots_before = copy.deepcopy(db["marketplace_asset_versions"])
+    with _no_enrichment():
+        upsert_catalog_asset(_WritableClient(db), PUBLISHER, ORIGINAL)
+    assert db["marketplace_assets"][0]["current_version"] == 1
+    assert db["marketplace_asset_versions"] == snapshots_before
 
 
 # --- Control: versioned enrichment path ---------------------------------------
@@ -149,3 +149,15 @@ def test_enrichment_path_resume_does_not_mint_another_version():
         upsert_catalog_asset(_WritableClient(db), PUBLISHER, CHANGED)
     assert sorted(int(s["version_number"]) for s in db["marketplace_asset_versions"]) == [1, 2]
     assert frozenset(_snapshot(db, asset_id, 1)["config"]["runtime_inputs"]) == ORIGINAL_INPUTS
+
+
+def test_unchanged_reseed_creates_a_missing_current_snapshot_at_the_current_version():
+    """An asset already at v3 whose v3 snapshot is missing gets v3 written, never v1, and stays at v3."""
+    db, asset_id = _installed_catalog_play()
+    db["marketplace_assets"][0]["current_version"] = 3
+    db["marketplace_asset_versions"] = []
+    with _no_enrichment():
+        upsert_catalog_asset(_WritableClient(db), PUBLISHER, ORIGINAL)
+    assert db["marketplace_assets"][0]["current_version"] == 3
+    assert [int(s["version_number"]) for s in db["marketplace_asset_versions"]] == [3]
+    assert frozenset(_snapshot(db, asset_id, 3)["config"]["runtime_inputs"]) == ORIGINAL_INPUTS
