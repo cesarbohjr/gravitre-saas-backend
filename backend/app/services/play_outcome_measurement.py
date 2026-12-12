@@ -168,6 +168,8 @@ def tool_reader(client: Any, org_id: str, settings: Any = None, *, environment_n
         baseline = None
         if recipe.baseline_read:
             baseline = invoke_tool(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=True))
+            if baseline.connector_id != connector_id:
+                return {"current": None, "baseline": None}
         return {
             "current": current.data if current.success else None,
             "baseline": (baseline.data if baseline.success and baseline.connector_id == connector_id else None) if baseline is not None else None,
