@@ -11,6 +11,11 @@ d=$(mktemp -d /tmp/msp-qualification.XXXXXX)
 chmod 755 "$d"
 mkdir "$d/bin" "$d/stack"
 git archive HEAD backend supabase/migrations | tar xf - -C "$d"
+# The replay must cover exactly the migrations tracked at this commit. Count them
+# from git rather than pinning a number, so a new migration does not silently
+# stop this job; the floor still rejects a truncated inventory.
+tracked=$(git ls-tree --name-only HEAD -- supabase/migrations/ | grep -c '\.sql$')
+(( tracked >= 330 ))
 url=https://github.com/supabase/cli/releases/download/v2.121.0/supabase_2.121.0_linux_amd64.tar.gz
 curl -fsSL "$url" -o "$d/cli.tar.gz"
 echo "4b481189efbdc57cf2d37bdee5f1a0d29574314398564b32a6dfb76c0fcf275f  $d/cli.tar.gz" | sha256sum -c -
@@ -110,7 +115,7 @@ fi
 mkdir -p supabase/migrations
 shopt -s nullglob
 sources=("$d"/supabase/migrations/*.sql)
-(( ${#sources[@]} == 329 ))
+(( ${#sources[@]} == tracked ))
 for source in "${sources[@]}"; do
   name=${source##*/}
   version=${name%%_*}
