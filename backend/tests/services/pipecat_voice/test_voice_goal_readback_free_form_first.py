@@ -11,10 +11,12 @@ Observed:
   lines are distinct; the model's free-form opening is not governed and is
   said as written, contradiction included.
 - answer-first on (``voice_answer_first_v1``, code default off, listed as seen
-  true in ``scripts/bench_profiles/production_inferred.json``): once the
-  model's answer has begun, the governed line is not said at all, so only the
-  free-form text is heard. Pinned below as a strict xfail: a gap to report,
-  not a runtime change made here.
+  true in ``scripts/bench_profiles/production_inferred.json``): the governed
+  line used to be dropped once the model's answer had begun. Since the
+  owner-review candidate b5023857 it is held for the result grace and said
+  once, just before the answer; a cut during the grace still drops it.
+  The free-form opening itself is gated only with voice_goal_claim_gate_v1
+  (test_voice_goal_unsupported_claim.py).
 """
 from __future__ import annotations
 

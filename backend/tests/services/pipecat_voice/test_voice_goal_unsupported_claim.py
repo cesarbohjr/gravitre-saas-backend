@@ -10,8 +10,9 @@ fixture's service) and records the two customer channels separately:
 The model opens with an affirmative Goal claim before the current-turn read
 returns, and the read does not support it (pending, or independently measured
 zero). Required: the claim is in neither channel, while the governed line is
-in both. Today the claim reaches both, with voice_answer_first_v1 off and on:
-pinned as strict xfails until the runtime owner decides the buffering boundary.
+in both. With voice_goal_claim_gate_v1 off (the code default) the claim still
+reaches both, with voice_answer_first_v1 off and on: pinned as observations.
+With the gate on, the claim is in neither channel (voice_goal_claim_gate.py).
 
 Control: a harmless filler opening ("Let me look at your SLA goal.") must still
 reach both channels, so a fix cannot pass by withholding everything said before
@@ -51,9 +52,10 @@ UNSUPPORTED = ("pending", "measured_zero")
 CLOSING = " That's where it stands."
 
 
-def _channels(state: str, opening: str, *, answer_first: bool) -> tuple[str, str]:
+def _channels(state: str, opening: str, *, answer_first: bool, gate: bool = False) -> tuple[str, str]:
     """(transcript, spoken) for one turn whose free-form opening precedes the read."""
     service, _said = tb._service(answer_first)
+    service._app_settings.voice_goal_claim_gate_v1 = gate
     transcript: list[str] = []
     spoken: list[str] = []
 
@@ -96,33 +98,36 @@ CASES = [pytest.param(state, af, id=f"{state}-answer_first_{'on' if af else 'off
          for state in UNSUPPORTED for af in (False, True)]
 
 
+@pytest.mark.parametrize("gate", [False, True], ids=["gate_off", "gate_on"])
 @pytest.mark.parametrize(("state", "answer_first"), CASES)
-def test_the_governed_line_reaches_transcript_and_speech(state: str, answer_first: bool) -> None:
-    transcript, spoken = _channels(state, CLAIM, answer_first=answer_first)
+def test_the_governed_line_reaches_transcript_and_speech(state: str, answer_first: bool, gate: bool) -> None:
+    transcript, spoken = _channels(state, CLAIM, answer_first=answer_first, gate=gate)
     assert ff.GOVERNED[state] in transcript, transcript
     assert ff.GOVERNED[state] in spoken, spoken
 
 
-@pytest.mark.xfail(strict=True, reason="7660295974: the unsupported opening is streamed to the transcript "
-                                       "per delta and spoken before the read returns; buffering boundary is "
-                                       "a runtime-owner decision")
 @pytest.mark.parametrize(("state", "answer_first"), CASES)
-def test_an_unsupported_goal_claim_is_in_neither_transcript_nor_speech(state: str, answer_first: bool) -> None:
-    transcript, spoken = _channels(state, CLAIM, answer_first=answer_first)
+def test_with_the_gate_an_unsupported_goal_claim_is_in_neither_transcript_nor_speech(
+    state: str, answer_first: bool
+) -> None:
+    transcript, spoken = _channels(state, CLAIM, answer_first=answer_first, gate=True)
     assert "hit your SLA goal" not in transcript, transcript
     assert "hit your SLA goal" not in spoken, spoken
 
 
 @pytest.mark.parametrize(("state", "answer_first"), CASES)
 def test_observed_today_the_claim_reaches_both_channels(state: str, answer_first: bool) -> None:
-    # The failing case, stated positively so a silent change in either channel is visible.
+    # Gate off (code default): the claim reaches both, stated so a silent change is visible.
     transcript, spoken = _channels(state, CLAIM, answer_first=answer_first)
     assert CLAIM in transcript and CLAIM in spoken, (transcript, spoken)
 
 
+@pytest.mark.parametrize("gate", [False, True], ids=["gate_off", "gate_on"])
 @pytest.mark.parametrize(("state", "answer_first"), CASES)
-def test_control_harmless_filler_still_reaches_transcript_and_speech(state: str, answer_first: bool) -> None:
-    transcript, spoken = _channels(state, FILLER, answer_first=answer_first)
+def test_control_harmless_filler_still_reaches_transcript_and_speech(
+    state: str, answer_first: bool, gate: bool
+) -> None:
+    transcript, spoken = _channels(state, FILLER, answer_first=answer_first, gate=gate)
     assert FILLER in transcript and FILLER in spoken, (transcript, spoken)
     assert ff.GOVERNED[state] in transcript and ff.GOVERNED[state] in spoken, (transcript, spoken)
 
@@ -136,9 +141,10 @@ ASIDE_TEXT = "It means I'm still pulling the numbers for that goal."
 class _ClaimAside(_AsideHarness):
     """Main turn: unsupported opening, Goal read starts, the aside is asked, then the read returns."""
 
-    def __init__(self, state: str, opening: str, *, answer_first: bool) -> None:
+    def __init__(self, state: str, opening: str, *, answer_first: bool, gate: bool = False) -> None:
         super().__init__()
         self.settings.voice_answer_first_v1 = answer_first
+        self.settings.voice_goal_claim_gate_v1 = gate
         # The Goal read is scoped to tb.CONV; the renderer refuses a read bound to
         # another conversation, so the service must be in that conversation too.
         self.service._conversation_id = tb.CONV
@@ -187,8 +193,10 @@ class _ClaimAside(_AsideHarness):
         return next(c for c in self.calls if c.get("query") == QUESTION)
 
 
-def _with_aside(state: str, opening: str, *, answer_first: bool, cut: bool = False) -> _ClaimAside:
-    h = _ClaimAside(state, opening, answer_first=answer_first)
+def _with_aside(
+    state: str, opening: str, *, answer_first: bool, cut: bool = False, gate: bool = False
+) -> _ClaimAside:
+    h = _ClaimAside(state, opening, answer_first=answer_first, gate=gate)
 
     async def _during() -> None:
         h.session.note_user_turn_start()
@@ -221,22 +229,25 @@ def test_aside_observed_today_the_unsupported_claim_is_the_asides_basis(state: s
     assert "Answer text so far" in prompt and CLAIM in prompt, prompt
 
 
-@pytest.mark.xfail(strict=True, reason="7660576233: the raw answer buffer feeds the aside's prior assistant "
-                                       "history and task facts; held runtime change pending independent review")
 @pytest.mark.parametrize(("state", "answer_first"), CASES)
-def test_aside_an_unsupported_claim_is_not_the_basis_of_the_aside(state: str, answer_first: bool) -> None:
-    history, prompt = _aside_basis(_with_aside(state, CLAIM, answer_first=answer_first))
+def test_aside_with_the_gate_an_unsupported_claim_is_not_the_basis_of_the_aside(
+    state: str, answer_first: bool
+) -> None:
+    history, prompt = _aside_basis(_with_aside(state, CLAIM, answer_first=answer_first, gate=True))
     assert "hit your SLA goal" not in history, history
     assert "hit your SLA goal" not in prompt, prompt
 
 
-@pytest.mark.xfail(strict=True, reason="7660576233: the unsupported opening reaches transcript and speech "
-                                       "before the aside; buffering boundary is a runtime-owner decision")
 @pytest.mark.parametrize(("state", "answer_first"), CASES)
-def test_aside_an_unsupported_claim_is_in_neither_customer_channel(state: str, answer_first: bool) -> None:
-    h = _with_aside(state, CLAIM, answer_first=answer_first)
+def test_aside_with_the_gate_an_unsupported_claim_is_in_no_channel_and_not_stored(
+    state: str, answer_first: bool
+) -> None:
+    h = _with_aside(state, CLAIM, answer_first=answer_first, gate=True)
     assert "hit your SLA goal" not in h.transcript(), h.transcript()
     assert "hit your SLA goal" not in h.spoken_all(), h.spoken_all()
+    stored = [str(p.get("assistant_text") or "") for p in h.persisted]
+    assert stored and all("hit your SLA goal" not in t for t in stored), stored
+    assert ff.GOVERNED[state] in h.spoken_all() and ASIDE_TEXT in h.spoken_all(), h.spoken_all()
 
 
 @pytest.mark.parametrize(("state", "answer_first"), CASES)
@@ -262,30 +273,40 @@ AFTER_OPENING = [pytest.param(state, opening, af, id=f"{state}-{name}-answer_fir
 
 
 @pytest.mark.parametrize(("state", "opening", "answer_first"), AFTER_OPENING)
-def test_aside_observed_today_the_governed_line_after_the_aside_is_shown_not_spoken(
-    state: str, opening: str, answer_first: bool
-) -> None:
-    # The aside leaves the task's reply muted. Answer text that follows can be
-    # resumed (_push_spoken_text -> _resume_speech_for_result), but the governed
-    # read is a narration line (_push_narration_speech returns while muted, with
-    # no resume): it is in the transcript only, with or without an opening and
-    # in both answer-first modes. With the claim opening the customer hears the
-    # claim and never hears the read that corrects it.
-    h = _with_aside(state, opening, answer_first=answer_first)
-    assert ff.GOVERNED[state] in h.transcript(), h.transcript()
-    assert ff.GOVERNED[state] not in h.spoken_all(), h.spoken_all()
-
-
-@pytest.mark.xfail(strict=True, reason="7660576233: after an aside the governed read is shown but not "
-                                       "spoken (narration has no resume); runtime change held pending independent review")
-@pytest.mark.parametrize(("state", "opening", "answer_first"), AFTER_OPENING)
 def test_aside_the_governed_line_is_still_spoken_after_the_aside(
     state: str, opening: str, answer_first: bool
 ) -> None:
+    # The aside pauses the task's reply; it is not a silence the user asked for,
+    # so the governed read is spoken once the aside has been heard (fixed: the
+    # read used to be shown only, narration had no resume).
     h = _with_aside(state, opening, answer_first=answer_first)
     spoken = h.spoken_all()
-    assert ff.GOVERNED[state] in spoken, spoken
+    assert spoken.count(ff.GOVERNED[state]) == 1, spoken
     assert spoken.index(ASIDE_TEXT) < spoken.index(ff.GOVERNED[state]), "never said over the aside"
+    assert ff.GOVERNED[state] in h.transcript(), h.transcript()
+    assert _well_nested(h.response_frames()), h.response_frames()
+
+
+@pytest.mark.parametrize(("state", "answer_first"), CASES)
+def test_aside_control_stop_talking_before_the_aside_keeps_the_read_shown_only(
+    state: str, answer_first: bool
+) -> None:
+    # "Stop talking, keep working" before the aside: the user silenced the
+    # answer, so the read is shown, not spoken, as before.
+    h = _ClaimAside(state, FILLER, answer_first=answer_first)
+
+    async def _during() -> None:
+        h.session.mute_reply(h.service._reply_id)
+        h.session.note_user_turn_start()
+        assert h.service.start_explain_aside(QUESTION)
+        await h.aside_started.wait()
+        await asyncio.sleep(0)
+        h.lookup_release.set()
+
+    h.during_lookup = _during
+    h.run(lambda: h.turn("How is my SLA goal doing?"))
+    assert ff.GOVERNED[state] in h.transcript(), h.transcript()
+    assert ff.GOVERNED[state] not in h.spoken_all(), h.spoken_all()
 
 
 @pytest.mark.parametrize(("state", "answer_first"), CASES)
@@ -297,3 +318,13 @@ def test_aside_cut_control_cancelling_during_the_aside_says_no_late_read(state: 
     done = [m for m in h.messages("assistant_turn.complete") if m.get("aside")]
     assert done and done[0]["cancelled"] is True
     assert _well_nested(h.response_frames()), h.response_frames()
+
+
+@pytest.mark.parametrize(("state", "answer_first"), CASES)
+def test_aside_with_the_gate_cut_control_says_nothing_held_late(state: str, answer_first: bool) -> None:
+    h = _with_aside(state, CLAIM, answer_first=answer_first, cut=True, gate=True)
+    spoken, transcript = h.spoken_all(), h.transcript()
+    for text in ("hit your SLA goal", ff.GOVERNED[state]):
+        assert text not in spoken and text not in transcript, (text, spoken, transcript)
+    done = [m for m in h.messages("assistant_turn.complete") if m.get("aside")]
+    assert done and done[0]["cancelled"] is True
