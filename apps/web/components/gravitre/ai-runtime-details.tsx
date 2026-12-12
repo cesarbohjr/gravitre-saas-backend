@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react"
 import type { UIMessage } from "ai"
 import type { ChatExecutionResult, ChatPendingTask } from "@/components/gravitre/assistant/chat-execution-panel"
 import { GravitreAIRuntimeStatus } from "@/components/gravitre/ai-runtime-status"
+import { useAiSendFailure } from "@/lib/ai-send-failure"
 import {
   GravitreInspector,
   GravitreInspectorFields,
@@ -113,6 +114,14 @@ export function GravitreAIRuntimeDetails({
   inspectorSide?: "right" | "bottom"
 }) {
   const [open, setOpen] = useState(false)
+  const sendFailure = useAiSendFailure()
+  // Only a failed turn with no action result is a send failure; an action's own failure keeps its copy.
+  const failedSend = state === "failed" && executionResult?.success !== false ? sendFailure : null
+  const statusDetail = failedSend
+    ? failedSend.answered
+      ? `${failedSend.reason.replace(/[.!?]+$/, "")}. Your message wasn\u2019t answered.`
+      : failedSend.reason
+    : undefined
   const inspectable = INSPECTABLE.has(state)
   const kind = runtimeInspectorKind(state)
   const { turn, result, task } = runtimeInspectorFields({ state, conversationId, messages, executionResult, pendingTask })
@@ -121,6 +130,7 @@ export function GravitreAIRuntimeDetails({
     <>
       <GravitreAIRuntimeStatus
         state={state}
+        detail={statusDetail}
         action={
           inspectable ? (
             <button
@@ -141,12 +151,16 @@ export function GravitreAIRuntimeDetails({
           kind={kind}
           side={inspectorSide}
           title={AI_RUNTIME_STATE_COPY[state].label}
-          description={AI_RUNTIME_STATE_COPY[state].detail}
+          description={statusDetail ?? AI_RUNTIME_STATE_COPY[state].detail}
         >
           {state === "failed" ? (
             executionResult?.success === false ? (
               <GravitreInspectorNotice tone="error" title="The requested action did not complete">
                 Gravitre received the turn, but the action itself failed. The Result section below shows the action and record that failed; retry only after the underlying integration or action error is resolved.
+              </GravitreInspectorNotice>
+            ) : failedSend?.answered ? (
+              <GravitreInspectorNotice tone="error" title="Gravitre didn’t answer this message">
+                {failedSend.reason.replace(/[.!?]+$/, "")}. Gravitre replied with this before any answer started, so nothing was run for this message. Send it again once this is resolved.
               </GravitreInspectorNotice>
             ) : (
               <GravitreInspectorNotice tone="error" title="The reply connection ended before completion was confirmed">

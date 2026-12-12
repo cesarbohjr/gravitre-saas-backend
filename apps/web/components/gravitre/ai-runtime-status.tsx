@@ -49,9 +49,12 @@ export function GravitreAIRuntimeStatus({
   state,
   fixture = false,
   action,
+  detail,
   className,
 }: {
   state: AiRuntimeState
+  /** Replaces the state's generic detail, e.g. Gravitre's reason for not answering. */
+  detail?: string
   /** Dev previews only — adds an explicit FIXTURE marker so it cannot read as production. */
   fixture?: boolean
   /** Trailing control, e.g. the Details button that opens the runtime inspector. */
@@ -81,7 +84,7 @@ export function GravitreAIRuntimeStatus({
         </span>
         {copy.label}
       </span>
-      <span className="min-w-0 truncate text-[color:var(--g-text-muted)]">{copy.detail}</span>
+      <span className="min-w-0 truncate text-[color:var(--g-text-muted)]">{detail ?? copy.detail}</span>
       {fixture ? (
         <span className="ml-auto shrink-0 rounded-sm border border-dashed border-[color:var(--g-warning)] px-1 py-px font-mono text-xs text-[color:var(--g-warning)] font-medium">
           Fixture

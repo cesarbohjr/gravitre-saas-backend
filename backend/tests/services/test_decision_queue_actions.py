@@ -208,3 +208,10 @@ def test_apply_states_stamps_list_items():
     assert items[0]["snoozed_until"] and items[0]["delegated_to_name"] == "Sam" and items[0]["edited_at"] == past
     assert items[1]["editable_parameters"] is None and items[1]["edit_blocked_reason"]
     assert "snoozed_until" not in items[1]  # an expired snooze is back in the queue
+
+
+def test_objective_runs_and_platform_keys_are_not_editable():
+    objective = {"gate_type": "execute", "request": {"_core_objective_environment": "env", "status": 4}}
+    assert dqa.editable_parameters(objective) == (None, dqa.OBJECTIVE_EDIT_REFUSAL)
+    generic = {"gate_type": "execute", "request": {"play": {"objective_id": "g"}, "_x": 1, "note": "n"}}
+    assert dqa.editable_parameters(generic) == ({"note": "n"}, None)

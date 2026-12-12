@@ -40,7 +40,7 @@ import {
   setSelectedDepartmentInStorage,
 } from "@/lib/department-context"
 import { resolveOperatorActiveContext } from "@/lib/operator-context"
-import { parseChatError } from "@/lib/chat-errors"
+import { aiSendFailureFrom, setAiSendFailure } from "@/lib/ai-send-failure"
 import { describeApproveAnswer, describeApproveFailure } from "@/lib/assistant-approve-outcome"
 import { voiceTurnBelongsToActiveConversation } from "@/lib/voice-turn-routing"
 import { lifecycleStatusLabel, mergeTaskStateMonotonic } from "@/lib/lifecycle-envelope"
@@ -657,7 +657,11 @@ export function AiWorkspace({
           // A late replay must not replace a newer turn or another workspace.
           if (activeConversationIdRef.current !== conversationId || messagesRef.current.at(-1)?.id !== interruptedTail) return
           if (!recovered) {
-            toast.error(parseChatError(error instanceof Error ? error : new Error(String(error))))
+            const failure = aiSendFailureFrom(error instanceof Error ? error : new Error(String(error)))
+            setAiSendFailure(failure)
+            toast.error(failure.reason)
+            // Keep keyboard users in the conversation: the composer, not the page body.
+            inputRef.current?.focus({ preventScroll: true })
             return
           }
           setMessages(recovered)
@@ -2031,6 +2035,12 @@ export function AiWorkspace({
   )
 
   const isChatBusy = status === "submitted" || status === "streaming"
+
+  // The reason belongs to the failed turn only: a new send, or leaving the conversation, clears it.
+  useEffect(() => {
+    if (status !== "error") setAiSendFailure(null)
+  }, [status])
+  useEffect(() => () => setAiSendFailure(null), [])
   const isStreaming = status === "streaming"
 
   useEffect(() => {

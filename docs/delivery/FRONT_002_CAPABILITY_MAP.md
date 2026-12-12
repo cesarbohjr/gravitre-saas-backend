@@ -60,8 +60,8 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
 | **Desktop** | Ask |
 | **Roles and gates** | All signed-in roles, scoped to the selected workspace. A 402 shows the billing state. Writes go through approvals. |
 | **UI states and claims** | Streaming, then pending task, then approval, then verified or uncertain. An answer for another workspace or a late answer is dropped. An unconfirmed Approve is held and never retried. Execution language says "sent" only on Core's receipt. |
-| **Evidence** | U: 18 web unit files; desktop `ask-stops-with-its-workspace`. LR: none dedicated (only within the governed-outcome journey). J: NOT RUN. AH: NOT RUN. |
-| **Status** | **Partial**: no dedicated rendered Chat journey and no hosted run |
+| **Evidence** | U: 18 web unit files; desktop `ask-stops-with-its-workspace`. LR: `chat-send-journey` on the assistant (a member sends by keyboard and Gravitre refuses: signed out, usage limit, assistant unavailable; the status line keeps Gravitre's reason instead of "See the details below", keyboard focus returns to the composer, one send; the Details panel says the message wasn't answered rather than that a reply connection dropped, and opens above the full-screen assistant instead of underneath it), Chromium/Firefox/WebKit at desktop size and Chromium at phone size; otherwise only within the governed-outcome journey. J: NOT RUN. AH: NOT RUN. |
+| **Status** | **Partial**: one rendered Chat journey (refused sends); streaming, tool-call and approval-in-chat paths not journeyed; no hosted run |
 | **Owner** | Front (Claude): UI states and copy. Core (Codex): assistant, approval and lifecycle contract. |
 
 ### Voice
@@ -108,7 +108,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states.
 | **Desktop** | Home summary |
 | **Roles and gates** | Enterprise Command center scan, dismiss and snapshot are admin only (c462ca4). Home recommendation gating isn't verified in this map. P-A has its own admin pages. |
 | **UI states and claims** | Recommendations are advisory only. Learning-admission rejection is shown as rejected, not learned. |
-| **Evidence** | U: 55 web unit files. LR: responsive shots only. J: Nexus rejected the joined run as unmeasured (Master Plan bounded evidence). AH: NOT RUN. |
+| **Evidence** | U: 55 web unit files plus `memory-decision-held`. LR: `nexus-memory-journey` on Knowledge › Memory (an admin approves or rejects a memory for the whole organization: a decision with no answer says it couldn't be confirmed, reads the review queue back and holds Approve and Reject with keyboard focus kept, so it is never sent twice; Core's refusal shows its reason, says nothing was changed and keeps the decision available), Chromium/Firefox/WebKit at desktop size and Chromium at phone size; otherwise responsive shots only. J: Nexus rejected the joined run as unmeasured (Master Plan bounded evidence). AH: NOT RUN. |
 | **Status** | **Partial**: Decision Genome and positive learning aren't certified (Core/Nexus) |
 | **Owner** | Front (Claude): UI. Algo: Nexus admission and learning. Core (Codex): decisions and admin rule. |
 

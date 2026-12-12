@@ -52,15 +52,18 @@ function SheetContent({
   children,
   side = 'right',
   closeDisabled = false,
+  overlayClassName,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: 'top' | 'right' | 'bottom' | 'left'
   closeDisabled?: boolean
+  /** Extra classes for the backdrop, e.g. a higher layer to match the content. */
+  overlayClassName?: string
 }) {
   const agents = useAgentsSurface()
   return (
     <SheetPortal>
-      <SheetOverlay />
+      <SheetOverlay className={overlayClassName} />
       <SheetPrimitive.Content
         data-slot="sheet-content"
         className={cn(
