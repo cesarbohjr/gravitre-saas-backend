@@ -101,5 +101,24 @@ Native evidence only. The browser-tier lifecycle harness (5 cases on `82e91a59`,
 | F6 | Microphone: permission prompt wording, denial path, and Talk working once allowed | Device with a microphone (`RECORD_AUDIO` on Android, `NSMicrophoneUsageDescription` on iOS) | Screenshots of the prompt and the denied state; a short recording note |
 | F7 | In-car audio: Driving mode speech heard through the vehicle (Bluetooth or CarPlay/Android Auto audio), interruption by a call or navigation prompt, and resume | A vehicle or head unit; for CarPlay, Apple's entitlement (FRONT-007.C1) | Step log per vehicle/head unit and OS version; no recordings of real people |
 
+### F6 on a device: prerequisite evidence and steps (directive 7660296141)
+
+**Prerequisite, provider-free only (does not pass F6).** Both commits are in `apps/mobile/src/__tests__/voice.test.tsx` (jsdom, fake microphone stream, no provider):
+
+| Case | Test | Commit / tree | Result |
+|---|---|---|---|
+| Refused, then allowed: no Listening, no recorder, nothing sent; a later allowed tap listens | "a blocked microphone says how to allow it, records and sends nothing, and a later allowed tap listens" | `e9c57435` / `16762bbd` | 18/18 Talk tests, 257 phone tests |
+| Active microphone taken away mid-recording: leaves Listening, discards unsent audio, recoverable message; an older track ending can't stop a newer capture | "the microphone taken away mid-recording: …" | `e9c57435` / `16762bbd` | same; 3 mutations fail it |
+| Permission granted late, after leaving Talk or switching workspace: the stream is stopped at once, no recorder, no Listening, nothing sent; still-current control listens | "permission that arrives after leaving Talk or switching workspace …" and "permission that arrives while Talk is still current starts listening" | `090b1c62` / `d690daac` | 20/20 Talk tests, 259 phone tests; 3 mutations fail it |
+
+**Device steps for F6 (iOS and Android each).** Record the build commit, OS version and device model. For every step, note three things: what the app shows, whether the **OS microphone indicator** (iOS orange dot / Control Center; Android green privacy chip) is on, and whether any audio upload happened (Core or proxy log: no transcription request).
+
+1. First prompt: wording matches `NSMicrophoneUsageDescription` / the Android `RECORD_AUDIO` rationale. Deny it: the blocked message shows, no Listening, indicator off, no upload.
+2. Allow it in OS settings, return, tap Talk: Listening, indicator on; tap Send and one transcription is made.
+3. **Late grant after leaving** (keep separate from step 4): tap Talk so the OS prompt shows, leave Talk (or switch workspace, or background the app), then allow. Expect: no Listening when you return, indicator goes off promptly, no upload.
+4. **Active revocation** (keep separate from step 3): while Listening, revoke the microphone (iOS: Settings › Privacy › Microphone; Android: the privacy chip or app permissions). Expect: Talk leaves Listening with "The microphone stopped, so nothing was sent.", indicator off, no upload; tapping Talk again asks again or shows the blocked message.
+
+Return the screenshots and per-step notes above. iOS and Android stay **NOT RUN** until a device owner returns them.
+
 **Status today.** Every row in A–F is NOT RUN. Front will mark a row passed only when a reviewer returns the evidence
 above for the named build.
