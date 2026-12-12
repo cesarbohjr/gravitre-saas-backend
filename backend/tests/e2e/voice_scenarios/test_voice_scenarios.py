@@ -44,7 +44,16 @@ _ENV_KEYS = (
 @pytest.fixture(scope="module")
 def bench() -> Iterator[dict[str, Any]]:
     saved_env = {key: os.environ.get(key) for key in _ENV_KEYS}
+    from tests.e2e.voice_scenarios.bench_env import BENCH_ENV
+
+    # harness applies these once, at first import; another bench module may
+    # have restored the environment since, so apply them for this module too.
+    for key, value in BENCH_ENV.items():
+        if not os.environ.get(key):
+            os.environ[key] = value
     from app.config import get_settings
+
+    get_settings.cache_clear()
     from tests.e2e.voice_scenarios import harness, metrics, scenarios
 
     settings = harness.build_settings()
