@@ -597,7 +597,29 @@ def _measurement_connector(client: Any, org_id: str, environment: str, row: dict
 
 def _default_reader_scope(client: Any, org_id: str, row: dict[str, Any]) -> tuple[str, str]:
     environment = _measurement_environment(client, org_id, row)
-    return environment, _measurement_connector(client, org_id, environment, row)
+    connector = _measurement_connector(client, org_id, environment, row)
+    meta = row.get("metadata") or {}
+    if meta.get("objective_id"):
+        runs = client.table("workflow_runs").select("definition").eq(
+            "org_id", org_id).eq("id", row["workflow_run_id"]).limit(2).execute().data or []
+        if len(runs) != 1:
+            raise ValueError("measurement requires original Objective definition")
+        definition = runs[0].get("definition") or {}
+        binding = definition.get("_core_objective_binding")
+        if not isinstance(binding, dict):
+            raise ValueError("measurement requires sealed provider account binding")
+        if (binding.get("arguments") or {}).get("connector_id") != connector:
+            raise ValueError("measurement connector differs from sealed binding")
+        accounts = client.table("connectors").select("config").eq(
+            "org_id", org_id).eq("id", connector).eq("environment", environment).limit(2).execute().data or []
+        config = accounts[0].get("config") if len(accounts) == 1 else None
+        if not isinstance(config, dict) or config.get("auth_provider") != "managed":
+            raise ValueError("measurement provider account unavailable")
+        for sealed, current in (("providerWorkspaceId", "freshservice_workspace_id"),
+                                ("providerClientId", "freshservice_client_id")):
+            if not binding.get(sealed) or str(binding[sealed]) != str(config.get(current)):
+                raise ValueError("measurement provider account differs from sealed binding")
+    return environment, connector
 
 
 def measure_record_now(
