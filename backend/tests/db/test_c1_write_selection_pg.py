@@ -18,7 +18,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import psycopg
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
@@ -146,9 +145,6 @@ def test_product_classification_matches_the_plan_shapes():
         False, False, True, True]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "C1 blocked: the execute route offers a reviewer target only when the run has exactly one "
-    "invoke_tool step, so two reads before the approved write offer nothing"))
 def test_two_reads_then_one_approved_write_offers_exactly_that_write(monkeypatch):
     steps = _steps(GET, ACTIVITIES, WRITE)
     write, = _eligible(steps)
@@ -183,19 +179,19 @@ def test_reads_before_the_write_are_not_offered(monkeypatch):
     assert not [t for t in offered if not invoke_action_requires_write_approval(t.action_key)], offered
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "C1 gap: a run whose only invoke_tool step is a read offers that read to the reviewer; "
-    "the selector counts invoke_tool steps and does not check write eligibility"))
 def test_a_lone_read_is_never_offered(monkeypatch):
     offered, _rows = _execute(monkeypatch, _steps(GET))
     assert offered == []
 
 
-def test_current_selector_outcomes_are_recorded(monkeypatch):
-    """What the two expected failures above observe today, asserted exactly (so they fail for that reason)."""
-    sla, _rows = _execute(monkeypatch, _steps(GET, ACTIVITIES, WRITE))
-    assert sla == []
-    lone_read = _steps(GET)
-    offered, rows = _execute(monkeypatch, lone_read)
-    (row_id, run_id, step_key, _status, _index), = rows
-    assert [_pinned(t) for t in offered] == [(run_id, row_id, step_key, GET)]
+def test_selection_is_pinned_to_the_sole_write_among_other_steps(monkeypatch):
+    """The SLA shape and a lone read, end to end: only the write's own pre-created row is offered."""
+    steps = _steps(GET, ACTIVITIES, WRITE)
+    offered, rows = _execute(monkeypatch, steps)
+    assert len(offered) == 1
+    target, = offered
+    row = next(r for r in rows if r[0] == target.step_row_id)
+    assert (row[1], row[2], row[3]) == (target.run_id, target.step_key, "pending")
+    assert target.action_key == WRITE
+    lone_read, _rows = _execute(monkeypatch, _steps(GET))
+    assert lone_read == []

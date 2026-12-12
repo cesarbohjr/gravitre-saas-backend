@@ -1959,14 +1959,21 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             )
             if reviewer is not None and objective_claim is not None and sdef["type"] == "invoke_tool":
                 action = (sdef.get("config") or {}).get("action")
-                if action and step and step.get("status") == "pending" and str(step.get("run_id")) == run_id:
-                    from app.services.pending_goal_recommendation import PendingGoalStep
+                from app.services.catalog_write_authority import (
+                    invoke_action_requires_write_approval,
+                )
+                from app.services.pending_goal_recommendation import PendingGoalStep
+
+                # Only governed writes are review candidates; reads never are.
+                eligible = bool(action) and invoke_action_requires_write_approval(action)
+                if eligible and step and step.get("status") == "pending" and str(step.get("run_id")) == run_id:
                     pending_targets.append(PendingGoalStep(
                         org_id, current_user["user_id"], environment_name, objective_environment_id,
                         objective_claim.objective_id, objective_claim.revision, objective_claim.run_id,
                         workflow_id, workflow_version_id, run_hash, run_id, str(step["id"]), sdef["id"], action,
                     ))
-        if len(pending_targets) == 1 and sum(s["type"] == "invoke_tool" for s in steps_def) == 1:
+        # Exactly one eligible write is offered on its own pending row; zero or several stay unresolved.
+        if len(pending_targets) == 1:
             from app.services.pending_goal_recommendation import receive_pending_recommendation
             try:
                 await receive_pending_recommendation(client, reviewer, pending_targets[0])
