@@ -789,13 +789,11 @@ def _install_workflow_entity(
         steps,
         schema_version=config.schema_version or SCHEMA_VERSION,
     )
-    install_vars = asset.get("install_variables") if isinstance(asset.get("install_variables"), list) else []
-    declared = {
-        str(row.get("key") or "")
-        for row in install_vars
-        if isinstance(row, dict) and row.get("key")
-    }
-    assert_bindings_valid(definition, declared_parameters=declared)
+    # Same declared set as the install-ready gate: install variables, plus a Play's
+    # per-run runtime inputs ($TICKET_ID, ...), which are supplied at run time.
+    from app.marketplace.install_ready import _declared_install_keys
+
+    assert_bindings_valid(definition, declared_parameters=_declared_install_keys(asset))
     workflow_config = {"marketplaceAssetId": asset["id"]}
     if asset.get("asset_type") == "outcome_pack":
         from app.marketplace.marketplace3.certification_store import outcome_pack_config_digest
