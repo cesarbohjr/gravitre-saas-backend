@@ -793,7 +793,8 @@ def _install_workflow_entity(
     # per-run runtime inputs ($TICKET_ID, ...), which are supplied at run time.
     from app.marketplace.install_ready import _declared_install_keys
 
-    assert_bindings_valid(definition, declared_parameters=_declared_install_keys(asset))
+    declared = _declared_install_keys(asset)
+    assert_bindings_valid(definition, declared_parameters=declared)
     workflow_config = {"marketplaceAssetId": asset["id"]}
     if asset.get("asset_type") == "outcome_pack":
         from app.marketplace.marketplace3.certification_store import outcome_pack_config_digest
@@ -841,6 +842,7 @@ def _install_workflow_entity(
         environment_name=environment_name,
         steps=steps,
         created_by=actor_id,
+        declared_parameters=declared,
     )
 
     try:
@@ -2120,7 +2122,7 @@ def install_asset(
         install_variables=install_variables,
         checklist=connector_validation["checklist"],
     )
-    _increment_install_count(client, asset_id)
+    _increment_install_count(client, str(asset["id"]))
 
     write_audit_event(
         client,
