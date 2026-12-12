@@ -95,15 +95,52 @@ def test_same_records_labelled_registered_are_accepted():
 
 
 @pytest.mark.parametrize("mutate", [
-    lambda rb: rb.update(selftest_switches=["JOURNEY_SELFTEST_ATTESTOR"]),
     lambda rb: rb.update(candidate={"sha": "", "tree": ""}),
     lambda rb: rb.update(source="fixture"),
-], ids=["selftest-switch", "no-candidate", "fixture-source"])
+], ids=["no-candidate", "fixture-source"])
 def test_registered_verdict_needs_clean_registered_evidence(mutate):
     rb = positive("registered")
     mutate(rb)
     v = evaluate(rb)
     assert v["assertions_pass"] is True and v["m1_accepted"] is False
+
+
+@pytest.mark.parametrize("switch,part", [
+    ("JOURNEY_SELFTEST_ATTESTOR", "reviewer"),
+    ("JOURNEY_SELFTEST_RATELIMIT", "dispatch"),
+    ("JOURNEY_SELFTEST_WORKER_RUN_LOOKUP", "dispatch"),
+    ("JOURNEY_SELFTEST_ACTIONED", "verification"),
+    ("JOURNEY_SELFTEST_MEASURE_PREFLIGHT", "measurement"),
+    ("JOURNEY_SELFTEST_SOMETHING_NEW", "unknown"),
+])
+def test_each_declared_diagnostic_substitute_blocks_acceptance(switch, part):
+    rb = positive("registered")
+    rb["selftest_switches"] = [switch]
+    v = evaluate(rb)
+    assert v["assertions_pass"] is True and v["m1_accepted"] is False
+    assert v["diagnostic_substitutes"]["parts"] == [part]
+
+
+def test_selftest_reviewer_visible_in_rows_blocks_acceptance_without_a_declared_switch():
+    rb = positive("registered")
+    rb["handoffs"][0]["observed_recommendation_id"] = "selftest-rec-62a305b8"
+    v = evaluate(rb)
+    assert v["assertions_pass"] is True and v["m1_accepted"] is False
+    assert v["diagnostic_substitutes"]["declared"] == {}
+    assert [d["part"] for d in v["diagnostic_substitutes"]["detected_from_rows"]] == ["reviewer"]
+
+
+def test_actioned_on_an_unverified_run_is_a_verification_substitute():
+    rb = positive("registered")
+    rb["run"]["status"] = "verification_inconclusive"
+    v = evaluate(rb)
+    assert v["m1_accepted"] is False and "A1_one_run_separately_approved" in v["failed"]
+    assert "verification" in v["diagnostic_substitutes"]["parts"]
+
+
+def test_clean_registered_readback_has_no_substitutes():
+    assert evaluate(positive("registered"))["diagnostic_substitutes"] == {
+        "declared": {}, "detected_from_rows": [], "parts": []}
 
 
 def test_direct_recommendation_binding_is_recognized():

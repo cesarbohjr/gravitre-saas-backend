@@ -24,14 +24,51 @@ Readback shape (keys mirror the real tables and the Nango/Freshservice stand-in)
       "replay": {"provider_writes", "receipts", "ledger"}   # the same reads after a replay
     }
 
-A fixture readback can qualify the assertions. Only a registered readback, with no
-self-test switch, can return ``m1_accepted``.
+A fixture readback can qualify the assertions. Only a registered readback with no
+diagnostic substitute (declared, or visible in the rows) for the reviewer, dispatch,
+verification or measurement can return ``m1_accepted``.
 """
 from __future__ import annotations
 
 from typing import Any
 
 DECISION_STATES = {"VERIFIED SUCCESS", "VERIFIED FAILURE", "INCONCLUSIVE"}
+
+# Each harness self-test switch stands in for one real part of the journey. Acceptance mode refuses all of
+# them, and an unknown JOURNEY_SELFTEST_* name is refused as well.
+SUBSTITUTES = {
+    "JOURNEY_SELFTEST_ATTESTOR": "reviewer",          # test attestor + register_nexus_observed_handoff in place of Nexus
+    "JOURNEY_SELFTEST_RATELIMIT": "dispatch",         # Freshservice connector bucket widened
+    "JOURNEY_SELFTEST_WORKER_RUN_LOOKUP": "dispatch",  # worker loads the run in its own environment
+    "JOURNEY_SELFTEST_ACTIONED": "verification",      # ACTIONED recorded for a verification_inconclusive run
+    "JOURNEY_SELFTEST_MEASURE_PREFLIGHT": "measurement",  # measurement reader binds the read preflight
+}
+SELFTEST_RECOMMENDATION_PREFIX = "selftest-"
+
+
+def diagnostic_substitutes(readback: dict[str, Any]) -> dict[str, Any]:
+    """Substitutes declared by the harness and those visible in the rows themselves.
+
+    Rows are checked so a readback cannot pass by leaving its switch list empty: a handoff
+    attested by the self-test reviewer, or an ACTIONED row on a run that did not complete,
+    is a substitute whatever the readback declares.
+    """
+    declared = {name: SUBSTITUTES.get(name, "unknown") for name in readback.get("selftest_switches") or []}
+    run = readback.get("run") or {}
+    run_id = str(run.get("id") or "")
+    detected = []
+    for h in readback.get("handoffs") or []:
+        if str(h.get("run_id")) == run_id and str(h.get("observed_recommendation_id") or "").startswith(
+                SELFTEST_RECOMMENDATION_PREFIX):
+            detected.append({"part": "reviewer", "evidence": "handoff recommendation from the self-test attestor",
+                             "observed_recommendation_id": h.get("observed_recommendation_id")})
+    actioned = [r for r in readback.get("ledger") or [] if _state(r) == "ACTIONED"
+                and str(r.get("workflow_run_id") or "") == run_id]
+    if actioned and run.get("status") != "completed":
+        detected.append({"part": "verification", "evidence": "ACTIONED recorded for a run that did not complete",
+                         "run_status": run.get("status")})
+    return {"declared": declared, "detected_from_rows": detected,
+            "parts": sorted(set(declared.values()) | {d["part"] for d in detected})}
 
 
 def _meta(row: dict[str, Any]) -> dict[str, Any]:
@@ -180,13 +217,15 @@ def evaluate(readback: dict[str, Any]) -> dict[str, Any]:
 
     assertions_pass = all(c["pass"] for c in checks.values())
     source = readback.get("source")
-    switches = list(readback.get("selftest_switches") or [])
+    substitutes = diagnostic_substitutes(readback)
     candidate = readback.get("candidate") or {}
-    registered = source == "registered" and not switches and bool(candidate.get("sha")) and bool(candidate.get("tree"))
+    registered = (source == "registered" and not substitutes["parts"]
+                  and bool(candidate.get("sha")) and bool(candidate.get("tree")))
     return {
         "assertions": checks,
         "assertions_pass": assertions_pass,
         "evidence_class": "registered" if registered else "fixture",
+        "diagnostic_substitutes": substitutes,
         "m1_accepted": assertions_pass and registered,
         "label": ("M1 ACCEPTED" if assertions_pass and registered else
                   "FIXTURE: assertions qualified, not M1 acceptance" if assertions_pass else
