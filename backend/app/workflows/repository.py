@@ -588,17 +588,14 @@ def get_run_with_steps(
     client: Client,
     org_id: str,
     run_id: str,
-    environment_name: str = "default",
+    environment_name: str | None = "default",
 ) -> dict | None:
-    r = (
-        client.table("workflow_runs")
-        .select("*")
-        .eq("id", run_id)
-        .eq("org_id", org_id)
-        .eq("environment", environment_name)
-        .limit(1)
-        .execute()
-    )
+    """Load a run and its steps. ``environment_name=None`` finds the run in whichever environment it is stored
+    (the org filter still applies); only the queue worker, whose job carries no environment, passes it."""
+    q = client.table("workflow_runs").select("*").eq("id", run_id).eq("org_id", org_id)
+    if environment_name is not None:
+        q = q.eq("environment", environment_name)
+    r = q.limit(1).execute()
     if not r.data or len(r.data) == 0:
         return None
     run = dict(r.data[0])

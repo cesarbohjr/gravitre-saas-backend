@@ -158,7 +158,6 @@ def run_worker(host: str, port: str, stage: str, marker: str, trace: str, readba
     with ExitStack() as stack:
         for target, kwargs in (
             ("app.workers.workflow_worker.get_supabase_client", {"return_value": client}),
-            ("app.workers.workflow_worker.get_run_with_steps", {"return_value": run}),
             ("app.services.canvas_write_gate.bind_f1_write_hmac_context",
              {"side_effect": lambda **k: (k["tool_ctx"], k["params"])}),
             ("app.services.sealed_read_execution.bind_read_preflight",

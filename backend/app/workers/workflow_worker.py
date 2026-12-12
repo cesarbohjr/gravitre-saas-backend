@@ -6,6 +6,7 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.services.execution_outcome import is_terminal_run_status
 from app.workflows.execute import execute_workflow_steps
 from app.workflows.repository import get_run_with_steps, get_supabase_client
 from app.workers.workflow_queue import (
@@ -29,7 +30,8 @@ def process_workflow_run_job(settings: Settings, job_raw: str) -> bool:
         return True
 
     client = get_supabase_client(settings)
-    run = get_run_with_steps(client, job.org_id, job.run_id)
+    # The job carries no environment: find the run wherever it is stored, then execute it in that environment.
+    run = get_run_with_steps(client, job.org_id, job.run_id, environment_name=None)
     if not run:
         logger.warning(
             "workflow_worker_run_missing org_id=%s run_id=%s",
@@ -38,8 +40,9 @@ def process_workflow_run_job(settings: Settings, job_raw: str) -> bool:
         )
         return True
 
-    # Redelivered terminal runs must never repeat provider effects.
-    if str(run.get("status") or "").lower() in {"completed", "failed", "cancelled", "rejected"}:
+    # Redelivered terminal runs (every terminal outcome, and rejected) must never repeat provider effects.
+    run_status = str(run.get("status") or "").strip().lower()
+    if is_terminal_run_status(run_status) or run_status == "rejected":
         return True
 
     definition = run.get("definition_snapshot") or {}
