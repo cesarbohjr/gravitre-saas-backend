@@ -2122,7 +2122,7 @@ def install_asset(
         install_variables=install_variables,
         checklist=connector_validation["checklist"],
     )
-    _increment_install_count(client, asset_id)
+    _increment_install_count(client, str(asset["id"]))
 
     write_audit_event(
         client,
