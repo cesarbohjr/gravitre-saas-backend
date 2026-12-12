@@ -29,6 +29,10 @@ export type RunKind =
   | "evidence_unavailable" // finished, but Core couldn't read a durable proof record
   | "run_finished" // finished, proof read, no attested outcome: not a result
   | "failed"
+  | "interrupted" // some steps ran, then it stopped (Core's partial_success): not a result, not retried
+  | "inconclusive" // checked against the source system, which couldn't confirm it (verification_inconclusive): concluded, no proof
+  | "paused" // stopped for now; not running, not finished
+  | "flagged" // held for review (flagged_for_review); not a decision waiting on this person
   | "in_progress"
   | "cancelled"
 
@@ -61,6 +65,10 @@ export const RUN_LABEL: Record<RunKind, string> = {
   evidence_unavailable: "Evidence unavailable",
   run_finished: "Run finished · no verified outcome",
   failed: "Failed · not retried",
+  interrupted: "Stopped partway · not retried",
+  inconclusive: "Checked · no proof of a change",
+  paused: "Paused",
+  flagged: "Flagged for review",
   in_progress: "Running",
   cancelled: "Cancelled",
 }
@@ -68,6 +76,9 @@ export const RUN_LABEL: Record<RunKind, string> = {
 const FAILED = new Set(["failed", "error", "errored", "timed_out", "timeout"])
 const DONE = new Set(["completed", "succeeded", "success", "done"])
 const CANCELLED = new Set(["cancelled", "canceled", "revoked"])
+// Core's workflow_runs statuses: some steps succeeded, then the run stopped. Not finished, not running.
+const INTERRUPTED = new Set(["partial_success"])
+const AWAITING_DECISION = new Set(["pending_approval", "awaiting_approval"])
 
 function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): RunKind {
   const status = String(run.status ?? "").toLowerCase()
@@ -81,9 +92,14 @@ function runKind(run: ObjectiveLinkedRun, effects: ObjectiveVerifiedEffect[]): R
   // when the rejected decision is beyond the listed ones.
   if (approvalStatus === "rejected" || run.approvals.some((a) => a.status === "rejected")) return "declined"
   if (FAILED.has(status)) return "failed"
+  if (INTERRUPTED.has(status)) return "interrupted"
+  // Terminal non-success: the check ran and found no proof. Not running, not failed, not counted.
+  if (status === "verification_inconclusive") return "inconclusive"
+  if (status === "flagged_for_review") return "flagged"
+  if (status === "paused") return "paused"
   if (CANCELLED.has(status)) return "cancelled"
   // Still waiting on a decision Core didn't list (more than 50 on the run).
-  if (approvalStatus === "pending_approval" && !DONE.has(status)) return "approval"
+  if ((AWAITING_DECISION.has(approvalStatus) || AWAITING_DECISION.has(status)) && !DONE.has(status)) return "approval"
   if (DONE.has(status)) return run.verifiedOutcomes === null ? "evidence_unavailable" : "run_finished"
   return "in_progress"
 }
@@ -132,8 +148,8 @@ export const LEDGER_FILTERS = {
 } as const
 export type LedgerFilter = keyof typeof LEDGER_FILTERS
 
-const WAITING: RunKind[] = ["approval", "awaiting", "in_progress"]
-const PROBLEMS: RunKind[] = ["failed", "declined"]
+const WAITING: RunKind[] = ["approval", "awaiting", "in_progress", "paused", "flagged"]
+const PROBLEMS: RunKind[] = ["failed", "interrupted", "inconclusive", "declined"]
 
 export function filterLedger(runs: LedgerRun[], filter: LedgerFilter): LedgerRun[] {
   // A run that only repeats a newer run's receipt is the same result: listed under All, not counted again.
@@ -248,14 +264,32 @@ export function nextAction(input: {
       href: pending.length === 1 ? `/approvals?id=${encodeURIComponent(pending[0])}` : "/approvals",
       cta: pending.length === 1 ? "Review decision" : "Review decisions",
     }
-  const failed = runs.find((r) => r.kind === "failed")
+  const failed = runs.find((r) => r.kind === "failed" || r.kind === "interrupted")
   if (failed)
     return {
       kind: "problem",
-      title: "A run failed",
-      detail: "Gravitre doesn't retry a failed run on its own. Check what went wrong, then run it again if it's safe.",
+      title: failed.kind === "interrupted" ? "A run stopped partway" : "A run failed",
+      detail: "Gravitre doesn't retry it on its own. Check what went wrong, then run it again if it's safe.",
       href: failed.href,
       cta: "See what happened",
+    }
+  const inconclusive = runs.find((r) => r.kind === "inconclusive")
+  if (inconclusive)
+    return {
+      kind: "problem",
+      title: "A check couldn't confirm a change",
+      detail: "The source system was checked and showed no proof, so nothing is counted. Gravitre doesn't retry it on its own.",
+      href: inconclusive.href,
+      cta: "See what happened",
+    }
+  const flagged = runs.find((r) => r.kind === "flagged")
+  if (flagged)
+    return {
+      kind: "problem",
+      title: "A run is flagged for review",
+      detail: "It's held until someone with access reviews it. Nothing more runs and nothing is counted until then.",
+      href: flagged.href,
+      cta: "See the run",
     }
   if (typeof progress.target !== "number") return { kind: "define", title: "Set a target", detail: "Without a target, Gravitre can't say how far there is to go." }
   if (progress.remaining === 0 && typeof progress.current === "number")
