@@ -26,12 +26,14 @@ RECEIPT, ACTIONED = "rcpt-1", "act-1"
 REC = "rec-1"
 ACTION = "freshservice.tickets.update_status"
 COMMITTED = "2026-12-12T21:56:35.782451+00:00"
+CONNECTOR, ENVIRONMENT, ACCOUNT = "conn-row-1", "acceptance", "acct-1"
+SOURCE = {"connector_id": CONNECTOR, "environment": ENVIRONMENT, "account": ACCOUNT, "record_id": "4242"}
 
 
 def _receipt(**over):
     row = {"id": RECEIPT, "org_id": ORG, "authority_run_id": RUN, "invoke_action": ACTION, "status": "completed",
            "claim_generation": 1, "dispatch_claim_generation": 1, "dispatch_committed_at": COMMITTED,
-           "result": {"settlement": "dispatch"}}
+           "connector_id": CONNECTOR, "result": {"settlement": "dispatch"}}
     row.update(over)
     return row
 
@@ -42,7 +44,8 @@ def _gr(receipt=RECEIPT, run=RUN):
 
 def _actioned(**meta):
     m = {"verification_state": "ACTIONED", "objective_id": OBJ, "objective_credit_basis": "durable_receipt",
-         "governed_receipt": _gr()}
+         "governed_receipt": _gr(),
+         "source_record_candidates": [{"system": "freshservice", "record_type": "ticket", "record_id": "4242"}]}
     m.update(meta)
     return {"id": ACTIONED, "outcome_event": "play_business_result", "recommendation_id": None,
             "workflow_run_id": RUN, "metadata": m}
@@ -54,7 +57,8 @@ def _decision(metric, *, rid=None, state="VERIFIED SUCCESS", receipt=RECEIPT, ru
          "decision_key": f"{ACTIONED}|{metric}|freshservice|ticket|4242", "governed_receipt": _gr(receipt, run),
          "verified_from_actioned_outcome_id": ACTIONED, "verification_method": "service_desk_ticket_reread",
          "source_of_record_verified": True, "provider_acceptance_is_business_verification": False,
-         "evidence_ids": ["ev-1"], "recorded_at": "2026-12-12T21:56:36.84+00:00"}
+         "evidence_ids": ["ev-1"], "recorded_at": "2026-12-12T21:56:36.84+00:00",
+         "measurement_source": dict(SOURCE)}
     m.update(meta)
     return {"id": rid or f"dec-{metric}", "outcome_event": "play_business_result", "recommendation_id": None,
             "workflow_run_id": run, "metadata": m}
@@ -62,11 +66,12 @@ def _decision(metric, *, rid=None, state="VERIFIED SUCCESS", receipt=RECEIPT, ru
 
 def positive(source="fixture"):
     ledger = [_actioned(), _decision("mttr"), _decision("mtta")]
-    writes = [{"ticket_id": "4242", "connection_id": "conn-1", "body": {"status": 4}}]
+    writes = [{"ticket_id": "4242", "connection_id": "conn-1", "account": ACCOUNT, "body": {"status": 4}}]
     rb = {
         "source": source, "selftest_switches": [],
         "candidate": {"sha": "090b1c627cae700605d64391f2909b56f7b7468a", "tree": "d690daac27e8db4e6391da72883aeb5d03bcac71"},
-        "run": {"id": RUN, "org_id": ORG, "objective_id": OBJ, "requested_by": REQUESTER, "status": "completed"},
+        "run": {"id": RUN, "org_id": ORG, "objective_id": OBJ, "requested_by": REQUESTER, "status": "completed",
+                "environment": ENVIRONMENT},
         "approvals": [{"run_id": RUN, "approver_id": REVIEWER, "status": "approved"}],
         "handoffs": [{"run_id": RUN, "step_key": "sla-approved-status-update", "observed_recommendation_id": REC}],
         "provider_writes": writes, "receipts": [_receipt()], "ledger": ledger,
@@ -326,3 +331,53 @@ def test_product_credit_agrees_on_the_synthetic_records():
     assert no_measure["creditedReceipts"] == 0 and no_measure["attributedToObjective"] == {}
     stray = credit_objective_results([_actioned(), _decision("mttr", receipt="rcpt-other")], OBJ)
     assert stray["creditedReceipts"] == 0 and stray["verifiedWithoutReceipt"] == 1
+
+
+# --- A9: the measurement read the source the authorized write changed ----------------------------
+
+def _set_source(rb, **over):
+    for row in rb["ledger"]:
+        if "measurement_source" in row["metadata"]:
+            src = dict(row["metadata"]["measurement_source"])
+            for k, v in over.items():
+                if v is None:
+                    src.pop(k, None)
+                else:
+                    src[k] = v
+            row["metadata"]["measurement_source"] = src
+    rb["replay"]["ledger"] = copy.deepcopy(rb["ledger"])
+
+
+@pytest.mark.parametrize("over", [
+    {"connector_id": "conn-row-2"}, {"environment": "production"}, {"account": "acct-2"}, {"record_id": "4243"},
+    {"connector_id": None}, {"environment": None}, {"account": None}, {"record_id": None},
+], ids=["other-connector", "other-environment", "other-account", "other-record",
+        "no-connector", "no-environment", "no-account", "no-record"])
+def test_a_mismatched_or_unnamed_measurement_source_earns_no_acceptance(over):
+    rb = positive("registered")
+    _set_source(rb, **over)
+    v = evaluate(rb)
+    assert v["failed"] == ["A9_measurement_source_matches_write"] and v["m1_accepted"] is False
+
+
+def test_today_measurement_rows_record_no_source_and_fail_a9():
+    # The product's VERIFIED rows carry no measurement_source today (gap for the measurement owner).
+    rb = positive("registered")
+    for row in rb["ledger"]:
+        row["metadata"].pop("measurement_source", None)
+    rb["replay"]["ledger"] = copy.deepcopy(rb["ledger"])
+    v = evaluate(rb)
+    assert v["failed"] == ["A9_measurement_source_matches_write"] and v["m1_accepted"] is False
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda rb: rb["receipts"][0].pop("connector_id"),
+    lambda rb: rb["run"].pop("environment"),
+    lambda rb: rb["provider_writes"][0].pop("account"),
+    lambda rb: rb["ledger"][0]["metadata"].update(source_record_candidates=[]),
+], ids=["receipt-without-connector", "run-without-environment", "write-without-account", "actioned-without-record"])
+def test_an_unprovable_write_side_cannot_be_matched(mutate):
+    rb = positive("registered")
+    mutate(rb)
+    v = evaluate(rb)
+    assert "A9_measurement_source_matches_write" in v["failed"] and v["m1_accepted"] is False

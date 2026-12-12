@@ -2,8 +2,9 @@
 
 This module decides whether one readback proves M1: one governed run, one confirmed
 provider effect, one durable receipt, and one independently measured result bound to
-that receipt, to the original action and to the original recommendation, with a
-replay that changes nothing.
+that receipt, to the original action and to the original recommendation, read from
+the same connector, environment, account and record the write changed, with a replay
+that changes nothing.
 
 It does not import the product. It re-derives every decision from the raw rows so
 that it can check the product's own credit, not trust it.
@@ -14,13 +15,14 @@ Readback shape (keys mirror the real tables and the Nango/Freshservice stand-in)
       "source": "fixture" | "registered",
       "selftest_switches": [...],            # any JOURNEY_SELFTEST_* in force
       "candidate": {"sha": ..., "tree": ...},
-      "run": {"id", "org_id", "objective_id", "requested_by", "status"},
+      "run": {"id", "org_id", "objective_id", "requested_by", "status", "environment"},
       "approvals": [run_approvals rows: run_id, approver_id, status],
       "handoffs": [core_planner_step_handoffs rows: run_id, step_key, observed_recommendation_id],
-      "provider_writes": [stand-in writes: ticket_id, connection_id, body],
+      "provider_writes": [stand-in writes: ticket_id, connection_id, account, body],
       "receipts": [write_invoke_idempotency rows],
       "ledger": [intelligence_outcome_events rows: id, outcome_event, recommendation_id,
-                 workflow_run_id, metadata],
+                 workflow_run_id, metadata (decisions: measurement_source {connector_id,
+                 environment, account, record_id})],
       "replay": {"provider_writes", "receipts", "ledger"}   # the same reads after a replay
     }
 
@@ -197,6 +199,32 @@ def evaluate(readback: dict[str, Any]) -> dict[str, Any]:
     stray = [r for r in ledger if _counted_success(r) and r not in credited
              and str(_meta(r).get("objective_id") or "") == objective_id]
     check("A7_no_unbound_credit", not stray, stray=[str(r.get("id")) for r in stray])
+
+    # A9 the measurement read the same source the authorized write changed. Each credited result must name
+    # (redacted ids only) the connector, environment, provider account and record it re-read, and each must
+    # equal the original write's. A missing value on either side is a failure: an unavailable or mismatched
+    # source never earns credit. The write side comes from the receipt (connector_id), the run (environment),
+    # the stand-in write (account, ticket) and the ACTIONED source candidates (record).
+    write = writes[0] if len(writes) == 1 else {}
+    candidate_ids = {str(c.get("record_id")) for c in _meta(actioned).get("source_record_candidates") or []
+                     if isinstance(c, dict)} if actioned else set()
+    expected_source = {
+        "connector_id": (receipt or {}).get("connector_id"),
+        "environment": run.get("environment"),
+        "account": write.get("account"),
+        "record_id": str(write.get("ticket_id")) if write.get("ticket_id") is not None
+        and str(write.get("ticket_id")) in candidate_ids else None,
+    }
+
+    def source_gaps(row: dict[str, Any]) -> list[str]:
+        seen = _meta(row).get("measurement_source")
+        seen = seen if isinstance(seen, dict) else {}
+        return [k for k, want in expected_source.items()
+                if want in (None, "") or seen.get(k) in (None, "") or str(seen.get(k)) != str(want)]
+    gaps = {str(r.get("id")): source_gaps(r) for r in credited}
+    check("A9_measurement_source_matches_write", bool(credited) and not any(gaps.values()),
+          write_side_missing=sorted(k for k, v in expected_source.items() if v in (None, "")),
+          mismatched_or_missing=gaps)
 
     # A8 replay: same effect, same receipt, same measurement identity, no added credit
     replay = readback.get("replay")

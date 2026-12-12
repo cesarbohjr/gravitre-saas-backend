@@ -55,8 +55,9 @@ Uses Core's provider-free Nango/Freshservice stand-in (`backend/tests/e2e/nango_
 FIXTURE: these qualify the assertions. They are not M1 acceptance.
 
 - **Candidate:** `6c5badf02` / tree `84525b60e`, which is development `090b1c62` plus two test-only files (commits `bae00423d` and `6c5badf02`) and no product change.
-- **Verdict:** `m1_acceptance.evaluate(readback)` decides A1–A8 from raw rows and does not import the product. It returns `assertions_pass` and `m1_accepted` separately. Only a registered readback with a candidate SHA and tree and no diagnostic substitute can be accepted. A substitute counts whether it is declared as a `JOURNEY_SELFTEST_*` switch or visible in the rows (self-test attestor handoff, ACTIONED on a run that did not complete).
-- **Tests:** `test_m1_acceptance_assertions.py` has 50 cases:
+- **Verdict:** `m1_acceptance.evaluate(readback)` decides A1–A9 from raw rows and does not import the product. It returns `assertions_pass` and `m1_accepted` separately. Only a registered readback with a candidate SHA and tree and no diagnostic substitute can be accepted. A substitute counts whether it is declared as a `JOURNEY_SELFTEST_*` switch or visible in the rows (self-test attestor handoff, ACTIONED on a run that did not complete).
+- **A9 (source match):** every credited result must name the connector, environment, provider account and record its measurement re-read, and each must equal the original authorized write's. Missing on either side fails. Today's product rows record no measurement source, so A9 fails on them until the measurement owner adds it (gap in `intake-f1-c1-o1-reviewer.json`).
+- **Tests:** `test_m1_acceptance_assertions.py` has 63 cases (50 before A9):
   - the positive case;
   - the directive's three negatives: approval without a receipt, missing independent measurement, duplicate credit;
   - replay drift;
@@ -64,3 +65,13 @@ FIXTURE: these qualify the assertions. They are not M1 acceptance.
   - a cross-check against the product's `credit_objective_results`.
 - **Real rows:** `m1_readback_check.py` runs the verdict on disposable rows. The self-test matrix's runs fail only A1, because the run ends `verification_inconclusive` (Core F2).
 - **Evidence:** full results and the receipts still needed from owners are in `m1-acceptance-assertions.json`.
+
+## Intake and candidates after "Do all 3" (F1, C1, O1, reviewer)
+
+Full record: `intake-f1-c1-o1-reviewer.json`. None of this is M1 acceptance, and nothing was pushed to `development`.
+
+- **F1:** Core's patch `dd794e46` was taken in on development `9d0d04bff` (tree `8fa878b3a`). Its own tests and the write-path PostgreSQL suites pass. With its dispatch hook reverted, the throttled case comes back `uncertain`.
+- **C1:** Core's selector `3490c030`, with test head `9e9b78eb` merged onto development `9d0d04bff` (tree `18eaec4c9`). C1 and Nexus pass 15; the full database suite passes 448 with 10 skipped. With the selector reverted, 6 fail.
+- **O1:** `patches/o1-actioned-observed-recommendation.patch` (applies to `9d0d04bff`). It adds the migration file `20261212110000_objective_actioned_observed_recommendation.sql`, applied only to disposable clusters.
+- **Reviewer:** `patches/nexus-goal-reviewer-factory.patch` (applies to the C1 intake tree `18eaec4c9`). Default off. This is Nexus factory evidence, not M1.
+- **F1b option:** `patches/f1b-option-bounded-refill-wait.patch`, Integration's bounded wait for a refill before commit. It is held for the connector limits owner's review.

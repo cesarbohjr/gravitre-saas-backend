@@ -1,0 +1,96 @@
+{
+  "label": "FIXTURE / disposable-stack qualification. Not M1 acceptance. Nothing pushed to development; no migration applied outside disposable clusters; no live provider or credential used.",
+  "directives": [
+    "7661247480",
+    "7661317207",
+    "7661385766",
+    "7661454346",
+    "7661598004"
+  ],
+  "development_base": {
+    "sha": "9d0d04bffe691ffb55e708e70bdcebdcb0f7c8fa",
+    "tree": "bb77ef361c1b2fe067da26a430956c7f6d38c8e0"
+  },
+  "F1_intake": {
+    "candidate": "Core dd794e46a419f1ceda8d8f5bd096d3f112f20a7f (cherry of 925d3313), cherry-picked onto development",
+    "intake_tree": "8fa878b3ae0421be73619cd8a07b7f3f2813cd9d",
+    "own_tests": "8 passed (test_freshservice_local_throttle_receipt_pg.py + test_connector_admission.py)",
+    "write_path_pg_suites": "94 passed (throttle, prewrite_binding, autonomous_full_dispatcher, write_invoke*, dispatch*, objective*, receipt*)",
+    "revert_control": "tool_service dispatch hook reverted: throttled case fails as [('uncertain', True)] instead of [('failed', False)]; ambiguous-after-dispatch control still passes (1 failed, 7 passed)",
+    "unit_suites": "PENDING",
+    "review_notes": [
+      "Admission is taken immediately before commit_run_write_dispatch; a decline releases the receipt failed and re-claimable; the executor spends the admitted token, so one token per provider request.",
+      "Admission applies only when the managed executor is the one that runs; cleared at each attempt start and after the loop.",
+      "A token taken before a refused commit is spent, not refunded (same as before)."
+    ],
+    "integration_alternative": "Integration's own 2dbcaaeb0 (tree de29c8bdb) is not proposed for F1. Its bounded wait (<=3 s) for refill before commit is kept only as the F1b option in patches/f1b-option-bounded-refill-wait.patch, for the connector limits owner.",
+    "F1b": "Open and separate: the sealed preflight GET takes the bucket's only token (capacity 1, refill 1/s), so with Core's F1 the first write attempt is refused (failed, re-claimable) rather than sent. Needs the limits owner's decision; no cap loosened, no token accounting bundled, no M1 claim from a fixture advanced past the refill."
+  },
+  "C1_intake": {
+    "selector": "3490c030dcec3154fe9bc2c83669c2717f1fdc07",
+    "test_head": "9e9b78ebdba664ec01c3a487c97faf5815acb15d",
+    "intake": "git merge 9e9b78eb onto development 9d0d04bff (clean); tree 18eaec4c9a884a37904288dba3833bcc3f785f52 (reproduced twice)",
+    "focused": "15 passed (test_c1_write_selection_pg.py + test_nexus_portable_goal.py, PostgREST binary local)",
+    "full_db_suite": "448 passed, 10 skipped",
+    "revert_control": "only the 3490c030 router hunk reverted: 6 failed, 9 passed (two-reads-then-write, lone read, pinned sole write, multi valid/sibling/absent)",
+    "code_review": "Candidates are invoke_tool steps whose action passes invoke_action_requires_write_approval and whose own just-created row is pending on this run; exactly one candidate is offered. PendingGoalStep, reviewer contract, approval and defaults unchanged.",
+    "relation_to_owner_verdict": "Independent of Nexus's owner ACCEPT (7661428794); same counts on a different tree (development-anchored merge)."
+  },
+  "O1": {
+    "patch": "patches/o1-actioned-observed-recommendation.patch",
+    "local_commit": "0aa5acf72 on development 9d0d04bff, tree df1169b28998aa0f69590360146a3e548a877d60",
+    "migration_file": "supabase/migrations/20261212110000_objective_actioned_observed_recommendation.sql (file only; applied to disposable clusters only)",
+    "design": "SECURITY DEFINER observed_recommendation_for_receipt(org, run, receipt), service_role only, returns the handoff's observed recommendation only when the receipt is the run's one committed completed receipt for its action, the run has exactly one handoff for that action, and the handoff observation matches its attestation (org, environment, decision, recommendation, action). Otherwise NULL. Lineage tables stay revoked. Bridge stamps intelligence_outcome_events.recommendation_id only with a bounded value; a failed read still records the ACTIONED row.",
+    "tests": "13 passed PG (10 lineage cases, role/revocation, bridge via RPC x2) + 14 bridge unit",
+    "regressions": "45 passed (receipt journey, route credit, O1, execution outcome); 82 passed (play results/evidence/outcome packs/attribution); 97 passed (tests/db -k objective|outcome|play|measure|credit|receipt)",
+    "negative_control": "attestation join removed from the migration: attestation_moved case fails",
+    "lint": "no new findings (outcomes.py 2, execution_outcome.py 3, same as base)",
+    "not_done": "VERIFIED and learning rows do not yet inherit recommendation_id from their ACTIONED row; A4 accepts the direct column or the run handoff."
+  },
+  "production_reviewer": {
+    "owner": "Platform Integration (sole implementer, 7661412921); Nexus design notes 7661428794, shortlist source 7661510651",
+    "patch": "patches/nexus-goal-reviewer-factory.patch",
+    "local_commit": "7740ff409 on C1 intake tree 18eaec4c9, tree e36b51202642f80617ab806c7347e82618623545",
+    "default": "off: installed only with NEXUS_GOAL_REVIEWER_ENABLED, NEXUS_GOAL_REVIEW_POLICY_VERSION and NEXUS_ATTESTOR_SUPABASE_KEY all set; else app.state.goal_recommendation_reviewer is None",
+    "shortlist_source": "goal_plans.proposed_steps of the execute claim's revision; ready steps' governed write actions once per (playKey, action); recommendation_id = objplan:<sha256(revision|playKey|action)[:40]>; selected = executed Play (play_runs.play_key) AND target action",
+    "fail_closed": [
+      "plan_revision_unavailable",
+      "executed_play_unavailable",
+      "plan_revision_mismatch",
+      "plan_environment_mismatch",
+      "selected_write_not_in_plan",
+      "no_qualifying_shortlist",
+      "missing_attestor_role",
+      "no_scoped_decision",
+      "not_attested",
+      "timeout",
+      "error"
+    ],
+    "disposable_stack": {
+      "harness": "real execute route + C1 + factory + DecisionIntelligenceService + model router logging + attestor RPC via PostgREST as gravitre_model_attestor + register_nexus_observed_handoff; scripted provider (httpx.MockTransport) and scripted scoped learner read",
+      "cases": {
+        "leads_valid": "2 genuine options; registered on the write's own pending row with the selected recommendation; verdict unconsented; 1 model call",
+        "leads_sibling": "model chose the other genuine option: 1 model call, 0 attestations, 0 registrations",
+        "sla_one_option": "1 option: no model call, nothing registered (fails closed as required)",
+        "no_attestor": "no model call, nothing registered",
+        "timeout": "provider called, review abandoned at 0.5 s, nothing attested or registered"
+      },
+      "always": "run stays pending its separate human approval; all step rows pending; no consent pins",
+      "result": "37 passed together with C1 + Nexus portable tests and 17 factory unit tests"
+    },
+    "negative_controls": {
+      "attestor check removed": "no_attestor fails",
+      "timeout removed": "timeout fails",
+      "selection by action only": "leads_valid, leads_sibling and two unit tests fail"
+    },
+    "defense_in_depth_note": "Removing the factory's 2-5 check alone would not register anything either: review_scoped_recommendation enforces 2-5 itself.",
+    "lint": "new files clean; main.py/config.py same finding count as base",
+    "attestor_configuration": "None exists in app code, config or CI (non-secret inspection). Provisioning requirement for production: (1) the PostgREST authenticator must be granted the existing NOLOGIN role gravitre_model_attestor (a managed-database grant: human approval under the migration runbook); (2) a credential whose role claim is gravitre_model_attestor, delivered as NEXUS_ATTESTOR_SUPABASE_KEY, never the service role key; (3) a scoped-learner policy version for objective:objective_review. None was requested, minted or borrowed.",
+    "M1_relation": "The approved MSP SLA Objective has one governed write option, so the reviewer correctly does nothing there; M1 reviewer evidence stays blocked on the founder's product decision (7661567900, 7661598004)."
+  },
+  "measurement_source_identity": {
+    "verdict_change": "A9_measurement_source_matches_write added to m1_acceptance.evaluate: each credited result must carry measurement_source {connector_id, environment, account, record_id} equal to the write's (receipt.connector_id, run.environment, stand-in write account, ticket in ACTIONED candidates); missing either side fails. 63 assertion tests pass (13 new).",
+    "gap_for_measurement_owner": "play_outcome_measurement.tool_reader builds its ToolContext with no connector_id and environment_name='production', and the reader receives only the record id; VERIFIED rows record no source identity. So today the contract cannot prove the measurement re-read the same account/environment/connector/record as the authorized write, and A9 fails on real rows until that is recorded and bound."
+  },
+  "egress": "Agent proxy refused api.openai.com once (during the concurrent F1 unit suite) and openaipublic.blob.core.windows.net x18 (first C1/Nexus run, tokenizer download attempt); none reached the network. Factory runs made no outbound attempt."
+}
