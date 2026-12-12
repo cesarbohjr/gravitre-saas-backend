@@ -231,8 +231,13 @@ def materialize_pack_canvas_graph(
     environment_name: str,
     steps: list[dict[str, Any]],
     created_by: str | None,
+    declared_parameters: set[str] | None = None,
 ) -> None:
-    """Persist builder nodes/edges via sync_builder_graph (same gate as canvas save)."""
+    """Persist builder nodes/edges via sync_builder_graph (same gate as canvas save).
+
+    ``declared_parameters``: the asset's published install and per-run inputs,
+    the same set install validation already accepted for these steps.
+    """
     from app.workflows.builder_sync import sync_builder_graph
 
     contract_nodes, contract_edges = steps_to_rich_contract(steps)
@@ -251,4 +256,5 @@ def materialize_pack_canvas_graph(
         nodes=contract_nodes,
         edges=builder_edges,
         created_by=created_by,
+        declared_parameters=declared_parameters,
     )
