@@ -818,6 +818,24 @@ def _build_agent_tool_specs() -> dict[str, AgentToolSpec]:
             always_available=False,
         ),
         AgentToolSpec(
+            name="assistant_objective_progress",
+            description=(
+                "Read verified progress on one of this workspace's Objectives (Goals). Without objectiveId, "
+                "lists the Objectives you may read. Read-only and valid for this turn only. Keep its states "
+                "apart: attributedToObjective is verified and credited; actionsAwaitingVerification is not a "
+                "result yet; verifiedWithoutReceipt is not credited; current is measured independently. "
+                "Never report unknown as zero."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {"objectiveId": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            invoke_action="assistant.objective_progress",
+            integration="platform",
+            always_available=False,
+        ),
+        AgentToolSpec(
             name="assistant_classify_domain",
             description="Classify a case using the organization's deployed, independently evaluated department model. The department and declared target must match the saved artifact; no base-model substitution is reported as trained inference.",
             parameters={"type":"object", "properties":{"department":{"type":"string"},"target":{"type":"string"},"prompt":{"type":"string","maxLength":8000}},
@@ -1881,6 +1899,20 @@ class ToolRegistry:
                 payload = assistant_tools_module.tool_analytics(
                     org_id, settings, user_id=user_id
                 )
+            elif tool_name == "assistant_objective_progress":
+                from app.services.cost_attribution import attribution_fields
+                from app.services.objective_progress_read import assistant_objective_progress
+
+                payload = await asyncio.to_thread(
+                    assistant_objective_progress,
+                    ctx.client,
+                    org_id=org_id,
+                    environment_name=ctx.environment_name,
+                    actor_id=user_id,
+                    conversation_id=getattr(ctx, "conversation_id", None),
+                    turn_id=getattr(ctx, "turn_id", None) or attribution_fields().get("turn_id"),
+                    objective_id=str(args.get("objectiveId") or args.get("objective_id") or "").strip() or None,
+                )
             elif tool_name == "assistant_classify_domain":
                 from app.ml.model_catalog import load_org_trained_catalog_model
                 from app.ml.inference_evidence import record_execution
@@ -1957,7 +1989,8 @@ class ToolRegistry:
             else:
                 return {"success": False, "tool": tool_name, "error": f"Unknown assistant tool: {tool_name}"}
             if payload.get("error"):
-                return {"success": False, "tool": tool_name, "result": payload, "error": payload.get("error")}
+                refused = {"error_code": payload["refusal"]} if payload.get("refusal") else {}
+                return {"success": False, "tool": tool_name, "result": payload, "error": payload.get("error"), **refused}
             return {"success": True, "tool": tool_name, "result": payload}
         except Exception as exc:  # noqa: BLE001
             logger.warning("assistant_platform_tool_failed tool=%s error=%s", tool_name, exc)

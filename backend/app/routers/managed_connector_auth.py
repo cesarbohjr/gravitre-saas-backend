@@ -205,6 +205,11 @@ def create_managed_auth_session(
     config.update({"managed_auth_pending": True, "managed_integration_id": spec.integration_id})
     if not spec.native_fallback or config.get("auth_provider") == "managed":
         config.update({"auth_type": "oauth", "auth_provider": "managed"})
+    if spec.vendor == "freshservice" and not config.get("freshservice_subdomain"):
+        # The original account pin for governed writes, from the validated input. An
+        # existing pin is never replaced, so authorizing another account later is
+        # refused at the pre-write check rather than silently re-pinned.
+        config["freshservice_subdomain"] = connection_config["subdomain"]
     connection_id = str(config.get("managed_connection_id") or "").strip() or None
     if connection_id:
         from app.connectors.nango_client import scoped_connection

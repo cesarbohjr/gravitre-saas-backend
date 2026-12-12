@@ -1,14 +1,15 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
-import { waitForManagedConnection, openManagedConnector } from "@/lib/managed-connector-auth"
+import { waitForManagedConnection, openManagedConnector, enterCredentialInHostedUI, HOSTED_CREDENTIAL_ENTRY } from "@/lib/managed-connector-auth"
 import { connectorsApi } from "@/lib/api"
 import { CONNECTOR_CATALOG, connectorVendorKey, isManagedConnectorVendor, isOAuthVendorKey } from "@/lib/connectors"
 
-const ui = vi.hoisted(() => ({ auth: vi.fn(), reconnect: vi.fn(), show: vi.fn(), options: vi.fn() }))
+const ui = vi.hoisted(() => ({ auth: vi.fn(), reconnect: vi.fn(), show: vi.fn(), options: vi.fn(), openConnectUI: vi.fn(), close: vi.fn() }))
 vi.mock("@/lib/api", () => ({ connectorsApi: { managedCatalog: vi.fn(), startManagedAuth: vi.fn(), managedAuthStatus: vi.fn() } }))
 vi.mock("@nangohq/frontend", () => ({ default: class {
   constructor(options: unknown) { ui.options(options) }
   auth = ui.auth
   reconnect = ui.reconnect
+  openConnectUI = ui.openConnectUI
 } }))
 vi.mock("@/lib/managed-oauth-dialog", () => ({ showManagedOAuthDialog: ui.show }))
 
@@ -74,9 +75,9 @@ describe("Gravitre headless OAuth", () => {
     expect(ui.reconnect).toHaveBeenCalledOnce()
     expect(ui.auth).not.toHaveBeenCalled()
   })
-  it("never opens a credentials form for non-interactive auth", async () => {
-    vi.mocked(connectorsApi.managedCatalog).mockResolvedValue({configured:true,connectors:[{vendor:"freshservice",authMode:"BASIC",available:true,actions:[],support:"actions_supported"}]})
-    await expect(openManagedConnector("freshservice",{name:"desk"})).rejects.toThrow("Sign-in authorization is not available")
+  it("never opens a credentials form for non-interactive auth (any BASIC provider but Freshservice)", async () => {
+    vi.mocked(connectorsApi.managedCatalog).mockResolvedValue({configured:true,connectors:[{vendor:"bamboohr",authMode:"BASIC",available:true,actions:[],support:"actions_supported"}]})
+    await expect(openManagedConnector("bamboohr",{name:"people"})).rejects.toThrow("Sign-in authorization is not available")
     expect(ui.show).not.toHaveBeenCalled()
     expect(connectorsApi.startManagedAuth).not.toHaveBeenCalled()
   })
@@ -89,4 +90,78 @@ it("blocks a provider with missing app setup even when the platform key is confi
   ]})
   await expect(openManagedConnector("okta",{name:"identity"})).rejects.toThrow("administrator setup")
   expect(connectorsApi.startManagedAuth).not.toHaveBeenCalled()
+})
+
+describe("Freshservice: hosted credential entry (Core's HOSTED_CREDENTIAL_ENTRY)", () => {
+  const session = {connectorId:"c9",sessionToken:"fs-session",attemptId:"fs-attempt",integrationId:"freshservice",reconnect:false,connectionConfig:{subdomain:"acme"}}
+  const field = {key:"subdomain",label:"Freshservice subdomain",required:true,pattern:"^[a-z0-9_-]+$",example:"subdomain"}
+  beforeEach(() => {
+    vi.mocked(connectorsApi.managedCatalog).mockResolvedValue({configured:true,connectors:[{vendor:"freshservice",authMode:"BASIC",available:true,inputFields:[field],actions:[],support:"actions_supported"}]})
+    vi.mocked(connectorsApi.startManagedAuth).mockResolvedValue(session)
+  })
+
+  it("admits only Freshservice, the same list as Core", () => {
+    expect([...HOSTED_CREDENTIAL_ENTRY]).toEqual(["freshservice"])
+  })
+
+  it("asks for the subdomain first, prepares Core's session with it, and opens Nango's hosted window instead of OAuth", async () => {
+    vi.mocked(connectorsApi.managedAuthStatus).mockResolvedValue({connected:true,status:"active",confirmedAttemptId:"fs-attempt"})
+    ui.openConnectUI.mockImplementation(({onEvent}) => { queueMicrotask(() => onEvent({type:"connect",payload:{}})); return {close:ui.close} })
+    ui.show.mockImplementation(async ({fields,initialSession,prepare,authorize,hostedCredentialEntry,providerName}) => {
+      expect(fields).toEqual([field])
+      expect(initialSession).toBeUndefined()
+      expect(hostedCredentialEntry).toBe(true)
+      expect(providerName).toBe("Freshservice")
+      await authorize(await prepare({subdomain:"acme"}))
+      return true
+    })
+    expect(await openManagedConnector("freshservice",{name:"Service desk"})).toBe(true)
+    expect(connectorsApi.startManagedAuth).toHaveBeenCalledWith("freshservice",{name:"Service desk",connectionConfig:{subdomain:"acme"}})
+    expect(ui.options).toHaveBeenCalledWith({connectSessionToken:"fs-session"})
+    expect(ui.openConnectUI).toHaveBeenCalledWith(expect.objectContaining({sessionToken:"fs-session"}))
+    expect(ui.auth).not.toHaveBeenCalled()
+    expect(ui.close).toHaveBeenCalled()
+    expect(connectorsApi.managedAuthStatus).toHaveBeenCalledWith("c9")
+  })
+
+  it("Nango's connect event alone is not 'connected': it waits for Core's webhook for this exact attempt", async () => {
+    // Real clock: the SDK is loaded by dynamic import, which a fake clock stalls. Two 1 s polls.
+    vi.mocked(connectorsApi.managedAuthStatus).mockResolvedValueOnce({connected:true,status:"active",confirmedAttemptId:"earlier"})
+      .mockResolvedValueOnce({connected:false,status:"pending_auth"})
+      .mockResolvedValueOnce({connected:true,status:"active",confirmedAttemptId:"fs-attempt"})
+    ui.openConnectUI.mockImplementation(({onEvent}) => { queueMicrotask(() => onEvent({type:"connect",payload:{}})); return {close:ui.close} })
+    let outcome: boolean | undefined
+    ui.show.mockImplementation(async ({prepare,authorize}) => { await authorize(await prepare({subdomain:"acme"})); return true })
+    const run = openManagedConnector("freshservice",{name:"desk"}).then((value) => { outcome = value })
+    await vi.waitFor(() => expect(connectorsApi.managedAuthStatus).toHaveBeenCalledTimes(2), {timeout: 3000})
+    expect(outcome).toBeUndefined()
+    await run
+    expect(outcome).toBe(true)
+    expect(connectorsApi.managedAuthStatus).toHaveBeenCalledTimes(3)
+  }, 10_000)
+
+  it("closing the hosted window cancels; an error there is a failure; neither polls Core", async () => {
+    ui.openConnectUI.mockImplementationOnce(({onEvent}) => { queueMicrotask(() => onEvent({type:"close"})); return {close:ui.close} })
+    await expect(enterCredentialInHostedUI({openConnectUI: ui.openConnectUI} as never, "t")).rejects.toEqual({type:"authorization_cancelled"})
+    ui.openConnectUI.mockImplementationOnce(({onEvent}) => { queueMicrotask(() => onEvent({type:"error",payload:{errorType:"unknown_error",errorMessage:"bad key"}})); return {close:ui.close} })
+    await expect(enterCredentialInHostedUI({openConnectUI: ui.openConnectUI} as never, "t")).rejects.toEqual({type:"hosted_entry_failed"})
+    expect(connectorsApi.managedAuthStatus).not.toHaveBeenCalled()
+  })
+
+  it("events after the first outcome are ignored (a later close never turns success into cancel)", async () => {
+    ui.openConnectUI.mockImplementationOnce(({onEvent}) => { queueMicrotask(() => { onEvent({type:"connect",payload:{}}); onEvent({type:"close"}) }); return {close:ui.close} })
+    await expect(enterCredentialInHostedUI({openConnectUI: ui.openConnectUI} as never, "t")).resolves.toBeUndefined()
+  })
+
+  it("Freshservice reported with any other non-interactive mode is still refused", async () => {
+    vi.mocked(connectorsApi.managedCatalog).mockResolvedValue({configured:true,connectors:[{vendor:"freshservice",authMode:"TWO_STEP",available:true,actions:[],support:"actions_supported"}]})
+    await expect(openManagedConnector("freshservice",{name:"desk"})).rejects.toThrow("Sign-in authorization is not available")
+    expect(ui.show).not.toHaveBeenCalled()
+  })
+
+  it("Freshservice that Core reports as not set up is refused before any session", async () => {
+    vi.mocked(connectorsApi.managedCatalog).mockResolvedValue({configured:true,connectors:[{vendor:"freshservice",authMode:"BASIC",available:false,setupReason:"integration_missing",actions:[],support:"actions_supported"}]})
+    await expect(openManagedConnector("freshservice",{name:"desk"})).rejects.toThrow("administrator setup")
+    expect(connectorsApi.startManagedAuth).not.toHaveBeenCalled()
+  })
 })

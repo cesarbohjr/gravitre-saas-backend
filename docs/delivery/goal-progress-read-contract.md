@@ -1,0 +1,97 @@
+# Governed Goal progress read (chat and Voice)
+
+Core contract for the read-only assistant tool `assistant_objective_progress`
+(display name `getObjectiveProgress`). Voice and chat call it through the same
+`ToolRegistry`. The Goals page calls `GET /api/goals/objectives/{id}/progress`.
+Both go through one gate, `app/services/objective_progress_read.py`, so they
+can't disagree about what a workspace may read.
+
+Evidence is fixture-only. It is not certification and makes no claim about a
+live provider or production.
+
+## Call
+
+- Arguments: `{"objectiveId": "<uuid>"}`. With no `objectiveId`, the tool lists
+  up to 10 Objectives this workspace may read, as
+  `objectives: [{objectiveId, statement, status}]`.
+- Offered in the `standard`, `reasoning` and `agent` modes. It is **not**
+  offered in `fast` mode, which serves Voice's light and medium turns. See
+  "Open seam" below.
+- Read-only: `is_write_action("assistant.objective_progress")` is false and the
+  call writes no rows.
+
+## Authorization: who, where, when
+
+The tool reads from the turn's `ToolContext` and never from model arguments:
+
+| Check | Source | Refusal (`error_code`) |
+|---|---|---|
+| Inside a conversation turn | `ctx.turn_id`, or the bound turn attribution | `no_current_turn` |
+| A signed-in, current member of the org | `ctx.actor_id` must be a user id with an `organization_members` row in `ctx.org_id`. `system` and agent actors are refused. | `actor_not_authorized` |
+| The Objective is in this org and environment | The same rule as the Goals route: a bound Objective needs its plan bound to the same environment, and that environment active under `ctx.environment_name` | `objective_not_found` (this code also covers an unknown or non-UUID id, so it never reveals whether the Objective exists) |
+| Not a promoted Objective | A promotion record holds measurement | `measurement_unavailable` (the route returns 409 for this case) |
+
+A refusal returns `success: false` with `error_code` set to the refusal and
+`result: {error, refusal, scope}`. It carries no numbers: no states, `current`,
+`target` or `metrics`.
+
+## Result
+
+```
+objectiveId, statement, status, metricKey, target, period,
+current, currentStatus, remaining, metrics,
+attributedToObjective, actionsAwaitingVerification, verifiedWithoutReceipt,
+resultStates, truthRule,
+scope: {environment, conversationId, turnId, readAt, cached: false}
+```
+
+Keep these states apart. Never add them together or speak one as another:
+
+| Field | Meaning | How to say it |
+|---|---|---|
+| `attributedToObjective` | `{metricKey: amount}` re-read from the source system and credited through a same-run durable receipt | A verified result for this Objective |
+| `actionsAwaitingVerification` | Count of actions approved or dispatched but not yet verified | "Still being confirmed". Never "done" or "improved". |
+| `verifiedWithoutReceipt` | Count of verified movements with no same-run receipt | Real, but not credited to this Objective |
+| `current` | The independently measured business metric | Where the metric stands, not what this Objective caused. `null` means unknown, never zero. |
+
+`plan` and `planHistory` are left out of the assistant result.
+
+## Freshness
+
+- The tool is never cached. A second call in the same turn sees new ledger rows.
+- A result is valid only for the turn and conversation that read it.
+  `progress_read_is_current(result, conversation_id=..., turn_id=...)` returns
+  false for a refusal, for another turn and for another conversation.
+- Voice should call it before speaking a number, and read again on a later turn
+  rather than reuse an earlier result.
+
+## Disposable fixtures
+
+- `backend/tests/db/test_play_route_objective_credit_pg.py`: the registered
+  Objective path (`POST /api/goals/objectives/{id}/execute`). It runs:
+  1. A distinct-reviewer approval. The requester is refused with 403
+     `requester`.
+  2. The worker's governed write with its durable receipt.
+  3. The real outcome finalizer and the independent measurement.
+  4. A read through `assistant_objective_progress` with the same
+     conversation and turn. That read matches the run's credited states, and
+     the manual-run entry stays uncredited.
+- `backend/tests/db/test_objective_progress_assistant_read_pg.py` covers:
+  - The pending, credited and uncredited states, each compared with the route.
+  - No cache.
+  - Turn and conversation binding.
+  - Listing.
+  - Nine refusals with no numbers.
+  - No writes.
+
+Neither fixture drives browser Voice. The registered browser M1 journey belongs
+to Integration.
+
+## Open seam
+
+Voice's light and medium turns run in `fast` mode, which offers only three
+tools, so a spoken Goal question on those tiers can't reach this read. Fixing
+that is a routing decision for whoever owns turn routing and the mode lists. It
+could be a goal-progress escalation like the existing run-history and schedules
+escalations in `agent_intelligence.py`, or adding the tool to `fast` mode. Core
+has not made that change.

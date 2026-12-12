@@ -85,7 +85,7 @@ Slice 6 checks: phone `vitest` 99 (9 new); `tsc -b`, `vite build`. Desktop is un
 | Uncertain send | Same rule as Ask: offline, the microphone isn't opened and nothing is sent. No answer: "may still have received what you said", never resent. A refusal shows Core's text. If the answer can't be played, it is still written. | `src/screens/Voice.tsx` |
 | Approvals | An answer waiting on approval shows "Waiting for approval" with a button to Approvals. Voice approves nothing. | `src/screens/Voice.tsx` |
 | Lifecycle | Each turn is numbered. Leaving Talk, switching workspace or signing out ends the turn: a late step makes no next request, adds no line and plays nothing. Going to the background drops a recording unsent, frees the microphone and stops playback. | `src/screens/Voice.tsx` |
-| Native | iOS: `NSMicrophoneUsageDescription` in `src-tauri/Info.ios.plist`, merged by the Tauri CLI. CSP: `media-src 'self' blob:` so the spoken answer can play. Android: `RECORD_AUDIO` goes in the generated Android project, which doesn't exist here (`tauri android init` needs the Android SDK). | `src-tauri/` |
+| Native | iOS: `NSMicrophoneUsageDescription` in `src-tauri/Info.ios.plist`, merged by the Tauri CLI. CSP: `media-src 'self' blob:` so the spoken answer can play. Android: `RECORD_AUDIO` is declared in the tracked Android project (`src-tauri/gen/android/app/src/main/AndroidManifest.xml`). | `src-tauri/` |
 
 Also fixed here: every phone screen re-read Core whenever the app re-rendered, because `stillCurrent` was a new function each render. It is now one function per workspace (`useMemo` on org and environment). The Talk app test caught it: `/api/voice/status` was read three times after one switch.
 
@@ -117,9 +117,10 @@ Run: `cd apps/mobile && PLAYWRIGHT_BROWSERS_PATH=<pinned browsers> npx playwrigh
 |---|---|---|
 | iOS build, simulator or device | NOT RUN | No Xcode or macOS in this container |
 | Microphone and playback on a real phone (iOS prompt, Android `RECORD_AUDIO`, MediaRecorder format accepted by `/api/voice/stt`) | NOT RUN | Needs a device; Android also needs the generated project |
-| Android build, emulator or device | NOT RUN | No Android SDK or NDK |
+| Android build | PASS (build only) | One tracked project (`src-tauri/gen/android`) builds both identities as debug APKs for arm64 (SDK 34, NDK 27.2): `tauri android build --debug --apk --target aarch64` gives `app.gravitre.mobile` ("Gravitre", `gravitre` scheme); adding `--config src-tauri/tauri.qa.conf.json --config "$(node qa/qa-csp.mjs)"` (the CSP for this build's QA origins) gives `app.gravitre.mobile.qa` ("Gravitre QA", `gravitre-qa` scheme). Gradle takes the identity from the config the Tauri CLI writes and refuses any other. Both request `RECORD_AUDIO`, contain no `qa/` harness code, and include the secure-store plugin. Unsigned, not distributed. |
+| Android emulator or device | NOT RUN | The cloud runner has no hardware acceleration (`/dev/kvm`), so the emulator can't boot. Needs a runner with KVM or a USB device. |
 | Keychain read-back on a real iPhone | NOT RUN | Needs a device or simulator |
-| Android secure storage | OPEN | keyring has no Android backend. The native commands refuse, so the app keeps the sign-in for one launch. A Keystore-backed store, via a Tauri plugin, is the next native slice. |
+| Android secure storage | BUILT, NOT RUN ON A DEVICE | `src-tauri/plugins/secure-store`: AES-256-GCM under a non-exportable Android Keystore key, ciphertext in app-private storage per app identity, bound to identity and name. A value that can't be decrypted is removed and reads as signed out. The plugin registers no page-facing commands; only `secret_*` calls it, after the identity and name checks (Rust unit tests). Not yet exercised on an emulator or device. |
 | `gravitre://` deep link registered by the OS | NOT RUN | Needs a device. Configured in `tauri.conf.json` under `plugins.deep-link.mobile` |
 | Signing, TestFlight, Play Console | NOT AUTHORIZED | No signing or distribution action is authorized |
 | Real sign-in against production | NOT AUTHORIZED | No live provider or customer data |

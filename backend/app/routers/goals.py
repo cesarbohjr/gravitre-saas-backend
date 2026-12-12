@@ -502,23 +502,19 @@ def get_objective_progress(
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, Any]:
-    from app.services.objective_capability_composer import load_objective, objective_progress
-    from app.services.objective_execution_scope import objective_environment_id
+    from app.services.objective_progress_read import (
+        MEASUREMENT_UNAVAILABLE,
+        ObjectiveReadRefused,
+        read_objective_progress,
+    )
 
     client = shared_service_client(settings, create_client)
-    org = _objective_org(org_id)
-    goal = load_objective(client, org, objective_id)
-    metrics = (goal or {}).get("success_metrics") or {}
-    if not goal or (
-        ((metrics.get("contract") or {}).get("environmentId") or metrics.get("promotion"))
-        and not objective_environment_id(client, org, environment_name, goal)
-    ):
-        raise HTTPException(status_code=404, detail="Objective not found")
-    if isinstance(metrics.get("promotion"), dict):
-        raise HTTPException(status_code=409, detail="Promoted Objective measurement is unavailable")
-    progress = objective_progress(client, org, objective_id)
-    if progress is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found")
+    try:
+        progress = read_objective_progress(client, _objective_org(org_id), environment_name, objective_id)
+    except ObjectiveReadRefused as refused:
+        if refused.code == MEASUREMENT_UNAVAILABLE:
+            raise HTTPException(status_code=409, detail="Promoted Objective measurement is unavailable") from None
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found") from None
     return progress
 
 

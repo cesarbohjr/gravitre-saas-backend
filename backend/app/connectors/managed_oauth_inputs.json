@@ -137,5 +137,14 @@
       "required": false,
       "pattern": "^[0-9]{10}$"
     }
+  ],
+  "freshservice": [
+    {
+      "key": "subdomain",
+      "label": "Freshservice subdomain",
+      "required": true,
+      "pattern": "^[a-z0-9_-]+$",
+      "example": "subdomain"
+    }
   ]
 }

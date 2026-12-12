@@ -54,7 +54,7 @@ async function open(page: Page, overrides: Overrides) {
 }
 
 /** The approval card: the heading sits in the card's first row. */
-const panel = (page: Page) => page.getByRole("heading", { level: 2, name: /approval required/ }).locator("xpath=../..")
+const panel = (page: Page) => page.getByRole("region", { name: "Your approval is needed" })
 const notice = (page: Page) => page.getByRole("status").filter({ hasText: "didn't get an answer" })
 
 async function expectHeld(page: Page, decisionCall: string) {
@@ -62,7 +62,7 @@ async function expectHeld(page: Page, decisionCall: string) {
   await expect(notice(page)).toBeVisible()
   await expect(notice(page)).toContainText("may or may not have gone through")
   await expect(notice(page)).toBeFocused()
-  for (const b of await panel(page).getByRole("button", { name: /^(Approve|Reject|Submit batch decisions)$/ }).all()) {
+  for (const b of await panel(page).getByRole("button", { name: /^(Approve|Approve and continue|Reject|Submit batch decisions)$/ }).all()) {
     await expect(b, "a decision offered again after an unconfirmed one").toBeDisabled()
   }
   // Nothing says it failed or succeeded.
@@ -77,8 +77,8 @@ test.describe("Run page: an unconfirmed approval decision", () => {
   test("execute approval: no answer from Core is held, announced and not offered again", async ({ page }, info) => {
     const call = `POST /api/approvals/${RUN}/approve`
     const errors = await open(page, { [`/api/runs/${RUN}`]: { body: runAt("pending_approval") }, [call]: TIMEOUT })
-    await expect(page.getByRole("heading", { level: 2, name: "Execute approval required" })).toBeVisible()
-    await panel(page).getByRole("button", { name: "Approve" }).click()
+    await expect(panel(page)).toContainText("This run needs an admin's approval before it can start.")
+    await panel(page).getByRole("button", { name: "Approve and continue" }).click()
     await expectHeld(page, call)
     await page.screenshot({ path: `e2e/front-journey/results/${info.project.name}-run-approval-unconfirmed.png` })
     expect(errors).toEqual([])
@@ -91,7 +91,7 @@ test.describe("Run page: an unconfirmed approval decision", () => {
       [`/api/workflows/runs/${RUN}/approval-batch`]: { body: { batch: null } },
       [call]: TIMEOUT,
     })
-    await expect(page.getByRole("heading", { level: 2, name: "In-graph approval required" })).toBeVisible()
+    await expect(panel(page)).toContainText("Approve to let the remaining steps run, or reject to stop the run here.")
     const reject = panel(page).getByRole("button", { name: "Reject" })
     await reject.focus()
     await page.keyboard.press("Enter")
@@ -121,11 +121,18 @@ test.describe("Run page: an unconfirmed approval decision", () => {
       [`/api/runs/${RUN}`]: { body: runAt("pending_approval") },
       [call]: { status: 403, body: { detail: "You can't approve this run" } },
     })
-    await panel(page).getByRole("button", { name: "Approve" }).click()
+    await panel(page).getByRole("button", { name: "Approve and continue" }).click()
     await expect(page.getByText("You can't approve this run")).toBeVisible()
     await expect(notice(page)).toHaveCount(0)
-    await expect(panel(page).getByRole("button", { name: "Approve" })).toBeEnabled()
+    await expect(panel(page).getByRole("button", { name: "Approve and continue" })).toBeEnabled()
     expect(await calls(page, call)).toBe(1)
     expect(errors).toEqual([])
+  })
+
+  test("a member sees who can decide and gets no Approve or Reject", async ({ page }) => {
+    await installOverrides(page, { ...persona.smbMember, [`GET /api/runs/${RUN}`]: { status: 200, body: runAt("pending_approval") } })
+    await page.goto("/e2e/shots/run-detail")
+    await expect(page.getByText("Only workspace admins can approve or reject this run.")).toBeVisible()
+    await expect(page.getByRole("button", { name: /^(Approve|Approve and continue|Reject|Submit batch decisions)$/ })).toHaveCount(0)
   })
 })

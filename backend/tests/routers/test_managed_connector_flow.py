@@ -182,9 +182,12 @@ async def test_non_oauth_cannot_create_session_even_with_ready_credentials(flow)
     app, store, _, session = flow
     before = deepcopy(store)
     async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
-        response = await client.post('/api/connectors/managed-auth/freshservice/session', json={'name': 'desk'})
+        response = await client.post('/api/connectors/managed-auth/gong/session', json={'name': 'calls'})
+        # Freshservice uses Nango's hosted credential entry, but only with a valid subdomain.
+        missing = await client.post('/api/connectors/managed-auth/freshservice/session', json={'name': 'desk'})
     assert response.status_code == 503 and store == before
     assert 'Sign-in authorization is not available' in response.text
+    assert missing.status_code == 400 and store == before
     session.assert_not_called()
 
 

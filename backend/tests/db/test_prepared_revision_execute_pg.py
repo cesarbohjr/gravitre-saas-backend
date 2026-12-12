@@ -37,7 +37,7 @@ def test_registered_execute_requires_exact_prepared_revision(monkeypatch):
         db.execute("INSERT INTO environments(id,org_id,name,is_active) VALUES (%s,%s,'synthetic',true)",(ENV,ORG))
         db.execute("INSERT INTO goals VALUES (%s,%s,'objective',%s,'planned')",(GOAL,ORG,Jsonb({"contract":{"environmentId":ENV}})))
         db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps) VALUES (%s,%s,%s,%s,%s)",(PLAN,ORG,GOAL,Jsonb({"revision":1,"environmentId":ENV}),Jsonb([{"playKey":"sla-rescue","capabilityActions":{"status":"freshservice.tickets.update_status"},"capabilityVendors":{"status":"freshservice"}}])))
-        db.execute("INSERT INTO connectors(id,org_id,environment,type,status,config) VALUES (%s,%s,'synthetic','freshservice','active',%s)",(connector,ORG,Jsonb({"auth_provider":"managed","freshservice_workspace_id":7,"freshservice_client_id":9})))
+        db.execute("INSERT INTO connectors(id,org_id,environment,type,status,config) VALUES (%s,%s,'synthetic','freshservice','active',%s)",(connector,ORG,Jsonb({"auth_provider":"managed","freshservice_workspace_id":7,"freshservice_client_id":9,"freshservice_subdomain":"acme-msp"})))
         db.execute("SET ROLE service_role")
         class Table(Query):
             def is_(self, key, value):

@@ -256,3 +256,22 @@ def test_play_entry_point_decides_objective_credit(entry, monkeypatch):
             assert actioned["metadata"]["governed_receipt"] is None
             assert progress["attributedToObjective"] == {}
             assert progress["verifiedWithoutReceipt"] == counted
+
+        # 4. The governed Goal read chat and Voice use reports the same run's states.
+        import asyncio
+
+        from app.services.objective_progress_read import progress_read_is_current
+        from app.services.tool_registry import ToolRegistry
+        from app.services.tool_types import ToolContext
+        from tests.db.test_objective_progress_assistant_read_pg import Client as ReadClient
+
+        ctx = ToolContext(settings=settings, client=ReadClient(db), org_id=ORG, actor_id=REVIEWER,
+                          environment_name="acceptance", conversation_id="voice-session", turn_id="turn-1")
+        spoken = asyncio.run(ToolRegistry().execute_tool(ctx=ctx, tool_name="assistant_objective_progress",
+                                                         args={"objectiveId": GOAL}))
+        assert spoken["success"] is True, spoken
+        read = spoken["result"]
+        for state in ("attributedToObjective", "actionsAwaitingVerification", "verifiedWithoutReceipt"):
+            assert read[state] == progress[state]
+        assert progress_read_is_current(read, conversation_id="voice-session", turn_id="turn-1")
+        assert not progress_read_is_current(read, conversation_id="voice-session", turn_id="turn-2")
