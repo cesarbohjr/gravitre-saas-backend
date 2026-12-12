@@ -235,6 +235,60 @@ def persist_confirmed_binding(
     return {"status": result["status"], "revisionId": revision_id}
 
 
+_INPUT_KEYS = ("params", "args", "paramSources", "param_sources")
+
+
+def _seal_graph_copies(
+    compiled: dict[str, Any], reviewed_inputs: dict[Any, dict[str, Any]], *,
+    bound_actions: set[str], foreign_connector: Any,
+) -> None:
+    """Give every ``graph.nodes`` copy of a bound step its reviewed step's sealed config.
+
+    The runtime executes ``graph.nodes`` (``_graph_from_run``), and
+    ``params_for_step`` lets ``param_sources`` win over ``params``. Builder and
+    Marketplace graphs store these steps as ``connector`` nodes, which
+    ``_iter_definition_steps`` does not classify, so sealing ``steps[]`` alone left
+    ``$TICKET_ID`` in what actually runs. Fail closed when a graph copy differs from
+    its reviewed step, has no reviewed step, or is a write the review did not see.
+    """
+    from app.core.safe_dict import safe_normalize_stored_dict
+    from app.services.canvas_write_gate import _invoke_action_from_step
+    from app.services.catalog_write_authority import (
+        invoke_action_requires_write_approval,
+    )
+
+    graph = compiled.get("graph")
+    nodes = graph.get("nodes") if isinstance(graph, dict) else None
+    if not isinstance(nodes, list):
+        return
+    sealed = {
+        step.get("id"): step["config"] for step in compiled.get("steps") or []
+        if isinstance(step, dict) and isinstance(step.get("config"), dict)
+        and _invoke_action_from_step(step) in bound_actions
+    }
+    for node in nodes:
+        config = node.get("config") if isinstance(node, dict) else None
+        if not isinstance(config, dict):
+            continue
+        node_action = str(config.get("action") or config.get("tool_action") or "").strip()
+        if node_action not in bound_actions:
+            if node_action and invoke_action_requires_write_approval(node_action):
+                raise CapabilityBindingRequired("The workflow graph contains a write outside the reviewed step")
+            continue
+        reviewed = sealed.get(node.get("id"))
+        if reviewed is None or str(reviewed.get("action") or reviewed.get("tool_action") or "").strip() != node_action:
+            raise CapabilityBindingRequired("The workflow graph does not match its reviewed steps")
+        if config is reviewed:
+            continue
+        if ({key: config.get(key) or None for key in _INPUT_KEYS} != reviewed_inputs.get(node.get("id"))
+                or foreign_connector(config)):
+            raise CapabilityBindingRequired("The workflow graph changed the reviewed step inputs")
+        for key in _INPUT_KEYS:
+            config.pop(key, None)
+        config["params"] = safe_normalize_stored_dict(reviewed, key="params")
+        config["connector_id"] = reviewed["connector_id"]
+
+
 def compile_objective_approval_candidate(
     *, scope: BindingScope, prepared_plan: dict[str, Any], definition: dict[str, Any],
 ) -> dict[str, Any]:
@@ -244,6 +298,7 @@ def compile_objective_approval_candidate(
     step grants no approval and does not allow a draft to dispatch.
     """
     from copy import deepcopy
+
     from app.services.canvas_write_gate import _iter_definition_steps, _invoke_action_from_step
     from app.services.workflow_approval_scope import seal_approval_scope
     from app.services.write_approval_fingerprints import write_target_fingerprint
@@ -298,6 +353,15 @@ def compile_objective_approval_candidate(
         except (TypeError, ValueError):
             return True
 
+    read_actions = {"freshservice.tickets.get", "freshservice.tickets.activities"}
+    # The reviewed steps' inputs before sealing; each graph copy must match them.
+    reviewed_inputs = {
+        step.get("id"): {key: step["config"].get(key) or None for key in _INPUT_KEYS}
+        for step in compiled.get("steps") or []
+        if isinstance(step, dict) and isinstance(step.get("config"), dict)
+        and _invoke_action_from_step(step) in read_actions | {action}
+    }
+
     for step in nodes:
         config = step.get("config")
         if (not isinstance(config, dict) or config.get("params") or config.get("args")
@@ -311,7 +375,6 @@ def compile_objective_approval_candidate(
     # The existing SLA Rescue workflow reads the same ticket before its
     # approved write. Do not leave those reads to ambient parameters or the
     # provider's default connector selection.
-    read_actions = {"freshservice.tickets.get", "freshservice.tickets.activities"}
     for step in _iter_definition_steps(compiled):
         read_action = _invoke_action_from_step(step)
         if read_action not in read_actions:
@@ -330,6 +393,9 @@ def compile_objective_approval_candidate(
             config["params"]["include"] = "stats"
         config["connector_id"] = args["connector_id"]
         config.pop("param_sources")
+
+    _seal_graph_copies(compiled, reviewed_inputs, bound_actions=read_actions | {action},
+                       foreign_connector=foreign_connector)
 
     # The existing approval digest covers this metadata and the materialized
     # definition. Posting the returned metadata is not a valid execute request.

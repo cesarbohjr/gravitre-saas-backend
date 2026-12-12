@@ -904,6 +904,17 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
             else:
                 code = ERROR_CODE_STEP_FAILED
                 message = "Step execution failed"
+                from app.workflows.handlers import ToolStepFailedError
+
+                if isinstance(exc, ToolStepFailedError) and exc.reason_code:
+                    # Non-sensitive cause for operators and clients: the connector's
+                    # reason code only, never its message or the call's arguments.
+                    message = f"Step execution failed ({exc.reason_code})"
+                logger.warning(
+                    "workflow_step_failed run_id=%s step_id=%s step_type=%s action=%s reason=%s error_type=%s",
+                    ctx.run_id, step_id, step_type, getattr(exc, "action", None),
+                    getattr(exc, "reason_code", None), type(exc).__name__,
+                )
                 if "rag" in step_type.lower():
                     code, message = ERROR_CODE_RAG_UNAVAILABLE, "Retrieval temporarily unavailable"
                 elif "slack" in step_type.lower():

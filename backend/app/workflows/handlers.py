@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from app.config import Settings
@@ -31,6 +32,24 @@ from app.services.unified_retrieval_service import (
 )
 from app.workflows.constants import OUTPUT_SNAPSHOT_MAX_BYTES
 from app.workflows.registry import StepContext, StepHandler, register_handler
+
+
+_REASON_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+
+
+class ToolStepFailedError(RuntimeError):
+    """A connector call the step made was refused or failed.
+
+    Carries the action and the connector's own reason code (e.g. ``PARAMETER_UNRESOLVED``)
+    when it is a plain identifier, so the run can say why without exposing the
+    provider's message or the call's arguments. Still a ``RuntimeError``.
+    """
+
+    def __init__(self, message: str, *, action: str, reason_code: object = None) -> None:
+        super().__init__(message)
+        self.action = action
+        code = str(reason_code or "")
+        self.reason_code = code if _REASON_CODE.fullmatch(code) else None
 
 
 def _truncate_output_snapshot(data: dict[str, Any]) -> dict[str, Any]:
@@ -304,7 +323,8 @@ class InvokeToolHandler(StepHandler):
                     },
                 )
             detail = str(result.error_message or result.error_code or "tool invoke failed")
-            raise RuntimeError(f"{resolved_action} failed: {detail}")
+            raise ToolStepFailedError(f"{resolved_action} failed: {detail}", action=str(resolved_action),
+                                      reason_code=result.error_code)
 
         from app.services.connector_output_refs import enrich_invoke_tool_snapshot
 
