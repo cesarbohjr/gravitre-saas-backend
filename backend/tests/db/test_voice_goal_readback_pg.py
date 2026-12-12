@@ -27,8 +27,9 @@ def test_voice_speaks_each_stage_of_the_same_run_apart(monkeypatch):
         assert eo._record_play_actioned_result(client, event, "completed", "2026-12-08T10:00:01Z") is True
 
         pending = render_goal_progress(core._read(client), conversation_id=core.CONV)
+        # Pending is per measurement (Core 3974b89f): the recipe owes 5 per ticket.
         assert pending == (
-            "1 action is still being confirmed, so I'm not counting it yet. "
+            "5 measurements are still being confirmed, so I'm not counting them yet. "
             "I don't have an independent measurement of tickets resolved within SLA yet."
         )
 
@@ -43,10 +44,9 @@ def test_voice_speaks_each_stage_of_the_same_run_apart(monkeypatch):
         assert credited is not None
         assert credited.startswith("Verified and credited to this goal: 1 tickets resolved within SLA.")
         assert "aren't credited" not in credited and "isn't credited" not in credited
-        # Routed to Core (#638): after the credit, Core's read still reports
-        # actionsAwaitingVerification=1 for the same run. Voice speaks what the
-        # read says and adds nothing up; this pins today's read until Core rules.
-        assert "1 action is still being confirmed" in credited
+        # Core 3974b89f settled the earlier finding: what is still due is the
+        # action's undecided measurements, said as measurements, never actions.
+        assert "action" not in credited
 
         db.execute("""UPDATE intelligence_outcome_events SET workflow_run_id=%s
                       WHERE metadata->>'verification_state'='VERIFIED SUCCESS'""", (str(UUID(int=398)),))
@@ -61,3 +61,82 @@ def test_voice_speaks_each_stage_of_the_same_run_apart(monkeypatch):
         # A refusal (not a member) is spoken from Core's copy, with no numbers.
         refused = render_goal_progress(core._read(client, actor_id=core.OUTSIDER), conversation_id=core.CONV)
         assert refused == "Objective progress needs a signed-in member of this organization."
+
+
+@requires_pg
+def test_voice_speaks_partial_and_terminal_measurements_from_cores_fixture(monkeypatch):
+    """Core's per-measurement fixture (3974b89f), read through the registered tool.
+
+    Action A and an unrelated action B of the same Goal. A is credited on one
+    measurement while others stay due, then its window closes and the rest end
+    without credit. Voice says measurements, never a count of actions, and
+    says closed-without-credit as final.
+    """
+    import asyncio
+
+    from app.config import get_settings
+    from app.services.tool_registry import ToolRegistry
+    from app.services.tool_types import ToolContext
+    from tests.db import test_objective_pending_per_measurement_pg as pm
+
+    with pm.pg_cluster(pm.DDL, "CREATE TABLE organizations(id uuid PRIMARY KEY);",
+                       "CREATE TABLE organization_members(org_id uuid, user_id uuid, role text);",
+                       *pm._ledger_sql()) as pg, pm.psycopg.connect(
+            host=pg.host, port=pg.port, dbname="postgres", user="postgres", autocommit=True) as db:
+        db.execute("INSERT INTO organizations VALUES (%s)", (pm.ORG,))
+        db.execute("INSERT INTO organization_members VALUES (%s,%s,'member')", (pm.ORG, core.ACTOR))
+        db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)", (pm.ENV, pm.ORG))
+        db.execute("INSERT INTO goals VALUES (%s,%s,'objective',%s,'active')", (pm.GOAL, pm.ORG, pm.Jsonb(
+            {"contract": {"environmentId": pm.ENV, "metricKey": "tickets_resolved_within_sla"}})))
+        db.execute("ALTER TABLE goals ADD COLUMN created_at timestamptz DEFAULT '2026-12-01'")
+        db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps) VALUES (%s,%s,%s,%s,'[]')",
+                   (pm.PLAN, pm.ORG, pm.GOAL, pm.Jsonb({"revision": 1, "environmentId": pm.ENV})))
+        pm._run(db, pm.RUN_A, pm.RECEIPT_A, pm.TICKET_A)
+        pm._run(db, pm.RUN_B, pm.RECEIPT_B, pm.TICKET_B)
+        client = core.Client(db)
+        monkeypatch.setattr("app.services.cognitive_metrics.get_org_metric_semantics", lambda *_: {})
+        monkeypatch.setattr("app.services.business_metrics_service.compute_business_metrics",
+                            lambda *_a, **_k: {"metrics": []})
+        ctx = ToolContext(settings=get_settings(), client=client, org_id=pm.ORG, actor_id=core.ACTOR,
+                          environment_name="synthetic", conversation_id=core.CONV, turn_id="turn-1")
+
+        def said():
+            out = asyncio.run(ToolRegistry().execute_tool(ctx=ctx, tool_name="assistant_objective_progress",
+                                                          args={"objectiveId": pm.GOAL}))
+            assert out["success"] is True, out
+            line = render_goal_progress(out, conversation_id=core.CONV)
+            assert line is not None
+            assert "action" not in line, "a count of actions beside a credit sounds like more actions"
+            return out["result"], line
+
+        a = pm._actioned(client, db, pm.RUN_A, pm.TICKET_A)
+        pm._actioned(client, db, pm.RUN_B, pm.TICKET_B)
+        owed = len(pm.REQUIRED)
+
+        read, line = said()  # 1. dispatched only
+        assert line.startswith(f"{2 * owed} measurements are still being confirmed")
+        assert "Verified and credited" not in line and "closed without credit" not in line
+
+        pm._decide_one(client, a, "tickets_resolved_within_sla")  # 2. partial
+        read, line = said()
+        assert read["actionsAwaitingVerification"] == 2
+        assert line.startswith("Verified and credited to this goal: 1 tickets resolved within SLA. "
+                               f"{2 * owed - 1} measurements are still being confirmed")
+
+        now = pm.datetime(2026, 12, 9, tzinfo=pm.timezone.utc)
+        row = {**a, "created_at": (now - pm.timedelta(hours=12)).isoformat()}
+        pm.measurement.measure_actioned_row(client, pm.ORG, row, reader=pm._resolved_ticket, now=now)  # 4.
+        read, line = said()
+        pending = read["measurementsAwaitingVerification"]
+        assert f"{pending} measurement" in line and "1 tickets resolved within SLA." in line
+        assert "mttr" not in line and "240" not in line, "only the goal's own metric is said as its result"
+
+        late = now + pm.timedelta(days=pm.RECIPE.measure_window_days + 1)  # 5. window closes
+        pm.measurement.measure_actioned_row(client, pm.ORG, row, reader=pm._resolved_ticket, now=late)
+        read, line = said()
+        closed = read["measurementsClosedWithoutCredit"]
+        assert read["measurementsAwaitingVerification"] == owed and closed >= 1
+        assert f"{owed} measurements are still being confirmed" in line  # B's, still due
+        noun = "measurement" if closed == 1 else "measurements"
+        assert f"{closed} {noun} closed without credit, and that's final." in line
+        assert line.index("Verified and credited") < line.index("still being confirmed") < line.index("closed without")

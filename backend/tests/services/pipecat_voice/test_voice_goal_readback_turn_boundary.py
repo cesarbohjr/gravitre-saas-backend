@@ -4,7 +4,7 @@ Drives the real ``GravitreCognitiveLLMService.process_frame`` turn path (the
 same LLMContextFrame entry Pipecat uses) with a scripted brain, with
 voice_answer_first_v1 off and on. Turn 1 starts a governed Goal read; the user
 cuts in before (or just after) its result arrives; turn 2 then makes its own
-read. Turn 1's read carries numbers turn 2's does not (7 pending, 40 measured),
+read. Turn 1's read carries numbers turn 2's does not (7 measurements pending, 40 measured),
 so any leak into what is said is visible. A current-turn read must still be
 spoken. Disposable and provider-free: an unverified case, not an observed one.
 """
@@ -26,16 +26,17 @@ from app.services.pipecat_voice.cognitive_llm import GravitreCognitiveLLMService
 pytestmark = pytest.mark.usefixtures("scripted_voice_external_sources")
 
 CONV = "00000000-0000-4000-8000-0000000000c1"
-TURN1_LINE = "7 actions are still being confirmed"
+TURN1_LINE = "7 measurements are still being confirmed"
 TURN1_MEASURE = "stands at 40"
-TURN2_LINE = "1 action is still being confirmed"
+TURN2_LINE = "1 measurement is still being confirmed"
 
 
 def _goal_read(turn: str, *, pending: int, current: Any) -> dict[str, Any]:
     return {"success": True, "tool": "assistant_objective_progress", "result": {
         "objectiveId": "00000000-0000-0000-0000-000000000004", "statement": None, "status": "active",
         "metricKey": "tickets_resolved_within_sla", "target": None, "period": "month", "current": current,
-        "attributedToObjective": {}, "actionsAwaitingVerification": pending, "verifiedWithoutReceipt": 0,
+        "attributedToObjective": {}, "actionsAwaitingVerification": 1, "measurementsAwaitingVerification": pending,
+        "measurementsClosedWithoutCredit": 0, "verifiedWithoutReceipt": 0,
         "scope": {"environment": "synthetic", "conversationId": CONV, "turnId": turn, "cached": False}}}
 
 

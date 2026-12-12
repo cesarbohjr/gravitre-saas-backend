@@ -144,6 +144,57 @@ def test_only_the_goals_own_metric_is_said_as_its_result() -> None:
     assert "240" not in other
 
 
+# ---- per-measurement pending (Core 3974b89f) ---------------------------------
+
+
+def test_pending_is_said_per_measurement_never_as_actions() -> None:
+    line = render_goal_progress(
+        _read(attributedToObjective={"tickets_resolved_within_sla": 1.0}, actionsAwaitingVerification=2,
+              measurementsAwaitingVerification=9, measurementsClosedWithoutCredit=0),
+        conversation_id=CONV,
+    )
+    assert line == (
+        "Verified and credited to this goal: 1 tickets resolved within SLA. "
+        "9 measurements are still being confirmed, so I'm not counting them yet. "
+        "I don't have an independent measurement of tickets resolved within SLA yet."
+    )
+    assert "action" not in line
+
+
+def test_closed_without_credit_is_final_and_apart_from_pending() -> None:
+    line = render_goal_progress(
+        _read(attributedToObjective={"tickets_resolved_within_sla": 1.0}, actionsAwaitingVerification=1,
+              measurementsAwaitingVerification=5, measurementsClosedWithoutCredit=1),
+        conversation_id=CONV,
+    )
+    assert line is not None
+    assert "5 measurements are still being confirmed" in line
+    assert "1 measurement closed without credit, and that's final." in line
+    assert _numbers(line) == ["1", "5", "1"]
+
+
+def test_nothing_pending_and_nothing_closed_says_neither() -> None:
+    line = render_goal_progress(
+        _read(attributedToObjective={"tickets_resolved_within_sla": 2.0}, actionsAwaitingVerification=0,
+              measurementsAwaitingVerification=0, measurementsClosedWithoutCredit=0, current=12),
+        conversation_id=CONV,
+    )
+    assert line == ("Verified and credited to this goal: 2 tickets resolved within SLA. "
+                    "Measured independently, tickets resolved within SLA stands at 12.")
+
+
+def test_only_terminal_no_credit_is_not_said_as_nothing_verified_pending() -> None:
+    line = render_goal_progress(
+        _read(measurementsAwaitingVerification=0, measurementsClosedWithoutCredit=5), conversation_id=CONV)
+    assert line is not None and line.startswith("5 measurements closed without credit, and that's final.")
+    assert "still being confirmed" not in line
+
+
+def test_an_older_read_without_measurement_counts_falls_back_to_actions() -> None:
+    line = render_goal_progress(_read(actionsAwaitingVerification=1), conversation_id=CONV)
+    assert line is not None and line.startswith("1 action is still being confirmed")
+
+
 # ---- call site: the tool's real output reaches TTS as the governed line ------
 
 

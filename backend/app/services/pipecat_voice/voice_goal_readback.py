@@ -1,11 +1,15 @@
 """Spoken readback of the governed Goal progress read (Core's ``assistant_objective_progress``).
 
-Core's read keeps four things apart (``docs/delivery/goal-progress-read-contract.md``):
+Core's read keeps these apart (``docs/delivery/goal-progress-read-contract.md``):
 
 * ``attributedToObjective``: verified in the source system and credited through a
   same-run durable receipt -> said as verified and credited;
-* ``actionsAwaitingVerification``: approved or dispatched, not yet verified ->
-  "still being confirmed", never "done" or "improved";
+* ``measurementsAwaitingVerification``: required measurements not decided yet
+  -> "still being confirmed", never "done" or "improved" (pending is per
+  measurement since Core 3974b89f; ``actionsAwaitingVerification`` is said
+  only when an older read lacks the measurement count);
+* ``measurementsClosedWithoutCredit``: decided with no credit -> final, never
+  pending;
 * ``verifiedWithoutReceipt``: real movement with no same-run receipt -> said as
   not credited to this goal;
 * ``current``: the independently measured metric -> where it stands, not what
@@ -48,6 +52,12 @@ def _number(value: Any) -> str | None:
     if float(value).is_integer():
         return f"{int(value):,}"
     return f"{value:,.2f}".rstrip("0").rstrip(".")
+
+
+def _count(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
 
 
 def _metric_words(metric_key: Any) -> str:
@@ -110,11 +120,28 @@ def render_goal_progress(output: Any, *, conversation_id: str | None) -> str | N
         parts.append(f"Verified and credited to this goal: {own} {metric}.")
     elif any(_number(v) is not None and v for v in credited.values()):
         parts.append(f"Verified results were credited to this goal, but none yet in {metric}.")
-    pending = result.get("actionsAwaitingVerification")
-    if isinstance(pending, int) and not isinstance(pending, bool) and pending > 0:
+    pending_measurements = _count(result.get("measurementsAwaitingVerification"))
+    if pending_measurements is not None:
+        # Core 3974b89f: pending is per measurement. One action can be credited
+        # on one metric and still owe another, so measurements are said, never
+        # actions: a count of actions beside a credit sounds like more actions.
+        if pending_measurements > 0:
+            parts.append(
+                f"{pending_measurements} {_plural(pending_measurements, 'measurement is', 'measurements are')} "
+                f"still being confirmed, so I'm not counting {_plural(pending_measurements, 'it', 'them')} yet."
+            )
+    else:
+        pending = _count(result.get("actionsAwaitingVerification"))
+        if pending:
+            parts.append(
+                f"{pending} {_plural(pending, 'action is', 'actions are')} still being confirmed, "
+                f"so I'm not counting {_plural(pending, 'it', 'them')} yet."
+            )
+    closed = _count(result.get("measurementsClosedWithoutCredit"))
+    if closed:
         parts.append(
-            f"{pending} {_plural(pending, 'action is', 'actions are')} still being confirmed, "
-            f"so I'm not counting {_plural(pending, 'it', 'them')} yet."
+            f"{closed} {_plural(closed, 'measurement', 'measurements')} closed without credit, "
+            f"and that's final."
         )
     uncredited = result.get("verifiedWithoutReceipt")
     if isinstance(uncredited, int) and not isinstance(uncredited, bool) and uncredited > 0:
