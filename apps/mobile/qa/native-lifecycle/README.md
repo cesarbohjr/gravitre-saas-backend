@@ -1,16 +1,19 @@
 # Native sign-in lifecycle qualification (QA builds only)
 
-`scenarios.ts` defines four cases on Core's existing companion handoff contract:
+`scenarios.ts` defines five cases on Core's existing companion handoff contract:
 
 1. **Cold callback after restart.** Start sign-in, end the app's process, then open the app cold from the sign-in link.
 2. **One-time redemption.** Copies of the link, opened warm or cold, call Core no more.
 3. **Sign-out, then relaunch.** After both, the app is signed out with nothing in secure storage.
-4. **QA/production separation.** A production `gravitre://` link is ignored. A QA link that names production origins can't point the app at production.
+4. **Interrupted or expired sign-in, then recovery.** The person starts sign-in, the process ends while the browser is open, and they come back after the 5-minute limit (`advanceClock`). The app is not waiting any more: it says the sign-in ended and offers to start again, with nothing stored and no call to Core. A late link for the abandoned sign-in is not redeemed. A handoff Core has already expired (410) is asked for once, never retried, and ends the same way. Starting again then signs in with exactly one more redemption, on the build's own origins.
+5. **QA/production separation.** A production `gravitre://` link is ignored. A QA link that names production origins can't point the app at production.
 
 The cases run against any `LifecycleHost`:
 
 - **Browser tier.** `src/__tests__/native-lifecycle-harness.test.tsx` runs the real App in jsdom, with a simulated process restart. This is browser evidence, not native evidence.
 - **Native drivers.** iOS simulator or Android emulator. None exists yet, because no native runner has been attached to qualify one.
+
+A native driver implements `advanceClock` by moving the simulator or emulator clock (for example `adb shell date` on a rooted emulator image, or the host clock for the iOS simulator) and putting it back afterwards.
 
 ## Run
 
