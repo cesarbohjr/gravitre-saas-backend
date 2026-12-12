@@ -102,3 +102,39 @@ def test_observed_the_free_form_opening_is_not_governed():
 @pytest.mark.xfail(strict=True, reason="answer-first drops the governed line once a free-form answer has begun")
 def test_with_answer_first_the_governed_line_is_still_heard(state):
     assert GOVERNED[state] in _said(state, NEUTRAL, answer_first=True)
+
+
+ANSWER_AFTER_READ = "Here's the picture on your SLA goal."
+
+
+def _said_read_first(state: str, *, answer_first: bool) -> str:
+    """The read returns first; the model's answer follows within the result-line grace."""
+    service, said = tb._service(answer_first)
+
+    async def stream():
+        yield tb._start("t1")
+        await asyncio.sleep(0.05)
+        yield tb._output("t1", _read(state))
+        await asyncio.sleep(0.3)
+        yield _delta(ANSWER_AFTER_READ)
+        yield AssistantStreamComplete(full_content=ANSWER_AFTER_READ, tool_results=[], react_result=None,
+                                      model="test")
+
+    async def body() -> None:
+        service._test_turn_no["n"] = 1  # type: ignore[attr-defined]
+        await service.process_frame(tb._frame("How is my SLA goal doing?"), FrameDirection.DOWNSTREAM)
+
+    tb._run(service, [stream], body)
+    return " ".join(text.strip() for _n, text in said if text.strip())
+
+
+@pytest.mark.parametrize("state", list(GOVERNED))
+def test_read_first_each_state_is_said_with_answer_first_off(state):
+    line = _said_read_first(state, answer_first=False)
+    assert GOVERNED[state] in line and line.endswith(ANSWER_AFTER_READ), line
+
+
+@pytest.mark.parametrize("state", list(GOVERNED))
+@pytest.mark.xfail(strict=True, reason="answer-first drops the governed line when the answer follows within the grace")
+def test_read_first_the_governed_line_is_still_heard_with_answer_first(state):
+    assert GOVERNED[state] in _said_read_first(state, answer_first=True)
