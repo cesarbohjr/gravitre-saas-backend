@@ -92,7 +92,36 @@ def test_a_workspace_metric_is_never_said_as_goal_credit_or_a_reached_target(cas
     assert "240" not in line and "mttr" not in line.lower()
 
 
-@pytest.mark.xfail(strict=True, reason="baseline drops the metric's unit (66.67, target 10); wording candidate pending")
 def test_the_measured_value_carries_its_unit_like_the_web_headline():
     # Web headline: "66.7% of 10%".
     assert "SLA compliance stands at 66.7 percent, against a target of 10 percent." in _spoken("partial")
+
+
+def _spoken_with(metric_key: str, current, target, metrics) -> str:
+    result = {"objectiveId": "goal-u", "statement": "", "status": "active", "metricKey": metric_key,
+              "current": current, "target": target, "metrics": metrics, "attributedToObjective": {},
+              "measurementsAwaitingVerification": 0, "actionsAwaitingVerification": 0,
+              "measurementsClosedWithoutCredit": 0, "verifiedWithoutReceipt": 0,
+              "scope": {"environment": "synthetic", "conversationId": CONV, "turnId": "turn-1",
+                        "readAt": datetime.now(timezone.utc).isoformat(), "cached": False}}
+    line = render_goal_progress({"success": True, "tool": "assistant_objective_progress", "result": result,
+                                 "data": result}, conversation_id=CONV)
+    assert line is not None
+    return line
+
+
+@pytest.mark.parametrize(("unit", "current", "target", "said"), [
+    ("minutes", 1, 30, "stands at 1 minute, against a target of 30 minutes."),
+    ("minutes", 42.5, None, "stands at 42.5 minutes."),
+    ("days", 2, 1, "stands at 2 days, against a target of 1 day."),
+    ("count", 7, 10, "stands at 7, against a target of 10."),
+])
+def test_the_unit_comes_only_from_cores_metric_entry(unit, current, target, said):
+    line = _spoken_with("mttr", current, target, [{"metricKey": "mttr", "value": current, "unit": unit}])
+    assert line.endswith(said), line
+
+
+def test_no_unit_is_said_without_cores_entry_for_this_metric():
+    assert _spoken_with("mttr", 7, 10, []).endswith("stands at 7, against a target of 10.")
+    other = [{"metricKey": "sla_compliance", "value": 7, "unit": "percent"}]
+    assert _spoken_with("mttr", 7, 10, other).endswith("stands at 7, against a target of 10.")
