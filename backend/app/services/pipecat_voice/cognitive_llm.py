@@ -1715,6 +1715,9 @@ class GravitreCognitiveLLMService(LLMService):
         last_stop_poll = time.perf_counter()
         # Set when the turn is stopped mid-stream: nothing left over is said.
         turn_stopped = False
+        # A governed Goal result held by answer-first (voice_goal_readback):
+        # said just before the answer instead of being dropped by it.
+        governed_line: str | None = None
         self._start_answer_first()
 
         def _tool_call_running(call_id: str) -> Callable[[], bool] | None:
@@ -1887,6 +1890,20 @@ class GravitreCognitiveLLMService(LLMService):
                         held_write_result = asyncio.ensure_future(
                             self._speak_unless_answered(narration, WRITE_RESULT_LINE_HOLD_S)
                         )
+                    elif self._answer_first is not None and is_goal_progress_tool(tool_name):
+                        if self._answer_started:
+                            # The answer has begun: say what is buffered, then
+                            # the governed line, now; never dropped.
+                            pending_answer = self._sanitize_for_tts(text_buffer)
+                            text_buffer = ""
+                            if pending_answer:
+                                await self._push_spoken_text(pending_answer)
+                            await self._speak_narration(narration, ANSWER)
+                        else:
+                            # Held for the usual grace; a cut or stop drops it
+                            # unsaid, an answer that begins says it first.
+                            governed_line = narration
+                            self._answer_first.enqueue(narration, PROGRESS, hold_s=RESULT_LINE_GRACE_S)
                     elif self._answer_first is not None:
                         # A result line waits briefly: the answer usually
                         # follows, and then the line is not needed. A write's
@@ -1921,6 +1938,12 @@ class GravitreCognitiveLLMService(LLMService):
             if len(answer_so_far) < _ASIDE_ANSWER_CHARS:
                 self._task_progress["answer"] = (answer_so_far + delta)[:_ASIDE_ANSWER_CHARS]
             client_delta = client_text_filter.feed(delta)
+            if client_delta and governed_line is not None and self._answer_first is not None:
+                # The current-turn Goal read is said before the answer that follows it,
+                # in the transcript and in speech, and never dropped with held lines.
+                if self._answer_first.withdraw(governed_line):
+                    await self._speak_narration_now(governed_line, ANSWER)
+                governed_line = None
             if client_delta:
                 await self.push_frame(
                     OutputTransportMessageUrgentFrame(
@@ -1986,6 +2009,9 @@ class GravitreCognitiveLLMService(LLMService):
                 if trace is not None:
                     trace.note("first_speakable", first_speakable_chunk_at)
             if self._answer_first is not None:
+                if governed_line is not None and self._answer_first.withdraw(governed_line):
+                    await self._speak_narration_now(governed_line, ANSWER)
+                governed_line = None
                 self._answer_first.mark_answer_ready()
             await self._push_spoken_text(tail)
             if tts_requested_at is None:

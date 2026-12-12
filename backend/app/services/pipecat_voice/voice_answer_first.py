@@ -301,6 +301,20 @@ class AnswerFirstSpeech:
             except (TimeoutError, asyncio.TimeoutError):
                 pass
 
+    def withdraw(self, text: str) -> bool:
+        """Take one held line back unsaid; True when it was still held.
+
+        For a line the caller says itself when the answer begins (a governed
+        Goal result) instead of letting the answer drop it. A line already
+        released, or dropped by a stop, is not held, so it is never said twice
+        or late.
+        """
+        for i, line in enumerate(self._pending):
+            if line.text == text:
+                del self._pending[i]
+                return True
+        return False
+
     def discard(self) -> int:
         """The turn was stopped: drop every held line unsaid."""
         dropped = len(self._pending)
