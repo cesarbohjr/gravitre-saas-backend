@@ -462,6 +462,10 @@ export interface RunDetailResponse {
     isRetryable?: boolean
     /** May be string[], a JSON string, or a parsed object from older writers. */
     logs?: string[] | string | Record<string, unknown> | null
+    /** Optional, additive (Core): "interrupted" marks a historical attempt whose stored status is still "running". */
+    attemptDisposition?: "interrupted" | null
+    /** Optional, additive (Core): id of the later attempt of the same step that replaced this one. Not a result. */
+    supersededBy?: string | null
   }>
 }
 

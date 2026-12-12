@@ -9,7 +9,7 @@
  *
  * For each platform it first checks the native prerequisites. A missing prerequisite is reported as
  * "blocked" with what is missing; nothing is ever reported as passed without having run natively.
- * The browser tier (the same four cases against the real App in jsdom) runs everywhere and is
+ * The browser tier (the same five cases against the real App in jsdom) runs everywhere and is
  * reported separately as browser evidence, never as native evidence.
  *
  * The report holds only statuses, check names, counts and origins: no token, refresh token or verifier.
@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const app = join(here, "..", "..")
-const CASES = ["cold_callback_after_restart", "one_time_redemption", "sign_out_then_relaunch", "qa_production_origin_separation"]
+const CASES = ["cold_callback_after_restart", "one_time_redemption", "sign_out_then_relaunch", "interrupted_sign_in_recovery", "qa_production_origin_separation"]
 const PRODUCTION_ORIGINS = ["https://gravitre.app", "https://api.gravitre.app", "https://www.gravitre.app"]
 
 function arg(name, fallback) {

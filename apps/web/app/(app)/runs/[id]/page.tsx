@@ -33,6 +33,7 @@ import {
   Copy,
   ExternalLink,
   ShieldCheck,
+  History,
 } from "lucide-react"
 import { fetcher } from "@/lib/fetcher"
 import { approvalsApi, runsApi, workflowsApi } from "@/lib/api"
@@ -80,6 +81,7 @@ import {
 } from "@/lib/runs/run-outcome-story"
 import { EvidenceChip, grammarToneForStepStatus } from "@/components/gravitre/creative-grammar"
 import type { ApprovalBatchView, RunCompensationSummary, RunDetailResponse, RunStatus } from "@/types/api"
+import { INTERRUPTED_ATTEMPT_LABEL, interruptedAttemptNote, isInterruptedAttempt, supersededByOf } from "@/lib/runs/step-attempt"
 import "@/components/workspace/ops-v4.css"
 import "@/components/workspace/automate-v1.css"
 import "@/components/runs/run-outcome.css"
@@ -151,7 +153,9 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
       id: step.id,
       name: step.name || "Step",
       stepType: step.stepType || undefined,
-      status: normalizeStepStatus(step.status),
+      // Core keeps an interrupted attempt's stored status as "running"; its optional disposition says it's history.
+      status: isInterruptedAttempt(step) ? ("interrupted" as const) : normalizeStepStatus(step.status),
+      supersededBy: supersededByOf(step),
       duration,
       startedAt: formatTimestamp(started),
       logs: logs.length > 0 ? logs : undefined,
@@ -162,7 +166,9 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
     }
   })
 
-  const stepsCompleted = steps.filter((s) => s.status === "completed" || s.status === "skipped").length
+  // An interrupted attempt is history, replaced by a later attempt of the same step: it isn't a step of its own.
+  const countedSteps = steps.filter((s) => s.status !== "interrupted")
+  const stepsCompleted = countedSteps.filter((s) => s.status === "completed" || s.status === "skipped").length
   const durationMs = rawRun.durationMs ?? rawRun.duration_ms ?? null
   const parameters = (rawRun.parameters ?? {}) as Record<string, unknown>
   const definition = (rawRun.definitionSnapshot ?? rawRun.definition_snapshot ?? {}) as Record<
@@ -188,7 +194,7 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
       duration: formatDurationMs(durationMs),
       recordsProcessed: reportedCount(rawRun.recordsProcessed ?? rawRun.records_processed),
       stepsCompleted,
-      stepsTotal: steps.length,
+      stepsTotal: countedSteps.length,
       errorMessage: String(rawRun.errorMessage ?? rawRun.error ?? rawRun.error_message ?? "") || undefined,
       startedAt: formatTimestamp(rawRun.startedAt ?? rawRun.started_at ?? rawRun.created_at),
       isChatOrchestration,
@@ -206,6 +212,7 @@ const stepStatusIcons = {
   pending: Clock,
   skipped: Pause,
   awaiting_approval: Clock,
+  interrupted: History,
 }
 
 const stepStatusColors: Record<StepStatus, string> = {
@@ -215,6 +222,7 @@ const stepStatusColors: Record<StepStatus, string> = {
   pending: "text-warning",
   skipped: "text-muted-foreground",
   awaiting_approval: "text-warning",
+  interrupted: "text-muted-foreground",
 }
 
 export default function RunDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -1048,8 +1056,10 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                     const rejectedHere = run.status === "rejected" && step.stepType?.toLowerCase() === "approval" &&
                       ["pending", "awaiting_approval"].includes(step.status)
                     const tone = rejectedHere ? "red" : stepTone(step.status)
+                    const interrupted = step.status === "interrupted"
+                    const laterAttempt = interrupted && step.supersededBy ? steps.find((s) => s.id === step.supersededBy) : undefined
                     return (
-                      <li key={step.id} className="ro-step">
+                      <li key={step.id} id={`run-step-${step.id}`} className="ro-step" data-attempt={interrupted ? "interrupted" : undefined}>
                         <span className={cn("ro-num", tone)} aria-hidden>
                           {step.status === "completed" ? <CheckCircle className="h-4 w-4" /> : index + 1}
                         </span>
@@ -1062,6 +1072,17 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                           {detail.action ? <span className="act">{detail.action}</span> : null}
                           {detail.summary ? <p className="sum">{detail.summary}</p> : null}
                           {detail.honesty ? <span className="warn">{detail.honesty}</span> : null}
+                          {interrupted ? (
+                            <p className="sum" data-testid="interrupted-attempt-note">
+                              {interruptedAttemptNote(!!step.supersededBy)}
+                              {laterAttempt ? (
+                                <>
+                                  {" "}
+                                  <a href={`#run-step-${laterAttempt.id}`}>Go to the later attempt</a>
+                                </>
+                              ) : null}
+                            </p>
+                          ) : null}
                         </div>
                         <div className="side">
                           <span className={cn("ov-pill", tone)}>{rejectedHere ? "Rejected" : STEP_STATUS_LABELS[step.status]}</span>
@@ -1424,6 +1445,7 @@ const STEP_STATUS_LABELS: Record<StepStatus, string> = {
   pending: "Not started",
   skipped: "Skipped",
   awaiting_approval: "Needs approval",
+  interrupted: INTERRUPTED_ATTEMPT_LABEL,
 }
 
 function stepTone(status: StepStatus): "green" | "amber" | "red" | "neutral" {
