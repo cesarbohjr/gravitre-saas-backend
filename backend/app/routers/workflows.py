@@ -21,6 +21,7 @@ from app.billing.service import (
     require_feature,
     require_limit,
 )
+from app.middleware.entitlements import resolve_entitlements
 from app.services.connector_fixture_service import (
     ConnectorFixtureError,
     delete_connector_fixture,
