@@ -49,3 +49,18 @@ Uses Core's provider-free Nango/Freshservice stand-in (`backend/tests/e2e/nango_
 - First failing step: **2**. `POST /api/connectors/managed-auth/freshservice/session` returns 503 `INTERACTIVE_OAUTH_UNAVAILABLE`. Freshservice is a BASIC Nango provider; Core connectors owns this, plus a product decision.
 - Diagnostics D1–D5 (not the customer path) confirm fail-closed readiness: `EXTERNAL_CONNECTION_REQUIRED`, ACT WITH APPROVAL refused 409, Marketplace connector blocker only, nothing started, stand-in saw no connection, read or write.
 - Receipt: issue #638 comment 7647583238.
+
+## M1 acceptance assertions (test-only, synthetic records)
+
+FIXTURE: these qualify the assertions. They are not M1 acceptance.
+
+- **Candidate:** `bae00423d` / tree `3d76e7adc`, which is development `090b1c62` plus two test-only files and no product change.
+- **Verdict:** `m1_acceptance.evaluate(readback)` decides A1–A8 from raw rows and does not import the product. It returns `assertions_pass` and `m1_accepted` separately. Only a registered readback, with no `JOURNEY_SELFTEST_*` switch and a candidate SHA and tree, can be accepted.
+- **Tests:** `test_m1_acceptance_assertions.py` has 42 cases:
+  - the positive case;
+  - the directive's three negatives: approval without a receipt, missing independent measurement, duplicate credit;
+  - replay drift;
+  - binding and independence negatives;
+  - a cross-check against the product's `credit_objective_results`.
+- **Real rows:** `m1_readback_check.py` runs the verdict on disposable rows. The self-test matrix's runs fail only A1, because the run ends `verification_inconclusive` (Core F2).
+- **Evidence:** full results and the receipts still needed from owners are in `m1-acceptance-assertions.json`.

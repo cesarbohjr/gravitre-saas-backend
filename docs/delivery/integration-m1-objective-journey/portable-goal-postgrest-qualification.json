@@ -1,0 +1,25 @@
+{
+  "kind": "Portable Goal PostgREST qualification (disposable, test-only)",
+  "directive": "#638 comment 7659390798",
+  "tree": {
+    "head_local": "59e74b9798cb309010adfa813893b2ef0474e172",
+    "tree": "e0cc316af3b0e62300160857bc8457d496142269"
+  },
+  "postgrest_binary": {
+    "source": "copied from the local Supabase stack's postgrest/postgrest:v16.4 container",
+    "version": "16.4",
+    "sha256": "d6e3dd25b08b1ba0a953b9c834b465c3c20ba24c37a4cce076574f208a662ae6"
+  },
+  "env": {
+    "GRAVITRE_POSTGREST_BIN": "<path to that binary>",
+    "GRAVITRE_PG_LOOPBACK": "1 (required: PostgREST connects over 127.0.0.1:54329; without it the harness listens on a unix socket and the cases fail 'disposable PostgREST unavailable')",
+    "proxy": "deny proxy, egress 0"
+  },
+  "suite": "backend/tests/db/test_nexus_portable_goal.py (3 cases)",
+  "result": {
+    "passed": 3,
+    "failed": 0,
+    "skipped": 0,
+    "egress": 0
+  }
+}

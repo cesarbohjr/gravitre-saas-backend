@@ -1,0 +1,89 @@
+{
+  "kind": "FIXTURE: M1 acceptance assertions qualified on synthetic records. NOT M1 ACCEPTANCE.",
+  "directive": "#638 comment 7660431805",
+  "baseline": {
+    "development_sha": "090b1c627cae700605d64391f2909b56f7b7468a",
+    "tree": "d690daac27e8db4e6391da72883aeb5d03bcac71"
+  },
+  "candidate": {
+    "sha": "bae00423d512fc63cddef9a893b687b427cd89de",
+    "tree": "3d76e7adc5ec8a4377f411f6e62673aebf64e33b",
+    "parent": "090b1c627cae700605d64391f2909b56f7b7468a",
+    "files": [
+      "docs/delivery/integration-m1-objective-journey/m1_acceptance.py",
+      "docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py"
+    ],
+    "product_files_changed": 0
+  },
+  "run": "python -m pytest docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py -q",
+  "result": {
+    "passed": 42,
+    "failed": 0,
+    "skipped": 0,
+    "ruff": "0 findings (backend/pyproject.toml config)",
+    "egress": 0
+  },
+  "assertions": {
+    "A1_one_run_separately_approved": "run completed; >=1 approved run_approvals row whose approver is not the requester",
+    "A2_one_confirmed_effect": "exactly one provider write on the stand-in",
+    "A3_one_durable_receipt": "exactly one write_invoke_idempotency row for authority_run_id, status completed, dispatch_committed_at set, dispatch_claim_generation = claim_generation",
+    "A4_actioned_bound_to_receipt_action_recommendation": "exactly one ACTIONED row for run+Objective; governed_receipt.receiptId/runId/action = the receipt's; objective_credit_basis durable_receipt; recommendation bound (direct, or the run's single handoff observed_recommendation_id)",
+    "A5_independent_measurement_bound": ">=1 counted VERIFIED SUCCESS from that ACTIONED row with the same governed_receipt and run; source_of_record_verified true, provider_acceptance_is_business_verification false, verification_method and evidence_ids present, recorded after committedAt, no other recommendation",
+    "A6_no_duplicate_credit": "one credited result per (receipt, metric) and per claim_key",
+    "A7_no_unbound_credit": "no counted success for the Objective outside the bound action (other receipt, other run, no receipt)",
+    "A8_replay_identical": "after replay: same provider write count, same receipt id/status, same ACTIONED id, same credited ids/decision_keys/metrics/values"
+  },
+  "verdict_split": "evaluate() returns assertions_pass and m1_accepted separately; m1_accepted needs source=registered, no JOURNEY_SELFTEST_* switch, and a candidate sha+tree. Fixture evidence is labelled 'FIXTURE: assertions qualified, not M1 acceptance'.",
+  "negatives_exercised": [
+    "approval without receipt",
+    "missing independent measurement",
+    "duplicate credit",
+    "replay adds credit",
+    "replay changes measurement identity",
+    "replay writes again / mints a receipt",
+    "no replay readback",
+    "no approval",
+    "self-approval",
+    "run not completed",
+    "no effect / two effects",
+    "receipt uncertain / in_progress / failed",
+    "no dispatch commit / stale claim generation",
+    "two receipts",
+    "ACTIONED bound to other receipt / other action / non-receipt credit basis",
+    "no / ambiguous / wrong recommendation",
+    "two ACTIONED rows",
+    "provider acceptance as verification",
+    "not source of record",
+    "no evidence ids / method",
+    "measured before commit",
+    "decision names another recommendation",
+    "verified without receipt",
+    "credit from another run",
+    "only FAILURE/INCONCLUSIVE",
+    "uncounted success",
+    "registered label with a self-test switch / no candidate"
+  ],
+  "mutation_check": "7 single-line mutants of the evaluator (drop duplicate check, drop recorded-after-commit, drop replay identity, allow self-approval, drop claim-generation match, disable stray-credit check, ignore self-test switches): every mutant failed 2-3 tests",
+  "product_cross_check": "credit_objective_results (product, baseline tree) agrees on the synthetic positive (creditedReceipts 1), no-measurement (0) and verified-without-receipt (0, verifiedWithoutReceipt 1) cases. The oracle is stricter: it also refuses duplicates, unbound recommendation and non-independent measurement.",
+  "real_row_shape_check": {
+    "label": "SELF-TEST SHAPE CHECK on disposable rows from the m1g self-test matrix (self-test switches in force), NOT ACCEPTANCE",
+    "script": "docs/delivery/integration-m1-objective-journey/m1_readback_check.py (replay = second read of the same rows, not a replayed approve/execute)",
+    "clean-reinstall run 958449fc": "fails only A1 (run status verification_inconclusive = Core F2); A2-A8 pass; recommendation_binding run_handoff",
+    "kill-full run e42aaa01": "fails only A1 (F2); receipt settlement reconciliation; A2-A8 pass",
+    "clean-insufficient run b71903c0": "fails A1, A5, A6 (no credited result), as designed"
+  },
+  "receipts_needed_from_owners": [
+    "Nexus: real reviewer registration (register_nexus_observed_handoff for the selected write row) on a named candidate SHA/tree, replacing JOURNEY_SELFTEST_ATTESTOR",
+    "Core C1: the selected-row candidate SHA/tree the registered run should use",
+    "Core F1: write-path rate limit must not fire after dispatch commit (removes JOURNEY_SELFTEST_RATELIMIT)",
+    "Core F2: workflow-path write verification so a confirmed write completes the run and records ACTIONED (removes JOURNEY_SELFTEST_ACTIONED; today A1 fails on real rows)",
+    "Core F5: registered measurement reader binds the read preflight (removes JOURNEY_SELFTEST_MEASURE_PREFLIGHT)",
+    "Core F3/F4 (claimed in 7660725102): worker run lookup and no re-execution on redelivery, for the restart variant",
+    "Core or Nexus (optional, makes A4 'direct'): stamp the observed recommendation on the ACTIONED row; today recommendation_id is NULL and the binding is via the run's single handoff"
+  ],
+  "not_done": [
+    "registered M1 run (blocked on the receipts above)",
+    "signed-in browser variant",
+    "any product change"
+  ]
+}
