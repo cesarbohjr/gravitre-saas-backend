@@ -22,7 +22,7 @@ nango, nango_state = fixture.start(secret=SECRET, signing_key=SIGNING,
 nango_base = f"http://127.0.0.1:{nango.server_address[1]}"
 for name, value in {"SUPABASE_URL": base, "SUPABASE_SERVICE_ROLE_KEY": config["SERVICE_ROLE_KEY"],
                     "SUPABASE_ANON_KEY": config["ANON_KEY"], "SUPABASE_JWT_SECRET": config["JWT_SECRET"],
-                    "DISABLE_CONNECTORS": "true", "STRIPE_SECRET_KEY": "", "APP_ENV": "dev",
+                    "DISABLE_CONNECTORS": "false" if os.environ.get("JOURNEY_CONNECTORS") == "on" else "true", "STRIPE_SECRET_KEY": "", "APP_ENV": "dev",
                     "NANGO_API_BASE_URL": nango_base, "NANGO_SECRET_KEY": SECRET,
                     "NANGO_WEBHOOK_SIGNING_KEY": SIGNING}.items():
     os.environ[name] = value
@@ -39,6 +39,31 @@ for r in (organizations_router, msp_router, connectors.connectors_router, manage
           goals.router, plays.router, workflows.router, marketplace.router):
     api.include_router(r)
 http = TestClient(api, raise_server_exceptions=False)
+
+if os.environ.get("JOURNEY_DIAG") == "1":
+    # Diagnostic only: record the exception active when a step is marked failed (product code unchanged).
+    import traceback as _tb
+    STEP_FAILURES = []
+    import app.workflows.execute as _ex, app.workflows.execution_engine_runtime as _rt
+    for _mod in (_ex, _rt):
+        if hasattr(_mod, "update_step"):
+            _orig = _mod.update_step
+            def _wrapped(*a, _orig=_orig, **k):
+                if str(k.get("status")) == "failed" and sys.exc_info()[0] is not None:
+                    STEP_FAILURES.append(_tb.format_exc()[-2500:])
+                    print("STEP_FAILURE_TRACE", STEP_FAILURES[-1])
+                return _orig(*a, **k)
+            _mod.update_step = _wrapped
+    import app.workflows.handlers as _h
+    _orig_pfs = _h.params_for_step
+    def _pfs(kind, cfg, parameters, **k):
+        out = _orig_pfs(kind, cfg, parameters, **k)
+        if kind == "invoke_tool":
+            print("PARAMS_FOR_STEP", json.dumps({"action": (cfg or {}).get("action") or (cfg or {}).get("tool_action"),
+                  "cfg_params": (cfg or {}).get("params"), "param_sources": (cfg or {}).get("param_sources"),
+                  "connector_id": (cfg or {}).get("connector_id"), "run_parameters": parameters, "resolved": out}, default=str))
+        return out
+    _h.params_for_step = _pfs
 
 # Serve the same registered app over HTTP so the stand-in's signed webhook reaches the real handler.
 import asyncio, socket, threading, time  # noqa: E401,E402
@@ -148,6 +173,10 @@ from supabase import create_client as _sb  # noqa: E402
 from app.workflows.policy import resolve_policy  # noqa: E402
 from app.workflows.repository import get_workflow_def  # noqa: E402
 from app.plays.workflow_bindings import play_binding_for_workflow  # noqa: E402
+try:
+    from app.plays.workflow_bindings import stored_play_binding  # noqa: E402  (what execution reads, Core af99a999)
+except ImportError:
+    stored_play_binding = None
 svc = _sb(base, config["SERVICE_ROLE_KEY"])
 
 
@@ -157,7 +186,10 @@ def execution_view(org):
     for row in svc.table("workflow_defs").select("id,name").eq("org_id", org).execute().data or []:
         wf = get_workflow_def(svc, org, row["id"])
         out[row["id"]] = {"name": row["name"], "required_approvals": resolve_policy(svc, org, row["id"], "execute")[0],
-                          "play_link": (play_binding_for_workflow(wf or {}, expected_play_key="sla-rescue") or {}).get("key")}
+                          "play_link": ((stored_play_binding(svc, org, row["id"], expected_play_key="sla-rescue")
+                                         if stored_play_binding else play_binding_for_workflow(wf or {}, expected_play_key="sla-rescue"))
+                                        or {}).get("key"),
+                          "contract_mirror_play_link": (play_binding_for_workflow(wf or {}, expected_play_key="sla-rescue") or {}).get("key")}
     return out
 
 
@@ -199,7 +231,7 @@ if REINSTALL:
     gate("R2 effective approval requirement >= 1 (policy function execution uses)",
          wid_r and after.get(wid_r, {}).get("required_approvals", 0) >= 1,
          {"after_interrupt": mid.get(wid_r, {}).get("required_approvals"), "after_retry": after.get(wid_r, {}).get("required_approvals")})
-    gate("R3 Play link readable through the repository execution uses (get_workflow_def)",
+    gate("R3 Play link readable through the function execution uses",
          wid_r and after.get(wid_r, {}).get("play_link") == "sla-rescue", {"play_link": after.get(wid_r, {}).get("play_link")})
     gate("R4 other workflows' effective policies unchanged",
          bool(before) and all(after.get(k, {}).get("required_approvals") == v["required_approvals"] for k, v in before.items()),
@@ -290,8 +322,22 @@ step("6c1 execute with the stale pre-confirmation revision (expect 409)", http.p
 executed = step("6c execute objective with the prepared revision (client owner)", http.post(
                 f"/api/goals/objectives/{oid}/execute", headers={**client_auth, "Idempotency-Key": "m1-" + oid},
                 json={"revisionId": conf["revisionId"]}), ok=lambda x: x.is_success and x.json().get("started"))
-first = executed["started"][0]
-run_id = first.get("runId") or first.get("run_id") or first.get("workflowRunId") or first.get("id")
+sla = next(x for x in executed["steps"] if x.get("playKey") == "sla-rescue")
+log.append({"execute_sla_step": sla})
+def _awaiting(body):
+    return [r for r in (body.get("runs") or []) if r.get("status") in ("awaiting_approval", "pending_approval")
+            or r.get("approval_status") in ("pending", "awaiting", "required")]
+runs = step("6d reviewer finds the run awaiting approval (runs list)", http.get(
+    "/api/workflows/runs", headers=reviewer_auth, params={"workflow_id": wid}),
+    ok=lambda x: x.is_success and len(_awaiting(x.json())) == 1)
+log.append({"runs_seen": [{k: r.get(k) for k in ("id", "status", "approval_status", "required_approvals", "environment")}
+                          for r in runs.get("runs") or []]})
+print("RUNS_SEEN", log[-1]["runs_seen"])
+pending_runs = _awaiting(runs)
+run_id = pending_runs[0]["id"]
+log.append({"fixture_before_approval": nango_state.snapshot()})
+step("6e no provider write before approval (stand-in)", type("R", (), {"is_success": True, "status_code": 200,
+     "json": lambda self=None: {"writes": nango_state.snapshot()["writes"]}})(), ok=lambda x: x.json()["writes"] == [])
 step("7a requester approves own run (expect 403)", http.post(f"/api/workflows/runs/{run_id}/approve",
      headers=client_auth, json={}), ok=lambda x: x.status_code == 403)
 step("7b distinct reviewer approves", http.post(f"/api/workflows/runs/{run_id}/approve", headers=reviewer_auth, json={}))
@@ -305,4 +351,7 @@ with psycopg.connect(config["DB_URL"], autocommit=True) as db:
     run_row = db.execute("SELECT status, approval_status FROM workflow_runs WHERE id = %s", (run_id,)).fetchone()
 log.append({"readback": {"receipts": list(receipts), "run": list(run_row)}})
 print("READBACK", receipts, run_row)
+if run_row and run_row[0] != "completed" or not receipts or receipts[0] == 0:
+    finish(f"FIRST_BREAK: 8 approved run ended {run_row} with {receipts[0] if receipts else 0} write receipts; "
+           f"stand-in writes={len(nango_state.snapshot()['writes'])}", 2)
 finish("REACHED 8 (governed write); see readback and fixture writes", 0)
