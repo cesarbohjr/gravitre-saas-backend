@@ -173,6 +173,7 @@ def tool_reader(client: Any, org_id: str, settings: Any = None, *, environment_n
             "baseline": (baseline.data if baseline.success and baseline.connector_id == connector_id else None) if baseline is not None else None,
         }
 
+    read._requires_scoped_observations = True
     return read
 
 
@@ -482,6 +483,14 @@ def measure_actioned_row(
             summary.exceptions.append({"outcomeId": actioned_id, "kind": "read_failed", "message": str(exc)[:300]})
             continue
         if recipe_uses_observations(recipe) and isinstance(record, dict):
+            # The default reader has a bound connector, but observation operands
+            # currently have only organization-level provenance. Do not combine
+            # these with a scoped source read until their scope can be proven.
+            if getattr(reader, "_requires_scoped_observations", False):
+                summary.pending += len(open_contributions)
+                summary.exceptions.append({"outcomeId": actioned_id, "kind": "evidence_gap",
+                                           "message": "observation environment/connector provenance unavailable"})
+                continue
             record = {
                 **record,
                 "observations": observation_operands(
