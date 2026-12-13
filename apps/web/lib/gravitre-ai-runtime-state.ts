@@ -162,3 +162,15 @@ export function withLifecycleEvidence(
     ...(result.governed_write || invoke ? { governed_write: true } : {}),
   }
 }
+
+/**
+ * A stored execution result worth putting on screen after a history or voice-turn refresh. A
+ * write that answered only `{ success, message }` still counts: dropping it would leave the
+ * previous turn's result (often "completed") on screen while Core is verifying this one (F-01).
+ */
+export function isDisplayableStoredResult(stored: ChatExecutionResult | null | undefined): stored is ChatExecutionResult {
+  if (!stored || typeof stored !== "object") return false
+  return Boolean(
+    stored.artifacts?.length || stored.body || stored.title || typeof stored.success === "boolean" || stored.lifecycle_envelope,
+  )
+}

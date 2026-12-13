@@ -324,3 +324,34 @@ Launch-critical journey for #638. Development baseline: `303875c` (Clients chang
 3. **Hosted evidence.** None, by role (owner: release owner).
 4. **Installed desktop.** None (owner: release owner).
 5. **Assistive technology.** No screen-reader runs (QA; checklist B1). Firefox and WebKit now run the visual baselines and the Clients specs.
+
+## Shared stage consumers (directive 2026-12-13: consumers and contracts per shared stage)
+
+The directive numbers the shared stages 1–11, and that numbering lives in the Command Centre, which can't be reached from here. The canonical list in code is Core's semantic stages (`backend/app/services/lifecycle_envelope.py`, `CUSTOMER_STAGE`, 13 entries). Algo: please map the Command Centre's 1–11 onto these rows. Front adds no stage of its own: a stage Core doesn't send is not invented in any UI.
+
+**Contracts**
+- **A. Lifecycle envelope.** It lives in the conversation's `task_state.lifecycle_envelope` and is mirrored onto execution results. Core builds it with `build_lifecycle_envelope`. It carries the semantic stage, the customer stage, `execution_verified` and `uncertain`.
+- **B. Write rollup.** It lives in the agent job's `result.outcome.status`, from `outcome_verification.outcome_from_tool_calls`. Its values are `completed`, `partial_success`, `verification_inconclusive` and `failed`.
+
+**Stages and what web shows**
+
+| Core semantic stage | Customer stage | Web AI workspace (contract A): status pill, helper presence, toasts, "Task completed" notification |
+|---|---|---|
+| PREPARED, APPROVED | accepted | Checking result ("Ready to execute" in the task panel) |
+| AWAITING_APPROVAL | accepted | Checking result ("Awaiting approval"). The approval panel itself comes from `pending_task` |
+| EXECUTING, VERIFYING, EXECUTED_UNVERIFIED | verifying | Checking result |
+| VERIFIED, COMPLETED | verified | **Completed only when `execution_verified`**. Otherwise Checking result |
+| FAILED | failed | Did not complete |
+| REJECTED, CANCELLED | cancelled | Cancelled |
+| OUTCOME_UNCERTAIN, AWAITING_RECONCILIATION | uncertain | Outcome unconfirmed, with no retry offered |
+
+**Contract B readers.** Web Assignments, and the desktop and phone Assignments, Home, Today and car summaries:
+- `verification_inconclusive` and `partial_success` show as **Not confirmed**: no Done badge and no completion notification.
+- `failed` shows as **Failed**.
+- `completed`, or no rollup at all (no writes), shows as **Done**.
+
+**Not readers.** Companion Ask and Talk show only the assistant's text. They make no action-completion claim, so they read neither contract.
+
+**Tests**
+- `apps/web/__tests__/cross-client/shared-stage-consumers.test.ts` parses Core's `CUSTOMER_STAGE` from the Python source and pins every row above. It fails if Core adds or renames a stage.
+- `apps/web/__tests__/cross-client/f01-run-state-trace.test.ts` checks that contract B, as read by web and the companion, agrees with contract A, as read by the workspace and helper presence.
