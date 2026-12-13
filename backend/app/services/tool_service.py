@@ -5331,7 +5331,6 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
 
     prepared_lineage_required = False
     prepared_binding: dict[str, Any] | None = None
-    prepared_run: dict[str, Any] | None = None
     if _is_write_invoke(action) and ctx.run_id and ctx.client:
         from app.services.canvas_write_gate import load_run_for_write_gate
         from app.services.workflow_approval_scope import block_invoke_by_approval_scope
@@ -5343,7 +5342,6 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             if prepared_lineage_required:
                 marker = definition.get("_core_objective_binding")
                 prepared_binding = marker if isinstance(marker, dict) else {}
-                prepared_run = run_row
             params_raw = run_row.get("parameters") if isinstance(run_row.get("parameters"), dict) else {}
             scope_block = block_invoke_by_approval_scope(
                 invoke_action=action,
@@ -5402,14 +5400,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     "p_action_key": action, "p_write_key": write_idempotency_key,
                 }).execute().data
                 if prepared_lineage_required and verdict == "absent":
-                    # Option A: the plan's only governed write, with no alternative in the
-                    # catalog, has no reviewable shortlist. Server-checked, recorded on the run.
-                    from app.services.objective_single_option import sole_option_disposition
-
-                    disposition = sole_option_disposition(prepared_run, ctx.step_id, action)
-                    if disposition is None:
-                        raise WriteIdempotencyUnavailable("Prepared Objective has no observed step lineage")
-                    _write_tool_audit(ctx, action, cid, "objective.review.not_applicable", disposition)
+                    raise WriteIdempotencyUnavailable("Prepared Objective has no observed step lineage")
                 if verdict not in ("absent", "staged", "duplicate"):
                     raise WriteIdempotencyUnavailable("Scoped planner lineage did not match the governed step")
             claim = claim_approved_autonomous_write(
