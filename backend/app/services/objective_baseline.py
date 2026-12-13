@@ -77,6 +77,12 @@ def _runs_in_step_order(definition: Any, steps: list[dict[str, Any]]) -> bool:
     pairs = {(str(e.get("from_node_id") or e.get("from") or ""), str(e.get("to_node_id") or e.get("to") or ""))
              for e in edges if isinstance(e, dict)}
     ids = [str(s.get("id") or "") for s in steps]
+    # The nodes the runtime builds the graph from. A node outside the chain (one with no edges)
+    # would be an entry node and run first, before the evidence read (Nexus N5).
+    nodes = graph.get("nodes") or definition.get("nodes") or []
+    node_ids = {str(n.get("id") or "") for n in nodes if isinstance(n, dict)} if isinstance(nodes, list) else set()
+    if node_ids and node_ids != set(ids):
+        return False
     return pairs == set(pairwise(ids))
 
 

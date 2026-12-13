@@ -297,8 +297,16 @@ def _listed_record_ids(value: Any) -> set[str]:
         lists.append(value)
     elif isinstance(value, dict):
         scopes = [value, *([value["data"]] if isinstance(value.get("data"), dict) else [])]
-        lists.extend(child for scope in scopes for key, child in scope.items()
-                     if str(key).lower() in _RECORD_LISTS and isinstance(child, list))
+        for scope in scopes:
+            for key, child in scope.items():
+                if str(key).lower() not in _RECORD_LISTS:
+                    continue
+                if isinstance(child, list):
+                    lists.append(child)
+                elif isinstance(child, dict) and isinstance(child.get("records"), list):
+                    # A query envelope under a record key, e.g. {"results": {"totalSize": 2,
+                    # "records": [...]}} (Nexus N3). Only its "records" list counts.
+                    lists.append(child["records"])
     ids: set[str] = set()
     for records in lists:
         for record in records:
@@ -319,8 +327,8 @@ def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invok
     stops here, before any provider call: the run never writes with an input it could not
     establish (owner decision 2, #638). Literal params and reads are unaffected.
 
-    A ``from_step`` input is judged by its own source, not the merged parameters, so an ambient
-    parameter of the same name cannot stand in for it (Nexus finding 7)."""
+    A ``from_step`` or ``$NAME`` input is judged by its own source, not the merged parameters, so
+    an ambient parameter of the same name cannot stand in for it (Nexus finding 7, N4)."""
     from app.services.catalog_write_authority import invoke_action_requires_write_approval
     from app.services.tool_service import _resolve_param_source
 
@@ -331,7 +339,12 @@ def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invok
     empty = (None, "", [], {})
     missing = sorted(
         key for key, spec in sources.items()
-        if (isinstance(spec, str) and spec.startswith("$") and len(spec) > 1 and invoke_params.get(key) in empty)
+        if (isinstance(spec, str) and spec.startswith("$") and len(spec) > 1 and (
+            invoke_params.get(key) in empty
+            # Judged by its own alias too: a run parameter that only shares the key's name
+            # cannot stand in for an unresolved "$NAME" (Nexus N4).
+            or (context is not None
+                and _resolve_param_source(spec, context.parameters or {}, context.step_outputs) in empty)))
         or (isinstance(spec, dict) and spec.get("from_step") and (
             invoke_params.get(key) in empty
             or (context is not None

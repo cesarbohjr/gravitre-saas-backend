@@ -1898,6 +1898,20 @@ GATE_EXPIRED = "expired"
 GATE_EXPIRED_MESSAGE = "Approval gate expired; nothing was written"
 
 
+def _hand_objective_back(ctx: _GraphRunContext, reason: str) -> None:
+    """An Objective's Play run returns its objective to a member; a failure is logged, not raised."""
+    play = ctx.parameters.get("play") if isinstance(ctx.parameters.get("play"), dict) else {}
+    if not play.get("objective_id"):
+        return
+    from app.services.objective_continuation import return_objective_to_member
+
+    try:
+        return_objective_to_member(ctx.client, ctx.org_id, str(play["objective_id"]), run_id=ctx.run_id,
+                                   reason=reason)
+    except Exception as exc:  # noqa: BLE001 - the run still stops; the handback failure is logged
+        logger.error("objective_handback_failed run_id=%s error=%s", ctx.run_id, exc)
+
+
 def _expire_gate(ctx: _GraphRunContext, gate: str, approval_context: dict[str, Any],
                  reason: str | None) -> tuple[str, list[dict], list[str], bool]:
     """An unanswered gate expires: the decision is recorded, nothing after it runs, the run fails.
@@ -1911,39 +1925,49 @@ def _expire_gate(ctx: _GraphRunContext, gate: str, approval_context: dict[str, A
     try:
         _record_gate_decision(ctx, gate, decision, skipped=False)
     except Exception as exc:  # noqa: BLE001 - the decision must not be carried unrecorded
+        # The run stops either way; the objective still goes back to a member, so its
+        # unattended consent cannot outlive a gate nobody answered (Nexus N6).
+        _hand_objective_back(ctx, "approval_gate_expired")
         return _gate_record_failed(ctx, exc)
     merge_run_parameters(ctx.client, ctx.run_id, {_CHECKPOINT_KEY: None, "paused_at_node": None})
-    play = ctx.parameters.get("play") if isinstance(ctx.parameters.get("play"), dict) else {}
-    if play.get("objective_id"):
-        from app.services.objective_continuation import return_objective_to_member
-
-        try:
-            return_objective_to_member(ctx.client, ctx.org_id, str(play["objective_id"]), run_id=ctx.run_id,
-                                       reason="approval_gate_expired")
-        except Exception as exc:  # noqa: BLE001 - the run still stops; the handback failure is logged
-            logger.error("objective_handback_failed run_id=%s error=%s", ctx.run_id, exc)
+    _hand_objective_back(ctx, "approval_gate_expired")
     return _finalize_run(ctx, final_status=RUN_STATUS_FAILED, errors=[GATE_EXPIRED_MESSAGE],
                          run_error_message=GATE_EXPIRED_MESSAGE, rate_limited=False)
 
 
 def expire_stale_approval_gates(settings: Settings, client: Any, org_id: str, *, older_than: Any,
-                                environment_name: str = "default", limit: int = 50) -> list[str]:
+                                environment_name: str | None = None, limit: int = 50) -> list[str]:
     """Expire this org's runs that have waited at an approval gate since before ``older_than``.
 
     No default age and no schedule are set here: how long a gate may wait is an owner
-    decision. Each run is expired through the trusted resume path, which claims it first.
+    decision. Each run is expired through the trusted resume path, which claims it first, in
+    the run's own environment (``environment_name`` narrows the sweep to one). One run's
+    failure never stops the sweep, and every run left waiting is logged with its reason: a
+    run-level approval (no graph gate checkpoint) is not expired by this path (Nexus N6).
     """
     cutoff = older_than.isoformat() if hasattr(older_than, "isoformat") else str(older_than)
-    rows = (client.table("workflow_runs").select("id").eq("org_id", org_id)
-            .eq("status", RUN_STATUS_AWAITING_APPROVAL).lt("updated_at", cutoff).limit(limit).execute().data or [])
+    query = (client.table("workflow_runs").select("id,environment,parameters").eq("org_id", org_id)
+             .eq("status", RUN_STATUS_AWAITING_APPROVAL).lt("updated_at", cutoff))
+    if environment_name is not None:
+        query = query.eq("environment", environment_name)
+    rows = query.limit(limit).execute().data or []
     expired: list[str] = []
     for row in rows:
+        run_id = str(row.get("id") or "")
+        run_env = str(row.get("environment") or environment_name or "default")
+        params = safe_normalize_stored_dict(row, key="parameters")
+        checkpoint = params.get(_CHECKPOINT_KEY) if isinstance(params.get(_CHECKPOINT_KEY), dict) else {}
+        if not (checkpoint.get("paused_at_node") or params.get("paused_at_node")):
+            logger.warning("approval_gate_expiry_not_supported run_id=%s environment=%s reason=run_level_approval",
+                           run_id, run_env)
+            continue
         try:
-            expire_approval_gate(settings, org_id, str(row["id"]), client=client,
-                                 environment_name=environment_name)
-            expired.append(str(row["id"]))
+            expire_approval_gate(settings, org_id, run_id, client=client, environment_name=run_env)
+            expired.append(run_id)
         except GraphValidationError as exc:  # answered or changed meanwhile: nothing to expire
-            logger.info("approval_gate_expiry_skipped run_id=%s reason=%s", row.get("id"), exc)
+            logger.info("approval_gate_expiry_skipped run_id=%s environment=%s reason=%s", run_id, run_env, exc)
+        except Exception as exc:  # noqa: BLE001 - one run's failure must not stop the sweep
+            logger.error("approval_gate_expiry_failed run_id=%s environment=%s error=%s", run_id, run_env, exc)
     return expired
 
 

@@ -5883,6 +5883,13 @@ _DOLLAR_STEP_FALLBACKS: dict[str, list[tuple[str, list[str]]]] = {
 }
 
 
+# A declared ``from_step`` records source and the named steps it may fall back to when empty.
+# Apollo contacts search returns ``contacts``, not ``records``; packs bound to it read people.
+_FROM_STEP_RECORD_FALLBACKS: dict[str, tuple[str, ...]] = {
+    "apollo_contacts_search": ("apollo_people_search",),
+}
+
+
 def _dig_step_path(step_outputs: dict[str, Any] | None, step_id: str, path: list[str]) -> Any:
     output = (step_outputs or {}).get(step_id) or {}
     value: Any = output
@@ -5957,16 +5964,14 @@ def _resolve_param_source(
         step_id = str(spec["from_step"])
         path = spec.get("path") or []
         value = _dig_step_path(step_outputs, step_id, path)
-        # Empty records from contacts search → fall through to people / push outputs.
         path_tail = str(path[-1]).lower() if path else ""
-        if path_tail in {"records", "enriched_records", "clay_records"}:
-            nonempty = _nonempty_records(value)
-            if nonempty is not None:
-                return nonempty
-            scanned = _scan_step_outputs_for_records(step_outputs)
-            if scanned is not None:
-                return scanned
-            return value
+        if path_tail in {"records", "enriched_records", "clay_records"} and _nonempty_records(value) is None:
+            # An empty declared records source falls back only to the named steps listed for it,
+            # never to whatever other step produced records (Nexus 7676533747, item 6).
+            for fallback_step in _FROM_STEP_RECORD_FALLBACKS.get(step_id, ()):
+                nonempty = _nonempty_records(_dig_step_path(step_outputs, fallback_step, path))
+                if nonempty is not None:
+                    return nonempty
         return value
     if isinstance(spec, str) and spec.startswith("$"):
         return _resolve_dollar_alias(spec[1:], parameters, step_outputs)
