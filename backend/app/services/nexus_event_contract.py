@@ -58,7 +58,7 @@ CONTRACTS: dict[str, EventContract] = {
             payload_keys=frozenset({"run_id", "workflow_id", "status", "previous_status", "completed_at"}),
             handlers=(),
             conditional_handlers=("outcome_learning.record_run_outcome",),  # OUTCOME_LEARNING_HANDLER_ENABLED
-            # docs/delivery/proposals/nexus_n1_event_environment_correlation.sql (not applied)
+            # supabase/migrations/20261213140000_nexus_n1_outcome_event_environment_correlation.sql (review only, not applied)
             optional_payload_keys=frozenset({"environment", "environment_id", "correlation_id"}),
         ),
         EventContract(

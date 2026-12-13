@@ -1,19 +1,16 @@
--- PROPOSAL ONLY (Nexus N5 fairness, 2026-12-13). NOT a migration and NOT applied anywhere.
--- Moving it into supabase/migrations and applying it to any managed database needs explicit owner approval.
---
--- Problem: claim_domain_events orders due events by (available_at, id), so one tenant's burst
--- (bulk import, mass run completion) delays every other tenant until it drains.
--- Change: the same function with the same signature and the same lease, retry and dead-letter steps, but
--- the claim takes each tenant's oldest due events and interleaves them round-robin.
--- Within a tenant the order is unchanged. SKIP LOCKED leasing is unchanged.
--- Tradeoff: during one call, up to p_limit rows per tenant with due events are row-locked while being
--- ranked (released when the call ends). With many tenants this costs more locks per claim than today;
--- measure on the qualification stack before adoption (N7).
--- Index (create separately, CONCURRENTLY, outside a transaction):
+-- Nexus N5 (owner-approved for review 2026-12-13): tenant-fair outbox claim. Same signature, lease,
+-- retry and dead-letter steps as 20261013020000; the claim takes each tenant's oldest due events and
+-- interleaves them round-robin, keeping order within a tenant and SKIP LOCKED leasing.
+-- Tradeoff: one call row-locks up to p_limit due rows per tenant while ranking (released at the end of
+-- the call). Measure on the qualification stack (N7) before production.
+-- Recommended index, created separately and CONCURRENTLY (cannot run inside a migration transaction):
 --   CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_domain_event_outbox_org_due
 --     ON public.domain_event_outbox (org_id, available_at, id) WHERE status = 'pending';
 -- Rollback: re-run claim_domain_events from 20261013020000_domain_event_claim_handled_types.sql.
--- Tested on a throwaway cluster: backend/tests/db/test_nexus_n5_fair_claim_proposal_pg.py
+-- Proof: backend/tests/db/test_nexus_n5_fair_claim_proposal_pg.py (throwaway PostgreSQL).
+-- Status: REVIEW ONLY. Not applied to any managed database. Applying it to staging or production
+-- needs explicit owner approval and the repo's migration governance runbook; do not merge it to
+-- development or main without that approval.
 
 CREATE OR REPLACE FUNCTION public.claim_domain_events(
   p_worker text,

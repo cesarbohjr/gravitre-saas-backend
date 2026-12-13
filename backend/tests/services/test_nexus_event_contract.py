@@ -39,7 +39,9 @@ def test_every_sql_producer_is_a_registered_contract_with_the_exact_payload_keys
         contract = CONTRACTS.get(events[0])
         assert contract is not None, f"{name}: {events[0]} has no contract"
         assert contract.producer in {"trigger", "rpc"}
-        assert keys == set(contract.payload_keys), f"{name}: payload keys {sorted(keys)} != contract"
+        required = set(contract.payload_keys)
+        assert required <= keys <= required | set(contract.optional_payload_keys), (
+            f"{name}: payload keys {sorted(keys)} != contract")
 
 
 def test_application_producers_are_only_the_contracted_module():

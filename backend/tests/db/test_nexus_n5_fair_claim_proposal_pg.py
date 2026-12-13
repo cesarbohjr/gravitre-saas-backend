@@ -9,7 +9,7 @@ from tests.db.pg_harness import REPO_ROOT, pg_cluster, requires_pg
 from tests.db.test_domain_event_outbox_pg import BOOTSTRAP_SQL, CLAIM_TYPES_MIGRATION, MIGRATION, ORG
 
 pytestmark = requires_pg
-PROPOSAL = REPO_ROOT / "docs" / "delivery" / "proposals" / "nexus_n5_fair_outbox_claim.sql"
+PROPOSAL = REPO_ROOT / "supabase" / "migrations" / "20261213140100_nexus_n5_fair_outbox_claim.sql"
 ORG_B = "33333333-3333-4333-8333-333333333333"
 
 

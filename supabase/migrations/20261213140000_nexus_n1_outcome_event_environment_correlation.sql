@@ -1,15 +1,13 @@
--- PROPOSAL ONLY (Nexus N1, 2026-12-13). NOT a migration and NOT applied anywhere.
--- Moving it into supabase/migrations and applying it to any managed database needs explicit owner approval.
---
--- Closes two recorded N1 gaps for execution.outcome_finalized without a schema change:
---   environment_not_carried -> payload.environment / payload.environment_id (from the run row,
---                              bound at insert by bind_workflow_run_environment_at_insert)
---   no_correlation_id       -> payload.correlation_id = the run id (a run is the correlation root;
---                              causation stays an open gap: no producer records a cause today)
--- The idempotency key, event type, and trigger condition are unchanged.
--- Rollback: re-run CREATE OR REPLACE FUNCTION public.emit_workflow_run_terminal_event() from
--- 20261012024141_domain_event_outbox.sql (payload loses the three keys; nothing else changes).
--- Tested on a throwaway cluster: backend/tests/db/test_nexus_n1_event_proposal_pg.py
+-- Nexus N1 (owner-approved for review 2026-12-13): carry tenant environment and correlation on
+-- execution.outcome_finalized, in the payload only. Event identity, type, idempotency key and
+-- schema_version are unchanged; consumers that ignore unknown keys are unaffected.
+--   payload.environment / payload.environment_id: from the run row (bound at insert)
+--   payload.correlation_id: the run id (a run is the correlation root; causation remains an open gap)
+-- Rollback: re-run emit_workflow_run_terminal_event from 20261012024141_domain_event_outbox.sql.
+-- Proof: backend/tests/db/test_nexus_n1_event_proposal_pg.py (throwaway PostgreSQL, includes rollback).
+-- Status: REVIEW ONLY. Not applied to any managed database. Applying it to staging or production
+-- needs explicit owner approval and the repo's migration governance runbook; do not merge it to
+-- development or main without that approval.
 
 CREATE OR REPLACE FUNCTION public.emit_workflow_run_terminal_event()
 RETURNS trigger

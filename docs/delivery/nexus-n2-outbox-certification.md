@@ -34,7 +34,7 @@ The existing coverage in `test_phase2_intelligence_coordination.py` proves that 
 
 ## N5 (fairness), added the same day
 - Finding, proven on real PostgreSQL: with today's claim, a tenant writing 5 events after another tenant's burst of 300 gets **0 events** in the first batch of 50 (`test_nexus_n5_fair_claim_proposal_pg::test_current_claim_starves_a_small_tenant_behind_a_burst`).
-- Proposal (not applied): `docs/delivery/proposals/nexus_n5_fair_outbox_claim.sql`. It is a round-robin claim across tenants, with order unchanged within a tenant. On a throwaway cluster:
+- Proposal (not applied): `supabase/migrations/20261213140100_nexus_n5_fair_outbox_claim.sql (review only, not applied)`. It is a round-robin claim across tenants, with order unchanged within a tenant. On a throwaway cluster:
   - all 5 of the small tenant's events land in the first batch;
   - exactly-once holds under 6 concurrent claimers, across 3 repeated runs;
   - the type filter is preserved.

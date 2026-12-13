@@ -1,4 +1,4 @@
-"""The Nexus N1 proposal (docs/delivery/proposals/…sql) on a throwaway PostgreSQL. It is not a migration."""
+"""The Nexus N1 migration (review only, not applied anywhere) on a throwaway PostgreSQL."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ from tests.db.pg_harness import REPO_ROOT, pg_cluster, requires_pg
 from tests.db.test_domain_event_outbox_pg import BOOTSTRAP_SQL, CLAIM_TYPES_MIGRATION, MIGRATION, ORG
 
 pytestmark = requires_pg
-PROPOSAL = REPO_ROOT / "docs" / "delivery" / "proposals" / "nexus_n1_event_environment_correlation.sql"
+PROPOSAL = REPO_ROOT / "supabase" / "migrations" / "20261213140000_nexus_n1_outcome_event_environment_correlation.sql"
 ENV_ID = "44444444-4444-4444-8444-444444444444"
 EXTRA = f"""
 CREATE TABLE public.environments (id uuid PRIMARY KEY, org_id uuid, name text);
@@ -36,9 +36,8 @@ def _finish(pg, status="completed") -> dict:
     return {"run_id": rid, **rows[0]}
 
 
-def test_proposal_is_not_a_migration():
-    assert not list((REPO_ROOT / "supabase" / "migrations").glob("*n1_event_environment*"))
-    assert "PROPOSAL ONLY" in PROPOSAL.read_text()
+def test_migration_is_marked_review_only():
+    assert "REVIEW ONLY" in PROPOSAL.read_text()
 
 
 def test_proposal_adds_environment_and_correlation_without_changing_identity(pg):
