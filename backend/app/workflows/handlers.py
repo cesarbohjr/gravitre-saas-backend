@@ -191,11 +191,37 @@ def _invoke_canvas_registered_tool(
     )
     if blocked is not None:
         return blocked
+    from app.connectors.action_catalog.f1_write_slice import is_f1_write_action
+    from app.services.capability_availability import invoke_capability_with_fallback, is_capability_action
     from app.services.write_authority import write_authority
 
     # Every canvas write step passed _enforce_canvas_write_authority (approved run).
     with write_authority("run", str(context.run_id or "")):
+        if not is_f1_write_action(action) and is_capability_action(action):
+            # The read proof above was bound to the capability name, which is not an F1 read, so
+            # nothing was compiled. Resolve here and compile each provider's read before it runs,
+            # as for a concrete step. invoke_tool resolves capabilities the same way.
+            return invoke_capability_with_fallback(
+                tool_ctx, action, bound, invoke=_compiled_provider_invoke(intent_text, task_state)
+            )
         return invoke_tool(tool_ctx, action, bound)
+
+
+def _compiled_provider_invoke(intent_text: str, task_state: dict[str, Any] | None):
+    """invoke_tool for one provider action of a capability step, compiling an F1 read first."""
+    from app.services.sealed_read_execution import bind_read_preflight
+
+    def run(ctx: Any, concrete: str, params: dict[str, Any]):
+        # Compiled parameters carry no "_" routing markers (the resolved capability and vendor).
+        markers = {k: v for k, v in params.items() if str(k).startswith("_")}
+        ctx, compiled, blocked = bind_read_preflight(
+            ctx, concrete, params, user_message=intent_text, task_state=task_state
+        )
+        if blocked is not None:
+            return blocked
+        return invoke_tool(ctx, concrete, {**compiled, **markers})
+
+    return run
 
 
 def _attach_step_verification(

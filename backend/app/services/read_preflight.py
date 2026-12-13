@@ -354,6 +354,10 @@ def _has_search_criteria(proposed: dict[str, Any], message: str) -> bool:
         return True
     if str(proposed.get("query") or "").strip():
         return True
+    # A bounded census (max_records) is the executor's paginated page-through of every deal, the
+    # structured read crm.pipeline.read binds to; it is not an open-ended search. S2 3b.
+    if proposed.get("max_records") not in (None, "") or proposed.get("maxRecords") not in (None, ""):
+        return True
     return bool(_SEARCH_HINT.search(message or ""))
 
 
