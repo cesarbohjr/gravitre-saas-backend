@@ -5095,6 +5095,31 @@ def _log_would_claim(ctx: ToolContext, action: str) -> None:
     )
 
 
+def _resolve_dispatch_connector(ctx: ToolContext, action: str, params: dict[str, Any]) -> str | None:
+    """The connector a governed run write will dispatch on: the explicit one, else the org's usable
+    connector for the action's system in the run's environment (as the executors resolve it).
+
+    The connector is a routing key outside the approval seal; it is always one of the org's own
+    rows. A failed lookup resolves nothing, so the write is refused before it is claimed.
+    """
+    explicit = params.get("connector_id") or ctx.connector_id
+    if explicit:
+        return str(explicit)
+    vendor = str(action or "").split(".", 1)[0].strip().lower()
+    if not vendor or not ctx.client or not ctx.org_id:
+        return None
+    try:
+        from app.connectors import repository as connector_repository
+
+        conn = connector_repository.get_connector_by_type(
+            ctx.client, ctx.org_id, vendor, environment_name=ctx.environment_name
+        )
+    except Exception:
+        logger.warning("dispatch_connector_lookup_failed action=%s", action, exc_info=True)
+        return None
+    return str(conn["id"]) if isinstance(conn, dict) and conn.get("id") else None
+
+
 def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = None) -> NormalizedResult:
     """Invoke a registered connector tool with audit, rate limits, retries, and agent permissions."""
     from dataclasses import replace
@@ -5413,6 +5438,22 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             inject_provider_idempotency,
         )
 
+        dispatch_connector_id: str | None = None
+        if run_dispatch_required:
+            # S2 3c: the connector this write dispatches on is resolved once, before anything is
+            # claimed, and the recovery context and the provider call both use it.
+            dispatch_connector_id = _resolve_dispatch_connector(ctx, action, params)
+            if not dispatch_connector_id:
+                from app.services.write_connector_readiness import (
+                    assert_write_connector_ready,
+                )
+
+                assert_write_connector_ready(ctx, action, params)  # a known disconnect says so
+                raise WriteIdempotencyUnavailable(
+                    "No connector resolves for this write in the run's environment; nothing was claimed or sent",
+                    code="write_connector_unresolved",
+                )
+            cid = dispatch_connector_id
         write_idempotency_key, write_logical_action_id = build_write_idempotency_key(ctx, action, params)
         if run_dispatch_required:
             from app.services.write_invoke_idempotency import claim_approved_autonomous_write
@@ -5488,12 +5529,11 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         write_claim_token = claim.claim_token
         if run_dispatch_required:
             from app.services.write_invoke_idempotency import bind_write_recovery_context
-            recovery_connector_id = str(params.get("connector_id") or ctx.connector_id or "")
             if not bind_write_recovery_context(
                 ctx.client, org_id=ctx.org_id,
                 idempotency_key=write_idempotency_key,
                 claim_token=write_claim_token, invoke_action=action,
-                connector_id=recovery_connector_id, original_args=params,
+                connector_id=dispatch_connector_id or "", original_args=params,
             ):
                 # Nothing has crossed the provider boundary. Release only the
                 # same fenced claim as failed so a later authorized request can
@@ -5517,6 +5557,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     "Durable recovery context unavailable; refusing provider dispatch",
                     code="write_idempotency_unavailable",
                 )
+            if not params.get("connector_id"):
+                # The provider call uses the connector the recovery context was bound to.
+                params = {**params, "connector_id": dispatch_connector_id}
         params = inject_provider_idempotency(params, write_idempotency_key)
 
     # Last stop check before the provider call, and the record a cancelled
