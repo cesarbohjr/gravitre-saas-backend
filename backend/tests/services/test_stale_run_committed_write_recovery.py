@@ -179,7 +179,7 @@ def _fence(db: _DB):
 
 
 def _sweep(db: _DB, provider: _Provider, *, queue_ok: bool = True, inline_ok: bool = False,
-           inline: list | None = None):
+           inline: list | None = None, fence=None):
     enqueued: list[dict] = []
     audits: list[dict] = []
     inline = [] if inline is None else inline
@@ -196,7 +196,7 @@ def _sweep(db: _DB, provider: _Provider, *, queue_ok: bool = True, inline_ok: bo
 
     with ExitStack() as stack:
         stack.enter_context(patch("app.services.write_invoke_idempotency.claim_approved_autonomous_write",
-                                  _fence(db)))
+                                  fence or _fence(db)))
         stack.enter_context(patch("app.services.sealed_read_execution.invoke_compiled_read",
                                   provider.invoke_compiled_read))
         stack.enter_context(patch("app.services.outcome_reconciliation._registered",
@@ -435,3 +435,49 @@ def test_a_committed_receipt_is_never_marked_failed():
     out = srr.recover_stale_runs(db, threshold_minutes=60, dry_run=True, now=NOW)
     assert out["by_outcome"] == {"flagged_for_review": 1}
     assert out["runs"][0]["write_in_flight"] is True
+
+
+def test_settlement_evidence_has_the_accepted_shape():
+    """Nexus 7682489967: {record_id, read_action, invoke_action, method, fields[{name, sealed, observed, match}],
+    matched}, on the sealed record id, listing every compared sealed field."""
+    db, provider = _DB(_receipt()), _Provider(dict(SEALED))
+    _sweep(db, provider)
+
+    evidence = db.receipt()["result"]["data"]["reconciliation"]
+    assert evidence["method"] == "stale_sweep_sealed_readback"
+    assert evidence["record_id"] == "c-9" and evidence["invoke_action"] == ACTION
+    assert evidence["read_action"] == "hubspot.contacts.get" and evidence["matched"] is True
+    assert sorted(evidence["fields"], key=lambda f: f["name"]) == [
+        {"name": "jobtitle", "sealed": "VP Sales", "observed": "VP Sales", "match": True},
+        {"name": "lifecyclestage", "sealed": "customer", "observed": "customer", "match": True},
+    ]
+    assert db.step()["output_snapshot"]["verification"]["method"] == "stale_sweep_sealed_readback"
+
+
+def test_a_fence_that_reclaims_the_receipt_is_released_as_failed_and_nothing_is_sent():
+    """The claim RPC reopens a ``failed`` row. If the receipt changed between the sweep's read and its claim and
+    the claim comes back ``claimed``, the sweep releases that claim as failed with the returned token, reads
+    nothing back, settles nothing, sends nothing, and flags the run (Nexus 7682489967, fence guard)."""
+    db, provider = _DB(_receipt()), _Provider(dict(SEALED))
+    finalized: list[dict] = []
+
+    def reclaim(client, **kw):
+        db.rpc_calls.append(("claim_approved_autonomous_write", {"p_key": kw["idempotency_key"]}))
+        db.receipt().update(status="in_progress", claim_token="tok-new", claim_generation=2)
+        return WriteClaimResult(outcome="claimed", status="in_progress", claim_token="tok-new", claim_generation=2)
+
+    def finalize(client, **kw):
+        finalized.append(kw)
+        db.receipt().update(status=kw["status"], claim_token=None)
+        return SimpleNamespace(outcome="finalized")
+
+    with patch("app.services.write_invoke_idempotency.finalize_write_invoke", finalize):
+        out, enqueued, _ = _sweep(db, provider, fence=reclaim)
+
+    assert finalized == [{"org_id": ORG, "idempotency_key": KEY, "claim_token": "tok-new", "status": "failed"}]
+    assert out["by_outcome"] == {"flagged_for_review": 1}
+    assert db.run()["status"] == "flagged_for_review"
+    assert db.receipt()["status"] == "failed"
+    assert provider.reads == [] and provider.writes == 1
+    assert not [c for c in db.rpc_calls if c[0] == "reconcile_write_invoke_idempotency"]
+    assert enqueued == []

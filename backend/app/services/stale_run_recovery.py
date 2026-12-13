@@ -309,6 +309,32 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
         return ReconciliationResult("unknown", f"reconcile_error:{type(exc).__name__}")
 
 
+RECONCILIATION_METHOD = "stale_sweep_sealed_readback"
+
+
+def _sealed_readback_evidence(recon: Any, invoke_action: str) -> dict[str, Any]:
+    """The settlement evidence in the accepted shape (Nexus 7682489967): ``record_id``, ``read_action``,
+    ``invoke_action``, ``method``, ``fields`` ([{name, sealed, observed, match}]) and ``matched``; the
+    read-back's own keys are kept alongside (its method as ``verification_method``)."""
+    raw = dict(recon.evidence or {})
+    fields = [{"name": c.get("field"), "sealed": c.get("sealed"), "observed": c.get("observed"),
+               "match": c.get("match") is True}
+              for c in raw.get("compared") or [] if isinstance(c, dict) and c.get("field")]
+    return {
+        **raw,
+        "verification_method": raw.get("method"),
+        "resource_id": recon.resource_id,
+        "reconciliation": recon.detail,
+        "source": "stale_run_recovery",
+        "record_id": recon.resource_id,
+        "read_action": raw.get("read_action") or getattr(recon, "lookup_action", None),
+        "invoke_action": invoke_action,
+        "method": RECONCILIATION_METHOD,
+        "fields": fields,
+        "matched": bool(fields) and bool(recon.resource_id) and all(f["match"] for f in fields),
+    }
+
+
 def _settle_committed_write(client: Any, run: dict[str, Any], steps: list[dict[str, Any]],
                             now: datetime, settings: Any) -> _Settlement:
     """Settle and continue a run interrupted after its write's dispatch committed.
@@ -320,6 +346,7 @@ def _settle_committed_write(client: Any, run: dict[str, Any], steps: list[dict[s
     """
     from app.services.write_invoke_idempotency import (
         claim_approved_autonomous_write,
+        finalize_write_invoke,
         settle_reconciled_run_write,
     )
     org_id, run_id = str(run["org_id"]), str(run["id"])
@@ -357,13 +384,21 @@ def _settle_committed_write(client: Any, run: dict[str, Any], steps: list[dict[s
         )
         if fence.outcome == "replay":
             return _Settlement("skip", "worker_finalized_write")
+        if fence.outcome == "claimed":
+            # The row changed between this read and the claim (e.g. it became ``failed``, which the
+            # claim reopens): the sweep now holds a fresh claim it must never use. Release it as
+            # failed with the returned token and send nothing (Nexus 7682489967, fence guard).
+            finalize_write_invoke(client, org_id=org_id, idempotency_key=key,
+                                  claim_token=fence.claim_token, status="failed")
+            return _Settlement("flag", "fence_reclaimed_released")
         if not (fence.outcome == "blocked" and fence.status == "uncertain"):
             return _Settlement("flag", f"fence_refused:{fence.reason or fence.outcome}")
     recon = _reconcile_from_recovery_context(run, step, receipt, client, settings)
     if recon.state != "applied":
         return _Settlement("flag", f"reconciliation_{recon.state}:{recon.detail}")
-    evidence = {**dict(recon.evidence or {}), "resource_id": recon.resource_id,
-                "reconciliation": recon.detail, "source": "stale_run_recovery"}
+    evidence = _sealed_readback_evidence(recon, action)
+    if not evidence["matched"]:
+        return _Settlement("flag", "sealed_values_not_all_matched")
     verdict = settle_reconciled_run_write(
         client, org_id=org_id, run_id=run_id, invoke_action=action, evidence=evidence, idempotency_key=key,
     )
