@@ -1042,9 +1042,12 @@ class AgentIntelligence:
         if entity_relationship_section and entity_relationship_section.strip():
             sections.extend(["", entity_relationship_section.strip()])
         # Conversation turns belong in the messages prefix (Phase F5), not the system prompt.
-        if anti_repeat:
-            sections.extend(["", anti_repeat])
         repeated_request = repeated_request_prompt_section(spoken_user_text, task_history)
+        # A repeated request is answered again in full: the anti-repeat list
+        # (which quotes the earlier answer and says not to reuse it) would
+        # steer the model to "it's in my previous message" instead.
+        if anti_repeat and not repeated_request:
+            sections.extend(["", anti_repeat])
         if repeated_request:
             sections.extend(["", repeated_request])
         if handoff_section.strip():

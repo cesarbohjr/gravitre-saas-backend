@@ -20,6 +20,7 @@ Executive Digest: format_outcome_digest() shapes Module A outcome batches
 """
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 from typing import Any, Literal, Sequence
@@ -190,12 +191,23 @@ def repeated_request_prompt_section(user_text: str | None, history: list[dict] |
         # STT changes punctuation/case between otherwise identical requests.
         return " ".join(re.sub(r"[^\w\s]", " ", value.casefold()).split())
 
+    def same_request(earlier: str, now: str) -> bool:
+        # The same request heard twice rarely transcribes identically (a
+        # dropped word, "Alex"/"Alec"): close enough counts as a repeat.
+        if earlier == now:
+            return True
+        a, b = earlier.split(), now.split()
+        if min(len(a), len(b)) < 4:
+            return False
+        overlap = len(set(a) & set(b)) / len(set(a) | set(b))
+        return overlap >= 0.75 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
+
     current = normalized(user_text or "")
     if not current or not any(
         isinstance(message, dict)
         and message.get("role") == "user"
         and isinstance(message.get("content"), str)
-        and normalized(message["content"]) == current
+        and same_request(normalized(message["content"]), current)
         for message in (history or [])
     ):
         return ""

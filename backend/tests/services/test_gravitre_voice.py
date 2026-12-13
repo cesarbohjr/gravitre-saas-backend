@@ -265,3 +265,17 @@ def test_format_outcome_digest_clean_window_may_use_light_touch():
         allow_humor=True,
     )
     assert "Done — clean run" in text
+
+
+def test_a_repeat_transcribed_slightly_differently_still_counts_as_a_repeat():
+    # Reconnect re-asks are a second transcription of the same speech.
+    history = [{'role': 'user', 'content': 'Please rewrite this welcome note: Welcome to the team, Alex.'}]
+    for heard in ('please rewrite this welcome note welcome to the team alec',
+                  'please rewrite the welcome note welcome to the team alex',
+                  'Rewrite this welcome note: welcome to the team, Alex.'):
+        assert 'provide the requested content in full' in repeated_request_prompt_section(heard, history), heard
+    # A different request that shares words is not a repeat.
+    for other in ('Please send this welcome note to the team',
+                  'please rewrite this goodbye note goodbye to the team alex now please',
+                  'rewrite it'):
+        assert repeated_request_prompt_section(other, history) == '', other
