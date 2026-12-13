@@ -80,3 +80,28 @@ def test_a_new_request_keeps_the_full_history_and_speculation() -> None:
     seen, coordinator = _run_turn([*HISTORY[:2], {"role": "user", "content": "Now draft a reply to Sam about Monday."}])
     assert [m["role"] for m in seen["conversation_history"]] == ["user", "assistant"]
     coordinator.cancel.assert_not_called()
+
+
+# Core review of bb08f6b11: an approval read-back, an action outcome or a
+# refusal is never hidden, and an action request is never filtered at all.
+def test_an_exact_repeat_of_an_action_keeps_its_outcome_visible() -> None:
+    ask = "Send the March invoice to Dana now please"
+    history = [{"role": "user", "content": ask},
+               {"role": "assistant", "content": "Done, I sent the March invoice to Dana."}]
+    assert not is_spoken_repeat(ask, history)
+    assert without_answers_to_repeat(ask, history) == history
+
+
+def test_a_one_word_change_does_not_hide_a_pending_approval() -> None:
+    history = [{"role": "user", "content": "Mark the Acme deal as closed won in the CRM"},
+               {"role": "assistant", "content": "Want me to mark the Acme deal as closed won? Say yes to confirm."}]
+    assert not is_spoken_repeat("Mark the Acme deal as closed lost in the CRM", history)
+
+
+def test_a_repeated_content_request_keeps_an_earlier_refusal_or_approval_question() -> None:
+    ask = "Please summarize the board notes from Monday for me"
+    for earlier in ("Sorry, I can't open the board notes from here.",
+                    "Should I pull the board notes from Drive first?"):
+        history = [{"role": "user", "content": ask}, {"role": "assistant", "content": earlier}]
+        assert is_spoken_repeat(ask, history)
+        assert without_answers_to_repeat(ask, history) == history, earlier

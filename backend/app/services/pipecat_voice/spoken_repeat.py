@@ -8,8 +8,10 @@ earlier answers to the same request; durable history is untouched.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
+from app.services.conversational_planning_engine import is_direct_connector_write_intent
 from app.services.gravitre_voice import is_repeated_request, same_spoken_request
 
 # Short replies and commands ("yes", "send it to Dana") repeat by nature and
@@ -18,8 +20,37 @@ from app.services.gravitre_voice import is_repeated_request, same_spoken_request
 MIN_REPEAT_WORDS = 6
 
 
+# Only a request for content to be said (not done) qualifies: an allow-list,
+# so anything else, including every action, keeps its full history.
+_CONTENT_REQUEST = re.compile(
+    r"^\s*(?:(?:please|can you|could you|would you|ok(?:ay)?|so)\s+)*"
+    r"(?:rewrite|rephrase|reword|draft|summari[sz]e|explain|describe|translate|polish|"
+    r"shorten|tighten|simplify|tell me|give me (?:a|an|the|some)|what(?:'s| is| are| was| were)|"
+    r"how (?:do|does|did|can|should))\b",
+    re.IGNORECASE,
+)
+# An earlier reply that asked for approval, reported an action, or refused is
+# never hidden: the brain must see it to avoid planning the same step again.
+_KEEP_REPLY = re.compile(
+    r"\b(?:shall i|should i|want me to|would you like me to|do you want|confirm|approv\w*|"
+    r"go ahead|sent|send|scheduled|created|updated|deleted|removed|saved|posted|booked|"
+    r"submitted|done|completed|queued|can't|cannot|can not|won't|unable|not able|"
+    r"not allowed|sorry|declin\w*|refus\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def is_content_request(user_text: str) -> bool:
+    text = user_text or ""
+    return bool(_CONTENT_REQUEST.search(text)) and not is_direct_connector_write_intent(text)
+
+
 def is_spoken_repeat(user_text: str, history: list[dict[str, Any]] | None) -> bool:
-    return len((user_text or "").split()) >= MIN_REPEAT_WORDS and is_repeated_request(user_text, history)
+    return (
+        len((user_text or "").split()) >= MIN_REPEAT_WORDS
+        and is_content_request(user_text)
+        and is_repeated_request(user_text, history)
+    )
 
 
 def without_answers_to_repeat(user_text: str, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -36,6 +67,8 @@ def without_answers_to_repeat(user_text: str, history: list[dict[str, Any]]) -> 
             content = message.get("content")
             answering_repeat = isinstance(content, str) and same_spoken_request(content, user_text)
         elif role == "assistant" and answering_repeat:
-            continue
+            content = message.get("content")
+            if isinstance(content, str) and content.strip() and not _KEEP_REPLY.search(content):
+                continue  # a content answer, said before: answered again now
         out.append(message)
     return out
