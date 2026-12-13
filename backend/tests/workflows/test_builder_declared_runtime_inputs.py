@@ -184,12 +184,159 @@ def test_marketplace_materialization_passes_the_install_declared_set(monkeypatch
     assert seen["declared_parameters"] is None
 
 
-def test_canvas_save_route_does_not_declare_inputs():
-    """The user-facing builder save keeps the default (no declared $ inputs)."""
+class _InstallClient:
+    """marketplace_installs rows filtered by the query's own eq() calls."""
+
+    def __init__(self, installs):
+        self.installs, self.queries = installs, []
+
+    def table(self, name):
+        assert name == "marketplace_installs", name
+        client, filters = self, {}
+
+        class _Q:
+            def select(self, *_a):
+                return self
+
+            def eq(self, key, value):
+                filters[key] = value
+                return self
+
+            def limit(self, _n):
+                return self
+
+            def execute(self):
+                client.queries.append(dict(filters))
+                rows = [r for r in client.installs if all(r.get(k) == v for k, v in filters.items())]
+                return type("R", (), {"data": rows})()
+
+        return _Q()
+
+
+ASSET_ID = "asset-sla"
+INSTALLED_WF = {"id": "wf-1", "config": {"marketplaceAssetId": ASSET_ID}}
+ACTIVE = {"org_id": "org-1", "asset_id": ASSET_ID, "status": "active", "id": "inst-1"}
+
+
+@pytest.fixture
+def sla_asset(monkeypatch):
+    from app.marketplace import service
+
+    asset = catalog_assets_by_slug()[PLAY]
+    row = {"id": ASSET_ID, "asset_type": "play", "config": asset.config, "install_variables": []}
+    monkeypatch.setattr(service, "fetch_marketplace_asset", lambda _c, ref: dict(row) if ref == ASSET_ID else {})
+    return row
+
+
+def _declared(installs, wf=INSTALLED_WF, org="org-1"):
+    from app.marketplace.install_ready import installed_workflow_declared_inputs
+
+    return installed_workflow_declared_inputs(_InstallClient(installs), org, wf)
+
+
+def test_installed_workflow_declares_exactly_what_install_validated(sla_asset):
+    from app.marketplace.install_ready import _declared_install_keys
+
+    assert _declared([ACTIVE]) == DECLARED == _declared_install_keys(sla_asset)
+
+
+@pytest.mark.parametrize("case", ["plain_workflow", "no_install", "inactive_install", "other_org_install",
+                                  "other_asset_install", "config_not_a_dict", "no_org"])
+def test_anything_but_this_orgs_active_install_declares_nothing(sla_asset, case):
+    wf, installs, org = INSTALLED_WF, [ACTIVE], "org-1"
+    if case == "plain_workflow":
+        wf = {"id": "wf-1", "config": {}}
+    elif case == "no_install":
+        installs = []
+    elif case == "inactive_install":
+        installs = [{**ACTIVE, "status": "uninstalled"}]
+    elif case == "other_org_install":
+        installs = [{**ACTIVE, "org_id": "org-2"}]
+    elif case == "other_asset_install":
+        installs = [{**ACTIVE, "asset_id": "asset-other"}]
+    elif case == "config_not_a_dict":
+        wf = {"id": "wf-1", "config": '{"marketplaceAssetId": "asset-sla"}'}
+    elif case == "no_org":
+        org = ""
+    assert _declared(installs, wf, org) is None
+
+
+def test_unknown_install_state_declares_nothing(sla_asset, monkeypatch):
+    from app.marketplace import service
+
+    def boom(*_a, **_k):
+        raise RuntimeError("asset lookup failed")
+
+    monkeypatch.setattr(service, "fetch_marketplace_asset", boom)
+    assert _declared([ACTIVE]) is None
+
+
+def _canvas_resave(store, declared):
+    """GET builder output sent back unchanged through the PUT route's own payload shaping."""
+    from app.routers import workflows as wr
+
+    stored_nodes, stored_edges, _ = _sync(store, _steps(), declared_parameters=DECLARED)  # the install
+    body = wr.BuilderSaveRequest(nodes=[wr._node_out(n) for n in stored_nodes],
+                                 edges=[wr._edge_out(e) for e in stored_edges])
+    nodes = [n.model_dump(by_alias=False) for n in body.nodes]
+    for node, original in zip(nodes, body.nodes, strict=True):
+        if "type" not in node and original.node_type:
+            node["type"] = original.node_type
+    edges = [e.model_dump(by_alias=False) for e in body.edges]
+    store.def_updates.clear()
+    return builder_sync.sync_builder_graph(store.client(), org_id="org-1", workflow_id="wf-1",
+                                           environment_name="production", nodes=nodes, edges=edges,
+                                           created_by="u", declared_parameters=declared)
+
+
+def test_unchanged_canvas_resave_of_the_installed_play_keeps_its_bindings(store, sla_asset):
+    _nodes, _edges, definition = _canvas_resave(store, _declared([ACTIVE]))
+    assert _sources(definition) == EXPECTED_SOURCES
+    assert [_sources(u["definition"]) for u in store.def_updates] == [EXPECTED_SOURCES]
+
+
+def test_canvas_resave_without_the_install_record_still_refuses(store, sla_asset):
+    with pytest.raises(WorkflowValidationError, match=r"\$TICKET_ID"):
+        _canvas_resave(store, _declared([]))
+    assert store.def_updates == []
+
+
+def _route_save(monkeypatch, wf, installs, steps):
+    """The real PUT /builder handler; only the database client and row storage are stubbed."""
+    from app.routers import workflows as wr
+
+    seen = {}
+
+    def capture(_client, **kw):
+        seen.update(kw)
+        return [], [], {"steps": []}
+
+    monkeypatch.setattr(wr, "get_supabase_client", lambda _s: _InstallClient(installs))
+    monkeypatch.setattr(wr, "get_workflow_def", lambda *_a: wf)
+    monkeypatch.setattr(wr, "sync_builder_graph", capture)
+    monkeypatch.setattr(wr, "write_audit_event", lambda *_a, **_k: None)
+    nodes, edges = _graph(steps)
+    body = wr.BuilderSaveRequest(nodes=nodes, edges=edges)
+    wr.save_workflow_builder("00000000-0000-4000-8000-000000000001", body, ({"user_id": "u"}, "org-1"),
+                             "production", object())
+    return seen
+
+
+def test_route_declares_from_the_install_record_only(monkeypatch, sla_asset):
+    assert _route_save(monkeypatch, INSTALLED_WF, [ACTIVE], _steps())["declared_parameters"] == DECLARED
+    assert _route_save(monkeypatch, {"id": "wf-1", "config": {}}, [ACTIVE], _steps())["declared_parameters"] is None
+    assert _route_save(monkeypatch, INSTALLED_WF, [], _steps())["declared_parameters"] is None
+
+
+def test_route_request_cannot_supply_declared_inputs():
+    from app.routers import workflows as wr
+
+    assert "declared" not in " ".join(wr.BuilderSaveRequest.model_fields)
+
+
+def test_assistant_canvas_edits_still_declare_nothing():
     import inspect
 
-    from app.routers import workflows
     from app.services import meson_canvas_edit
 
-    for module in (workflows, meson_canvas_edit):
-        assert "declared_parameters" not in inspect.getsource(module)
+    assert "declared_parameters" not in inspect.getsource(meson_canvas_edit)
