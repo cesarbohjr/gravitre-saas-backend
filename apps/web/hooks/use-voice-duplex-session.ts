@@ -26,6 +26,7 @@ import {
   resolveFailureMessage,
   serverErrorMessage,
 } from "@/lib/voice-socket-reconnect"
+import { VOICE_ENDED_WORKSPACE_SWITCH, watchWorkspaceSwitch } from "@/lib/voice-workspace-guard"
 import {
   recordVoiceSocketFailure,
   redactVoiceWsUrl,
@@ -2445,6 +2446,16 @@ export function useVoiceDuplexSession(options: Options) {
     if (activeRef.current || startingRef.current) stop()
     else void start()
   }, [start, stop])
+
+  // The voice socket carries no workspace scope, so a session must not outlive a switch of org or
+  // environment (same tab or another): stop it and say why rather than keep talking to the old one.
+  useEffect(() => {
+    if (!isActive) return
+    return watchWorkspaceSwitch(() => {
+      stop()
+      optsRef.current.onError?.(VOICE_ENDED_WORKSPACE_SWITCH, false)
+    })
+  }, [isActive, stop])
 
   const stopPlaybackRef = useRef(stopPlayback)
   stopPlaybackRef.current = stopPlayback

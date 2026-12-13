@@ -41,6 +41,7 @@ import {
 } from "@/lib/department-context"
 import { resolveOperatorActiveContext } from "@/lib/operator-context"
 import { aiSendFailureFrom, setAiSendFailure } from "@/lib/ai-send-failure"
+import { APPROVAL_HELD_WORKSPACE_SWITCH, approvalWorkspaceMoved, readSelectedWorkspace } from "@/lib/selected-workspace"
 import { approveResultWithLifecycle, describeApproveAnswer, describeApproveFailure } from "@/lib/assistant-approve-outcome"
 import { deriveAiRuntimeState, isDisplayableStoredResult, withLifecycleEvidence } from "@/lib/gravitre-ai-runtime-state"
 import { voiceTurnBelongsToActiveConversation } from "@/lib/voice-turn-routing"
@@ -445,6 +446,13 @@ export function AiWorkspace({
   const operatorContextRef = useRef<string | null>(null)
   const [dialogueMode, setDialogueMode] = useState<string | null>(null)
   const [pendingTask, setPendingTask] = useState<ChatPendingTask | null>(null)
+  // The workspace an approval appeared in. Captured once per pending task: a later re-render of the
+  // same task after a workspace switch must not adopt the new workspace.
+  const pendingTaskWorkspaceRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!pendingTask) pendingTaskWorkspaceRef.current = null
+    else if (pendingTaskWorkspaceRef.current === null) pendingTaskWorkspaceRef.current = readSelectedWorkspace()
+  }, [pendingTask])
   const [executionResult, setExecutionResult] = useState<ChatExecutionResult | null>(null)
   const [confirmExecuting, setConfirmExecuting] = useState(false)
   const [activeBusinessSignals, setActiveBusinessSignals] = useState<BusinessSignal[]>([])
@@ -865,6 +873,10 @@ export function AiWorkspace({
   const handleConfirmExecution = useCallback(async () => {
     const conversationId = activeConversationIdRef.current
     if (!conversationId || confirmExecuting) return
+    if (approvalWorkspaceMoved(pendingTaskWorkspaceRef.current)) {
+      toast.error(APPROVAL_HELD_WORKSPACE_SWITCH)
+      return
+    }
     setConfirmExecuting(true)
     try {
       const result = await assistantApi.executeConversationTask(conversationId)
