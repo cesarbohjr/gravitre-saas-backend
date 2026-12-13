@@ -65,7 +65,6 @@ def continuation_blockers(client: Any, org_id: str, environment_id: str, brief: 
     The conflict is filtered in the query and needs one row; the proposed partial
     unique index makes it atomic between concurrent consenting creates.
     """
-    from app.plays.workflow_bindings import list_play_workflow_bindings
     from app.services.objective_capability_composer import (
         GOAL_CATEGORY,
         execution_requests,
@@ -138,6 +137,22 @@ def _source_readable(client: Any, org_id: str, context: dict[str, Any], source: 
     return True
 
 
+def _baseline_known(contract: dict[str, Any]) -> bool:
+    """The baseline was read: a verified value, or a verifiable metric with nothing verified yet.
+
+    A first objective cannot have verified Play results before any Play runs, so
+    ``no_verified_evidence`` with zero verified results is a known starting point
+    of zero, but only when the metric declares how results are verified in the
+    source system. ``insufficient_data`` (a failed read, mixed currencies, no
+    measured value), ``not_defined`` and any other state stay unknown.
+    """
+    baseline = contract.get("baseline") if isinstance(contract.get("baseline"), dict) else {}
+    status = baseline.get("status")
+    if status == "no_verified_evidence":
+        return not baseline.get("verifiedResultCount") and bool(contract.get("verificationRecipe"))
+    return status != "insufficient_data" and baseline.get("value") is not None
+
+
 def auto_confirm_blockers(
     client: Any, org_id: str, environment_id: str, brief: dict[str, Any], *,
     statement: str, period: str | None, metric_key: str | None = None, settings: Any = None,
@@ -150,7 +165,7 @@ def auto_confirm_blockers(
     - intake resolved exactly one metric with no alternatives (a client-named metric too);
     - the period came from the statement or the request, not intake's default;
     - the metric's source is readable in this workspace (see ``_source_readable``);
-    - the baseline was read (``insufficient_data`` blocks);
+    - the baseline is known (see ``_baseline_known``);
     - and every ``continuation_blockers`` condition.
     """
     from app.services.objective_capability_composer import parse_objective
@@ -169,8 +184,7 @@ def auto_confirm_blockers(
         blockers.append("period_not_resolved")
     if not _source_readable(client, org_id, context, str(contract.get("sourceSystem") or "")):
         blockers.append("metric_source_not_readable")
-    baseline = contract.get("baseline") if isinstance(contract.get("baseline"), dict) else {}
-    if baseline.get("status") == "insufficient_data" or baseline.get("value") is None:
+    if not _baseline_known(contract):
         blockers.append("metric_baseline_unavailable")
     return blockers + continuation_blockers(client, org_id, environment_id, brief, settings=settings,
                                             environment_name=environment_name)
