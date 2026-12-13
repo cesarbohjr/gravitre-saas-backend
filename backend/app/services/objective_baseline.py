@@ -11,6 +11,7 @@ Owner decision 2 (#638), Nexus conditions:
 """
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import Any
 
 BASIS_LEDGER_VALUE = "ledger_value"
@@ -72,7 +73,7 @@ def _runs_in_step_order(definition: Any, steps: list[dict[str, Any]]) -> bool:
     pairs = {(str(e.get("from_node_id") or e.get("from") or ""), str(e.get("to_node_id") or e.get("to") or ""))
              for e in edges if isinstance(e, dict)}
     ids = [str(s.get("id") or "") for s in steps]
-    return pairs == set(zip(ids, ids[1:], strict=False))
+    return pairs == set(pairwise(ids))
 
 
 def run_read_evidence(step_id: str, action: str, record_ids: set[str]) -> dict[str, Any]:
