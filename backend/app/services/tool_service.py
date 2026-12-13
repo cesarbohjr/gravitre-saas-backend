@@ -5979,7 +5979,7 @@ def _resolve_dollar_alias(
             nonempty = _nonempty_records(direct)
             if nonempty is not None:
                 return nonempty
-            # Empty list → keep scanning fallbacks.
+            # Empty list → try the named fallback steps below.
         else:
             return direct
     for step_id, path in _DOLLAR_STEP_FALLBACKS.get(name, []):
@@ -6066,10 +6066,11 @@ def params_for_step(
             resolved = _resolve_param_source(spec, parameters, step_outputs)
             if resolved is not None and resolved != "":
                 params[key] = resolved
-        # Safety net: clay.crm.sync / clay.leads.push with unbound records take them from the
-        # named record steps only (``$records`` fallbacks), never from any step (Nexus 7679960849).
+        # Safety net for the Clay output *read* only: with unbound records it takes them from the
+        # named record steps (``$records`` fallbacks), never from any step (Nexus 7679960849).
+        # Write actions take records only from a source the Play binds (Nexus ruling on ea923fae7).
         action = str(cfg.get("action") or cfg.get("tool_action") or "")
-        if action in {"clay.crm.sync", "clay.leads.push", "clay.enrichments.request", "clay.workflows.output.get"}:
+        if action == "clay.workflows.output.get":
             existing = params.get("records")
             if not _nonempty_records(existing):
                 named = _resolve_dollar_alias("records", {}, step_outputs)

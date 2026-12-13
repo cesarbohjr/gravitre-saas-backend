@@ -411,7 +411,7 @@ def missing_external_tool_inputs(
             if not isinstance(spec, str) or not spec.startswith("$") or len(spec) < 2:
                 continue
             name = spec[1:]
-            if name in _DOLLAR_STEP_FALLBACKS or name.endswith("records"):
+            if name in _DOLLAR_STEP_FALLBACKS:  # only the named record aliases (Nexus low on ea923fae7)
                 continue
             if _resolve_dollar_alias(name, parameters, None) is None:
                 missing.add(name)

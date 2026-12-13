@@ -35,11 +35,19 @@ def test_the_clay_safety_net_ignores_unnamed_steps():
     assert "records" not in params
 
 
-def test_the_clay_safety_net_still_fills_from_a_named_step():
+def test_the_clay_safety_net_still_fills_the_output_read_from_a_named_step():
     outputs = {**_STRAY, "apollo_people_search": {"records": [{"email": "p@example.com"}]}}
-    params = tool_service.params_for_step("invoke_tool", {"action": "clay.leads.push", "params": {}}, {},
+    params = tool_service.params_for_step("invoke_tool", {"action": "clay.workflows.output.get", "params": {}}, {},
                                           step_outputs=outputs)
     assert params["records"] == [{"email": "p@example.com"}]
+
+
+@pytest.mark.parametrize("action", ["clay.crm.sync", "clay.leads.push", "clay.enrichments.request"])
+def test_the_clay_safety_net_never_fills_a_write_from_a_fixed_step(action):
+    """Nexus ruling on ea923fae7: a write takes records only from a source the Play binds."""
+    outputs = {**_STRAY, "apollo_people_search": {"records": [{"email": "p@example.com"}]}}
+    params = tool_service.params_for_step("invoke_tool", {"action": action, "params": {}}, {}, step_outputs=outputs)
+    assert "records" not in params
 
 
 # --- pins ------------------------------------------------------------------------------------------
@@ -86,3 +94,57 @@ def test_without_an_environment_the_sweep_takes_every_environment():
     query = _Query()
     rt.expire_stale_approval_gates(MagicMock(), query, "org-1", older_than="x")
     assert not [c for c in query.calls if c[:2] == ("eq", "environment")]
+
+
+# --- Nexus change 1 on ea923fae7: clay.leads.push takes no ambient data in a workflow run -------
+
+def _clay_ctx(run_id):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.services.tool_types import ToolContext
+
+    return ToolContext(settings=SimpleNamespace(disable_connectors=False), client=MagicMock(), org_id="org-1",
+                       actor_id="user-1", connector_id="conn-clay", environment_name="production", run_id=run_id)
+
+
+def _push(ctx, params):
+    from unittest.mock import patch
+
+    from app.services.clay_tools import CLAY_TOOL_EXECUTORS
+
+    with patch("app.services.clay_tools.enforce_rate_limit"), \
+            patch("app.services.clay_tools.resolve_clay_connector", return_value=("conn-clay", "key", {})), \
+            patch("app.services.clay_tools.request_enrichment", return_value={"records_sent": 1}) as sent:
+        try:
+            return CLAY_TOOL_EXECUTORS["clay.leads.push"](ctx, params), sent
+        except Exception as exc:  # noqa: BLE001
+            return exc, sent
+
+
+def test_leads_push_in_a_run_with_no_bound_records_sends_nothing():
+    from app.services.tool_types import ToolValidationError
+
+    ambient = {"upstream_outputs": {"read-1": {"records": [{"email": "other@x.com"}]}}, "play": "msp-enrichment"}
+    result, sent = _push(_clay_ctx("run-1"), ambient)
+    assert isinstance(result, ToolValidationError) and "named step" in str(result)
+    sent.assert_not_called()
+
+
+def test_control_leads_push_in_a_run_with_bound_records_sends_them():
+    result, sent = _push(_clay_ctx("run-1"), {"records": [{"email": "a@b.com"}]})
+    assert result.success and sent.call_args.kwargs["records"] == [{"email": "a@b.com"}]
+
+
+def test_control_leads_push_outside_a_run_still_accepts_lead_fields():
+    result, sent = _push(_clay_ctx(None), {"email": "a@b.com", "company": "Acme"})
+    assert result.success and sent.call_args.kwargs["records"] == [{"email": "a@b.com", "company": "Acme"}]
+
+
+def test_an_unknown_records_alias_is_reported_missing_at_save():
+    """Nexus low on ea923fae7: only the named record aliases skip the missing-input check."""
+    from app.workflows.binding_validation import missing_external_tool_inputs
+
+    definition = {"steps": [{"type": "invoke_tool", "config": {"param_sources": {
+        "records": "$stray_records", "more": "$enriched_records"}}}]}
+    assert missing_external_tool_inputs(definition, {}) == ["stray_records"]

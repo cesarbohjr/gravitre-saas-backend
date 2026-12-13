@@ -125,6 +125,10 @@ def _normalize_records_param(params: dict[str, Any]) -> list[dict[str, Any]]:
 def _exec_leads_push(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     cid, api_key, config = _session(ctx, params)
     records = _normalize_records_param(params)
+    if not records and getattr(ctx, "run_id", None):
+        # In a workflow run the other params include runtime data (upstream_outputs, play):
+        # records come only from a source the Play binds, never from that ambient data.
+        raise ToolValidationError("clay.leads.push requires records bound from a named step; nothing was sent")
     if not records:
         payload = {
             k: v
