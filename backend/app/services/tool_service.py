@@ -5400,7 +5400,18 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     "p_action_key": action, "p_write_key": write_idempotency_key,
                 }).execute().data
                 if prepared_lineage_required and verdict == "absent":
-                    raise WriteIdempotencyUnavailable("Prepared Objective has no observed step lineage")
+                    # Only the plan's sole governed write may go ahead without a handoff (Nexus review
+                    # does not apply to it), and only once that decision is recorded on the run.
+                    from app.services.objective_single_write import (
+                        record_single_write_exemption,
+                        single_write_exemption,
+                    )
+                    exemption = single_write_exemption(
+                        ctx.client, ctx.org_id, run_row,
+                        run_id=str(ctx.run_id), step_key=str(ctx.step_id), action=action)
+                    if exemption is None or not record_single_write_exemption(
+                            ctx.client, ctx.org_id, ctx.actor_id, exemption):
+                        raise WriteIdempotencyUnavailable("Prepared Objective has no observed step lineage")
                 if verdict not in ("absent", "staged", "duplicate"):
                     raise WriteIdempotencyUnavailable("Scoped planner lineage did not match the governed step")
             claim = claim_approved_autonomous_write(
