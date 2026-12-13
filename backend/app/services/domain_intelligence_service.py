@@ -359,6 +359,14 @@ class DomainIntelligenceService:
             keywords = [str(k).lower() for k in (meta.get("keywords") or [])]
             if any(kw in lowered for kw in keywords):
                 return key
+            # Verb + object composition: both must appear as whole words, verb first.
+            verbs = [str(v).lower() for v in (meta.get("verbs") or [])]
+            objects = [str(o).lower() for o in (meta.get("objects") or [])]
+            if verbs and objects:
+                tokens = re.findall(r"[a-z]+", lowered)
+                verb_at = [i for i, t in enumerate(tokens) if t in verbs]
+                if verb_at and any(t in objects for t in tokens[verb_at[0] + 1:]):
+                    return key
         return None
 
 

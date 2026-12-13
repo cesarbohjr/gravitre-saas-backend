@@ -104,3 +104,29 @@ def test_open_language_generalizes_across_departments():
     assert finance["candidates"] and all(c["inferred"] for c in finance["candidates"])
     assert finance["candidates"][0]["metricKey"] == "cash_collected"
 
+
+
+# The taxonomy reads a business objective from an increase/decrease verb acting on
+# an objective noun, so "grow" or "boost" work as well as "increase". The phrases
+# below appear nowhere in the taxonomy as literal keywords.
+@pytest.mark.parametrize("statement", ["Grow sales by 10% this quarter", "Boost sales"])
+def test_verb_object_sales_language_infers_grow_revenue(statement):
+    parsed = oc.parse_objective(statement)
+    assert parsed["candidates"][0]["metricKey"] == "won_revenue"
+    assert parsed["metricInference"]["businessObjective"] == "grow_revenue"
+    assert parsed["metricInference"]["assumption"] is True
+
+
+@pytest.mark.parametrize("statement,expected", [
+    ("Cut our cloud spend", "reduce_cost"),
+    ("Lower operating expenses this year", "reduce_cost"),
+    ("Drive bookings up next quarter", "grow_revenue"),
+    # Object before the verb, or a noun form of the verb, does not compose.
+    ("Our sales team should grow", None),
+    ("Plan for sales growth", None),
+])
+def test_taxonomy_verb_object_composition(statement, expected):
+    from app.services.domain_intelligence_service import DomainIntelligenceService
+    from app.domain.loader import load_taxonomy
+
+    assert DomainIntelligenceService._infer_business_objective(statement.lower(), load_taxonomy()) == expected

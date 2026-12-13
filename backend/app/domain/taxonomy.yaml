@@ -229,8 +229,13 @@ execution_types:
 business_objectives:
   grow_revenue:
     keywords: [grow revenue, increase sales, upsell, expansion]
+    # An increase verb acting on a revenue noun ("grow sales", "boost bookings").
+    verbs: [grow, increase, boost, raise, drive, double, expand]
+    objects: [revenue, sales, bookings]
   reduce_cost:
     keywords: [reduce cost, save money, optimize spend]
+    verbs: [reduce, cut, lower, decrease]
+    objects: [cost, costs, spend, spending, expenses]
   improve_efficiency:
     keywords: [improve efficiency, automate, streamline]
   reduce_risk:
