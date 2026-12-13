@@ -247,11 +247,8 @@ def test_all_conditions_met_confirms():
     ({"contract.baseline": {"value": None, "status": "insufficient_data"}}, {}, "metric_baseline_unavailable"),
     ({"contract.baseline": {"value": 5.0, "status": "insufficient_data"}}, {}, "metric_baseline_unavailable"),
     ({"contract.baseline": {"value": None, "status": "not_defined"}}, {}, "metric_baseline_unavailable"),
-    # Nothing verified yet counts as a zero start only when the metric declares a verification recipe.
     ({"contract.baseline": {"value": None, "status": "no_verified_evidence", "verifiedResultCount": 0}}, {},
      "metric_baseline_unavailable"),
-    ({"contract.baseline": {"value": None, "status": "no_verified_evidence", "verifiedResultCount": 2},
-      "contract.verificationRecipe": "hubspot_deal_won"}, {}, "metric_baseline_unavailable"),
     ({"_context.playInstallations": {"pipeline-progression": {"id": "i1", "operating_mode": "OBSERVE"}}}, {},
      "no_play_in_act_mode"),
     ({"_context.playInstallations": {}}, {}, "no_play_in_act_mode"),
@@ -260,12 +257,11 @@ def test_each_unmet_condition_keeps_the_draft(over, kwargs, reason):
     assert reason in _blockers(_brief(**over), **kwargs)
 
 
-def test_a_first_objective_with_nothing_verified_yet_can_auto_confirm():
-    # Integration Gate 3 diagnostic 7669205210: a new workspace has no verified Play
-    # result before any Play runs, so requiring one would block every first objective.
+def test_nothing_verified_yet_still_blocks_until_the_run_captures_the_baseline():
+    # Nexus (09:11): no auto-confirm on a missing baseline unless the run itself captures it first.
     brief = _brief(**{"contract.baseline": {"value": None, "status": "no_verified_evidence", "verifiedResultCount": 0},
                       "contract.verificationRecipe": "hubspot_deal_won"})
-    assert _blockers(brief) == []
+    assert "metric_baseline_unavailable" in _blockers(brief)
 
 
 def test_a_block_on_a_write_action_leaves_the_source_readable():

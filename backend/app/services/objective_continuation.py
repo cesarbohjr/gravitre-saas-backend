@@ -154,21 +154,15 @@ def _source_readable(client: Any, org_id: str, context: dict[str, Any], source: 
 
 
 def _baseline_known(contract: dict[str, Any]) -> bool:
-    """The baseline was read: a verified value, or a verifiable metric with nothing verified yet.
+    """The baseline was read with a value; ``insufficient_data`` or no value blocks.
 
-    A first objective cannot have verified Play results before any Play runs. A read
-    that found none (``no_verified_evidence``, zero verified results) is a truthful
-    answer, not a value: the baseline stays ``None`` and nothing is invented. It is
-    accepted only when the metric declares how results are verified in the source
-    system, so outcomes can be measured from the objective onward. ``insufficient_data``
-    (a failed read, mixed currencies, no measured value), ``not_defined`` and any
-    other state stay unknown.
+    A first objective has no verified Play result yet, so this blocks its auto-confirm.
+    Owner decision 2 (#638 7669386639) replaces this precondition with a baseline read
+    inside the approved run before its first write; until that exists, nothing missing
+    is accepted here.
     """
     baseline = contract.get("baseline") if isinstance(contract.get("baseline"), dict) else {}
-    status = baseline.get("status")
-    if status == "no_verified_evidence":
-        return not baseline.get("verifiedResultCount") and bool(contract.get("verificationRecipe"))
-    return status != "insufficient_data" and baseline.get("value") is not None
+    return baseline.get("status") != "insufficient_data" and baseline.get("value") is not None
 
 
 def auto_confirm_blockers(
