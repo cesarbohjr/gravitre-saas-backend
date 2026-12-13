@@ -645,14 +645,15 @@
       "decision_adapter": "app.services.intelligence_router:predictive",
       "influence_evidence": [
         "app/ml/ablation/intelligence_result.json",
-        "app/ml/ablation/intelligence_result_v2.json"
+        "app/ml/ablation/intelligence_result_v2.json",
+        "app/ml/ablation/intelligence_result_v3.json"
       ],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.0984 CI [-0.1148, 0.3279], verdict inconclusive. The negative control was not no_value (instrument check unmet), so no verdict is certified. Live ablation v2 2026-12-13 (preregistered, synthetic, control no_value): net -0.1956 CI [-0.3333, -0.0578], verdict regresses. Model-judge evidence only; no customer-outcome lineage, so still BLOCKED."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.0984 CI [-0.1148, 0.3279], verdict inconclusive. The negative control was not no_value (instrument check unmet), so no verdict is certified. Live ablation v2 2026-12-13 (preregistered, synthetic, control no_value): net -0.1956 CI [-0.3333, -0.0578], verdict regresses. Model-judge evidence only; no customer-outcome lineage, so still BLOCKED. Live ablation v3 2026-12-13 (preregistered, synthetic, framed forecast with current value, unit, horizon and is_fact=false): net -0.0638 CI [-0.2021, 0.0780], verdict inconclusive; stopped at the owner-approved $15 cap after 94 of 100 cases, and the control was not no_value (net -0.0106 CI [-0.1135, 0.0851]), so no verdict is certified. Still BLOCKED."
     },
     {
       "id": "continuous_feedback_loops",
