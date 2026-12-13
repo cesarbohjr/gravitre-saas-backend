@@ -9,10 +9,12 @@ from app.core.db import shared_service_client
 
 from app.auth.dependencies import get_current_user, get_environment_context, get_org_context, require_org_member
 from app.config import Settings, get_settings
+from app.core.logging import get_logger
 from app.services.confidence_honesty import CONFIDENCE_SOURCE_HEURISTIC, label_confidence
 from app.services.pending_goal_recommendation import goal_recommendation_reviewer
 from app.services.goal_service import get_goal_service
 
+logger = get_logger(__name__)
 router = APIRouter(prefix="/api/goals", tags=["goals"])
 
 
@@ -727,6 +729,16 @@ async def execute_objective(
     steps = plan.get("proposed_steps") or []
     installs = org_context(client, org, environment_name=environment_name)["playInstallations"]
     requests = execution_requests(steps, installs, objective_id)
+    if not prepared:
+        # A step whose Play needs a caller-supplied record id is not started here (Objective
+        # runs supply none); the steps that can start still run. A prepared revision supplies
+        # its confirmed inputs through its binding, so it is left to the Play run's own check.
+        from app.services.objective_continuation import mark_member_input_steps
+
+        try:
+            mark_member_input_steps(client, settings, org, environment_name, requests, {"playInstallations": installs})
+        except Exception:  # unchanged on failure: the Play run's own preflight still decides
+            logger.warning("objective_member_input_check_failed objective_id=%s", objective_id, exc_info=True)
     started = []
     runnable = [request for request in requests if request["state"] == "runnable"]
     if prepared and len(runnable) != 1:

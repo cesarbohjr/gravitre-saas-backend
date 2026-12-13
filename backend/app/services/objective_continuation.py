@@ -80,9 +80,14 @@ def continuation_blockers(client: Any, org_id: str, environment_id: str, brief: 
     if not runnable:
         blockers.append("no_play_in_act_mode")
     else:
-        # Runnable is not startable: Execute stops at the first step a Play run refuses.
-        refusals = [_start_refusal(client, settings, org_id, environment_name, r, context) for r in runnable]
-        blockers.extend(dict.fromkeys(code for code in refusals if code))
+        # Runnable is not startable: Execute stops at the first step a Play run refuses. A step
+        # whose Play needs a caller-supplied record id is set aside (needs_member_input), as
+        # Execute sets it aside; it never blocks the steps that can start. Any other refusal does.
+        refusals = mark_member_input_steps(client, settings, org_id, environment_name, runnable, context)
+        blockers.extend(dict.fromkeys(refusals))
+        if not any(r.get("state") == "runnable" for r in runnable):
+            blockers.append("play_inputs_required")  # no step can start: still blocked
+        _surface_member_input_steps(plan, requests)
     key = str(contract.get("metricKey") or "")
     period = str((contract.get("target") or {}).get("period") or "")
     conflict = (client.table("goals").select("id").eq("org_id", org_id).eq("category", GOAL_CATEGORY)
@@ -94,8 +99,51 @@ def continuation_blockers(client: Any, org_id: str, environment_id: str, brief: 
     return blockers
 
 
+MEMBER_INPUT_STATE = "needs_member_input"
+
+
+def mark_member_input_steps(client: Any, settings: Any, org_id: str, environment_name: str,
+                            requests: list[dict[str, Any]], context: dict[str, Any]) -> list[str]:
+    """Set aside each runnable step whose Play needs a caller-supplied start input.
+
+    An Objective run never supplies a record id (ids are not fed from ambient parameters), so
+    such a step can only start from its own trigger or a member. It becomes
+    ``needs_member_input`` with the missing inputs as its reason, and is neither started by
+    Execute nor counted against the steps that can start. The start refusal itself is
+    unchanged: a direct start of the Play is still refused. Returns the other refusals.
+    """
+    other: list[str] = []
+    for request in requests:
+        if request.get("state") != "runnable":
+            continue
+        detail: dict[str, Any] = {}
+        code = _start_refusal(client, settings, org_id, environment_name, request, context, detail_out=detail)
+        if code == "play_inputs_required":
+            missing = [str(name) for name in detail.get("missingInputs") or []]
+            request["state"] = MEMBER_INPUT_STATE
+            request["reason"] = {
+                "code": "play_inputs_required",
+                "message": ("This Play starts from a record its trigger or a member supplies"
+                            + (f" ({', '.join(missing)})" if missing else "")
+                            + "; an Objective run supplies none, so it is not started here."),
+                "missingInputs": missing,
+            }
+        elif code:
+            other.append(code)
+    return other
+
+
+def _surface_member_input_steps(plan: dict[str, Any], requests: list[dict[str, Any]]) -> None:
+    """Record on the brief's plan steps which are set aside, and why."""
+    held = {str(r.get("playKey")): r.get("reason") for r in requests if r.get("state") == MEMBER_INPUT_STATE}
+    for step in plan.get("steps") or []:
+        if isinstance(step, dict) and str(step.get("playKey")) in held:
+            step["executionState"] = MEMBER_INPUT_STATE
+            step["executionReason"] = held[str(step.get("playKey"))]
+
+
 def _start_refusal(client: Any, settings: Any, org_id: str, environment_name: str, request: dict[str, Any],
-                   context: dict[str, Any]) -> str | None:
+                   context: dict[str, Any], *, detail_out: dict[str, Any] | None = None) -> str | None:
     """Why the Objective's Play run would refuse this step, or None when it would start.
 
     The Play run's own preflight with its Objective input check (``play_start_preflight``):
@@ -119,6 +167,8 @@ def _start_refusal(client: Any, settings: Any, org_id: str, environment_name: st
                              require_objective_inputs=True)
     except HTTPException as exc:
         detail = exc.detail if isinstance(exc.detail, dict) else {}
+        if detail_out is not None:
+            detail_out.update(detail)
         return "play_inputs_required" if detail.get("code") == "objective_inputs_required" else "play_not_startable"
     return None
 

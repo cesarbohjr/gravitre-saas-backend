@@ -602,3 +602,85 @@ def test_returning_the_objective_to_a_member_revokes_consent_and_records_why(mon
     (_c, org, actor, action, _kind, objective, detail), = audits
     assert (org, actor, action, objective) == (ORG, ACTOR, "objective.returned_to_member", GOAL)
     assert detail == {"runId": "run-1", "reason": "approval_gate_expired", "consentRevoked": True}
+
+
+# --- S2 G3-2 (#638 7678542657 / 7678553717): steps that need a caller-supplied record id ----
+
+_MIXED = {
+    "_context.playInstallations": {
+        "pipeline-progression": {"id": "i1", "operating_mode": "ACT WITH APPROVAL"},
+        "meeting-next-step-coach": {"id": "i2", "operating_mode": "ACT WITH APPROVAL"},
+    },
+    "plan.steps": [{"playKey": "pipeline-progression", "name": "Pipeline", "status": "ready"},
+                   {"playKey": "meeting-next-step-coach", "name": "Coach", "status": "ready"}],
+}
+
+
+def _refusing(monkeypatch, needs_ids=(), refused=()):
+    def refusal(*args, detail_out=None, **_k):
+        key = args[4]["playKey"]
+        if key in needs_ids:
+            if detail_out is not None:
+                detail_out.update(code="objective_inputs_required", missingInputs=["DEAL_ID"])
+            return "play_inputs_required"
+        return "play_not_startable" if key in refused else None
+    monkeypatch.setattr(continuation, "_start_refusal", refusal)
+
+
+def test_a_step_needing_a_record_id_does_not_block_the_steps_that_can_start(monkeypatch):
+    _refusing(monkeypatch, needs_ids={"meeting-next-step-coach"})
+    brief = _brief(**_MIXED)
+    assert _blockers(brief) == []
+    held = [s for s in brief["plan"]["steps"] if s.get("executionState")]
+    assert [s["playKey"] for s in held] == ["meeting-next-step-coach"]
+    assert held[0]["executionState"] == "needs_member_input"
+    assert held[0]["executionReason"]["missingInputs"] == ["DEAL_ID"]
+
+
+def test_a_plan_where_every_step_needs_a_record_id_stays_blocked(monkeypatch):
+    _refusing(monkeypatch, needs_ids={"pipeline-progression", "meeting-next-step-coach"})
+    assert "play_inputs_required" in _blockers(_brief(**_MIXED))
+
+
+def test_any_other_refusal_still_blocks_a_mixed_plan(monkeypatch):
+    _refusing(monkeypatch, needs_ids={"meeting-next-step-coach"}, refused={"pipeline-progression"})
+    blockers = _blockers(_brief(**_MIXED))
+    assert "play_not_startable" in blockers
+
+
+def test_execute_starts_the_startable_steps_and_sets_aside_the_id_step(monkeypatch):
+    import asyncio
+
+    from app.routers import goals, plays
+    from app.services import objective_execution_scope as scope
+
+    _refusing(monkeypatch, needs_ids={"meeting-next-step-coach"})
+    brief = _brief(**_MIXED)
+    goal = {"id": "obj-1", "plan": {"id": "rev-1", "proposed_steps": brief["plan"]["steps"]},
+            "success_metrics": {}}
+    ran = []
+
+    async def run_play(key, body, **_k):
+        ran.append(key)
+        return {"status": "running", "executionAuthority": "canonical_workflow_runtime",
+                "playRunId": f"pr-{key}", "workflowRuns": [{"runId": f"run-{key}"}]}
+
+    from unittest.mock import MagicMock
+
+    monkeypatch.setattr(goals, "shared_service_client", lambda *_: MagicMock())
+    monkeypatch.setattr(composer, "load_objective", lambda *_: goal)
+    monkeypatch.setattr(composer, "org_context", lambda *_a, **_k: {"playInstallations": brief["_context"]["playInstallations"]})
+    monkeypatch.setattr(scope, "objective_environment_id", lambda *_: ENV)
+    monkeypatch.setattr(scope, "objective_claims", lambda **k: [SimpleNamespace(revision="rev-1") for _ in k["requests"]])
+    monkeypatch.setattr(plays, "_run_play", run_play)
+    result = asyncio.run(goals.execute_objective("obj-1", member=({"user_id": "u"}, ORG, "member"),
+                                                 environment_name="e", settings=None))
+    assert ran == ["pipeline-progression"] and result["started"] == ["pipeline-progression"]
+    states = {s["playKey"]: s["state"] for s in result["steps"]}
+    assert states == {"pipeline-progression": "started", "meeting-next-step-coach": "needs_member_input"}
+
+
+def test_a_direct_start_of_a_play_needing_a_record_id_is_still_refused(monkeypatch):
+    """The start refusal is unchanged: the Play run's own preflight (what _run_play applies to a direct
+    start) still refuses; only the Objective plan sets the step aside."""
+    assert _startable_preflight(monkeypatch, NEEDS_DEAL) == "play_inputs_required"
