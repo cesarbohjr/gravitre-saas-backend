@@ -328,3 +328,63 @@ def test_aside_with_the_gate_cut_control_says_nothing_held_late(state: str, answ
         assert text not in spoken and text not in transcript, (text, spoken, transcript)
     done = [m for m in h.messages("assistant_turn.complete") if m.get("aside")]
     assert done and done[0]["cancelled"] is True
+
+
+@pytest.mark.parametrize(("state", "answer_first"), CASES)
+def test_aside_control_stop_talking_during_the_aside_keeps_the_read_shown_only(
+    state: str, answer_first: bool
+) -> None:
+    # "Stop talking" said while the aside speaks silences the aside's own reply
+    # (the session's current reply then), as InterruptReporter.silence_current_reply
+    # does. The user asked for silence: the task's read and the rest of its
+    # answer stay visible but are not spoken when the aside ends (Core H1).
+    h = _ClaimAside(state, FILLER, answer_first=answer_first)
+
+    async def _during() -> None:
+        h.session.note_user_turn_start()
+        assert h.service.start_explain_aside(QUESTION)
+        await h.aside_started.wait()
+        h.session.note_user_turn_start()
+        h.session.mute_reply(h.session.reply_id)
+        await asyncio.sleep(0)
+        h.lookup_release.set()
+
+    h.during_lookup = _during
+    h.run(lambda: h.turn("How is my SLA goal doing?"))
+    transcript, spoken = h.transcript(), h.spoken_all()
+    assert ff.GOVERNED[state] in transcript, transcript
+    assert ff.GOVERNED[state] not in spoken, spoken
+    assert CLOSING.strip() not in spoken, spoken
+    assert _well_nested(h.response_frames()), h.response_frames()
+
+
+@pytest.mark.parametrize("state", UNSUPPORTED)
+def test_default_flags_the_governed_read_keeps_its_progress_label(state: str) -> None:
+    # Every flag at its default (no answer-first, no aside, no claim gate): the
+    # governed Goal read keeps the `progress` label it had before the aside
+    # resume, so first-answer audio and heard-text labels do not move (Core H2).
+    service, _said = tb._service(False)
+    texts: list[dict[str, Any]] = []
+
+    async def _push(frame: Any, *_a: Any, **_k: Any) -> None:
+        message = getattr(frame, "message", None)
+        if isinstance(frame, OutputTransportMessageUrgentFrame) and isinstance(message, dict) \
+                and message.get("type") == "assistant_text":
+            texts.append(message)
+
+    service.push_frame.side_effect = _push  # type: ignore[attr-defined]
+
+    async def stream():
+        yield tb._start("t1")
+        yield tb._output("t1", ff._read(state))
+        yield ff._delta(CLOSING)
+        yield AssistantStreamComplete(full_content=CLOSING, tool_results=[], react_result=None, model="test")
+
+    async def body() -> None:
+        service._test_turn_no["n"] = 1  # type: ignore[attr-defined]
+        await service.process_frame(tb._frame("How is my SLA goal doing?"), FrameDirection.DOWNSTREAM)
+
+    tb._run(service, [stream], body)
+    governed = [m for m in texts if ff.GOVERNED[state] in str(m.get("delta") or "")]
+    assert governed, texts
+    assert {m.get("kind") for m in governed} == {"progress"}, governed

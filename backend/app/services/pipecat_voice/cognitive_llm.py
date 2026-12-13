@@ -1907,6 +1907,7 @@ class GravitreCognitiveLLMService(LLMService):
                             text_buffer = ""
                             if pending_answer:
                                 await self._push_spoken_text(pending_answer)
+                            self._answer_first.mark_answer_ready()
                             await self._speak_governed_now(narration)
                         else:
                             # Held for the usual grace; a cut or stop drops it
@@ -1925,7 +1926,7 @@ class GravitreCognitiveLLMService(LLMService):
                             else RESULT_LINE_GRACE_S
                         )
                         self._answer_first.enqueue(narration, PROGRESS, hold_s=hold_s)
-                    elif is_goal_progress_tool(tool_name):
+                    elif is_goal_progress_tool(tool_name) and self._reply_paused_by_aside():
                         await self._speak_governed_now(narration)
                     else:
                         await self._speak_narration(narration)
@@ -2364,6 +2365,19 @@ class GravitreCognitiveLLMService(LLMService):
             return
         await self._speak_narration_now(text, kind)
 
+    def _reply_paused_by_aside(self) -> bool:
+        """An explain aside is speaking over this turn's reply, or paused it (muted for the aside only).
+
+        False whenever no aside ran, so with the aside flag off the governed
+        read keeps its ordinary progress path and label.
+        """
+        task = self._aside_task
+        if task is not None and not task.done():
+            return True
+        session = self._voice_session()
+        aside_only = getattr(session, "reply_muted_for_aside_only", None)
+        return bool(self._reply_id is not None and callable(aside_only) and aside_only(self._reply_id))
+
     async def _speak_governed_now(self, text: str) -> None:
         """Say a governed Goal read (voice_goal_readback) as part of the answer.
 
@@ -2716,6 +2730,7 @@ class GravitreCognitiveLLMService(LLMService):
         failed = False
         main_was_muted = False
         main_muted_at: int | None = None
+        aside_rid: int | None = None
         if session is not None and main_open and self._reply_id is not None:
             main_was_muted = session.reply_muted(self._reply_id)
             main_muted_at = session.muted_at_turn_starts.get(int(self._reply_id))
@@ -2725,7 +2740,8 @@ class GravitreCognitiveLLMService(LLMService):
                 await self.push_frame(LLMFullResponseEndFrame())
             start = LLMFullResponseStartFrame()
             if session is not None:
-                setattr(start, "gravitre_reply_id", session.begin_reply())
+                aside_rid = session.begin_reply()
+                setattr(start, "gravitre_reply_id", aside_rid)
             await self.push_frame(start)
             try:
                 answer, complete = await asyncio.wait_for(
@@ -2751,11 +2767,17 @@ class GravitreCognitiveLLMService(LLMService):
                 # they move on (or had already asked for silence).
                 reopen = LLMFullResponseStartFrame()
                 if session is not None:
+                    # "Stop talking" said during the aside silenced the aside's
+                    # own reply: the user asked for silence, so the task's
+                    # result is shown, not spoken (as before the aside resume).
+                    silenced_during_aside = aside_rid is not None and session.reply_muted(aside_rid)
                     rid = session.begin_reply()
                     if main_was_muted:
                         session.mute_reply(rid)
                         if main_muted_at is not None:
                             session.muted_at_turn_starts[rid] = main_muted_at
+                    elif silenced_during_aside:
+                        session.mute_reply(rid)
                     else:
                         # Muted for the aside, not by the user: the task's
                         # result is still spoken after it (unless they move on).
