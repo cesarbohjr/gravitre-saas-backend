@@ -241,7 +241,48 @@ Results:
 | Test tier | 21/21 | — |
 | Held stack `b541a448` | 21/21 | 12 passed, 0 failed |
 
-Still not covered at the browser tier: STT fallback (needs a non-Flux route) and reconnect during an interrupted reply, which goes beyond the existing strict reconnect case.
+Still not covered at the browser tier: STT fallback (needs a non-Flux route). Reconnect is covered in the next section.
+
+## V2/V4 reconnect after a mid-reply drop (provider-free)
+
+Gap found:
+- The existing strict reconnect test mocks the socket. It proves client-side fencing of stale audio across a reconnect, but no server state.
+- The server's heard-text cut on disconnect (`reconcile_on_disconnect`) had only unit coverage.
+- No browser control showed a real socket dropping mid-reply and the same conversation being resumed.
+
+The control is an eighth turn control in `e2e/voice-turn-controls.spec.ts`. It is test-only and makes no `apps/web` change:
+1. A ten-sentence reply (about 2.4 s of tone) starts playing.
+2. About 1.2 s after the first synthesis, the browser closes the socket.
+3. The browser opens a new socket. The harness resumes the same conversation, which is armed through `POST /harness/turn-script` with mode `resume` and accepted only for a conversation the harness seeded.
+4. The follow-up turn ("what did you just say") runs on the new socket.
+
+It asserts:
+- The server's disconnect decision used the browser's playback reports (`heard_source: client_playback`), marked the reply as truncated, and rewrote the stored row.
+- The stored assistant row is a non-empty prefix of the reply plus the truncation marker.
+- The follow-up turn's model history contains that heard row and never the full reply.
+- Rows are user: [request, follow-up] and assistant: [heard, follow-up reply].
+- 0 stale frames and no egress.
+
+Harness changes:
+- The heard-history flag (`voice_playback_grounded_history_v1`) is set per socket. Its production default is unchanged.
+- The disconnect decision is recorded in `/harness/state`.
+- Model history is recorded per query.
+
+Negative controls:
+- With the flag off for the drop socket, no decision is recorded and the control fails.
+- With that gate also removed, the full reply (341 characters) is stored and the stored-content check fails on its own.
+
+Results:
+
+| Head | Turn controls (8 × 3) | Default guard + turn controls | Heard prefix |
+|---|---|---|---|
+| Test tier `d0970b5f` | 24/24 | 10 passed, 2 failed (the two known held-candidate items) | 59–224 of 341 characters |
+| Held merge `2fccf1e1` | — | 13 passed, 0 failed | 59 of 341 characters |
+
+Limits (not a pass on these):
+- **Sentence granularity.** The harness TTS emits no word timings. The server never over-claims, so a partly played sentence counts as unheard, and heard text resolves to whole sentences. The first version used two long sentences and flaked for this reason: the browser reported 680 ms played, and the server stored "did not hear this reply". The control now uses short sentences. Word-level heard text needs real TTS word timings (live).
+- **Audio binding is unverified.** The decision reports `audio_binding: unverified` on both heads: some reply audio was credited without the reply's stamp. Strict generation binding is only on for production TTS or `strict_injected_tts_generation`. Under the directive, this control does **not** certify the cut. It proves only that stored and recalled history follows the browser's reported playback.
+- **Clean close.** The drop is a socket close from the browser toggle, not a network partition.
 
 ## What remains untested or owed
 
@@ -249,6 +290,7 @@ Still not covered at the browser tier: STT fallback (needs a non-Flux route) and
 - V0: hosted effective configuration (only a live session's `session.ready` can say), and an independent review of this ledger.
 - V1–V2: the browser-tier turn controls above are green on fixtures. Still owed: an independent review, and the same controls with real Flux timing (needs live-use approval). The browser guard is still red on the two held-candidate failures.
 - V3: signed-in browser/PCM → Core on the combined build (Core/Nexus joined gate).
+- V2/V4 reconnect: heard-only history across a mid-reply drop is green on fixtures (above). The cut is not certified (unverified binding, sentence granularity).
 - V4–V5: the matched lane is wired (above). The WebRTC arm cannot be attributed at the cut yet. Still owed: a live matched run (needs approval), and blind human scores.
 - V6: fit into #611 QA30.
 - V7: physical mic-to-speaker ≤300 ms p95, first meaningful audible ≤500 ms p50, plan-only ≤5 s p50, five consecutive natural exchanges, 20-minute iOS Safari and desktop sessions. Needs a human or devices. NOT RUN.
