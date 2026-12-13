@@ -106,11 +106,10 @@ def test_rollback_refuses_before_the_run_lookup_and_the_audit_row(env):
 @pytest.mark.parametrize("router,path", [(wf.router, "/runs/{run_id}/compensate"),
                                          (wf.runs_router, "/{run_id}/compensate")])
 def test_compensate_routes_require_a_current_admin(router, path):
-    from app.auth.dependencies import require_admin
-
+    # require_admin, through the wrapper that gives a revoked member the not_a_member shape (M-1).
     (route,) = [r for r in router.routes if getattr(r, "path", "").endswith(path) and "POST" in r.methods]
     calls = {d.call for d in route.dependant.dependencies}
-    assert require_admin in calls
+    assert wf._require_admin_member in calls
 
 
 def test_require_admin_refuses_a_caller_with_no_membership_row(monkeypatch):

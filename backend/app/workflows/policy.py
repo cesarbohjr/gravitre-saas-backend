@@ -20,6 +20,11 @@ class MembershipNotFound(PolicyResolutionError):
     """The user has no membership in the org (e.g. it was revoked): a refusal, not a server error."""
 
 
+def not_a_member_detail() -> dict[str, str]:
+    """The one 403 detail every route gives a user who is no longer a member of the org."""
+    return {"code": "not_a_member", "message": "You are no longer a member of this workspace."}
+
+
 class PolicyResolution(tuple):
     """``(required_approvals, approver_roles)``, plus ``source``: ``policy`` when an approval-policy
     row applied (even one with an empty list, which the approval floor then fills), else
