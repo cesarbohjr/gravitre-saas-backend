@@ -60,7 +60,7 @@ for _key, _value in {
     if not os.environ.get(_key):
         os.environ[_key] = _value
 
-from fastapi import FastAPI, WebSocket  # noqa: E402
+from fastapi import FastAPI, HTTPException, WebSocket  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from pipecat.frames.frames import (  # noqa: E402
     EagerEndOfTurnCancelFrame,
@@ -89,6 +89,19 @@ START_AFTER_BYTES = 8_000
 FINAL_AFTER_BYTES = 24_000
 
 DB = FakeSupabase()
+# Matched comparison only: the cancelled reply and its replacement are
+# synthesized at different tones so the render witness can be attributed.
+REPLY_TONES_HZ = (330, 523)
+# Turns sent by the matched comparison spec. The first reply is long enough
+# (about 2.4 s of tone) to still be playing when the browser interrupts it.
+MATCHED_FIRST_TURN = "give me the isolated render fixture."
+MATCHED_REPLACEMENT_TURN = "actually, just the next account."
+MATCHED_FIRST_REPLY = " ".join(["Acme is the priority account this quarter and Northwind comes next."] * 5)
+MATCHED_REPLACEMENT_REPLY = "Northwind is the next account after Acme this quarter."
+# Bounded server-side copy of reply-tagged outbound PCM per capture.
+REFERENCE_MAX_FRAMES = 24000 * 40
+REFERENCE_MAX_CHUNKS = 5000
+
 STATE: dict[str, Any] = {"pcm_bytes_in": 0, "llm_queries": [], "durable_history_seen": []}
 
 # --- Turn-control scripts (V2 browser tier) ---------------------------------
@@ -246,10 +259,18 @@ class ScriptedFluxSTT(FrameProcessor):
 
 
 class ToneTTS(TTSService):
-    """Synthesizes an audible 330 Hz tone, 40 ms per word."""
+    """Synthesizes an audible 330 Hz tone, 40 ms per word.
 
-    def __init__(self, **kwargs: Any) -> None:
+    With ``distinct_reply_tones`` each new reply context gets the next tone in
+    REPLY_TONES_HZ, so rendered audio can be attributed to one reply by
+    correlation alone. The default path keeps one tone.
+    """
+
+    def __init__(self, *, distinct_reply_tones: bool = False, **kwargs: Any) -> None:
         from pipecat.services.settings import TTSSettings
+
+        self.distinct_reply_tones = distinct_reply_tones
+        self.context_tones: dict[str, int] = {}
 
         super().__init__(
             push_start_frame=True,
@@ -262,9 +283,21 @@ class ToneTTS(TTSService):
         rate = self.sample_rate or 24000
         STATE.setdefault("tts_events", []).append({"t_ms": _now_ms(), "text": text})
         samples = max(1, len(text.split())) * rate // 25
-        pcm = b"".join(
-            struct.pack("<h", int(6000 * math.sin(2 * math.pi * 330 * i / rate))) for i in range(samples)
-        )
+        if self.distinct_reply_tones:
+            # Same source shape as the #610 attribution fixtures: a chirp with
+            # 10 ms fades, so every window has a unique, unclipped waveform.
+            index = self.context_tones.setdefault(context_id, len(self.context_tones))
+            hz = REPLY_TONES_HZ[index % len(REPLY_TONES_HZ)]
+            fade = rate // 100
+            pcm = b"".join(
+                struct.pack("<h", round(6000 * min(1, i / fade, (samples - 1 - i) / fade)
+                                        * math.sin(2 * math.pi * (hz * i / rate + 20 * (i / rate) ** 2))))
+                for i in range(samples)
+            )
+        else:
+            pcm = b"".join(
+                struct.pack("<h", int(6000 * math.sin(2 * math.pi * 330 * i / rate))) for i in range(samples)
+            )
         await self.stop_ttfb_metrics()
         chunk = rate // 10 * 2
         for offset in range(0, len(pcm), chunk):
@@ -282,6 +315,11 @@ class ScriptedIntelligence:
             [m.get("content") for m in (kwargs.get("conversation_history") or [])]
         )
         reply = ASSISTANT_REPLY
+        q = str(query or "").strip().lower()
+        if q == MATCHED_FIRST_TURN:
+            reply = MATCHED_FIRST_REPLY
+        elif q == MATCHED_REPLACEMENT_TURN:
+            reply = MATCHED_REPLACEMENT_REPLY
         script = STATE.get("active_turn_script")
         if script is not None:
             q = str(query or "").strip().lower()
@@ -425,11 +463,17 @@ def _install_egress_guard() -> None:
 
 
 class NativePlaybackSocket:
-    """Test-only RTP egress: same Pipecat input/control socket, audio on a WebRTC track."""
+    """Test-only egress wrapper: same Pipecat input/control socket.
 
-    def __init__(self, socket: Any, track: Any) -> None:
+    With a track, audio goes out on a WebRTC track (native arm). Without one,
+    the PCM JSON is forwarded unchanged (PCM arm). Either way, an open reply
+    reference records exactly the reply-tagged PCM that left the server.
+    """
+
+    def __init__(self, socket: Any, track: Any = None, reference: dict[str, Any] | None = None) -> None:
         self.socket = socket
         self.track = track
+        self.reference = reference
 
     def __getattr__(self, key: str) -> Any:
         return getattr(self.socket, key)
@@ -447,10 +491,20 @@ class NativePlaybackSocket:
         pcm = base64.b64decode(message["pcm16_b64"], validate=True)
         if not pcm or len(pcm) % 2:
             raise RuntimeError("invalid native playback PCM")
-        self.track.enqueue(pcm)
+        ref = self.reference
+        if ref is not None and not ref["complete"]:
+            frames = len(pcm) // 2
+            if ref["frames"] + frames > REFERENCE_MAX_FRAMES or len(ref["chunks"]) >= REFERENCE_MAX_CHUNKS:
+                raise RuntimeError("reply reference capture exceeded its limit")
+            ref["chunks"].append({"sourceStartFrame": ref["frames"], "replyId": reply, "pcm16": message["pcm16_b64"]})
+            ref["frames"] += frames
+        if self.track is None:
+            await self.socket.send_text(data)
+        else:
+            self.track.enqueue(pcm)
 
 
-async def open_native_playback(socket: Any) -> tuple[Any, NativePlaybackSocket]:
+async def open_native_playback(socket: Any, reference: dict[str, Any] | None = None) -> tuple[Any, NativePlaybackSocket]:
     """Negotiate a loopback-only native audio track over the harness socket (needs aiortc)."""
     import time
     from fractions import Fraction
@@ -498,7 +552,7 @@ async def open_native_playback(socket: Any) -> tuple[Any, NativePlaybackSocket]:
         await pc.setRemoteDescription(RTCSessionDescription(sdp=msg["sdp"], type="offer"))
         await pc.setLocalDescription(await pc.createAnswer())
         await socket.send_json({"type": "native.answer", "sdp": pc.localDescription.sdp})
-        return pc, NativePlaybackSocket(socket, track)
+        return pc, NativePlaybackSocket(socket, track, reference)
     except BaseException:
         await pc.close()
         raise
@@ -526,10 +580,23 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             ],
         }
 
+    references: dict[str, dict[str, Any]] = {}
+
+    @app.post("/harness/reply-reference/{capture_id}/seal")
+    async def seal_reply_reference(capture_id: str, cancelled_reply_id: int) -> dict[str, Any]:
+        """Close one capture: it must hold exactly the cancelled reply, then a later one."""
+        reference = references.get(capture_id) if scripted_render_smoke else None
+        if reference is None:
+            raise HTTPException(status_code=404, detail="No active reply reference")
+        ids = tuple(dict.fromkeys(chunk["replyId"] for chunk in reference["chunks"]))
+        if (reference["complete"] or reference["frames"] <= 0 or len(ids) != 2
+                or ids[0] != cancelled_reply_id or ids[1] <= ids[0]):
+            raise HTTPException(status_code=409, detail="Reply reference does not contain the exact two replies")
+        reference["complete"] = True
+        return references.pop(capture_id)
+
     @app.post("/harness/turn-script")
     async def arm_turn_script(body: dict[str, Any]) -> dict[str, Any]:
-        from fastapi import HTTPException
-
         if scripted_render_smoke:
             raise HTTPException(status_code=409, detail="render smoke harness takes text turns only")
         try:
@@ -553,9 +620,15 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             await websocket.close(code=1008, reason="unsupported playback arm")
             return
         capture_id = websocket.query_params.get("reply_reference")
-        if capture_id is not None and (not scripted_render_smoke or not re.fullmatch(r"[a-f0-9]{32}", capture_id)):
+        if capture_id is not None and (not scripted_render_smoke or not re.fullmatch(r"[a-f0-9]{32}", capture_id)
+                                       or capture_id in references or len(references) >= 4):
             await websocket.close(code=1008, reason="invalid reply reference request")
             return
+        reference = None
+        if capture_id is not None:
+            reference = {"captureId": capture_id, "path": playback, "sampleRate": 24000,
+                         "frames": 0, "chunks": [], "complete": False}
+            references[capture_id] = reference
         # Each socket resumes its own freshly seeded conversation, so durable
         # history and persistence can be asserted per session.
         # A script armed for this socket applies to it only; the next socket
@@ -571,7 +644,9 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
         native_peer = None
         pipeline_socket: Any = websocket
         if playback == "native":
-            native_peer, pipeline_socket = await open_native_playback(websocket)
+            native_peer, pipeline_socket = await open_native_playback(websocket, reference)
+        elif reference is not None:
+            pipeline_socket = NativePlaybackSocket(websocket, reference=reference)
         task, _meta = build_pipecat_voice_task(
             websocket=pipeline_socket,
             settings=get_settings(),
@@ -580,7 +655,7 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             conversation_id=conversation_id,
             stt_service=ScriptedFluxSTT(explicit_transcript=scripted_render_smoke, script=script),
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
-            tts_service=ToneTTS(sample_rate=24000),
+            tts_service=ToneTTS(sample_rate=24000, distinct_reply_tones=scripted_render_smoke),
         )
         STATE["live_acoustic_observation"] = _meta["acoustic_observation"]
         try:
@@ -588,6 +663,9 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
         finally:
             if native_peer is not None:
                 await native_peer.close()
+            # A closed session cannot supply a reference afterwards.
+            if reference is not None and references.get(capture_id) is reference:
+                references.pop(capture_id)
 
     return app
 

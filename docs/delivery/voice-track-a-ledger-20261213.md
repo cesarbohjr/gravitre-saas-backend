@@ -94,11 +94,51 @@ Results on this candidate:
 
 This is fixture evidence of turn arbitration only. It is not acoustic or human evidence, and it certifies nothing.
 
+## Matched PCM-versus-WebRTC comparison on one build (V4–V5 prep, provider-free)
+
+**Parity finding.** Development already carries the matched live test in `e2e/voice-duplex-browser.spec.ts`, and it is byte-identical to #610 `6e0a09ee1`. It also carries the Front render witness in `apps/web/app/e2e/voice-duplex/harness.tsx`. But it imports `backend/tests/e2e/attribute_rendered_voice.mjs` and calls a harness seal endpoint, and development has neither, so the test cannot run there. This candidate carries the missing pieces forward:
+
+- `attribute_rendered_voice.mjs`: #610's matured matcher `b83ab07a7` (native 44.1/48 kHz clock and synthetic-fixture edge splits), plus `6e0a09ee1`'s fail-closed `attributionEvidenceIssues` screen, which the development spec imports.
+- `matched_voice_sample_clock.mjs`, unchanged from #610.
+- `matched_voice_evidence_diagnostics.test.mjs`, from #610. Its rate case moved from 44100 to 32000, since 44100 is now supported.
+- Harness, render-smoke mode only:
+  - a bounded server-side copy of reply-tagged outbound PCM per capture (both arms), and `POST /harness/reply-reference/{id}/seal`, which accepts only the cancelled reply followed by a later one;
+  - distinct chirp tones per reply context (330 and 523 Hz, 10 ms fades, the #610 fixture shape);
+  - a long first reply, so it is still playing when the interrupt arrives.
+- The default harness path is unchanged.
+
+**Comparison lane.** The new spec `e2e/voice-matched-comparison.spec.ts` is opt-in (`VOICE_SCRIPTED_RENDER_SMOKE=1 VOICE_MATCHED_COMPARISON=1`).
+- Both arms share one harness process, one web server, one browser build, one fixture and one render witness, and run in ABBA order.
+- Each trial interrupts the first reply, sends a replacement turn, seals the reference, and attributes every audible render window by correlation.
+- It records the source SHA, browser build, harness health and a fixture digest over the harness and matcher bytes.
+- It gates on complete attributed evidence for both arms and on no old audio after the replacement. No latency threshold is applied.
+
+**Result (local, exact tree of this commit, fixture digest `ce4d5136…`, 5 repeats per arm, ABBA order, Chromium 158, 44.1 kHz render clock):**
+
+| Arm | Trials | Attributed | Interrupt residual (ms) | Replacement onset after trigger (ms) |
+|---|---|---|---|---|
+| Gravitre PCM | 5 | 5 | 13.1, 23.9, 15.2, 23.9, 23.9 | 888–920 |
+| WebRTC (native) | 5 | 2 | 119.9, 119.9 | 728–744 |
+
+The other three WebRTC trials fail closed:
+- twice on an ambiguous window at the cut edge;
+- once on a continuity gap inside the replacement reply.
+
+An earlier 5-repeat run on the same files, from a working copy, gave PCM 5/5 and WebRTC 0/5. On the WebRTC path the old reply stops abruptly in the server track, about 70–120 ms after the trigger, with no fade. The rendered transient often matches neither source within the #610 thresholds. The PCM page fades on cut. The matcher was not loosened. The comparison is wired and reproducible on one build. The WebRTC arm is unstable at the cut: it needs either a cut fade in the server track or a separately calibrated matcher before its numbers are comparable. Both are Voice-owned follow-ups, and neither changes the PCM baseline. Where the WebRTC arm does attribute, its residual (about 120 ms) is above PCM's (about 13–24 ms) on this fixture. That is a fixture observation, not a qualification result.
+
+Guard regression with the new harness:
+- default mode: 8 passed, 7 skipped;
+- render-smoke mode: 6 passed (including all three matched render-startup arms), 9 skipped.
+
+In both modes the only failures are the 2 known held-candidate items. Seal endpoint subprocess tests pass (4/4). Attribution unit tests pass (16/16).
+
+This is fixture evidence of the comparison wiring. It is not acoustic, human or live evidence, and it certifies nothing.
+
 ## What remains untested or owed
 
 - V0: hosted effective configuration (only a live session's `session.ready` can say), and an independent review of this ledger.
 - V1–V2: the browser-tier turn controls above are green on fixtures. Still owed: an independent review, and the same controls with real Flux timing (needs live-use approval). The browser guard is still red on the two held-candidate failures.
 - V3: signed-in browser/PCM → Core on the combined build (Core/Nexus joined gate).
-- V4–V5: the matched PCM/WebRTC render witness with reply attribution on one tree. Blind human scores.
+- V4–V5: the matched lane is wired (above). The WebRTC arm cannot be attributed at the cut yet. Still owed: a live matched run (needs approval), and blind human scores.
 - V6: fit into #611 QA30.
 - V7: physical mic-to-speaker ≤300 ms p95, first meaningful audible ≤500 ms p50, plan-only ≤5 s p50, five consecutive natural exchanges, 20-minute iOS Safari and desktop sessions. Needs a human or devices. NOT RUN.

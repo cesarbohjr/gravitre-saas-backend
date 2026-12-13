@@ -74,6 +74,8 @@ async function record(name: string, s: HarnessState, extra: Record<string, unkno
 
 test.describe("V2 browser turn controls", () => {
   test.use({ bypassCSP: true })
+  // The render-smoke harness takes text turns only and refuses turn scripts.
+  test.skip(process.env.VOICE_SCRIPTED_RENDER_SMOKE === "1", "Scripted turn controls run on the default harness")
 
   for (const pause of [400, 800, 1200]) {
     test(`thinking pause ${pause} ms: one committed turn, no speech in the pause`, async ({ page, context, request }) => {

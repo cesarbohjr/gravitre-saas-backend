@@ -85,3 +85,28 @@ def test_health_and_native_gate(smoke: bool) -> None:
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+def _post_status(port: int, path: str) -> int:
+    import urllib.error
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=b"", method="POST")
+    try:
+        with opener.open(req, timeout=5) as resp:
+            return resp.status
+    except urllib.error.HTTPError as err:
+        return err.code
+
+
+@pytest.mark.parametrize("smoke", [False, True])
+def test_reply_reference_seal_needs_an_open_smoke_capture(smoke: bool) -> None:
+    proc, port = _start(*(["--scripted-render-smoke"] if smoke else []))
+    try:
+        # No capture is open, and outside smoke mode none can ever be: the
+        # seal endpoint never returns reference audio it did not record.
+        assert _post_status(port, "/harness/reply-reference/" + "a" * 32 + "/seal?cancelled_reply_id=1") == 404
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+

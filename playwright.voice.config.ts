@@ -23,7 +23,7 @@ const scriptedRenderFlag = process.env.VOICE_SCRIPTED_RENDER_SMOKE === "1" ? " -
 
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: ["**/voice-duplex-browser.spec.ts", "**/voice-turn-controls.spec.ts"],
+  testMatch: ["**/voice-duplex-browser.spec.ts", "**/voice-turn-controls.spec.ts", "**/voice-matched-comparison.spec.ts"],
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: 0,
