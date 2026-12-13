@@ -311,13 +311,46 @@ Evidence:
 
 Not covered (owed):
 - **Reconnect lands on Flux again.** The next socket starts on Flux. Whether a reconnect after `stt_unavailable` should start on the fallback provider is a design decision for the coordinator. Making it so needs a client-visible hint or a server-side memory.
-- **TTS failure.** A dead TTS is not covered. It leaves a session that hears but cannot speak.
+- **TTS failure.** Now covered by slice C2 (next section).
 - **Client display.** Front shipped `8c9628d08` on development: the client now reads `data.error` from RTVI errors, so the reason is shown rather than "Voice session failed". Non-fatal RTVI errors stay visible, deliberately: until slice C lands, they are the only sign that the STT died. Front ran local tests only; Voice did not review it.
 - **Not verified live.** A real Deepgram drop and real Flux reconnect behaviour need live use, which needs approval.
 
+## TTS failure mid-session: held slice C2 (runtime candidate, not on development)
+
+Finding, reproduced provider-free on the production pipeline builder. When the TTS becomes permanently unusable after a normal user turn:
+- The socket stays open and mute.
+- The browser still receives `assistant_turn.complete`.
+- The full reply is stored as the assistant's message, although no audio was produced.
+- With heard history on, the outcome is the same. A session the server ends itself never fires `on_client_disconnected`, so the heard-text reconcile never runs (the recorded decision list is empty).
+
+Slice C2 (`a3de08b8`):
+- The liveness handler now covers the TTS too. It sends one top-level error with the retryable class `tts_unavailable`, then cancels the task, as the STT path does.
+- With heard history on, it first runs the same disconnect reconcile. The unspoken reply is then stored only as a marked stub (`[interrupted: …]`), never as heard.
+- Heard history's production default (off) is unchanged. With it off, the full reply is still stored, as before, and the coordinator owns that default.
+
+Evidence:
+
+| Check | Result |
+|---|---|
+| TTS tests with the slice C pipeline (STT-only liveness) | Red: no TTS error, socket open, full reply stored |
+| With TTS liveness but without the reconcile | Heard-history test red: no decision, full reply stored |
+| With slice C2 | 4/4 green (STT failure, healthy-turn control, TTS failure, TTS failure with heard history) |
+| Voice unit suite + PCM recovery + scenario + render + liveness subprocess tests | 1802 passed, 1 skipped |
+| Browser default guard + 8 turn controls (held) | 13 passed, 0 failed |
+| Lint | Equal to the base set |
+
+Development re-pinned at `8c9628d0` (merged into the test tier as `b4d2e3d1`). The Voice-adjacent changes since the last pin are Front client files only, including Front's RTVI error display. After the merge:
+- Test-tier browser tier: 11 passed, plus the same 2 held-candidate failures.
+- Test-tier voice unit suite: 1692 passed, 1 skipped.
+
+Not covered (owed):
+- **Other processors.** Liveness covers the STT and TTS only.
+- **Reconnect provider.** After the error, the reconnect still starts on the primary provider; this is a coordinator design call.
+- **Not verified live.** Real ElevenLabs and Deepgram failure behaviour has not been tested.
+
 ## What remains untested or owed
 
-- Core's review of held slice C (`070d70cd`). Core reviewed the earlier deltas with no objection (#638 7669012939). Coordinator landing decision.
+- Core's review of held slices C (`070d70cd`) and C2 (`a3de08b8`). Core reviewed the earlier deltas with no objection (#638 7669012939). Coordinator landing decision.
 - V0: hosted effective configuration (only a live session's `session.ready` can say), and an independent review of this ledger.
 - V1–V2: the browser-tier turn controls above are green on fixtures. Still owed: an independent review, and the same controls with real Flux timing (needs live-use approval). The browser guard is still red on the two held-candidate failures.
 - V3: signed-in browser/PCM → Core on the combined build (Core/Nexus joined gate).
