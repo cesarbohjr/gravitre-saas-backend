@@ -664,7 +664,9 @@ if not gate_run:
     _mark("G3-3c_in_run_gate_approves_exact_action", False, f"no in-run gate within {int(WAIT_S)}s")
     finish("FIRST_UNMET: " + next(s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), 2)
 detail = _run_detail(gate_run["id"])
-shown = [w for ws in _find(detail, "proposed_writes") if isinstance(ws, list) for w in ws if isinstance(w, dict)]
+# The same proposed write appears in several places of the run detail; count each fingerprint once.
+shown = list({(w.get("fingerprint") or json.dumps(w, sort_keys=True, default=str)): w
+              for ws in _find(detail, "proposed_writes") if isinstance(ws, list) for w in ws if isinstance(w, dict)}.values())
 shown_fp = sorted({w.get("fingerprint") for w in shown if w.get("fingerprint")})
 writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))
 
@@ -703,6 +705,11 @@ if STAND_IN is not None:
                         "same_record_as_shown": sealed_rid == shown_rid, **s2_stand_in_model.grade_readback(
                             pre_props, sealed_props, {k: post_all.get(k) for k in sealed_props})}
     GATE["readback"]["pass"] = bool(GATE["readback"]["pass"] and GATE["readback"]["same_record_as_shown"])
+    # Nexus 3c frame: seal == shown, exactly one governed write carrying the sealed fingerprint, readback PASS.
+    GATE["stand_in_mechanics"] = "PASS" if (
+        ok and len(shown) == 1 and GATE["sealed_fingerprint"] == GATE["shown_fingerprint"]
+        and GATE["provider_writes_after_gate"] == 1 and GATE["write_fingerprints"] == [GATE["sealed_fingerprint"]]
+        and GATE["readback"]["pass"]) else "FAIL"
 final = _run_detail(gate_run["id"])
 shown_actions = {w.get("invoke_action") for w in shown}
 PLAN["executed_steps"] = _plan_steps(final, shown_actions)

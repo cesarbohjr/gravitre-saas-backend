@@ -243,3 +243,27 @@ Driver corrections in this round (evidence only; no product calls changed):
 
 Earlier runs at this pin, made before these corrections, showed 3b or AUTO-1c as unmet only because of those parsing
 errors.
+
+### Rerun at Core `d24af18af`: 3c with the harness stand-in model (accepted 4ba70d529)
+
+LOCAL DISPOSABLE STACK, synthetic CRM, harness stand-in model (`S2_STAND_IN_MODEL=1`). Mechanics only;
+model judgement NOT RUN. Not an M1 pass. Egress 0 in both runs.
+
+- **ACT** (`evidence/s2-unattended-d24af18af-standin-act-with-approval.json`, run `c7e3b17b`): G3-2, 3a and 3b met
+  (1 read after the run approval, before the in-run gate). At the in-run gate 1 write was shown
+  (`deal_id 9001000`, `amount 8000 -> 16000` under R4), the approver accepted it, and the seal equals what was shown.
+  **3c stand-in mechanics: FAIL.** `fix-deal` stopped before any provider call with
+  `WriteIdempotencyUnavailable`. The receipt claim was made and then released `failed`, with
+  `recovery_context_bound_at` null; there were 0 provider writes. Readback: pre 8000, sealed 16000, post 8000,
+  so FAIL. The persisted step message is only "Step execution failed". By code reading, the likely branch is
+  "Durable recovery context unavailable": the gate-sealed arguments drop routing keys (`connector_id`) unless
+  the step config binds one, and `bind_write_recovery_context` returns False on an empty `connector_id`.
+  AUTO: 1h PASS, 4e PASS, 4b PASS. 4f FAIL (no write carried the seal). 4g FAIL: the negative control was not
+  attempted because this run has only one in-run gate.
+- **OBSERVE** (`evidence/s2-unattended-d24af18af-standin-observe-control.json`): negative control PASS
+  (draft objective, 0 reads, no approval request), unchanged from the earlier d24af18af control.
+- **First try** (`...-standin-act-try1-shown-not-deduped.json`): same Core result. My driver counted the one
+  proposed write 3 times (it appears in several places of the run detail), so it read no pre-write value. The
+  driver now dedupes by fingerprint.
+- Fixture writes now apply deal PATCHes. No write reached the fixture in either run, so no verdict changed
+  because of that.
