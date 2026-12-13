@@ -23,3 +23,11 @@ Results at `HEAD`: existing file 26 passed; N2 file 5 passed.
 - **Production evidence.** These are local-cluster proofs. Hosted proof needs the qualification lane, and N2 stays NOT CERTIFIED until it is proven on the exact head in the runtime (architecture rule).
 - **N1 gaps still open:** the event row carries no `environment` and no correlation/causation id. Closing them needs a migration, a proposal for owner approval and never applied by Nexus.
 - **Second outbox.** `20261016185052_stripe_meter_outbox.sql` is a separate, billing-specific outbox. It is recorded in the N0 inventory; merging it is not proposed.
+
+## N3 (routing bounds), added the same day
+`backend/tests/services/test_nexus_n3_routing_bounds.py`, 3 passed:
+- with every provider hanging, a turn costs one timeout, not the sum (providers run in parallel);
+- a slow provider never delays the turn beyond the bound;
+- the same turn gives byte-identical routing and evidence.
+
+The existing coverage in `test_phase2_intelligence_coordination.py` proves that failures are visible and isolated, that evidence is fenced and bounded, and that capability policy is enforced per org. Still open for N3: the causal graph is correlational only (`causation_established: false`), and routing has not been proven at the exact head in the hosted runtime.
