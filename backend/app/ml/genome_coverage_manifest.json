@@ -427,7 +427,7 @@
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Learning admission fixed and enabled by the owner (#638): nexus_verified_outcome_admission defaults on, so bounded outcome training reads only source-of-record VERIFIED SUCCESS/FAILURE outcomes bound to the ACTIONED row's governed receipt and run (app.ml.verified_outcome_admission; tests/ml/test_nexus_verified_outcome_admission.py, tests/ml/test_nexus_learning_admission.py). BLOCKED, not PASS: no exact-head decision-influence ablation yet, and the verified-outcome volume available for training is unmeasured."
+      "rationale": "Learning admission fixed and enabled by the owner (#638): nexus_verified_outcome_admission defaults on, so bounded outcome training reads only source-of-record VERIFIED SUCCESS/FAILURE outcomes bound to the ACTIONED row's governed receipt and run, with that receipt confirmed as the run's one committed receipt in Core's write ledger and an explicit metric identity; training uses one identity at a time and disabling admission pauses it (app.ml.verified_outcome_admission; tests/ml/test_nexus_verified_outcome_admission.py, tests/ml/test_nexus_learning_admission.py). BLOCKED, not PASS: no exact-head decision-influence ablation yet, and the verified-outcome volume available for training is unmeasured."
     },
     {
       "id": "world_model",
@@ -448,7 +448,7 @@
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Learning admission fixed and enabled by the owner (#638): nexus_verified_outcome_admission defaults on, so bounded outcome training reads only source-of-record VERIFIED SUCCESS/FAILURE outcomes bound to the ACTIONED row's governed receipt and run (app.ml.verified_outcome_admission; tests/ml/test_nexus_verified_outcome_admission.py, tests/ml/test_nexus_learning_admission.py). BLOCKED, not PASS: no exact-head decision-influence ablation yet, and the verified-outcome volume available for training is unmeasured."
+      "rationale": "Learning admission fixed and enabled by the owner (#638): nexus_verified_outcome_admission defaults on, so bounded outcome training reads only source-of-record VERIFIED SUCCESS/FAILURE outcomes bound to the ACTIONED row's governed receipt and run, with that receipt confirmed as the run's one committed receipt in Core's write ledger and an explicit metric identity; training uses one identity at a time and disabling admission pauses it (app.ml.verified_outcome_admission; tests/ml/test_nexus_verified_outcome_admission.py, tests/ml/test_nexus_learning_admission.py). BLOCKED, not PASS: no exact-head decision-influence ablation yet, and the verified-outcome volume available for training is unmeasured."
     },
     {
       "id": "domain_specific_llm",

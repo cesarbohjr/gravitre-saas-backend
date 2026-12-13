@@ -35,16 +35,18 @@ async def train_bounded_outcome_model(org_id: str, model_name: str, *, settings:
     from app.ml.model_catalog import get_model_instance
 
     active = settings or get_settings()
-    verified_only = bool(getattr(active, "nexus_verified_outcome_admission", False))
-    if verified_only:
-        from app.ml.verified_outcome_admission import read_verified_decision_outcomes
-        rows = await asyncio.to_thread(read_verified_decision_outcomes, org_id, active)
-    else:
-        rows = await asyncio.to_thread(_measured_revenue, org_id, active)
+    if not bool(getattr(active, "nexus_verified_outcome_admission", False)):
+        # Disabling verified admission pauses outcome training; it never falls
+        # back to unverified measured rows.
+        return {"trained": False, "reason": "verified_outcome_admission_paused"}
+    from app.ml.verified_outcome_admission import read_verified_decision_outcomes, single_identity_cohort
+
+    admitted = await asyncio.to_thread(read_verified_decision_outcomes, org_id, active)
+    rows, identity = single_identity_cohort(admitted)
     required = 500 if model_name == "world_model" else 100
     if len(rows) < required:
-        reason = "insufficient_verified_decision_outcomes" if verified_only else "insufficient_measured_revenue_outcomes"
-        return {"trained": False, "reason": reason, "current": len(rows), "required": required}
+        return {"trained": False, "reason": "insufficient_verified_decision_outcomes", "current": len(rows),
+                "required": required, "metric_identity": identity}
     if model_name == "world_model":
         if (rows[-1]["measured"] - rows[0]["measured"]).days < 180:
             return {"trained": False, "reason": "six_months_measured_history_required"}
@@ -57,7 +59,7 @@ async def train_bounded_outcome_model(org_id: str, model_name: str, *, settings:
     elif model_name == "agentic_planning":
         inputs = [{"action": row["action_type"], "deal_amount_before": row["before"]} for row in rows]
         # A verified decision is the label when admission is verified-only.
-        labels = [int(row["verified_success"]) if verified_only else int(row["after"] > row["before"]) for row in rows]
+        labels = [int(row["verified_success"]) for row in rows]
     else:
         raise ValueError("Unsupported bounded outcome model")
     instance = get_model_instance(model_name)
@@ -68,10 +70,11 @@ async def train_bounded_outcome_model(org_id: str, model_name: str, *, settings:
     registration = await register_trained_artifact_detailed(
         org_id, name=CATALOG_MODEL_NAMES[model_name], model_type=instance.model_type,
         base_model=model_name, artifact=instance.save(), metrics=metrics,
-        description="Org-local observed deal_amount outcomes; advisory, not causal proof",
+        description=(f"Org-local verified {identity['metric_key']} outcomes "
+                     f"({identity['currency'] or identity['unit']}, {identity['entity_type']}); advisory, not causal proof"),
     )
-    return {**registration_summary(registration), "metric_name": "deal_amount",
-            "learning_source": "verified_decision_outcomes" if verified_only else "measured_revenue",
+    return {**registration_summary(registration), "metric_name": identity["metric_key"], "metric_identity": identity,
+            "learning_source": "verified_decision_outcomes",
             "causal_proof": False, "training_samples": metrics.training_samples}
 
 
