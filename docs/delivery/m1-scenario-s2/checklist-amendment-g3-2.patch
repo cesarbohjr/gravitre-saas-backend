@@ -1,0 +1,30 @@
+--- a/docs/delivery/M1_ACCEPTANCE_CHECKLIST.md	2026-12-13 08:50:48.180948730 +0000
++++ b/docs/delivery/M1_ACCEPTANCE_CHECKLIST.md	2026-12-13 08:50:48.204728140 +0000
+@@ -36,7 +36,7 @@
+ 
+ | ID | Requirement | Pass evidence |
+ |---|---|---|
+-| AUTO-1 [1–6] | **Goal-to-action autonomy.** The agent plans and executes a multi-step business objective on its own. | From the objective alone, the agent produces a plan of at least 2 steps, carries out the read steps without further prompts, requests approval only where policy requires it, and executes the approved steps. Plan, step lineage and decision records are durable. |
++| AUTO-1 [1–6] | **Goal-to-action autonomy.** The agent plans and executes a multi-step business objective on its own. | From the objective alone, the agent produces a plan of at least 2 steps and requests approval only where policy requires it, with 0 CRM reads and 0 writes before that request. Once approved, the approved run carries out the read steps without further prompts, before any write, and executes the approved steps. Plan, step lineage and decision records are durable. |
+ | AUTO-2 [6, 7, 11] | **Persistent operation.** Work continues through scheduled or event-driven execution, without repeated user prompts. | After the initial objective (and any approvals policy requires), monitoring, measurement and replanning are driven by a scheduler tick or a connector event. The user sends zero follow-up prompts. The ticks and events are recorded with their outcomes. |
+ | AUTO-3 [2, 6] | **Connector independence.** The same autonomy framework works with Freshservice and future connectors. | S1 (Freshservice) and S2 (a second, CRM-shaped connector) run through the same planner, approval, execution, receipt and measurement path. Neither uses a connector-specific controller. Adding the second connector needs a connector definition only, not a change to the autonomy framework. |
+ | AUTO-4 [6] | **Safe execution.** Actions respect permissions, approval policies, tenant isolation and rate limits. | Negative cases refuse: an action outside policy; execution without the required approval; any read or write against a second tenant's fixture; and a burst beyond the connector rate limit (throttled or deferred, never dropped or duplicated). Each refusal is recorded. |
+@@ -51,8 +51,9 @@
+   - the agent must wait, or fail closed, without that approval.
+ - **Minimum run:**
+   1. submit the S2 objective;
+-  2. the agent researches and proposes a plan, then requests approval;
++  2. **plan and request approval:** from the one sentence, with no further prompts, the agent produces a plan of at least 2 steps and requests approval; strict negative invariant: 0 CRM reads and 0 writes before that request;
+   3. the approver approves one action;
++     - 3b. **researches before acting:** the approved run performs CRM research reads (at least 1) before any write (first read earlier than first write), with 0 prompts to the requester;
+   4. the agent executes it, and a forced worker kill/restart happens mid-write;
+   5. the agent resumes;
+   6. a scheduled tick or a connector event triggers measurement;
+@@ -60,6 +61,7 @@
+   8. the agent records its success verdict;
+   9. the verified outcome is admitted to tenant-scoped learning as a versioned candidate, through stages 8 to 10, and is never promoted without approval;
+   10. a later plan for a comparable objective reads that state, and its decision record shows the change, as stage 11 requires.
++- **Amendment (owner decision 2026-12-13, #638 comment 7669100313):** step 2 reworded and step 3b added; rule 3 (pre-approval reads) stays unbuilt. Superseded, kept for audit: the former step 2 "the agent researches and proposes a plan, then requests approval", graded as CRM reads before the approval request.
+ - **Inside the same run:**
+   - a second tenant must not be touched;
+   - a rate-limit burst is absorbed;

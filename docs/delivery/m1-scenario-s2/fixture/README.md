@@ -100,3 +100,9 @@ disposable database only.
   any Play runs. G3-2 is unmet; 0 reads, 0 runs; egress 0.
 - `../evidence/s2-unattended-DIAGNOSTIC-749ff71d3-observe-control.json`: the same installs, left in OBSERVE.
   Refusal `metric_baseline_unavailable` plus `no_play_in_act_mode`. Negative control PASS.
+
+**Grading amended by owner decision 2026-12-13 (#638 comment 7669100313).** G3-2 is now "plan and
+request approval" (>= 2 plan steps, approval requested, 0 CRM reads and 0 writes before the request); research
+is graded after approval as G3-3b (reads >= 1, first read before first write, 0 prompts). The former
+reads-before-request check is SUPERSEDED, not deleted. See `../G3-2-AMENDMENT.md`. The evidence files above
+were graded under the former rule and are unchanged.

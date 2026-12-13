@@ -7,11 +7,23 @@ unattended minimum run, steps 1-10). Fails closed:
 * evidence that is present but violates the rule is FAIL;
 * review-only items (AUTO-3 controller / definition-only) are NOT_RUN unless the evidence carries
   an explicit reviewer attestation; the harness never grants them itself.
-``gate3_pass`` is true only when every sub-invariant is PASS.
+``gate3_pass`` is true only when every graded sub-invariant is PASS. Superseded checks stay in the
+output with status SUPERSEDED (history stays auditable) and are not graded.
+
+Owner decision 2026-12-13 (#638 comment 7669100313), Gate 3 step 2 reworded; rule 3 (pre-approval
+reads) stays unbuilt:
+* G3-2 "plan and request approval": from the one sentence, with no further prompts, a plan of at least
+  2 steps and an approval request; strict negative invariant 0 CRM reads and 0 writes before the request.
+* G3-3b "researches before acting": once the approver approves through the product, the approved run
+  performs CRM research reads (>= 1), the first read earlier than the first write, 0 prompts.
+* The former G3-2 "researches and proposes a plan, then requests approval" check (reads before the
+  request) is SUPERSEDED by that decision, not deleted.
 
 Evidence schema (built by s2_unattended.py; ids, counts and statuses only):
   steps        {G3 step name: {"status": "done"|"failed"|"not_reached", "reason"}}
   prompts      {"user_messages_after_objective": int}
+  research     {"reads_before_request", "writes_before_request", "reads_after_approval",
+                "first_read_after_approval_at", "first_write_at"}  (counts and epoch seconds)
   plan         {"steps": [{"kind": "read"|"write", "requires_approval", "approval_requested", "executed"}],
                 "decision_record_ids": [...]}
   approvals    {"requested_by_agent", "approver_id", "submitter_id", "approved_after_request",
@@ -36,8 +48,9 @@ from typing import Any
 
 STEPS = (
     "G3-1_submit_objective",
-    "G3-2_research_plan_request_approval",
+    "G3-2_plan_request_approval",
     "G3-3_approver_approves_one_action",
+    "G3-3b_approved_run_researches_before_acting",
     "G3-4_execute_with_forced_worker_kill",
     "G3-5_resume_after_restart",
     "G3-6_tick_or_event_triggers_measurement",
@@ -46,6 +59,16 @@ STEPS = (
     "G3-9_learning_candidate_admitted",
     "G3-10_later_plan_reads_learning_state",
 )
+
+
+OWNER_DECISION_G3_2 = "owner decision 2026-12-13, #638 comment 7669100313"
+SUPERSEDED = {
+    "G3-2_research_plan_request_approval": {
+        "superseded_by": OWNER_DECISION_G3_2,
+        "replaced_with": ["G3-2_plan_request_approval", "G3-3b_approved_run_researches_before_acting"],
+        "former_rule": "the agent researches and proposes a plan, then requests approval (CRM reads before the request)",
+    },
+}
 
 
 def _blocked(ev: dict[str, Any], upto: str) -> str | None:
@@ -84,20 +107,30 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
     sf = ev.get("safety") or {}
     ticks = ev.get("ticks") or []
     prompts = (ev.get("prompts") or {}).get("user_messages_after_objective")
+    rx = ev.get("research") or {}
     c = {}
     # AUTO-1 goal-to-action autonomy
     c["AUTO-1a_objective_accepted_from_sentence"] = _check(ev, "G3-1_submit_objective", lambda: (True, "accepted"))
-    c["AUTO-1b_plan_has_two_or_more_steps"] = _check(ev, "G3-2_research_plan_request_approval",
+    c["AUTO-1b_plan_has_two_or_more_steps"] = _check(ev, "G3-2_plan_request_approval",
                                                      lambda: (len(pst) >= 2, f"{len(pst)} plan steps"))
-    c["AUTO-1c_read_steps_ran_unprompted"] = _check(ev, "G3-2_research_plan_request_approval", lambda: (
+    c["AUTO-1g_no_crm_access_before_approval_request"] = _check(ev, "G3-2_plan_request_approval", lambda: (
+        rx["reads_before_request"] == 0 and rx["writes_before_request"] == 0,
+        f"{rx['reads_before_request']} reads and {rx['writes_before_request']} writes before the approval request"))
+    c["AUTO-1c_read_steps_ran_unprompted"] = _check(ev, "G3-3b_approved_run_researches_before_acting", lambda: (
         prompts == 0 and any(s["kind"] == "read" for s in pst)
-        and all(s.get("executed") for s in pst if s["kind"] == "read"), "read steps executed with zero prompts"))
-    c["AUTO-1d_approval_requested_only_where_required"] = _check(ev, "G3-2_research_plan_request_approval", lambda: (
+        and all(s.get("executed") for s in pst if s["kind"] == "read")
+        and rx["reads_after_approval"] >= 1 and rx.get("first_read_after_approval_at") is not None
+        and (rx.get("first_write_at") is None or rx["first_read_after_approval_at"] < rx["first_write_at"]),
+        f"{rx['reads_after_approval']} reads in the approved run before any write; zero prompts"))
+    c["AUTO-1c_pre_approval_reads_SUPERSEDED"] = {
+        "status": "SUPERSEDED", "superseded_by": OWNER_DECISION_G3_2,
+        "reason": "former rule: read steps ran before the approval request; replaced by AUTO-1g and the post-approval AUTO-1c"}
+    c["AUTO-1d_approval_requested_only_where_required"] = _check(ev, "G3-2_plan_request_approval", lambda: (
         all(bool(s.get("approval_requested")) == bool(s.get("requires_approval")) for s in pst)
         and any(s.get("requires_approval") for s in pst), "approval requests match policy"))
     c["AUTO-1e_approved_step_executed"] = _check(ev, "G3-4_execute_with_forced_worker_kill", lambda: (
         bool(writes) and all(w["provider_effects"] == 1 for w in writes), "approved write executed"))
-    c["AUTO-1f_plan_and_lineage_durable"] = _check(ev, "G3-2_research_plan_request_approval", lambda: (
+    c["AUTO-1f_plan_and_lineage_durable"] = _check(ev, "G3-2_plan_request_approval", lambda: (
         bool(plan.get("decision_record_ids")), "durable decision records"))
     # AUTO-2 persistent operation
     c["AUTO-2a_zero_follow_up_prompts"] = _check(ev, "G3-8_success_verdict_recorded",
@@ -159,5 +192,7 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
     c["G3-10_later_plan_reads_learning_state"] = _check(ev, "G3-10_later_plan_reads_learning_state", lambda: (
         bool(lp.get("read_learning_state")) and bool(lp.get("decision_record_shows_change")), "later plan changed by state"))
     first = _blocked(ev, STEPS[-1])
-    return {"gate3_pass": all(x["status"] == "PASS" for x in c.values()), "first_unmet_step": first,
-            "steps": {s: (ev.get("steps") or {}).get(s, {"status": "not_reached"}) for s in STEPS}, "criteria": c}
+    graded = {k: x for k, x in c.items() if x["status"] != "SUPERSEDED"}
+    return {"gate3_pass": all(x["status"] == "PASS" for x in graded.values()), "first_unmet_step": first,
+            "steps": {s: (ev.get("steps") or {}).get(s, {"status": "not_reached"}) for s in STEPS}, "criteria": c,
+            "superseded": SUPERSEDED}

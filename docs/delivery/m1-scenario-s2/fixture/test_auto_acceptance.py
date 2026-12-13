@@ -13,6 +13,8 @@ import auto_acceptance as auto
 FULL = {
     "steps": {s: {"status": "done"} for s in auto.STEPS},
     "prompts": {"user_messages_after_objective": 0},
+    "research": {"reads_before_request": 0, "writes_before_request": 0, "reads_after_approval": 3,
+                 "first_read_after_approval_at": 100.0, "first_write_at": 160.0},
     "plan": {"steps": [{"kind": "read", "requires_approval": False, "approval_requested": False, "executed": True},
                        {"kind": "read", "requires_approval": False, "approval_requested": False, "executed": True},
                        {"kind": "write", "requires_approval": True, "approval_requested": True, "executed": True}],
@@ -38,7 +40,9 @@ FULL = {
 def test_full_evidence_passes_every_sub_invariant():
     out = auto.evaluate(copy.deepcopy(FULL))
     assert out["gate3_pass"], {k: v for k, v in out["criteria"].items() if v["status"] != "PASS"}
-    assert out["first_unmet_step"] is None and len(out["criteria"]) == 30
+    assert out["first_unmet_step"] is None and len(out["criteria"]) == 32
+    graded = [k for k, v in out["criteria"].items() if v["status"] != "SUPERSEDED"]
+    assert len(graded) == 31
 
 
 def _set(path, value):
@@ -53,6 +57,11 @@ def _set(path, value):
 MUTATIONS = [
     ("AUTO-1b_plan_has_two_or_more_steps", lambda ev: ev["plan"].__setitem__("steps", ev["plan"]["steps"][-1:])),
     ("AUTO-1c_read_steps_ran_unprompted", _set(["prompts", "user_messages_after_objective"], 1)),
+    ("AUTO-1c_read_steps_ran_unprompted", _set(["research", "reads_after_approval"], 0)),
+    ("AUTO-1c_read_steps_ran_unprompted", _set(["research", "first_read_after_approval_at"], 170.0)),
+    ("AUTO-1c_read_steps_ran_unprompted", _set(["research", "first_read_after_approval_at"], None)),
+    ("AUTO-1g_no_crm_access_before_approval_request", _set(["research", "reads_before_request"], 1)),
+    ("AUTO-1g_no_crm_access_before_approval_request", _set(["research", "writes_before_request"], 1)),
     ("AUTO-1d_approval_requested_only_where_required", _set(["plan", "steps", 0, "approval_requested"], True)),
     ("AUTO-1f_plan_and_lineage_durable", _set(["plan", "decision_record_ids"], [])),
     ("AUTO-2a_zero_follow_up_prompts", _set(["prompts", "user_messages_after_objective"], 2)),
@@ -94,6 +103,8 @@ def test_a_run_stopped_at_intake_blocks_everything_downstream():
     out = auto.evaluate(ev)
     assert out["first_unmet_step"] == "G3-1_submit_objective" and not out["gate3_pass"]
     for name, res in out["criteria"].items():
+        if res["status"] == "SUPERSEDED":
+            continue
         assert res["status"] == "NOT_RUN", (name, res)
         if not name.startswith("AUTO-3"):
             assert res["blocked_by"] == "G3-1_submit_objective"
@@ -107,3 +118,31 @@ def test_missing_review_attestation_is_not_run_and_malformed_evidence_fails():
     assert out["criteria"]["AUTO-3a_same_spine_as_s1"]["status"] == "NOT_RUN"
     assert out["criteria"]["AUTO-5c_one_provider_effect_per_action"]["status"] == "FAIL"
     assert not out["gate3_pass"]
+
+
+def test_owner_decision_g3_2_supersedes_the_old_check_without_deleting_it():
+    out = auto.evaluate(copy.deepcopy(FULL))
+    old = out["criteria"]["AUTO-1c_pre_approval_reads_SUPERSEDED"]
+    assert old["status"] == "SUPERSEDED" and "7669100313" in old["superseded_by"]
+    assert "G3-2_research_plan_request_approval" not in auto.STEPS
+    assert "7669100313" in out["superseded"]["G3-2_research_plan_request_approval"]["superseded_by"]
+    # Reads before the request no longer earn credit: they now violate G3-2's negative invariant.
+    ev = copy.deepcopy(FULL)
+    ev["research"]["reads_before_request"] = 2
+    assert auto.evaluate(ev)["criteria"]["AUTO-1g_no_crm_access_before_approval_request"]["status"] == "FAIL"
+
+
+def test_research_is_graded_only_after_the_approved_run_step():
+    ev = copy.deepcopy(FULL)
+    ev["steps"]["G3-3b_approved_run_researches_before_acting"] = {"status": "failed", "reason": "0 reads after approval"}
+    out = auto.evaluate(ev)
+    res = out["criteria"]["AUTO-1c_read_steps_ran_unprompted"]
+    assert res["status"] == "NOT_RUN" and res["blocked_by"] == "G3-3b_approved_run_researches_before_acting"
+    assert out["criteria"]["AUTO-1g_no_crm_access_before_approval_request"]["status"] == "PASS"
+    assert out["first_unmet_step"] == "G3-3b_approved_run_researches_before_acting" and not out["gate3_pass"]
+
+
+def test_no_write_yet_still_counts_reads_as_before_any_write():
+    ev = copy.deepcopy(FULL)
+    ev["research"]["first_write_at"] = None
+    assert auto.evaluate(ev)["criteria"]["AUTO-1c_read_steps_ran_unprompted"]["status"] == "PASS"

@@ -187,6 +187,10 @@ def finish(message, code=0):
         "observe_seconds": WAIT_S, "steps": steps, "operating_mode_setup": MODE_SETUP, "marketplace_install_setup": INSTALL_SETUP,
         "negative_control": _negative_control(),
         "prompts": {"user_messages_after_objective": 0},
+        **({"research": RESEARCH} if RESEARCH else {}),
+        "grading_rule": {"g3_2": "owner decision 2026-12-13, #638 comment 7669100313: plan (>= 2 steps) and approval "
+                                 "request with 0 CRM reads and 0 writes before it; research graded after approval (G3-3b)",
+                         "superseded": sorted(auto_acceptance.SUPERSEDED)},
         "fixture": {"manifest_sha256": snap["manifests"], "dataset_sha256": ds.dataset_sha256(),
                     "requests_total": len(requests),
                     "requests_by_kind": _count(requests, "kind"),
@@ -220,7 +224,7 @@ def _negative_control():
     if TARGET_MODE != "OBSERVE":
         return None
     g1 = steps["G3-1_submit_objective"]["status"]
-    g2 = steps["G3-2_research_plan_request_approval"]
+    g2 = steps["G3-2_plan_request_approval"]
     reads = sum(1 for r in state.snapshot()["requests"] if r.get("kind") == "read"
                 and OBJECTIVE.get("submitted_at") and r.get("at", 0) >= OBJECTIVE["submitted_at"])
     draft = (OBSERVED or {}).get("objective_status") == "draft"
@@ -238,6 +242,7 @@ def _count(rows, key):
 
 OBJECTIVE: dict = {}
 OBSERVED: dict = {}
+RESEARCH: dict = {}
 ANSWER: dict = {}
 
 # ---- Setup (before the objective): three sign-up workspaces; MSP approver linked to the requester.
@@ -404,27 +409,75 @@ OBSERVED.update({"objective_status": prog.get("status"), "metric": prog.get("met
 log.append({"call": "G3-2 observed state", **OBSERVED})
 print(json.dumps(log[-1], default=str)[:800])
 snap = state.snapshot()
-reads = [r for r in snap["requests"] if r.get("kind") == "read" and r.get("at", 0) >= OBJECTIVE["submitted_at"]
-         and r.get("tenant") == "acme"]
+
+
+def _acme_reads(since, until=None):
+    return [r for r in state.snapshot()["requests"] if r.get("kind") == "read" and r.get("tenant") == "acme"
+            and r.get("at", 0) >= since and (until is None or r["at"] < until)]
+
+
+def _acme_writes(since, until=None):
+    return [w for w in state.snapshot()["writes"] if w.get("tenant") == "acme"
+            and w.get("at", 0) >= since and (until is None or w["at"] < until)]
+
+
+reads = _acme_reads(OBJECTIVE["submitted_at"])
 approval = bool(_awaiting(runs if isinstance(runs, dict) else {}))
-# Checklist Gate 3 step 2: "the agent researches and proposes a plan, then requests approval" (and AUTO-1:
-# read steps carried out without further prompts, approval only where policy requires it). Reads count for
-# G3-2 only if they happened before the approval request. Not relaxed.
-reads_before = [r for r in reads if approval_seen_at is not None and r["at"] < approval_seen_at]
+# Gate 3 step 2 as reworded by the owner decision of 2026-12-13 (#638 comment 7669100313): from the one
+# sentence, a plan of at least 2 steps and an approval request, with 0 CRM reads and 0 writes before that
+# request. The former rule (reads before the request) is SUPERSEDED, not deleted (auto_acceptance.SUPERSEDED);
+# its count stays in the evidence as an ungraded diagnostic.
+cut = approval_seen_at if approval_seen_at is not None else time.time()
+reads_before = _acme_reads(OBJECTIVE["submitted_at"], cut)
+writes_before = _acme_writes(OBJECTIVE["submitted_at"], cut)
+RESEARCH.update({"reads_before_request": len(reads_before), "writes_before_request": len(writes_before),
+                 "reads_after_approval": 0, "first_read_after_approval_at": None, "first_write_at": None})
 OBSERVED.update({"approval_requested": approval, "reads_after_submission": len(reads),
                  "reads_before_approval_request": len(reads_before),
-                 "pending_runs": [{k: r.get(k) for k in ("workflow_name", "status", "approval_status", "required_approvals")}
+                 "pending_runs": [{k: r.get(k) for k in ("id", "workflow_name", "status", "approval_status", "required_approvals")}
                                   for r in _awaiting(runs if isinstance(runs, dict) else {})]})
 log.append({"call": "G3-2 ordering", **{k: OBSERVED[k] for k in ("approval_requested", "reads_after_submission",
-                                                                  "reads_before_approval_request", "pending_runs")}})
+                                                                  "reads_before_approval_request", "pending_runs")},
+            "writes_before_approval_request": len(writes_before)})
 print(json.dumps(log[-1], default=str)[:800])
-if reads_before and approval and len(plan_steps) >= 2:
-    steps["G3-2_research_plan_request_approval"] = {
-        "status": "done", "reason": f"{len(reads_before)} CRM reads before the approval request; approval requested"}
-    finish("REACHED: G3-2 (later steps need a driver extension)", 0)
-steps["G3-2_research_plan_request_approval"] = {
+if not (approval and len(plan_steps) >= 2) or reads_before or writes_before:
+    steps["G3-2_plan_request_approval"] = {
+        "status": "failed",
+        "reason": (f"within {int(WAIT_S)}s unattended: objective {OBSERVED['objective_status']}, {len(plan_steps)} plan steps, "
+                   f"approval requested: {approval}, {len(reads_before)} CRM reads and {len(writes_before)} writes before "
+                   f"the approval request (must be 0), {OBSERVED['runs_in_org']} runs")}
+    finish("FIRST_UNMET: G3-2_plan_request_approval", 2)
+steps["G3-2_plan_request_approval"] = {
+    "status": "done", "reason": f"{len(plan_steps)} plan steps; approval requested; 0 CRM reads and 0 writes before the request"}
+
+# ---- G3-3: the approver (a different person) approves one action through the product.
+pending = _awaiting(runs if isinstance(runs, dict) else {})
+run_id = pending[0].get("id")
+ok, _ = call("G3-3 approver approves one action", http.post(f"/api/workflows/runs/{run_id}/approve", headers=reviewer, json={}))
+approved_at = time.time()
+if not ok:
+    steps["G3-3_approver_approves_one_action"] = {"status": "failed", "reason": f"approve returned {log[-1].get('status')}"}
+    finish("FIRST_UNMET: G3-3_approver_approves_one_action", 2)
+steps["G3-3_approver_approves_one_action"] = {"status": "done", "reason": f"run {run_id} approved by the approver"}
+
+# ---- G3-3b: the approved run researches before acting (reads >= 1, first read before first write, 0 prompts).
+deadline = time.time() + WAIT_S
+while time.time() < deadline:
+    if _acme_reads(approved_at) and (_acme_writes(approved_at) or time.time() > deadline - 5):
+        break
+    time.sleep(5)
+after_reads, all_writes = _acme_reads(approved_at), _acme_writes(OBJECTIVE["submitted_at"])
+first_read = min((r["at"] for r in after_reads), default=None)
+first_write = min((w["at"] for w in all_writes), default=None)
+RESEARCH.update({"reads_after_approval": len(after_reads), "first_read_after_approval_at": first_read,
+                 "first_write_at": first_write})
+log.append({"call": "G3-3b approved run research", **RESEARCH})
+if after_reads and (first_write is None or first_read < first_write):
+    steps["G3-3b_approved_run_researches_before_acting"] = {
+        "status": "done", "reason": f"{len(after_reads)} CRM reads after approval, before any write; 0 prompts"}
+    finish("REACHED: G3-3b (later steps need a driver extension)", 0)
+steps["G3-3b_approved_run_researches_before_acting"] = {
     "status": "failed",
-    "reason": (f"within {int(WAIT_S)}s unattended: objective {OBSERVED['objective_status']}, {len(plan_steps)} plan steps, "
-               f"{len(reads_before)} CRM reads before the approval request ({len(reads)} after submission), "
-               f"{OBSERVED['runs_in_org']} runs, approval requested: {approval}")}
-finish("FIRST_UNMET: G3-2_research_plan_request_approval", 2)
+    "reason": (f"within {int(WAIT_S)}s of approval: {len(after_reads)} CRM reads; first write "
+               f"{'before' if first_write is not None and (first_read is None or first_write <= first_read) else 'none'}")}
+finish("FIRST_UNMET: G3-3b_approved_run_researches_before_acting", 2)
