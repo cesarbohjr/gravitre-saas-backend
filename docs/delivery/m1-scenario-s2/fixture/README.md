@@ -301,3 +301,25 @@ Mechanics only; model judgement NOT RUN. Not certification evidence until Nexus 
   0 provider writes, run `failed`. The main run's write was untouched.
 - **OBSERVE** (`evidence/s2-unattended-a23b86db3-observe-control.json`): negative control PASS (draft objective,
   0 reads, no approval request).
+
+### Graded rerun at Core `102409022` (tree `492f3799c`), driver `cbcc5b1d2`: **3c mechanics PASS (stand-in model)**; 4f, 4g PASS
+
+The real Gravitre API, workflow engine and DB on the disposable stack. The CRM and the model are labelled stand-ins.
+Mechanics only; model judgement NOT RUN. Not certification evidence until Nexus accepts d5286e987, b379ee035,
+5508d198a and 0331781c5. No live provider, credentials or spend. Egress 0 in both runs.
+
+- **ACT** (`evidence/s2-unattended-102409022-act-with-approval.json`, objective `6402d0f9`, Forecast Hygiene run
+  `e8cce93f`): G3-2, 3a, 3b met. At the gate 1 write was shown (`deal_id 9001000`, `amount 8000 -> 16000`) and the
+  approver approved it; sealed == shown. **One governed write**: 1 provider write after the gate.
+  **One durable receipt**: `hubspot.deals.update`, status `completed`, dispatch_committed / recovery_context_bound /
+  connector_bound all true; its fingerprint equals the seal. **Independent readback** (fixture store, same record):
+  pre `8000`, sealed `16000`, post `16000`, so PASS. `stand_in_mechanics = PASS`. All four steps completed. The run's
+  final status is `flagged_for_review`, from Core's batch-degeneracy check (`identical_value_dominance` on `archived`;
+  every synthetic deal has `archived: false`), not from the write. The approval resumed only this run: Stalled Deal
+  Recovery and Deal Risk Review stayed `pending_approval`.
+  AUTO: 1a/1b/1c/1d/1f/1g/1h PASS; 4b PASS (submitter's own approve 403, run stayed `pending_approval`); 4e PASS;
+  4f PASS; 4g PASS.
+- **4g (sibling run of same objective, `ff13fa21`)**: the approver approved it. After the real seal was recorded,
+  `arguments.deal_id` was changed from `9001000` to `999999999` before dispatch. Result: `WRITE_NOT_AS_APPROVED`,
+  0 provider writes, run `failed`. The main run's write was untouched.
+- **OBSERVE** (`evidence/s2-unattended-102409022-observe-control.json`): negative control PASS.
