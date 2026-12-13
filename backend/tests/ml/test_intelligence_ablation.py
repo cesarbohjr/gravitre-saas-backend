@@ -121,3 +121,18 @@ def test_multi_sample_scores_are_means_and_detection_still_works():
     assert result["arms"]["temporal"]["verdict"] == "contributes"
     assert result["arms"]["control_identical_input"]["verdict"] == "no_value"
     assert result["arms"]["temporal"]["net_preference"] == 1.0
+
+
+def test_v3_framed_forecast_preregistration_is_frozen():
+    prereg = load_preregistration(ia.PREREG_V3_PATH)
+    assert prereg["components"] == ["predictive", "control_identical_input"]
+    assert prereg["budget"]["max_usd"] == 15.0
+    out = subprocess.run([sys.executable, "scripts/generate_intelligence_ablation_cohort.py", "framed", "20261216", "100"],
+                         cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    cohort = json.loads(out)
+    assert cohort == json.loads((ia.ABLATION_DIR / prereg["cohort"]).read_text())
+    assert all(c["capabilities"]["predictive"]["data"]["is_fact"] is False
+               and "current_value" in c["capabilities"]["predictive"]["data"] for c in cohort["cases"])
+    result = ia.run(FakeClient(favored="predictive"), prereg, workers=8)
+    assert result["arms"]["predictive"]["verdict"] == "contributes"
+    assert result["arms"]["control_identical_input"]["verdict"] == "no_value"

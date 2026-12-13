@@ -130,7 +130,29 @@ def build(seed: int = SEED, n_cases: int = N_CASES) -> dict:
     return {"seed": seed, "synthetic": True, "cases": cases}
 
 
+def build_framed_forecast(seed: int, n_cases: int) -> dict:
+    """v3: every case carries forecast evidence framed with its current value, unit and a not-a-fact reading."""
+    cohort = build(seed, n_cases)
+    rng = random.Random(seed + 1)
+    for case in cohort["cases"]:
+        d = DOMAINS[case["domain"]]
+        current = rng.randint(40, 900)
+        low = max(1, int(current * rng.uniform(0.8, 1.05)))
+        case["capabilities"]["predictive"] = {"status": "available", "source": "forecasting", "data": {
+            "metric": d["metric"], "unit": d["unit"], "horizon": "end of month",
+            "current_value": current, "forecast_low": low, "forecast_high": low + rng.randint(5, max(6, current // 4)),
+            "is_fact": False,
+            "reading": "Projected range for the period end if nothing changes. Not an observed result; "
+                       "use it to size the remaining gap, not as evidence that an action will work."}}
+    cohort["variant"] = "framed_forecast"
+    return cohort
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["framed"]:
+        json.dump(build_framed_forecast(int(sys.argv[2]), int(sys.argv[3])), sys.stdout, indent=1, sort_keys=True)
+        sys.stdout.write("\n")
+        raise SystemExit(0)
     # Optional: <seed> <n_cases> (v2 cohort: 20261215 140). No args = the frozen v1 cohort.
     args = [int(a) for a in sys.argv[1:3]]
     json.dump(build(*args), sys.stdout, indent=1, sort_keys=True)

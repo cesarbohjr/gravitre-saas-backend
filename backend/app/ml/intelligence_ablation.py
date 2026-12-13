@@ -24,6 +24,7 @@ from app.services.intelligence_router import intelligence_context_block
 ABLATION_DIR = Path(__file__).resolve().parent / "ablation"
 PREREG_PATH = ABLATION_DIR / "intelligence_prereg.json"
 PREREG_V2_PATH = ABLATION_DIR / "intelligence_prereg_v2.json"
+PREREG_V3_PATH = ABLATION_DIR / "intelligence_prereg_v3.json"
 STATUS_ONLY = frozenset({"unavailable", "insufficient_data", "not_supported"})
 CONTROL = "control_identical_input"
 
