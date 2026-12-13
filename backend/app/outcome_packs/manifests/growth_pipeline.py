@@ -614,6 +614,7 @@ PLAYS: list[dict[str, Any]] = [
                 "Read meeting context",
                 "capability.crm.meeting.read",
                 param_sources={"contact_id": "$CONTACT_ID"},
+                require_records=True,
             ),
         ],
         action_steps_after=[
@@ -648,6 +649,7 @@ PLAYS: list[dict[str, Any]] = [
                 "Read open pipeline",
                 "capability.crm.pipeline.read",
                 param_sources={"max_records": 2000},
+                require_records=True,
             ),
         ],
         action_steps_after=[

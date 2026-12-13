@@ -248,6 +248,22 @@ def _attach_step_verification(
 
 
 WRITE_INPUT_UNRESOLVED = "WRITE_INPUT_UNRESOLVED"
+EVIDENCE_READ_EMPTY = "EVIDENCE_READ_EMPTY"
+
+
+def _read_returned_records(value: Any) -> bool:
+    """True when a read's output holds at least one record id anywhere (vendor-neutral)."""
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            for key, item in current.items():
+                if str(key).lower() == "id" and item not in (None, "") and not isinstance(item, (dict, list, bool)):
+                    return True
+                stack.append(item)
+        elif isinstance(current, list):
+            stack.extend(current)
+    return False
 
 
 def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invoke_params: dict[str, Any]) -> None:
@@ -351,9 +367,15 @@ class InvokeToolHandler(StepHandler):
         from app.services.connector_output_refs import enrich_invoke_tool_snapshot
 
         concrete_action = str(getattr(result, "action", "") or "")
+        data = result.to_step_output()
+        if cfg.get("require_records") and not _read_returned_records(data):
+            # A Play's evidence read that found nothing ends the run here, before the analysis,
+            # the approval and any write (owner decision 2, #638).
+            raise ToolStepFailedError(f"{resolved_action} returned no records; the run stops before any write",
+                                      action=str(resolved_action), reason_code=EVIDENCE_READ_EMPTY)
         snapshot = enrich_invoke_tool_snapshot(
             action=concrete_action if concrete_action and not concrete_action.startswith("capability.") else resolved_action,
-            data=result.to_step_output(),
+            data=data,
             success=True,
             params=invoke_params,
         )

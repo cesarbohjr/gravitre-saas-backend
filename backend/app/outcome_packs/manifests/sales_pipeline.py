@@ -213,7 +213,7 @@ PLAYS: list[dict[str, Any]] = [
         agent_seed=_SEED_AE,
         task="Rank stalled deals by value and age. For each, recommend one next step tied to deal evidence.",
         evidence_steps=[
-            tool_step("read-stalled", "Read open pipeline", "capability.crm.pipeline.read", param_sources={"max_records": 2000}),
+            tool_step("read-stalled", "Read open pipeline", "capability.crm.pipeline.read", param_sources={"max_records": 2000}, require_records=True),
         ],
         action_steps_after=[
             approval_step("approve-next-step", "Approve deal next step", "Updates the deal"),
@@ -235,7 +235,7 @@ PLAYS: list[dict[str, Any]] = [
         agent_seed=_SEED_OPS,
         task="Score each late-stage deal for risk with evidence and create a seller task for the top risks.",
         evidence_steps=[
-            tool_step("read-late-stage", "Read late-stage deals", "capability.crm.pipeline.read", param_sources={"max_records": 2000}),
+            tool_step("read-late-stage", "Read late-stage deals", "capability.crm.pipeline.read", param_sources={"max_records": 2000}, require_records=True),
         ],
         action_steps_after=[
             approval_step("approve-risk-task", "Approve risk follow-up task", "Creates a CRM task"),
@@ -283,7 +283,7 @@ PLAYS: list[dict[str, Any]] = [
         agent_seed=_SEED_OPS,
         task="List deals with data problems and propose exact field corrections with the evidence for each.",
         evidence_steps=[
-            tool_step("read-forecast", "Read pipeline for hygiene", "capability.crm.pipeline.read", param_sources={"max_records": 2000}),
+            tool_step("read-forecast", "Read pipeline for hygiene", "capability.crm.pipeline.read", param_sources={"max_records": 2000}, require_records=True),
         ],
         action_steps_after=[
             approval_step("approve-corrections", "Approve field corrections", "Updates CRM deals"),
@@ -305,7 +305,7 @@ PLAYS: list[dict[str, Any]] = [
         agent_seed=_SEED_AE,
         task="Summarize the meeting, propose the next step and owner, and draft the seller's follow-up note.",
         evidence_steps=[
-            tool_step("read-meeting", "Read the meeting", "capability.crm.meeting.read", param_sources={"deal_id": "$DEAL_ID"}),
+            tool_step("read-meeting", "Read the meeting", "capability.crm.meeting.read", param_sources={"deal_id": "$DEAL_ID"}, require_records=True),
         ],
         action_steps_after=[
             approval_step("approve-next-step-task", "Approve the next-step task", "Creates a CRM task"),

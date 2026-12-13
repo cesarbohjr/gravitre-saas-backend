@@ -17,6 +17,7 @@ def tool_step(
     *,
     param_sources: dict[str, Any] | None = None,
     connector: str | None = None,
+    require_records: bool = False,
 ) -> dict[str, Any]:
     """An ``invoke_tool`` step. ``capability.<id>`` actions resolve to the connected provider at run time."""
     is_capability = action.startswith(CAPABILITY_ACTION_PREFIX)
@@ -34,6 +35,9 @@ def tool_step(
         config["capability_id"] = action[len(CAPABILITY_ACTION_PREFIX):]
     if param_sources:
         config["param_sources"] = param_sources
+    if require_records:
+        # An evidence read that returns no records stops the run before any write.
+        config["require_records"] = True
     step: dict[str, Any] = {"id": step_id, "name": name, "type": "invoke_tool", "config": config}
     if vendor:
         step["requires_connector"] = vendor
