@@ -1882,8 +1882,16 @@ class _ApprovedWritesChanged(RuntimeError):
     """The writes Core would seal differ from the writes the approver was shown."""
 
 
+def _batch_has_rejected_item(client: Any, batch: dict[str, Any] | None) -> bool:
+    from app.workflows.approval_batch_service import list_items_for_batch
+
+    if not batch:
+        return False
+    return any(str(item.get("status") or "") == "rejected" for item in list_items_for_batch(client, str(batch["id"])))
+
+
 def _seal_approved_gate_writes(ctx: _GraphRunContext, gate: str, approval_context: dict[str, Any],
-                               stored_context: dict[str, Any]) -> dict[str, Any]:
+                               stored_context: dict[str, Any], *, rejected_item: bool = False) -> dict[str, Any]:
     """Seal the approved gate's writes from the run's verified outputs; the approval context gains them.
 
     The writes are recomputed from the carried node outputs that ``_bind_checkpoint_to_definition``
@@ -1898,6 +1906,8 @@ def _seal_approved_gate_writes(ctx: _GraphRunContext, gate: str, approval_contex
         raise _ApprovedWritesChanged("The approved write differs from the write the approver was shown")
     if not writes:
         return approval_context
+    if rejected_item:
+        raise _ApprovedWritesChanged("An item of this approval was rejected, so its write is not sealed")
     scope = seal_gate_writes(ctx.client, ctx.run_id, ctx.parameters, gate, writes)
     from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
 
@@ -1992,15 +2002,23 @@ def resume_workflow_graph(
     if normalized != "approved":
         raise GraphValidationError("decision must be approved or rejected")
 
-    if stored_context.get("batch_id"):
-        # The stored id is only a hint that the gate opened a batch; the batch resolved
-        # is the one the database holds for this org, run and gate.
-        gate_batch = _gate_batch(client, org_id, run_id, str(paused_at))
-        if gate_batch:
-            _resolve_gate_batch(client, org_id, run_id, str(gate_batch["id"]))
+    gate_batch = None
+    rejected_item = False
+    if stored_context.get("batch_id") or stored_context.get("proposed_writes"):
+        # The stored id is only a hint that the gate opened a batch; the batch used is the
+        # one the database holds for this org, run and gate. A shown write is sealed only if
+        # no item of that batch was rejected (Nexus finding 8), read before it is resolved.
+        try:
+            gate_batch = _gate_batch(client, org_id, run_id, str(paused_at))
+            rejected_item = bool(stored_context.get("proposed_writes")) and _batch_has_rejected_item(client, gate_batch)
+        except Exception as exc:  # noqa: BLE001 - an unreadable batch cannot vouch for a write
+            return _gate_record_failed(ctx, exc)
+    if stored_context.get("batch_id") and gate_batch:
+        _resolve_gate_batch(client, org_id, run_id, str(gate_batch["id"]))
 
     try:
-        approval_context = _seal_approved_gate_writes(ctx, str(paused_at), approval_context, stored_context)
+        approval_context = _seal_approved_gate_writes(ctx, str(paused_at), approval_context, stored_context,
+                                                      rejected_item=rejected_item)
     except _ApprovedWritesChanged as exc:
         return _finalize_run(ctx, final_status=RUN_STATUS_FAILED, errors=[str(exc)],
                              run_error_message=str(exc), rate_limited=False)

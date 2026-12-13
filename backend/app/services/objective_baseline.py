@@ -43,11 +43,15 @@ def _is_write_step(step: dict[str, Any]) -> bool:
 def first_write_follows_evidence_read(definition: dict[str, Any] | None) -> bool:
     """True when a ``require_records`` read comes before the definition's first write.
 
-    Steps are taken in definition order, which is execution order for the sequential Play
-    workflows. A definition with no write is trivially guarded: nothing can be written.
+    Steps are taken in definition order, which is execution order only for a sequential
+    workflow; a definition whose graph is not one chain in that order is refused rather than
+    judged (Nexus 7676208829). A definition with no write is trivially guarded.
     """
     steps = (definition or {}).get("steps") if isinstance(definition, dict) else None
-    for step in steps if isinstance(steps, list) else []:
+    steps = [s for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
+    if not _runs_in_step_order(definition, steps):
+        return False
+    for step in steps:
         if not isinstance(step, dict):
             continue
         config = step.get("config") if isinstance(step.get("config"), dict) else {}
@@ -56,6 +60,19 @@ def first_write_follows_evidence_read(definition: dict[str, Any] | None) -> bool
         if step.get("type") == "invoke_tool" and config.get("require_records"):
             return True
     return True
+
+
+def _runs_in_step_order(definition: Any, steps: list[dict[str, Any]]) -> bool:
+    """True when the definition's graph, if any, is exactly the chain of its steps in order."""
+    graph = definition.get("graph") if isinstance(definition, dict) else None
+    if not isinstance(graph, dict):
+        return True
+    edges = graph.get("edges") if isinstance(graph.get("edges"), list) else []
+    # The runtime's edge keys (graph_model.build_execution_graph).
+    pairs = {(str(e.get("from_node_id") or e.get("from") or ""), str(e.get("to_node_id") or e.get("to") or ""))
+             for e in edges if isinstance(e, dict)}
+    ids = [str(s.get("id") or "") for s in steps]
+    return pairs == set(zip(ids, ids[1:], strict=False))
 
 
 def run_read_evidence(step_id: str, action: str, record_ids: set[str]) -> dict[str, Any]:

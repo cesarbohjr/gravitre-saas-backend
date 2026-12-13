@@ -79,3 +79,23 @@ def test_record_ids_are_only_listed_records_not_envelope_ids():
     assert evidence == {"basis": "run_read", "stepId": "read", "action": "hubspot.deals.list", "recordCount": 2,
                         "recordIds": ["D-7", "D-9"], "truncated": False}
     assert "value" not in evidence
+
+
+def _graph(steps, edges):
+    return {"steps": steps, "graph": {"nodes": [{"id": s["id"]} for s in steps],
+                                      "edges": [{"from_node_id": a, "to_node_id": b} for a, b in edges]}}
+
+
+_R = {"id": "read", "type": "invoke_tool", "config": {"action": "hubspot.deals.list", "require_records": True}}
+_W = {"id": "write", "type": "invoke_tool", "config": {"action": "hubspot.deals.update"}}
+_W2 = {"id": "write2", "type": "invoke_tool", "config": {"action": "hubspot.deals.update"}}
+
+
+def test_a_non_linear_definition_is_refused_not_judged_by_step_order():
+    """Nexus 7676208829: definition order is execution order only for one chain."""
+    assert ob.first_write_follows_evidence_read(_graph([_R, _W], [("read", "write")]))
+    # A branch that reaches a write without passing the read, listed after it.
+    assert not ob.first_write_follows_evidence_read(_graph([_R, _W, _W2], [("read", "write"), ("read", "write2")]))
+    # The graph runs the write first, though the steps list the read first.
+    assert not ob.first_write_follows_evidence_read(_graph([_R, _W], [("write", "read")]))
+    assert not ob.first_write_follows_evidence_read(_graph([_R, _W], []))

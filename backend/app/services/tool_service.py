@@ -5353,6 +5353,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 run_parameters=params_raw,
                 definition=definition if isinstance(definition, dict) else None,
                 invoke_params={**(params if isinstance(params, dict) else {}), **({"connector_id": cid} if cid else {})},
+                step_id=str(ctx.step_id) if getattr(ctx, "step_id", None) else None,
+                seal_backed=_gate_seal_backed(ctx),
             )
             if scope_block is not None:
                 raise ToolValidationError(
@@ -6028,3 +6030,13 @@ def params_for_step(
         params["path"] = cfg.get("path")
         params["headers"] = cfg.get("headers") or {}
     return params
+
+
+def _gate_seal_backed(ctx: ToolContext):
+    """The F1b provenance check for gate seals: the run's settled gate decision carries the seal."""
+    from app.services.gate_write_seal import gate_decision_carries_seal
+
+    def backed(seal: dict[str, Any]) -> bool:
+        return gate_decision_carries_seal(ctx.client, str(ctx.org_id or ""), str(ctx.run_id or ""), seal)
+
+    return backed

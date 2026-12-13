@@ -12,7 +12,8 @@ import pytest
 from app.services.gate_write_seal import (
     GATE_SEALS_KEY,
     _fingerprint,
-    gate_seal_allows,
+    gate_decision_carries_seal,
+    matching_gate_seal,
     seal_for_node,
 )
 from app.services.workflow_approval_scope import (
@@ -35,16 +36,26 @@ def _dispatch(**overrides):
     return {**args, **_ROUTING, **overrides}
 
 
-def _block(action: str, params: dict, seals=(_SEAL,)):
-    definition = {"steps": [{"id": "update-deal", "type": "invoke_tool",
-                             "config": {"action": "capability.crm.deal.update",
-                                        "param_sources": {"deal_id": {"from_step": "analyze", "path": ["selection", "deal_id"]}}}}]}
+_DEFINITION = {"steps": [
+    {"id": "update-deal", "type": "invoke_tool",
+     "config": {"action": "capability.crm.deal.update",
+                "param_sources": {"deal_id": {"from_step": "analyze", "path": ["selection", "deal_id"]}}}},
+    {"id": "other-update", "type": "invoke_tool",
+     "config": {"action": "capability.crm.deal.update",
+                "param_sources": {"deal_id": {"from_step": "analyze", "path": ["selection", "deal_id"]}}}},
+]}
+
+
+def _block(action: str, params: dict, seals=(_SEAL,), *, step_id="update-deal", backed=lambda _s: True,
+           definition=None):
     from app.services.workflow_approval_scope import seal_approval_scope
 
+    definition = definition or _DEFINITION
     scope = {**seal_approval_scope(definition), GATE_SEALS_KEY: list(seals)}
     run_params = {APPROVAL_SCOPE_KEY: scope}
     return block_invoke_by_approval_scope(invoke_action=action, run_row={"required_approvals": 1, "parameters": run_params},
-                                          run_parameters=run_params, definition=definition, invoke_params=params)
+                                          run_parameters=run_params, definition=definition, invoke_params=params,
+                                          step_id=step_id, seal_backed=backed)
 
 
 def test_the_exact_sealed_write_passes_as_the_resolved_provider_action():
@@ -79,7 +90,92 @@ def test_without_a_gate_seal_the_definition_checks_still_refuse():
 
 def test_a_seal_with_a_forged_fingerprint_matches_nothing():
     forged = {**_SEAL, "fingerprint": _fingerprint("capability.crm.deal.update", {"deal_id": "D-9"})}
-    assert not gate_seal_allows({GATE_SEALS_KEY: [forged]}, "hubspot.deals.update", _dispatch())
+    assert matching_gate_seal({GATE_SEALS_KEY: [forged]}, "hubspot.deals.update", _dispatch(), "update-deal") is None
+
+
+# --- Nexus HOLD (7675884219) ----------------------------------------------------------
+
+def test_a_seal_not_on_the_settled_gate_decision_is_refused():
+    """Finding 1: a seal merged into run parameters by any other path is never trusted."""
+    assert _block("hubspot.deals.update", _dispatch(), backed=lambda _s: False)["error_code"] == \
+        "approval_scope_seal_unverified"
+
+
+def test_callers_without_a_provenance_check_never_use_a_seal():
+    """Agent ReAct calls pass no seal check, so the same approved arguments are refused there."""
+    assert _block("hubspot.deals.update", _dispatch(), backed=None)["error_code"] in _REFUSED
+    assert _block("hubspot.deals.update", _dispatch(), step_id=None)["error_code"] in _REFUSED
+
+
+def test_a_seal_covers_only_its_own_write_step():
+    """Finding 5: another node in the same run with the same arguments cannot borrow it."""
+    assert _block("hubspot.deals.update", _dispatch(), step_id="other-update")["error_code"] in _REFUSED
+
+
+def test_a_seal_never_widens_the_definition_allowlist():
+    """Finding 2: a seal for an action the definition does not allow is refused."""
+    args = {"contact_id": "C-1"}
+    planted = {"node_id": "update-deal", "gate_node_id": "approve", "invoke_action": "capability.crm.contact.create",
+               "arguments": args, "fingerprint": _fingerprint("capability.crm.contact.create", args)}
+    params = {**args, "_capability_resolved_from": "crm.contact.create", "_capability_resolved_vendor": "hubspot"}
+    assert _block("hubspot.contacts.create", params, seals=(planted,))["error_code"] == "approval_scope_mismatch"
+
+
+def test_a_seal_must_name_the_definitions_own_write_at_that_step():
+    definition = {"steps": [{"id": "update-deal", "type": "invoke_tool", "config": {"action": "hubspot.notes.create"}},
+                            {"id": "x", "type": "invoke_tool", "config": {"action": "capability.crm.deal.update"}}]}
+    assert _block("hubspot.deals.update", _dispatch(), definition=definition)["error_code"] == "approval_scope_mismatch"
+
+
+class _Rows:
+    def __init__(self, rows):
+        self.rows, self.filters = rows, {}
+
+    def select(self, *_a):
+        return self
+
+    def eq(self, key, value):
+        self.filters[key] = value
+        return self
+
+    def limit(self, _n):
+        return self
+
+    def execute(self):
+        data = [r for r in self.rows if all(r.get(k) == v for k, v in self.filters.items())]
+        return type("R", (), {"data": data})()
+
+
+def _client(rows):
+    return type("C", (), {"table": lambda _self, _t: _Rows(rows)})()
+
+
+def _decision_row(**over):
+    shown = {k: v for k, v in _SEAL.items() if k != "gate_node_id"}
+    row = {"org_id": "o", "run_id": "r", "step_id": "approve", "status": "completed",
+           "output_snapshot": {"approved": True, "decision": "approved", "approval_context": {"proposed_writes": [shown]}}}
+    row.update(over)
+    return row
+
+
+def test_the_gate_decision_row_vouches_for_exactly_its_seal():
+    assert gate_decision_carries_seal(_client([_decision_row()]), "o", "r", _SEAL)
+    other = {**_SEAL, "arguments": {**_ARGS, "deal_id": "D-9"}}
+    assert not gate_decision_carries_seal(_client([_decision_row()]), "o", "r", other)
+    assert not gate_decision_carries_seal(_client([_decision_row(run_id="r2")]), "o", "r", _SEAL)  # another run
+    assert not gate_decision_carries_seal(_client([_decision_row(org_id="o2")]), "o", "r", _SEAL)  # another org
+    assert not gate_decision_carries_seal(_client([_decision_row(status="running")]), "o", "r", _SEAL)
+    rejected = _decision_row(output_snapshot={"approved": False, "decision": "rejected",
+                                              "approval_context": {"proposed_writes": [_SEAL]}})
+    assert not gate_decision_carries_seal(_client([rejected]), "o", "r", _SEAL)
+    assert not gate_decision_carries_seal(_client([]), "o", "r", _SEAL)
+
+
+def test_an_approval_edit_cannot_set_the_approval_scope():
+    """Finding 1: ``approval_scope`` is platform-owned in approval edits."""
+    from app.services.decision_queue_actions import _platform_owned
+
+    assert _platform_owned(APPROVAL_SCOPE_KEY)
 
 
 def test_seal_for_node_needs_exactly_one_seal():

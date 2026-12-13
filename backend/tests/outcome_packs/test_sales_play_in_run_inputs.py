@@ -20,7 +20,7 @@ import pytest
 from app.capability_ontology.registry import CAPABILITY_REGISTRY
 from app.marketplace.pack_prewiring import definition_with_sequential_graph
 from app.outcome_packs.manifests import growth_pipeline, sales_pipeline
-from app.services.gate_write_seal import GATE_SEALS_KEY
+from app.services.gate_write_seal import GATE_SEALS_KEY, gate_decision_carries_seal
 from app.services.tool_types import ToolValidationError
 from app.services.workflow_approval_scope import (
     APPROVAL_SCOPE_KEY,
@@ -40,6 +40,34 @@ _RUNTIME = "app.workflows.execution_engine_runtime"
 _PLAYS = {p["key"]: p for p in [*sales_pipeline.PLAYS, *growth_pipeline.PLAYS]}
 _SCHEDULED = ("pipeline-progression", "stalled-deal-recovery", "forecast-hygiene", "deal-risk-review")
 _READ = {"records": [{"id": "D-7", "properties": {"dealname": "Acme"}}, {"id": "D-9"}]}
+
+
+class _StepRows:
+    """The run's step rows as the F1b provenance check reads them (workflow_steps)."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def table(self, name):
+        assert name == "workflow_steps"
+        rows, filters = self.rows, {}
+
+        class Query:
+            def select(self, *_a):
+                return self
+
+            def eq(self, key, value):
+                filters[key] = value
+                return self
+
+            def limit(self, _n):
+                return self
+
+            def execute(self):
+                data = [r for r in rows.values() if all(r.get(k) == v for k, v in filters.items())]
+                return SimpleNamespace(data=data)
+
+        return Query()
 
 
 @pytest.fixture
@@ -63,7 +91,9 @@ def run(monkeypatch):
         call.update(_capability_resolved_from=capability, _capability_resolved_vendor="hubspot")
         block = block_invoke_by_approval_scope(
             invoke_action=concrete, run_row={"required_approvals": 1}, run_parameters=state["params"],
-            definition=definition, invoke_params={**call, "connector_id": "conn-hubspot"})
+            definition=definition, invoke_params={**call, "connector_id": "conn-hubspot"},
+            step_id=_ctx.step_id,
+            seal_backed=lambda seal: gate_decision_carries_seal(_StepRows(rows), "org-1", "run-1", seal))
         if block is not None:
             refused.append(block["error_code"])
             raise ToolValidationError(block["reason"], code=block["error_code"])
@@ -72,8 +102,8 @@ def run(monkeypatch):
 
     def create_step(**kw):
         uuid = f"row-{len(rows)}"
-        rows[uuid] = {"id": uuid, "step_id": kw["step_id"], "step_index": kw["step_index"],
-                      "status": "running", "output_snapshot": None}
+        rows[uuid] = {"id": uuid, "org_id": "org-1", "run_id": "run-1", "step_id": kw["step_id"],
+                      "step_index": kw["step_index"], "status": "running", "output_snapshot": None}
         return rows[uuid]
 
     def update_step(client=None, step_uuid=None, status=None, output_snapshot=None, *_a, **_k):
@@ -181,11 +211,14 @@ def test_missing_or_foreign_evidence_stops_the_run_before_any_write(run, key, an
     assert any("not resolved in this run" in e for e in errors), errors
 
 
-def test_meeting_next_step_coach_logs_the_note_on_the_triggering_deal(run):
-    status, errors, writes, _ = run("meeting-next-step-coach", _answer(note="Send the MAP by Friday"),
+def test_meeting_next_step_coach_keeps_its_caller_supplied_deal_write_refused(run):
+    """Nexus finding 4: ``$DEAL_ID`` is not a record this run read, so the write is not sealable
+    and F1b refuses it, as before option (a). Binding it to a read is an owner decision."""
+    status, _, writes, _ = run("meeting-next-step-coach", _answer(note="Send the MAP by Friday"),
                                     {"DEAL_ID": "D-7"})
-    assert status in _FINISHED, errors
-    assert writes[0][1]["deal_id"] == "D-7" and writes[0][1]["body"] == "Send the MAP by Friday"
+    assert status == RUN_STATUS_FAILED and writes == []
+    assert _shown_writes(run.shown) == []
+    assert run.refused and set(run.refused) <= {"approval_scope_mismatch", "approval_scope_args_unsealed"}
 
 
 def test_meeting_to_opportunity_without_proposed_properties_creates_nothing(run):
@@ -256,3 +289,44 @@ def test_the_runs_own_read_is_kept_as_its_baseline_evidence(run):
                 if isinstance(r.get("output_snapshot"), dict) and "baseline_evidence" in r["output_snapshot"]]
     assert len(evidence) == 1
     assert evidence[0]["recordIds"] == ["D-7", "D-9"] and evidence[0]["basis"] == "run_read"
+
+
+@pytest.mark.parametrize("read", [
+    {"records": [{"id": "D-9"}], "errors": [{"id": "D-7", "message": "x"}]},  # an id in an error list
+    {"records": [{"id": "D-9", "owner": {"id": "D-7"}}]},                 # a nested id, not a record
+    {"request_id": "D-7", "records": [{"id": "D-9"}]},                    # an envelope id
+])
+def test_only_a_listed_record_of_the_runs_read_can_be_selected(run, monkeypatch, read):
+    """Nexus finding 3: ids outside the read's record lists are not members."""
+    import sys
+
+    monkeypatch.setattr(sys.modules[__name__], "_READ", read)
+    status, _, writes, _ = run("pipeline-progression", _answer(**_FIELDS))
+    assert status == RUN_STATUS_FAILED and writes == []
+
+
+def test_an_ambient_parameter_cannot_stand_in_for_an_unresolved_selection(run):
+    """Nexus finding 7: the stop rule reports the unresolved input, not a later refusal."""
+    ambient = {"deal_id": "D-7", "properties": {"hs_next_step": "Call"}}  # every bound field has an ambient twin
+    status, errors, writes, _ = run("pipeline-progression", "No deal qualifies.", ambient)
+    assert status == RUN_STATUS_FAILED and writes == []
+    assert any("not resolved in this run" in e for e in errors), errors
+
+
+def test_a_rejected_item_in_the_gates_batch_seals_nothing(run, monkeypatch):
+    """Nexus finding 8: approving the gate does not seal a write whose batch item was rejected."""
+    monkeypatch.setattr(f"{_RUNTIME}._gate_batch", lambda *_a: {"id": "batch-1", "node_id": "approve-stage-change"})
+    monkeypatch.setattr("app.workflows.approval_batch_service.list_items_for_batch",
+                        lambda _c, batch_id: [{"status": "approved"}, {"status": "rejected"}] if batch_id == "batch-1" else [])
+    status, errors, writes, _ = run("pipeline-progression", _answer(**_FIELDS))
+    assert status == RUN_STATUS_FAILED and writes == []
+    assert any("was rejected" in e for e in errors), errors
+    assert not (run.params.get(APPROVAL_SCOPE_KEY) or {}).get(GATE_SEALS_KEY)
+
+
+def test_a_seal_the_gate_decision_does_not_carry_is_refused_at_dispatch(run, monkeypatch):
+    """Nexus finding 1, end to end: a seal in the run scope without the settled decision is refused."""
+    monkeypatch.setattr(f"{_RUNTIME}._record_gate_decision", lambda *_a, **_k: None)
+    status, _, writes, _ = run("pipeline-progression", _answer(**_FIELDS))
+    assert status == RUN_STATUS_FAILED and writes == []
+    assert run.refused == ["approval_scope_seal_unverified"]

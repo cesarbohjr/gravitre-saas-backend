@@ -11,9 +11,15 @@ reviewed payload in the definition, so F1b leaves it unsealed and refuses it. Wi
    scope: gate, write node, invoke action, arguments, fingerprint.
 3. The write step then sends exactly the sealed arguments: no ambient run parameters. A
    difference is refused before the provider is called.
-4. F1b admits the dispatch only when its arguments, minus provider-routing keys, match a seal.
+4. F1b admits the dispatch only from the sealed write step itself (``node_id``), only when the
+   definition's action allowlist admits the sealed action, only when its arguments (routing keys
+   aside) match the seal, and only when the run's settled gate-decision row carries that seal:
+   a seal merged into run parameters by any other path is never trusted (Nexus HOLD finding 1).
    A capability write dispatches as a concrete provider action; F1b admits it only when that
    action is a registered binding of the sealed capability.
+
+A write with an ambient ``$NAME`` input is never sealable: its value was not produced in the
+run, so the approver cannot be shown where it came from (Nexus finding 4).
 
 Writes sealed from the definition keep their existing F1b behavior.
 """
@@ -94,6 +100,9 @@ def proposed_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str,
         config = step.get("config") if isinstance(step, dict) and isinstance(step.get("config"), dict) else {}
         if not isinstance(step, dict) or step.get("type") != "invoke_tool" or not (action := _write_action(config)):
             continue
+        sources = config.get("param_sources") if isinstance(config.get("param_sources"), dict) else {}
+        if any(isinstance(spec, str) and spec.startswith("$") for spec in sources.values()):
+            continue  # an ambient input: not produced in this run, so not sealable
         producers = {str(spec["from_step"]) for spec in _bound_specs(config).values()
                      if isinstance(spec, dict) and spec.get("from_step")}
         if not producers <= before:
@@ -149,15 +158,44 @@ def _sealed_actions(invoke_action: str, params: dict[str, Any]) -> set[str]:
     return names
 
 
-def gate_seal_allows(scope: dict[str, Any] | None, invoke_action: str, params: dict[str, Any] | None) -> bool:
-    """True when a gate seal in ``scope`` covers this dispatch exactly (routing keys aside)."""
+def matching_gate_seal(scope: dict[str, Any] | None, invoke_action: str, params: dict[str, Any] | None,
+                       step_id: str | None) -> dict[str, Any] | None:
+    """The seal of write step ``step_id`` that covers this dispatch exactly (routing keys aside).
+
+    A seal covers only its own write step, so another node or an agent call in the same run
+    cannot borrow it (Nexus finding 5).
+    """
     seals = scope.get(GATE_SEALS_KEY) if isinstance(scope, dict) else None
-    if not seals:
-        return False
+    if not seals or not step_id:
+        return None
     runtime = params if isinstance(params, dict) else {}
     for action in _sealed_actions(invoke_action, runtime):
         fingerprint = _fingerprint(action, runtime)
-        if fingerprint and any(isinstance(s, dict) and s.get("invoke_action") == action
-                               and s.get("fingerprint") == fingerprint for s in seals):
-            return True
-    return False
+        for seal in seals:
+            if (fingerprint and isinstance(seal, dict) and seal.get("node_id") == step_id
+                    and seal.get("invoke_action") == action and seal.get("fingerprint") == fingerprint):
+                return seal
+    return None
+
+
+def gate_decision_carries_seal(client: Any, org_id: str, run_id: str, seal: dict[str, Any]) -> bool:
+    """True when the run's settled, approved decision row for the seal's gate shows exactly it.
+
+    Only the approved-resume path writes that row (``_record_gate_decision``), with the writes
+    it sealed in its approval context. Run parameters can be edited; step rows cannot.
+    """
+    gate = str(seal.get("gate_node_id") or "")
+    if not (client and org_id and run_id and gate):
+        return False
+    try:
+        rows = (client.table("workflow_steps").select("status,output_snapshot").eq("org_id", org_id)
+                .eq("run_id", run_id).eq("step_id", gate).eq("status", "completed").limit(2).execute().data or [])
+    except Exception:  # noqa: BLE001 - an unreadable decision is not a decision
+        return False
+    if len(rows) != 1 or not isinstance(rows[0].get("output_snapshot"), dict):
+        return False
+    decision = rows[0]["output_snapshot"]
+    context = decision.get("approval_context") if isinstance(decision.get("approval_context"), dict) else {}
+    shown = {k: v for k, v in seal.items() if k != "gate_node_id"}
+    return decision.get("approved") is True and decision.get("decision") == "approved" and any(
+        isinstance(w, dict) and w == shown for w in context.get("proposed_writes") or [])

@@ -279,17 +279,26 @@ def _read_returned_records(value: Any) -> bool:
     return bool(_listed_record_ids(value))
 
 
-def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invoke_params: dict[str, Any]) -> None:
+def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invoke_params: dict[str, Any],
+                                        context: StepContext | None = None) -> None:
     """A write whose bound input (a ``$NAME`` alias or a ``from_step`` source) resolved to nothing
     stops here, before any provider call: the run never writes with an input it could not
-    establish (owner decision 2, #638). Literal params and reads are unaffected."""
+    establish (owner decision 2, #638). Literal params and reads are unaffected.
+
+    A ``from_step`` input is judged by its own source, not the merged parameters, so an ambient
+    parameter of the same name cannot stand in for it (Nexus finding 7)."""
     from app.services.catalog_write_authority import invoke_action_requires_write_approval
+    from app.services.tool_service import _resolve_param_source
 
     sources = cfg.get("param_sources") if isinstance(cfg.get("param_sources"), dict) else {}
-    bound = [key for key, spec in sources.items()
-             if (isinstance(spec, str) and spec.startswith("$") and len(spec) > 1)
-             or (isinstance(spec, dict) and spec.get("from_step"))]
-    missing = sorted(key for key in bound if invoke_params.get(key) in (None, "", [], {}))
+    empty = (None, "", [], {})
+    missing = sorted(
+        key for key, spec in sources.items()
+        if (isinstance(spec, str) and spec.startswith("$") and len(spec) > 1 and invoke_params.get(key) in empty)
+        or (isinstance(spec, dict) and spec.get("from_step") and (
+            invoke_params.get(key) in empty
+            or (context is not None
+                and _resolve_param_source(spec, context.parameters or {}, context.step_outputs) in empty))))
     if missing and invoke_action_requires_write_approval(action):
         raise ToolStepFailedError(
             f"{action} not run: input not resolved in this run ({', '.join(missing)})",
@@ -373,7 +382,7 @@ class InvokeToolHandler(StepHandler):
             context.parameters,
             step_outputs=context.step_outputs,
         )
-        _refuse_write_with_unresolved_inputs(str(action), cfg, invoke_params)
+        _refuse_write_with_unresolved_inputs(str(action), cfg, invoke_params, context)
         invoke_params = _gate_sealed_arguments(context, str(action), invoke_params)
         # Part 5 — shared call-time resolve + schema gate (with chat write staging).
         from app.services.action_selection_gate import gate_workflow_invoke
@@ -601,23 +610,6 @@ def _only_json_object(text: str) -> dict[str, Any] | None:
     return found[0] if len(found) == 1 else None
 
 
-def _record_ids(value: Any) -> set[str]:
-    """Every value under an ``id`` key anywhere in a read's output (vendor-neutral)."""
-    ids: set[str] = set()
-    stack = [value]
-    while stack:
-        current = stack.pop()
-        if isinstance(current, dict):
-            for key, item in current.items():
-                if str(key).lower() == "id" and isinstance(item, (str, int)) and not isinstance(item, bool):
-                    ids.add(str(item))
-                else:
-                    stack.append(item)
-        elif isinstance(current, list):
-            stack.extend(current)
-    return ids
-
-
 def _analysis_selection(step_def: dict[str, Any], output: Any, step_outputs: dict[str, Any] | None) -> dict[str, Any]:
     """The declared fields the analysis selected, from the one JSON object in its answer.
 
@@ -638,7 +630,7 @@ def _analysis_selection(step_def: dict[str, Any], output: Any, step_outputs: dic
             break
     selection = {f: parsed[f] for f in fields if parsed and parsed.get(f) not in (None, "", [], {})}
     for field, read_step in members.items():
-        if field in selection and str(selection[field]) not in _record_ids((step_outputs or {}).get(read_step)):
+        if field in selection and str(selection[field]) not in _listed_record_ids((step_outputs or {}).get(read_step)):
             selection.pop(field)
     return selection
 
