@@ -153,16 +153,38 @@ def _source_readable(client: Any, org_id: str, context: dict[str, Any], source: 
     return True
 
 
-def _baseline_known(contract: dict[str, Any]) -> bool:
-    """The baseline was read with a value; ``insufficient_data`` or no value blocks.
+def _evidence_unguarded(client: Any, settings: Any, org_id: str, environment_name: str,
+                        brief: dict[str, Any]) -> bool:
+    """True when a runnable step's workflow could write before a read that stops on no records.
 
-    A first objective has no verified Play result yet, so this blocks its auto-confirm.
-    Owner decision 2 (#638 7669386639) replaces this precondition with a baseline read
-    inside the approved run before its first write; until that exists, nothing missing
-    is accepted here.
+    Owner decision 2 (#638) with Nexus's conditions replaces the ledger-baseline precondition:
+    the run reads its own evidence and stops before any write when that read fails or is empty.
+    A step the Play run would refuse anyway is reported by ``continuation_blockers``.
     """
-    baseline = contract.get("baseline") if isinstance(contract.get("baseline"), dict) else {}
-    return baseline.get("status") != "insufficient_data" and baseline.get("value") is not None
+    from fastapi import HTTPException
+
+    from app.plays.catalog import get_platform_play
+    from app.routers.plays import play_start_preflight
+    from app.services.objective_capability_composer import execution_requests
+
+    context = brief.get("_context") if isinstance(brief.get("_context"), dict) else {}
+    plan = brief.get("plan") if isinstance(brief.get("plan"), dict) else {}
+    requests = execution_requests(plan.get("steps") or [], context.get("playInstallations") or {}, "pending")
+    for request in (r for r in requests if r.get("state") == "runnable"):
+        key = str(request.get("playKey") or "")
+        play = get_platform_play(key)
+        installation = (context.get("playInstallations") or {}).get(key)
+        if play is None or not isinstance(installation, dict):
+            continue
+        try:
+            play_start_preflight(client, settings, org_id=org_id, environment_name=environment_name, play=play,
+                                 installation=installation, require_active_definition=True,
+                                 require_objective_inputs=True, require_evidence_read=True)
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, dict) else {}
+            if detail.get("code") == "objective_evidence_read_required":
+                return True
+    return False
 
 
 def auto_confirm_blockers(
@@ -177,7 +199,9 @@ def auto_confirm_blockers(
     - intake resolved exactly one metric with no alternatives (a client-named metric too);
     - the period came from the statement or the request, not intake's default;
     - the metric's source is readable in this workspace (see ``_source_readable``);
-    - the baseline is known (see ``_baseline_known``);
+    - every runnable step's workflow reads evidence before its first write, with a read
+      that stops the run when it returns nothing (see ``_evidence_unguarded``). No ledger
+      baseline is required: the objective records its basis (``objective_baseline``);
     - and every ``continuation_blockers`` condition.
     """
     from app.services.objective_capability_composer import parse_objective
@@ -196,8 +220,8 @@ def auto_confirm_blockers(
         blockers.append("period_not_resolved")
     if not _source_readable(client, org_id, context, str(contract.get("sourceSystem") or "")):
         blockers.append("metric_source_not_readable")
-    if not _baseline_known(contract):
-        blockers.append("metric_baseline_unavailable")
+    if _evidence_unguarded(client, settings, org_id, environment_name, brief):
+        blockers.append("evidence_read_not_before_write")
     return blockers + continuation_blockers(client, org_id, environment_id, brief, settings=settings,
                                             environment_name=environment_name)
 

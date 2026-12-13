@@ -143,6 +143,7 @@ def run(monkeypatch):
         )
         writes = [(a, p) for a, p in provider if not a.endswith(".read")]
         go.refused = refused
+        go.rows = rows
         go.params = state["params"]
         return status, errors, writes, tasks
 
@@ -247,3 +248,11 @@ def test_two_json_objects_select_nothing_and_stop_before_any_write(run, key):
     status, _, writes, _ = run(key, answer)
     assert status == RUN_STATUS_FAILED and writes == []
     assert _shown_writes(run.shown) == []  # nothing sealable was shown, so nothing was sealed
+
+
+def test_the_runs_own_read_is_kept_as_its_baseline_evidence(run):
+    run("pipeline-progression", _answer(**_FIELDS))
+    evidence = [r["output_snapshot"]["baseline_evidence"] for r in run.rows.values()
+                if isinstance(r.get("output_snapshot"), dict) and "baseline_evidence" in r["output_snapshot"]]
+    assert len(evidence) == 1
+    assert evidence[0]["recordIds"] == ["D-7", "D-9"] and evidence[0]["basis"] == "run_read"

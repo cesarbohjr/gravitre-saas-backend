@@ -339,13 +339,17 @@ def _baseline(client: Any, org_id: str, metric_key: str, period: str | None) -> 
     except Exception as exc:  # noqa: BLE001
         logger.debug("objective_baseline_failed org_id=%s metric=%s err=%s", org_id, metric_key, exc)
         row = {"value": None, "status": "insufficient_data", "reason": "The baseline could not be read."}
-    return {
+    from app.services.objective_baseline import baseline_basis
+
+    baseline = {
         "value": row.get("value"),
         "status": row.get("status"),
         "reason": row.get("reason"),
         "range": range_key,
         "verifiedResultCount": row.get("verifiedResultCount", 0),
     }
+    # What the objective is measured against; progress is reported on the same basis.
+    return {**baseline, "basis": baseline_basis(baseline)}
 
 
 def _supporting_metrics(metric_key: str) -> list[str]:
@@ -1260,6 +1264,9 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     primary = next((m for m in metrics if m["metricKey"] == contract.get("metricKey")), None) or {}
     target = (contract.get("target") or {}).get("value")
     value = primary.get("value")
+    from app.services.objective_baseline import progress_on_basis
+
+    measured = progress_on_basis(contract.get("baseline"), value, contract.get("direction"))
     return {
         "objectiveId": objective_id,
         "statement": goal.get("objective"),
@@ -1273,6 +1280,9 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         if isinstance(target, (int, float)) and isinstance(value, (int, float))
         else None,
         "metrics": metrics,
+        "baselineBasis": measured["basis"],
+        "changeFromBaseline": measured["change"],
+        "measuredAs": measured["measuredAs"],
         "attributedToObjective": credit["attributedToObjective"],
         "actionsAwaitingVerification": credit["actionsAwaitingVerification"],
         "measurementsAwaitingVerification": credit["measurementsAwaitingVerification"],

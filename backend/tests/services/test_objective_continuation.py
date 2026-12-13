@@ -214,6 +214,7 @@ def _brief(**over):
 @pytest.fixture(autouse=True)
 def _linked(monkeypatch):
     monkeypatch.setattr(continuation, "_start_refusal", lambda *_a, **_k: None)
+    monkeypatch.setattr(continuation, "_evidence_unguarded", lambda *_a, **_k: False)
     monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
 
 
@@ -244,11 +245,6 @@ def test_all_conditions_met_confirms():
     ({"_context.blocks": [_Blocks("hubspot", "hubspot.deals.list")]}, {}, "metric_source_not_readable"),
     ({"_context.blocks": [_Blocks("hubspot", "hubspot.unknown.thing")]}, {}, "metric_source_not_readable"),
     ({"contract.sourceSystem": None}, {}, "metric_source_not_readable"),
-    ({"contract.baseline": {"value": None, "status": "insufficient_data"}}, {}, "metric_baseline_unavailable"),
-    ({"contract.baseline": {"value": 5.0, "status": "insufficient_data"}}, {}, "metric_baseline_unavailable"),
-    ({"contract.baseline": {"value": None, "status": "not_defined"}}, {}, "metric_baseline_unavailable"),
-    ({"contract.baseline": {"value": None, "status": "no_verified_evidence", "verifiedResultCount": 0}}, {},
-     "metric_baseline_unavailable"),
     ({"_context.playInstallations": {"pipeline-progression": {"id": "i1", "operating_mode": "OBSERVE"}}}, {},
      "no_play_in_act_mode"),
     ({"_context.playInstallations": {}}, {}, "no_play_in_act_mode"),
@@ -257,11 +253,21 @@ def test_each_unmet_condition_keeps_the_draft(over, kwargs, reason):
     assert reason in _blockers(_brief(**over), **kwargs)
 
 
-def test_nothing_verified_yet_still_blocks_until_the_run_captures_the_baseline():
-    # Nexus (09:11): no auto-confirm on a missing baseline unless the run itself captures it first.
-    brief = _brief(**{"contract.baseline": {"value": None, "status": "no_verified_evidence", "verifiedResultCount": 0},
-                      "contract.verificationRecipe": "hubspot_deal_won"})
-    assert "metric_baseline_unavailable" in _blockers(brief)
+@pytest.mark.parametrize("baseline", [
+    {"value": None, "status": "insufficient_data"},
+    {"value": 5.0, "status": "insufficient_data"},
+    {"value": None, "status": "not_defined"},
+    {"value": None, "status": "no_verified_evidence", "verifiedResultCount": 0},
+])
+def test_a_missing_ledger_baseline_no_longer_blocks_auto_confirm(baseline):
+    # Owner decision 2 with Nexus's conditions: the run reads its own evidence before any write,
+    # and the objective records its basis; no ledger baseline is required.
+    assert _blockers(_brief(**{"contract.baseline": baseline})) == []
+
+
+def test_a_workflow_that_could_write_before_its_evidence_read_blocks_auto_confirm(monkeypatch):
+    monkeypatch.setattr(continuation, "_evidence_unguarded", lambda *_a, **_k: True)
+    assert "evidence_read_not_before_write" in _blockers(_brief())
 
 
 def test_a_block_on_a_write_action_leaves_the_source_readable():
@@ -318,6 +324,36 @@ def test_a_workflow_that_reads_its_own_records_is_startable(monkeypatch):
     reads_first = {"steps": [{"id": "find", "type": "invoke_tool",
                               "config": {"action": "hubspot.deals.list", "params": {"limit": 25}}}]}
     assert _startable_preflight(monkeypatch, reads_first) is None
+
+
+_READ = {"id": "find", "type": "invoke_tool",
+         "config": {"action": "hubspot.deals.list", "params": {"limit": 25}, "require_records": True}}
+_WRITE = {"id": "update", "type": "invoke_tool",
+          "config": {"action": "hubspot.deals.update", "params": {"deal_id": "D-1", "properties": {"x": 1}}}}
+
+
+@pytest.mark.parametrize(("steps", "guarded"), [
+    ([_READ, _WRITE], True),
+    ([_WRITE, _READ], False),                                                      # writes first
+    ([{**_READ, "config": {**_READ["config"], "require_records": False}}, _WRITE], False),  # read never stops
+    ([{"id": "post", "type": "slack_post_message", "config": {}}, _READ], False),  # external write first
+    ([_READ], True),                                                               # nothing to write
+])
+def test_auto_confirm_needs_an_evidence_read_before_the_first_write(monkeypatch, steps, guarded):
+    """The real Play preflight decides, on the Objective's own definition."""
+    from app.routers import plays
+
+    monkeypatch.undo()
+    for name, value in {
+        "connected_vendors": lambda *_: {"hubspot"}, "_observed_signals": lambda *_: set(),
+        "resolve_play_readiness": lambda *_a, **_k: SimpleNamespace(act_with_approval_ready=True),
+        "list_play_workflow_bindings": lambda *_: [{"workflowId": "w"}],
+        "get_workflow_def": lambda *_: {"id": "w"}, "resolve_policy": lambda *_: (1, ["admin"]),
+    }.items():
+        monkeypatch.setattr(plays, name, value)
+    monkeypatch.setattr("app.workflows.repository.get_active_workflow_version", lambda *_: {"definition": {"steps": steps}})
+    _no_inputs(monkeypatch)
+    assert continuation._evidence_unguarded(None, None, ORG, "synthetic", _brief()) is (not guarded)
 
 
 def test_the_input_refusal_is_its_own_blocker(monkeypatch):

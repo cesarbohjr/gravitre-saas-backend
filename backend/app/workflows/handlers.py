@@ -252,25 +252,31 @@ EVIDENCE_READ_EMPTY = "EVIDENCE_READ_EMPTY"
 _NOT_RECORD_LISTS = frozenset({"errors", "warnings", "messages"})
 
 
-def _read_returned_records(value: Any) -> bool:
-    """True when a read returned at least one record: a dict with an ``id`` inside a list.
+def _listed_record_ids(value: Any) -> set[str]:
+    """The ids of the records a read returned: dicts with an ``id`` inside a list.
 
     Envelope ids around the records (request, connector, page or workspace ids) do not count,
     so an empty record list in an envelope is still an empty read. Error and warning lists are
     not records (Nexus afe242964 follow-up)."""
+    ids: set[str] = set()
     stack: list[tuple[Any, bool]] = [(value, False)]
     while stack:
         current, in_list = stack.pop()
         if isinstance(current, dict):
             item = current.get("id", current.get("Id"))
             if in_list and item not in (None, "") and not isinstance(item, (dict, list, bool)):
-                return True
+                ids.add(str(item))
             for key, child in current.items():
                 if str(key).lower() not in _NOT_RECORD_LISTS:
                     stack.append((child, False))
         elif isinstance(current, list):
             stack.extend((child, True) for child in current)
-    return False
+    return ids
+
+
+def _read_returned_records(value: Any) -> bool:
+    """True when a read returned at least one record (see ``_listed_record_ids``)."""
+    return bool(_listed_record_ids(value))
 
 
 def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invoke_params: dict[str, Any]) -> None:
@@ -413,6 +419,12 @@ class InvokeToolHandler(StepHandler):
             success=True,
             params=invoke_params,
         )
+        if cfg.get("require_records"):
+            from app.services.objective_baseline import run_read_evidence
+
+            # The run's own read is its baseline evidence: which records it found, no number.
+            snapshot["baseline_evidence"] = run_read_evidence(
+                str(context.step_id), concrete_action or str(resolved_action), _listed_record_ids(data))
         return _truncate_output_snapshot(
             _attach_step_verification(context, str(resolved_action), invoke_params, result, snapshot)
         )

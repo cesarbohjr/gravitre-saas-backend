@@ -562,14 +562,17 @@ def objective_workflow_definition(client: Any, *, org_id: str, workflow_id: str,
 
 def play_start_preflight(client: Any, settings: Settings, *, org_id: str, environment_name: str, play: Any,
                          installation: dict[str, Any], require_active_definition: bool = False,
-                         require_objective_inputs: bool = False) -> list[dict[str, Any]]:
+                         require_objective_inputs: bool = False,
+                         require_evidence_read: bool = False) -> list[dict[str, Any]]:
     """Every check a Play run must pass before any workflow starts; raises the refusal.
 
     The one definition of "startable": ``_run_play`` calls it, and so does Core
     before it stores unattended consent, so the two cannot disagree. Returns the
     Play's workflow bindings. ``require_objective_inputs`` adds the Objective run's
     own input check on the unprepared definition, which ``_run_play`` applies in its
-    loop after any prepared-binding compile.
+    loop after any prepared-binding compile. ``require_evidence_read`` (with it) also
+    requires that the definition's first write follows a read that stops the run when
+    it returns no records; Core's auto-confirm asks for it (owner decision 2, #638).
     """
     mode = str(installation.get("operating_mode") or "OBSERVE")
     if mode not in {"ACT WITH APPROVAL", "ACT WITHIN POLICY"}:
@@ -620,6 +623,14 @@ def play_start_preflight(client: Any, settings: Settings, *, org_id: str, enviro
             definition, parameters = objective_workflow_definition(
                 client, org_id=org_id, workflow_id=workflow_id, workflow=workflow, environment_name=environment_name)
             _require_objective_workflow_inputs(definition, parameters)
+            if require_evidence_read:
+                from app.services.objective_baseline import first_write_follows_evidence_read
+
+                if not first_write_follows_evidence_read(definition):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={"code": "objective_evidence_read_required", "workflowId": workflow_id},
+                    )
         elif require_active_definition:
             from app.workflows.repository import get_active_workflow_version
 
