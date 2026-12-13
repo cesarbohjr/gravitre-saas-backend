@@ -126,6 +126,24 @@ OVERLAP_UTTERANCE = "wait which one is second"
 OVERLAP_SECOND_REPLY = "Northwind is second."
 # Said over the reply; must neither cut it nor become a user turn.
 BACKCHANNEL_UTTERANCE = "mm-hmm"
+# Reconnect control: a reply long enough (about 2.4 s of tone) that the socket
+# drops while it is still playing. Short sentences: this TTS emits no word
+# timings, so heard text resolves to whole sentences; the follow-up turn arrives on a new socket
+# that resumes the same conversation.
+DROP_REPLY = (
+    "Acme is the priority account now. "
+    "Its renewal is due in six weeks. "
+    "Its usage doubled since the spring. "
+    "The team has three expansion threads. "
+    "Northwind comes next on the list. "
+    "Its pilot ends in two weeks. "
+    "Globex is third this quarter. "
+    "Its contract is stable for now. "
+    "Its champion just changed roles recently. "
+    "It needs a new executive sponsor."
+)
+RESUME_UTTERANCE = "what did you just say"
+RESUME_REPLY = "I said Acme is the priority account."
 EAGER_DELAY_MS = 200
 EOT_DELAY_MS = 450
 SEGMENT_MS = 300
@@ -153,7 +171,21 @@ def validate_turn_script(body: Any) -> dict[str, Any]:
         return {"mode": "pause", "pause_ms": int(pause)}
     if mode in {"correction", "overlap", "backchannel", "duplicate_final"}:
         return {"mode": mode}
-    raise ValueError("mode must be pause, correction, overlap, backchannel or duplicate_final")
+    if mode in {"drop", "resume"}:
+        # Reconnect control. The heard-history flag is set per socket so the
+        # negative control (flag off) runs on the same harness process.
+        grounded = body.get("playback_grounded", True)
+        if not isinstance(grounded, bool):
+            raise TypeError("playback_grounded must be a boolean")
+        script: dict[str, Any] = {"mode": mode, "playback_grounded": grounded}
+        if mode == "resume":
+            conversation_id = body.get("conversation_id")
+            known = {row.get("id") for row in DB.tables.get("conversations", [])}
+            if not isinstance(conversation_id, str) or conversation_id not in known:
+                raise ValueError("resume needs the conversation_id of a conversation this harness seeded")
+            script["conversation_id"] = conversation_id
+        return script
+    raise ValueError("mode must be pause, correction, overlap, backchannel, duplicate_final, drop or resume")
 
 
 class ScriptedFluxSTT(FrameProcessor):
@@ -186,7 +218,8 @@ class ScriptedFluxSTT(FrameProcessor):
             return [(0.0, "start", ""), (0.0, "interim", USER_UTTERANCE), (end, "final", USER_UTTERANCE),
                     (end, "final_replay", USER_UTTERANCE)]
         else:
-            return [(0.0, "start", ""), (0.0, "interim", USER_UTTERANCE), (SEGMENT_MS + EOT_DELAY_MS, "final", USER_UTTERANCE)]
+            spoken = RESUME_UTTERANCE if script["mode"] == "resume" else USER_UTTERANCE
+            return [(0.0, "start", ""), (0.0, "interim", spoken), (SEGMENT_MS + EOT_DELAY_MS, "final", spoken)]
         pause_start = float(SEGMENT_MS)
         steps = [(0.0, "start", ""), (0.0, "interim", first)]
         if pause > EAGER_DELAY_MS:
@@ -354,7 +387,10 @@ class ScriptedIntelligence:
         })
         query = kwargs.get("query")
         STATE["llm_queries"].append(query)
-        STATE.setdefault("llm_query_events", []).append({"t_ms": _now_ms(), "query": query})
+        STATE.setdefault("llm_query_events", []).append(
+            {"t_ms": _now_ms(), "query": query,
+             "history": [m.get("content") for m in (kwargs.get("conversation_history") or [])]}
+        )
         STATE["durable_history_seen"].append(
             [m.get("content") for m in (kwargs.get("conversation_history") or [])]
         )
@@ -375,6 +411,10 @@ class ScriptedIntelligence:
                 reply = OVERLAP_SECOND_REPLY if q == OVERLAP_UTTERANCE else OVERLAP_REPLY
             elif script["mode"] == "backchannel":
                 reply = OVERLAP_REPLY
+            elif script["mode"] == "drop":
+                reply = DROP_REPLY
+            elif script["mode"] == "resume":
+                reply = RESUME_REPLY if q == RESUME_UTTERANCE else ASSISTANT_REPLY
         for word in reply.split(" "):
             yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": word + " "})
         yield AssistantStreamComplete(
@@ -711,7 +751,9 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             STATE["stt_events"] = []
             STATE["tts_events"] = []
             STATE["llm_query_events"] = []
-        conversation_id = websocket.query_params.get("conversation_id") or _seed()
+            STATE["disconnect_reconcile"] = []
+        resumed = script.get("conversation_id") if script is not None else None
+        conversation_id = websocket.query_params.get("conversation_id") or resumed or _seed()
         STATE["seeded_conversation_id"] = conversation_id
         STATE["dispatch_events"] = []
         recovery_fault = websocket.query_params.get("recovery_fault") == "1"
@@ -729,9 +771,12 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             native_peer, pipeline_socket = await open_native_playback(websocket, reference)
         elif reference is not None:
             pipeline_socket = NativePlaybackSocket(websocket, reference=reference)
+        settings = get_settings()
+        if script is not None and "playback_grounded" in script:
+            settings = settings.model_copy(update={"voice_playback_grounded_history_v1": script["playback_grounded"]})
         task, _meta = build_pipecat_voice_task(
             websocket=pipeline_socket,
-            settings=get_settings(),
+            settings=settings,
             org_id=ORG_ID,
             user_id=USER_ID,
             conversation_id=conversation_id,
@@ -759,6 +804,17 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
                 await asyncio.sleep(0.01)
 
         probe = asyncio.create_task(probe_cancelled_recovery()) if recovery_fault else None
+        if script is not None:
+            reporter = task.gravitre_interrupt_reporter
+            reconcile = reporter.reconcile_on_disconnect
+
+            async def recorded_reconcile() -> dict[str, Any] | None:
+                # What the server decided about the dropped reply, for the spec.
+                decision = await reconcile()
+                STATE.setdefault("disconnect_reconcile", []).append(decision)
+                return decision
+
+            reporter.reconcile_on_disconnect = recorded_reconcile
         try:
             await PipelineRunner(handle_sigint=False).run(task)
         finally:
