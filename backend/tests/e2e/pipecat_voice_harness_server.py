@@ -124,6 +124,8 @@ OVERLAP_REPLY = (
 )
 OVERLAP_UTTERANCE = "wait which one is second"
 OVERLAP_SECOND_REPLY = "Northwind is second."
+# Said over the reply; must neither cut it nor become a user turn.
+BACKCHANNEL_UTTERANCE = "mm-hmm"
 EAGER_DELAY_MS = 200
 EOT_DELAY_MS = 450
 SEGMENT_MS = 300
@@ -149,9 +151,9 @@ def validate_turn_script(body: Any) -> dict[str, Any]:
         if pause not in TURN_SCRIPT_PAUSES_MS:
             raise ValueError(f"pause_ms must be one of {TURN_SCRIPT_PAUSES_MS}")
         return {"mode": "pause", "pause_ms": int(pause)}
-    if mode in {"correction", "overlap"}:
+    if mode in {"correction", "overlap", "backchannel", "duplicate_final"}:
         return {"mode": mode}
-    raise ValueError("mode must be pause, correction or overlap")
+    raise ValueError("mode must be pause, correction, overlap, backchannel or duplicate_final")
 
 
 class ScriptedFluxSTT(FrameProcessor):
@@ -167,6 +169,7 @@ class ScriptedFluxSTT(FrameProcessor):
         self._steps: list[tuple[float, str, str]] = []
         self._eager_pending = False
         self._overlap_fired = False
+        self._last_final_ts = ""
         if script is not None:
             self._steps = self._plan(script)
 
@@ -177,6 +180,11 @@ class ScriptedFluxSTT(FrameProcessor):
             first, full, pause = PAUSE_FRAGMENT, f"{PAUSE_FRAGMENT} {PAUSE_REST}", script["pause_ms"]
         elif script["mode"] == "correction":
             first, full, pause = CORRECTION_FIRST, CORRECTION_FULL, 350
+        elif script["mode"] == "duplicate_final":
+            # An exact provider retransmission: same text and same timestamp.
+            end = float(SEGMENT_MS + EOT_DELAY_MS)
+            return [(0.0, "start", ""), (0.0, "interim", USER_UTTERANCE), (end, "final", USER_UTTERANCE),
+                    (end, "final_replay", USER_UTTERANCE)]
         else:
             return [(0.0, "start", ""), (0.0, "interim", USER_UTTERANCE), (SEGMENT_MS + EOT_DELAY_MS, "final", USER_UTTERANCE)]
         pause_start = float(SEGMENT_MS)
@@ -206,7 +214,11 @@ class ScriptedFluxSTT(FrameProcessor):
                 await self.push_frame(EagerEndOfTurnCancelFrame())
         elif event == "final":
             self._eager_pending = False
-            await self.push_frame(TranscriptionFrame(text, USER_ID, time_now_iso8601(), finalized=True))
+            self._last_final_ts = time_now_iso8601()
+            await self.push_frame(TranscriptionFrame(text, USER_ID, self._last_final_ts, finalized=True))
+            await self.broadcast_frame(ProposedUserStoppedSpeakingFrame)
+        elif event == "final_replay":
+            await self.push_frame(TranscriptionFrame(text, USER_ID, self._last_final_ts, finalized=True))
             await self.broadcast_frame(ProposedUserStoppedSpeakingFrame)
 
     async def _run_script(self) -> None:
@@ -216,16 +228,17 @@ class ScriptedFluxSTT(FrameProcessor):
         while self._steps and self._steps[0][0] <= audio_ms:
             at, event, text = self._steps.pop(0)
             await self._emit(event, text, at)
-        if self._script and self._script["mode"] == "overlap" and not self._steps and not self._overlap_fired:
+        if self._script and self._script["mode"] in {"overlap", "backchannel"} and not self._steps and not self._overlap_fired:
             # The user speaks over the reply 400 ms after its first audio was generated.
+            spoken = OVERLAP_UTTERANCE if self._script["mode"] == "overlap" else BACKCHANNEL_UTTERANCE
             tts = STATE.get("tts_events") or []
             if tts and _now_ms() - tts[0]["t_ms"] >= 400:
                 self._overlap_fired = True
                 base = audio_ms
                 self._steps = [
                     (base, "start", ""),
-                    (base, "interim", OVERLAP_UTTERANCE),
-                    (base + SEGMENT_MS + EOT_DELAY_MS, "final", OVERLAP_UTTERANCE),
+                    (base, "interim", spoken),
+                    (base + SEGMENT_MS + EOT_DELAY_MS, "final", spoken),
                 ]
                 at, event, text = self._steps.pop(0)
                 await self._emit(event, text, at)
@@ -329,6 +342,8 @@ class ScriptedIntelligence:
                 reply = CORRECTION_REPLY if q == CORRECTION_FULL else CLARIFY_REPLY
             elif script["mode"] == "overlap":
                 reply = OVERLAP_SECOND_REPLY if q == OVERLAP_UTTERANCE else OVERLAP_REPLY
+            elif script["mode"] == "backchannel":
+                reply = OVERLAP_REPLY
         for word in reply.split(" "):
             yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": word + " "})
         yield AssistantStreamComplete(

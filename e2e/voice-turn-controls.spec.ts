@@ -18,6 +18,10 @@ const CORRECTION_FULL = "show me last week no last month"
 const CORRECTION_REPLY = "Here is last month."
 const OVERLAP_UTTERANCE = "wait which one is second"
 const OVERLAP_SECOND_REPLY = "Northwind is second."
+const USER_UTTERANCE = "which account is our priority this quarter"
+const LONG_REPLY = "Acme is the priority account this quarter because its renewal is due and its usage doubled, " +
+  "and the team has three open expansion threads with them that need attention before the board review."
+const BACKCHANNEL = "mm-hmm"
 
 type SttEvent = { event: string; t_ms: number; audio_ms: number | null; text: string }
 type TtsEvent = { t_ms: number; text: string }
@@ -144,5 +148,47 @@ test.describe("V2 browser turn controls", () => {
     expect(assistant.at(-1)).toBe(OVERLAP_SECOND_REPLY)
     expect(s.external_egress ?? []).toEqual([])
     await record("overlap", s, { assistant_rows: assistant.length })
+  })
+
+  test("backchannel: mm-hmm over the reply neither cuts it nor becomes a turn", async ({ page, context, request }) => {
+    await context.grantPermissions(["microphone"])
+    await arm(request, { mode: "backchannel" })
+    const harness = await openSession(page)
+    await expect.poll(async () => (await state(request)).stt_events.filter((e) => e.event === "final").length,
+      { timeout: 30_000 }).toBe(2)
+    await expect.poll(async () => harness.getAttribute("data-assistant-text"), { timeout: 30_000 }).toBe(LONG_REPLY)
+    // Leave time for any wrong second turn to start before asserting there is none.
+    await page.waitForTimeout(1500)
+    const s = await state(request)
+    const starts = s.stt_events.filter((e) => e.event === "start")
+    expect(starts).toHaveLength(2)
+    expect(s.tts_events[0].t_ms).toBeLessThan(starts[1].t_ms)
+    expect(Number(await harness.getAttribute("data-interrupted-reply"))).toBe(-1)
+    expect(Number(await harness.getAttribute("data-stale-audio-frames"))).toBe(0)
+    expect(s.llm_query_events.map((e) => e.query)).toEqual([USER_UTTERANCE])
+    expect(rows(s, "user")).toEqual([USER_UTTERANCE])
+    expect(rows(s, "assistant")).toEqual([LONG_REPLY])
+    expect(s.external_egress ?? []).toEqual([])
+    await record("backchannel", s, {})
+  })
+
+  // The harness emits frames after the Flux adapter, so this exercises the
+  // downstream defence against an exact provider retransmission, not the
+  // adapter's own turn-index fence (that one is pinned by a unit control).
+  test("duplicate final: an exact retransmitted final is one committed turn", async ({ page, context, request }) => {
+    await context.grantPermissions(["microphone"])
+    await arm(request, { mode: "duplicate_final" })
+    const harness = await openSession(page)
+    await expect.poll(async () => harness.getAttribute("data-assistant-text"), { timeout: 30_000 }).toBe(REPLY)
+    await page.waitForTimeout(1500)
+    const s = await state(request)
+    expect(s.stt_events.filter((e) => e.event === "final_replay")).toHaveLength(1)
+    expect(s.llm_query_events.map((e) => e.query)).toEqual([USER_UTTERANCE])
+    expect(s.tts_events.map((t) => t.text.trim()).join(" ")).toBe(REPLY)
+    expect(rows(s, "user")).toEqual([USER_UTTERANCE])
+    expect(rows(s, "assistant")).toEqual([REPLY])
+    expect(Number(await harness.getAttribute("data-stale-audio-frames"))).toBe(0)
+    expect(s.external_egress ?? []).toEqual([])
+    await record("duplicate_final", s, {})
   })
 })
