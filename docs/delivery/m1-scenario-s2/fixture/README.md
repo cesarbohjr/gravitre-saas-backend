@@ -127,3 +127,28 @@ step id). On install, `builder_sync` gives every node whose id is not a UUID a n
 `id_map`, but not the `from_step` references in node parameters. Version creation then fails binding validation,
 and since `30e382131` that fails the install. The repo's in-run-inputs tests build the workflow without this
 install path.
+
+### S2 rerun pinned to Core `d6ca059fc` (tree `24d21d00d`)
+
+This rerun used the same kept disposable stack. I also applied `20261213150000_run_write_dispatch_authority_fence.sql`
+to that disposable DB only. The driver options were unchanged, and egress was 0 in both runs.
+
+At this pin, `tests/db/test_gate_seal_spend_postgrest_pg.py` gave 2 passed and 0 skipped, and
+`tests/db/test_nexus_n4_cancel_fence_pg.py` gave 1 passed. PostgREST was required for both.
+
+- `../evidence/s2-unattended-d6ca059fc-act-with-approval.json`: **the install blocker is fixed.** All six Plays
+  installed and linked, with one binding each, and switched to ACT WITH APPROVAL. **G3-2 is still unmet.** The
+  continuation answers `needs_confirmation` / `play_inputs_required`, the objective stays draft, and there were 0 runs,
+  0 CRM reads and 0 writes. 3a/3b/3c and AUTO-1h/4e/4f/4g are NOT RUN (blocked by G3-2). No run was created, so the
+  N4 fence was not exercised.
+- `../evidence/s2-unattended-d6ca059fc-observe-control.json`: the negative control PASSES. With all six installed, the
+  continuation answers `no_play_in_act_mode`, with draft, 0 reads and no approval request.
+
+Cause (Core, at the pin), from a read-only diagnostic on the disposable DB (`missing_external_tool_inputs` on each
+active version). Two of the plan's six Plays still take a record id as a start input:
+
+- Meeting to Opportunity needs `CONTACT_ID` (`growth_pipeline.py:502`, its first read).
+- Meeting Next-Step Coach needs `DEAL_ID` (`sales_pipeline.py:317`, `read-meeting`).
+
+The other four need none. An Objective run starts with no record ids, so `play_start_preflight(...,
+require_objective_inputs=True)` refuses with `objective_inputs_required`. The plan (`goal_plans`) names all six Plays.
