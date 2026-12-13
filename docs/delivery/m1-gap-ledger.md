@@ -1,0 +1,60 @@
+# M1 gap ledger (Nexus, M1 delivery owner)
+
+**Integration baseline:** `development` `44cff61936cf03467d082cb83bdb39c81eeb3acc`, tree `fb6a5c88be5473293c46ff6714292612bf54d21b`. It was re-pinned on 2026-12-13 and is unchanged since the audit.
+
+**Scope authority:** the canonical Master Plan (PR #611 umbrella), NEXUS-LEARN-001 and DG-001 (PR #632), and founder decisions on #638.
+
+**Statuses:**
+
+| Status | Meaning |
+|---|---|
+| FIXED-BRANCH | Fixed and verified offline on the Nexus branch, not yet on the integrated build |
+| OPEN | Not fixed |
+| BLOCKED | Waiting on a named dependency |
+| N/A | Not applicable |
+
+The implementation, qualification and evidence lists below are kept separate. Their counts are not added together, and nothing here is certification.
+
+## Implementation gaps
+
+| ID | Gap | Status | Evidence / first remaining step | Owner |
+|---|---|---|---|---|
+| D01 | Goal intake | FIXED-BRANCH (partial) | `1a18ed3b3`: domain-taxonomy intake with explicit assumptions and no prompt synonyms. The S2 prompt, cash flow and marketing resolve. Hiring returns an honest "domain understood, no supported metric" answer. **Open:** IT downtime is still unclassified. The rule classifier is diluted by keyword count, and the catalog has no uptime metric (data). | Nexus |
+| D02 | CRM-history diagnosis during planning | OPEN | Next: run the existing router enrichments (`collect_execution_intelligence`) inside `plan_objective` and cite records | Nexus |
+| D03 | Research invoked during planning | OPEN | Same seam. Use the deterministic fixture source; no live provider | Nexus |
+| D04 | Evidence-ranked alternatives | FIXED-BRANCH (partial) | `1a18ed3b3`: ranked by the verified-outcome ledger per metric, with evidence shown on each step. **Open:** reproducible calculations from CRM evidence (depends on D02) | Nexus |
+| D05 | Dated measurable target | OPEN | Propose baseline, goal value, start/end dates and measurement method | Nexus |
+| D06 | Compose Workflows, agents and Plays | OPEN | Discover saved workflows and agents through the shared registry | Nexus |
+| D07 | Nexus reviewer hook reachable | OPEN | Production reviewer wiring: Integration implements, Nexus reviews | Integration |
+| D08 | Connector-neutral input binding | OPEN | Requested from Core | Core |
+| D09 | Goal-owned monitor | OPEN | Core owns the tick; Nexus owns the measurement trigger | Core + Nexus |
+| D10 | Replan from measured result versus target | OPEN | The replan signal consumes the verified result versus the target | Nexus |
+| D11 | Recovery path defaults | OPEN | Prove on the qualifying profile; no global default flip. Requested from Core | Core |
+| D12 | DATA-RETENTION-001 in legacy ingestion (Notion first) | OPEN | Not started this cycle | Nexus with Core |
+| GOV-Q1 | Operator-pause resume not bound to a runtime-written checkpoint (found by Core, 7666602281) | OPEN | Core implements fixes (a), (b) and (c); Nexus reviews | Core |
+
+## Qualification and process gaps
+
+| ID | Gap | Status | Evidence / step |
+|---|---|---|---|
+| Q01 | S2 and AUTO not in the controlling M1 section | BLOCKED | The umbrella is on PR #611, and Nexus has no authorized write route there. The checklist is at `docs/delivery/M1_ACCEPTANCE_CHECKLIST.md` on this branch. Smallest action: the owner, or the umbrella's maintainer, links it from the M1 section. |
+| Q02 | Hosted harness doesn't cover S2 or AUTO | OPEN | The S2 case must be registered on the hosted lane (writer below) |
+| Q03 | Restart evidence lacks named failures | FIXED (patch) | `docs/delivery/m1-a8/0001-name-restart-invariants.patch` is against harness `19baf5cc8`. 16 named restart invariants: the gate equals `all()` of them, with 0 of 4000 randomized mismatches. Harness tests: 144 passed. It needs a writer on `qualification/m1-registered-evidence-20261213`. |
+
+## Hosted failure
+
+| ID | Status | Step |
+|---|---|---|
+| T01 | OPEN (diagnostic history; old product pin `56080cc58`) | Apply the Q03 patch and rerun restart/reinstall on the combined candidate, development plus lineage `ac88627e5`. Integration's local disposable stack can name the first failing invariant before the hosted rerun. |
+
+## Evidence items, not counted as defects
+- **EVD01, lineage:** ACCEPT on `ac88627e5`, tree `abbd1719` (#638 7666784561). It must be requalified on the combined candidate.
+- **EVD02, unattended AUTO run:** OPEN. It depends on D02–D11.
+- **EVD04 and EVD05 (NEXUS-LEARN-001 and DG-001):** the Genome coverage manifest is still 66/66 BLOCKED. Verified-outcome admission is `e044206bc`. The offline proof that outcomes change a later decision is `1a18ed3b3`, test `test_verified_outcomes_change_the_next_plan`. Exact-head ablation, shadow evaluation and rollback evidence are still owed.
+- **EVD03 and EVD06–EVD22:** carried as listed in the audit, with owners unchanged. The M2/M3 roster has no verified source mapping yet (EVD22). Existing M1 obligations are not moved out of M1.
+
+## Dependency queue (first blocker first)
+1. **Hosted-lane writer:** someone authorized to push to `qualification/m1-registered-evidence-20261213`. Needed to apply the Q03 patch and register the combined candidate and S2.
+2. **Core:** GOV-Q1, then D08, D11 profile proof and ID carry-through.
+3. **Nexus:** D02/D03 → D05 → D10 → D06, then D12.
+4. **Integration:** D07 reviewer wiring, the S2 fixture, and the unattended harness.
