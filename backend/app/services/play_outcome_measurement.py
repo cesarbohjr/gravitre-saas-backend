@@ -297,7 +297,14 @@ def _is_unique_violation(exc: Exception) -> bool:
 
 
 def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool) -> None:
+    """Route a source-of-record verified result into the canonical learning path.
+
+    The row carries the Play's strategy key and the objective segment, and is then
+    handed to the learning-signal aggregator, which credits the strategy ledger
+    that objective planning ranks Plays from (NEXUS-DG-001 stages 8 and 11).
+    """
     from app.outcome_packs.registry import learning_signals
+    from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
 
     meta = verified.get("metadata") if isinstance(verified.get("metadata"), dict) else {}
     metric = str(meta.get("metric_key") or "")
@@ -306,9 +313,8 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
     if not event:
         return
     now = _now().isoformat()
-    try:
-        client.table(LEDGER).insert(
-            {
+    receipt = meta.get("governed_receipt") if isinstance(meta.get("governed_receipt"), dict) else {}
+    payload = {
                 "org_id": org_id,
                 "outcome_event": event,
                 "entity_type": verified.get("entity_type"),
@@ -320,17 +326,30 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
                 "after_value": verified.get("after_value"),
                 "measured_at": verified.get("measured_at") or now,
                 "measurement_status": "recorded",
+                "department": objective_segment_key(metric),
                 "metadata": {
                     "metric_key": metric,
                     "play_key": meta.get("play_key"),
+                    "strategy_key": play_strategy_key(meta.get("play_key")),
+                    "objective_id": meta.get("objective_id"),
+                    "governed_receipt_id": receipt.get("receiptId"),
                     "verified_result_id": verified.get("id"),
                     "learning_source": "source_of_record_verified_play_result",
                 },
                 "created_at": now,
-            }
-        ).execute()
+    }
+    try:
+        client.table(LEDGER).insert(payload).execute()
     except Exception as exc:  # noqa: BLE001
         logger.debug("play_measurement_learning_skipped org_id=%s error=%s", org_id, exc)
+        return
+    try:
+        from app.core.async_bridge import run_coro_sync
+        from app.services.learning_signal_aggregator import get_learning_signal_aggregator
+
+        run_coro_sync(get_learning_signal_aggregator().ingest_outcome_event(payload), timeout=10)
+    except Exception as exc:  # noqa: BLE001 - learning routing never fails measurement
+        logger.debug("play_measurement_learning_route_skipped org_id=%s error=%s", org_id, exc)
 
 
 # --------------------------------------------------------------------------- measurement

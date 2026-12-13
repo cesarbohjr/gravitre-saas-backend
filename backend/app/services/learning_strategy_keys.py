@@ -6,6 +6,22 @@ from typing import Any
 from app.services.domain_intelligence_service import DOMAIN_CONFIDENCE_THRESHOLD
 
 
+PLAY_STRATEGY_PREFIX = "play:"
+OBJECTIVE_SEGMENT_PREFIX = "objective:"
+
+
+def play_strategy_key(play_key: Any) -> str | None:
+    """The strategy key a Play is credited and ranked under (NEXUS-DG-001 stages 8 and 11)."""
+    key = str(play_key or "").strip().lower()
+    return f"{PLAY_STRATEGY_PREFIX}{key}" if key else None
+
+
+def objective_segment_key(metric_key: Any) -> str:
+    """Segment for objective strategies: outcomes on one metric never rank another metric's Plays."""
+    metric = str(metric_key or "").strip().lower()
+    return f"{OBJECTIVE_SEGMENT_PREFIX}{metric}" if metric else "default"
+
+
 def domain_segment_active(classification: dict[str, Any] | None) -> bool:
     domain = (classification or {}).get("domain") or {}
     if domain.get("routing_active") is False:

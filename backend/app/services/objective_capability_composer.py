@@ -257,6 +257,86 @@ def describe_constraints(constraints: dict[str, Any] | None) -> str:
     return " ".join(parts) if (c.get("segment") or c.get("geography") or emp) else ""
 
 
+# How a taxonomy business objective is measured: the metric shape, read against
+# each metric's declared unit and direction (no objective is hard-coded to a metric).
+_OBJECTIVE_METRIC_SHAPE = {
+    "grow_revenue": ("currency", "increase"),
+    "reduce_cost": ("currency", "decrease"),
+}
+
+# Domain taxonomy department -> outcome-pack departments whose metrics can measure it.
+# Data, not logic: the first entry is the primary department; the rest are fallbacks.
+_TAXONOMY_PACK_DEPARTMENTS: dict[str, tuple[str, ...]] = {
+    "sales": ("sales", "revenue-operations", "growth"),
+    "marketing": ("marketing", "growth"),
+    "finance": ("finance", "executive"),
+    "hr": ("people-it",),
+    "support": ("customer_success", "msp"),
+    "engineering": ("security", "msp", "people-it"),
+    "operations": ("revenue-operations", "msp"),
+    "msp": ("msp", "security"),
+}
+
+
+def infer_domain_metric_candidates(text: str, *, limit: int = 4) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Candidate metrics for open business language that names no metric synonym.
+
+    Reuses the engine's domain taxonomy (department and business objective) and the
+    outcome-pack metric catalog. Inferred candidates are assumptions, labelled as such
+    and scored below any declared-synonym match; they never confirm a definition.
+    """
+    from app.outcome_packs.registry import metric_definitions
+    from app.services.domain_intelligence_service import DOMAIN_CONFIDENCE_THRESHOLD, get_domain_intelligence_service
+
+    lowered = f" {str(text or '').lower()} "
+    if not any(v in lowered for v in _GOAL_VERBS):
+        return [], None
+    try:
+        domain = get_domain_intelligence_service().classify_text(text)
+    except Exception as exc:  # noqa: BLE001 - intake falls back to asking for the metric
+        logger.debug("objective_domain_inference_failed err=%s", exc)
+        return [], None
+    department = domain.get("department_key")
+    confidence = float(domain.get("confidence") or 0)
+    if not department or confidence < DOMAIN_CONFIDENCE_THRESHOLD:
+        return [], None
+    objective = domain.get("business_objective")
+    shape = _OBJECTIVE_METRIC_SHAPE.get(str(objective or ""))
+    objective_words = set(str(objective or "").split("_")) - {"grow", "reduce", "improve"}
+    text_words = {w for w in re.findall(r"[a-z]+", lowered) if len(w) > 3}
+    pack_departments = _TAXONOMY_PACK_DEPARTMENTS.get(str(department), (str(department),))
+    ranked = []
+    for row in metric_definitions():
+        departments = {row.get("department"), *(row.get("departments") or [])}
+        if not departments & set(pack_departments) or row.get("kind") not in ("business", "funnel"):
+            continue
+        words = " ".join([str(row.get("label") or ""), *map(str, row.get("synonyms") or [])]).lower()
+        shape_fit = bool(shape) and (row.get("unit"), row.get("direction")) == shape
+        word_fit = any(w in words for w in text_words)
+        if not (shape_fit or word_fit or (shape and pack_departments[0] in departments)):
+            # Department alone is not enough: the metric must relate to what was asked, or the
+            # objective must be a recognised business objective within the primary department.
+            continue
+        ranked.append(((
+            pack_departments[0] in departments,
+            shape_fit,
+            word_fit,
+            sum(1 for w in objective_words if w and w in words),
+            row.get("kind") == "business",
+            row.get("aggregation") in ("sum", "count"),
+            bool(row.get("verification_recipe")),
+        ), str(row["metric_key"]), row))
+    ranked.sort(key=lambda item: (tuple(not x for x in item[0]), item[1]))
+    candidates = [{"metricKey": key, "label": row.get("label") or key,
+                   "score": round(1.0 - 0.1 * rank, 3), "inferred": True}
+                  for rank, (_rank_key, key, row) in enumerate(ranked[:limit])]
+    inference = {"source": "domain_taxonomy", "department": department, "businessObjective": objective,
+                 "confidence": confidence, "assumption": True, "supportedMetric": bool(candidates)}
+    if not candidates:
+        return [], inference
+    return candidates, inference
+
+
 def parse_objective(text: str) -> dict[str, Any]:
     """Extract target, period, direction and candidate canonical metrics from plain language."""
     from app.outcome_packs.registry import match_metrics, metric_definition
@@ -288,6 +368,9 @@ def parse_objective(text: str) -> dict[str, Any]:
     for key, score in match_metrics(raw, limit=4):
         definition = metric_definition(key) or {}
         candidates.append({"metricKey": key, "label": definition.get("label") or key, "score": round(score, 3)})
+    inference = None
+    if not candidates:
+        candidates, inference = infer_domain_metric_candidates(raw)
     return {
         "statement": raw,
         "target": target_value,
@@ -296,6 +379,7 @@ def parse_objective(text: str) -> dict[str, Any]:
         "directionHint": direction_hint,
         "timeUnit": time_unit,
         "candidates": candidates,
+        "metricInference": inference,
         "constraints": extract_constraints(raw),
     }
 
@@ -311,6 +395,9 @@ def looks_like_objective(text: str) -> bool:
     if not parsed["candidates"]:
         return False
     top = parsed["candidates"][0]
+    if top.get("inferred"):
+        # An assumed metric needs a stated ambition: a target or a period.
+        return bool(parsed["target"] is not None or parsed["period"])
     return bool(parsed["target"] is not None or parsed["period"] or top["score"] >= 1.5)
 
 
@@ -374,14 +461,25 @@ def build_objective_contract(
     parsed = parse_objective(statement)
     key = (metric_key or (parsed["candidates"][0]["metricKey"] if parsed["candidates"] else "")).strip().lower()
     if not key:
+        inference = parsed.get("metricInference")
+        if inference and inference.get("department"):
+            # The domain is understood but no registered metric can measure it: say so
+            # instead of guessing, and keep the reading for a recommendation-only answer.
+            question = (
+                f"I read this as a {str(inference['department']).replace('_', ' ')} objective, but no supported "
+                "metric can measure it yet. Which measurable result should move, and how is it recorded?"
+            )
+        else:
+            question = (
+                "Which business result should move? For example qualified leads, meetings booked, "
+                "pipeline, organic clicks, ticket resolution time or retained customers."
+            )
         return {
             "statement": parsed["statement"],
             "status": "needs_metric",
             "candidates": [],
-            "question": (
-                "Which business result should move? For example qualified leads, meetings booked, "
-                "pipeline, organic clicks, ticket resolution time or retained customers."
-            ),
+            "question": question,
+            "metricInference": inference,
         }
     definition = _definition_for(client, org_id, key)
     period = period or parsed["period"] or "month"
@@ -429,6 +527,9 @@ def build_objective_contract(
         "gap": gap,
         "successMetrics": [key, *_supporting_metrics(key)],
         "alternatives": [c for c in parsed["candidates"] if c["metricKey"] != key],
+        # Set when the metric was inferred from domain context rather than named or
+        # matched: an explicit, confirmable assumption, never a confirmed definition.
+        "metricInference": parsed.get("metricInference") if not metric_key else None,
         # Who the objective is about (ICP filters). Execution steps receive them
         # as parameters; they never change which metric or verification applies.
         "constraints": constraints if constraints is not None else parsed["constraints"],
@@ -812,10 +913,58 @@ def assess_feasibility(contract: dict[str, Any], resources: list[dict[str, Any]]
     }
 
 
-def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]]) -> dict[str, Any]:
-    """Strongest achievable plan: direct, ready Plays first; blocked Plays become unlock steps."""
+def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, settings: Any = None) -> dict[str, dict[str, Any]]:
+    """Verified-outcome record of each candidate Play on this metric, from the strategy ledger.
+
+    Read-only and best-effort: an unreadable ledger yields no evidence, never a guess.
+    """
+    from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
+
+    keys = {pk: play_strategy_key(pk) for pk in play_keys if play_strategy_key(pk)}
+    if not keys:
+        return {}
+    segment = objective_segment_key(metric_key)
+    try:
+        from app.core.async_bridge import run_coro_sync
+        from app.services.strategy_performance_ledger import get_strategy_performance_ledger
+
+        stats = run_coro_sync(
+            get_strategy_performance_ledger(settings).rank_strategies(org_id, sorted(set(keys.values())), segment_key=segment),
+            timeout=3,
+        )
+    except Exception:  # noqa: BLE001
+        return {}
+    by_key = {str(s.get("strategy_key") or ""): s for s in stats or [] if isinstance(s, dict)}
+    out: dict[str, dict[str, Any]] = {}
+    for pk, key in keys.items():
+        item = by_key.get(key) or {}
+        out[pk] = {"strategyKey": key, "segment": segment,
+                   "decidedSamples": int(item.get("decided_samples") or 0), "winRate": item.get("win_rate")}
+    return out
+
+
+def _evidence_rank(evidence: dict[str, Any] | None) -> float:
+    """Ledger win rate once it clears the ledger's own evidence minimum; otherwise neutral."""
+    from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
+
+    item = evidence or {}
+    if int(item.get("decidedSamples") or 0) < MIN_SAMPLES_FOR_UCB or item.get("winRate") is None:
+        return 0.5
+    return float(item["winRate"])
+
+
+def recommend_plan(
+    contract: dict[str, Any], resources: list[dict[str, Any]], *, evidence: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Strongest achievable plan: direct, ready Plays first; blocked Plays become unlock steps.
+
+    Within the same readiness and directness, Plays with a better verified record on
+    this metric come first (strategy ledger); without enough evidence the order is unchanged.
+    """
     order = {"ready": 0, "degraded": 1, "blocked": 2}
-    ranked = sorted(resources, key=lambda r: (order[r["status"]], 0 if r["movesPrimary"] else 1, r["playKey"]))
+    evidence = evidence or {}
+    ranked = sorted(resources, key=lambda r: (order[r["status"]], 0 if r["movesPrimary"] else 1,
+                                              -_evidence_rank(evidence.get(r["playKey"])), r["playKey"]))
     steps = []
     unlocks = []
     for resource in ranked:
@@ -835,6 +984,7 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]]) ->
                 "capabilityActions": actions,
                 "approvals": resource["approvals"],
                 "measurement": resource["measurement"],
+                "strategyEvidence": evidence.get(resource["playKey"]),
             }
         )
     return {
@@ -843,6 +993,8 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]]) ->
         "capabilityLedger": capability_ledger(resources),
         "cadence": {"measure": "daily", "replanEveryDays": REPLAN_EVERY.days},
         "requiresApproval": any(a["approval"] == "always" for s in steps for a in s["approvals"]),
+        "strategySelection": {"source": "strategy_performance_ledger", "evidenceUsed": any(
+            _evidence_rank(evidence.get(s["playKey"])) != 0.5 for s in steps)},
     }
 
 
@@ -867,7 +1019,8 @@ def plan_objective(
     resources = discover_resources(client, org_id, contract, context=context)
     composition = compose(resources, context)
     feasibility = assess_feasibility(contract, resources, composition)
-    plan = recommend_plan(contract, resources)
+    evidence = strategy_evidence(org_id, contract.get("metricKey"), [r["playKey"] for r in resources], settings=settings)
+    plan = recommend_plan(contract, resources, evidence=evidence)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
     return {
         "_context": context,

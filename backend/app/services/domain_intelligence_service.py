@@ -67,6 +67,14 @@ class DomainIntelligenceService:
         merged = self._merge_results(org_boosted, llm_result)
         return self._finalize(merged)
 
+    def classify_text(self, message: str) -> dict[str, Any]:
+        """Deterministic taxonomy classification of text alone: no org read, no model call.
+
+        The same rules :meth:`classify` applies first, exposed for callers on the
+        decision spine that need domain context synchronously (objective intake).
+        """
+        return self._finalize(self._classify_by_rules(str(message or ""), {}))
+
     async def _load_org_domain_hints(self, org_id: str) -> dict[str, Any]:
         try:
             from app.core.io_pool import run_io
