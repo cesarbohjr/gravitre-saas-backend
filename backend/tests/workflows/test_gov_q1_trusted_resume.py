@@ -1,10 +1,12 @@
 """GOV-Q1: a run resumes only from the runtime's own checkpoint for its approved definition.
 
-Three fences, each with refusals:
-(a) a workflow run can be paused only while running, and through /api/agent-interrupts
-    only by an admin (the same rule as /runs/{id}/pause);
+Four fences, each with refusals:
+(a) a workflow run can be paused only while running, and only by an admin, on every
+    route (the check is inside ``request_interrupt``);
 (b) run creation drops planted resume keys;
-(c) every resume path binds the stored checkpoint to the run's definition_snapshot.
+(c) every resume path runs the run's definition_snapshot graph, never checkpoint node
+    content, and accepts carried outputs only from batches that had already run;
+(d) every resume path claims the run with a conditional status transition first.
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ import pytest
 from fastapi import HTTPException
 
 import app.workflows.execution_engine_runtime as rt
-from app.services.agent_interrupt_service import RunNotPausable, request_interrupt
+from app.services.agent_interrupt_service import PauseNotAuthorized, RunNotPausable, request_interrupt
 from app.workflows import graph_model as gm
 from app.workflows.graph_model import GraphValidationError
 from app.workflows.repository import (
@@ -24,7 +26,10 @@ from app.workflows.repository import (
     create_run,
     strip_resume_state,
     try_mark_run_paused,
+    try_resume_run,
 )
+
+ADMIN = "app.services.agent_interrupt_service.actor_is_org_admin"
 
 # ---------------------------------------------------------------- helpers
 
@@ -64,7 +69,7 @@ def _runtime_checkpoint(paused_at: str, *, pause_reason: str | None = None) -> d
         "node_outputs": {nid: {"ok": True} for nid in done},
         "skipped_nodes": [],
         "approval_context": {},
-        "nodes": list(graph.nodes_by_id.values()),
+        "nodes": copy.deepcopy(list(graph.nodes_by_id.values())),
         "edges": gm.graph_edge_dicts(graph),
     }
     if pause_reason:
@@ -96,10 +101,11 @@ def _resume_paused(run: dict) -> dict:
     with patch.object(rt, "get_run_with_steps", return_value=run), \
          patch.object(rt, "merge_run_parameters") as merge, \
          patch.object(rt, "update_run") as upd, \
+         patch.object(rt, "try_resume_run", return_value=True) as claim, \
          patch.object(rt, "_run_graph_batches", side_effect=fake_batches), \
          patch.object(rt, "_finalize_run", return_value=("completed", [], [], False)):
         rt.resume_paused_workflow_graph(MagicMock(), "org-1", "user-1", "run-1", client=MagicMock())
-    seen["merge"], seen["update"] = merge, upd
+    seen["merge"], seen["update"], seen["claim"] = merge, upd, claim
     return seen
 
 
@@ -108,11 +114,14 @@ def _resume_approval(run: dict) -> dict:
 
     def fake_batches(ctx, batches, **kw):
         seen["graph_ids"] = set(ctx.graph.node_ids)
+        seen["graph"] = ctx.graph
+        seen["outputs"] = dict(ctx.node_outputs)
         seen["kw"] = kw
         return "completed", [], False
 
     with patch.object(rt, "get_run_with_steps", return_value=run), \
          patch.object(rt, "merge_run_parameters"), patch.object(rt, "update_run"), \
+         patch.object(rt, "try_resume_run", return_value=True), \
          patch.object(rt, "_run_graph_batches", side_effect=fake_batches), \
          patch.object(rt, "_finalize_run", return_value=("completed", [], [], False)):
         rt.resume_workflow_graph(
@@ -200,7 +209,7 @@ def test_try_mark_run_paused_claims_only_a_running_run_in_the_org():
 def test_pause_refuses_a_run_that_is_not_running(status):
     client = MagicMock()
     client.table.return_value = _chain([{"status": status}] if status else [])
-    with patch("app.services.agent_interrupt_service.write_audit_event"), \
+    with patch("app.services.agent_interrupt_service.write_audit_event"), patch(ADMIN, return_value=True), \
          patch("app.workflows.repository.try_mark_run_paused") as claim:
         with pytest.raises(RunNotPausable):
             request_interrupt(
@@ -214,7 +223,7 @@ def test_pause_refuses_a_run_that_is_not_running(status):
 def test_pause_of_a_running_run_claims_it_conditionally():
     client = MagicMock()
     client.table.return_value = _chain([{"status": "running", "id": "int-1"}])
-    with patch("app.services.agent_interrupt_service.write_audit_event"), \
+    with patch("app.services.agent_interrupt_service.write_audit_event"), patch(ADMIN, return_value=True), \
          patch("app.workflows.repository.try_mark_run_paused", return_value=True) as claim:
         row = request_interrupt(
             client, org_id="org-1", target_type="workflow_run",
@@ -224,18 +233,102 @@ def test_pause_of_a_running_run_claims_it_conditionally():
     assert row["applied_eagerly"] is True
 
 
-def test_pause_that_loses_the_race_expires_its_interrupt_and_refuses():
+def test_pause_that_loses_the_race_refuses_and_writes_nothing():
     client = MagicMock()
     table = _chain([{"status": "running", "id": "int-1"}])
     client.table.return_value = table
-    with patch("app.services.agent_interrupt_service.write_audit_event"), \
+    with patch("app.services.agent_interrupt_service.write_audit_event") as audit, patch(ADMIN, return_value=True), \
          patch("app.workflows.repository.try_mark_run_paused", return_value=False):
         with pytest.raises(RunNotPausable):
             request_interrupt(
                 client, org_id="org-1", target_type="workflow_run",
                 target_id="run-1", signal="pause", actor_id="user-1",
             )
-    assert any(c.args and c.args[0].get("status") == "expired" for c in table.update.call_args_list)
+    # A pending interrupt from someone else is not expired, and no expired row is added.
+    table.update.assert_not_called()
+    table.insert.assert_not_called()
+    audit.assert_not_called()
+
+
+@pytest.mark.parametrize("actor", [None, "member-1"])
+def test_pause_of_a_workflow_run_needs_an_admin_on_every_route(actor):
+    """Slack calls with actor_id=None; a member is refused the same way. Nothing is written."""
+    client = MagicMock()
+    table = _chain([{"status": "running", "role": "member"}])
+    client.table.return_value = table
+    with patch("app.services.agent_interrupt_service.write_audit_event"), \
+         patch("app.auth.dependencies.is_platform_admin", return_value=False), \
+         patch("app.workflows.repository.try_mark_run_paused") as claim:
+        with pytest.raises(PauseNotAuthorized):
+            request_interrupt(client, org_id="org-1", target_type="workflow_run",
+                              target_id="run-1", signal="pause", actor_id=actor, source="slack")
+    claim.assert_not_called()
+    table.insert.assert_not_called()
+    table.update.assert_not_called()
+
+
+def test_slack_pause_of_a_run_is_refused_and_writes_nothing():
+    """The Slack route sends actor_id=None; the service refuses, the user sees why."""
+    import asyncio
+
+    from app.routers import slack_commands
+
+    class _Req:
+        headers = {"X-Slack-Request-Timestamp": "1", "X-Slack-Signature": "v0=x"}
+
+        async def body(self):
+            return b"text=interrupt+pause+run+run-1&team_id=T1&user_id=U1"
+
+    client = MagicMock()
+    table = _chain([{"status": "running"}])
+    client.table.return_value = table
+    with patch.object(slack_commands, "_verify_slack_signature", return_value=True), \
+         patch.object(slack_commands, "shared_service_client", return_value=client), \
+         patch.object(slack_commands, "resolve_org_id_for_slack_team", return_value="org-1"), \
+         patch("app.workflows.repository.try_mark_run_paused") as claim:
+        out = asyncio.run(slack_commands.slack_interrupt_command(_Req(), MagicMock()))
+    assert out["response_type"] == "ephemeral" and "Admin" in out["text"]
+    claim.assert_not_called()
+    table.insert.assert_not_called()
+
+
+def test_pause_admin_rule_matches_require_admin():
+    from app.services.agent_interrupt_service import actor_is_org_admin
+
+    client = MagicMock()
+    with patch("app.auth.dependencies.is_platform_admin", return_value=False):
+        client.table.return_value = _chain([{"role": "admin"}])
+        assert actor_is_org_admin(client, "org-1", "u") is True
+        client.table.return_value = _chain([{"role": "member"}])
+        assert actor_is_org_admin(client, "org-1", "u") is False
+        client.table.return_value = _chain([])
+        assert actor_is_org_admin(client, "org-1", "u") is False
+    assert actor_is_org_admin(client, "org-1", None) is False
+    with patch("app.auth.dependencies.is_platform_admin", return_value=True):
+        assert actor_is_org_admin(client, "org-1", "u") is True
+
+
+def test_operator_session_never_resolves_to_another_sessions_run():
+    from app.services.agent_interrupt_service import resolve_operator_session_target
+
+    client = MagicMock()
+    jobs, runs = _chain([]), _chain([{"id": "other-run", "status": "running", "parameters": {"operator_session_id": "s-2"}}])
+    client.table.side_effect = lambda name: jobs if name == "agent_jobs" else runs
+    assert resolve_operator_session_target(client, "org-1", "s-1") is None
+    assert ("parameters->>operator_session_id", "s-1") in [c.args for c in runs.eq.call_args_list]
+
+
+def test_pause_alias_maps_a_lost_race_to_409():
+    from app.routers import workflows as wf_router
+
+    client = MagicMock()
+    client.table.return_value = _chain([{"id": "run-1", "status": "running"}])
+    import uuid
+    with patch.object(wf_router, "get_supabase_client", return_value=client), \
+         patch("app.services.agent_interrupt_service.request_interrupt", side_effect=RunNotPausable("x")):
+        with pytest.raises(HTTPException) as exc:
+            wf_router.pause_run_alias(uuid.uuid4(), ({"user_id": "u"}, "org-1"), "production", MagicMock())
+    assert exc.value.status_code == 409
 
 
 def _call_router(body: dict, *, admin: bool, run_status: str = "running"):
@@ -243,7 +336,7 @@ def _call_router(body: dict, *, admin: bool, run_status: str = "running"):
 
     client = MagicMock()
     with patch.object(router_mod, "shared_service_client", return_value=client), \
-         patch.object(router_mod, "_actor_is_org_admin", return_value=admin) as is_admin, \
+         patch.object(router_mod, "actor_is_org_admin", return_value=admin) as is_admin, \
          patch.object(router_mod, "request_interrupt", return_value={"id": "int-1"}) as req:
         result = router_mod.create_interrupt(
             router_mod.InterruptRequest(**body), {"user_id": "user-1"}, "org-1", MagicMock()
@@ -276,7 +369,7 @@ def test_not_pausable_maps_to_409():
     from app.routers import agent_interrupts as router_mod
 
     with patch.object(router_mod, "shared_service_client", return_value=MagicMock()), \
-         patch.object(router_mod, "_actor_is_org_admin", return_value=True), \
+         patch.object(router_mod, "actor_is_org_admin", return_value=True), \
          patch.object(router_mod, "request_interrupt", side_effect=RunNotPausable("x")):
         with pytest.raises(HTTPException) as exc:
             router_mod.create_interrupt(
@@ -422,8 +515,171 @@ def test_branch_edges_survive_the_checkpoint_round_trip():
         "nodes": list(graph.nodes_by_id.values()),
         "edges": gm.graph_edge_dicts(graph),
     }
-    rebuilt = gm.build_execution_graph(checkpoint["nodes"], checkpoint["edges"])
-    rt._bind_checkpoint_to_definition(
-        {"definition_snapshot": definition}, checkpoint, rebuilt,
-        gm.topological_batches(rebuilt), paused_at="gate",
+    approved, _batches, index = rt._bind_checkpoint_to_definition(
+        {"definition_snapshot": definition}, checkpoint, paused_at="gate",
     )
+    assert index == checkpoint["batch_index"] and set(approved.node_ids) == {"read", "gate", "write"}
+
+
+# ------------------------------------------- Nexus review probes (F1a, F1b)
+
+
+def test_f1a_resume_runs_the_approved_node_config_not_the_checkpoint_copy():
+    """Same ids and edges, a different write config: the approved config is what runs."""
+    checkpoint = _runtime_checkpoint("gate")
+    for node in checkpoint["nodes"]:
+        if node["id"] == "write":
+            node["config"] = {"action": "delete_everything", "params": {"all": True}}
+    run = _run("awaiting_approval", checkpoint)
+    seen = _resume_approval(run)
+    assert seen["graph"].nodes_by_id["write"]["config"] == {"action": "update_ticket"}
+
+
+def test_f1a_operator_resume_also_ignores_checkpoint_node_content():
+    checkpoint = _runtime_checkpoint("write", pause_reason="operator_interrupt")
+    for node in checkpoint["nodes"]:
+        node["config"] = {"action": "forged"}
+    run = _run("paused", checkpoint)
+    graph_seen = {}
+
+    def fake(ctx, batches, **kw):
+        graph_seen["write"] = ctx.graph.nodes_by_id["write"]["config"]
+        return "completed", [], False
+
+    with patch.object(rt, "get_run_with_steps", return_value=run), patch.object(rt, "merge_run_parameters"), \
+         patch.object(rt, "try_resume_run", return_value=True), \
+         patch.object(rt, "_run_graph_batches", side_effect=fake), \
+         patch.object(rt, "_finalize_run", return_value=("completed", [], [], False)):
+        rt.resume_paused_workflow_graph(MagicMock(), "org-1", "user-1", "run-1", client=MagicMock())
+    assert graph_seen["write"] == {"action": "update_ticket"}
+
+
+def test_f1a_resume_uses_the_same_step_overlay_as_the_first_execution():
+    definition = copy.deepcopy(DEFINITION)
+    definition["steps"] = [{"id": "write", "type": "invoke_tool", "metadata": {"agent_id": "agent-7"},
+                            "config": {"action": "update_ticket", "params": {"ticket_id": 42}}}]
+    from app.workflows.definition_resolver import _overlay_step_bindings_onto_graph_nodes
+
+    first = gm.build_execution_graph(
+        _overlay_step_bindings_onto_graph_nodes(definition["graph"]["nodes"], definition["steps"]),
+        definition["graph"]["edges"],
+    )
+    approved, _ = rt._approved_graph({"definition_snapshot": definition})
+    assert approved.nodes_by_id == first.nodes_by_id
+
+
+def test_f1b_operator_pause_cannot_carry_an_output_for_a_later_gate():
+    checkpoint = _runtime_checkpoint("read", pause_reason="operator_interrupt")  # paused at batch 0
+    checkpoint["node_outputs"]["gate"] = {"approved": True, "decision": "approved"}
+    with pytest.raises(GraphValidationError):
+        _resume_paused(_run("paused", checkpoint))
+
+
+@pytest.mark.parametrize("carried", ["write", "gate"])
+def test_f1b_approval_checkpoint_cannot_carry_later_or_pause_node_outputs(carried):
+    checkpoint = _runtime_checkpoint("gate")
+    checkpoint["node_outputs"][carried] = {"forged": True}
+    with pytest.raises(GraphValidationError):
+        _resume_approval(_run("awaiting_approval", checkpoint))
+
+
+def test_f1b_approval_gate_may_carry_only_its_own_waiting_marker():
+    checkpoint = _runtime_checkpoint("gate")
+    checkpoint["node_outputs"]["gate"] = {"awaiting_approval": True, "approval_context": {}}
+    seen = _resume_approval(_run("awaiting_approval", checkpoint))
+    assert seen["outputs"]["gate"]["decision"] == "approved"  # replaced before anything runs
+
+
+def test_f1b_operator_pause_node_cannot_carry_an_output():
+    checkpoint = _runtime_checkpoint("write", pause_reason="operator_interrupt")
+    checkpoint["node_outputs"]["write"] = {"awaiting_approval": True}
+    with pytest.raises(GraphValidationError):
+        _resume_paused(_run("paused", checkpoint))
+
+
+def test_f1b_skipped_nodes_are_limited_to_work_already_run():
+    checkpoint = _runtime_checkpoint("read", pause_reason="operator_interrupt")
+    checkpoint["skipped_nodes"] = ["gate"]
+    with pytest.raises(GraphValidationError):
+        _resume_paused(_run("paused", checkpoint))
+
+
+@pytest.mark.parametrize("value", [None, True, 1.0, "1"])
+def test_batch_index_must_be_the_runtime_integer(value):
+    checkpoint = _runtime_checkpoint("write", pause_reason="operator_interrupt")
+    checkpoint["batch_index"] = value
+    with pytest.raises(GraphValidationError):
+        _resume_paused(_run("paused", checkpoint))
+
+
+# ------------------------------------------- (d) one resume wins (F3)
+
+
+@pytest.mark.parametrize("from_status", ["paused", "awaiting_approval"])
+def test_try_resume_run_is_conditional_on_the_waiting_status(from_status):
+    client = MagicMock()
+    table = _chain([{"id": "run-1"}])
+    client.table.return_value = table
+    with patch("app.workflows.repository.mirror_legacy_run_to_contract"):
+        assert try_resume_run(client, "run-1", "org-1", from_status) is True
+    filters = [c.args for c in table.eq.call_args_list]
+    assert ("status", from_status) in filters and ("org_id", "org-1") in filters and ("id", "run-1") in filters
+
+
+def test_try_resume_run_refuses_any_other_source_status():
+    client = MagicMock()
+    assert try_resume_run(client, "run-1", "org-1", "running") is False
+    client.table.assert_not_called()
+
+
+def _lost_race(fn, run, **kw):
+    with patch.object(rt, "get_run_with_steps", return_value=run), \
+         patch.object(rt, "merge_run_parameters") as merge, patch.object(rt, "update_run") as upd, \
+         patch.object(rt, "try_resume_run", return_value=False) as claim, \
+         patch.object(rt, "_run_graph_batches") as batches:
+        client = MagicMock()
+        with pytest.raises(GraphValidationError):
+            fn(MagicMock(), "org-1", "user-1", "run-1", client=client, **kw)
+    claim.assert_called_once()
+    merge.assert_not_called()
+    upd.assert_not_called()
+    batches.assert_not_called()
+    return client
+
+
+def test_second_operator_resume_loses_the_claim_and_runs_nothing():
+    _lost_race(rt.resume_paused_workflow_graph, _run("paused", _runtime_checkpoint("write", pause_reason="operator_interrupt")))
+
+
+@pytest.mark.parametrize("decision", ["approved", "rejected"])
+def test_second_approval_resume_loses_the_claim_and_runs_nothing(decision):
+    checkpoint = _runtime_checkpoint("gate")
+    checkpoint["approval_context"] = {"batch_id": "b-1", "on_reject": "skip"}
+    client = _lost_race(rt.resume_workflow_graph, _run("awaiting_approval", checkpoint), decision=decision)
+    client.table.assert_not_called()  # the approval batch is not resolved either
+
+
+def test_partial_batch_resume_requires_awaiting_approval_and_claims_before_resolving():
+    from app.workflows import approval_batch_service as abs_mod
+
+    checkpoint = _runtime_checkpoint("gate")
+    checkpoint["approval_context"] = {"on_reject": "route_upstream", "reject_route_node_id": "read"}
+    batch = {"id": "b-1", "items": []}
+    summary = {"pending": [], "all_approved": False, "all_rejected": False,
+               "approved": [{"item_key": "a", "label": "A"}],
+               "rejected": [{"item_key": "b", "label": "B", "route_to_node_id": "read"}]}
+    for status, claimed in (("running", True), ("awaiting_approval", False)):
+        run = _run(status, checkpoint)
+        with patch.object(abs_mod, "get_active_batch_for_run", return_value=batch), \
+             patch.object(abs_mod, "summarize_batch_items", return_value=summary), \
+             patch.object(rt, "get_run_with_steps", return_value=run), \
+             patch.object(rt, "try_resume_run", return_value=claimed), \
+             patch.object(rt, "merge_run_parameters") as merge, \
+             patch.object(rt, "_run_graph_batches") as batches:
+            client = MagicMock()
+            with pytest.raises(GraphValidationError):
+                rt.resolve_approval_batch_and_resume(MagicMock(), "org-1", "user-1", "run-1",
+                                                     batch_id="b-1", client=client)
+        client.table.assert_not_called()
+        merge.assert_not_called()
+        batches.assert_not_called()

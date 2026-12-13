@@ -369,6 +369,28 @@ def try_mark_run_paused(client: Client, run_id: str, org_id: str) -> bool:
     return bool(r.data)
 
 
+def try_resume_run(client: Client, run_id: str, org_id: str, from_status: str) -> bool:
+    """Transition a paused or approval-waiting run to running; True only for the one caller that won.
+
+    Every resume path claims the run with this conditional update before it writes
+    anything, so two approvals, or an approval racing a batch resolution, cannot
+    both continue the same run (GOV-Q1 F3).
+    """
+    if from_status not in {"paused", "awaiting_approval"}:
+        return False
+    r = (
+        client.table("workflow_runs")
+        .update({"status": "running", "error_message": None})
+        .eq("id", run_id)
+        .eq("org_id", org_id)
+        .eq("status", from_status)
+        .execute()
+    )
+    if r.data:
+        mirror_legacy_run_to_contract(client, run_id)
+    return bool(r.data)
+
+
 def try_mark_run_running(client: Client, run_id: str, org_id: str) -> bool:
     """Transition pending_approval -> running; returns True if claimed."""
     r = (

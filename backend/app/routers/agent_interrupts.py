@@ -8,10 +8,12 @@ from pydantic import BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
 
-from app.auth.dependencies import get_current_user, get_org_context, is_org_admin_role, is_platform_admin
+from app.auth.dependencies import get_current_user, get_org_context
 from app.config import Settings, get_settings
 from app.services.agent_interrupt_service import (
+    PauseNotAuthorized,
     RunNotPausable,
+    actor_is_org_admin,
     request_interrupt,
     resolve_operator_session_target,
 )
@@ -40,23 +42,6 @@ def _public(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _actor_is_org_admin(client: Any, org_id: str, user_id: str) -> bool:
-    """The same rule as ``require_admin``: a platform admin or an org admin role."""
-    if is_platform_admin(client, user_id):
-        return True
-    rows = (
-        client.table("organization_members")
-        .select("role")
-        .eq("org_id", org_id)
-        .eq("user_id", user_id)
-        .limit(1)
-        .execute()
-        .data
-        or []
-    )
-    return bool(rows) and is_org_admin_role(str(rows[0].get("role") or "").strip().lower())
-
-
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 def create_interrupt(
     body: InterruptRequest,
@@ -77,7 +62,7 @@ def create_interrupt(
     if (
         body.signal == "pause"
         and target_type == "workflow_run"
-        and not _actor_is_org_admin(client, org_id, str(current_user.get("user_id") or ""))
+        and not actor_is_org_admin(client, org_id, str(current_user.get("user_id") or ""))
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required")
     try:
@@ -90,6 +75,8 @@ def create_interrupt(
             actor_id=current_user.get("user_id"),
             source="ui",
         )
+    except PauseNotAuthorized as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except RunNotPausable as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValueError as exc:

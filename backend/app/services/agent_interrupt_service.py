@@ -18,6 +18,31 @@ class RunNotPausable(ValueError):
     """A workflow run can be paused only while it is running (GOV-Q1)."""
 
 
+class PauseNotAuthorized(ValueError):
+    """Only an organization administrator may pause a workflow run (GOV-Q1)."""
+
+
+def actor_is_org_admin(client: Any, org_id: str, user_id: str | None) -> bool:
+    """The same rule as ``require_admin``: a platform admin or an org admin role."""
+    from app.auth.dependencies import is_org_admin_role, is_platform_admin
+
+    if not user_id:
+        return False
+    if is_platform_admin(client, user_id):
+        return True
+    rows = (
+        client.table("organization_members")
+        .select("role")
+        .eq("org_id", org_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    return bool(rows) and is_org_admin_role(str(rows[0].get("role") or "").strip().lower())
+
+
 class AgentExecutionInterrupted(Exception):
     """Raised when execution must stop due to a human interrupt."""
 
@@ -48,11 +73,13 @@ def resolve_operator_session_target(client: Any, org_id: str, session_id: str) -
     )
     if jobs:
         return "agent_job", str(jobs[0]["id"])
+    # Only a run started for this session; never another run in the organization.
     runs = (
         client.table("workflow_runs")
         .select("id, status, parameters")
         .eq("org_id", org_id)
         .eq("status", "running")
+        .eq("parameters->>operator_session_id", session_id)
         .order("created_at", desc=True)
         .limit(5)
         .execute()
@@ -61,10 +88,8 @@ def resolve_operator_session_target(client: Any, org_id: str, session_id: str) -
     )
     for run in runs:
         params = run.get("parameters") if isinstance(run.get("parameters"), dict) else {}
-        if str(params.get("operator_session_id") or "") == session_id:
+        if session_id and str(params.get("operator_session_id") or "") == session_id:
             return "workflow_run", str(run["id"])
-    if runs:
-        return "workflow_run", str(runs[0]["id"])
     return None
 
 
@@ -86,7 +111,11 @@ def request_interrupt(
             raise ValueError("No running job or workflow found for session")
         target_type, target_id = resolved
 
+    applied_eagerly = False
     if target_type == "workflow_run" and signal == "pause":
+        # Every route (UI, alias, Slack) inherits this: pausing a run is an admin action.
+        if not actor_is_org_admin(client, org_id, actor_id):
+            raise PauseNotAuthorized("Admin role required to pause a workflow run")
         current = (
             client.table("workflow_runs")
             .select("status")
@@ -100,6 +129,12 @@ def request_interrupt(
         current_status = str((current[0] if current else {}).get("status") or "")
         if current_status != "running":
             raise RunNotPausable(f"Run cannot be paused (status={current_status or 'missing'})")
+        # Claim the transition before recording anything, so a refused pause writes nothing.
+        from app.workflows.repository import try_mark_run_paused
+
+        if not try_mark_run_paused(client, target_id, org_id):
+            raise RunNotPausable("Run cannot be paused (it is no longer running)")
+        applied_eagerly = True
 
     existing = (
         client.table("agent_execution_interrupts")
@@ -130,7 +165,6 @@ def request_interrupt(
     }
     inserted = client.table("agent_execution_interrupts").insert(row).execute()
     interrupt = dict(inserted.data[0]) if inserted.data else row
-    applied_eagerly = False
 
     if target_type == "agent_job":
         if signal == "cancel":
@@ -165,16 +199,6 @@ def request_interrupt(
                 ),
                 metadata={"path": "agent_interrupt", "signal": signal, "eager": True},
             )
-            applied_eagerly = True
-        elif signal == "pause":
-            from app.workflows.repository import try_mark_run_paused
-
-            if not try_mark_run_paused(client, target_id, org_id):
-                if interrupt.get("id"):
-                    client.table("agent_execution_interrupts").update(
-                        {"status": "expired", "acknowledged_at": _now()}
-                    ).eq("id", interrupt["id"]).execute()
-                raise RunNotPausable("Run cannot be paused (it is no longer running)")
             applied_eagerly = True
 
     write_audit_event(

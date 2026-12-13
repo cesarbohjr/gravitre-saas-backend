@@ -4834,17 +4834,22 @@ def pause_run_alias(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Run cannot be paused (status={run_status})",
         )
-    from app.services.agent_interrupt_service import request_interrupt
+    from app.services.agent_interrupt_service import PauseNotAuthorized, RunNotPausable, request_interrupt
 
-    request_interrupt(
-        client,
-        org_id=org_id,
-        target_type="workflow_run",
-        target_id=str(run_id),
-        signal="pause",
-        actor_id=user["user_id"],
-        source="ui",
-    )
+    try:
+        request_interrupt(
+            client,
+            org_id=org_id,
+            target_type="workflow_run",
+            target_id=str(run_id),
+            signal="pause",
+            actor_id=user["user_id"],
+            source="ui",
+        )
+    except PauseNotAuthorized as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except RunNotPausable as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return {"success": True, "interrupt": "pause"}
 
 
