@@ -58,7 +58,8 @@ def _app(monkeypatch, role, saved, scheduled, blockers=(), brief=None):
         monkeypatch.setattr(continuation, "auto_confirm_blockers", lambda *_a, **_k: list(blockers))
         monkeypatch.setattr(continuation, "continuation_blockers", lambda *_a, **_k: list(blockers))
     else:
-        monkeypatch.setattr("app.plays.workflow_bindings.list_play_workflow_bindings", lambda *_: [{"workflowId": "w"}])
+        monkeypatch.setattr(continuation, "_startable", lambda *_a, **_k: True)
+        monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
     app = FastAPI()
     app.include_router(goals.router)
     app.dependency_overrides.update({
@@ -212,7 +213,8 @@ def _brief(**over):
 
 @pytest.fixture(autouse=True)
 def _linked(monkeypatch):
-    monkeypatch.setattr("app.plays.workflow_bindings.list_play_workflow_bindings", lambda *_: [{"workflowId": "w"}])
+    monkeypatch.setattr(continuation, "_startable", lambda *_a, **_k: True)
+    monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
 
 
 def _blockers(brief, statement="Increase sales next month", period=None, metric_key=None, active=()):
@@ -260,10 +262,59 @@ def test_explicit_period_counts_as_resolved():
     assert _blockers(_brief(), statement="Increase sales", period="month") == []
 
 
-def test_runnable_play_without_a_linked_workflow_is_not_startable(monkeypatch):
-    # Integration G3-2 diagnostic: act mode alone is not startable.
-    monkeypatch.setattr("app.plays.workflow_bindings.list_play_workflow_bindings", lambda *_: [])
-    assert "play_has_no_linked_workflow" in _blockers(_brief())
+def test_a_runnable_step_the_play_run_would_refuse_blocks_consent(monkeypatch):
+    # Integration G3-2 diagnostic / Nexus 9: runnable is not startable.
+    monkeypatch.setattr(continuation, "_startable", lambda *_a, **_k: False)
+    assert "play_not_startable" in _blockers(_brief())
+
+
+@pytest.mark.parametrize(("refusal", "mode"), [
+    ("no linked workflow", "ACT WITH APPROVAL"),
+    ("act within policy", "ACT WITHIN POLICY"),
+    ("not ready", "ACT WITH APPROVAL"),
+    ("approvals below one", "ACT WITH APPROVAL"),
+    ("no active definition", "ACT WITH APPROVAL"),
+])
+def test_startable_is_exactly_the_play_run_preflight(monkeypatch, refusal, mode):
+    from app.routers import plays
+
+    monkeypatch.undo()  # drop the autouse _startable stub
+    ready = SimpleNamespace(act_with_approval_ready=refusal != "not ready")
+    for name, value in {
+        "connected_vendors": lambda *_: {"hubspot"}, "_observed_signals": lambda *_: set(),
+        "resolve_play_readiness": lambda *_a, **_k: ready,
+        "list_play_workflow_bindings": lambda *_: [] if refusal == "no linked workflow" else [{"workflowId": "w"}],
+        "get_workflow_def": lambda *_: {"id": "w"},
+        "resolve_policy": lambda *_: (0 if refusal == "approvals below one" else 1, ["admin"]),
+    }.items():
+        monkeypatch.setattr(plays, name, value)
+    monkeypatch.setattr("app.workflows.repository.get_active_workflow_version", lambda *_: (
+        None if refusal == "no active definition" else {"definition": {"steps": []}}))
+    request = {"playKey": "pipeline-progression"}
+    context = {"playInstallations": {"pipeline-progression": {"id": "i1", "operating_mode": mode}}}
+    assert continuation._startable(None, None, ORG, "synthetic", request, context) is False
+    # And the same preflight passes when nothing refuses.
+    monkeypatch.setattr(plays, "resolve_play_readiness", lambda *_a, **_k: SimpleNamespace(act_with_approval_ready=True))
+    monkeypatch.setattr(plays, "list_play_workflow_bindings", lambda *_: [{"workflowId": "w"}])
+    monkeypatch.setattr(plays, "resolve_policy", lambda *_: (1, ["admin"]))
+    monkeypatch.setattr("app.workflows.repository.get_active_workflow_version", lambda *_: {"definition": {"steps": []}})
+    ok = {"playInstallations": {"pipeline-progression": {"id": "i1", "operating_mode": "ACT WITH APPROVAL"}}}
+    assert continuation._startable(None, None, ORG, "synthetic", request, ok) is True
+
+
+def test_a_failed_refusal_read_is_not_readable(monkeypatch):
+    # Nexus 3: load_blocks swallowing an error must not read as "no refusals".
+    def broken(*_a, strict=False, **_k):
+        assert strict is True
+        raise RuntimeError("down")
+    monkeypatch.setattr("app.services.capability_availability.load_blocks", broken)
+    assert "metric_source_not_readable" in _blockers(_brief())
+
+
+def test_a_client_named_metric_absent_from_the_statement_is_not_intakes_resolution():
+    # Nexus 6: "Improve things next month" names no metric; a metricKey from the client does not confirm.
+    assert "metric_not_uniquely_resolved" in _blockers(_brief(), statement="Improve things next month",
+                                                       metric_key="won_revenue")
 
 
 def test_conflict_is_filtered_by_workspace_metric_and_period_in_the_query():
@@ -418,3 +469,15 @@ def test_a_refused_play_run_is_recorded_with_its_reason(monkeypatch):
     assert result["outcome"] == "not_started" and result["reason"] == "No workflows are linked to this Play"
     assert result["steps"][0]["reason"] == "No workflows are linked to this Play"
     assert result["definitionConfirmedBy"] == continuation.CONFIRMED_BY_MEMBER
+
+
+def test_one_installed_reviewer_serves_the_request_path_too(monkeypatch):
+    from app.services import pending_goal_recommendation as pending
+
+    sentinel = object()
+    monkeypatch.setattr(pending, "_PROCESS_REVIEWER", sentinel)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    assert pending.goal_recommendation_reviewer(request) is sentinel
+    override = object()
+    request.app.state.goal_recommendation_reviewer = override
+    assert pending.goal_recommendation_reviewer(request) is override

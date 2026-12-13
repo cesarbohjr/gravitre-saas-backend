@@ -54,11 +54,13 @@ def consent_record(actor_id: str, environment_id: str, *, definition_confirmed_b
     }
 
 
-def continuation_blockers(client: Any, org_id: str, environment_id: str, brief: dict[str, Any]) -> list[str]:
+def continuation_blockers(client: Any, org_id: str, environment_id: str, brief: dict[str, Any], *,
+                          settings: Any = None, environment_name: str = "") -> list[str]:
     """Why unattended consent must not be stored, whoever confirmed the definition; [] when it may.
 
     - a plan step is runnable, i.e. its Play is in an act mode (OBSERVE runs nothing);
-    - every runnable step's Play has a linked workflow, so it can start;
+    - every runnable step passes the Play run's own preflight (``play_start_preflight``):
+      act mode, readiness, a linked workflow that requires approval, an active definition;
     - no active objective in this workspace already targets the same metric and period.
     The conflict is filtered in the query and needs one row; the proposed partial
     unique index makes it atomic between concurrent consenting creates.
@@ -77,10 +79,9 @@ def continuation_blockers(client: Any, org_id: str, environment_id: str, brief: 
     runnable = [r for r in requests if r.get("state") == "runnable"]
     if not runnable:
         blockers.append("no_play_in_act_mode")
-    elif any(not list_play_workflow_bindings(client, org_id, str(r.get("playKey") or "")) for r in runnable):
-        # Runnable is not startable: a Play run needs a linked workflow, and
-        # Execute stops at the first step that cannot start.
-        blockers.append("play_has_no_linked_workflow")
+    elif not all(_startable(client, settings, org_id, environment_name, r, context) for r in runnable):
+        # Runnable is not startable: Execute stops at the first step a Play run refuses.
+        blockers.append("play_not_startable")
     key = str(contract.get("metricKey") or "")
     period = str((contract.get("target") or {}).get("period") or "")
     conflict = (client.table("goals").select("id").eq("org_id", org_id).eq("category", GOAL_CATEGORY)
@@ -92,14 +93,40 @@ def continuation_blockers(client: Any, org_id: str, environment_id: str, brief: 
     return blockers
 
 
-def _source_readable(context: dict[str, Any], source: str) -> bool:
+def _startable(client: Any, settings: Any, org_id: str, environment_name: str, request: dict[str, Any],
+               context: dict[str, Any]) -> bool:
+    from fastapi import HTTPException
+
+    from app.plays.catalog import get_platform_play
+    from app.routers.plays import play_start_preflight
+
+    key = str(request.get("playKey") or "")
+    play = get_platform_play(key)
+    installation = (context.get("playInstallations") or {}).get(key)
+    if play is None or not isinstance(installation, dict):
+        return False
+    try:
+        play_start_preflight(client, settings, org_id=org_id, environment_name=environment_name, play=play,
+                             installation=installation, require_active_definition=True)
+    except HTTPException:
+        return False
+    return True
+
+
+def _source_readable(client: Any, org_id: str, context: dict[str, Any], source: str) -> bool:
     """Connected in this workspace, and no active block on the vendor or on any action
-    that is not classified as a write (unknown actions count as reads: fail closed)."""
+    that is not classified as a write (unknown actions count as reads: fail closed).
+    The refusals are re-read strictly: a failed read is not "no refusals"."""
     from app.connectors.action_catalog.registry import get_action_spec
+    from app.services.capability_availability import load_blocks
 
     if not source or source not in set(context.get("connected") or []):
         return False
-    for block in context.get("blocks") or []:
+    try:
+        blocks = load_blocks(client, org_id, vendor=source, strict=True)
+    except Exception:  # noqa: BLE001
+        return False
+    for block in [*(context.get("blocks") or []), *blocks]:
         if getattr(block, "vendor", None) != source:
             continue
         action = str(getattr(block, "action", "") or "")
@@ -113,7 +140,8 @@ def _source_readable(context: dict[str, Any], source: str) -> bool:
 
 def auto_confirm_blockers(
     client: Any, org_id: str, environment_id: str, brief: dict[str, Any], *,
-    statement: str, period: str | None, metric_key: str | None = None,
+    statement: str, period: str | None, metric_key: str | None = None, settings: Any = None,
+    environment_name: str = "",
 ) -> list[str]:
     """Why intake's own resolution does not allow confirming without the member; [] when it does.
 
@@ -127,20 +155,25 @@ def auto_confirm_blockers(
     """
     from app.services.objective_capability_composer import parse_objective
 
-    del metric_key  # a named metric still has to be the only candidate
+    del metric_key  # a client-named metric is not intake's own resolution
     contract = brief.get("contract") if isinstance(brief.get("contract"), dict) else {}
     context = brief.get("_context") if isinstance(brief.get("_context"), dict) else {}
+    parsed = parse_objective(statement)
     blockers: list[str] = []
-    if contract.get("status") != "proposed" or not contract.get("metricKey") or contract.get("alternatives"):
+    # Intake's own reading of the statement must name exactly the contract's metric.
+    candidates = [c.get("metricKey") for c in parsed.get("candidates") or []]
+    if (contract.get("status") != "proposed" or not contract.get("metricKey") or contract.get("alternatives")
+            or candidates != [contract.get("metricKey")]):
         blockers.append("metric_not_uniquely_resolved")
-    if period is None and parse_objective(statement).get("period") is None:
+    if period is None and parsed.get("period") is None:
         blockers.append("period_not_resolved")
-    if not _source_readable(context, str(contract.get("sourceSystem") or "")):
+    if not _source_readable(client, org_id, context, str(contract.get("sourceSystem") or "")):
         blockers.append("metric_source_not_readable")
     baseline = contract.get("baseline") if isinstance(contract.get("baseline"), dict) else {}
     if baseline.get("status") == "insufficient_data" or baseline.get("value") is None:
         blockers.append("metric_baseline_unavailable")
-    return blockers + continuation_blockers(client, org_id, environment_id, brief)
+    return blockers + continuation_blockers(client, org_id, environment_id, brief, settings=settings,
+                                            environment_name=environment_name)
 
 
 def member_role(client: Any, org_id: str, user_id: str) -> str | None:

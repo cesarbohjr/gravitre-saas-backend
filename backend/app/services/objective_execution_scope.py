@@ -69,14 +69,6 @@ class ObjectivePlayClaim:
         ))))
 
     @property
-    def legacy_run_id(self) -> str:
-        """The earlier per-actor slot; read only, so a run started before v2 is replayed, not repeated."""
-        return str(uuid5(NAMESPACE_URL, "gravitre:objective-play:v1:" + _digest((
-            self.org_id, self.environment_id, self.actor_id, self.objective_id,
-            self.revision, self.index,
-        ))))
-
-    @property
     def implicit(self) -> bool:
         return self.key_digest == _digest(("implicit", self.revision))
 
@@ -101,13 +93,20 @@ def objective_claims(
 
 
 def existing_objective_claim(client: Any, claim: ObjectivePlayClaim, *, play_key: str) -> dict | None:
-    for run_id in (claim.run_id, claim.legacy_run_id):
-        rows = _rows(client.table("play_runs").select("id,org_id,play_key,created_by,status,workflow_run_ids,metadata")
-                     .eq("id", run_id).eq("org_id", claim.org_id).limit(2))
-        if rows:
-            break
-    else:
-        return None
+    columns = "id,org_id,play_key,created_by,status,workflow_run_ids,metadata"
+    run_id = claim.run_id
+    rows = _rows(client.table("play_runs").select(columns).eq("id", run_id).eq("org_id", claim.org_id).limit(2))
+    if not rows:
+        # A run started before the per-revision id (v1 ids included the actor) is
+        # found by its revision marker, whoever started it, and replayed.
+        rows = _rows(client.table("play_runs").select(columns).eq("org_id", claim.org_id)
+                     .eq("metadata->>objective_id", claim.objective_id)
+                     .eq("metadata->objective_execution->>environment_id", claim.environment_id)
+                     .eq("metadata->objective_execution->>revision", claim.revision)
+                     .eq("metadata->objective_execution->>index", str(claim.index)).limit(2))
+        if not rows:
+            return None
+        run_id = str(rows[0].get("id") or "")
     row = rows[0]
     meta = _dict(row.get("metadata"))
     marker = _dict(meta.get("objective_execution"))

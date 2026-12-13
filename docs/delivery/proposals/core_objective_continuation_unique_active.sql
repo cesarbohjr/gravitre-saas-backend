@@ -8,11 +8,29 @@
 -- index name, and Core saves that objective without consent instead.
 --
 -- Scope: only objectives that carry consent (success_metrics ? 'continuation').
--- Objectives created without consent are unaffected, so existing data, which may
--- already hold duplicate manual objectives, cannot block the index build, and
--- manual creation behaves as today. A consenting create that races a manual
--- (non-consenting) create is covered only by the pre-save check.
-CREATE UNIQUE INDEX IF NOT EXISTS goals_one_active_continuation_uidx
+-- Objectives created without consent are unaffected, and manual creation
+-- behaves as today. A consenting create that races a manual (non-consenting)
+-- create is covered only by the pre-save check.
+--
+-- How to apply (two steps, outside a transaction block):
+--
+-- Step 1. Pre-check. It must return no rows. Any rows are existing duplicates
+-- that would make step 2 fail; resolve them first (an owner decision: which
+-- objective keeps its consent).
+SELECT org_id,
+       success_metrics->'contract'->>'environmentId' AS environment_id,
+       success_metrics->'contract'->>'metricKey' AS metric_key,
+       success_metrics->'contract'->'target'->>'period' AS period,
+       count(*) AS active_with_consent
+FROM public.goals
+WHERE category = 'objective' AND status = 'active' AND success_metrics ? 'continuation'
+GROUP BY 1, 2, 3, 4
+HAVING count(*) > 1;
+
+-- Step 2. Build without blocking writes on goals. CONCURRENTLY cannot run inside
+-- a transaction block. If it fails, it leaves an INVALID index: drop it (see
+-- rollback) and retry after resolving the cause.
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS goals_one_active_continuation_uidx
 ON public.goals (
   org_id,
   (success_metrics->'contract'->>'environmentId'),
@@ -24,4 +42,4 @@ WHERE category = 'objective'
   AND success_metrics ? 'continuation';
 
 -- Rollback:
--- DROP INDEX IF EXISTS public.goals_one_active_continuation_uidx;
+-- DROP INDEX CONCURRENTLY IF EXISTS public.goals_one_active_continuation_uidx;

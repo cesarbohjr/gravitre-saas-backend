@@ -539,6 +539,65 @@ def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | Non
     return {"plan_revision_id": objective_claim.revision, "decision_id": derived}
 
 
+def play_start_preflight(client: Any, settings: Settings, *, org_id: str, environment_name: str, play: Any,
+                         installation: dict[str, Any], require_active_definition: bool = False) -> list[dict[str, Any]]:
+    """Every check a Play run must pass before any workflow starts; raises the refusal.
+
+    The one definition of "startable": ``_run_play`` calls it, and so does Core
+    before it stores unattended consent, so the two cannot disagree. Returns the
+    Play's workflow bindings.
+    """
+    mode = str(installation.get("operating_mode") or "OBSERVE")
+    if mode not in {"ACT WITH APPROVAL", "ACT WITHIN POLICY"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This operating mode does not permit external actions. Choose an action mode after readiness is satisfied.",
+        )
+
+    connected = connected_vendors(client, org_id, environment_name)
+    readiness = resolve_play_readiness(
+        play,
+        connected_vendors=connected,
+        client=client,
+        org_id=org_id,
+        policy_authorized_actions=set(),
+        observed_signals=_observed_signals(settings, client, org_id),
+    )
+    if mode == "ACT WITH APPROVAL" and not readiness.act_with_approval_ready:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Play is not ready to act with approval")
+    if mode == "ACT WITHIN POLICY":
+        # Slice 4 deliberately fails closed until effective action-level policy
+        # authorization can be proven for this concrete execution context.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Act within policy requires effective runtime action authorization and is not available for this Play run yet.",
+        )
+
+    bindings = list_play_workflow_bindings(client, org_id, play.key)
+    if not bindings:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No workflows are linked to this Play")
+    for binding in bindings:
+        workflow_id = str(binding.get("workflowId") or "")
+        if not get_workflow_def(client, org_id, workflow_id):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Linked workflow {workflow_id} no longer exists")
+        try:
+            required_approvals, _roles = resolve_policy(client, org_id, workflow_id, "execute")
+        except PolicyResolutionError as exc:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Workflow policy resolution failed") from exc
+        if required_approvals < 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Linked workflow {workflow_id} must require approval before this Play can run in Act with approval mode",
+            )
+        if require_active_definition:
+            from app.workflows.repository import get_active_workflow_version
+
+            active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
+            if not active or not active.get("definition"):
+                raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
+    return bindings
+
+
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
                     objective_claim: ObjectivePlayClaim | None = None, reviewer=None, prepared_revision: str | None = None) -> dict[str, Any]:
@@ -590,34 +649,9 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         raise HTTPException(status_code=code, detail=str(exc)) from exc
     work_object_id = str(work_object["id"]) if work_object else None
     mode = str(installation.get("operating_mode") or "OBSERVE")
-    if mode not in {"ACT WITH APPROVAL", "ACT WITHIN POLICY"}:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="This operating mode does not permit external actions. Choose an action mode after readiness is satisfied.",
-        )
-
-    connected = connected_vendors(client, org_id, environment_name)
-    readiness = resolve_play_readiness(
-        play,
-        connected_vendors=connected,
-        client=client,
-        org_id=org_id,
-        policy_authorized_actions=set(),
-        observed_signals=_observed_signals(settings, client, org_id),
-    )
-    if mode == "ACT WITH APPROVAL" and not readiness.act_with_approval_ready:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Play is not ready to act with approval")
-    if mode == "ACT WITHIN POLICY":
-        # Slice 4 deliberately fails closed until effective action-level policy
-        # authorization can be proven for this concrete execution context.
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Act within policy requires effective runtime action authorization and is not available for this Play run yet.",
-        )
-
-    bindings = list_play_workflow_bindings(client, org_id, play.key)
-    if not bindings:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No workflows are linked to this Play")
+    bindings = play_start_preflight(client, settings, org_id=org_id, environment_name=environment_name,
+                                    play=play, installation=installation,
+                                    require_active_definition=objective_claim is not None)
 
     prepared_kwargs = {}
     if prepared_revision is not None and (objective_claim is None or len(bindings) != 1

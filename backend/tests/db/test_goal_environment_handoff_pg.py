@@ -76,7 +76,13 @@ class Query:
             else:
                 stmt = sql.SQL("SELECT to_jsonb(t.*) FROM {} t").format(self.table)
             if self.filters:
-                stmt += sql.SQL(" WHERE ")+sql.SQL(" AND ").join(sql.Identifier(k)+sql.SQL("=%s") for k,_ in self.filters)
+                # PostgREST-style JSON paths (a->b->>c) compare the text at that path.
+                def where(col):
+                    if "->" not in col:
+                        return sql.Identifier(col)+sql.SQL("=%s")
+                    root, *path = col.replace("->>", "->").split("->")
+                    return sql.Identifier(root)+sql.SQL(" #>> ")+sql.Literal(path)+sql.SQL("=%s")
+                stmt += sql.SQL(" WHERE ")+sql.SQL(" AND ").join(where(k) for k,_ in self.filters)
                 params.extend(v for _,v in self.filters)
             if self.operation == "update": stmt += sql.SQL(" RETURNING to_jsonb({}.*)").format(self.table)
         try:
@@ -87,7 +93,8 @@ class Query:
 
 
 @requires_pg
-@pytest.mark.parametrize("change", ["none", "client_evidence", "review_unavailable", "deleted", "replaced", "foreign"])
+@pytest.mark.parametrize("change", ["none", "client_evidence", "client_decision", "review_unavailable", "deleted",
+                                    "replaced", "foreign"])
 def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, change):
     with pg_cluster(DDL, *registration_dependencies(), (MIGRATIONS / "20261210004000_observed_pending_step_registration.sql").read_text(), (MIGRATIONS/"20261206202000_bind_workflow_run_environment_at_insert.sql").read_text()) as pg, psycopg.connect(
         host=pg.host,port=pg.port,dbname="postgres",user="postgres",autocommit=True) as db:
@@ -156,14 +163,18 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
             if change == "review_unavailable":
                 raise ConnectionError("fixture reviewer unavailable")
             return None
-        if change != "client_evidence":
+        if change not in ("client_evidence", "client_decision"):
             app.state.goal_recommendation_reviewer = no_observation
         app.include_router(goals.router)
         app.dependency_overrides.update({goals.require_org_member:lambda:({"user_id":ACTOR},ORG,"admin"),
                                          goals.get_environment_context:lambda:"synthetic",goals.get_settings:lambda:settings})
         payload = {"environment_id":OTHER,"_core_objective_environment":OTHER}
         if change == "client_evidence":
-            payload.update(decision_id=OTHER, recommendation_id="untrusted", environment_id=OTHER)
+            payload.update(recommendation_id="untrusted", environment_id=OTHER)
+        if change == "client_decision":
+            # A client decision id is never evidence: one that does not resolve to a
+            # runnable step's server-derived decision is refused before any write.
+            payload.update(decision_id=OTHER)
         response=TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute",
                                      json=payload)
         assert db.execute("""
@@ -171,6 +182,12 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
                    (SELECT count(*) FROM nexus_exact_learning_consent), (SELECT count(*) FROM nexus_step_consent_pins)
         """).fetchone() == (0,0,0,0)
         assert rpc_calls == []
+        if change == "client_decision":
+            assert response.status_code == 422, response.text
+            assert db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (0,)
+            assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+            assert db.execute("SELECT status FROM goals").fetchone() == ("planned",)
+            return
         assert response.status_code==200,response.text
         if change in ("none", "client_evidence", "review_unavailable"):
             assert len(observed) == 1

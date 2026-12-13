@@ -322,10 +322,12 @@ def create_objective(
         # confirmed the definition. Without a person's confirmation, Core confirms
         # only when intake's own resolution is unambiguous; else a draft, as today.
         if confirmed:
-            blockers = continuation_blockers(client, org, environment_id, brief)
+            blockers = continuation_blockers(client, org, environment_id, brief, settings=settings,
+                                             environment_name=environment_name)
         else:
             blockers = auto_confirm_blockers(client, org, environment_id, brief, statement=body.statement,
-                                             period=body.period, metric_key=body.metric_key)
+                                             period=body.period, metric_key=body.metric_key, settings=settings,
+                                             environment_name=environment_name)
             if not blockers:
                 confirmed = True
                 brief["contract"].update(definitionConfirmed=True, confirmedBy=CONFIRMED_BY_AUTO)
