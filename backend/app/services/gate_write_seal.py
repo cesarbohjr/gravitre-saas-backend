@@ -177,8 +177,11 @@ def matching_gate_seal(scope: dict[str, Any] | None, invoke_action: str, params:
     return None
 
 
+SEAL_SPENT_KEY = "seal_spent_by"
+
+
 def _gate_rows(client: Any, org_id: str, run_id: str, step_id: str) -> list[dict[str, Any]]:
-    return (client.table("workflow_steps").select("step_index,status,output_snapshot").eq("org_id", org_id)
+    return (client.table("workflow_steps").select("id,step_index,status,output_snapshot").eq("org_id", org_id)
             .eq("run_id", run_id).eq("step_id", step_id).execute().data or [])
 
 
@@ -189,15 +192,37 @@ def _index(row: dict[str, Any]) -> int:
         return -1
 
 
+def _spend_on(client: Any, org_id: str, run_id: str, decision_row: dict[str, Any],
+              decision: dict[str, Any], attempt_id: str) -> bool:
+    """Bind the approval to this one write attempt, once (a conditional update of the decision row).
+
+    The binding lives on the gate's decision row, which a retry of the write never deletes, so
+    a retried or re-routed attempt (a new step row) finds the approval already spent.
+    """
+    spent = decision.get(SEAL_SPENT_KEY)
+    if spent:
+        return str(spent) == attempt_id
+    if not decision_row.get("id"):
+        return False
+    claimed = (client.table("workflow_steps").update({"output_snapshot": {**decision, SEAL_SPENT_KEY: attempt_id}})
+               .eq("id", decision_row["id"]).eq("org_id", org_id).eq("run_id", run_id)
+               .is_(f"output_snapshot->>{SEAL_SPENT_KEY}", "null").execute().data or [])
+    return len(claimed) == 1
+
+
 def gate_seal_is_current(client: Any, org_id: str, run_id: str, seal: dict[str, Any]) -> bool:
-    """True when the seal comes from the gate's current decision and has not been spent.
+    """True when the seal comes from the gate's current decision and backs this write attempt.
 
     - The gate's newest decision row (by step index, any status) must be a completed approval
       that shows exactly this write. An older approval, superseded by a later rejection, skip
       or re-approval of the same gate, vouches for nothing (Nexus 7676533747, item 1).
-    - The sealed write step must not have completed after that decision: one approval, one
-      write. A re-run of the write after a reroute needs the gate approved again. A retry
-      inside the same step attempt is still that one write.
+    - One approval, one write attempt (Nexus 7676939960, N1): after that decision the write
+      step must have exactly one row, the running current attempt. Any other row, completed,
+      skipped or failed, means an earlier attempt already used the approval.
+    - The first admitted dispatch binds the approval to its attempt on the decision row. A
+      retry of the write deletes and recreates the write's rows, so the new attempt finds the
+      approval bound to another row and is refused. A repeated dispatch inside the same attempt
+      is still that one write.
 
     Only the approved-resume path writes these rows. Run parameters can be edited; step rows
     cannot.
@@ -208,17 +233,20 @@ def gate_seal_is_current(client: Any, org_id: str, run_id: str, seal: dict[str, 
     try:
         decisions = _gate_rows(client, org_id, run_id, gate)
         writes = _gate_rows(client, org_id, run_id, node)
-    except Exception:  # noqa: BLE001 - an unreadable record cannot vouch for a write
+        if not decisions:
+            return False
+        newest = max(decisions, key=_index)
+        if [d for d in decisions if _index(d) == _index(newest)] != [newest] or newest.get("status") != "completed":
+            return False
+        decision = newest.get("output_snapshot") if isinstance(newest.get("output_snapshot"), dict) else {}
+        context = decision.get("approval_context") if isinstance(decision.get("approval_context"), dict) else {}
+        shown = {k: v for k, v in seal.items() if k != "gate_node_id"}
+        if not (decision.get("approved") is True and decision.get("decision") == "approved"
+                and any(isinstance(w, dict) and w == shown for w in context.get("proposed_writes") or [])):
+            return False
+        attempts = [w for w in writes if _index(w) > _index(newest)]
+        if len(attempts) != 1 or attempts[0].get("status") != "running" or not attempts[0].get("id"):
+            return False
+        return _spend_on(client, org_id, run_id, newest, decision, str(attempts[0]["id"]))
+    except Exception:  # noqa: BLE001 - an unreadable or unwritable record cannot vouch for a write
         return False
-    if not decisions:
-        return False
-    newest = max(decisions, key=_index)
-    if [d for d in decisions if _index(d) == _index(newest)] != [newest] or newest.get("status") != "completed":
-        return False
-    decision = newest.get("output_snapshot") if isinstance(newest.get("output_snapshot"), dict) else {}
-    context = decision.get("approval_context") if isinstance(decision.get("approval_context"), dict) else {}
-    shown = {k: v for k, v in seal.items() if k != "gate_node_id"}
-    if not (decision.get("approved") is True and decision.get("decision") == "approved"
-            and any(isinstance(w, dict) and w == shown for w in context.get("proposed_writes") or [])):
-        return False
-    return not any(w.get("status") == "completed" and _index(w) > _index(newest) for w in writes)

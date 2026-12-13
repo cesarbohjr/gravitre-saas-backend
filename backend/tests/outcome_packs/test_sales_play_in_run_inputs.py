@@ -36,6 +36,7 @@ from app.workflows.constants import (
 )
 from app.workflows.definition_resolver import _overlay_step_bindings_onto_graph_nodes
 from app.workflows.execution_engine import execute_workflow_graph, resume_workflow_graph
+from app.workflows.execution_engine_runtime import expire_approval_gate
 
 _RUNTIME = "app.workflows.execution_engine_runtime"
 _PLAYS = {p["key"]: p for p in [*sales_pipeline.PLAYS, *growth_pipeline.PLAYS]}
@@ -53,19 +54,35 @@ class _StepRows:
         assert name == "workflow_steps"
         rows, filters = self.rows, {}
 
+        unset: list[str] = []
+        patch: list[dict] = []
+
         class Query:
             def select(self, *_a):
+                return self
+
+            def update(self, values):
+                patch.append(values)
                 return self
 
             def eq(self, key, value):
                 filters[key] = value
                 return self
 
+            def is_(self, key, value):
+                assert value == "null"
+                unset.append(key.removeprefix("output_snapshot->>"))
+                return self
+
             def limit(self, _n):
                 return self
 
             def execute(self):
-                data = [r for r in rows.values() if all(r.get(k) == v for k, v in filters.items())]
+                data = [r for r in rows.values() if all(r.get(k) == v for k, v in filters.items())
+                        and all((r.get("output_snapshot") or {}).get(k) is None for k in unset)]
+                for r in data:
+                    for values in patch:
+                        r.update(values)
                 return SimpleNamespace(data=data)
 
         return Query()
@@ -169,9 +186,12 @@ def run(monkeypatch):
         go.shown = json.loads(json.dumps(state["params"]))
         if tamper is not None:
             tamper(state["params"])
-        status, _, errors, _ = resume_workflow_graph(
-            MagicMock(), "org-1", "user-1", "run-1", decision=decision, client=MagicMock(),
-        )
+        if decision == "expired":  # the system path: no caller can pass "expired" (N2)
+            status, _, errors, _ = expire_approval_gate(MagicMock(), "org-1", "run-1", client=MagicMock())
+        else:
+            status, _, errors, _ = resume_workflow_graph(
+                MagicMock(), "org-1", "user-1", "run-1", decision=decision, client=MagicMock(),
+            )
         writes = [(a, p) for a, p in provider if not a.endswith(".read")]
         go.refused = refused
         go.rows = rows

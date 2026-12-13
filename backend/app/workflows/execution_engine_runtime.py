@@ -1923,8 +1923,8 @@ def expire_stale_approval_gates(settings: Settings, client: Any, org_id: str, *,
     expired: list[str] = []
     for row in rows:
         try:
-            resume_workflow_graph(settings, org_id, "system", str(row["id"]), decision=GATE_EXPIRED, client=client,
-                                  environment_name=environment_name, comment="approval_gate_expired")
+            expire_approval_gate(settings, org_id, str(row["id"]), client=client,
+                                 environment_name=environment_name)
             expired.append(str(row["id"]))
         except GraphValidationError as exc:  # answered or changed meanwhile: nothing to expire
             logger.info("approval_gate_expiry_skipped run_id=%s reason=%s", row.get("id"), exc)
@@ -1979,7 +1979,46 @@ def resume_workflow_graph(
     environment_name: str = "default",
     comment: str | None = None,
 ) -> tuple[str, list[dict], list[str], bool]:
-    """Resume a graph run paused at an approval node (STA-139)."""
+    """Resume a graph run paused at an approval node (STA-139): a member approves or rejects.
+
+    Only ``approved`` and ``rejected`` come through here. Expiry revokes an Objective's
+    unattended consent, so a caller cannot ask for it: only ``expire_approval_gate``, the
+    system path, expires a gate (Nexus 7676939960, N2).
+    """
+    if str(decision or "").lower() not in {"approved", "rejected"}:
+        raise GraphValidationError("decision must be approved or rejected")
+    return _resume_gate(settings, org_id, user_id, run_id, decision=decision, client=client,
+                        environment_name=environment_name, comment=comment)
+
+
+def expire_approval_gate(
+    settings: Settings,
+    org_id: str,
+    run_id: str,
+    *,
+    client: Any,
+    environment_name: str = "default",
+    comment: str | None = "approval_gate_expired",
+) -> tuple[str, list[dict], list[str], bool]:
+    """The system expiry of one unanswered gate, through the same trusted resume path.
+
+    Not reachable from any route: the actor is always ``system``.
+    """
+    return _resume_gate(settings, org_id, "system", run_id, decision=GATE_EXPIRED, client=client,
+                        environment_name=environment_name, comment=comment)
+
+
+def _resume_gate(
+    settings: Settings,
+    org_id: str,
+    user_id: str,
+    run_id: str,
+    *,
+    decision: str,
+    client: Any,
+    environment_name: str = "default",
+    comment: str | None = None,
+) -> tuple[str, list[dict], list[str], bool]:
     run = get_run_with_steps(client, org_id, run_id, environment_name)
     if not run:
         raise GraphValidationError("Run not found")
@@ -2001,7 +2040,7 @@ def resume_workflow_graph(
     on_reject = approval_context["on_reject"]
     normalized = str(decision or "").lower()
     if normalized not in {"approved", "rejected", GATE_EXPIRED}:
-        raise GraphValidationError("decision must be approved or rejected")
+        raise GraphValidationError("decision must be approved, rejected or expired")
     _claim_resume(client, org_id, run_id, RUN_STATUS_AWAITING_APPROVAL)
 
     ctx = _GraphRunContext(

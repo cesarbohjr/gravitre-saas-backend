@@ -11,6 +11,7 @@ import pytest
 
 from app.services.gate_write_seal import (
     GATE_SEALS_KEY,
+    SEAL_SPENT_KEY,
     _fingerprint,
     gate_seal_is_current,
     matching_gate_seal,
@@ -128,21 +129,36 @@ def test_a_seal_must_name_the_definitions_own_write_at_that_step():
 
 
 class _Rows:
+    """``workflow_steps`` as PostgREST serves it: filtered reads and a conditional update."""
+
     def __init__(self, rows):
-        self.rows, self.filters = rows, {}
+        self.rows, self.filters, self.unset, self.patch = rows, {}, [], None
 
     def select(self, *_a):
+        return self
+
+    def update(self, patch):
+        self.patch = patch
         return self
 
     def eq(self, key, value):
         self.filters[key] = value
         return self
 
+    def is_(self, key, value):
+        assert value == "null" and key.startswith("output_snapshot->>")
+        self.unset.append(key.removeprefix("output_snapshot->>"))
+        return self
+
     def limit(self, _n):
         return self
 
     def execute(self):
-        data = [r for r in self.rows if all(r.get(k) == v for k, v in self.filters.items())]
+        data = [r for r in self.rows if all(r.get(k) == v for k, v in self.filters.items())
+                and all((r.get("output_snapshot") or {}).get(k) is None for k in self.unset)]
+        if self.patch is not None:
+            for r in data:
+                r.update(self.patch)
         return type("R", (), {"data": data})()
 
 
@@ -152,14 +168,16 @@ def _client(rows):
 
 def _decision_row(**over):
     shown = {k: v for k, v in _SEAL.items() if k != "gate_node_id"}
-    row = {"org_id": "o", "run_id": "r", "step_id": "approve", "status": "completed", "step_index": 2,
+    row = {"id": f"gate-{over.get('step_index', 2)}", "org_id": "o", "run_id": "r", "step_id": "approve",
+           "status": "completed", "step_index": 2,
            "output_snapshot": {"approved": True, "decision": "approved", "approval_context": {"proposed_writes": [shown]}}}
     row.update(over)
     return row
 
 
 def _write_row(**over):
-    return {"org_id": "o", "run_id": "r", "step_id": "update-deal", "status": "running", "step_index": 3, **over}
+    return {"id": f"write-{over.get('step_index', 3)}", "org_id": "o", "run_id": "r", "step_id": "update-deal",
+            "status": "running", "step_index": 3, **over}
 
 
 def test_the_current_gate_decision_vouches_for_exactly_its_seal():
@@ -201,6 +219,38 @@ def test_approving_the_gate_again_admits_one_more_write():
     assert not gate_seal_is_current(
         _client([_decision_row(), first_write, reapproved, _write_row(step_index=7, status="completed")]),
         "o", "r", _SEAL)
+
+
+@pytest.mark.parametrize("earlier", ["skipped", "failed", "running", "pending"])
+def test_any_earlier_attempt_of_the_write_spends_the_approval(earlier):
+    """Nexus 7676939960 N1: an on_failure=skip timeout (the provider may have applied it) or a
+    failed attempt used the approval; a re-routed run of the write cannot dispatch on it again."""
+    rows = [_decision_row(), _write_row(status=earlier), _write_row(step_index=5)]
+    assert not gate_seal_is_current(_client(rows), "o", "r", _SEAL)
+
+
+def test_the_approval_binds_to_its_first_attempt_and_a_retry_cannot_reuse_it():
+    """N1, admin retry: ``retry_workflow_step`` deletes the write's row and runs a new one. The
+    approval stays bound, on the decision row, to the attempt that first dispatched."""
+    rows = [_decision_row(), _write_row()]
+    assert gate_seal_is_current(_client(rows), "o", "r", _SEAL)
+    assert rows[0]["output_snapshot"][SEAL_SPENT_KEY] == "write-3"
+    assert gate_seal_is_current(_client(rows), "o", "r", _SEAL)  # the same attempt dispatching again
+    rows[1] = _write_row(id="write-3-retry")  # the retry's new row, same index
+    assert not gate_seal_is_current(_client(rows), "o", "r", _SEAL)
+
+
+def test_without_a_running_attempt_or_an_unwritable_decision_row_nothing_is_admitted():
+    assert not gate_seal_is_current(_client([_decision_row()]), "o", "r", _SEAL)
+    assert not gate_seal_is_current(_client([_decision_row(), _write_row(id=None)]), "o", "r", _SEAL)
+    assert not gate_seal_is_current(_client([_decision_row(id=None), _write_row()]), "o", "r", _SEAL)
+
+    class Broken(_Rows):
+        def update(self, _patch):
+            raise RuntimeError("update refused")
+
+    broken = type("C", (), {"table": lambda _self, _t: Broken([_decision_row(), _write_row()])})()
+    assert not gate_seal_is_current(broken, "o", "r", _SEAL)
 
 
 def test_an_approval_edit_cannot_set_the_approval_scope_or_what_the_gate_shows():

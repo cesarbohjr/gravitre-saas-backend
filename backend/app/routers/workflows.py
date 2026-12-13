@@ -3307,6 +3307,10 @@ def resume_graph_run(
             detail=capability_denied_detail("approve_writes"),
         )
 
+    if str(body.decision or "").lower() not in {"approved", "rejected"}:
+        # Expiry is the system's alone (Nexus 7676939960, N2): it revokes an Objective's consent.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="decision must be approved or rejected")
+
     from app.workflows.execution_engine import GraphValidationError, resume_workflow_graph
 
     try:
