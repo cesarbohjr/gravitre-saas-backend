@@ -121,7 +121,7 @@ if os.environ.get("JOURNEY_DIAG") == "1":
 import asyncio, socket, threading, time  # noqa: E401,E402
 import uvicorn  # noqa: E402
 with socket.socket() as _s:
-    _s.bind(("127.0.0.1", 0)); API_PORT = _s.getsockname()[1]
+    _s.bind(("127.0.0.1", int(os.environ.get("JOURNEY_API_PORT", "0")))); API_PORT = _s.getsockname()[1]
 nango_state.webhook_url = f"http://127.0.0.1:{API_PORT}/api/connectors/managed-auth/webhook/nango"
 _server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=API_PORT, log_level="warning"))
 threading.Thread(target=lambda: asyncio.run(_server.serve()), daemon=True).start()

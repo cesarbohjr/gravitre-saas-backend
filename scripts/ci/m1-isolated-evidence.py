@@ -1,0 +1,77 @@
+"""Validate M1 runner pins and emit a minimal allowlisted evidence receipt."""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.parse import urlsplit
+
+TARGET = Path("docs/delivery/integration-m1-objective-journey/registered-target.json")
+SHA = re.compile(r"[0-9a-f]{40}")
+FAILURE_CODES = ("rate_limited", "prepared_lineage_required", "approval_scope_mismatch")
+
+
+def pin():
+    target = json.loads(TARGET.read_text())
+    commit_sha, tree = target["candidate"], target["tree"]
+    if commit_sha is None and tree is None:
+        print("Runner ready for an exact qualification pin. Signed-in journeys not armed.")
+        return
+    if not all(isinstance(v, str) and SHA.fullmatch(v) for v in (commit_sha, tree)):
+        raise SystemExit("Both candidate and tree must be full lowercase SHA-1s")
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print(f"candidate={commit_sha}\ntree={tree}", file=output)
+
+
+def check_local(path):
+    config = json.loads(Path(path).read_text())
+    db = urlsplit(config["DB_URL"])
+    if (config["API_URL"] != "http://127.0.0.1:54321" or db.scheme not in {"postgres", "postgresql"}
+            or db.hostname != "127.0.0.1" or db.port != 54322 or db.path != "/postgres"
+            or db.query or db.fragment):
+        raise SystemExit("Refusing non-disposable Supabase endpoints")
+
+
+def load(path, fallback):
+    try:
+        return json.loads(path.read_text())
+    except (ValueError, FileNotFoundError):
+        return fallback
+
+
+def summary(root, scenario, sha, tree, code, denied):
+    evidence = load(Path(root) / "readback.json", {})
+    trace = load(Path(root) / "journey.json", [])
+    verdict = next((x["checkpoint_9b_sla_verdict"] for x in reversed(trace)
+                    if isinstance(x, dict) and "checkpoint_9b_sla_verdict" in x), {})
+    recovery = evidence.get("recovery") or {}
+    nexus = evidence.get("nexus") or {}
+    bad = next((x for x in reversed(trace) if isinstance(x, dict) and x.get("expected") is False), {})
+    # Emit only a stable numeric checkpoint and recognized code. Never copy a
+    # provider payload, arbitrary error string, session, or auth material.
+    last = next((x for x in reversed(trace) if isinstance(x, dict) and "step" in x), {})
+    checkpoint = re.match(r"[0-9]{1,2}[a-z]?[0-9]?", str((bad or last).get("step") or ""))
+    candidate_gates = verdict.get("assertions", {})
+    gates = {k: v.get("pass") is True for k, v in candidate_gates.items()
+             if isinstance(v, dict) and re.fullmatch(r"A[0-9]_[a-z0-9_]+", k)}
+    dispatch_steps = [row for entry in trace if isinstance(entry, dict)
+                      for row in entry.get("steps_8", []) if isinstance(row, list)]
+    failure_codes = [c for c in FAILURE_CODES if any(c in row for row in dispatch_steps)]
+    required = {"A1_one_run_separately_approved", "A2_one_confirmed_effect", "A3_one_durable_receipt",
+                "A4_actioned_bound_to_receipt_action", "A4_frozen_sla_no_nexus", "A5_independent_measurement_bound",
+                "A8_replay_evidence", "A9_measurement_source_matches_write"}
+    if scenario == "restart_reinstall":
+        required |= {"A8_restart_evidence", "A8_install_retry_evidence", "A8_reinstall_evidence"}
+    passed = (code == "0" and denied == "0" and recovery.get("scenario") == scenario
+              and verdict.get("assertions_pass") is True and all(gates.get(k) is True for k in required)
+              and nexus.get("model_calls") == nexus.get("attestations") == 0
+              and not evidence.get("selftest_switches"))
+    print(json.dumps({"candidate": sha, "tree": tree, "scenario": scenario, "scenario_pass": passed,
+                      "exit_code": int(code), "denied_egress_attempts": int(denied),
+                      "checkpoint": checkpoint.group() if checkpoint else None,
+                      "http_status": (bad or last).get("status") if type((bad or last).get("status")) is int else None,
+                      "failure_codes": failure_codes, "gates": gates}, indent=2))
+
+
+if __name__ == "__main__":
+    {"pin": pin, "check-local": check_local, "summary": summary}[sys.argv[1]](*sys.argv[2:])
