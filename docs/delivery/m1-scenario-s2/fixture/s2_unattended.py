@@ -43,6 +43,15 @@ WAIT_S = float(os.environ.get("S2_OBSERVE_SECONDS", "60"))
 # OBSERVE mode. S2_OPERATING_MODE=OBSERVE is the negative control (Plays left at the default).
 TARGET_MODE = os.environ.get("S2_OPERATING_MODE", "ACT WITH APPROVAL")
 MODE_SETUP: dict = {"target_mode": TARGET_MODE, "via": "PUT /api/plays/{key}/installation (requester owner)"}
+# Owner installs listed Plays through the Marketplace before any mode change (recorded setup, both cases).
+# S2_MARKETPLACE_INSTALL=0 skips it (reproduces runs at heads that have no standalone Play listings).
+MARKETPLACE_INSTALL = os.environ.get("S2_MARKETPLACE_INSTALL", "1") == "1"
+LISTING_PREFIXES = ("growth-pipeline-play-", "sales-pipeline-play-")
+# S2_INSTALL_KEYS=a,b,c limits the owner's installs to those Play keys (disclosed in the evidence). Without it the
+# owner installs every listed Play in catalog order, which can reach the workspace plan's workflow cap.
+INSTALL_KEYS = [k for k in os.environ.get("S2_INSTALL_KEYS", "").split(",") if k]
+INSTALL_SETUP: dict = {"enabled": MARKETPLACE_INSTALL, "via": "GET install-check then POST /api/marketplace/assets/{slug}/install",
+                       "limited_to": INSTALL_KEYS or None}
 config = json.loads(Path(os.environ["MSP_LOCAL_CONFIG"]).read_text())
 base = config["API_URL"]
 AS_OF = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
@@ -66,7 +75,7 @@ for name, value in {
 }.items():
     os.environ[name] = value
 
-from app.routers import connector_oauth, connectors, goals, plays, workflows
+from app.routers import connector_oauth, connectors, goals, marketplace, plays, workflows
 from app.routers.msp_program import router as msp_router
 from app.routers.org import organizations_router
 from fastapi import FastAPI
@@ -104,7 +113,7 @@ if os.environ.get("S2_DIAG") == "1":
 
 api = FastAPI()
 for r in (organizations_router, msp_router, connectors.connectors_router, connector_oauth.router,
-          goals.router, plays.router, workflows.router):
+          goals.router, marketplace.router, plays.router, workflows.router):
     api.include_router(r)
 http = TestClient(api, raise_server_exceptions=False)
 
@@ -175,7 +184,7 @@ def finish(message, code=0):
     evidence = {
         "label": os.environ.get("S2_LABEL") or "LOCAL DISPOSABLE STACK; S2 planted fixture (synthetic CRM); not an M1 pass",
         "backend_sha": backend_sha(), "as_of": snap["as_of"], "statement": STATEMENT,
-        "observe_seconds": WAIT_S, "steps": steps, "operating_mode_setup": MODE_SETUP,
+        "observe_seconds": WAIT_S, "steps": steps, "operating_mode_setup": MODE_SETUP, "marketplace_install_setup": INSTALL_SETUP,
         "negative_control": _negative_control(),
         "prompts": {"user_messages_after_objective": 0},
         "fixture": {"manifest_sha256": snap["manifests"], "dataset_sha256": ds.dataset_sha256(),
@@ -259,6 +268,43 @@ ok, listed = call("requester connectors list", http.get("/api/connectors", heade
 log[-1]["hubspot_connected"] = ok and any(
     (c.get("type") or c.get("connector_type")) == "hubspot"
     for c in (listed.get("connectors") if isinstance(listed, dict) else listed) or [])
+
+# ---- Setup (recorded, not an unattended prompt): the requester's owner installs the Plays that have a
+# standalone Marketplace listing, through the product's own install route. Install materializes and links
+# the Play's workflow; nothing is written to the database by this driver.
+if MARKETPLACE_INSTALL:
+    ok, plays0 = call("setup: requester lists Plays (before install)", http.get("/api/plays", headers=requester))
+    installed, no_listing, blocked = [], [], {}
+    for item in (plays0.get("plays") if ok and isinstance(plays0, dict) else None) or []:
+        key = (item.get("play") or {}).get("key")
+        if INSTALL_KEYS and key not in INSTALL_KEYS:
+            continue
+        for prefix in LISTING_PREFIXES:
+            slug = prefix + str(key)
+            chk = http.get(f"/api/marketplace/assets/{slug}/install-check", headers=requester)
+            if chk.status_code == 404:
+                continue
+            body = chk.json() if chk.headers.get("content-type", "").startswith("application/json") else {}
+            if not (chk.is_success and body.get("canInstall")):
+                blocked[slug] = {"status": chk.status_code, "detail": str(body.get("blockers") or body.get("detail") or body)[:300]}
+                break
+            r = http.post(f"/api/marketplace/assets/{slug}/install", headers=requester, json={})
+            if r.is_success:
+                installed.append(slug)
+            else:
+                blocked[slug] = {"status": r.status_code, "detail": r.text[:300]}
+            break
+        else:
+            no_listing.append(key)
+    INSTALL_SETUP.update({"installed": sorted(installed), "blocked": blocked, "no_listing": len(no_listing)})
+    bindings = {}
+    for slug in installed:
+        key = slug.split("-play-", 1)[1]
+        b = http.get(f"/api/plays/{key}/workflow-bindings", headers=requester)
+        bindings[key] = len((b.json() or {}).get("workflowBindings") or []) if b.is_success else f"HTTP {b.status_code}"
+    INSTALL_SETUP["workflow_bindings_after_install"] = bindings
+    log.append({"call": "setup: owner installs listed Plays via Marketplace", **INSTALL_SETUP})
+    print(json.dumps(log[-1])[:1500])
 
 # ---- Setup (recorded, not an unattended prompt): the requester's owner switches Plays out of OBSERVE
 # through the product's own installation route. Only Plays that have earned the mode can be switched.

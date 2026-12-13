@@ -75,3 +75,28 @@ phrasing probes) never save anything and never count as a user message.
 First local run (`../evidence/s2-unattended-cbe5a3101.json`, backend `cbe5a3101` + harness 0003):
 G3-1 unmet (HTTP 422, the planner asks which business result should move); all 30 AUTO
 sub-invariants NOT_RUN blocked by G3-1; S2 M0 PASS, 11 FAIL (not produced), 3 NOT_RUN; egress 0.
+
+Options (each is disclosed in the evidence): `S2_OPERATING_MODE` (default `ACT WITH APPROVAL`; `OBSERVE`
+is the negative control), `S2_CONTINUATION` (default `unattended`, sent with the one sentence),
+`S2_MARKETPLACE_INSTALL` (default `1`: before any mode change the owner installs Plays that have a standalone
+listing, through install-check and `POST /api/marketplace/assets/{slug}/install`), `S2_INSTALL_KEYS`
+(limit those installs to named Play keys), `S2_DIAG=1` (records what execution's step classifier and
+`_run_play` received; product code unchanged), `S2_LABEL`.
+
+DIAGNOSTIC at Core `749ff71d3` (not on the `cbe5a3101` pin; not for certification). The unmodified
+`scripts/seed_marketplace.py` stops at the first uncertified outcome pack (catalog index 143,
+`msp-service-desk-3`, `OUTCOME_PACK_CERTIFICATION_REQUIRED`), before the 13 Play listings at 144–156.
+`diag_publish_play_listings.py` publishes only those 13 through the same `upsert_catalog_asset`, on the
+disposable database only.
+
+- `../evidence/s2-unattended-DIAGNOSTIC-749ff71d3-install-all-listings.json`: the owner installs every
+  listing; 8 installed, then HTTP 402 `plan_limit_exceeded` (`workflow_count` 10/10) for the rest.
+  Three plan Plays are left unlinked; the continuation refuses with `metric_baseline_unavailable` and
+  `play_has_no_linked_workflow`.
+- `../evidence/s2-unattended-DIAGNOSTIC-749ff71d3-act-with-approval.json`: the owner installs only the six
+  Plays the plan named in the first run (`S2_INSTALL_KEYS`); all six are linked (one binding each) and
+  switched to ACT WITH APPROVAL. The only refusal left is `metric_baseline_unavailable`: the baseline
+  comes from verified Play results (`verifiedResultCount` 0), which a new workspace cannot have before
+  any Play runs. G3-2 is unmet; 0 reads, 0 runs; egress 0.
+- `../evidence/s2-unattended-DIAGNOSTIC-749ff71d3-observe-control.json`: the same installs, left in OBSERVE.
+  Refusal `metric_baseline_unavailable` plus `no_play_in_act_mode`. Negative control PASS.
