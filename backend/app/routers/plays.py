@@ -50,6 +50,10 @@ class RunPlayRequest(BaseModel):
     # business entity. Both are checked against the org; needs work_loop_links_enabled.
     work_object_id: str | None = Field(default=None, alias="workObjectId", max_length=64)
     business_entity_id: str | None = Field(default=None, alias="businessEntityId", max_length=64)
+    # Lineage carried into the run and its governed receipt. Accepted only on an
+    # Objective execution, where Core's claim fixes the plan revision.
+    plan_revision_id: str | None = Field(default=None, alias="planRevisionId", max_length=36)
+    decision_id: str | None = Field(default=None, alias="decisionId", max_length=36)
 
     model_config = {"populate_by_name": True}
 
@@ -498,6 +502,36 @@ async def run_play(
     return await _run_play(play_key, body, member, environment_name, settings)
 
 
+def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | None) -> dict[str, str]:
+    """Plan revision and decision ids for this run, or a refusal.
+
+    Only an Objective execution carries them, so a manual Play run cannot attach
+    credit lineage to itself. The plan revision is the one Core's claim fixed; a
+    different value is refused. The decision id is the planner's, carried as given.
+    """
+    from uuid import UUID
+
+    supplied = {"plan_revision_id": body.plan_revision_id, "decision_id": body.decision_id}
+    if objective_claim is None:
+        if any(value is not None for value in supplied.values()):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Plan and decision ids are accepted only on Objective execution")
+        return {}
+    for value in supplied.values():
+        try:
+            if value is not None and str(UUID(value)) != value:
+                raise ValueError
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Plan and decision ids must be canonical UUIDs") from exc
+    if body.plan_revision_id is not None and body.plan_revision_id != objective_claim.revision:
+        raise ObjectiveClaimConflict("Plan revision does not match the Objective claim")
+    lineage = {"plan_revision_id": objective_claim.revision}
+    if body.decision_id is not None:
+        lineage["decision_id"] = body.decision_id
+    return lineage
+
+
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
                     objective_claim: ObjectivePlayClaim | None = None, reviewer=None, prepared_revision: str | None = None) -> dict[str, Any]:
@@ -515,6 +549,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         return {"playRunId": row["id"], "status": row.get("status"),
                 "objectiveReplay": True, "executionAuthority": "canonical_workflow_runtime"}
 
+    lineage = _run_lineage(body, objective_claim)
     if objective_claim is not None:
         if (objective_claim.org_id != org_id or objective_claim.actor_id != user.get("user_id")
                 or objective_claim.objective_id != body.objective_id
@@ -657,6 +692,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
     if objective_claim is not None:
         play_row["metadata"]["objective_id"] = objective_claim.objective_id
         play_row["metadata"]["objective_execution"] = objective_claim.marker()
+        play_row["metadata"].update(lineage)
         prior = reserve_objective_play(client, play_row, objective_claim)
         if prior is not None:
             return replay(prior)
@@ -683,6 +719,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                             "operating_mode": mode,
                             "execution_authority": "canonical_workflow_runtime",
                             "objective_id": body.objective_id,
+                            **lineage,
                             "capability_vendors": dict(body.capability_vendors or {}),
                             **({"work_object_id": work_object_id} if work_object_id else {}),
                             **({"business_entity_id": business_entity_id} if business_entity_id else {}),

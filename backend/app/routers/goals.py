@@ -593,6 +593,13 @@ def replan_objective_route(
 
 class ObjectiveExecuteRequest(BaseModel):
     revision_id: str | None = Field(default=None, alias="revisionId", max_length=36)
+    # The planner decision this execution acts on; carried into the governed receipt.
+    decision_id: str | None = Field(
+        default=None, alias="decisionId",
+        pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    )
+
+    model_config = {"populate_by_name": True}
 
 
 @router.post("/objectives/{objective_id}/execute")
@@ -662,6 +669,8 @@ async def execute_objective(
                     installationId=str(request["installationId"]),
                     objectiveId=objective_id,
                     capabilityVendors=request["capabilityVendors"],
+                    planRevisionId=claim.revision,
+                    decisionId=body.decision_id if body else None,
                 ),
                 member=member,
                 environment_name=environment_name,

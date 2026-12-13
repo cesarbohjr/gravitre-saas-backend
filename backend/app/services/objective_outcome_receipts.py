@@ -98,7 +98,33 @@ def objective_receipt_metadata(
     receipt = committed_run_receipt(client, org_id, run_id, action)
     if receipt is None:
         return {"governed_receipt": None, "objective_credit_basis": "no_durable_receipt"}
+    lineage = receipt_lineage(definition, parameters)
+    if lineage:
+        receipt = {**receipt, "lineage": lineage}
     return {"governed_receipt": receipt, "objective_credit_basis": CREDIT_BASIS_RECEIPT}
+
+
+def receipt_lineage(definition: Any, parameters: Any) -> dict[str, str]:
+    """Objective, plan revision and decision ids the run was opened with, for its receipt.
+
+    They come from the server-built ``play`` parameters of an Objective run. A plan
+    revision that disagrees with the revision a prepared run was sealed for is
+    dropped rather than recorded.
+    """
+    play = parameters.get("play") if isinstance(parameters, dict) and isinstance(parameters.get("play"), dict) else {}
+    lineage = {
+        "objectiveId": str(play.get("objective_id") or ""),
+        "planRevisionId": str(play.get("plan_revision_id") or ""),
+        "decisionId": str(play.get("decision_id") or ""),
+    }
+    marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
+    scope = marker.get("scope") if isinstance(marker, dict) else None
+    if isinstance(scope, dict):
+        if lineage["objectiveId"] and lineage["objectiveId"] != str(scope.get("objective_id") or ""):
+            return {}
+        if lineage["planRevisionId"] and lineage["planRevisionId"] != str(scope.get("revision_id") or ""):
+            lineage["planRevisionId"] = ""
+    return {key: value for key, value in lineage.items() if value}
 
 
 def _required_decisions(actioned_id: str, meta: dict[str, Any]) -> set[str] | None:
