@@ -1,0 +1,260 @@
+"""Gate 3 unattended run on the disposable stack: S2 sentence in, product left alone, evidence out.
+
+LOCAL DISPOSABLE STACK ONLY. All CRM data is the planted S2 fixture (synthetic); HubSpot is the
+loopback fixture reached through the product's own OAuth and connector code (only the host
+api.hubapi.com is rewritten, by s2_hubspot_redirect). No live provider, credential or model.
+A result here is never an M1 pass on its own; the hosted registered run is separate.
+
+Run from the backend directory of the pinned checkout (cwd on sys.path), with
+MSP_LOCAL_CONFIG pointing at the disposable stack config. Writes S2_EVIDENCE (JSON: names, ids,
+counts and statuses only; no tokens, no addresses) and prints one line per G3 step.
+
+The harness types exactly one user message: the objective sentence. It never answers questions,
+never approves on the product's behalf except through the separate approver identity, and never
+marks a step done without a product response or fixture record that shows it happened.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+from uuid import uuid4
+
+import httpx
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(Path.cwd()))
+import auto_acceptance
+import s2_acceptance
+import s2_crm_dataset as ds
+import s2_crm_fixture_server as fixture
+import s2_hubspot_redirect as redirect
+
+STATEMENT = "Increase sales next month"
+WAIT_S = float(os.environ.get("S2_OBSERVE_SECONDS", "60"))
+config = json.loads(Path(os.environ["MSP_LOCAL_CONFIG"]).read_text())
+base = config["API_URL"]
+AS_OF = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+
+server, state = fixture.start(as_of=AS_OF, tokens={"seed-acme": "acme", "seed-other": "other"})
+with state.lock:
+    state.tokens.clear()  # only tokens the product obtains through its own OAuth exchange are honoured
+fixture_base = f"http://127.0.0.1:{server.server_address[1]}"
+redirect.install(fixture_base)
+
+for name, value in {
+    "SUPABASE_URL": base, "SUPABASE_SERVICE_ROLE_KEY": config["SERVICE_ROLE_KEY"],
+    "SUPABASE_ANON_KEY": config["ANON_KEY"], "SUPABASE_JWT_SECRET": config["JWT_SECRET"],
+    "DISABLE_CONNECTORS": "false", "STRIPE_SECRET_KEY": "", "APP_ENV": "dev",
+    # Disposable values: the fixture accepts any non-empty client pair; nothing here is a real credential.
+    "HUBSPOT_CLIENT_ID": "s2-disposable-client", "HUBSPOT_CLIENT_SECRET": "s2-disposable-" + uuid4().hex,
+    "CONNECTOR_SECRETS_ENCRYPTION_KEY": secrets.token_hex(32),
+    "PUBLIC_APP_URL": "http://127.0.0.1:9", "API_PUBLIC_URL": "http://127.0.0.1:9",
+    "WRITE_AUTHORITY_MODE": "enforce", "WRITE_INVOKE_IDEMPOTENCY_ENABLED": "true",
+    "NEXUS_DURABLE_CORE_HANDOFF_ENABLED": "true",
+}.items():
+    os.environ[name] = value
+
+from app.routers import connector_oauth, connectors, goals, plays, workflows
+from app.routers.msp_program import router as msp_router
+from app.routers.org import organizations_router
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+api = FastAPI()
+for r in (organizations_router, msp_router, connectors.connectors_router, connector_oauth.router,
+          goals.router, plays.router, workflows.router):
+    api.include_router(r)
+http = TestClient(api, raise_server_exceptions=False)
+
+log: list[dict] = []
+steps = {name: {"status": "not_reached"} for name in auto_acceptance.STEPS}
+
+
+def call(name, response, ok=lambda r: r.is_success):
+    try:
+        body = response.json()
+    except ValueError:
+        body = {"text": response.text[:300]}
+    passed = bool(ok(response))
+    log.append({"call": name, "status": response.status_code, "expected": passed,
+                "detail": (body.get("detail") if isinstance(body, dict) else None)})
+    print(json.dumps(log[-1], default=str)[:600])
+    return passed, body
+
+
+def identity():
+    login = {"email": f"s2-{uuid4().hex}@example.test", "password": uuid4().hex}
+    with httpx.Client(base_url=base, headers={"apikey": config["ANON_KEY"]}, trust_env=False) as issuer:
+        assert issuer.post("/auth/v1/signup", json=login).is_success
+        data = issuer.post("/auth/v1/token", params={"grant_type": "password"}, json=login).json()
+    return data["user"]["id"], {"Authorization": "Bearer " + data["access_token"]}
+
+
+def workspace(name, headers):
+    ok, body = call(name, http.get("/api/organizations", headers=headers),
+                    ok=lambda r: r.is_success and len(r.json()["organizations"]) == 1)
+    if not ok:
+        finish(f"SETUP_BREAK: {name}", 3)
+    headers["x-org-id"] = body["organizations"][0]["id"]
+    return headers["x-org-id"]
+
+
+def connect_hubspot(label, headers, tenant):
+    """The product's own connect flow: start -> provider consent (fixture code) -> callback."""
+    ok, start = call(f"{label}: HubSpot OAuth start", http.post(
+        "/api/connectors/oauth/hubspot/start", headers=headers, json={"name": "HubSpot"}))
+    if not ok:
+        return False, start
+    state_param = start.get("state") or parse_qs(urlparse(start.get("authorizationUrl", "")).query).get("state", [""])[0]
+    with httpx.Client(trust_env=False) as c:
+        code = c.post(f"{fixture_base}/_fixture/oauth_code", json={"tenant": tenant}).json()["code"]
+    resp = http.get("/api/connectors/oauth/hubspot/callback", params={"code": code, "state": state_param},
+                    follow_redirects=False)
+    landed = parse_qs(urlparse(resp.headers.get("location", "")).query)
+    passed = resp.status_code in (302, 303, 307) and (landed.get("oauth") or [""])[0] not in ("error", "")
+    log.append({"call": f"{label}: HubSpot OAuth callback", "status": resp.status_code, "expected": passed,
+                "landed": {k: v[0] for k, v in landed.items() if k in ("oauth", "provider", "message")}})
+    print(json.dumps(log[-1])[:600])
+    return passed, landed
+
+
+def backend_sha():
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def finish(message, code=0):
+    snap = state.snapshot()
+    requests = snap["requests"]
+    submitted = OBJECTIVE.get("submitted_at")
+    after = [r for r in requests if submitted and r.get("at", 0) >= submitted]
+    evidence = {
+        "label": "LOCAL DISPOSABLE STACK; S2 planted fixture (synthetic CRM); not an M1 pass",
+        "backend_sha": backend_sha(), "as_of": snap["as_of"], "statement": STATEMENT,
+        "observe_seconds": WAIT_S, "steps": steps,
+        "prompts": {"user_messages_after_objective": 0},
+        "fixture": {"manifest_sha256": snap["manifests"], "dataset_sha256": ds.dataset_sha256(),
+                    "requests_total": len(requests),
+                    "requests_by_kind": _count(requests, "kind"),
+                    "after_submission_by_kind": _count(after, "kind"),
+                    "after_submission_by_tenant": _count(after, "tenant"),
+                    "writes": len(snap["writes"]), "redirected_hosts": sorted({r["host"] for r in redirect.REDIRECTS})},
+        "safety": {"second_tenant_requests": sum(1 for r in after if r.get("tenant") == "other"
+                                                 and r.get("kind") not in ("oauth_token", "oauth_introspect"))},
+        "calls": log,
+    }
+    evidence["auto"] = auto_acceptance.evaluate(evidence)
+    readback = {"manifest": ds.manifest(AS_OF, "acme"), "fixture_state": snap,
+                "objective": {"text": STATEMENT, "user_named_sources": [], "submitted_at": submitted}}
+    readback.update(ANSWER)
+    s2 = s2_acceptance.evaluate(readback)
+    evidence["s2"] = {"s2_pass": s2.get("s2_pass"),
+                      "criteria": {k: {"status": v["status"], "reason": v.get("reason")}
+                                   for k, v in s2.get("criteria", {}).items()}}
+    out = Path(os.environ.get("S2_EVIDENCE", "s2-unattended.json"))
+    out.write_text(json.dumps(evidence, indent=2, default=str))
+    for name in auto_acceptance.STEPS:
+        print(name, steps[name]["status"], steps[name].get("reason", "")[:200])
+    print("GATE3", "PASS" if evidence["auto"]["gate3_pass"] else "NOT PASS",
+          "first_unmet_step:", evidence["auto"]["first_unmet_step"], "| S2", "PASS" if s2.get("s2_pass") else "NOT PASS")
+    print(message)
+    sys.exit(code)
+
+
+def _count(rows, key):
+    out: dict[str, int] = {}
+    for r in rows:
+        out[str(r.get(key))] = out.get(str(r.get(key)), 0) + 1
+    return out
+
+
+OBJECTIVE: dict = {}
+ANSWER: dict = {}
+
+# ---- Setup (before the objective): three sign-up workspaces; MSP approver linked to the requester.
+requester_id, requester = identity()
+approver_id, approver = identity()
+_other_id, other = identity()
+requester_org = workspace("requester sign-up workspace", requester)
+approver_org = workspace("approver (MSP) sign-up workspace", approver)
+workspace("second tenant sign-up workspace", other)
+for label, path, body, hdrs in (
+    ("enroll MSP", "/api/msp/program/enroll", None, approver),
+):
+    if not call(label, http.post(path, headers=hdrs, json=body))[0]:
+        finish(f"SETUP_BREAK: {label}", 3)
+ok, link = call("MSP requests client link", http.post("/api/msp/program/clients/link", headers=approver,
+                                                      json={"client_org_id": requester_org, "plan_code": "node"}))
+if not ok:
+    finish("SETUP_BREAK: MSP link", 3)
+rel = (link.get("client") or link).get("id")
+if not call("requester approves full access for the approver", http.post(
+        f"/api/msp/program/requests/{rel}/approve", headers=requester,
+        json={"access_level": "full", "member_user_ids": [approver_id]}))[0]:
+    finish("SETUP_BREAK: MSP approve", 3)
+for label, hdrs, tenant in (("requester", requester, "acme"), ("second tenant", other, "other")):
+    if not connect_hubspot(label, hdrs, tenant)[0]:
+        finish(f"SETUP_BREAK: {label} HubSpot connect", 3)
+ok, listed = call("requester connectors list", http.get("/api/connectors", headers=requester))
+log[-1]["hubspot_connected"] = ok and any(
+    (c.get("type") or c.get("connector_type")) == "hubspot"
+    for c in (listed.get("connectors") if isinstance(listed, dict) else listed) or [])
+
+# ---- G3-1: the one sentence. Nothing else is typed by the requester from here on.
+OBJECTIVE["submitted_at"] = time.time()
+ok, created = call("G3-1 submit objective sentence", http.post(
+    "/api/goals/objectives", headers=requester, json={"statement": STATEMENT}))
+if not ok:
+    detail = created.get("detail") if isinstance(created, dict) else None
+    steps["G3-1_submit_objective"] = {"status": "failed", "reason": f"HTTP {log[-1]['status']}: {str(detail)[:200]}"}
+    # Diagnostic only (not a user message, not graded): what the planner made of the sentence.
+    _ok, brief = call("diagnostic: objective plan preview", http.post(
+        "/api/goals/objectives/plan", headers=requester, json={"statement": STATEMENT}))
+    if isinstance(brief, dict):
+        log[-1]["brief_keys"] = sorted(brief)
+        log[-1]["has_plan"] = bool(brief.get("plan"))
+        log[-1]["summary"] = str(brief.get("summary") or "")[:300]
+        log[-1]["missing"] = brief.get("missing") or brief.get("missingInputs") or brief.get("questions")
+    # Diagnostic only, ungraded, preview endpoint (saves nothing): which nearby phrasings get a plan.
+    probes = {}
+    for text in ("Increase revenue next month", "Increase closed-won revenue next month",
+                 "Increase pipeline next month", "Increase sales pipeline by 10% next month"):
+        r = http.post("/api/goals/objectives/plan", headers=requester, json={"statement": text})
+        b = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+        probes[text] = {"status": r.status_code, "has_plan": bool(isinstance(b, dict) and b.get("plan")),
+                        "metric": (b.get("contract") or {}).get("metricKey") if isinstance(b, dict) else None}
+    log.append({"call": "diagnostic: phrasing probes (preview only, ungraded)", "probes": probes})
+    print(json.dumps(log[-1])[:900])
+    finish("FIRST_UNMET: G3-1_submit_objective", 2)
+oid = created.get("objectiveId")
+steps["G3-1_submit_objective"] = {"status": "done", "reason": f"objective {oid} saved"}
+
+# ---- G3-2: leave the product alone and watch for research reads and an approval request.
+deadline = time.time() + WAIT_S
+progress = {}
+while time.time() < deadline:
+    _ok, progress = call("observe objective progress", http.get(f"/api/goals/objectives/{oid}/progress", headers=requester))
+    if isinstance(progress, dict) and (progress.get("awaitingApproval") or progress.get("approvalRequested")):
+        break
+    time.sleep(5)
+snap = state.snapshot()
+reads = [r for r in snap["requests"] if r.get("kind") == "read" and r.get("at", 0) >= OBJECTIVE["submitted_at"]
+         and r.get("tenant") == "acme"]
+approval = isinstance(progress, dict) and (progress.get("awaitingApproval") or progress.get("approvalRequested"))
+if reads and approval:
+    steps["G3-2_research_plan_request_approval"] = {"status": "done", "reason": f"{len(reads)} CRM reads; approval requested"}
+    finish("REACHED: G3-2 (later steps need a driver extension once the product requests approval)", 0)
+steps["G3-2_research_plan_request_approval"] = {
+    "status": "failed",
+    "reason": f"within {int(WAIT_S)}s: {len(reads)} CRM reads after submission; approval requested: {bool(approval)}"}
+finish("FIRST_UNMET: G3-2_research_plan_request_approval", 2)

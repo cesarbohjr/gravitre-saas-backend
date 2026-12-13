@@ -57,3 +57,21 @@ The request log records method, path, object type, kind, status, tenant and reco
 ```
 python -m pytest -q docs/delivery/m1-scenario-s2/fixture
 ```
+
+## Unattended Gate 3 driver (`s2_unattended.py`)
+
+Local disposable stack only. Signs up a requester, an MSP approver and a second tenant; connects
+HubSpot for the requester (tenant `acme`) and the second tenant (`other`) through the product's own
+OAuth start and callback (only `api.hubapi.com` is rewritten to the loopback fixture); then types the
+one sentence `Increase sales next month` and leaves the product alone. Each G3 step is marked done
+only from a product response or a fixture record; later steps stay `not_reached`. The output carries
+`auto` (`auto_acceptance.evaluate`) and `s2` (`s2_acceptance.evaluate`) with one status per named
+criterion, plus counts only (no tokens, no addresses). Ungraded diagnostics (the plan preview and
+phrasing probes) never save anything and never count as a user message.
+
+    cd <pinned checkout>/backend
+    MSP_LOCAL_CONFIG=<stack config> S2_EVIDENCE=out.json PYTHONPATH=$PWD python <this folder>/s2_unattended.py
+
+First local run (`../evidence/s2-unattended-cbe5a3101.json`, backend `cbe5a3101` + harness 0003):
+G3-1 unmet (HTTP 422, the planner asks which business result should move); all 30 AUTO
+sub-invariants NOT_RUN blocked by G3-1; S2 M0 PASS, 11 FAIL (not produced), 3 NOT_RUN; egress 0.
