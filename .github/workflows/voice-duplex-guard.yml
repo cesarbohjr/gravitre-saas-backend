@@ -26,6 +26,10 @@ on:
       - "backend/tests/support/fake_supabase.py"
       - "e2e/voice-duplex-browser.spec.ts"
       - "e2e/voice-turn-controls.spec.ts"
+      - "e2e/voice-matched-comparison.spec.ts"
+      - "backend/tests/e2e/attribute_rendered_voice.mjs"
+      - "backend/tests/e2e/matched_voice_sample_clock.mjs"
+      - "backend/tests/e2e/matched_voice_evidence_diagnostics.test.mjs"
       - "playwright.voice.config.ts"
       - ".github/workflows/voice-duplex-guard.yml"
   schedule:
@@ -79,6 +83,9 @@ jobs:
       - name: Verify local cancellation candidate remains shadow-only
         working-directory: apps/web
         run: pnpm exec vitest run __tests__/voice-local-cancel-candidate.test.ts __tests__/voice-local-cancel-shadow-probe.test.ts
+
+      - name: Verify render attribution fails closed (provider-free unit tests)
+        run: node --test backend/tests/e2e/matched_voice_evidence_diagnostics.test.mjs
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
