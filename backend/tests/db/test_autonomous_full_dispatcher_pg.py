@@ -145,7 +145,7 @@ def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker:
     row = {"required_approvals": 1, "approval_status": "approved",
            "parameters": {}, "definition_snapshot": {}}
     def read_approval(**kwargs):
-        if stage != "revoke_after_read":
+        if stage not in ("revoke_after_read", "cancel_after_read"):
             return row
         # A separate database connection commits revocation after the final
         # approval read, but before the provider executor can run. No sleeps
@@ -166,10 +166,15 @@ def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker:
             raise ToolValidationError("Approval revoked", code="approval_revoked_or_missing")
         if prepared and not Path(marker).exists():
             with psycopg.connect(host=sock, port=port, dbname="postgres", user="postgres") as revoker:
-                revoker.execute(
-                    "UPDATE public.workflow_runs SET approval_status='revoked' WHERE id=%s AND org_id=%s",
-                    (RUN, ORG_A),
-                )
+                if stage == "cancel_after_read":
+                    # Nexus N4: a member cancels the run; its approval row is left as it was.
+                    revoker.execute("UPDATE public.workflow_runs SET status='cancelled' WHERE id=%s AND org_id=%s",
+                                    (RUN, ORG_A))
+                else:
+                    revoker.execute(
+                        "UPDATE public.workflow_runs SET approval_status='revoked' WHERE id=%s AND org_id=%s",
+                        (RUN, ORG_A),
+                    )
             Path(marker).write_text("revocation committed after approval read")
         return row
 
