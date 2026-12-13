@@ -402,5 +402,5 @@ Closed means proven on fixtures on this build, never certified. NOT RUN means it
 | V4–V5 live matched run | NOT RUN | Needs live providers and paid use, withheld |
 | V4–V5 blind human scores | NOT RUN | Needs human raters |
 | V6 fit into #611 QA30 | NOT RUN | QA30 owner's gate |
-| V7 physical (≤300 ms p95, ≤500 ms p50, ≤5 s plan p50, five exchanges, 20-minute iOS Safari and desktop) | NOT RUN | Needs devices and a human |
+| V7 physical (barge-in stop ≤300 ms p95, first meaningful audible ≤500 ms p50, plan-only ≤5 s p50, five exchanges, 20-minute iOS Safari and desktop, correction/approval/reconnect, stressors, independent review) | NOT RUN; run kit ready | Owner approved live provider use for V7 only. Needs devices and a person: `docs/delivery/voice-v7-physical-run-kit.md`, scored by `backend/scripts/voice_v7_physical.py` (15 tests) |
 | Other processors' liveness; real ElevenLabs/Deepgram failure behaviour | Not covered | Out of slice scope; live behaviour needs credentials |
