@@ -1,0 +1,79 @@
+# Voice Track A ledger: audit VS01–VS04 and VQ01 on exact development
+
+Owner: Voice (Track A, PR #610). Core reviews Voice runtime. Nexus owns the M1 verdict. This ledger records evidence only. It makes no certification claim.
+
+Boundaries kept: no live provider, paid run, deployment, managed setting, flag or default change, and nothing on `main` or production.
+
+## Identity
+
+| Role | Commit | Tree |
+|---|---|---|
+| Development (audit reference, unchanged since the audit) | `44cff61936cf03467d082cb83bdb39c81eeb3acc` | `fb6a5c88be5473293c46ff6714292612bf54d21b` |
+| Voice candidate (branch `claude/voice-track-a`) | `5193a2946` | see commit |
+
+Candidate commits, all on top of development:
+1. `52fc75b68`: VS03, unbound audio labelled unverified.
+2. `40c6bff13`: VS01/VS02, explicit acceptance profile, assessed from `session.ready`.
+3. `5193a2946`: V2 duplicate-final control (test only).
+
+## Findings and disposition
+
+| ID | Disposition | Evidence |
+|---|---|---|
+| VS01 route profile | **Fixed (evidence path).** `voice_qualification_profile.ACCEPTANCE_PROFILE` names the baseline: Pipecat websocket PCM, Deepgram Flux `flux-general-en`, ElevenLabs `eleven_flash_v2_5`, 24 kHz. `assess_session_profile()` reads the session's own `session.ready` metadata; a missing or different value, or an STT fallback, is a mismatch. The paired harness records `served_profile` on every trial (record only). | `test_voice_qualification_profile.py` (7). Source defaults pinned: route opt-in, Flux, Flash v2.5. Hosted values are still unknown until a session reports them. |
+| VS02 audible history | **Fixed (evidence path).** With `playback_grounded_history_v1` off, `audible_history` is `unconfirmed`, never a pass. No default change. | Same test file. |
+| VS03 unbound reply evidence | **Fixed.** Unstamped audio is still credited for compatibility, but `ReplyPlayback.audio_binding` reports `unverified`, and the disconnect and interruption heard metadata carry it. Heard-text decisions are unchanged. The live path through `ReplyAudioStampProcessor` stays `verified`. | `test_voice_reply_binding_evidence.py` (7). These fail on development: negative control 7/7. |
+| VS04 #610 modules | **Traced; no port.** Duplicate finals are already fenced at the source on development (`flux_stt.py` turn-index fence). It is now pinned by a V2 control that fails with the fence disabled. The committed-turn barrier and final-turn stability would each add a second turn state machine next to `ExternalUserTurnStopStrategy`, the backchannel strategy and the confirmation hold, so they are not ported. Possible narrow follow-ups, not started: (a) skip TTS synthesis for suppressed or disconnected replies; (b) passive false-final counters. | Trace summary below. |
+| VQ01 exact-build qualification | **Open; local exact-tree evidence recorded.** Development head has 0 Actions runs; checks show only the Vercel preview comment and a skipped Supabase preview. | Local runs below. Trigger audit below. |
+
+### VS04 trace (development vs #610 `a2fd2540`)
+
+- **Committed-turn barrier** (`committed_turn_barrier.py`): PARTIAL on development.
+  - Eager frames cannot commit a turn: they are `TextFrame`, swallowed by the aggregator.
+  - The stop waits for a final: `wait_for_transcript=True`.
+  - Filler deadlock is handled by the backchannel strategy.
+  - Provider replays are dropped in `InterimAwareFluxSTTService._handle_turn_info`.
+  - Not on development: duplicate-stop suppression and speculative adoption by provider-turn identity (adoption is by text). No observed failure.
+- **Final-turn stability** (`final_turn_stability.py`, flag default off on #610): mostly covered by development's confirmation hold (`_hold_bare_confirmation`). There is no general 400 ms grace for non-confirmation finals. Porting would stack two holds on "yes".
+- **TTS generation binding** (`tts_generation_binding.py`): PARTIAL. Development binds after TTS (`ReplyAudioStampProcessor`, `bind_audio_context`) and drops audio of cancelled or muted replies. Not on development: skipping synthesis before the provider call, conflict detection, and no eviction.
+- **Turn-audio evidence** (`turn_audio_evidence.py`): PARTIAL. The latency observer and turn trace stamp eager, final, stop and first-audio events. Not on development: false-final, duplicate and audio-without-stop counters.
+
+## Exact-tree provider-free evidence (local)
+
+Runner: Linux container; Chromium for Testing 158.0.8127.88 via Playwright 1.61.1. Harness: `pipecat_voice_harness_server.py` (scripted Flux STT, tone TTS, scripted model, fake Supabase). Values: `https://test.supabase.co`, `anon-test`. No provider is reachable.
+
+| Check | Development `44cff619` | Candidate `40c6bff1` |
+|---|---|---|
+| `tests/services/pipecat_voice` | 1677 passed, 1 skipped | 1691 passed, 1 skipped (+14 new) |
+| Browser duplex guard + render smoke (`VOICE_SCRIPTED_RENDER_SMOKE=1` on candidate) | 3 passed, 2 failed | 6 passed, 2 failed, 3 skipped |
+
+The two browser failures are the same on both trees, and are the first failing assertions on development:
+1. `mic PCM reaches the server pipeline…`: `live_acoustic_analysis_calls` expected 0, got 1. This needs acoustic-tap retirement (held candidate `171689914`), which is not on development.
+2. `canonical PCM recovery…`: `strict ready: ["session.ready","metrics"]`. This needs the recovery candidate `afc919d76` (held), which is not on development.
+
+Neither is introduced or fixed by this candidate. Both stay visible.
+
+## Workflow trigger isolation (VQ01)
+
+| Workflow | Trigger | Provider/production reach | Finding |
+|---|---|---|---|
+| `voice-gates-2-3` | PR paths; dispatch | Paid jobs need `workflow_dispatch` and `run_paid_voice_acceptance == true`, environment `acceptance` | Isolated. |
+| `voice-stt-control-latency` | PR paths; dispatch | Provider steps need `run_paid_provider_tests == true`. The job binds environment `acceptance` even on PR runs. | Paid steps are isolated. The environment binding on PR runs is worth narrowing (owner decision). |
+| `voice-duplex-guard` | PR paths; nightly; dispatch | Passes the real `SUPABASE_URL` / anon key to a harness that runs on test values (shown locally, same result) | Low risk. Test values would do. |
+| `voice-slo-gates` | **Nightly schedule** | Live Talk turns against `api.gravitre.app` with the production service-role key | Production probe. It does not qualify development. Reported, not changed (production). |
+| `release1-chat-voice-revocation-e2e` | push to `main` | environment `production` | Production. Out of Voice development scope. |
+| `voice-browser-render`, `voice-livekit-candidate`, `issue-535-voice-confirmation`, `run-acceptance-voice` | PR, dispatch or development push | No provider secrets | Isolated. |
+
+## Accepted aside scope (separate from package and physical parity)
+
+- **Accepted:** Core ACCEPT ([7665377902](https://github.com/cesarbohjr/gravitre-saas-backend/issues/638#issuecomment-7665377902)) on `a04709e89ba8e0de94ab61b6dc27c45f2074600f`, tree `db730f04`, parent `f2a9e96f`, branch `claude/voice-aside-holds-h1h2`. Scope: the aside-resume slice (R), H1/H2 pins and negative controls. N1 is restored but unpinned (non-blocking).
+- **Baseline it was judged on:** the isolated candidate lineage `f2a9e96f`, not development `44cff619`. It is not merged, not staged and not physically accepted.
+
+## What remains untested or owed
+
+- V0: hosted effective configuration (only a live session's `session.ready` can say), and an independent review of this ledger.
+- V1–V2: the joined 400/800/1200 ms pause controls, mid-turn correction, EagerEndOfTurn/TurnResumed and overlap on the exact candidate in the browser tier. The browser tier is still red on the two held-candidate failures.
+- V3: signed-in browser/PCM → Core on the combined build (Core/Nexus joined gate).
+- V4–V5: the matched PCM/WebRTC render witness with reply attribution on one tree. Blind human scores.
+- V6: fit into #611 QA30.
+- V7: physical mic-to-speaker ≤300 ms p95, first meaningful audible ≤500 ms p50, plan-only ≤5 s p50, five consecutive natural exchanges, 20-minute iOS Safari and desktop sessions. Needs a human or devices. NOT RUN.
