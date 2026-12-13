@@ -1,6 +1,8 @@
 "use client"
 
 import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { ProposedWritesPanel } from "@/components/runs/proposed-writes-panel"
+import { proposedWritesGateClosed, readProposedWrites } from "@/lib/proposed-writes"
 import { reportedCount } from "@/lib/workflow-evidence"
 import useSWR from "swr"
 import Link from "next/link"
@@ -89,6 +91,8 @@ import "@/components/runs/run-outcome.css"
 type StepStatus = ExecutionStepView["status"]
 
 interface RunView {
+  /** Core's in-run approval context (run parameters), read for the writes the gate seals. */
+  approvalContext?: unknown
   id: string
   workflowId: string
   workflowName: string
@@ -200,6 +204,7 @@ function normalizeRunDetail(payload: RunDetailResponse, runId: string): { run: R
       isChatOrchestration,
       goal,
       conversationId,
+      approvalContext: parameters.approval_context,
     },
     steps,
   }
@@ -358,6 +363,10 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     { refreshInterval: canResolveGraphApproval ? 2000 : 0, keepPreviousData: false },
   )
   const approvalMode = graphApprovalMode(id, approvalBatchData, Boolean(approvalBatchError))
+  // F1b option a: the approver sees each exact write before Approve can be used.
+  const proposedWrites = readProposedWrites(run.approvalContext)
+  const [shownWritesKey, setShownWritesKey] = useState<string | null>(null)
+  const writesGateClosed = canResolveGraphApproval && proposedWritesGateClosed(proposedWrites, shownWritesKey)
   const approvalBatch = approvalMode === "batch" ? approvalBatchData?.batch : null
   const retry = runRetryPresentation(run.status)
   const canRetry = Boolean(data && !error && isAdmin && !authLoading && run.workflowId)
@@ -912,6 +921,14 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 ) : (
                   <p>This run needs an admin&apos;s approval before it can start. Approve to run it now, or reject to stop it.</p>
                 )}
+                {canResolveGraphApproval && proposedWrites.state === "ready" ? (
+                  <ProposedWritesPanel writes={proposedWrites.writes} writesKey={proposedWrites.key} onShown={setShownWritesKey} />
+                ) : null}
+                {canResolveGraphApproval && proposedWrites.state === "unreadable" ? (
+                  <p role="alert" className="err">
+                    The exact changes this approval allows didn&apos;t load, so approving is paused. Reject stays available.
+                  </p>
+                ) : null}
                 {decisionUnconfirmed ? (
                   <p
                     ref={unconfirmedNoticeRef}
@@ -926,7 +943,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 {approvalBatch ? (
                   <ApprovalBatchPanel
                     batch={approvalBatch}
-                    disabled={!isAdmin || authLoading || decisionUnconfirmed}
+                    disabled={!isAdmin || authLoading || decisionUnconfirmed || writesGateClosed}
                     isSubmitting={isResolvingApproval}
                     onSubmit={handleBatchApproval}
                   />
@@ -945,7 +962,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                       type="button"
                       className="ov-btn sm dark"
                       data-review-cta="approve"
-                      disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed}
+                      disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed || writesGateClosed}
                       onClick={() => canResolveGraphApproval ? handleGraphApproval("approved") : handleExecuteApproval("approved")}
                     >
                       {isResolvingApproval ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
