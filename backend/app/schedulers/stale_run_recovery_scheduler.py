@@ -30,6 +30,7 @@ async def _loop(settings: Settings, interval: int) -> None:
                 threshold_minutes=int(settings.stale_run_recovery_threshold_minutes or 60),
                 verifying_threshold_minutes=int(settings.stale_run_recovery_verifying_threshold_minutes or 1440),
                 dry_run=False,
+                settings=settings,
             )
             if result["candidates"]:
                 logger.info(

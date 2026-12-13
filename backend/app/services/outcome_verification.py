@@ -49,6 +49,8 @@ class VerificationEvidence:
     detail: str | None = None
     follow_up_attempted: bool = False
     verified_at: str = dc_field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    # Per-field read-back comparisons ({field, sealed, observed, match}), recorded in require_all mode.
+    compared: tuple[dict[str, Any], ...] = ()
 
     @property
     def mismatch(self) -> bool:
@@ -68,6 +70,8 @@ class VerificationEvidence:
                 out[key] = value
         if self.resource_id:
             out.setdefault("entity_id", self.resource_id)
+        if self.compared:
+            out["compared"] = [dict(c) for c in self.compared]
         return out
 
 
@@ -350,12 +354,16 @@ def _assert_requested_fields(
     *,
     ctx: Any,
     request_params: dict[str, Any] | None,
+    require_all: bool = False,
 ) -> VerificationEvidence:
     """Upgrade entity existence to postcondition proof by comparing requested fields.
 
     Uses the same declared sibling GET. Fields the read does not return are not
     held against the write (many vendors omit unrequested properties), but any
-    returned field that disagrees with the request is a mismatch.
+    returned field that disagrees with the request is a mismatch. With
+    ``require_all`` (stale-run recovery settling a sealed write), every requested
+    field must be returned and equal: a field the read omits leaves the outcome
+    unproven (``requested_field_unobserved``) instead of confirmed.
     """
     requested = _flatten_requested(request_params)
     if not requested or not evidence.read_action or not evidence.resource_id or ctx is None:
@@ -375,9 +383,28 @@ def _assert_requested_fields(
                 continue
             payload = out.data if isinstance(getattr(out, "data", None), dict) else {}
             compared: list[str] = []
+            trail: list[dict[str, Any]] = []
             for key, expected in requested.items():
                 observed = find_stored_value(payload, key)
+                if require_all:
+                    trail.append({"field": key, "sealed": expected,
+                                  "observed": None if observed is None else str(observed),
+                                  "match": observed is not None and _values_match(observed, expected)})
                 if observed is None:
+                    if require_all:
+                        return VerificationEvidence(
+                            verified=False,
+                            method="entity_get+field_assert",
+                            action=evidence.action,
+                            read_action=evidence.read_action,
+                            resource_id=evidence.resource_id,
+                            field=key,
+                            expected=expected,
+                            effect=evidence.effect,
+                            detail="requested_field_unobserved",
+                            follow_up_attempted=True,
+                            compared=tuple(trail),
+                        )
                     continue
                 if not _values_match(observed, expected):
                     # Not a declared assert field, so vendor formatting (phone,
@@ -395,6 +422,7 @@ def _assert_requested_fields(
                         effect=evidence.effect,
                         detail="requested_field_differs",
                         follow_up_attempted=True,
+                        compared=tuple(trail),
                     )
                 compared.append(key)
             if compared:
@@ -408,6 +436,7 @@ def _assert_requested_fields(
                     effect=evidence.effect,
                     detail="follow_up_fields_confirmed",
                     follow_up_attempted=True,
+                    compared=tuple(trail),
                 )
             return evidence
     except Exception as exc:  # noqa: BLE001
