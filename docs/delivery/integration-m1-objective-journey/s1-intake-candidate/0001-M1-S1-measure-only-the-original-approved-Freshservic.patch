@@ -1,0 +1,370 @@
+From 689f383abf7a1ee59365558fb804dc9f635e4447 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:00:00 +0000
+Subject: [PATCH 1/3] M1 S1: measure only the original approved Freshservice
+ source
+
+From the passing S1 pin 99dca63db (829154c29, 31b226e31, 99dca63db), applied as
+hunks onto development 8c9628d08. The observed source (connector, environment,
+account, record) is bound on the fenced write receipt before dispatch, so it
+survives a worker kill; measurement reads only that source and never falls back
+to the default connector for an unproved governed write.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELQ4Ubux9VPXvSyDtEz
+---
+ .../services/approved_measurement_source.py   | 22 ++++++++
+ .../services/managed_service_desk_tools.py    | 39 ++++++++++++---
+ .../services/objective_outcome_receipts.py    | 28 ++++++++++-
+ .../app/services/play_outcome_measurement.py  | 50 ++++++++++++++++---
+ backend/app/services/tool_service.py          | 23 +++++++--
+ backend/app/services/tool_types.py            |  4 ++
+ .../e2e/nango_freshservice_fixture_server.py  |  3 +-
+ 7 files changed, 148 insertions(+), 21 deletions(-)
+ create mode 100644 backend/app/services/approved_measurement_source.py
+
+diff --git a/backend/app/services/approved_measurement_source.py b/backend/app/services/approved_measurement_source.py
+new file mode 100644
+index 000000000..a01782041
+--- /dev/null
++++ b/backend/app/services/approved_measurement_source.py
+@@ -0,0 +1,22 @@
++"""Internal provenance for measuring a separately approved Freshservice write."""
++from __future__ import annotations
++
++import re
++from typing import Any
++
++RECEIPT_SOURCE_ARG = "_approved_measurement_source"
++READ_EXPECTED_SOURCE = "_expected_measurement_source"
++
++
++def measurement_source(value: Any) -> dict[str, str] | None:
++    """Copy only the four typed source identifiers; missing proof never matches."""
++    if not isinstance(value, dict):
++        return None
++    connector, environment, account, record = (value.get(k) for k in
++                                               ("connector_id", "environment", "account", "record_id"))
++    if (not isinstance(connector, str) or not connector or connector != connector.strip()
++            or not isinstance(environment, str) or not environment or environment != environment.strip()
++            or not isinstance(account, str) or re.fullmatch(r"[a-z0-9_-]+", account) is None
++            or type(record) not in (int, str) or re.fullmatch(r"[1-9][0-9]{0,18}", str(record)) is None):
++        return None
++    return {"connector_id": connector, "environment": environment, "account": account, "record_id": str(record)}
+diff --git a/backend/app/services/managed_service_desk_tools.py b/backend/app/services/managed_service_desk_tools.py
+index 0dc8f9ea0..49fc0c282 100644
+--- a/backend/app/services/managed_service_desk_tools.py
++++ b/backend/app/services/managed_service_desk_tools.py
+@@ -221,14 +221,36 @@ def _freshservice_tickets_get(ctx: ToolContext, params: dict[str, Any]) -> Norma
+     query = {}
+     if params.get("include") is not None:
+         query["include"] = params["include"]
+-    cid, data = _request(
+-        ctx,
+-        params,
+-        vendor="freshservice",
+-        method="GET",
+-        endpoint=f"/api/v2/tickets/{ticket_id}",
+-        query=query or None,
+-    )
++    proof = None
++    expected = ctx.expected_measurement_source
++    if expected is None:
++        cid, data = _request(
++            ctx, params, vendor="freshservice", method="GET", endpoint=f"/api/v2/tickets/{ticket_id}",
++            query=query or None,
++        )
++    else:
++        from app.services.approved_measurement_source import measurement_source
++
++        if (measurement_source(expected) != expected
++                or expected["environment"] != ctx.environment_name
++                or str(ticket_id) != expected["record_id"]
++                or ctx.connector_id != expected["connector_id"]
++                or (params.get("connector_id") or params.get("connectorId") or ctx.connector_id) != ctx.connector_id):
++            raise ToolValidationError("Measurement read does not match the approved source")
++        conn, connection_id, integration_id, remote = _managed_connection(ctx, "freshservice", params)
++        cid = str(conn["id"])
++        account = _reported_account(remote)
++        if (cid != expected["connector_id"] or conn.get("environment") != expected["environment"]
++                or account != expected["account"]):
++            raise ToolValidationError("Original Freshservice measurement account is unavailable")
++        data = _proxy_json(ctx, vendor="freshservice", connection_id=connection_id, integration_id=integration_id,
++                           method="GET", endpoint=f"/api/v2/tickets/{ticket_id}", query=query or None)
++        # Never derive the observed record from the requested id as a fallback.
++        observed_ticket = data.get("ticket") if isinstance(data.get("ticket"), dict) else data
++        proof = measurement_source({"connector_id": cid, "environment": conn.get("environment"),
++                                    "account": account, "record_id": observed_ticket.get("id")})
++        if proof != expected:
++            raise ToolValidationError("Freshservice returned a different or unidentified measurement record")
+     ticket = data.get("ticket") if isinstance(data.get("ticket"), dict) else data
+     normalized_id = str(ticket.get("id") or ticket_id) if isinstance(ticket, dict) else str(ticket_id)
+     return NormalizedResult(
+@@ -236,6 +258,7 @@ def _freshservice_tickets_get(ctx: ToolContext, params: dict[str, Any]) -> Norma
+         action="freshservice.tickets.get",
+         connector_id=cid,
+         data={"ticket": ticket, "id": normalized_id},
++        measurement_source=proof,
+     )
+ 
+ 
+diff --git a/backend/app/services/objective_outcome_receipts.py b/backend/app/services/objective_outcome_receipts.py
+index 66cbcd3b0..26862fa9b 100644
+--- a/backend/app/services/objective_outcome_receipts.py
++++ b/backend/app/services/objective_outcome_receipts.py
+@@ -16,6 +16,8 @@ from __future__ import annotations
+ 
+ from typing import Any
+ 
++from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, measurement_source
++
+ RECEIPT_LEDGER = "write_invoke_idempotency"
+ CREDIT_BASIS_RECEIPT = "durable_receipt"
+ 
+@@ -29,7 +31,7 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
+     rows = (
+         client.table(RECEIPT_LEDGER)
+         .select("id,org_id,invoke_action,status,claim_generation,dispatch_claim_generation,"
+-                "dispatch_committed_at,authority_run_id")
++                "dispatch_committed_at,authority_run_id,connector_id,original_args")
+         .eq("org_id", org_id)
+         .eq("authority_run_id", run_id)
+         .eq("invoke_action", action)
+@@ -49,12 +51,21 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
+     if len(committed) != 1:
+         return None
+     row = committed[0]
++    args = row.get("original_args")
++    source = measurement_source(args.get(RECEIPT_SOURCE_ARG)) if isinstance(args, dict) else None
++    if source is not None and (
++        source["connector_id"] != row.get("connector_id")
++        or source["connector_id"] != args.get("connector_id")
++        or source["record_id"] != str(args.get("ticket_id"))
++    ):
++        source = None
+     return {
+         "receiptId": str(row["id"]),
+         "runId": str(run_id),
+         "action": action,
+         "dispatchGeneration": row["dispatch_claim_generation"],
+         "committedAt": str(row["dispatch_committed_at"]),
++        **({"source": source} if source is not None else {}),
+     }
+ 
+ 
+@@ -94,6 +105,16 @@ def objective_receipt_metadata(
+     receipt = committed_run_receipt(client, org_id, run_id, action)
+     if receipt is None:
+         return {"governed_receipt": None, "objective_credit_basis": "no_durable_receipt"}
++    # A source is authoritative only for a compiled run that had those exact
++    # scope and record identifiers in its reviewed snapshot.
++    marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
++    scope = marker.get("scope") if isinstance(marker, dict) else None
++    args = marker.get("arguments") if isinstance(marker, dict) else None
++    source = receipt.get("source")
++    if source and (not isinstance(scope, dict) or not isinstance(args, dict)
++                   or scope.get("org_id") != org_id or scope.get("environment_name") != source["environment"]
++                   or args.get("connector_id") != source["connector_id"] or bound != {source["record_id"]}):
++        receipt.pop("source")
+     return {"governed_receipt": receipt, "objective_credit_basis": CREDIT_BASIS_RECEIPT}
+ 
+ 
+@@ -168,6 +189,11 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
+                 or receipt != own or str(action.get("workflow_run_id") or "") != run_id):
+             uncredited += 1
+             continue
++        approved_source = measurement_source(receipt.get("source"))
++        observed_source = measurement_source(meta.get("measurement_source"))
++        if approved_source is None or observed_source != approved_source:
++            uncredited += 1
++            continue
+         key = str(meta.get("metric_key") or "")
+         # The outcome ledger's claim index already allows one counted result
+         # per metric and source record, so a replay cannot add credit here.
+diff --git a/backend/app/services/play_outcome_measurement.py b/backend/app/services/play_outcome_measurement.py
+index 28b6c0909..59a47ed16 100644
+--- a/backend/app/services/play_outcome_measurement.py
++++ b/backend/app/services/play_outcome_measurement.py
+@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
+ from typing import Any
+ 
+ from app.core.logging import get_logger
++from app.services.approved_measurement_source import READ_EXPECTED_SOURCE, measurement_source
+ from app.marketplace.schemas import (
+     PredicateConfig,
+     RecipeContributionConfig,
+@@ -167,6 +168,8 @@ def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
+     turn must: invoke_tool refuses an F1 READ without a bound proof (PREFLIGHT_REQUIRED).
+     A read the compiler blocks is a failed read, so the measurement stays undecided.
+     """
++    from dataclasses import replace
++
+     from app.config import get_settings
+     from app.services.sealed_read_execution import invoke_compiled_read
+     from app.services.tool_types import ToolContext
+@@ -180,6 +183,21 @@ def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
+     )
+ 
+     def read(recipe: VerificationRecipeConfig, record_id: str, windows: dict[str, Any]) -> dict[str, Any]:
++        expected = windows.get(READ_EXPECTED_SOURCE)
++        if expected is not None:
++            source = measurement_source(expected)
++            if (source is None or source["record_id"] != record_id
++                    or recipe.read_action != "freshservice.tickets.get" or recipe.baseline_read):
++                return {"current": None, "baseline": None}
++            bound = replace(ctx, connector_id=source["connector_id"], environment_name=source["environment"],
++                            expected_measurement_source=source)
++            args = read_params(recipe, record_id, windows, baseline=False)
++            current = invoke_compiled_read(bound, recipe.read_action, {**args, "connector_id": source["connector_id"]})
++            observed = measurement_source(current.measurement_source)
++            if not current.success or current.connector_id != source["connector_id"] or observed != source:
++                return {"current": None, "baseline": None}
++            return {"current": current.data, "baseline": None, "measurement_source": observed}
++
+         current = invoke_compiled_read(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=False))
+         baseline = None
+         if recipe.baseline_read:
+@@ -395,6 +413,7 @@ def _write_decision(
+         "objective_id": candidate.get("objective_id"),
+         "governed_receipt": candidate.get("governed_receipt"),
+         "measurement_engine": "outcome_pack_recipe/v1",
++        **({"measurement_source": candidate["measurement_source"]} if candidate.get("measurement_source") else {}),
+     }
+     evidence = SourceVerificationEvidence(
+         system=system,
+@@ -495,13 +514,27 @@ def measure_actioned_row(
+             summary.pending += len(open_contributions)
+             continue
+         windows = measurement_windows(actioned_at, now, recipe)
++        receipt = candidate.get("governed_receipt")
++        expected = measurement_source(receipt.get("source")) if isinstance(receipt, dict) else None
++        if expected is not None:
++            windows[READ_EXPECTED_SOURCE] = expected
+         try:
+-            record = reader(recipe, str(candidate["record_id"]), windows)
++            if receipt and expected is None:
++                record = {}  # Never fall back to the default connector for an unproved governed write.
++            else:
++                record = reader(recipe, str(candidate["record_id"]), windows)
+         except Exception as exc:  # noqa: BLE001 — a failed read is retried next run
+             summary.errors += 1
+             summary.exceptions.append({"outcomeId": actioned_id, "kind": "read_failed", "message": str(exc)[:300]})
+             continue
+-        if recipe_uses_observations(recipe) and isinstance(record, dict):
++        if receipt:
++            observed = measurement_source(record.get("measurement_source")) if isinstance(record, dict) else None
++            if (expected is None or observed != expected or expected["record_id"] != str(candidate["record_id"])):
++                # Keep pending while retrying unproven source, then close as inconclusive.
++                record = {}
++            else:
++                candidate["measurement_source"] = observed
++        if recipe_uses_observations(recipe) and isinstance(record, dict) and not receipt:
+             record = {
+                 **record,
+                 "observations": observation_operands(
+@@ -519,12 +552,13 @@ def measure_actioned_row(
+             if metric not in semantics_cache:
+                 semantics_cache[metric] = get_org_metric_semantics(client, org_id, metric)
+             definition = metric_definition(metric) or {}
+-            decision = evaluate_contribution(
+-                contribution,
+-                record,
+-                direction=str(definition.get("direction") or "increase"),
+-                semantics=semantics_cache[metric],
+-            )
++            if receipt and not candidate.get("measurement_source"):
++                decision = ContributionDecision(metric, "undecided", reason="approved measurement source unavailable")
++            else:
++                decision = evaluate_contribution(
++                    contribution, record, direction=str(definition.get("direction") or "increase"),
++                    semantics=semantics_cache[metric],
++                )
+             if decision.decision in {"success", "failure"}:
+                 try:
+                     _write_decision(client, org_id, actioned_id, candidate, recipe, decision,
+diff --git a/backend/app/services/tool_service.py b/backend/app/services/tool_service.py
+index 5c3af601a..89908bd32 100644
+--- a/backend/app/services/tool_service.py
++++ b/backend/app/services/tool_service.py
+@@ -5461,14 +5461,16 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
+                 code="write_idempotency_unavailable",
+             )
+         write_claim_token = claim.claim_token
+-        if run_dispatch_required:
++        if run_dispatch_required and prepared_binding is None:
++            from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
+             from app.services.write_invoke_idempotency import bind_write_recovery_context
+             recovery_connector_id = str(params.get("connector_id") or ctx.connector_id or "")
+             if not bind_write_recovery_context(
+                 ctx.client, org_id=ctx.org_id,
+                 idempotency_key=write_idempotency_key,
+                 claim_token=write_claim_token, invoke_action=action,
+-                connector_id=recovery_connector_id, original_args=params,
++                connector_id=recovery_connector_id,
++                original_args={key: value for key, value in params.items() if key != RECEIPT_SOURCE_ARG},
+             ):
+                 # Nothing has crossed the provider boundary. Release only the
+                 # same fenced claim as failed so a later authorized request can
+@@ -5531,7 +5533,22 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
+                     if action != FRESHSERVICE_STATUS_WRITE or prepared_binding.get("action") != action:
+                         raise ToolValidationError("This write is not the sealed Objective write",
+                                                   code="prepared_binding_action_mismatch")
+-                    verify_freshservice_write_binding(ctx, params, prepared_binding)
++                    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, measurement_source
++                    from app.services.write_invoke_idempotency import bind_write_recovery_context
++
++                    verified = verify_freshservice_write_binding(ctx, params, prepared_binding)
++                    source = measurement_source({
++                        "connector_id": verified["connector_id"], "environment": ctx.environment_name,
++                        "account": verified["account"], "record_id": verified["ticket_id"],
++                    })
++                    # Store observed provenance on this fenced receipt, not in the provider arguments.
++                    # This remains available even if the worker dies after the write.
++                    if source is None or not bind_write_recovery_context(
++                        ctx.client, org_id=ctx.org_id, idempotency_key=write_idempotency_key,
++                        claim_token=write_claim_token, invoke_action=action, connector_id=source["connector_id"],
++                        original_args={**params, RECEIPT_SOURCE_ARG: source},
++                    ):
++                        raise WriteIdempotencyUnavailable("Approved measurement source could not be bound before dispatch")
+                 # The local connector token is admission, not delivery: take it
+                 # before the commit so a decline cannot strand a never-sent write
+                 # as uncertain behind the committed-dispatch fence.
+diff --git a/backend/app/services/tool_types.py b/backend/app/services/tool_types.py
+index 52a71f97a..6e78d7abd 100644
+--- a/backend/app/services/tool_types.py
++++ b/backend/app/services/tool_types.py
+@@ -91,6 +91,8 @@ class ToolContext:
+     capability_id: str | None = None
+     cognitive_invoke: bool = False
+     autonomous_write_guarded: bool = False
++    # Server-only source constraint for receipt-bound outcome reads.
++    expected_measurement_source: dict[str, str] | None = None
+ 
+ 
+ @dataclass
+@@ -104,6 +106,8 @@ class NormalizedResult:
+     error_message: str | None = None
+     connector_id: str | None = None
+     latency_ms: int | None = None
++    # Observed provenance stays separate from the connector payload.
++    measurement_source: dict[str, str] | None = None
+ 
+     @property
+     def error_detail(self) -> str | None:
+diff --git a/backend/tests/e2e/nango_freshservice_fixture_server.py b/backend/tests/e2e/nango_freshservice_fixture_server.py
+index dce28e6ea..048c30000 100644
+--- a/backend/tests/e2e/nango_freshservice_fixture_server.py
++++ b/backend/tests/e2e/nango_freshservice_fixture_server.py
+@@ -192,7 +192,8 @@ def _handler(state: FixtureState):
+                     return self._json(404, {"fixture": "ticket not in this fixture; error body not modeled"})
+                 state.ticket["ticket"].update({k: v for k, v in body.items() if k == "status"})
+                 state.writes.append({"connection_id": conn["connection_id"], "ticket_id": int(match[1]),
+-                                     "body": body})
++                                     # Bind the effect to the account at dispatch, not a later connection lookup.
++                                     "account": conn["connection_config"].get("subdomain"), "body": body})
+                 return self._json(200, {"ticket": copy.deepcopy(state.ticket["ticket"])})
+ 
+         def _operator(self, path: str, body: dict[str, Any]):
+-- 
+2.43.0
+

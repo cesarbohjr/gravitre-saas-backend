@@ -1,0 +1,469 @@
+From c625535687902790c055602f839dff307884bd74 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:00:00 +0000
+Subject: [PATCH 2/3] M1 S1: single-write waiver only for the frozen SLA
+ Objective identity
+
+From the passing S1 pin 99dca63db, applied as hunks onto development 8c9628d08.
+The waiver requires the catalog sla-rescue Play, its sealed and executed tool
+steps unedited with the catalog's parameters, and no other governed write for
+the vendor (founder decision 7663005512: not a generic fallback).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELQ4Ubux9VPXvSyDtEz
+---
+ .../app/services/objective_single_write.py    | 187 +++++++++++++++++-
+ .../services/test_objective_single_write.py   | 165 +++++++++++++++-
+ 2 files changed, 344 insertions(+), 8 deletions(-)
+
+diff --git a/backend/app/services/objective_single_write.py b/backend/app/services/objective_single_write.py
+index cd8010bdc..1e02a05b8 100644
+--- a/backend/app/services/objective_single_write.py
++++ b/backend/app/services/objective_single_write.py
+@@ -7,11 +7,17 @@ with only **one** governed write has no shortlist, so Nexus review does not appl
+ no handoff can ever exist (founder decision, issue #638 comments 7662938778 and
+ 7663005512: "N/A (one governed write in the catalog)", never a Nexus pass).
+ 
+-This module decides that narrow case from server-side state only. It is **not** a
+-fallback for an absent or failing reviewer. A multi-option plan with no handoff
+-still refuses, whatever the reviewer's state. Every condition below must hold:
++This module decides that narrow case from server-side state only. The confirmed
++exception covers the **frozen SLA Objective only** (7663005512: "do not make N/A a
++generic fallback"), so write counts are necessary, never sufficient. It is **not** a
++fallback for an absent or failing reviewer, and no other Objective or Play, one-option
++or not, is exempt. A multi-option plan with no handoff still refuses, whatever the
++reviewer's state. Every condition below must hold:
+ 
+ * the sealed binding names this org, a scope, and exactly this write action;
++* the frozen SLA identity: the sealed scope's Play is the catalog ``sla-rescue`` Play,
++  the run's sealed tool steps are exactly that frozen catalog Play's (step ids and
++  actions), and the catalog holds no other governed write for that vendor;
+ * the run is an Objective run, approved, requiring at least one approval, and holds
+   an approval from someone other than its requester; its sealed revision is current;
+ * the frozen plan revision (``goal_plans``) belongs to the sealed Objective and
+@@ -28,10 +34,14 @@ from __future__ import annotations
+ import hashlib
+ import json
+ import uuid
++from functools import lru_cache
+ from typing import Any
+ 
+ REASON = "single_eligible_governed_write"
+ AUDIT_ACTION = "objective.nexus_review.not_applicable"
++FROZEN_PLAY_KEY = "sla-rescue"
++FROZEN_PLAY_ASSET = "msp3-play-sla-rescue"
++BASIS = "frozen_sla_objective"
+ 
+ 
+ def _rows(response: Any) -> list[dict[str, Any]]:
+@@ -72,6 +82,172 @@ def _graph_writes(definition: dict[str, Any]) -> list[tuple[str, str]]:
+     return list(seen.items())
+ 
+ 
++def _tool_steps(definition: Any) -> list[str]:
++    """The action of every tool step (``invoke_tool``) in a definition, sorted. Graph
++    nodes are ``connector`` nodes this does not recognise; the identity checks the
++    executed graph through the runtime's own ``_node_to_step`` instead.
++
++    Actions only: storage renames step ids (canvas rows get UUIDs) and preparation
++    replaces bindings with the sealed arguments, so neither is stable between the
++    catalog and a prepared run.
++    """
++    from app.services.canvas_write_gate import (
++        _invoke_action_from_step,
++        _iter_definition_steps,
++    )
++
++    found = []
++    for step in _iter_definition_steps(definition):
++        action = _invoke_action_from_step(step)
++        if isinstance(action, str) and action:
++            found.append(action)
++    return sorted(found)
++
++
++def _top_level_tool_steps(definition: Any) -> list[str]:
++    """The same for the executable steps only (no graph copies)."""
++    steps = definition.get("steps") if isinstance(definition, dict) else None
++    return _tool_steps({"steps": steps if isinstance(steps, list) else []})
++
++
++@lru_cache(maxsize=1)
++def _frozen_catalog_bindings() -> tuple[tuple[str, tuple[tuple[str, Any], ...]], ...]:
++    """(action, catalog param_sources) of the frozen catalog SLA Play's tool steps."""
++    from app.marketplace.seed_catalog import catalog_assets_by_slug
++
++    asset = catalog_assets_by_slug().get(FROZEN_PLAY_ASSET)
++    steps = (getattr(asset, "config", None) or {}).get("workflow_steps") if asset is not None else None
++    found = []
++    for step in steps if isinstance(steps, list) else []:
++        config = step.get("config") if isinstance(step, dict) and isinstance(step.get("config"), dict) else {}
++        if isinstance(step, dict) and step.get("type") == "invoke_tool" and config.get("action"):
++            sources = config.get("param_sources") if isinstance(config.get("param_sources"), dict) else {}
++            found.append((str(config["action"]), tuple(sorted(sources.items()))))
++    return tuple(sorted(found))
++
++
++def frozen_sla_tool_steps() -> tuple[str, ...]:
++    """The actions of the frozen catalog SLA Play's tool steps, sorted."""
++    return tuple(action for action, _sources in _frozen_catalog_bindings())
++
++
++def _sealed_params_match_catalog(steps: Any, arguments: Any) -> bool:
++    """Each sealed tool step carries exactly its catalog parameters.
++
++    A catalog literal (``include: stats``) is unchanged; a ``$NAME`` input is
++    present and has one value across every step that binds it (the same ticket);
++    and the write's sealed parameters are the approved arguments.
++    """
++    catalog = dict(_frozen_catalog_bindings())
++    if len(catalog) != len(_frozen_catalog_bindings()):
++        return False  # catalog actions must identify their steps
++    from app.services.canvas_write_gate import _invoke_action_from_step
++
++    inputs: dict[str, Any] = {}
++    for step in steps if isinstance(steps, list) else []:
++        action = _invoke_action_from_step(step)
++        if not (isinstance(action, str) and action):
++            continue
++        config = step.get("config") if isinstance(step.get("config"), dict) else {}
++        params = config.get("params") if isinstance(config.get("params"), dict) else None
++        expected = dict(catalog.get(action, ()))
++        if params is None or set(params) - {"connector_id"} != set(expected):
++            return False
++        for key, source in expected.items():
++            value = params.get(key)
++            if isinstance(source, str) and source.startswith("$"):
++                if value in (None, "") or inputs.setdefault(source, value) != value:
++                    return False
++            elif value != source:
++                return False
++        if _governed(action) and params != arguments:
++            return False
++    return bool(inputs)
++
++
++@lru_cache(maxsize=16)
++def catalog_governed_writes(vendor: str) -> frozenset[str]:
++    """Every governed write the action catalog offers for one vendor."""
++    from app.connectors.action_catalog.registry import all_catalog_action_specs
++
++    keys = {str(getattr(spec, "id", "") or "") for spec in all_catalog_action_specs()}
++    return frozenset(k for k in keys if k and k.split(".", 1)[0] == vendor and _governed(k))
++
++
++def _executed_steps(definition: Any) -> list[dict[str, Any]] | None:
++    """The steps the runtime actually executes, through its own functions.
++
++    The runtime runs ``graph.nodes``, else a top-level ``nodes`` copy
++    (``_graph_from_run``), turning each node into a step with ``_node_to_step``;
++    otherwise it runs ``steps``.
++    None when the graph cannot be read (the identity then refuses).
++    """
++    if not isinstance(definition, dict):
++        return None
++    graph = definition.get("graph") if isinstance(definition.get("graph"), dict) else {}
++    # Same source order as _graph_from_run: graph.nodes, else top-level nodes, else steps.
++    if not (graph.get("nodes") or definition.get("nodes")):
++        steps = definition.get("steps")
++        return [s for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
++    try:
++        from app.workflows.execution_engine_runtime import (
++            _graph_from_run,
++            _node_to_step,
++        )
++
++        runtime_graph, _batches = _graph_from_run({"definition_snapshot": definition})
++        edges = [{"from_node_id": a, "to_node_id": b} for a, b in runtime_graph.edges]
++        out = []
++        for node_id in runtime_graph.node_ids:
++            step = _node_to_step(runtime_graph.nodes_by_id[node_id], runtime_graph.nodes_by_id, edges)
++            if isinstance(step, dict):
++                out.append(step)
++        return out
++    except Exception:  # noqa: BLE001 - an unreadable executed graph is never the frozen plan
++        return None
++
++
++def _tool_params_by_action(steps: list[dict[str, Any]]) -> dict[str, Any] | None:
++    """action -> sealed params for tool steps; None if an action repeats with different params."""
++    from app.services.canvas_write_gate import _invoke_action_from_step
++
++    found: dict[str, Any] = {}
++    for step in steps:
++        action = _invoke_action_from_step(step)
++        if not (isinstance(action, str) and action):
++            continue
++        config = step.get("config") if isinstance(step.get("config"), dict) else {}
++        params = config.get("params")
++        if action in found and found[action] != params:
++            return None
++        found[action] = params
++    return found
++
++
++def frozen_sla_identity(definition: Any, play_key: str, action: str) -> bool:
++    """The run is the frozen SLA Objective's Play, its sealed tool steps unedited, one write in the catalog."""
++    frozen = list(frozen_sla_tool_steps())
++    if play_key != FROZEN_PLAY_KEY or not frozen or _top_level_tool_steps(definition) != frozen:
++        return False
++    # Step ids are renamed by storage, so names alone are not the proof: the
++    # approved, digest-sealed parameters must be the catalog Play's own, on the
++    # sealed steps and on the copy the runtime executes (graph nodes when present).
++    marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
++    arguments = marker.get("arguments") if isinstance(marker, dict) else None
++    steps = definition.get("steps") if isinstance(definition.get("steps"), list) else []
++    executed = _executed_steps(definition)
++    if not isinstance(arguments, dict) or executed is None:
++        return False
++    if _tool_steps({"steps": executed}) != frozen:
++        return False
++    if not (_sealed_params_match_catalog(steps, arguments) and _sealed_params_match_catalog(executed, arguments)):
++        return False
++    sealed, run = _tool_params_by_action(steps), _tool_params_by_action(executed)
++    if sealed is None or run is None or sealed != run:
++        return False
++    return catalog_governed_writes(action.split(".", 1)[0]) == frozenset({action})
++
++
+ def single_write_exemption(client: Any, org_id: str, run_row: dict[str, Any] | None, *,
+                            run_id: str, step_key: str, action: str) -> dict[str, Any] | None:
+     """The evidence that this write is the plan's only governed write, or None (keep refusing)."""
+@@ -92,6 +268,9 @@ def single_write_exemption(client: Any, org_id: str, run_row: dict[str, Any] | N
+     environment_id, play_key = str(scope.get("environment_id") or ""), str(scope.get("play_key") or "")
+     if not (objective_id and revision_id and environment_id and play_key):
+         return None
++    # The confirmed exception is the frozen SLA Objective, nothing broader.
++    if not frozen_sla_identity(definition, play_key, action):
++        return None
+ 
+     # Separate human approval: approved, at least one required, from someone other than the requester.
+     if (not is_objective_run(run_row) or str(run_row.get("approval_status") or "").lower() != "approved"
+@@ -133,7 +312,7 @@ def single_write_exemption(client: Any, org_id: str, run_row: dict[str, Any] | N
+     return {"reason": REASON, "objective_id": objective_id, "revision_id": revision_id,
+             "environment_id": environment_id, "play_key": play_key, "action": action,
+             "step_key": step_key, "run_id": run_id, "approvers": reviewers, "plan_steps_digest": digest,
+-            "nexus_review": "not_applicable"}
++            "nexus_review": "not_applicable", "basis": BASIS, "catalog_options": [action]}
+ 
+ 
+ def waiver_record_id(org_id: str, exemption: dict[str, Any]) -> str:
+diff --git a/backend/tests/services/test_objective_single_write.py b/backend/tests/services/test_objective_single_write.py
+index 42c014525..3edd9e2bd 100644
+--- a/backend/tests/services/test_objective_single_write.py
++++ b/backend/tests/services/test_objective_single_write.py
+@@ -16,6 +16,7 @@ ORG, RUN, OBJ, REV, ENV = "org-1", "run-1", "obj-1", "rev-2", "env-1"
+ REQUESTER, REVIEWER = "user-requester", "user-reviewer"
+ WRITE, READ, OTHER_WRITE = "freshservice.tickets.update_status", "freshservice.tickets.get", "hubspot.sequences.enroll"
+ STEP = "sla-approved-status-update"
++ACTIVITIES = "freshservice.tickets.activities"
+ 
+ 
+ class _Query:
+@@ -60,15 +61,22 @@ class _Client:
+         return T(self.tables.get(name, []))
+ 
+ 
++CONN = "conn-1"
++SEALED = {"connector_id": CONN, "ticket_id": 42, "status": 4}
++
++
+ def _definition(steps=None, action=WRITE):
+     return {
+         "steps": steps or [
+-            {"id": "sla-ticket-context", "type": "invoke_tool", "config": {"action": READ}},
++            {"id": "sla-ticket-context", "type": "invoke_tool",
++             "config": {"action": READ, "params": {"connector_id": CONN, "ticket_id": 42, "include": "stats"}}},
++            {"id": "sla-ticket-activities", "type": "invoke_tool",
++             "config": {"action": ACTIVITIES, "params": {"connector_id": CONN, "ticket_id": 42}}},
+             {"id": "sla-rescue-analyze", "type": "agent", "config": {}},
+-            {"id": STEP, "type": "invoke_tool", "config": {"action": WRITE}},
++            {"id": STEP, "type": "invoke_tool", "config": {"action": WRITE, "params": dict(SEALED)}},
+         ],
+         "_core_objective_binding": {
+-            "version": 1, "action": action,
++            "version": 1, "action": action, "arguments": dict(SEALED),
+             "scope": {"org_id": ORG, "environment_name": "production", "environment_id": ENV, "actor_id": REQUESTER,
+                       "objective_id": OBJ, "revision_id": REV, "play_key": "sla-rescue"},
+         },
+@@ -116,6 +124,7 @@ def test_the_plans_only_governed_write_is_exempt_with_evidence():
+     assert (got["reason"], got["nexus_review"], got["revision_id"], got["play_key"], got["action"], got["step_key"]) == (
+         "single_eligible_governed_write", "not_applicable", REV, "sla-rescue", WRITE, STEP)
+     assert got["approvers"] == [REVIEWER] and len(got["plan_steps_digest"]) == 64
++    assert (got["basis"], got["catalog_options"]) == ("frozen_sla_objective", [WRITE])
+ 
+ 
+ def _mutate(case, run_row, tables, state):
+@@ -154,6 +163,32 @@ def _mutate(case, run_row, tables, state):
+         tables["workflow_runs"][0]["org_id"] = "org-other"
+     elif case == "revision_not_current":
+         state["current"] = False
++    elif case == "another_play":  # an unrelated one-option Objective: same single write, another Play
++        run_row["definition_snapshot"]["_core_objective_binding"]["scope"]["play_key"] = "stale-ticket-recovery"
++        for step in tables["goal_plans"][0]["proposed_steps"]:
++            if step["playKey"] == "sla-rescue":
++                step["playKey"] = "stale-ticket-recovery"
++    elif case == "edited_plan_write_only":
++        run_row["definition_snapshot"]["steps"] = [s for s in run_row["definition_snapshot"]["steps"] if s["id"] == STEP]
++    elif case == "edited_plan_extra_read":
++        run_row["definition_snapshot"]["steps"].insert(
++            0, {"id": "sla-extra", "type": "invoke_tool", "config": {"action": "freshservice.tickets.list"}})
++    elif case == "edited_plan_renamed_write":
++        for step in run_row["definition_snapshot"]["steps"]:
++            if step["id"] == STEP:
++                step["id"] = "write-1"
++    elif case == "edited_literal_binding":  # a catalog literal changed (include=stats -> all)
++        run_row["definition_snapshot"]["steps"][0]["config"]["params"]["include"] = "all"
++    elif case == "reads_another_ticket":  # $TICKET_ID bound to two different tickets
++        run_row["definition_snapshot"]["steps"][1]["config"]["params"]["ticket_id"] = 43
++    elif case == "write_not_the_approved_arguments":
++        run_row["definition_snapshot"]["steps"][3]["config"]["params"]["status"] = 5
++    elif case == "write_param_missing":
++        run_row["definition_snapshot"]["steps"][3]["config"]["params"].pop("status")
++    elif case == "read_extra_param":
++        run_row["definition_snapshot"]["steps"][1]["config"]["params"]["filter"] = "all"
++    elif case == "catalog_gained_a_second_write":
++        state["catalog"] = frozenset({WRITE, "freshservice.tickets.add_note"})
+     elif case == "graph_two_writes":
+         steps = copy.deepcopy(run_row["definition_snapshot"]["steps"])
+         steps.append({"id": "extra-write", "type": "invoke_tool", "config": {"action": OTHER_WRITE}})
+@@ -166,13 +201,135 @@ def _mutate(case, run_row, tables, state):
+     "plan_other_environment", "plan_missing", "binding_other_action", "binding_other_org", "binding_missing",
+     "binding_version", "not_approved", "zero_required_approvals", "not_objective_run", "only_requester_approved",
+     "approval_not_approved", "run_other_org", "revision_not_current", "graph_two_writes",
++    "another_play", "edited_plan_write_only", "edited_plan_extra_read", "edited_plan_renamed_write", "edited_literal_binding", "reads_another_ticket",
++    "write_not_the_approved_arguments", "write_param_missing", "read_extra_param",
++    "catalog_gained_a_second_write",
+ ])
+-def test_each_condition_is_required(case, _current_revision):
++def test_each_condition_is_required(case, _current_revision, monkeypatch):
+     run_row, tables = _world()
+     _mutate(case, run_row, tables, _current_revision)
++    if "catalog" in _current_revision:
++        monkeypatch.setattr(rule, "catalog_governed_writes", lambda vendor: _current_revision["catalog"])
+     assert _decide(run_row, tables) is None
+ 
+ 
++def test_the_frozen_sla_preparation_is_the_identity_the_rule_accepts():
++    """The real SLA preparation path (catalog asset, sealed graph copies) passes the frozen identity check."""
++    from app.services import objective_capability_binding as binding
++    from tests.services import test_objective_approved_run_arguments as sla
++
++    compiled = binding.compile_objective_approval_candidate(
++        scope=sla.SCOPE, prepared_plan=sla._prepared_plan(), definition=sla._stored_definition())["definition"]
++    assert rule.frozen_sla_identity(compiled, "sla-rescue", WRITE)
++    assert not rule.frozen_sla_identity(compiled, "stale-ticket-recovery", WRITE)
++    assert rule.catalog_governed_writes("freshservice") == frozenset({WRITE})
++    assert len(rule.catalog_governed_writes("hubspot")) >= 2
++
++
++def _installed_sla_definition(monkeypatch):
++    """The SLA Play after a builder save (the canvas re-save, or install's canvas
++    materialization): the real builder sync, where every canvas row (and so every
++    step id) gets a database UUID, as create_workflow_node does. Install's final
++    active version keeps the catalog ids; the next canvas save replaces it."""
++    import uuid
++
++    from app.marketplace.seed_catalog import catalog_assets_by_slug
++    from app.marketplace.workflow_contract import steps_to_rich_contract
++    from app.workflows import builder_sync
++
++    def node(_c, **kw):
++        return {"id": str(uuid.uuid4()), **{k: v for k, v in kw["payload"].items() if k != "id"}}
++
++    def edge(_c, **kw):
++        return {"id": str(uuid.uuid4()), **kw["payload"]}
++
++    class _Client:
++        def table(self, _name):
++            return self
++
++        def __getattr__(self, _name):
++            return lambda *_a, **_k: self
++
++        def execute(self):
++            return type("R", (), {"data": []})()
++
++    for name, value in (("create_workflow_node", node), ("create_workflow_edge", edge),
++                        ("delete_workflow_graph", lambda *_a, **_k: None),
++                        ("create_workflow_version", lambda *_a, **_k: {"id": "v1", "version": 1}),
++                        ("get_next_workflow_version_number", lambda *_a, **_k: 1),
++                        ("set_active_workflow_version", lambda *_a, **_k: None),
++                        ("sync_legacy_workflow_to_contract", lambda *_a, **_k: None)):
++        monkeypatch.setattr(builder_sync, name, value)
++    steps = catalog_assets_by_slug()["msp3-play-sla-rescue"].config["workflow_steps"]
++    nodes, edges = steps_to_rich_contract(steps)
++    edges = [{"from_node_id": e.get("from") or e.get("from_node_id"), "to_node_id": e.get("to") or e.get("to_node_id")}
++             for e in edges]
++    _n, _e, definition = builder_sync.sync_builder_graph(
++        _Client(), org_id=ORG, workflow_id="wf-1", environment_name="production", nodes=nodes, edges=edges,
++        created_by=REQUESTER, declared_parameters={"TICKET_ID", "TARGET_STATUS"})
++    return definition
++
++
++def test_the_sla_play_after_a_builder_save_with_uuid_step_ids_is_the_identity(monkeypatch):
++    """A builder save renames every step to a row UUID; the identity must not depend on catalog step ids."""
++    from app.services import objective_capability_binding as binding
++    from tests.services import test_objective_approved_run_arguments as sla
++
++    stored = _installed_sla_definition(monkeypatch)
++    ids = {str(s.get("id")) for s in stored["steps"]}
++    assert not ids & {"sla-ticket-context", "sla-ticket-activities", "sla-approved-status-update"}
++    compiled = binding.compile_objective_approval_candidate(
++        scope=sla.SCOPE, prepared_plan=sla._prepared_plan(), definition=stored)["definition"]
++    assert rule.frozen_sla_identity(compiled, "sla-rescue", WRITE)
++    write_ids = [k for k, a in rule._graph_writes(compiled) if a == WRITE]
++    assert len(write_ids) == 1 and write_ids[0] not in {"sla-approved-status-update"}
++
++
++def _prepared(monkeypatch, path):
++    from app.services import objective_capability_binding as binding
++    from tests.services import test_objective_approved_run_arguments as sla
++
++    stored = sla._stored_definition() if path == "catalog_ids" else _installed_sla_definition(monkeypatch)
++    return binding.compile_objective_approval_candidate(
++        scope=sla.SCOPE, prepared_plan=sla._prepared_plan(), definition=stored)["definition"]
++
++
++def _graph_node(holder, action):
++    nodes = [n for n in holder["nodes"] if (n.get("config") or {}).get("action") == action]
++    assert len(nodes) == 1, nodes
++    return nodes[0]
++
++
++@pytest.mark.parametrize("copy_at", ["graph_nodes", "top_level_nodes"])
++@pytest.mark.parametrize("path", ["catalog_ids", "builder_saved_uuid_ids"])
++@pytest.mark.parametrize("edit", ["none", "read_other_ticket", "literal_changed", "write_status", "write_ticket",
++                                  "read_param_added", "graph_tool_action_swapped"])
++def test_the_executed_graph_copy_is_held_to_the_same_parameters(monkeypatch, path, edit, copy_at):
++    """The runtime executes graph.nodes, else top-level nodes; editing only that copy (steps untouched) must refuse."""
++    compiled = _prepared(monkeypatch, path)
++    assert compiled["graph"]["nodes"], "prepared SLA definitions carry the executed graph"
++    if copy_at == "top_level_nodes":  # _graph_from_run falls back to definition.nodes when graph.nodes is empty
++        compiled["nodes"], compiled["edges"] = compiled["graph"]["nodes"], compiled["graph"]["edges"]
++        compiled["graph"] = {"nodes": [], "edges": []}
++        graph_holder = compiled
++    else:
++        graph_holder = compiled["graph"]
++    if edit == "read_other_ticket":
++        _graph_node(graph_holder, ACTIVITIES)["config"]["params"]["ticket_id"] = 43
++    elif edit == "literal_changed":
++        _graph_node(graph_holder, READ)["config"]["params"]["include"] = "all"
++    elif edit == "write_status":
++        _graph_node(graph_holder, WRITE)["config"]["params"]["status"] = 5
++    elif edit == "write_ticket":
++        _graph_node(graph_holder, WRITE)["config"]["params"]["ticket_id"] = 43
++    elif edit == "read_param_added":
++        _graph_node(graph_holder, ACTIVITIES)["config"]["params"]["filter"] = "all"
++    elif edit == "graph_tool_action_swapped":
++        node = _graph_node(graph_holder, ACTIVITIES)
++        node["config"]["action"] = node["config"]["tool_action"] = "freshservice.tickets.list"
++    assert rule.frozen_sla_identity(compiled, "sla-rescue", WRITE) is (edit == "none")
++
++
+ @pytest.mark.parametrize("over", [{"step_key": "sla-ticket-context"}, {"action": READ}, {"action": OTHER_WRITE},
+                                   {"run_id": ""}, {"step_key": ""}])
+ def test_only_the_bound_write_step_itself(over):
+-- 
+2.43.0
+
