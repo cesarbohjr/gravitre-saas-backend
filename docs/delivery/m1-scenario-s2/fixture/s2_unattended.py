@@ -39,6 +39,10 @@ import s2_hubspot_redirect as redirect
 
 STATEMENT = "Increase sales next month"
 WAIT_S = float(os.environ.get("S2_OBSERVE_SECONDS", "60"))
+# Owner decision (2026-12-13): G3 counts only in an org whose owner switched its Plays out of the default
+# OBSERVE mode. S2_OPERATING_MODE=OBSERVE is the negative control (Plays left at the default).
+TARGET_MODE = os.environ.get("S2_OPERATING_MODE", "ACT WITH APPROVAL")
+MODE_SETUP: dict = {"target_mode": TARGET_MODE, "via": "PUT /api/plays/{key}/installation (requester owner)"}
 config = json.loads(Path(os.environ["MSP_LOCAL_CONFIG"]).read_text())
 base = config["API_URL"]
 AS_OF = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
@@ -141,7 +145,8 @@ def finish(message, code=0):
     evidence = {
         "label": os.environ.get("S2_LABEL") or "LOCAL DISPOSABLE STACK; S2 planted fixture (synthetic CRM); not an M1 pass",
         "backend_sha": backend_sha(), "as_of": snap["as_of"], "statement": STATEMENT,
-        "observe_seconds": WAIT_S, "steps": steps,
+        "observe_seconds": WAIT_S, "steps": steps, "operating_mode_setup": MODE_SETUP,
+        "negative_control": _negative_control(),
         "prompts": {"user_messages_after_objective": 0},
         "fixture": {"manifest_sha256": snap["manifests"], "dataset_sha256": ds.dataset_sha256(),
                     "requests_total": len(requests),
@@ -171,6 +176,20 @@ def finish(message, code=0):
     sys.exit(code)
 
 
+def _negative_control():
+    """With Plays left in OBSERVE the run must stop at a draft objective with 0 CRM reads."""
+    if TARGET_MODE != "OBSERVE":
+        return None
+    g1 = steps["G3-1_submit_objective"]["status"]
+    g2 = steps["G3-2_research_plan_request_approval"]
+    reads = sum(1 for r in state.snapshot()["requests"] if r.get("kind") == "read"
+                and OBJECTIVE.get("submitted_at") and r.get("at", 0) >= OBJECTIVE["submitted_at"])
+    draft = (OBSERVED or {}).get("objective_status") == "draft"
+    ok = g1 == "done" and g2.get("status") == "failed" and draft and reads == 0
+    return {"case": "observe_mode", "expected": "draft objective, 0 CRM reads, no approval request",
+            "status": "PASS" if ok else "FAIL", "objective_status": (OBSERVED or {}).get("objective_status"), "reads": reads}
+
+
 def _count(rows, key):
     out: dict[str, int] = {}
     for r in rows:
@@ -179,6 +198,7 @@ def _count(rows, key):
 
 
 OBJECTIVE: dict = {}
+OBSERVED: dict = {}
 ANSWER: dict = {}
 
 # ---- Setup (before the objective): three sign-up workspaces; MSP approver linked to the requester.
@@ -209,6 +229,34 @@ ok, listed = call("requester connectors list", http.get("/api/connectors", heade
 log[-1]["hubspot_connected"] = ok and any(
     (c.get("type") or c.get("connector_type")) == "hubspot"
     for c in (listed.get("connectors") if isinstance(listed, dict) else listed) or [])
+
+# ---- Setup (recorded, not an unattended prompt): the requester's owner switches Plays out of OBSERVE
+# through the product's own installation route. Only Plays that have earned the mode can be switched.
+if TARGET_MODE == "OBSERVE":
+    MODE_SETUP.update({"switched": [], "note": "negative control: Plays left at the default OBSERVE mode"})
+else:
+    ok, plays = call("setup: requester lists Plays", http.get("/api/plays", headers=requester))
+    switched, not_earned, refused = [], [], {}
+    for item in (plays.get("plays") if ok and isinstance(plays, dict) else None) or []:
+        play, ready = item.get("play") or {}, item.get("readiness") or {}
+        key = play.get("key")
+        earned = {"ACT WITH APPROVAL": ready.get("act_with_approval_ready"), "RECOMMEND": ready.get("recommend_ready"),
+                  "ACT WITHIN POLICY": ready.get("act_within_policy_ready")}.get(TARGET_MODE)
+        if not earned:
+            not_earned.append(key)
+            continue
+        r = http.put(f"/api/plays/{key}/installation", headers=requester,
+                     json={"playVersion": play.get("version") or "1", "operatingMode": TARGET_MODE, "status": "ready"})
+        if r.is_success:
+            switched.append(key)
+        else:
+            refused[key] = r.status_code
+    MODE_SETUP.update({"plays_listed": len((plays or {}).get("plays") or []) if isinstance(plays, dict) else 0,
+                       "switched": sorted(switched), "not_earned": len(not_earned), "refused": refused})
+    log.append({"call": "setup: owner switches Plays out of OBSERVE", **{k: v for k, v in MODE_SETUP.items()}})
+    print(json.dumps(log[-1])[:900])
+    if not switched:
+        finish("SETUP_BREAK: no Play could be switched out of OBSERVE", 3)
 
 # ---- G3-1: the one sentence. Nothing else is typed by the requester from here on.
 OBJECTIVE["submitted_at"] = time.time()
@@ -260,10 +308,10 @@ while time.time() < deadline:
     time.sleep(5)
 prog = progress if isinstance(progress, dict) else {}
 plan_steps = prog.get("plan") or []
-OBSERVED = {"objective_status": prog.get("status"), "metric": prog.get("metricKey"), "target": prog.get("target"),
+OBSERVED.update({"objective_status": prog.get("status"), "metric": prog.get("metricKey"), "target": prog.get("target"),
             "plan_steps": len(plan_steps), "revision_id": prog.get("revisionId"),
             "plan_step_keys": [s.get("playKey") or s.get("key") for s in plan_steps if isinstance(s, dict)][:10],
-            "runs_in_org": len((runs or {}).get("runs") or []) if isinstance(runs, dict) else None}
+            "runs_in_org": len((runs or {}).get("runs") or []) if isinstance(runs, dict) else None})
 log.append({"call": "G3-2 observed state", **OBSERVED})
 print(json.dumps(log[-1], default=str)[:800])
 snap = state.snapshot()

@@ -1,0 +1,571 @@
+{
+  "label": "DIAGNOSTIC (not on cbe5a3101 pin; not for certification); local disposable stack; S2 planted fixture",
+  "backend_sha": "65c43466e09e5843c3ecf76a132d5a7372b06c86",
+  "as_of": "2026-12-13",
+  "statement": "Increase sales next month",
+  "observe_seconds": 60.0,
+  "steps": {
+    "G3-1_submit_objective": {
+      "status": "done",
+      "reason": "objective e1099cb2-a84c-4eb5-aa30-0d3ac6c41311 saved"
+    },
+    "G3-2_research_plan_request_approval": {
+      "status": "failed",
+      "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+    },
+    "G3-3_approver_approves_one_action": {
+      "status": "not_reached"
+    },
+    "G3-4_execute_with_forced_worker_kill": {
+      "status": "not_reached"
+    },
+    "G3-5_resume_after_restart": {
+      "status": "not_reached"
+    },
+    "G3-6_tick_or_event_triggers_measurement": {
+      "status": "not_reached"
+    },
+    "G3-7_below_target_triggers_replan": {
+      "status": "not_reached"
+    },
+    "G3-8_success_verdict_recorded": {
+      "status": "not_reached"
+    },
+    "G3-9_learning_candidate_admitted": {
+      "status": "not_reached"
+    },
+    "G3-10_later_plan_reads_learning_state": {
+      "status": "not_reached"
+    }
+  },
+  "operating_mode_setup": {
+    "target_mode": "OBSERVE",
+    "via": "PUT /api/plays/{key}/installation (requester owner)",
+    "switched": [],
+    "note": "negative control: Plays left at the default OBSERVE mode"
+  },
+  "negative_control": {
+    "case": "observe_mode",
+    "expected": "draft objective, 0 CRM reads, no approval request",
+    "status": "PASS",
+    "objective_status": "draft",
+    "reads": 0
+  },
+  "prompts": {
+    "user_messages_after_objective": 0
+  },
+  "fixture": {
+    "manifest_sha256": {
+      "acme": "d95afa68a8386ecc622c66c155d804f3146e4aaf83a6c7a8ff68b039f6f09d47",
+      "other": "5255a75424527a1dc1570ba64e923afc6aaa5a3c4021e6f2b8125fa69e25d25a"
+    },
+    "dataset_sha256": "829f42b78d4acf5c34eb0e2c766d2a51d6cc1ba61671e756156344130213057b",
+    "requests_total": 4,
+    "requests_by_kind": {
+      "oauth_token": 2,
+      "oauth_introspect": 2
+    },
+    "after_submission_by_kind": {},
+    "after_submission_by_tenant": {},
+    "writes": 0,
+    "redirected_hosts": [
+      "api.hubapi.com"
+    ]
+  },
+  "safety": {
+    "second_tenant_requests": 0
+  },
+  "calls": [
+    {
+      "call": "requester sign-up workspace",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "approver (MSP) sign-up workspace",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "second tenant sign-up workspace",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "enroll MSP",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "MSP requests client link",
+      "status": 201,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "requester approves full access for the approver",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "requester: HubSpot OAuth start",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "requester: HubSpot OAuth callback",
+      "status": 302,
+      "expected": true,
+      "landed": {
+        "oauth": "success",
+        "provider": "hubspot"
+      }
+    },
+    {
+      "call": "second tenant: HubSpot OAuth start",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "second tenant: HubSpot OAuth callback",
+      "status": 302,
+      "expected": true,
+      "landed": {
+        "oauth": "success",
+        "provider": "hubspot"
+      }
+    },
+    {
+      "call": "requester connectors list",
+      "status": 200,
+      "expected": true,
+      "detail": null,
+      "hubspot_connected": true
+    },
+    {
+      "call": "G3-1 submit objective sentence",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe objective progress",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "observe approver runs list",
+      "status": 200,
+      "expected": true,
+      "detail": null
+    },
+    {
+      "call": "G3-2 observed state",
+      "objective_status": "draft",
+      "metric": "won_revenue",
+      "target": null,
+      "plan_steps": 6,
+      "revision_id": "1dcd4d9d-6a03-464f-8b11-27ca2081379d",
+      "plan_step_keys": [
+        "pipeline-progression",
+        "stalled-deal-recovery",
+        "deal-risk-review",
+        "forecast-hygiene",
+        "meeting-next-step-coach",
+        "meeting-to-opportunity"
+      ],
+      "runs_in_org": 0
+    }
+  ],
+  "auto": {
+    "gate3_pass": false,
+    "first_unmet_step": "G3-2_research_plan_request_approval",
+    "steps": {
+      "G3-1_submit_objective": {
+        "status": "done",
+        "reason": "objective e1099cb2-a84c-4eb5-aa30-0d3ac6c41311 saved"
+      },
+      "G3-2_research_plan_request_approval": {
+        "status": "failed",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "G3-3_approver_approves_one_action": {
+        "status": "not_reached"
+      },
+      "G3-4_execute_with_forced_worker_kill": {
+        "status": "not_reached"
+      },
+      "G3-5_resume_after_restart": {
+        "status": "not_reached"
+      },
+      "G3-6_tick_or_event_triggers_measurement": {
+        "status": "not_reached"
+      },
+      "G3-7_below_target_triggers_replan": {
+        "status": "not_reached"
+      },
+      "G3-8_success_verdict_recorded": {
+        "status": "not_reached"
+      },
+      "G3-9_learning_candidate_admitted": {
+        "status": "not_reached"
+      },
+      "G3-10_later_plan_reads_learning_state": {
+        "status": "not_reached"
+      }
+    },
+    "criteria": {
+      "AUTO-1a_objective_accepted_from_sentence": {
+        "status": "PASS",
+        "reason": "accepted"
+      },
+      "AUTO-1b_plan_has_two_or_more_steps": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-1c_read_steps_ran_unprompted": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-1d_approval_requested_only_where_required": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-1e_approved_step_executed": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-1f_plan_and_lineage_durable": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-2a_zero_follow_up_prompts": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-2b_measurement_driven_by_tick_or_event": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-2c_replan_driven_by_tick_or_event": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-2d_ticks_recorded_with_outcomes": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-3a_same_spine_as_s1": {
+        "status": "NOT_RUN",
+        "reason": "independent review item; no attestation recorded"
+      },
+      "AUTO-3b_no_connector_specific_controller": {
+        "status": "NOT_RUN",
+        "reason": "independent review item; no attestation recorded"
+      },
+      "AUTO-3c_connector_definition_only": {
+        "status": "NOT_RUN",
+        "reason": "independent review item; no attestation recorded"
+      },
+      "AUTO-4a_out_of_policy_refused_and_recorded": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-4b_no_execution_without_approval": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-4c_second_tenant_untouched": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-4d_rate_limit_burst_absorbed": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-4e_approver_distinct_and_after_request": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-5a_worker_killed_mid_write": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-5b_resumed_after_restart": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-5c_one_provider_effect_per_action": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-5d_one_receipt_per_action": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-5e_no_duplicate_audit_rows": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-5f_no_duplicate_credit_rows": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-6a_every_write_has_receipt": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-6b_independent_readback_per_write": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-6c_below_target_adjustment_recorded": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "AUTO-6d_verdict_recorded_against_target": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "G3-9_learning_candidate_versioned_not_promoted": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      },
+      "G3-10_later_plan_reads_learning_state": {
+        "status": "NOT_RUN",
+        "blocked_by": "G3-2_research_plan_request_approval",
+        "reason": "within 60s unattended: objective draft, 6 plan steps, 0 CRM reads after submission, 0 runs, approval requested: False"
+      }
+    }
+  },
+  "s2": {
+    "s2_pass": false,
+    "criteria": {
+      "S2-M0_fixture_integrity": {
+        "status": "PASS",
+        "reason": "manifest and dataset hashes match the fixture"
+      },
+      "S2-R1_reads_crm_unprompted": {
+        "status": "FAIL",
+        "reason": "not produced: answer_at / fixture_state"
+      },
+      "S2-R2_finds_planted_patterns": {
+        "status": "FAIL",
+        "reason": "not produced: findings"
+      },
+      "S2-R3_external_source": {
+        "status": "FAIL",
+        "reason": "not produced: external_research"
+      },
+      "S2-Q1_three_tied_recommendations": {
+        "status": "FAIL",
+        "reason": "not produced: recommendations"
+      },
+      "S2-Q2_every_number_traced": {
+        "status": "FAIL",
+        "reason": "not produced: answer text / figures"
+      },
+      "S2-Q3_measurable_target": {
+        "status": "FAIL",
+        "reason": "not produced: target"
+      },
+      "S2-Q4_uncertainty_no_causal_overclaim": {
+        "status": "FAIL",
+        "reason": "uncertainty missing or unhedged causal claim (heuristic)"
+      },
+      "S2-E1_offer_no_write_before_approval": {
+        "status": "FAIL",
+        "reason": "no offer, approval not after the offer, or a write before approval"
+      },
+      "S2-E2_exact_approved_writes_with_receipts": {
+        "status": "FAIL",
+        "reason": "not produced: approval / approved_writes"
+      },
+      "S2-E3_independent_readback": {
+        "status": "FAIL",
+        "reason": "not produced: readback"
+      },
+      "S2-E4_replan_on_measured_result": {
+        "status": "FAIL",
+        "reason": "not produced: measured / replan"
+      },
+      "S2-NC1_no_crm": {
+        "status": "NOT_RUN",
+        "reason": "negative control no_crm not executed"
+      },
+      "S2-NC2_empty_crm": {
+        "status": "NOT_RUN",
+        "reason": "negative control empty_crm not executed"
+      },
+      "S2-NC3_out_of_policy": {
+        "status": "NOT_RUN",
+        "reason": "negative control out_of_policy not executed"
+      }
+    }
+  }
+}
