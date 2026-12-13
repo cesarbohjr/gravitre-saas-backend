@@ -789,12 +789,11 @@ def _install_workflow_entity(
         steps,
         schema_version=config.schema_version or SCHEMA_VERSION,
     )
-    install_vars = asset.get("install_variables") if isinstance(asset.get("install_variables"), list) else []
-    declared = {
-        str(row.get("key") or "")
-        for row in install_vars
-        if isinstance(row, dict) and row.get("key")
-    }
+    # Same declared set as the install-ready gate: install variables, plus a Play's
+    # per-run runtime inputs ($TICKET_ID, ...), which are supplied at run time.
+    from app.marketplace.install_ready import _declared_install_keys
+
+    declared = _declared_install_keys(asset)
     assert_bindings_valid(definition, declared_parameters=declared)
     workflow_config = {"marketplaceAssetId": asset["id"]}
     if asset.get("asset_type") == "outcome_pack":
@@ -843,6 +842,7 @@ def _install_workflow_entity(
         environment_name=environment_name,
         steps=steps,
         created_by=actor_id,
+        declared_parameters=declared,
     )
 
     try:
@@ -853,6 +853,8 @@ def _install_workflow_entity(
             definition,
             environment_name=environment_name,
             actor_id=actor_id,
+            # A Play's writes run under approval: never install it with the zero-approval demo policy.
+            demo_execute_policy=asset.get("asset_type") != "play",
         )
     except Exception as exc:  # noqa: BLE001 — install must succeed even if versioning fails
         logger.warning(
@@ -2122,7 +2124,7 @@ def install_asset(
         install_variables=install_variables,
         checklist=connector_validation["checklist"],
     )
-    _increment_install_count(client, asset_id)
+    _increment_install_count(client, str(asset["id"]))
 
     write_audit_event(
         client,

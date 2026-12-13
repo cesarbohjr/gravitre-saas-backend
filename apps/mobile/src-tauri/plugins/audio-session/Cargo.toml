@@ -1,0 +1,14 @@
+[package]
+name = "tauri-plugin-gravitre-audio-session"
+version = "0.1.0"
+description = "The phone's audio session for Driving mode: car and Bluetooth routing, interruptions and route changes (Front-owned)"
+authors = ["Gravitre"]
+edition = "2021"
+publish = false
+links = "tauri-plugin-gravitre-audio-session"
+
+[dependencies]
+tauri = { version = "2", default-features = false }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

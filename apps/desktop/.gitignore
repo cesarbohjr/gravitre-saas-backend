@@ -8,3 +8,4 @@ src-tauri/icons/ios
 *.log
 
 e2e/results/
+src-tauri/tauri.qa-csp.conf.json

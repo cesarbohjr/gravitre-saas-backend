@@ -144,6 +144,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states. 
 |---|---|
 | **Web routes** | `/approvals`, `/trust-safety`, run page (execute, in-graph, batch), `/assignments/[id]` review, Home quick Approve |
 | **Desktop** | Approvals view (undo window and recovery) |
+| **Phone** | Approvals list and detail; `gravitre://open?view=appr&select=<id>` opens one approval, asking before any workspace switch (`51b40e03`, U: `open-link.test.tsx`) |
 | **Roles and gates** | Decide needs `approve_writes`; members without it see no decide controls; a 403 removes them |
 | **UI states and claims** | An unconfirmed decision is held on every surface with no second Approve. A refusal keeps Core's reason. Focus is kept and the change announced. |
 | **Evidence** | U: 11 web unit files; desktop `store-approval-recovery`. LR: `approval-unconfirmed`, `run-approval-unconfirmed`, `assignment-approval-unconfirmed`. AH: NOT RUN. |
@@ -156,6 +157,7 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states. 
 |---|---|
 | **Web routes** | `/assignments`, `/assignments/[id]`, `/assignments/new`, `/lite/*` |
 | **Desktop** | Assignments view |
+| **Phone** | Assignments list and detail; `gravitre://open?view=assign&select=<id>` opens one assignment, same rules (`51b40e03`, U: `open-link.test.tsx`) |
 | **Roles and gates** | Read pinned to the workspace; edit and push per role |
 | **UI states and claims** | An unconfirmed push is held across reloads and tabs. A later delivery time from Core is shown but doesn't release the hold. A refusal says nothing was pushed. |
 | **Evidence** | U: lib 7 plus page tests. LR: `assignment-push-hold`, `-safeguard`, `-read-push` (24 checks). AH: NOT RUN. |

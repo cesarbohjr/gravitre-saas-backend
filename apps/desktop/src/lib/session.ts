@@ -19,7 +19,17 @@ const PENDING_KEY = "gravitre.desktop.signin"
 /** A sign-in started here is only accepted for this long; the screen says it timed out after that. */
 export const PENDING_TTL_MS = 5 * 60 * 1000
 
-const API_HOSTS = [/^gravitre\.app$/, /\.gravitre\.app$/, /\.up\.railway\.app$/, /^localhost$/, /^127\.0\.0\.1$/]
+/**
+ * The origins a production build may send sign-in material and tokens to come from the build profile
+ * alone: its API (`PRODUCTION_PROFILE.apiBase`) and, for links to the web app, gravitre.app or
+ * www.gravitre.app. No wildcard. A QA build accepts only its own QA origins. A local backend
+ * (localhost / 127.0.0.1) is accepted only in a development build (`tauri dev`, vite dev), never in a
+ * release build: Vite sets `import.meta.env.DEV` to false there.
+ */
+const PRODUCTION_APP_ORIGINS: readonly string[] = [PRODUCTION_PROFILE.appBase, "https://www.gravitre.app"]
+const DEV_BUILD = ((import.meta as { env?: Record<string, unknown> }).env?.DEV) === true
+
+export type OriginOptions = { dev?: boolean }
 
 type Tokens = { accessToken: string; refreshToken: string }
 type StoredSession = Partial<DesktopSession> & { storageGeneration?: string }
@@ -52,14 +62,12 @@ function readStored(): StoredSession | null {
 
 /**
  * Whether a stored session was made for this build's origins. A QA app keeps only sessions for its
- * own QA origins; production keeps only origins its sign-in accepts. Anything else, such as a session
+ * own QA origins; production keeps only its profile's origins (local ones in a development build only). Anything else, such as a session
  * a production-profile build left in the QA app's store, is never used.
  */
-export function belongsTo(meta: Partial<DesktopSession>, profile: DesktopProfile): boolean {
+export function belongsTo(meta: Partial<DesktopSession>, profile: DesktopProfile, opts: OriginOptions = {}): boolean {
   if (!meta.apiBase) return false
-  if (profile.name === "qa") return meta.apiBase === profile.apiBase && (!meta.appBase || meta.appBase === profile.appBase)
-  const ok = (v: string) => allowedBase(v, "") === v
-  return ok(meta.apiBase) && (!meta.appBase || ok(meta.appBase))
+  return isApprovedApiBase(meta.apiBase, profile, opts) && (!meta.appBase || isApprovedAppBase(meta.appBase, profile, opts))
 }
 
 function complete(meta: Partial<DesktopSession>, tokens: Partial<Tokens>, profile: DesktopProfile): DesktopSession | null {
@@ -285,21 +293,34 @@ export function formatCode(code: string): string {
   return code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code
 }
 
-function allowedBase(value: string, fallback: string): string {
+/** The value itself when it is exactly an origin (no path, query, credentials or trailing slash). */
+function exactOrigin(value: string): URL | null {
   try {
     const url = new URL(value)
-    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1"
-    if (url.protocol !== "https:" && !local) return fallback
-    if (!API_HOSTS.some((re) => re.test(url.hostname))) return fallback
-    return url.origin
+    return url.origin === value ? url : null
   } catch {
-    return fallback
+    return null
   }
 }
 
-/** Whether an origin is one this app may send tokens to (the same rule the sign-in link uses). */
-export function isAllowedBase(value: string): boolean {
-  return allowedBase(value, "") === value
+function isLocalOrigin(url: URL): boolean {
+  return (url.protocol === "http:" || url.protocol === "https:") && (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+}
+
+/** Whether this build may send sign-in material and tokens to an API origin. */
+export function isApprovedApiBase(value: string, profile: DesktopProfile, opts: OriginOptions = {}): boolean {
+  const url = exactOrigin(value)
+  if (!url) return false
+  if (profile.name === "qa") return value === profile.apiBase
+  return value === profile.apiBase || ((opts.dev ?? DEV_BUILD) && isLocalOrigin(url))
+}
+
+/** Whether this build may open the web app at an origin (it is never sent tokens). */
+export function isApprovedAppBase(value: string, profile: DesktopProfile, opts: OriginOptions = {}): boolean {
+  const url = exactOrigin(value)
+  if (!url) return false
+  if (profile.name === "qa") return value === profile.appBase
+  return value === profile.appBase || PRODUCTION_APP_ORIGINS.includes(value) || ((opts.dev ?? DEV_BUILD) && isLocalOrigin(url))
 }
 
 // Sign-in links carry Core's single-use handoff id, never a token: see ./handoff.ts.

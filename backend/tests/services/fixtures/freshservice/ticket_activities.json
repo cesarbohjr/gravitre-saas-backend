@@ -1,0 +1,25 @@
+{
+  "_source": "Freshservice API v2, View all Ticket Activities: GET /api/v2/tickets/{id}/activities. Not checked against Freshservice's own docs (not reachable from the build environment). The envelope and fields match two published clients: tap-freshservice 0.12.0 (TicketActivitiesStream: path /tickets/{ticket_id}/activities, records $.activities[*], fields created_at, actor {id, name}, content, sub_contents) and mcp-freshservice 2.1.0 (list_ticket_activities: GET {domain}/api/v2/tickets/{id}/activities). The tap types sub_contents as a string; this fixture uses a list of strings, so treat that field's type as unverified. Values synthetic. Gravitre's executor passes the envelope through and reads no field of it.",
+  "activities": [
+    {
+      "actor": {
+        "id": 1000000002,
+        "name": "Synthetic Technician"
+      },
+      "content": " added a private note",
+      "sub_contents": [
+        "Waiting on the requester to confirm the laptop model."
+      ],
+      "created_at": "2026-12-08T17:30:00Z"
+    },
+    {
+      "actor": {
+        "id": 1000000001,
+        "name": "Synthetic Requester"
+      },
+      "content": " created the ticket",
+      "sub_contents": [],
+      "created_at": "2026-12-08T16:00:00Z"
+    }
+  ]
+}

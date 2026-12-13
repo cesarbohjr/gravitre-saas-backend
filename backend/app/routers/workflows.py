@@ -109,7 +109,7 @@ from app.connectors.repository import get_connector
 from app.operators.repository import get_operator
 from app.rag.ingest import get_source
 from app.services.goal_service import GoalService, get_goal_service
-from app.plays.workflow_bindings import play_binding_for_workflow
+from app.plays.workflow_bindings import stored_play_binding
 from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
 from app.workflows.builder_sync import (
     definition_to_builder_nodes,
@@ -576,7 +576,9 @@ def _workflow_names_for_ids(client, org_id: str, workflow_ids: list[str]) -> dic
     return names
 
 
-def _run_step_out(s: dict) -> dict:
+def _run_step_out(s: dict, interrupted: dict[str, str] | None = None) -> dict:
+    from app.workflows.step_attempts import attempt_fields
+
     return {
         "id": str(s["id"]),
         "nodeId": str(s.get("node_id")) if s.get("node_id") else None,
@@ -591,6 +593,8 @@ def _run_step_out(s: dict) -> dict:
         "inputSnapshot": s.get("input_snapshot"),
         "outputSnapshot": s.get("output_snapshot"),
         "isRetryable": bool(s.get("is_retryable")),
+        # Additive, read-only: an earlier attempt a later one replaced (status stays as stored).
+        **attempt_fields(s.get("id"), interrupted or {}),
     }
 
 
@@ -1736,8 +1740,12 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
 
     play_binding = None
     if body.play_key:
-        play_binding = play_binding_for_workflow(
-            wf,
+        # Read the binding where it is written (workflow_defs.config). ``wf`` may
+        # be the contract row, whose config never carries a Marketplace Play's binding.
+        play_binding = stored_play_binding(
+            client,
+            org_id,
+            workflow_id,
             expected_play_key=body.play_key,
         )
         if play_binding is None:
@@ -1951,14 +1959,21 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             )
             if reviewer is not None and objective_claim is not None and sdef["type"] == "invoke_tool":
                 action = (sdef.get("config") or {}).get("action")
-                if action and step and step.get("status") == "pending" and str(step.get("run_id")) == run_id:
-                    from app.services.pending_goal_recommendation import PendingGoalStep
+                from app.services.catalog_write_authority import (
+                    invoke_action_requires_write_approval,
+                )
+                from app.services.pending_goal_recommendation import PendingGoalStep
+
+                # Only governed writes are review candidates; reads never are.
+                eligible = bool(action) and invoke_action_requires_write_approval(action)
+                if eligible and step and step.get("status") == "pending" and str(step.get("run_id")) == run_id:
                     pending_targets.append(PendingGoalStep(
                         org_id, current_user["user_id"], environment_name, objective_environment_id,
                         objective_claim.objective_id, objective_claim.revision, objective_claim.run_id,
                         workflow_id, workflow_version_id, run_hash, run_id, str(step["id"]), sdef["id"], action,
                     ))
-        if len(pending_targets) == 1 and sum(s["type"] == "invoke_tool" for s in steps_def) == 1:
+        # Exactly one eligible write is offered on its own pending row; zero or several stay unresolved.
+        if len(pending_targets) == 1:
             from app.services.pending_goal_recommendation import receive_pending_recommendation
             try:
                 await receive_pending_recommendation(client, reviewer, pending_targets[0])
@@ -4484,7 +4499,10 @@ async def get_run(
         "parameters": params,
         "definitionSnapshot": snapshot,
     }
-    return {"run": run_out, "steps": [_run_step_out(s) for s in steps]}
+    from app.workflows.step_attempts import interrupted_attempts
+
+    interrupted = interrupted_attempts(run.get("status"), steps)
+    return {"run": run_out, "steps": [_run_step_out(s, interrupted) for s in steps]}
 
 
 @runs_router.get("")

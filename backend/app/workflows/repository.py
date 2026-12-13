@@ -496,6 +496,55 @@ def create_step(
     return dict(r.data[0])
 
 
+class StepClaimConflict(RuntimeError):
+    """Another executor claimed this step's pre-created row first; this one must not run it."""
+
+
+def claim_pending_step(
+    client: Client,
+    *,
+    run_id: str,
+    org_id: str,
+    step_id: str,
+    step_type: str,
+    started_at: str,
+) -> dict | None:
+    """Claim the run's pre-created ``pending`` row for this step, if there is one.
+
+    The execute route creates one ``pending`` row per definition step before the
+    run is approved, and step-scoped records (Nexus observed lineage) attach to
+    that row. The graph runtime must execute on the same row instead of
+    inserting another one. The claim is a conditional update, so exactly one
+    executor wins; a loser gets ``StepClaimConflict`` and must not run the step.
+    Returns ``None`` when the run has no pending row for the step (the caller
+    inserts one, as before).
+    """
+    rows = (
+        client.table("workflow_steps")
+        .select("id")
+        .eq("run_id", run_id)
+        .eq("org_id", org_id)
+        .eq("step_id", step_id)
+        .eq("step_type", step_type)
+        .eq("status", "pending")
+        .order("step_index")
+        .limit(1)
+        .execute()
+    ).data or []
+    if not rows:
+        return None
+    claimed = (
+        client.table("workflow_steps")
+        .update({"status": "running", "started_at": started_at})
+        .eq("id", rows[0]["id"])
+        .eq("status", "pending")
+        .execute()
+    ).data or []
+    if not claimed:
+        raise StepClaimConflict(f"step {step_id} of run {run_id} was claimed by another executor")
+    return dict(claimed[0])
+
+
 def update_step(
     client: Client,
     step_uuid: str,
@@ -539,17 +588,14 @@ def get_run_with_steps(
     client: Client,
     org_id: str,
     run_id: str,
-    environment_name: str = "default",
+    environment_name: str | None = "default",
 ) -> dict | None:
-    r = (
-        client.table("workflow_runs")
-        .select("*")
-        .eq("id", run_id)
-        .eq("org_id", org_id)
-        .eq("environment", environment_name)
-        .limit(1)
-        .execute()
-    )
+    """Load a run and its steps. ``environment_name=None`` finds the run in whichever environment it is stored
+    (the org filter still applies); only the queue worker, whose job carries no environment, passes it."""
+    q = client.table("workflow_runs").select("*").eq("id", run_id).eq("org_id", org_id)
+    if environment_name is not None:
+        q = q.eq("environment", environment_name)
+    r = q.limit(1).execute()
     if not r.data or len(r.data) == 0:
         return None
     run = dict(r.data[0])

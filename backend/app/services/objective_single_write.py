@@ -1,0 +1,163 @@
+"""Lineage rule for a prepared Objective whose frozen plan has exactly one governed write.
+
+A write from a prepared Objective (``_core_objective_binding`` in the run's sealed
+definition) normally needs an observed planner handoff for its step: Nexus reviews a
+2-5 option shortlist of the plan's governed writes and registers the handoff. A plan
+with only **one** governed write has no shortlist, so Nexus review does not apply and
+no handoff can ever exist (founder decision, issue #638 comments 7662938778 and
+7663005512: "N/A (one governed write in the catalog)", never a Nexus pass).
+
+This module decides that narrow case from server-side state only. It is **not** a
+fallback for an absent or failing reviewer. A multi-option plan with no handoff
+still refuses, whatever the reviewer's state. Every condition below must hold:
+
+* the sealed binding names this org, a scope, and exactly this write action;
+* the run is an Objective run, approved, requiring at least one approval, and holds
+  an approval from someone other than its requester; its sealed revision is current;
+* the frozen plan revision (``goal_plans``) belongs to the sealed Objective and
+  environment and offers exactly one distinct ready ``(playKey, governed write)``
+  option, which is this Play and this action (the reviewer's shortlist counting);
+* the run's sealed graph has exactly one governed write step, and it is this step.
+
+When it holds, :func:`record_single_write_exemption` writes the decision to
+``audit_events`` for the run before anything is dispatched. If that record cannot
+be written the caller refuses, so a waived lineage check is never silent.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from typing import Any
+
+REASON = "single_eligible_governed_write"
+AUDIT_ACTION = "objective.nexus_review.not_applicable"
+
+
+def _rows(response: Any) -> list[dict[str, Any]]:
+    data = getattr(response, "data", None)
+    return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
+
+
+def _governed(action: Any) -> bool:
+    from app.services.catalog_write_authority import (
+        invoke_action_requires_write_approval,
+    )
+
+    return isinstance(action, str) and bool(action) and invoke_action_requires_write_approval(action)
+
+
+def plan_write_options(plan: dict[str, Any]) -> set[tuple[str, str]]:
+    """Distinct ready ``(playKey, governed write action)`` options in one frozen plan revision."""
+    options: set[tuple[str, str]] = set()
+    for step in plan.get("proposed_steps") or []:
+        if not isinstance(step, dict) or step.get("status") != "ready" or not step.get("playKey"):
+            continue
+        actions = step.get("capabilityActions") if isinstance(step.get("capabilityActions"), dict) else {}
+        options.update((str(step["playKey"]), a) for a in actions.values() if _governed(a))
+    return options
+
+
+def _graph_writes(definition: dict[str, Any]) -> list[tuple[str, str]]:
+    from app.services.canvas_write_gate import (
+        _invoke_action_from_step,
+        _iter_definition_steps,
+    )
+
+    seen: dict[str, str] = {}
+    for step in _iter_definition_steps(definition):
+        action = _invoke_action_from_step(step)
+        if _governed(action):
+            seen.setdefault(str(step.get("id") or ""), str(action))
+    return list(seen.items())
+
+
+def single_write_exemption(client: Any, org_id: str, run_row: dict[str, Any] | None, *,
+                           run_id: str, step_key: str, action: str) -> dict[str, Any] | None:
+    """The evidence that this write is the plan's only governed write, or None (keep refusing)."""
+    from app.services.objective_review_eligibility import (
+        is_objective_run,
+        objective_revision_current,
+    )
+
+    if not isinstance(run_row, dict) or not run_id or not step_key or not _governed(action):
+        return None
+    definition = run_row.get("definition_snapshot")
+    marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
+    scope = marker.get("scope") if isinstance(marker, dict) else None
+    if (not isinstance(scope, dict) or marker.get("version") != 1 or marker.get("action") != action
+            or str(scope.get("org_id") or "") != str(org_id)):
+        return None
+    objective_id, revision_id = str(scope.get("objective_id") or ""), str(scope.get("revision_id") or "")
+    environment_id, play_key = str(scope.get("environment_id") or ""), str(scope.get("play_key") or "")
+    if not (objective_id and revision_id and environment_id and play_key):
+        return None
+
+    # Separate human approval: approved, at least one required, from someone other than the requester.
+    if (not is_objective_run(run_row) or str(run_row.get("approval_status") or "").lower() != "approved"
+            or int(run_row.get("required_approvals") or 0) < 1):
+        return None
+    runs = _rows(client.table("workflow_runs").select("id,org_id,triggered_by")
+                 .eq("id", run_id).eq("org_id", org_id).limit(2).execute())
+    if len(runs) != 1:
+        return None
+    requester = str(runs[0].get("triggered_by") or "")
+    approvals = _rows(client.table("run_approvals").select("approver_id,status").eq("run_id", run_id).execute())
+    reviewers = sorted({str(a.get("approver_id")) for a in approvals
+                        if a.get("status") == "approved" and a.get("approver_id")
+                        and str(a.get("approver_id")) != requester})
+    if not requester or not reviewers:
+        return None
+    if not objective_revision_current(client, org_id, run_row):
+        return None
+
+    # The frozen plan: this Objective and environment, exactly one governed write option, and it is this one.
+    plans = _rows(client.table("goal_plans").select("id,org_id,goal_id,proposed_steps,estimated_impact")
+                  .eq("id", revision_id).eq("org_id", org_id).limit(2).execute())
+    if len(plans) != 1 or str(plans[0].get("goal_id") or "") != objective_id:
+        return None
+    plan = plans[0]
+    impact = plan.get("estimated_impact") if isinstance(plan.get("estimated_impact"), dict) else {}
+    if str(impact.get("environmentId") or "") != environment_id:
+        return None
+    if plan_write_options(plan) != {(play_key, action)}:
+        return None
+
+    # The sealed graph: exactly one governed write step, and it is the step being dispatched.
+    if _graph_writes(definition) != [(step_key, action)]:
+        return None
+
+    digest = hashlib.sha256(json.dumps(
+        ["plan-steps/v1", revision_id, plan.get("proposed_steps")], sort_keys=True, default=str,
+    ).encode()).hexdigest()
+    return {"reason": REASON, "objective_id": objective_id, "revision_id": revision_id,
+            "environment_id": environment_id, "play_key": play_key, "action": action,
+            "step_key": step_key, "run_id": run_id, "approvers": reviewers, "plan_steps_digest": digest,
+            "nexus_review": "not_applicable"}
+
+
+def waiver_record_id(org_id: str, exemption: dict[str, Any]) -> str:
+    """Deterministic audit row id for one waiver decision (stable across worker restarts)."""
+    key = json.dumps(["objective-single-write-waiver/v1", str(org_id), exemption.get("run_id"),
+                      exemption.get("step_key"), exemption.get("action"), exemption.get("plan_steps_digest")],
+                     separators=(",", ":"))
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, key))
+
+
+def record_single_write_exemption(client: Any, org_id: str, actor_id: str | None,
+                                  exemption: dict[str, Any]) -> bool:
+    """Record the decision on the run before dispatch. False if it could not be written (caller refuses)."""
+    actor = str(actor_id or "") or (exemption.get("approvers") or [""])[0]
+    if not actor:
+        return False
+    try:
+        # One decision per run/step/action/plan: a resumed worker re-entering the write path (kill/restart)
+        # re-derives the same exemption and must not record a second waiver. Different evidence -> new id.
+        client.table("audit_events").upsert({
+            "id": waiver_record_id(org_id, exemption),
+            "org_id": org_id, "action": AUDIT_ACTION, "resource_type": "workflow_run",
+            "resource_id": exemption["run_id"], "actor_id": actor, "metadata": exemption,
+        }, on_conflict="id", ignore_duplicates=True).execute()
+    except Exception:  # noqa: BLE001 - an unrecorded waiver must not dispatch
+        return False
+    return True

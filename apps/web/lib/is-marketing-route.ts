@@ -17,6 +17,7 @@ const MARKETING_EXACT = new Set([
   "/download",
   "/forgot-password",
   "/privacy",
+  "/delete-account",
   "/terms",
   "/security",
   "/api", // marketing /api page (not /api/* backend routes)

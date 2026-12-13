@@ -15,6 +15,7 @@ export const VOICE_TOO_SHORT = "That was too short. Tap Talk, speak, then tap Se
 export const VOICE_NOT_HEARD = "Didn't catch that. Tap Talk and try again."
 export const VOICE_NOT_PLAYED = "Couldn't play the answer. It's written above."
 export const VOICE_MIC_BLOCKED = "Gravitre can't use the microphone. Allow it in your phone's settings."
+export const VOICE_MIC_LOST = "The microphone stopped, so nothing was sent. Tap Talk to try again."
 /** Continuing an Ask conversation by voice, but its messages couldn't be read: Talk won't add to it blind. */
 export const voiceNotContinued = (title: string) => `Couldn't load "${title}", so Talk will start a new conversation.`
 
@@ -53,13 +54,14 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
   const stateRef = useRef(state)
   stateRef.current = state
   const recorder = useRef<MediaRecorder | null>(null)
-  const chunks = useRef<Blob[]>([])
   const stream = useRef<MediaStream | null>(null)
   const audio = useRef<HTMLAudioElement | null>(null)
   const convRef = useRef<string | null>(null)
   const convTitle = useRef<string>(continuing?.title ?? "")
   const history = useRef<{ role: "user" | "assistant"; text: string }[]>([])
   const turn = useRef(0)
+  /** Bumped whenever a recording is dropped, so a microphone that is granted late knows it's stale. */
+  const capture = useRef(0)
 
   useEffect(() => onConnectivity(setOnline), [])
 
@@ -109,9 +111,14 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
   }
   /** Stops recording without sending what was recorded. */
   const dropRecording = () => {
-    if (recorder.current?.state === "recording") {
-      recorder.current.onstop = () => releaseMic()
-      recorder.current.stop()
+    capture.current++
+    const rec = recorder.current
+    recorder.current = null
+    if (rec?.state === "recording") {
+      // Its events may still arrive after a newer capture starts: they belong to nobody now.
+      rec.ondataavailable = null
+      rec.onstop = null
+      rec.stop()
     }
     releaseMic()
   }
@@ -212,18 +219,39 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
       setReason(VOICE_OFFLINE)
       return
     }
+    const mine = ++capture.current
     try {
       const media = await navigator.mediaDevices.getUserMedia({ audio: true })
+      // Permission can arrive after Talk was left, backgrounded or the workspace changed:
+      // free that microphone straight away and start nothing.
+      if (mine !== capture.current || !stillCurrent()) {
+        media.getTracks().forEach((t) => t.stop())
+        return
+      }
       stream.current = media
+      // If the phone takes the microphone away mid-recording, drop what was heard.
+      // Only this capture's own stream counts: a track from an earlier capture
+      // that ends late must not stop a newer one.
+      for (const track of media.getTracks()) {
+        track.addEventListener?.("ended", () => {
+          if (stream.current !== media || stateRef.current !== "listening") return
+          dropRecording()
+          setReason(VOICE_MIC_LOST)
+          setState("idle")
+        })
+      }
       const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t))
       const rec = new MediaRecorder(media, type ? { mimeType: type } : undefined)
-      chunks.current = []
+      // This capture's own samples: a late event from an earlier recorder can't add to them.
+      const own: Blob[] = []
       rec.ondataavailable = (e) => {
-        if (e.data.size) chunks.current.push(e.data)
+        if (e.data.size) own.push(e.data)
       }
       rec.onstop = () => {
+        if (recorder.current !== rec) return
+        recorder.current = null
         releaseMic()
-        const blob = new Blob(chunks.current, { type: rec.mimeType || type || "audio/webm" })
+        const blob = new Blob(own, { type: rec.mimeType || type || "audio/webm" })
         if (blob.size < 1200) {
           setReason(VOICE_TOO_SHORT)
           setState("idle")
@@ -236,6 +264,7 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
       setReason(null)
       setState("listening")
     } catch {
+      if (mine !== capture.current || !stillCurrent()) return
       releaseMic()
       setReason(VOICE_MIC_BLOCKED)
       setState("idle")

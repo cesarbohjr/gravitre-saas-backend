@@ -67,6 +67,8 @@ class PlayBusinessResult:
     verification_method: str | None = None
     occurred_at: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    # The attested recommendation behind the write, when the run's lineage proves one.
+    recommendation_id: str | None = None
 
     @property
     def delta_value(self) -> float | None:
@@ -127,7 +129,7 @@ class PlayBusinessResult:
             "occurred_at": self.occurred_at,
             "recorded_at": now,
         }
-        return {
+        row = {
             "id": str(uuid4()),
             "org_id": self.org_id,
             "outcome_event": PLAY_BUSINESS_RESULT_EVENT,
@@ -147,6 +149,9 @@ class PlayBusinessResult:
             "metadata": metadata,
             "created_at": now,
         }
+        if self.recommendation_id:
+            row["recommendation_id"] = self.recommendation_id
+        return row
 
 
 def record_play_business_result(client: Any, result: PlayBusinessResult) -> dict[str, Any]:

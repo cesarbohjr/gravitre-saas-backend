@@ -93,6 +93,10 @@ export function UserMenu() {
           <Icon name="ext" />
           Account on the web
         </button>
+        <button className="mi" role="menuitem" onClick={() => web("/delete-account")}>
+          <Icon name="ext" />
+          Delete account
+        </button>
         <div style={{ borderTop: "1px solid var(--bs)", margin: "6px 0" }} />
         <button className="mi" role="menuitem" onClick={signOut}>
           <Icon name="logout" />

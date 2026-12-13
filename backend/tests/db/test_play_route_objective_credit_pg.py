@@ -98,7 +98,7 @@ def _patch_entry_points(monkeypatch, client, settings):
                  "write_audit_event": noop}),
         (workflows, {"get_supabase_client": lambda *_: client, "get_plan_for_org": lambda *_: {},
                      "get_workflow_def": lambda *_: {"id": WF},
-                     "play_binding_for_workflow": lambda *_a, **_k: {"key": "sla-rescue", "version": "1"},
+                     "stored_play_binding": lambda *_a, **_k: {"key": "sla-rescue", "version": "1"},
                      "get_active_workflow_version": active, "validate_definition": lambda d: d,
                      "validate_execute_steps": lambda *_: None,
                      "enrich_vertical_workflow_parameters": lambda _o, _w, p, *_a, **_k: p,

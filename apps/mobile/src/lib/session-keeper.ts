@@ -1,4 +1,4 @@
-import { belongsTo, isAllowedBase, type DesktopSession } from "@companion/session"
+import { belongsTo, type DesktopSession } from "@companion/session"
 import { PRODUCTION_PROFILE, type PhoneProfile } from "./profile"
 import type { SecureStore } from "./secure-store"
 
@@ -10,8 +10,9 @@ export type Persistence = "secure" | "this_launch_only"
 const NAME = "session"
 
 /**
- * A stored session is used only if it is complete, its tokens go to origins sign-in accepts, and it
- * belongs to this build: a QA build keeps only sessions for its own QA origins (same rule as desktop).
+ * A stored session is used only if it is complete and its origins are this build's own (the build
+ * profile's API and web app; local ones in a development build only). A QA build keeps only
+ * sessions for its own QA origins (same rule as desktop).
  */
 function valid(value: unknown, profile: PhoneProfile): value is MobileSession {
   if (!value || typeof value !== "object") return false
@@ -20,8 +21,8 @@ function valid(value: unknown, profile: PhoneProfile): value is MobileSession {
     && typeof s.refreshToken === "string"
     && typeof s.orgId === "string" && s.orgId.length > 0
     && typeof s.environment === "string"
-    && typeof s.apiBase === "string" && (profile.name === "qa" || isAllowedBase(s.apiBase))
-    && typeof s.appBase === "string" && (profile.name === "qa" || isAllowedBase(s.appBase))
+    && typeof s.apiBase === "string"
+    && typeof s.appBase === "string"
     && belongsTo(s as Partial<MobileSession>, profile)
 }
 

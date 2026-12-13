@@ -213,6 +213,15 @@ def contract_row_to_legacy_def(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _missing_column_error(exc: Exception, column: str) -> bool:
+    """PostgREST PGRST204 ("Could not find the 'x' column") or Postgres 42703 for ``column``."""
+    message = str(exc)
+    lowered = message.lower()
+    named = f"'{column}'" in message or f'"{column}"' in message or f"column {column} " in lowered
+    return named and ("pgrst204" in lowered or "42703" in lowered or "could not find" in lowered
+                      or "does not exist" in lowered)
+
+
 def sync_legacy_workflow_to_contract(
     client: Any,
     *,
@@ -252,7 +261,15 @@ def sync_legacy_workflow_to_contract(
             row["version"] = version
         if created_by:
             row["created_by"] = created_by
-        client.table("workflows").upsert(row, on_conflict="id").execute()
+        try:
+            client.table("workflows").upsert(row, on_conflict="id").execute()
+        except Exception as exc:
+            # The published contract table has no `version` column; sending it made
+            # every mirror fail, so config (a Play binding) and graph edits never reached it.
+            if "version" not in row or not _missing_column_error(exc, "version"):
+                raise
+            row.pop("version")
+            client.table("workflows").upsert(row, on_conflict="id").execute()
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "schema_sync legacy->contract failed workflow_id=%s error=%s",

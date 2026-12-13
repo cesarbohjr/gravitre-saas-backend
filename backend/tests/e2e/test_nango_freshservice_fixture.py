@@ -173,11 +173,24 @@ def test_fixture_drives_connect_webhook_binding_and_one_write(stack, monkeypatch
     monkeypatch.setattr(desk, "enforce_rate_limit", lambda *_a, **_k: None)
     ctx = SimpleNamespace(client=stack.client, org_id=ORG, environment_name=ENV, connector_id=None,
                           settings=stack.settings, run_id="run-m1", actor_id="owner-1")
+    # The SLA Rescue Play's evidence steps, through the real executors: step 0 reads the
+    # ticket, step 1 reads its activity (the route Integration's M1 run reached first).
+    read = {"connector_id": connector_id, "ticket_id": 4242}
+    ticket = desk._freshservice_tickets_get(ctx, {**read, "include": "stats"})
+    assert ticket.success and ticket.data["ticket"]["id"] == 4242
+    activity = desk._freshservice_ticket_activities(ctx, dict(read))
+    assert activity.success and activity.data["ticket_id"] == "4242"
+    assert activity.data["activities"] == fixture._load("ticket_activities.json")["activities"]
+
     params = {"connector_id": connector_id, "ticket_id": 4242, "status": 4}
     verified = desk.verify_freshservice_write_binding(ctx, dict(params), _binding(connector_id))
     assert (verified["connector_id"], verified["account"]) == (connector_id, "acme-msp")
     assert [str(verified[k]) for k in ("ticket_id", "workspace_id", "client_id")] == ["4242", "7", "9"]
-    assert [r["ticket_id"] for r in stack.state.snapshot()["reads"]] == [4242]
+    reads = stack.state.snapshot()["reads"]
+    assert [(r["resource"], r["ticket_id"]) for r in reads] == [
+        ("ticket", 4242), ("activities", 4242), ("ticket", 4242)]
+    assert {r["connection_id"] for r in reads} == {authorized["connection_id"]}
+    assert stack.state.snapshot()["writes"] == []  # evidence reads never write
     result = desk._freshservice_ticket_update_status(ctx, dict(params))
     assert result.success and result.data["ticket"]["status"] == 4
     snap = stack.state.snapshot()
@@ -202,6 +215,30 @@ def test_fixture_requires_the_disposable_secret_and_known_connection(stack):
     unknown = httpx.put(f"{stack.nango}/proxy/api/v2/tickets/4242", json={"status": 4}, timeout=10, headers={
         "Authorization": f"Bearer {SECRET}", "Connection-Id": "nope", "Provider-Config-Key": "freshservice"})
     assert unknown.status_code == 404
+    assert stack.state.snapshot()["writes"] == []
+
+
+def test_activities_route_needs_the_secret_and_an_authorized_connection(stack):
+    started = httpx.post(f"{stack.api}/api/connectors/managed-auth/freshservice/session", timeout=30,
+                         json={"name": "Service desk", "connectionConfig": {"subdomain": "acme-msp"}})
+    connection_id = _operator(stack.nango, "/_fixture/authorize",
+                              {"token": started.json()["sessionToken"]})["connection_id"]
+    url = f"{stack.nango}/proxy/api/v2/tickets/{{}}/activities"
+    good = {"Authorization": f"Bearer {SECRET}", "Connection-Id": connection_id,
+            "Provider-Config-Key": "freshservice"}
+    assert httpx.get(url.format(4242), timeout=10, headers={**good, "Authorization": "Bearer other"}
+                     ).status_code == 401
+    assert httpx.get(url.format(4242), timeout=10, headers={**good, "Connection-Id": "nope"}).status_code == 404
+    assert stack.state.snapshot()["reads"] == []  # refused before anything is recorded
+    assert httpx.get(url.format(9999), timeout=10, headers=good).status_code == 404
+    served = httpx.get(url.format(4242), timeout=10, headers=good)
+    assert served.status_code == 200
+    assert served.json() == {"activities": fixture._load("ticket_activities.json")["activities"]}
+    snap = stack.state.snapshot()
+    assert [(r["resource"], r["ticket_id"]) for r in snap["reads"]] == [("activities", 9999), ("activities", 4242)]
+    assert snap["writes"] == []
+    # Only GET: the activities path is not a write route.
+    assert httpx.put(url.format(4242), json={"status": 4}, timeout=10, headers=good).status_code == 404
     assert stack.state.snapshot()["writes"] == []
 
 

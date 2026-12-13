@@ -14,9 +14,15 @@ Three kinds of evidence are kept apart. A Linux QA check is never signing eviden
 | Platform | Done locally (unsigned, Front) | Next runnable check, exact command | Blocked by |
 |---|---|---|---|
 | Linux (QA package) | `Gravitre QA_0.4.1_amd64.deb`, sha256 `7e59015649efcefc0419ac24a80b339a80e0a2c22efdcd62e75eac5b2fc1db80` (`b8da6233`). Labelling, update channel, CSP, signed-out zero-egress launch. Uninstall flag on the built binary (below). Integration: install and Desktop→Web continuity (7658596149) | Signed-in update request on the QA feed (Integration's signed-in run) | A signed-in QA session (Integration's lane) |
-| Windows | Hook config and `/UPDATE` guard (node test); flag logic (Rust tests) | On a Windows 10/11 x64 build host: `pnpm tauri build --bundles nsis --config src-tauri\tauri.qa.conf.json` (QA env as in Two apps), install on a clean VM, then the Windows table below | Windows build host and clean VMs |
-| macOS | Flag logic (Rust tests) | On a macOS 13+ host with Xcode CLT: `pnpm tauri build --bundles app,dmg --target universal-apple-darwin --config src-tauri/tauri.qa.conf.json`, then `codesign -dv` (expect unsigned) and the macOS table below | macOS host and Apple silicon and Intel devices |
+| Windows | Hook config and `/UPDATE` guard (node test); flag logic (Rust tests) | On a Windows 10/11 x64 build host: `node qa/qa-csp.mjs --out src-tauri/tauri.qa-csp.conf.json`, then `pnpm tauri build --bundles nsis --config src-tauri\tauri.qa.conf.json --config src-tauri\tauri.qa-csp.conf.json` (QA env as in Two apps), install on a clean VM, then the Windows table below | Windows build host and clean VMs |
+| macOS | Flag logic (Rust tests) | On a macOS 13+ host with Xcode CLT: `pnpm tauri build --bundles app,dmg --target universal-apple-darwin --config src-tauri/tauri.qa.conf.json --config "$(node qa/qa-csp.mjs)"`, then `codesign -dv` (expect unsigned) and the macOS table below | macOS host and Apple silicon and Intel devices |
 | iOS / Android phone | Lifecycle harness: 5 cases pass in the browser tier only (`82e91a59`) | `pnpm qa:native-lifecycle -- --platform ios` / `--platform android` | iOS: macOS host with Xcode and `simctl`, `src-tauri/gen/apple`. Android: SDK, NDK, `adb`, emulator, `/dev/kvm`. And a native driver for the harness |
+
+**Companion sign-in compatibility (desktop and phone; Core acceptance [7663027478](https://github.com/cesarbohjr/gravitre-saas-backend/issues/638#issuecomment-7663027478) of `7a0e60b35`).** Core accepted the sign-in hardening after a read-only review: desktop 46 and phone 22 targeted checks passed, and the negative control failed 22 of 24. These notes apply to every desktop and phone release from `7a0e60b35` on:
+- **An approved API origin change needs coordinated app and web sequencing.** Production builds accept only the API origin named in their build profile, compared exactly. If the web app's connect link ever switches `api_base` to a new origin (for example `https://api.gravitre.app`, already defined in `apps/web/lib/public-urls.ts`), every shipped build that doesn't name it refuses every sign-in link. Order: ship desktop and phone builds whose profile names the new origin, wait until they are the supported versions, and only then switch the web connect link. Until then the web app keeps sending the current origin. Changing a hostname is a separate, approved release step and is not part of this note.
+- **A one-time re-sign-in may be required.** On the first launch of a build from `7a0e60b35` on, an install whose stored session names an origin the profile doesn't approve is signed out once and asked to sign in again. This covers another `*.gravitre.app` or `*.up.railway.app` host, or localhost in a release build. This is intended. Support copy should expect it.
+- **The origin match is exact.** An upper-case host or an explicit `:443` is refused. The web app sends a normalized origin today, so there is no current impact.
+- **Not covered by this acceptance, still held:** Driving activation, and native device and server acceptance. CSP (D-2) was decided by the founder on 2026-12-13 and applied afterwards (see "Content security policy" below).
 
 **Signature and notarization evidence (release owner, all NOT RUN).** Windows needs Authenticode signing with `Get-AuthenticodeSignature` showing `Valid`, and the tamper check failing. macOS needs Developer ID signing, notarization and stapling, with `spctl -a -vv` showing "Notarized Developer ID". These rows are filled only from a signed build, never from the Linux QA checks above.
 
@@ -81,7 +87,7 @@ What changes from today:
 
 | | Production | QA |
 |---|---|---|
-| Build | `pnpm tauri build` | `pnpm tauri build --config src-tauri/tauri.qa.conf.json` with `VITE_GRAVITRE_QA_APP_BASE` and `VITE_GRAVITRE_QA_API_BASE` (https, not production) |
+| Build | `pnpm tauri build` | `pnpm tauri build --config src-tauri/tauri.qa.conf.json --config "$(node qa/qa-csp.mjs)"` with `VITE_GRAVITRE_QA_APP_BASE` and `VITE_GRAVITRE_QA_API_BASE` (https, not production). The second config is the QA content security policy; without it the build keeps the production policy and reaches no QA origin |
 | Identifier / name | `app.gravitre.desktop` / Gravitre | `app.gravitre.desktop.qa` / Gravitre QA |
 | Callback scheme | `gravitre://` | `gravitre-qa://` |
 | Credential store entry | service `app.gravitre.desktop`, account `session` | service `app.gravitre.desktop.qa`, account `session` |
@@ -89,6 +95,14 @@ What changes from today:
 
 A package whose build profile doesn't match its identifier shows "This build can't start" and makes
 no request. A QA app discards a session stored for other origins without reading its tokens.
+
+## Content security policy (CSP D-2, founder decision 2026-12-13)
+
+- **Production** (`src-tauri/tauri.conf.json` `csp`): `connect-src 'self' https://gravitre.app https://www.gravitre.app https://gravitre-saas-backend-production.up.railway.app`. No localhost and no wildcards. The `*.supabase.co` and `api.github.com` entries were removed too: nothing in the desktop webview connects to them (the updater runs in Rust, which the CSP doesn't govern).
+- **`tauri dev`** (`devCsp`): the same, plus `http://localhost:*` and `ws://localhost:*`. Tauri never applies `devCsp` to a built app.
+- **QA builds:** `qa/qa-csp.mjs` writes a policy naming exactly the build's two QA origins (https, not production, no credentials in the URL). It refuses to run without them. A QA build made without it keeps the production policy and reaches no QA origin, so it fails closed. The phone uses the same rule (`apps/mobile/qa/qa-csp.mjs`).
+- **Tests:** `src/__tests__/csp-profiles.test.ts` (desktop) and `apps/mobile/src/__tests__/csp-profiles.test.ts` (phone).
+- **Not yet run:** a desktop package with the narrowed policy. The Linux QA package evidence above (`b8da6233`) predates this change. The next QA package must be built with the QA policy step.
 
 ## Prerequisites (all owned by the release owner unless noted)
 
@@ -110,7 +124,8 @@ pnpm install --frozen-lockfile
 pnpm test                                   # vitest + node tests
 pnpm tauri build --bundles nsis,msi --config <release-only signing config>
 # QA: $env:VITE_GRAVITRE_QA_APP_BASE="https://<qa web>"; $env:VITE_GRAVITRE_QA_API_BASE="https://<qa api>"
-#     pnpm tauri build --bundles nsis,msi --config src-tauri\tauri.qa.conf.json --config <signing config>
+#     node qa/qa-csp.mjs --out src-tauri/tauri.qa-csp.conf.json
+#     pnpm tauri build --bundles nsis,msi --config src-tauri\tauri.qa.conf.json --config src-tauri\tauri.qa-csp.conf.json --config <signing config>
 ```
 
 Artifacts: `src-tauri\target\release\bundle\nsis\Gravitre_0.4.1_x64-setup.exe` and
@@ -142,7 +157,7 @@ export APPLE_SIGNING_IDENTITY="Developer ID Application: <team> (<TEAMID>)"
 export APPLE_API_ISSUER=... APPLE_API_KEY=... APPLE_API_KEY_PATH=...
 pnpm tauri build --target aarch64-apple-darwin --bundles app,dmg
 pnpm tauri build --target x86_64-apple-darwin --bundles app,dmg
-# QA: add VITE_GRAVITRE_QA_APP_BASE / VITE_GRAVITRE_QA_API_BASE and --config src-tauri/tauri.qa.conf.json
+# QA: add VITE_GRAVITRE_QA_APP_BASE / VITE_GRAVITRE_QA_API_BASE, --config src-tauri/tauri.qa.conf.json and --config "$(node qa/qa-csp.mjs)"
 ```
 
 Artifacts: `src-tauri/target/<target>/release/bundle/dmg/Gravitre_0.4.1_<arch>.dmg` and
@@ -250,7 +265,7 @@ Local evidence in [`front-006-qa-package/`](front-006-qa-package/result.json). T
 
 - **Package.** `Gravitre QA_0.4.1_amd64.deb`, package `gravitre-qa`, sha256 `7e59015649efcefc0419ac24a80b339a80e0a2c22efdcd62e75eac5b2fc1db80`. Window title and desktop entry read "Gravitre QA". It registers only `gravitre-qa://`. It shares no file with the production `gravitre` package, so the two install side by side. No updater artifacts were produced.
 - **Declared update channel.** `https://qa-web.gravitre.app/desktop/latest.json`, from the QA app origin baked in at build time. The app reads it only once signed in (the shell, and Settings → Check for updates). It is not contacted signed out, and this check never contacted it.
-- **Shipped CSP.** The binary carries the production `connect-src` unchanged. This confirms Integration's finding from the built package, and it is left as is: QA origins must sit under `*.gravitre.app` or `*.up.railway.app`.
+- **Shipped CSP.** The binary carries the production `connect-src` unchanged. This confirms Integration's finding from the built package. Superseded by CSP D-2 (2026-12-13): QA builds now get their own policy from `qa/qa-csp.mjs`, and the production policy no longer has wildcards.
 - **Launch.** `unshare -rn ./launch_zero_egress.sh <out> <binary>` starts the app signed out under Xvfb. Loopback is the only network, and a logging proxy answers 403. In three runs of 30 s each: 0 internet sockets, 0 DNS queries, 0 proxy requests. Data lands in `~/.local/share/app.gravitre.desktop.qa`. A stand-in binary run through the same harness shows that the harness does catch proxied and direct requests.
 - **Not run.** The signed-in update request needs a QA session (Integration's lane). Windows and macOS need the hosts, signing and devices in Prerequisites above.
 

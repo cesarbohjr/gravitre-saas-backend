@@ -1,6 +1,8 @@
 //! Gravitre for iOS and Android. The page does the work; this crate only opens the browser for
 //! sign-in, receives the gravitre://auth link, and keeps the session tokens in secure storage.
 
+mod voice_socket;
+
 /// Each app identity keeps its session under its own Keychain service: the production app
 /// (app.gravitre.mobile) and the QA app (app.gravitre.mobile.qa) never read or write each other's
 /// session. An unknown identity gets none, so it can't fall back to production. Same rule as desktop.
@@ -149,7 +151,16 @@ pub fn run() {
         .plugin(tauri_plugin_biometric::init())
         // Android Keystore-backed store for the session (no page-facing commands; see secret_*).
         .plugin(tauri_plugin_gravitre_secure_store::init())
-        .invoke_handler(tauri::generate_handler![secret_get, secret_set, secret_delete])
+        .plugin(tauri_plugin_gravitre_audio_session::init())
+        .manage(voice_socket::VoiceSockets::default())
+        .invoke_handler(tauri::generate_handler![
+            secret_get,
+            secret_set,
+            secret_delete,
+            voice_socket::voice_socket_open,
+            voice_socket::voice_socket_send,
+            voice_socket::voice_socket_close
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Gravitre");
 }

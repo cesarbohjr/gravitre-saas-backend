@@ -9,6 +9,7 @@ from __future__ import annotations
 from app.core.safe_dict import safe_normalize_stored_dict
 
 import re
+import time
 from datetime import datetime
 from typing import Any
 
@@ -16,7 +17,8 @@ import httpx
 
 from app.connectors.nango_client import proxy_request, scoped_connection
 from app.connectors.repository import get_connector, get_connector_by_type
-from app.connectors.rate_limit import enforce_rate_limit
+from app.connectors.dispatch import connector_capacity
+from app.connectors.rate_limit import RateLimitError, enforce_rate_limit, note_connector_admitted
 from app.services.tool_types import (
     NormalizedResult,
     ToolAuthExpiredError,
@@ -51,14 +53,12 @@ def _managed_connector(
     return str(conn["id"]), connection_id, integration_id
 
 
-def _managed_connection(
+def _managed_connector_row(
     ctx: ToolContext,
     vendor: str,
     params: dict[str, Any],
-    *,
-    check_account: bool = True,
-) -> tuple[dict[str, Any], str, str, dict[str, Any]]:
-    """The tenant-verified connector row, managed connection ids and Nango's connection body."""
+) -> tuple[dict[str, Any], str, dict[str, Any], str, str]:
+    """The tenant-verified managed connector row and its managed ids (no provider or Nango call)."""
     connector_id = params.get("connector_id") or params.get("connectorId") or ctx.connector_id
     conn = None
     if connector_id:
@@ -97,6 +97,18 @@ def _managed_connection(
             f"{vendor} authorization is incomplete; reconnect the connector"
         )
 
+    return conn, cid, config, connection_id, integration_id
+
+
+def _managed_connection(
+    ctx: ToolContext,
+    vendor: str,
+    params: dict[str, Any],
+    *,
+    check_account: bool = True,
+) -> tuple[dict[str, Any], str, str, dict[str, Any]]:
+    """The tenant-verified connector row, managed connection ids and Nango's connection body."""
+    conn, cid, config, connection_id, integration_id = _managed_connector_row(ctx, vendor, params)
     enforce_rate_limit(ctx.client, ctx.org_id, vendor, vendor, cid)
     try:
         remote = scoped_connection(ctx.settings, connection_id=connection_id, integration_id=integration_id,
@@ -375,3 +387,43 @@ MANAGED_SERVICE_DESK_TOOL_EXECUTORS = {
     "freshservice.tickets.activities": _freshservice_ticket_activities,
     "freshservice.tickets.update_status": _freshservice_ticket_update_status,
 }
+
+
+MANAGED_SERVICE_DESK_WRITES = frozenset({FRESHSERVICE_STATUS_WRITE})
+
+
+# F1b: the sealed pre-write read takes the bucket's only token (Freshservice capacity 1,
+# refill 1/s), so admission waits a bounded time for that refill. Nothing has been sent
+# or committed while it waits; capacity, refill and one token per request are unchanged.
+ADMISSION_MAX_WAIT_S = 3.0
+_sleep = time.sleep
+_clock = time.monotonic
+
+
+def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str, Any], executor: Any) -> None:
+    """Take a managed write's connector token as the last step before its dispatch commits.
+
+    Without this, the executor's own check ran after the commit: a local
+    decline there (the sealed pre-write read takes the bucket's only token)
+    left a write that never left Gravitre fenced as ``uncertain``. Declining
+    here is an ordinary refusal before dispatch. The executor's check then
+    uses this token, so each provider request still costs exactly one.
+    """
+    if action not in MANAGED_SERVICE_DESK_WRITES or executor is not MANAGED_SERVICE_DESK_TOOL_EXECUTORS.get(action):
+        return  # only the managed executor takes this token; another executor admits nothing
+    vendor = action.split(".", 1)[0]
+    _conn, cid, _config, _connection_id, _integration_id = _managed_connector_row(ctx, vendor, params)
+    deadline = _clock() + ADMISSION_MAX_WAIT_S
+    while True:
+        try:
+            enforce_rate_limit(ctx.client, ctx.org_id, vendor, vendor, cid)
+            break
+        except RateLimitError:
+            # Wait for the bucket's next token, never past the deadline; a throttle that
+            # does not free in time is still an ordinary refusal before dispatch.
+            _capacity, refill = connector_capacity(vendor)
+            remaining = deadline - _clock()
+            if remaining <= 0 or not refill or float(refill) <= 0:
+                raise
+            _sleep(min(remaining, 1.0 / float(refill)))
+    note_connector_admitted(ctx.org_id, vendor, vendor, cid)
