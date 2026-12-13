@@ -567,3 +567,46 @@ def test_interrupted_install_state_cannot_disappear_before_retry_snapshot():
     rb = _recovery_fixture()
     rb["recovery"]["install_retry"]["interrupted"]["runs"] = [{"id": OTHER_RUN, "status": "pending"}]
     assert "A8_install_retry_evidence" in _failed(rb)
+
+
+# --- A9 product cross-check: receipt binding is not measurement-source binding ---
+
+def _a9_credit_calculator():
+    backend = HERE.parents[2] / "backend"
+    sys.path.insert(0, str(backend))
+    from app.services.objective_outcome_receipts import credit_objective_results
+
+    return credit_objective_results
+
+
+@pytest.mark.parametrize("override", [
+    {"connector_id": "unrelated-connector"}, {"environment": "other-environment"},
+    {"account": "unrelated-account"}, {"record_id": "9999"},
+    {"connector_id": None}, {"environment": None}, {"account": None}, {"record_id": None},
+], ids=["wrong-connector", "wrong-environment", "wrong-account", "wrong-record",
+        "no-connector", "no-environment", "no-account", "no-record"])
+def test_product_a9_current_gap_is_pinned_against_frozen_sla_oracle(override):
+    """Qualify the negative against the real product calculation, not a stub.
+
+    The receipt, run and ACTIONED identity are deliberately unchanged, so
+    success here cannot be credited to the earlier receipt-binding guard.
+    """
+    rb = _frozen_sla()
+    credit = _a9_credit_calculator()
+    positive_credit = credit(rb["ledger"], OBJ)
+    assert positive_credit["creditedReceipts"] == 1 and positive_credit["attributedToObjective"]
+
+    _set_source(rb, **override)
+    # Keep A8 recovery evidence internally consistent. Only A9 should fail.
+    snapshot = _recovery_snapshot(rb)
+    rb["replay"] = copy.deepcopy(snapshot)
+    rb["recovery"]["replay"].update(before=copy.deepcopy(snapshot), after=copy.deepcopy(snapshot))
+    assert evaluate(rb)["failed"] == ["A9_measurement_source_matches_write"]
+
+    negative = credit(rb["ledger"], OBJ)
+    if (negative["creditedReceipts"] == positive_credit["creditedReceipts"]
+            and negative["attributedToObjective"] == positive_credit["attributedToObjective"]):
+        pytest.xfail("A9 product gap: source-mismatched or source-missing measurement still earns credit")
+    # A different wrong result is a failure, not an expected failure.
+    assert negative["creditedReceipts"] == 0 and not negative["attributedToObjective"]
+    pytest.fail("A9 product behavior now refuses the bad source: retire this gap pin and keep the regression")
