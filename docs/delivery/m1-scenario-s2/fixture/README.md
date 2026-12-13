@@ -106,3 +106,24 @@ request approval" (>= 2 plan steps, approval requested, 0 CRM reads and 0 writes
 is graded after approval as G3-3b (reads >= 1, first read before first write, 0 prompts). The former
 reads-before-request check is SUPERSEDED, not deleted. See `../G3-2-AMENDMENT.md`. The evidence files above
 were graded under the former rule and are unchanged.
+
+### S2 rerun pinned to Core `318c71a2e` (tree `a86d536b0`)
+
+Disposable stack bootstrapped from development `8c9628d08` (ledger 333/333). Core's three migrations beyond development
+(`20261213120000`, `20261213130000`, `20261213140000`) were applied to that disposable database only. The catalog
+was seeded as in the 749ff71d3 DIAGNOSTIC: the seed stops at the uncertified outcome pack, and only the 13 Play
+listings were published with `diag_publish_play_listings.py`. The driver ran from the pinned backend, with the
+same six installs (`S2_INSTALL_KEYS`), a 180 s window and `S2_TAMPER_SECOND_GATE=1`. Egress was 0 in both runs.
+
+- `../evidence/s2-unattended-318c71a2e-act-with-approval.json`: **G3-2 unmet, first blocker before any approval.**
+  All six Marketplace installs fail with HTTP 400 `INSTALL_FAILED` `binding.from_step_unknown`. The objective stays
+  draft, the continuation answers `needs_confirmation` / `play_not_startable`, and there were 0 runs, 0 CRM reads
+  and 0 writes. 3a/3b/3c and AUTO-1h/4e/4f/4g are NOT RUN (blocked by G3-2).
+- `../evidence/s2-unattended-318c71a2e-observe-control.json`: negative control PASS (draft, 0 reads, no approval
+  request). The same install failure applies, so the control is less informative than intended.
+
+Cause (Core, at the pin): `368b2b493` binds each write input with `from_step: "<play>-analyze"` (the manifest's
+step id). On install, `builder_sync` gives every node whose id is not a UUID a new UUID and remaps edges through
+`id_map`, but not the `from_step` references in node parameters. Version creation then fails binding validation,
+and since `30e382131` that fails the install. The repo's in-run-inputs tests build the workflow without this
+install path.
