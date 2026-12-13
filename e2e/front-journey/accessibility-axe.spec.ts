@@ -24,7 +24,43 @@ function axePath(): string {
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
 
 /** `ready` names the page's main heading; the assistant opens as a window over the current page, so its heading is an h2. */
-type Case = { page: string; who: keyof typeof persona; extra?: Overrides; ready?: string }
+type Case = { page: string; who: keyof typeof persona; extra?: Overrides; ready?: string; label?: string; waitText?: string }
+
+/** F1b option a: the in-run approval gate with Core's `approval_context.proposed_writes` (same shape as
+ * run-proposed-writes.spec.ts), so the exact-writes panel, the unreadable alert and the batch with Approve held are
+ * checked too, not only the default run page. */
+const GATE_RUN = "run_support_4821"
+const GATE_WRITE = {
+  node_id: "write_deal",
+  invoke_action: "hubspot.update_deal",
+  arguments: { DEAL_ID: "9001", DEAL_PROPERTIES: { dealstage: "closedwon" }, note: "paid\u202Eexe.pdf", connector_id: "conn_1" },
+  fingerprint: "a3f9c2e17b4d0e6f5a8b9c0d1e2f3a4b",
+}
+function gate(proposedWrites: unknown[], batch: unknown = null): Overrides {
+  return {
+    [`/api/runs/${GATE_RUN}`]: {
+      body: {
+        run: {
+          id: GATE_RUN, workflow_id: "wf_deal_progress", workflow_name: "Pipeline progression", status: "awaiting_approval",
+          environment: "production", triggered_by: "Objective", started_at: "2026-12-13T07:00:00Z",
+          parameters: { approval_context: { node_id: "gate", proposed_writes: proposedWrites } },
+        },
+        steps: [
+          { id: "stp_1", name: "Read deal", stepType: "source", status: "completed", orderIndex: 0 },
+          { id: "stp_2", name: "Approve the update", stepType: "approval", status: "running", orderIndex: 1 },
+        ],
+      },
+    },
+    [`/api/workflows/runs/${GATE_RUN}/approval-batch`]: { body: { batch } },
+  }
+}
+const GATE_BATCH = {
+  batchId: "batch_1", runId: GATE_RUN, nodeId: "node_review", status: "pending",
+  items: [
+    { itemKey: "item_a", label: "Update deal 9001", status: "pending" },
+    { itemKey: "item_b", label: "Update deal 9002", status: "pending" },
+  ],
+}
 const CASES: Case[] = [
   { page: "home", who: "smbOwner" },
   { page: "goals", who: "smbOwner" },
@@ -32,6 +68,9 @@ const CASES: Case[] = [
   { page: "plays", who: "smbOwner" },
   { page: "play-detail/pipeline_recovery", who: "smbOwner" },
   { page: "run-detail", who: "smbMember" },
+  { page: "run-detail", who: "smbOwner", label: "proposed writes shown", extra: gate([GATE_WRITE]), waitText: "normally invisible" },
+  { page: "run-detail", who: "smbOwner", label: "proposed writes unreadable", extra: gate([{ ...GATE_WRITE, fingerprint: undefined }]), waitText: "approving is paused" },
+  { page: "run-detail", who: "smbOwner", label: "batch with Approve held", extra: gate([{ ...GATE_WRITE, node_id: undefined }], GATE_BATCH), waitText: "Batch review (2 items)" },
   { page: "approvals", who: "enterpriseAdmin" },
   { page: "assignments", who: "mspOperatorInClient" },
   { page: "assignment-detail", who: "mspOperatorInClient" },
@@ -70,12 +109,13 @@ async function axe(page: Page) {
 
 test.describe("Accessibility (axe-core, WCAG 2.2 A/AA) on fixture pages", () => {
   for (const c of CASES) {
-    test(`${c.page} as ${c.who}`, async ({ page }) => {
+    test(`${c.page}${c.label ? ` (${c.label})` : ""} as ${c.who}`, async ({ page }) => {
       await installOverrides(page, { ...persona[c.who], ...c.extra })
       await page.goto(`/e2e/shots/${c.page}`)
       await page.waitForLoadState("networkidle")
       const heading = c.ready ? page.getByRole("heading", { name: c.ready }) : page.locator("h1").first()
       await expect(heading).toBeVisible()
+      if (c.waitText) await expect(page.getByText(c.waitText).first()).toBeVisible()
       const violations = await axe(page)
       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical")
       test.info().annotations.push({ type: "axe", description: JSON.stringify(violations) })
