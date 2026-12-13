@@ -40,9 +40,22 @@ _KEEP_REPLY = re.compile(
 )
 
 
+# An action verb anywhere ("draft it and send it") makes it not a content request.
+_ACTION_VERB = re.compile(
+    r"\b(?:send|post|schedule|book|create|update|delete|remove|cancel|approve|submit|pay|"
+    r"assign|mark|archive|invite|share|forward|publish|save|file|close|merge|move|"
+    r"(?:and|then)\s+(?:email|text|message|reply))\b",
+    re.IGNORECASE,
+)
+
+
 def is_content_request(user_text: str) -> bool:
     text = user_text or ""
-    return bool(_CONTENT_REQUEST.search(text)) and not is_direct_connector_write_intent(text)
+    return (
+        bool(_CONTENT_REQUEST.search(text))
+        and not _ACTION_VERB.search(text)
+        and not is_direct_connector_write_intent(text)
+    )
 
 
 def is_spoken_repeat(user_text: str, history: list[dict[str, Any]] | None) -> bool:

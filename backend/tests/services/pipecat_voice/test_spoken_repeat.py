@@ -105,3 +105,14 @@ def test_a_repeated_content_request_keeps_an_earlier_refusal_or_approval_questio
         history = [{"role": "user", "content": ask}, {"role": "assistant", "content": earlier}]
         assert is_spoken_repeat(ask, history)
         assert without_answers_to_repeat(ask, history) == history, earlier
+
+
+def test_a_content_request_with_an_action_anywhere_is_not_filtered() -> None:
+    from app.services.pipecat_voice.spoken_repeat import is_content_request
+
+    assert is_content_request("Please rewrite this welcome note: welcome to the team, Alex.")
+    assert is_content_request("Draft a reply to Dana about Friday's meeting")
+    for action in ("Draft a reply to Dana about Friday and send it",
+                   "Rewrite the welcome note and then email it to Alex",
+                   "Summarize the call notes and save them to the account"):
+        assert not is_content_request(action), action
