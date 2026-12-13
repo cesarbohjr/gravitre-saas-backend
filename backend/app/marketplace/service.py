@@ -857,6 +857,12 @@ def _install_workflow_entity(
             demo_execute_policy=asset.get("asset_type") != "play",
         )
     except Exception as exc:  # noqa: BLE001 — install must succeed even if versioning fails
+        if asset.get("asset_type") == "play":
+            # A Play without an active version could never start, and the approval
+            # policy comes with that version: fail the install instead of reporting success.
+            logger.error("marketplace_play_version_failed workflow_id=%s err=%s", workflow_id, exc)
+            raise MarketplaceError("The Play's workflow version could not be created",
+                                   code="INSTALL_FAILED") from exc
         logger.warning(
             "marketplace_workflow_version_skipped workflow_id=%s err=%s",
             workflow_id,

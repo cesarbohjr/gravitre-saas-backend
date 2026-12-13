@@ -62,8 +62,9 @@ def continuation_blockers(client: Any, org_id: str, environment_id: str, brief: 
     - every runnable step passes the Play run's own preflight (``play_start_preflight``):
       act mode, readiness, a linked workflow that requires approval, an active definition;
     - no active objective in this workspace already targets the same metric and period.
-    The conflict is filtered in the query and needs one row; the proposed partial
-    unique index makes it atomic between concurrent consenting creates.
+    The conflict is filtered in the query and needs one row. Until the proposed
+    partial unique index is applied, two concurrent consenting creates can both
+    pass this check; the index makes it atomic once it exists.
     """
     from app.services.objective_capability_composer import (
         GOAL_CATEGORY,

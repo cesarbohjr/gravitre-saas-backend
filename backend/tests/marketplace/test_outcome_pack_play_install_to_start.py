@@ -92,3 +92,33 @@ def test_enabled_play_is_refused_when_unbound_or_unready(change, detail):
     with pytest.raises(HTTPException) as refused:
         _preflight(enabled, **change)
     assert refused.value.status_code == 409 and detail in refused.value.detail
+
+
+def test_a_play_install_fails_when_its_workflow_version_cannot_be_created():
+    # Nexus 7669250998: a swallowed version-create failure reported a Play installed
+    # that could never start.
+    from app.marketplace.service import MarketplaceError
+
+    seeded = LISTED["pipeline-progression"]
+    with patch("app.marketplace.service.ensure_active_workflow_version", side_effect=RuntimeError("db down")), \
+         pytest.raises(MarketplaceError) as refused:
+        _install_with_version_patched(seeded)
+    assert refused.value.code == "INSTALL_FAILED"
+
+
+def _install_with_version_patched(seeded) -> None:
+    asset = {
+        "id": ASSET_ID, "slug": seeded.slug, "title": seeded.title, "asset_type": "play", "status": "published",
+        "visibility": "public", "current_version": 1, "install_count": 0,
+        "required_connectors": seeded.required_connectors, "install_variables": seeded.install_variables,
+        "config": seeded.config,
+    }
+    tables = {"marketplace_assets": _table([asset]), "marketplace_installs": _table([]), "play_installations": _table()}
+    client = MagicMock()
+    client.table.side_effect = lambda name: tables.get(name, _table())
+    with patch("app.marketplace.service.get_plan_for_org", return_value={"agents_limit": None, "workflows_limit": None}), \
+         patch("app.marketplace.service.validate_connectors_for_asset", return_value={
+             "can_install": True, "blockers": [], "checklist": []}), \
+         patch("app.marketplace.service.write_audit_event"), patch("app.marketplace.service._notify_asset_installed"), \
+         patch("app.plays.workflow_bindings.bind_play_to_workflow", return_value={"workflowId": "wf-1"}):
+        install_asset(client, "org-1", ASSET_ID, actor_id="user-1")
