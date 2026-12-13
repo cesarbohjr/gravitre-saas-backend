@@ -169,6 +169,8 @@ def validate_turn_script(body: Any) -> dict[str, Any]:
         if pause not in TURN_SCRIPT_PAUSES_MS:
             raise ValueError(f"pause_ms must be one of {TURN_SCRIPT_PAUSES_MS}")
         return {"mode": "pause", "pause_ms": int(pause)}
+    if mode == "stt_unusable":
+        return {"mode": mode}
     if mode in {"correction", "overlap", "backchannel", "duplicate_final"}:
         return {"mode": mode}
     if mode in {"drop", "resume"}:
@@ -185,7 +187,7 @@ def validate_turn_script(body: Any) -> dict[str, Any]:
                 raise ValueError("resume needs the conversation_id of a conversation this harness seeded")
             script["conversation_id"] = conversation_id
         return script
-    raise ValueError("mode must be pause, correction, overlap, backchannel, duplicate_final, drop or resume")
+    raise ValueError("mode must be pause, correction, overlap, backchannel, duplicate_final, drop, resume or stt_unusable")
 
 
 class ScriptedFluxSTT(FrameProcessor):
@@ -284,6 +286,13 @@ class ScriptedFluxSTT(FrameProcessor):
         self._bytes += len(frame.audio)
         STATE["pcm_bytes_in"] = self._bytes
         if self.explicit_transcript:
+            return
+        if self._script is not None and self._script["mode"] == "stt_unusable":
+            if not self._overlap_fired:
+                # As a provider STT does when its socket drops for good.
+                self._overlap_fired = True
+                STATE["stt_unusable_at_ms"] = _now_ms()
+                await self.push_error("harness: STT connection lost", force_treat_as_permanent=True)
             return
         if self._script is not None:
             await self._run_script()
@@ -815,8 +824,10 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
                 return decision
 
             reporter.reconcile_on_disconnect = recorded_reconcile
+        STATE["runner_outcome"] = "running"
         try:
             await PipelineRunner(handle_sigint=False).run(task)
+            STATE["runner_outcome"] = "returned"
         finally:
             if probe is not None:
                 probe.cancel()

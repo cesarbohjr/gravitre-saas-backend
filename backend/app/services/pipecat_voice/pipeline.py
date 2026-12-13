@@ -462,6 +462,38 @@ def build_pipecat_voice_task(
         observers=[latency_observer],
     )
 
+    # STT liveness. A provider STT that can no longer transcribe (its socket
+    # dropped and it will not reconnect) reports itself unusable, and Pipecat's
+    # default policy keeps running the pipeline around it: the socket stays
+    # open, audio keeps arriving, nothing is heard, the router never reaches
+    # its fallback and the browser never reconnects. End the session with a
+    # retryable error instead, so the browser's reconnect ladder runs.
+    stt_unusable: dict[str, str] = {}
+
+    @task.event_handler("on_pipeline_error")
+    async def _on_pipeline_error(_task, frame) -> None:
+        if stt_unusable or getattr(frame, "processor", None) is not stt or getattr(stt, "is_usable", True):
+            return
+        stt_unusable["reason"] = str(getattr(frame, "error", "") or "stt unusable")[:200]
+        task.gravitre_stt_unusable = stt_unusable["reason"]
+        logger.warning(
+            "pipecat_voice_stt_unusable provider=%s reason=%s",
+            stt_info.get("stt_provider_key"), stt_unusable["reason"],
+        )
+        try:
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "error": "Speech recognition stopped working. Reconnecting.",
+                    "error_class": "stt_unavailable",
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - the session ends either way
+            logger.warning("pipecat_voice_stt_unusable_notice_failed error=%s", exc)
+        await task.cancel(reason="stt unusable")
+
+    task.gravitre_stt_unusable = None
+
     # on_latency_measured always fires (same synchronous handler call) just
     # before on_latency_breakdown for the same cycle — see
     # UserBotLatencyObserver._handle_bot_started_speaking. Stash it here so
