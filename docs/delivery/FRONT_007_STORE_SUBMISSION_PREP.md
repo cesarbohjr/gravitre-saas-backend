@@ -10,7 +10,7 @@ This is preparation only. No App Store Connect, Play Console, TestFlight, signin
 |---|---|---|
 | Name | Gravitre (QA build: Gravitre QA, never submitted) | `src-tauri/tauri.conf.json`, `tauri.qa.conf.json` |
 | Bundle / application ID | `app.gravitre.mobile` (QA `app.gravitre.mobile.qa`) | same |
-| Version | `0.1.0`; Android `versionCode` 1000. No build-number scheme yet: needed before the first upload | `tauri.conf.json`; aapt2 on the debug APK |
+| Version | `0.1.0`; Android `versionCode` 1000. Build numbers follow the version (decision O5 below) | `tauri.conf.json`; aapt2 on the debug APK |
 | Minimum OS | iOS 15.0; Android 8.0 (API 26) | `bundle.iOS.minimumSystemVersion`, `bundle.android.minSdkVersion` |
 | Android target / compile SDK | 37 | `gen/android/app/build.gradle.kts` |
 | Sign-in link scheme | `gravitre://` (QA `gravitre-qa://`), guarded in CI | `android-manifest-canonical.test.ts` |
@@ -88,6 +88,6 @@ This is preparation only. No App Store Connect, Play Console, TestFlight, signin
 | O2 | **Account deletion.** App Store guideline 5.1.1(v) expects an account deletion path for apps with accounts. Today deletion is by email only and isn't reachable from the app. Decide between an in-app link to a deletion page and an in-app request | Founder / product, then Front (UI) and Core (API) |
 | O3 | **Privacy policy doesn't mention the microphone or voice recordings.** Stores check that the policy covers the data declared | Founder / legal |
 | O4 | `ACCESS_LOCAL_NETWORK` from Tauri: strip it or justify it | Front |
-| O5 | A build-number scheme for uploads | Front (release owner) |
+| O5 | **Decided (Front, 2026-12-13):** build numbers follow the app version, with no separate counter. Tauri derives Android `versionCode` = major × 1,000,000 + minor × 1,000 + patch (`tauri-utils` `AndroidConfig.version_code` default), and iOS uses the version. Every store upload bumps at least the patch in `src-tauri/tauri.conf.json`, which keeps both stores' numbers rising. Tauri's `autoIncrementVersionCode` is not used: it needs `tauri.properties` committed and changed on every build. Hard limit: `versionCode` ≤ 2,100,000,000, so major ≤ 2099. No config change | Front (release owner): done |
 | O6 | Accounts, signing, TestFlight / Play internal testing, demo account | Founder (manual), then Front |
 | O7 | D6 locked-phone decision, before Driving can claim background audio | Founder and security |
