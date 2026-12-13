@@ -727,7 +727,8 @@ if STAND_IN is not None:
     GATE["stand_in_mechanics"] = "PASS" if (
         ok and len(shown) == 1 and GATE["sealed_fingerprint"] == GATE["shown_fingerprint"]
         and GATE["provider_writes_after_gate"] == 1 and GATE["write_fingerprints"] == [GATE["sealed_fingerprint"]]
-        and len(GATE["receipts"]) == 1 and GATE["receipts"][0]["status"] in ("succeeded", "completed")
+        and len(GATE["receipts"]) == 1 and GATE["receipts"][0]["status"] == "completed"
+        and all(GATE["receipts"][0][k] for k in ("dispatch_committed", "recovery_context_bound", "connector_bound"))
         and GATE["readback"]["pass"]) else "FAIL"
 final = _run_detail(gate_run["id"])
 shown_actions = {w.get("invoke_action") for w in shown}
