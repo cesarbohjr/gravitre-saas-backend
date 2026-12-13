@@ -123,6 +123,8 @@ def _review(ev, key: str) -> dict[str, Any]:
 def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
     plan = ev.get("plan") or {}
     pst = plan.get("steps") or []
+    # The approved run's own workflow steps (read/write); older evidence kept them in plan.steps.
+    xst = plan.get("executed_steps") or pst
     ap = ev.get("approvals") or {}
     writes = ev.get("writes") or []
     rs = ev.get("restart") or {}
@@ -140,8 +142,8 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
         rx["reads_before_request"] == 0 and rx["writes_before_request"] == 0,
         f"{rx['reads_before_request']} reads and {rx['writes_before_request']} writes before the approval request"))
     c["AUTO-1c_read_steps_ran_unprompted"] = _check(ev, "G3-3b_approved_run_researches_before_acting", lambda: (
-        prompts == 0 and any(s["kind"] == "read" for s in pst)
-        and all(s.get("executed") for s in pst if s["kind"] == "read")
+        prompts == 0 and any(s["kind"] == "read" for s in xst)
+        and all(s.get("executed") for s in xst if s["kind"] == "read")
         and rx["reads_after_approval"] >= 1 and rx.get("first_read_after_approval_at") is not None
         and (rx.get("first_write_at") is None or rx["first_read_after_approval_at"] < rx["first_write_at"]),
         f"{rx['reads_after_approval']} reads in the approved run before any write; zero prompts"))

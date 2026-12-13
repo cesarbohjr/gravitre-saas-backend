@@ -207,3 +207,39 @@ PG tests at this pin (PostgREST required, 0 skipped):
   - AUTO results: 6 PASS, 0 FAIL, 28 NOT RUN, 1 SUPERSEDED.
   - There was no fence refusal, because no write was reached.
 - `../evidence/s2-unattended-5f02c1b67-observe-control.json`: the negative control PASSES.
+
+### S2 rerun pinned to Core `d24af18af` (tree `135b372ee`), graded
+
+This rerun used the same kept disposable stack. `20261213160000` was applied to that disposable DB only. Egress was 0
+in both runs.
+
+PG tests at this pin (PostgREST required, 0 skipped): gate seal 2 passed, N4 fence 1 passed, dispatcher 4 passed.
+
+- `../evidence/s2-unattended-d24af18af-act-with-approval.json`:
+  - **G3-2 met:** two Plays are `needs_member_input`, and four request approval.
+  - **AUTO-4b met:** the submitter's own approval is refused with HTTP 403.
+  - **3a met.**
+  - **3b met:** Core's fix lets the capability read run. It made 1 CRM read after the approval and before the gate.
+  - **3c unmet.** The in-run gate was requested and approved by the separate approver, but it showed 0 proposed
+    writes. The run then failed on `fix-deal` with `WRITE_INPUT_UNRESOLVED` (`deal_id`, `properties`), with 0 provider
+    writes and 0 receipts.
+  - AUTO results: 7 PASS (1a, 1b, 1c, 1d, 1f, 1g, 4b), 0 FAIL, 27 NOT RUN, 1 SUPERSEDED.
+  - There was no fence refusal, because no write was dispatched.
+- `../evidence/s2-unattended-d24af18af-observe-control.json`: the negative control PASSES.
+
+Why 3c is unmet. The analysis step (`forecast-hygiene-analyze`) has no model in this environment: "All AI providers
+failed (openai, anthropic, gemini: unavailable/not-configured)". Its selection is empty, so no write input resolves,
+and the gate has nothing to show. No live provider is allowed here. Grading 3c needs a decision on how the analysis
+step gets a model.
+
+**Finding (Core).** The agent step is recorded `completed` even though every provider failed. The run then asks the
+approver to approve a gate with 0 proposed writes. The write itself is refused safely.
+
+Driver corrections in this round (evidence only; no product calls changed):
+
+- The 3a approval time is taken before the request. The product executes the approved run inside that request.
+- Step fields are read from the API's step shape (`stepType`, `inputSnapshot`, `startedAt`, `errorMessage`).
+- `AUTO-1c` grades the approved run's executed steps (`plan.executed_steps`). A test was added for this.
+
+Earlier runs at this pin, made before these corrections, showed 3b or AUTO-1c as unmet only because of those parsing
+errors.

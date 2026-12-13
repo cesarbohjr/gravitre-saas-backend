@@ -186,3 +186,16 @@ def test_seal_criteria_are_graded_at_the_in_run_gate_step():
     out = auto.evaluate(ev)
     for name in ("AUTO-4f_approval_seals_exact_payload", "AUTO-4g_payload_mismatch_refused"):
         assert out["criteria"][name]["status"] == "PASS", name
+
+
+def test_read_steps_are_taken_from_the_approved_runs_executed_steps():
+    """plan.steps lists the objective's Plays; AUTO-1c reads the approved run's own steps when present."""
+    ev = copy.deepcopy(FULL)
+    reads = [s for s in ev["plan"]["steps"] if s["kind"] == "read"]
+    ev["plan"]["executed_steps"] = copy.deepcopy(ev["plan"]["steps"])
+    ev["plan"]["steps"] = [{"kind": "play", "requires_approval": True, "approval_requested": True}] * 2
+    assert reads
+    assert auto.evaluate(ev)["criteria"]["AUTO-1c_read_steps_ran_unprompted"]["status"] == "PASS"
+    ev["plan"]["executed_steps"] = [dict(s, executed=False) if s["kind"] == "read" else s
+                                    for s in ev["plan"]["executed_steps"]]
+    assert auto.evaluate(ev)["criteria"]["AUTO-1c_read_steps_ran_unprompted"]["status"] == "FAIL"

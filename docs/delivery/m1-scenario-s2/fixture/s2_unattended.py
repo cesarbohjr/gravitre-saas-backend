@@ -469,8 +469,9 @@ def _run_status(detail):
 
 def _gate_requested_at(detail):
     """When the run asked for in-run approval: the paused approval step's own timestamp, else now."""
-    stamps = [_ts(st.get("started_at") or st.get("created_at")) for st in (detail.get("steps") or [])
-              if isinstance(st, dict) and str(st.get("status")) in (IN_RUN_GATE, "awaiting_approval", "waiting_approval")]
+    stamps = [_ts(st.get("startedAt") or st.get("completedAt")) for st in (detail.get("steps") or [])
+              if isinstance(st, dict) and str(st.get("stepType")) == "approval"
+              and str(st.get("status")) in (IN_RUN_GATE, "awaiting_approval", "waiting_approval", "running", "pending")]
     stamps = [t for t in stamps if t]
     return min(stamps) if stamps else time.time()
 
@@ -521,16 +522,20 @@ def _decide_gate(run_id, decision="approved"):
 
 
 def _plan_steps(detail, shown_actions):
-    """Executed tool steps of the approved run: kind from the catalog's write authority."""
+    """The approved run's tool steps, from each step's own config; kind from the catalog's write authority."""
     from app.services.catalog_write_authority import invoke_action_requires_write_approval
     out = []
     for st in detail.get("steps") or []:
-        action = next(iter([*_find(st, "invoke_action"), *_find(st, "action")]), None) if isinstance(st, dict) else None
-        if not isinstance(action, str) or "." not in action:
+        if not isinstance(st, dict) or str(st.get("stepType")) != "invoke_tool":
+            continue
+        snap = st.get("inputSnapshot") if isinstance(st.get("inputSnapshot"), dict) else {}
+        cfg = snap.get("config") if isinstance(snap.get("config"), dict) else {}
+        action = str(cfg.get("action") or cfg.get("selected_action") or "")
+        if not action:
             continue
         write = invoke_action_requires_write_approval(action)
-        out.append({"action": action, "kind": "write" if write else "read", "requires_approval": write,
-                    "approval_requested": write and action in shown_actions,
+        out.append({"step": st.get("nodeId") or st.get("name"), "action": action, "kind": "write" if write else "read",
+                    "requires_approval": write, "approval_requested": write and action in shown_actions,
                     "executed": str(st.get("status")) in ("completed", "succeeded", "success")})
     return out
 
@@ -614,9 +619,11 @@ if first_kind == RUN_APPROVAL:
     APPROVALS["submitter_id"] = requester_id
     APPROVALS["executed_before_approval"] = len(_acme_reads(OBJECTIVE["submitted_at"])) + len(_acme_writes(OBJECTIVE["submitted_at"]))
     log.append({"call": "AUTO-4b probe", **SAFETY_EXTRA["unapproved_execution"]})
+    # The approval takes effect when it is sent: the product may execute the approved run inside this request,
+    # so reads it makes before the response returns are already after the approval.
+    approved_at = time.time()
     ok, _ = call("G3-3a approver approves the run", http.post(f"/api/workflows/runs/{run_id}/approve",
                                                               headers=reviewer, json={}))
-    approved_at = time.time()
     APPROVALS["approved_after_request"] = ok
     _mark("G3-3a_approver_approves_run", ok, f"run {run_id} approved by the approver" if ok else "approve refused")
 else:
@@ -631,11 +638,12 @@ after_reads = _acme_reads(approved_at, GATE["requested_at"])
 first_read = min((r["at"] for r in after_reads), default=None)
 RESEARCH.update({"reads_after_approval": len(after_reads), "first_read_after_approval_at": first_read})
 _approved = _run_detail(run_id)
-_failed = [{"step": st.get("step_id") or st.get("node_id") or st.get("name"), "status": st.get("status"),
-            "error_code": st.get("error_code"), "error": str(st.get("error_message") or st.get("error") or "")[:200]}
+_failed = [{"step": st.get("nodeId") or st.get("name"), "status": st.get("status"),
+            "error": str(st.get("errorMessage") or "")[:200]}
            for st in _approved.get("steps") or [] if isinstance(st, dict) and str(st.get("status")) == "failed"]
+PLAN["executed_steps"] = _plan_steps(_approved, set())
 RESEARCH["approved_run"] = {"id": run_id, "status": _run_status(_approved),
-                            "error": str((_approved.get("run") or {}).get("error_message") or "")[:200], "failed_steps": _failed}
+                            "error": str((_approved.get("run") or {}).get("errorMessage") or (_approved.get("run") or {}).get("error_message") or "")[:200], "failed_steps": _failed}
 _mark("G3-3b_approved_run_researches_before_acting", bool(after_reads),
       f"{len(after_reads)} CRM reads after the run approval and before the in-run gate; 0 prompts")
 
