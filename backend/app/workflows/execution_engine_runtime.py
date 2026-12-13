@@ -1378,6 +1378,45 @@ def _recorded_step_outputs(run: dict[str, Any]) -> dict[str, tuple[str, dict[str
     return recorded
 
 
+def _row_indexes(run: dict[str, Any]) -> tuple[dict[str, int], dict[str, int]]:
+    """Per node: the step index of its last settled row, and of its latest row of any status."""
+    settled: dict[str, int] = {}
+    latest: dict[str, int] = {}
+    for row in (run.get("steps") or []):
+        if not isinstance(row, dict) or not row.get("step_id"):
+            continue
+        node_id, index = str(row["step_id"]), int(row.get("step_index") or 0)
+        latest[node_id] = max(latest.get(node_id, index), index)
+        if str(row.get("status") or "") in {STEP_STATUS_COMPLETED, STEP_STATUS_SKIPPED} and row.get(
+                "output_snapshot") is not None:
+            settled[node_id] = max(settled.get(node_id, index), index)
+    return settled, latest
+
+
+def _ancestor_node_ids(graph: ExecutionGraph, node_id: str) -> set[str]:
+    seen: set[str] = set()
+    stack = list(graph.predecessors.get(node_id, []))
+    while stack:
+        current = stack.pop()
+        if current not in seen:
+            seen.add(current)
+            stack.extend(graph.predecessors.get(current, []))
+    return seen
+
+
+def _gate_row_is_current(approved: ExecutionGraph, gate: str, run: dict[str, Any]) -> bool:
+    """A gate's decision row counts only when it is newer than every row of every node upstream of it.
+
+    A reject that routes upstream re-runs earlier nodes after an earlier gate was decided;
+    that gate's old decision covered the old upstream output, not the new one (Nexus 0e5fef24b A).
+    """
+    settled, latest = _row_indexes(run)
+    if gate not in settled:
+        return False
+    upstream = [latest[node] for node in _ancestor_node_ids(approved, gate) if node in latest]
+    return all(settled[gate] > index for index in upstream)
+
+
 def _gate_decision_carried(approved: ExecutionGraph, node_id: str, output: Any, skipped: set[str]) -> bool:
     """An earlier gate's decision as only a resume writes it, under the approved node's policy."""
     if not isinstance(output, dict):
@@ -1433,6 +1472,7 @@ def _verify_carried_state(
                 status, snapshot = recorded.get(node_id, ("", None))
                 expected = STEP_STATUS_SKIPPED if node_id in skipped_set else STEP_STATUS_COMPLETED
                 ok = (idx < batch_index and status == expected and _same_json(output, snapshot)
+                      and _gate_row_is_current(approved, node_id, run)
                       and _gate_decision_carried(approved, node_id, output, skipped_set))
             elif node_id in recorded:
                 status, snapshot = recorded[node_id]

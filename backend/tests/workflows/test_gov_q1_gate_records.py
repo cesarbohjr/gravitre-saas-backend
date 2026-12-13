@@ -226,3 +226,28 @@ def test_a_won_claim_still_waits_for_approval():
          patch.object(rt, "merge_run_parameters"), patch.object(rt, "try_transition_run", return_value=True):
         status, _, _ = rt._run_graph_batches(ctx, [["read"], ["g1"]], start_batch=1)
     assert status == rt.RUN_STATUS_AWAITING_APPROVAL
+
+
+# ---------------------------------------------------------------- A2: stale gate row after a reroute
+
+
+def test_an_old_gate_approval_does_not_cover_upstream_work_that_ran_again():
+    # Nexus 0e5fef24b A: g1 approved; g2 rejected with route_upstream; read ran again and g1
+    # halted again without a new decision. The old g1 row must not carry over.
+    definition = _two_gates()
+    new_read = {"ok": True, "rerun": 2}
+    steps = [_step("read", READ, index=0), _step("g1", APPROVED, index=1), _step("read", new_read, index=2)]
+    checkpoint = _checkpoint(definition, "g2", {"read": new_read, "g1": APPROVED, "g2": WAITING})
+    with pytest.raises(GraphValidationError):
+        _bind(definition, checkpoint, steps)
+    # g1 decided again after the re-run: that newer row carries.
+    _bind(definition, checkpoint, [*steps, _step("g1", APPROVED, index=3)])
+
+
+def test_a_stale_skip_rejection_does_not_cover_upstream_work_that_ran_again():
+    definition = _two_gates(g1_skip=True)
+    new_read = {"ok": True, "rerun": 2}
+    steps = [_step("read", READ, index=0), _step("g1", REJECTED, "skipped", 1), _step("read", new_read, index=2)]
+    checkpoint = _checkpoint(definition, "g2", {"read": new_read, "g1": REJECTED, "g2": WAITING}, skipped=["g1"])
+    with pytest.raises(GraphValidationError):
+        _bind(definition, checkpoint, steps)
