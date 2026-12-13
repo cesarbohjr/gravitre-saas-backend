@@ -549,7 +549,7 @@
       "registry": "router_capability",
       "declared_status": "declared",
       "source": "app.services.sentiment_friction_service",
-      "audited_state": "unverified",
+      "audited_state": "partial",
       "decision_adapter": "app.services.intelligence_router:sentiment",
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -557,7 +557,7 @@
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Phase A finding: sentiment is computed per turn and reaches the live chat prompt as sentiment_adaptation (app/operators/agent_intelligence.py) and router evidence, but DialoguePolicyEngine.select_mode explicitly discards it (`_ = sentiment`), so it never changes the routing mode (clarify/confirm/escalate/guide). No controlled ablation of its prompt effect yet; no learner."
     },
     {
       "id": "causal",
@@ -572,7 +572,7 @@
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured."
     },
     {
       "id": "temporal",
@@ -602,7 +602,7 @@
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured."
     },
     {
       "id": "adaptive",
@@ -632,7 +632,7 @@
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured."
     },
     {
       "id": "continuous_feedback_loops",

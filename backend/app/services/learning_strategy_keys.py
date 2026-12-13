@@ -32,6 +32,21 @@ def _domain_parts(classification: dict[str, Any] | None, department: str | None 
     return industry, dept, subdomain, task
 
 
+# Statuses meaning an enrichment delivered evidence to the turn. Anything else
+# (unavailable, timeout, insufficient_data, not_available, deferred, ...) did
+# not contribute and must not be credited by outcome learning (NEXUS-DG-001).
+_CONTRIBUTING_STATUSES = frozenset({"ok", "available", "correlational_fallback"})
+
+
+def enrichment_contributed(value: Any) -> bool:
+    """True only when an enrichment slot holds delivered evidence, not a status stub."""
+    if not value:
+        return False
+    if isinstance(value, dict) and "status" in value:
+        return value.get("status") in _CONTRIBUTING_STATUSES
+    return True
+
+
 def build_route_strategy_key(
     model_selection: dict[str, Any] | None,
     classification: dict[str, Any] | None,
@@ -45,10 +60,10 @@ def build_route_strategy_key(
     else:
         model_part = f"llm:{selection.get('llm_tier') or selection.get('fallback') or 'standard'}"
     intent = str(cls.get("intent") or "unknown")
-    graph = "graph" if enrich.get("graph") else "no_graph"
-    prediction = "pred" if enrich.get("prediction") else "no_pred"
-    causal = "causal" if enrich.get("causal") else "no_causal"
-    web = "web" if enrich.get("web") else "no_web"
+    graph = "graph" if enrichment_contributed(enrich.get("graph")) else "no_graph"
+    prediction = "pred" if enrichment_contributed(enrich.get("prediction")) else "no_pred"
+    causal = "causal" if enrichment_contributed(enrich.get("causal")) else "no_causal"
+    web = "web" if enrichment_contributed(enrich.get("web")) else "no_web"
     domain_suffix = ""
     if domain_segment_active(cls):
         industry, dept, subdomain, _task = _domain_parts(cls)
