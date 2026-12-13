@@ -53,7 +53,7 @@ def test_unsettled_receipt_survives_restart_and_settles_once(case, monkeypatch):
     with pg_cluster(*receipt._schema()) as pg, psycopg.connect(
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
         step = receipt._seed(db)
-        db.execute("UPDATE workflow_runs SET status='running', approval_status='approved' WHERE id=%s", (RUN,))
+        receipt.approve_directly(db)
         db.execute("UPDATE workflow_steps SET status='running' WHERE id=%s", (step,))
         db.execute("SET request.jwt.claim.role='service_role'")
         monkeypatch.setattr(worker, "ACTION", ACTION)

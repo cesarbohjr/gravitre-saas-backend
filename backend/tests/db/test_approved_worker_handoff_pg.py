@@ -98,7 +98,15 @@ def test_worker_stages_before_atomic_reservation(case, monkeypatch):
         # the real conditional pending -> running transition. The fixture replaces
         # the scheduling/step-engine boundary with the isolated worker adapter.
         db.execute("CREATE TABLE run_approvals(run_id uuid, org_id uuid, approver_id uuid, status text, comment text, UNIQUE(run_id,approver_id))")
-        reviewer = str(uuid4())
+        reviewer, requester = str(uuid4()), str(uuid4())
+        # The dispatch commit (N4 gaps 1-3) counts approvals from current approve-capable members
+        # and requires the run's trigger to still be a member: the reviewer and requester are both.
+        db.execute("ALTER TABLE organizations ADD COLUMN IF NOT EXISTS settings jsonb")
+        db.execute("CREATE TABLE IF NOT EXISTS organization_members(org_id uuid, user_id uuid, role text)")
+        db.execute("INSERT INTO organization_members VALUES (%s,%s,'admin'),(%s,%s,'member')",
+                   (org, reviewer, org, requester))
+        db.execute("ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS triggered_by uuid")
+        db.execute("UPDATE workflow_runs SET triggered_by=%s WHERE id=%s", (requester, run))
         sql_client = SimpleNamespace(table=lambda table: Query(db, table, lambda: None))
         monkeypatch.setattr(worker.PgClient,"table",lambda _, table:sql_client.table(table),raising=False)
         noop = lambda *args, **kwargs: None

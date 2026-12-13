@@ -174,6 +174,9 @@ def run_worker(host: str, port: str, stage: str, marker: str, trace: str, readba
             ("app.services.agent_guardrail_limits.enforce_agent_guardrail_limits", {}),
             ("app.services.compensation_service.should_track_compensation", {"return_value": False}),
             ("app.workers.workflow_queue.assert_current_workflow_claim_live", {}),
+            # The fixture org's authority; the fence itself re-checks it against the ledger rows.
+            ("app.services.run_dispatch_authority.current_dispatch_authority",
+             {"side_effect": lambda *_a, **_k: worker.fixture_authority()}),
         ):
             stack.enter_context(patch(target, **kwargs))
         if finalizer == "stub":
@@ -213,7 +216,7 @@ def _seed(db) -> str:
     assert db.execute("SELECT step_row_id::text FROM core_planner_step_handoffs").fetchall() == [(row,)], verdict
     # Approval as the approve route records it: the sealed scope, then the run starts.
     persist_run_approval_scope(SimpleNamespace(table=lambda name: Query(db, name, lambda: None)), RUN, DEFINITION)
-    db.execute("UPDATE workflow_runs SET status='running', approval_status='approved' WHERE id=%s", (RUN,))
+    receipt.approve_directly(db)
     return row
 
 

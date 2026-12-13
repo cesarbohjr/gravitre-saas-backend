@@ -395,6 +395,14 @@ jobs:
           APP_ENV: dev
           GRAVITRE_REQUIRE_PG: "1"
 
+      - name: Run dispatch authority fence Postgres acceptance, Nexus N4 gaps 1-3 (must not skip)
+        run: >-
+          python -m pytest -q --no-header -rs
+          tests/db/test_nexus_n4_cancel_fence_pg.py tests/db/test_autonomous_atomic_approval_pg.py
+        env:
+          APP_ENV: dev
+          GRAVITRE_REQUIRE_PG: "1"
+
       - name: Marketplace certification PostgreSQL acceptance (must not skip)
         working-directory: backend
         run: GRAVITRE_REQUIRE_PG=1 APP_ENV=dev python -m pytest -q tests/db/test_marketplace_certification_pg.py
