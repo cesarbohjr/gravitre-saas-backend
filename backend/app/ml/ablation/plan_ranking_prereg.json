@@ -1,0 +1,21 @@
+{
+  "id": "NEXUS-DG-001/plan-ranking/strategy-ledger/v1",
+  "registered_at": "2026-12-13",
+  "decision": "objective plan: first recommended Play (objective_capability_composer.recommend_plan)",
+  "components": ["strategy_ledger", "control_unused_input"],
+  "component_notes": {
+    "strategy_ledger": "Verified-outcome records from strategy_performance_ledger (adaptive intelligence). Ablated = no evidence passed to recommend_plan.",
+    "control_unused_input": "Negative control: an input recommend_plan does not read. Expected verdict no_value; any other verdict means the instrument is broken."
+  },
+  "metric": "top1_accuracy",
+  "cohort": "plan_ranking_cohort.json",
+  "cohort_sha256": "a5d882f7fcc9027c2f5c496534e89634b7602e0894a94f8271afb7c94412446b",
+  "thresholds": {
+    "min_cases": 100,
+    "min_influence_rate": 0.10,
+    "min_quality_gain": 0.05,
+    "max_regression": 0.0
+  },
+  "hypothesis": "With the ledger, the first Play matches the best true win rate more often than without it, by at least min_quality_gain.",
+  "synthetic": true
+}
