@@ -11,6 +11,7 @@ on:
       - '.github/workflows/voice-gates-2-3.yml'
       - 'scripts/bootstrap_voice_acceptance.py'
       - 'scripts/voice_paired_live.py'
+      - 'scripts/voice_acceptance_log_summary.py'
       - 'scripts/voice_acceptance_repetitions.py'
       - 'backend/app/services/pipecat_voice/flux_stt.py'
       - 'backend/app/services/pipecat_voice/stt_factory.py'
@@ -51,6 +52,11 @@ on:
         description: 'Explicitly authorize paid voice-provider acceptance (never enabled on PR pushes)'
         type: boolean
         required: true
+        default: false
+      voice_onset_hold:
+        description: 'Turn on voice_onset_hold_v1 for this paid run only (default off; never on in deployments)'
+        type: boolean
+        required: false
         default: false
 permissions:
   contents: read
@@ -145,6 +151,7 @@ jobs:
       ACCEPTANCE_INPUT_WAV: /tmp/voice-pinned-recordings/paired-live/input.wav
       ACCEPTANCE_CANCEL_WAV: /tmp/voice-pinned-recordings/paired-live/cancel-input.wav
       ACCEPTANCE_NATIVE_RECORDINGS_DIR: /tmp/voice-native-pinned/paired-native-assignment
+      VOICE_ONSET_HOLD_V1: ${{ inputs.voice_onset_hold == true && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -305,6 +312,11 @@ jobs:
             sleep 0.25
           done
           python scripts/voice_acceptance_repetitions.py
+      - name: Log-safe trial summary (codes and timings only; evidence stays in the artifact)
+        if: always()
+        run: |
+          echo "VOICE_ONSET_HOLD_V1=${VOICE_ONSET_HOLD_V1}"
+          python scripts/voice_acceptance_log_summary.py acceptance-results/repeated-paired
       - uses: actions/upload-artifact@v4
         if: always()
         with:

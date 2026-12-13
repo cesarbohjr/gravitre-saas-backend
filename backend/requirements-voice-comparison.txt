@@ -1,3 +1,5 @@
 # Isolated LiveKit RTC comparison only. Not included by Railway requirements.txt.
 -r requirements-extras-voice.txt
 livekit==1.2.0
+# voice_onset_hold_v1 local onset detection (Silero) for opt-in acceptance runs only.
+onnxruntime==1.24.4

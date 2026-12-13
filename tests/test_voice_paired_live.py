@@ -237,3 +237,40 @@ class TurnLatencyBreakdownTests(unittest.TestCase):
     def test_missing_or_malformed_metadata_yields_an_empty_breakdown(self):
         rows = [{"action": "runtime.turn_latency.critical_path", "metadata": "not a dict"}]
         self.assertEqual(paired.turn_latency_breakdown(rows), [{"stage_durations_ms": {}}])
+
+
+_summary_spec = importlib.util.spec_from_file_location(
+    'voice_log_summary', Path(__file__).resolve().parents[1] / 'scripts/voice_acceptance_log_summary.py')
+voice_log_summary = importlib.util.module_from_spec(_summary_spec)
+_summary_spec.loader.exec_module(voice_log_summary)
+
+
+class LogSummaryTests(unittest.TestCase):
+    def test_summary_keeps_codes_and_timings_and_drops_text(self):
+        trial = {
+            'engine': 'livekit', 'scenario': 'spoken_cancel', 'status': 'FAIL',
+            'error_type': 'OriginalReplyCutoffExceeded',
+            'logical_cancel_error': 'OriginalWorkCancellationDeadlineExceeded',
+            'first_speech_from_input_end_ms': 2366.04,
+            'synthetic_output_transcript': 'private words',
+            'conversation_id': 'c-1', 'output_pcm_sha256': 'ab' * 32,
+            'interruption_timeline': [{'stage': 'pipeline.InterruptionFrame', 'from_input_start_ms': 754.23, 'characters': 9}],
+            'independent_audit': {'row_ids': ['r1'], 'turn_latency': [
+                {'stage_durations_ms': {'model_ttft_ms': 812.4, 'note': 'x'}, 'tier': 'deep', 'first_audio_kind': 'has spaces'}]},
+        }
+        row = voice_log_summary.summarize_trial(trial)
+        self.assertEqual(row['errors'], ['OriginalReplyCutoffExceeded', 'OriginalWorkCancellationDeadlineExceeded'])
+        self.assertEqual(row['interruption_timeline'], [{'stage': 'pipeline.InterruptionFrame', 'ms': 754.2}])
+        self.assertEqual(row['turn_latency'], [{'model_ttft_ms': 812.4, 'tier': 'deep'}])
+        text = repr(row)
+        for private in ('private words', 'c-1', 'ab' * 32, 'r1', 'characters', 'has spaces'):
+            self.assertNotIn(private, text)
+
+    def test_summary_reads_each_repetition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for rep in (1, 2):
+                d = Path(tmp) / f'repetition-{rep}' / 'voice'
+                d.mkdir(parents=True)
+                (d / 'manifest.json').write_text('{"trials": [{"engine": "pipecat", "scenario": "baseline", "status": "PASS"}]}')
+            rows = voice_log_summary.summarize(Path(tmp))
+        self.assertEqual([r['repetition'] for r in rows], ['repetition-1', 'repetition-2'])
