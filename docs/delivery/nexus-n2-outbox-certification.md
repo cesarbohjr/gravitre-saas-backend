@@ -31,3 +31,12 @@ Results at `HEAD`: existing file 26 passed; N2 file 5 passed.
 - the same turn gives byte-identical routing and evidence.
 
 The existing coverage in `test_phase2_intelligence_coordination.py` proves that failures are visible and isolated, that evidence is fenced and bounded, and that capability policy is enforced per org. Still open for N3: the causal graph is correlational only (`causation_established: false`), and routing has not been proven at the exact head in the hosted runtime.
+
+## N5 (fairness), added the same day
+- Finding, proven on real PostgreSQL: with today's claim, a tenant writing 5 events after another tenant's burst of 300 gets **0 events** in the first batch of 50 (`test_nexus_n5_fair_claim_proposal_pg::test_current_claim_starves_a_small_tenant_behind_a_burst`).
+- Proposal (not applied): `docs/delivery/proposals/nexus_n5_fair_outbox_claim.sql`. It is a round-robin claim across tenants, with order unchanged within a tenant. On a throwaway cluster:
+  - all 5 of the small tenant's events land in the first batch;
+  - exactly-once holds under 6 concurrent claimers, across 3 repeated runs;
+  - the type filter is preserved.
+- The first draft failed the concurrency test: claimers collided and drained only 85 of 305 events in a round. That was fixed by locking during the per-tenant scan.
+- Still open: lock cost with many tenants (to measure in N7), and budgets/backpressure for the other N5 items.
