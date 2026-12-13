@@ -190,7 +190,8 @@ def test_sweep_settles_a_committed_write_once_or_flags_it(provider_state, monkey
             assert evidence["compared"] == [{"field": "status", "sealed": "4", "observed": "4", "match": True}]
             assert step_row[0] == "completed" and step_row[2]["reconciled"] is True
             assert run_status == "running" and continued == [{"org_id": ORG, "workflow_id": receipt.WF,
-                                                              "run_id": RUN}]
+                                                              "run_id": RUN,
+                                                              "idempotency_key": f"stale_recovery:{RUN}"}]
             assert rpc_calls.count("reconcile_write_invoke_idempotency") == 1
 
             # A second sweep acting on the same stale snapshot settles nothing and continues nothing.

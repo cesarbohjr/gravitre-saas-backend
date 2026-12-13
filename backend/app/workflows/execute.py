@@ -13,22 +13,28 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.config import Settings
+from app.connectors.rate_limit import RateLimitError
 from app.core.async_bridge import call_with_resource_retry
 from app.core.logging import get_logger, request_id_ctx
-from app.connectors.rate_limit import RateLimitError
+from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.agent_interrupt_service import (
+    AgentExecutionInterrupted,
+    enforce_interrupt,
+)
+from app.services.council_workflow_service import (
+    resolve_active_branch,
+    should_skip_for_branch,
+)
 from app.workflows import handlers as _handlers
-from app.workflows.registry import StepContext, get_handler
 from app.workflows.audit import write_audit_event
-from app.services.council_workflow_service import resolve_active_branch, should_skip_for_branch
-from app.services.agent_interrupt_service import AgentExecutionInterrupted, enforce_interrupt
 from app.workflows.constants import (
     ERROR_CODE_EMAIL_FAILED,
     ERROR_CODE_RAG_UNAVAILABLE,
     ERROR_CODE_RATE_LIMITED,
     ERROR_CODE_SLACK_FAILED,
     ERROR_CODE_STEP_FAILED,
-    ERROR_CODE_WEBHOOK_FAILED,
     ERROR_CODE_VALIDATION,
+    ERROR_CODE_WEBHOOK_FAILED,
     RESOURCE_TYPE_WORKFLOW_RUN,
     RUN_STATUS_CANCELLED,
     RUN_STATUS_COMPLETED,
@@ -38,6 +44,7 @@ from app.workflows.constants import (
     STEP_STATUS_FAILED,
     STEP_STATUS_SKIPPED,
 )
+from app.workflows.registry import StepContext, get_handler
 from app.workflows.repository import (
     create_step,
     emit_execute_step_completed,
@@ -47,7 +54,6 @@ from app.workflows.repository import (
     update_run,
     update_step,
 )
-from app.core.safe_dict import safe_normalize_stored_dict
 
 logger = get_logger(__name__)
 
@@ -126,7 +132,9 @@ def _execute_workflow_steps(
         graph_ready = isinstance(graph_nodes, list) and graph_nodes and isinstance(graph_edges, list)
         if graph_ready:
             if isinstance(steps_def, list) and steps_def:
-                from app.workflows.definition_resolver import _overlay_step_bindings_onto_graph_nodes
+                from app.workflows.definition_resolver import (
+                    _overlay_step_bindings_onto_graph_nodes,
+                )
 
                 graph_nodes = _overlay_step_bindings_onto_graph_nodes(graph_nodes, steps_def)
             from app.workflows.execution_engine import execute_workflow_graph
@@ -143,6 +151,15 @@ def _execute_workflow_steps(
                 environment_name,
                 steps_exist,
             )
+
+    from app.workflows.recovery_continuation import (
+        RECOVERY_CONTINUATION,
+        hold_continuation,
+    )
+
+    if RECOVERY_CONTINUATION.get():
+        # The step-list path below cannot skip completed steps; a recovery continuation is held instead.
+        return hold_continuation(client, org_id, run_id)
 
     step_outputs: dict[str, Any] = {}
     errors: list[str] = []
@@ -235,7 +252,9 @@ def _execute_workflow_steps(
             output = call_with_resource_retry(handler.execute, context)
             step_outputs[step_id] = output
             try:
-                from app.services.workflow_execution_strategy import workflow_observation
+                from app.services.workflow_execution_strategy import (
+                    workflow_observation,
+                )
 
                 parent_plan = getattr(context, "plan_id", None)
                 if parent_plan and bool(getattr(settings, "convergence_p5_workflow_child_identity_v1", True)):
@@ -560,7 +579,9 @@ def _execute_workflow_steps(
         final_status = coerced_status
         if run_failed:
             try:
-                from app.services.compensation_service import compensate_failed_autonomous_run
+                from app.services.compensation_service import (
+                    compensate_failed_autonomous_run,
+                )
 
                 compensate_failed_autonomous_run(
                     client,
