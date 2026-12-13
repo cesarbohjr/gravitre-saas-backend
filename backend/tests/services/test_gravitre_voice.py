@@ -285,6 +285,16 @@ def test_a_repeat_transcribed_slightly_differently_still_counts_as_a_repeat():
                     'List the open support tickets from March for Sam',
                     'List the open support tickets from May for Alex'):
         assert repeated_request_prompt_section(changed, tickets) == '', changed
+    for before, after in (
+        ('Show me the paid invoices from this quarter', 'Show me the unpaid invoices from this quarter'),
+        ('List the active accounts in the west region', 'List the inactive accounts in the west region'),
+        ('Show the completed onboarding tasks for Alex', 'Show the incomplete onboarding tasks for Alex'),
+        ('email the renewal reminder to the Acme contact', 'never email the renewal reminder to the Acme contact'),
+        ('tell me which deals are closed in March', 'tell me which deals are not closed in March'),
+        ('send the welcome sequence to new leads today', 'send the welcome sequence to all new leads today'),
+        ('Summarize this account for the team', 'Summarize that account for the team'),
+    ):
+        assert repeated_request_prompt_section(after, [{'role': 'user', 'content': before}]) == '', after
     for other in ('Please send this welcome note to the team',
                   'please rewrite this goodbye note goodbye to the team alex now please',
                   'rewrite it'):

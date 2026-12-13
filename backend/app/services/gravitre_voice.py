@@ -220,23 +220,37 @@ def same_spoken_request(earlier: str, now: str) -> bool:
             continue
         changed = a[i1:i2] if op == "delete" else b[j1:j2]
         added_or_dropped += len(changed)
-        if added_or_dropped > 1 or any(_has_digit(t) for t in changed):
+        if added_or_dropped > 1 or any(t not in _DROPPABLE for t in changed):
             return False
     return True
 
 
-_DETERMINERS = frozenset({"a", "an", "the", "this", "that", "these", "those"})
+# A determiner swap only via an article ("this note" / "the note"), never
+# this/that, which can mean a different record.
+_ARTICLES = frozenset({"a", "an", "the"})
+_DETERMINERS = _ARTICLES | frozenset({"this", "that", "these", "those"})
+# The only words a re-transcription may add or drop ("never", "all", "not"
+# change the request).
+_DROPPABLE = frozenset({"please", "now", "just", "um", "uh", "okay", "ok", "so", "hey", "can", "you"}) | _DETERMINERS
+_NEGATING_PREFIXES = ("non", "dis", "mis", "un", "in", "im", "il", "ir")
 
 
 def _has_digit(token: str) -> bool:
     return any(ch.isdigit() for ch in token)
 
 
+def _negated(token: str) -> bool:
+    return len(token) >= 5 and token.startswith(_NEGATING_PREFIXES)
+
+
 def _drift_token_pair(x: str, y: str) -> bool:
     if _has_digit(x) or _has_digit(y):
         return False
     if x in _DETERMINERS and y in _DETERMINERS:
-        return True
+        return x in _ARTICLES or y in _ARTICLES
+    # "paid"/"unpaid", "completed"/"incomplete": a negation, not drift.
+    if x.endswith(y) or y.endswith(x) or _negated(x) != _negated(y):
+        return False
     return difflib.SequenceMatcher(None, x, y).ratio() >= 0.75
 
 
