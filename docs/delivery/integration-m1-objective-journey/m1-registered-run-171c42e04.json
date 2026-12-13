@@ -1,0 +1,22 @@
+{
+  "label": "Disposable local stack only (Docker Supabase, Nango/Freshservice stand-in fixture, deny-all egress proxy). Not production. No JOURNEY_SELFTEST_* switches. Not an M1 PASS.",
+  "base": {"branch": "development", "commit": "171c42e04720fd676c1b791361a3013e836ba1f5", "tree": "a6f4fdfbcf48a040c8fe3db460cfebe10deb9188"},
+  "harness": {"file": "journey_m1b.py", "commit_on_branch": "9d499b7e2",
+    "change": "9b split per #638 7663005512 / Option A 7662938778: receipt/action credit required; Nexus recommendation credit N/A only with 0 handoffs, exactly one single_eligible_governed_write waiver matching run/Objective/receipt action, harness recount of the frozen plan = that one write, 0 attestations, 0 model calls, 0 recommendation ids. Logged as N/A, never PASS."},
+  "runs_on_base": {
+    "clean": {"run": "5f59ae70-2190-4433-8537-27f824e31d5c", "result": "REACHED 9b", "standin_writes": 1, "receipt": "completed, normal_dispatch_commit", "counted_metrics": 5, "nexus_recommendation": "N/A (single-write waiver)", "egress": 0},
+    "reinstall": {"run": "66245365-32ac-4566-a5b9-8a31271b2606", "result": "R1-R5 PASS, REACHED 9b", "egress": 0},
+    "worker_kill_restart": {"run": "44c351f9-74bf-4f39-b7b3-6e79c838ac52", "result": "FIRST_BREAK 9b", "cause": "resumed worker re-entered the write path and recorded a second identical waiver audit row (different actor); still one effect, one completed receipt", "egress": 0},
+    "negative_control": {"run": "ee75884b-e4ad-4fcf-9a4d-2958208da5c8", "mutation": "harness expects a different waiver reason", "result": "FIRST_BREAK 9b (control bites)", "egress": 0}
+  },
+  "candidate": {"commit": "b7ba0903af6d8f3fc6993aa504e05b813e0d1c40", "tree": "17aaea4c04a1829da4b83a53af1d66d60806a5f3", "patch": "patches/waiver-once.patch", "landed": false,
+    "change": "waiver audit row id = uuid5(org, run, step, action, plan digest), upsert ON CONFLICT DO NOTHING",
+    "unit": "test_objective_single_write 27 passed; new test fails without the fix",
+    "runs": {
+      "worker_kill_restart": {"run": "17c0d3ca-114b-42b5-accc-e40163cab46b", "result": "REACHED 9b", "receipt": "worker_restart_reconciliation", "waivers": 1, "egress": 0},
+      "clean": {"run": "058246de-10ee-419c-bb48-e50b2368c44f", "result": "REACHED 9b", "waivers": 1, "egress": 0}
+    }
+  },
+  "not_run": {"A9_source_match": "NOT RUN - harness/m1_acceptance has no A9 source check yet; product rows may lack a measurement source (measurement owner)."},
+  "verdict": "HOLD"
+}

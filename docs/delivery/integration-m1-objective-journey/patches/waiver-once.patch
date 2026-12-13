@@ -1,0 +1,102 @@
+From b7ba0903af6d8f3fc6993aa504e05b813e0d1c40 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 03:38:44 +0000
+Subject: [PATCH] Record the one-write Nexus waiver once per run, step, action
+ and plan
+
+A worker resumed after a kill re-enters the write path and re-derives the same
+exemption; it recorded a second audit row. The row id is now derived from
+org/run/step/action/plan digest and written with ON CONFLICT DO NOTHING, so the
+first decision stays and different evidence still records a new decision.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELQ4Ubux9VPXvSyDtEz
+---
+ .../app/services/objective_single_write.py    | 16 +++++++++++--
+ .../services/test_objective_single_write.py   | 23 +++++++++++++++++++
+ 2 files changed, 37 insertions(+), 2 deletions(-)
+
+diff --git a/backend/app/services/objective_single_write.py b/backend/app/services/objective_single_write.py
+index 8153f5961..cd8010bdc 100644
+--- a/backend/app/services/objective_single_write.py
++++ b/backend/app/services/objective_single_write.py
+@@ -27,6 +27,7 @@ from __future__ import annotations
+ 
+ import hashlib
+ import json
++import uuid
+ from typing import Any
+ 
+ REASON = "single_eligible_governed_write"
+@@ -135,6 +136,14 @@ def single_write_exemption(client: Any, org_id: str, run_row: dict[str, Any] | N
+             "nexus_review": "not_applicable"}
+ 
+ 
++def waiver_record_id(org_id: str, exemption: dict[str, Any]) -> str:
++    """Deterministic audit row id for one waiver decision (stable across worker restarts)."""
++    key = json.dumps(["objective-single-write-waiver/v1", str(org_id), exemption.get("run_id"),
++                      exemption.get("step_key"), exemption.get("action"), exemption.get("plan_steps_digest")],
++                     separators=(",", ":"))
++    return str(uuid.uuid5(uuid.NAMESPACE_URL, key))
++
++
+ def record_single_write_exemption(client: Any, org_id: str, actor_id: str | None,
+                                   exemption: dict[str, Any]) -> bool:
+     """Record the decision on the run before dispatch. False if it could not be written (caller refuses)."""
+@@ -142,10 +151,13 @@ def record_single_write_exemption(client: Any, org_id: str, actor_id: str | None
+     if not actor:
+         return False
+     try:
+-        client.table("audit_events").insert({
++        # One decision per run/step/action/plan: a resumed worker re-entering the write path (kill/restart)
++        # re-derives the same exemption and must not record a second waiver. Different evidence -> new id.
++        client.table("audit_events").upsert({
++            "id": waiver_record_id(org_id, exemption),
+             "org_id": org_id, "action": AUDIT_ACTION, "resource_type": "workflow_run",
+             "resource_id": exemption["run_id"], "actor_id": actor, "metadata": exemption,
+-        }).execute()
++        }, on_conflict="id", ignore_duplicates=True).execute()
+     except Exception:  # noqa: BLE001 - an unrecorded waiver must not dispatch
+         return False
+     return True
+diff --git a/backend/tests/services/test_objective_single_write.py b/backend/tests/services/test_objective_single_write.py
+index f8bc7f9a6..42c014525 100644
+--- a/backend/tests/services/test_objective_single_write.py
++++ b/backend/tests/services/test_objective_single_write.py
+@@ -49,6 +49,14 @@ class _Client:
+                     raise RuntimeError("audit unavailable")
+                 client.inserted.append((name, row))
+                 return SimpleNamespace(execute=lambda: SimpleNamespace(data=[row]))
++
++            def upsert(self, row, on_conflict="", ignore_duplicates=False):
++                if client.fail_insert:
++                    raise RuntimeError("audit unavailable")
++                assert on_conflict == "id" and ignore_duplicates  # never overwrite a recorded decision
++                if not any(r[1].get("id") == row["id"] for r in client.inserted):
++                    client.inserted.append((name, row))
++                return SimpleNamespace(execute=lambda: SimpleNamespace(data=[row]))
+         return T(self.tables.get(name, []))
+ 
+ 
+@@ -190,3 +198,18 @@ def test_record_writes_the_decision_on_the_run_or_reports_failure():
+     assert rule.record_single_write_exemption(client, ORG, None, exemption) is True
+     assert client.inserted[0][1]["actor_id"] == REVIEWER
+     assert rule.record_single_write_exemption(_Client({}, fail_insert=True), ORG, "actor-1", exemption) is False
++
++
++def test_a_resumed_worker_records_the_same_waiver_once():
++    # Kill/restart: the resumed worker re-enters the write path with another actor; one decision row stays.
++    run_row, tables = _world()
++    exemption = _decide(run_row, tables)
++    client = _Client({})
++    assert rule.record_single_write_exemption(client, ORG, "actor-1", exemption) is True
++    assert rule.record_single_write_exemption(client, ORG, "worker-2", exemption) is True
++    (_, row), = client.inserted
++    assert row["actor_id"] == "actor-1" and row["id"] == rule.waiver_record_id(ORG, exemption)
++    # Different evidence (another plan) is a different decision, never folded into the first.
++    changed = {**exemption, "plan_steps_digest": "0" * 64}
++    assert rule.waiver_record_id(ORG, changed) != row["id"]
++    assert rule.waiver_record_id("other-org", exemption) != row["id"]
+-- 
+2.43.0
+
