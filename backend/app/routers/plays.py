@@ -502,14 +502,20 @@ async def run_play(
     return await _run_play(play_key, body, member, environment_name, settings)
 
 
-def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | None, client: Any = None) -> dict[str, str]:
+def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | None, play_key: str = "") -> dict[str, str]:
     """Plan revision and decision ids for this run, or a refusal.
 
     Only an Objective execution carries them, so a manual Play run cannot attach
     credit lineage to itself. The plan revision is the one Core's claim fixed; a
-    different value is refused. The decision id is the planner's, carried as given.
+    different value is refused. The decision id is derived on the server from the
+    claim and this Play's step key; a client may only name that same value.
     """
     from uuid import UUID
+
+    from app.services.objective_decision_lineage import (
+        UNRESOLVED_DETAIL,
+        plan_decision_id,
+    )
 
     supplied = {"plan_revision_id": body.plan_revision_id, "decision_id": body.decision_id}
     if objective_claim is None:
@@ -526,19 +532,11 @@ def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | Non
                                 detail="Plan and decision ids must be canonical UUIDs") from exc
     if body.plan_revision_id is not None and body.plan_revision_id != objective_claim.revision:
         raise ObjectiveClaimConflict("Plan revision does not match the Objective claim")
-    lineage = {"plan_revision_id": objective_claim.revision}
-    if body.decision_id is not None:
-        from app.services.objective_decision_lineage import (
-            UNRESOLVED_DETAIL,
-            plan_decision_resolves,
-        )
-
-        if not plan_decision_resolves(client, org_id=objective_claim.org_id,
-                                      environment_id=objective_claim.environment_id,
-                                      revision_id=objective_claim.revision, decision_id=body.decision_id):
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
-        lineage["decision_id"] = body.decision_id
-    return lineage
+    derived = plan_decision_id(org_id=objective_claim.org_id, objective_id=objective_claim.objective_id,
+                               revision_id=objective_claim.revision, step_key=play_key)
+    if body.decision_id is not None and body.decision_id != derived:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
+    return {"plan_revision_id": objective_claim.revision, "decision_id": derived}
 
 
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
@@ -558,7 +556,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         return {"playRunId": row["id"], "status": row.get("status"),
                 "objectiveReplay": True, "executionAuthority": "canonical_workflow_runtime"}
 
-    lineage = _run_lineage(body, objective_claim, client)
+    lineage = _run_lineage(body, objective_claim, play_key)
     if objective_claim is not None:
         if (objective_claim.org_id != org_id or objective_claim.actor_id != user.get("user_id")
                 or objective_claim.objective_id != body.objective_id

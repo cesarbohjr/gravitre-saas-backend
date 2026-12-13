@@ -671,16 +671,6 @@ async def execute_objective(
     if selected is not None and (not prepared or selected != plan.get("id")):
         raise HTTPException(status_code=409, detail="Prepared Objective revision changed")
     decision_id = body.decision_id if body else None
-    if decision_id is not None:
-        from app.services.objective_decision_lineage import (
-            UNRESOLVED_DETAIL,
-            plan_decision_resolves,
-        )
-
-        # Lineage feeds attribution: a decision must be this revision's own, or nothing is written.
-        if not plan_decision_resolves(client, org_id=org, environment_id=environment_id,
-                                      revision_id=str(plan.get("id") or ""), decision_id=decision_id):
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
     if prepared and selected is None:
         return {"objectiveId": objective_id, "started": [], "steps": [{
             "state": "clarification_required",
@@ -696,6 +686,18 @@ async def execute_objective(
     runnable = [request for request in requests if request["state"] == "runnable"]
     if prepared and len(runnable) != 1:
         raise HTTPException(status_code=409, detail="Prepared Objective requires one runnable Play")
+    from app.services.objective_decision_lineage import (
+        UNRESOLVED_DETAIL,
+        plan_decision_resolves,
+    )
+
+    # Lineage feeds attribution: a named decision must be one runnable step's
+    # own server-derived decision, or nothing is written.
+    if decision_id is not None and not any(
+            plan_decision_resolves(org_id=org, objective_id=objective_id, revision_id=str(plan.get("id") or ""),
+                                   step_key=str(request["playKey"]), decision_id=decision_id)
+            for request in runnable):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
     if not runnable:
         return {"objectiveId": objective_id, "started": started, "steps": requests}
     try:
@@ -712,7 +714,11 @@ async def execute_objective(
                     objectiveId=objective_id,
                     capabilityVendors=request["capabilityVendors"],
                     planRevisionId=claim.revision,
-                    decisionId=decision_id,
+                    # Only the step whose own decision was named carries it; every
+                    # run records its derived decision regardless.
+                    decisionId=decision_id if decision_id is not None and plan_decision_resolves(
+                        org_id=org, objective_id=objective_id, revision_id=claim.revision,
+                        step_key=str(request["playKey"]), decision_id=decision_id) else None,
                 ),
                 member=member,
                 environment_name=environment_name,

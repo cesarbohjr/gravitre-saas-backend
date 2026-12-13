@@ -110,14 +110,16 @@ def test_continuation_runs_once_on_valid_consent(monkeypatch, change):
         first = asyncio.run(continuation.continue_objective(client, settings, ORG, GOAL, trigger="event"))
         second = asyncio.run(continuation.continue_due_objectives(client, settings, ORG))
         runs = db.execute("SELECT status, approval_status, environment_id::text, triggered_by::text, "
-                          "parameters->'play'->>'plan_revision_id' FROM workflow_runs").fetchall()
+                          "parameters->'play'->>'plan_revision_id', parameters->'play'->>'decision_id' FROM workflow_runs").fetchall()
         recorded = [a for a in audits if a[2] == continuation.AUDIT_ACTION]
         if change == "none":
             assert first["outcome"] == "started", first
             assert first["started"] == ["sla-rescue"] and first["revisionId"] == PLAN
             # The second continuation (schedule) finds the revision's execution and starts nothing.
             assert second == {"scanned": 1, "started": 0}
-            assert runs == [("pending_approval", "pending_approval", ENV, ACTOR, PLAN)]
+            from app.services.objective_decision_lineage import plan_decision_id
+            decision = plan_decision_id(org_id=ORG, objective_id=GOAL, revision_id=PLAN, step_key="sla-rescue")
+            assert runs == [("pending_approval", "pending_approval", ENV, ACTOR, PLAN, decision)]
             assert db.execute("SELECT count(*), min(created_by::text) FROM play_runs").fetchone() == (1, ACTOR)
             assert [(a[1], a[3], a[4], a[5]["trigger"], a[5]["outcome"]) for a in recorded] == [
                 (ACTOR, "goal", GOAL, "event", "started"), (ACTOR, "goal", GOAL, "schedule", "already_continued")]

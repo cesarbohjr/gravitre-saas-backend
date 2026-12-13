@@ -1,27 +1,30 @@
-"""Which planner decision an Objective execution may name in its lineage.
+"""The planner decision an Objective Play run carries in its lineage.
 
-The governed receipt's lineage feeds outcome attribution, so a decision id is
-accepted only when it resolves to a persisted decision record of the same
-organization and workspace that belongs to the exact plan revision being
-executed. Anything else is refused before any claim or run is written.
+The plan revision is the planner's binding decision, so a run's decision
+identity is derived on the server from the claim, never taken from a client:
 
-No persisted decision record is bound to a plan revision yet:
-``nexus_model_call_attestations`` holds the org, workspace and decision but no
-plan revision, and service_role cannot read it; ``core_planner_step_handoffs``
-rows are written per step after the run exists. Until such a record exists, no
-decision id resolves, so every supplied id is refused and lineage is recorded
-without a decision. Wiring the record in is the only change this needs.
+    decision_id = uuid5(NAMESPACE, "{org_id}:{objective_id}:{revision}:{step_key}")
+
+where ``step_key`` is the plan step's Play key. The governed receipt's lineage
+feeds outcome attribution, so a client may name a decision only when it equals
+that derived value; anything else is refused before any claim or run is written.
 """
 from __future__ import annotations
 
-from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
+NAMESPACE = uuid5(NAMESPACE_URL, "gravitre:objective-plan-decision:v1")
 UNRESOLVED_DETAIL = "Decision does not resolve to this objective's plan revision"
 
 
+def plan_decision_id(*, org_id: str, objective_id: str, revision_id: str, step_key: str) -> str:
+    """The decision identity of one plan step in one plan revision."""
+    return str(uuid5(NAMESPACE, f"{org_id}:{objective_id}:{revision_id}:{step_key}"))
+
+
 def plan_decision_resolves(
-    client: Any, *, org_id: str, environment_id: str, revision_id: str, decision_id: str,
+    *, org_id: str, objective_id: str, revision_id: str, step_key: str, decision_id: str,
 ) -> bool:
-    """True only for a persisted decision of this org, workspace and plan revision."""
-    del client, org_id, environment_id, revision_id, decision_id
-    return False
+    """True only for this org, objective, plan revision and step's own decision id."""
+    return decision_id == plan_decision_id(org_id=org_id, objective_id=objective_id,
+                                           revision_id=revision_id, step_key=step_key)

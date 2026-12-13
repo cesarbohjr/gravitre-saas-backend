@@ -31,34 +31,41 @@ def _body(**ids):
 # --- run lineage ---------------------------------------------------------------
 
 ORG = str(UUID(int=10))
-ENVIRONMENT = str(UUID(int=11))
+STEP = "pipeline-progression"
 
 
-def test_resolved_decision_is_carried_and_resolved_against_the_claims_own_scope(monkeypatch):
-    seen = []
-    def resolves(client, **scope):
-        seen.append(scope)
-        return True
-    monkeypatch.setattr(lineage_mod, "plan_decision_resolves", resolves)
-    # No revision in the request: the resolver must take the claim's.
-    assert _run_lineage(_body(decisionId=DECISION), _claim()) == {
-        "plan_revision_id": REVISION, "decision_id": DECISION}
-    assert seen == [{"org_id": ORG, "environment_id": ENVIRONMENT, "revision_id": REVISION, "decision_id": DECISION}]
+def _derived(org=ORG, objective=OBJECTIVE, revision=REVISION, step=STEP):
+    return lineage_mod.plan_decision_id(org_id=org, objective_id=objective, revision_id=revision, step_key=step)
 
 
-@pytest.mark.parametrize("case", ["unknown_uuid", "other_org_decision", "other_revision_decision"])
-def test_unresolved_decision_is_refused(case):
-    # No persisted decision is bound to a plan revision yet, so none resolves:
-    # an unknown id, another org's decision and another revision's decision are all refused.
-    decision = {"unknown_uuid": str(UUID(int=77)), "other_org_decision": DECISION,
-                "other_revision_decision": "9b2e1c3d-4f5a-4b6c-8d7e-0f1a2b3c4d5e"}[case]
+def test_every_objective_run_records_its_server_derived_decision():
+    assert _run_lineage(_body(), _claim(), STEP) == {"plan_revision_id": REVISION, "decision_id": _derived()}
+
+
+def test_a_client_may_name_only_the_derived_decision():
+    assert _run_lineage(_body(decisionId=_derived()), _claim(), STEP)["decision_id"] == _derived()
+
+
+def test_derived_decision_is_deterministic_and_scoped():
+    assert _derived() == _derived()
+    assert len({_derived(), _derived(org=str(UUID(int=20))), _derived(revision=str(UUID(int=21))),
+                _derived(step="deal-risk-review"), _derived(objective=str(UUID(int=22)))}) == 5
+
+
+@pytest.mark.parametrize("case", ["unknown_uuid", "other_org", "other_revision", "other_step"])
+def test_any_other_decision_is_refused(case):
+    decision = {"unknown_uuid": DECISION, "other_org": _derived(org=str(UUID(int=20))),
+                "other_revision": _derived(revision=str(UUID(int=21))),
+                "other_step": _derived(step="deal-risk-review")}[case]
     with pytest.raises(HTTPException) as exc:
-        _run_lineage(_body(decisionId=decision), _claim())
+        _run_lineage(_body(decisionId=decision), _claim(), STEP)
     assert exc.value.status_code == 422
 
 
-def test_objective_run_without_supplied_ids_still_records_claim_revision():
-    assert _run_lineage(_body(), _claim()) == {"plan_revision_id": REVISION}
+def test_derivation_uses_the_claims_revision_not_the_request():
+    # No revision in the request: the derived decision is still the claim's.
+    assert _run_lineage(_body(), _claim(revision=str(UUID(int=30))), STEP)["decision_id"] == _derived(
+        revision=str(UUID(int=30)))
 
 
 @pytest.mark.parametrize("ids", [{"planRevisionId": REVISION}, {"decisionId": DECISION}])
@@ -74,13 +81,13 @@ def test_manual_play_run_without_ids_has_no_lineage():
 
 def test_plan_revision_other_than_claim_is_refused():
     with pytest.raises(ObjectiveClaimConflict):
-        _run_lineage(_body(planRevisionId=str(UUID(int=9))), _claim())
+        _run_lineage(_body(planRevisionId=str(UUID(int=9))), _claim(), STEP)
 
 
 @pytest.mark.parametrize("value", ["not-a-uuid", DECISION.upper(), DECISION.replace("-", "")])
 def test_non_canonical_ids_are_refused(value):
     with pytest.raises(HTTPException) as exc:
-        _run_lineage(_body(decisionId=value), _claim())
+        _run_lineage(_body(decisionId=value), _claim(), STEP)
     assert exc.value.status_code == 400
 
 
