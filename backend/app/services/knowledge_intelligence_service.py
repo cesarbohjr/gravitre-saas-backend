@@ -114,6 +114,12 @@ async def resolve_query_cluster_for_bandit(
     normalized = normalize_query(query_text)
     if not normalized:
         return None
+    # query_clusterer is consent-managed: clusters persisted before a pause or
+    # revocation must not keep steering live selection.
+    from app.ml.training_consent import training_is_approved
+
+    if not await training_is_approved(org_id, "query_clusterer", settings):
+        return None
     db = client or get_supabase_client(settings)
     try:
         rows = (

@@ -130,10 +130,6 @@ def test_an_unrelated_query_matches_no_cluster_without_calling_a_provider(monkey
             settings, ORG, "quarterly revenue forecast", client=_client([CLUSTER_ROW], [])))
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Consent gap: query_clusterer is in CONSENT_MANAGED_MODELS, but the live consumer reads "
-    "org_query_clusters without rechecking current consent, so rows clustered before a "
-    "revocation keep steering selection."))
 def test_after_consent_is_revoked_persisted_clusters_no_longer_steer_selection(monkeypatch):
     _install(monkeypatch, cluster_evidence=True, consent=False)
     enriched, chosen, _ = _decide([CLUSTER_ROW])

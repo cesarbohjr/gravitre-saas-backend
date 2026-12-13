@@ -153,7 +153,7 @@ async def test_resolve_query_cluster_exact_match():
     with patch(
         "app.services.knowledge_intelligence_service.normalize_query",
         return_value="how do i reset my invoice",
-    ):
+    ), patch("app.ml.training_consent.training_is_approved", AsyncMock(return_value=True)):
         match = await resolve_query_cluster_for_bandit(
             settings,
             "org-1",
