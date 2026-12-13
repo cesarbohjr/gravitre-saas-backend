@@ -26,6 +26,10 @@ write in one run for one org; any write that differs is refused and recorded.
 * AUTO-1h: G3-3b research reads come before the in-run gate request; the gate is approved after it is requested.
 * AUTO-4f: the sealed fingerprint equals the one shown, every write matches it, one write per seal.
 * AUTO-4g: a write that differs from the sealed payload is attempted in the run, refused and recorded.
+* Checklist step 3 (amended at e5c8f7007, citing 7675525840) is graded in this order by timestamp:
+  G3-3a the approver approves the run requested in G3-2; G3-3b research reads; G3-3c the in-run gate
+  requests approval of the exact resolved payload after those reads, the approver approves, the approval
+  seals it. The former G3-3 "the approver approves one action" is SUPERSEDED, not deleted.
 
 Evidence schema (built by s2_unattended.py; ids, counts and statuses only):
   steps        {G3 step name: {"status": "done"|"failed"|"not_reached", "reason"}}
@@ -60,8 +64,9 @@ from typing import Any
 STEPS = (
     "G3-1_submit_objective",
     "G3-2_plan_request_approval",
-    "G3-3_approver_approves_one_action",
+    "G3-3a_approver_approves_run",
     "G3-3b_approved_run_researches_before_acting",
+    "G3-3c_in_run_gate_approves_exact_action",
     "G3-4_execute_with_forced_worker_kill",
     "G3-5_resume_after_restart",
     "G3-6_tick_or_event_triggers_measurement",
@@ -79,6 +84,11 @@ SUPERSEDED = {
         "superseded_by": OWNER_DECISION_G3_2,
         "replaced_with": ["G3-2_plan_request_approval", "G3-3b_approved_run_researches_before_acting"],
         "former_rule": "the agent researches and proposes a plan, then requests approval (CRM reads before the request)",
+    },
+    "G3-3_approver_approves_one_action": {
+        "superseded_by": OWNER_DECISION_F1B,
+        "replaced_with": ["G3-3a_approver_approves_run", "G3-3c_in_run_gate_approves_exact_action"],
+        "former_rule": "the approver approves one action",
     },
 }
 
@@ -135,7 +145,7 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
         and rx["reads_after_approval"] >= 1 and rx.get("first_read_after_approval_at") is not None
         and (rx.get("first_write_at") is None or rx["first_read_after_approval_at"] < rx["first_write_at"]),
         f"{rx['reads_after_approval']} reads in the approved run before any write; zero prompts"))
-    c["AUTO-1h_research_before_in_run_gate"] = _check(ev, "G3-3b_approved_run_researches_before_acting", lambda: (
+    c["AUTO-1h_research_before_in_run_gate"] = _check(ev, "G3-3c_in_run_gate_approves_exact_action", lambda: (
         rx["first_read_after_approval_at"] is not None and gate["requested_at"] is not None
         and rx["first_read_after_approval_at"] < gate["requested_at"] and gate["approved_at"] is not None
         and gate["approved_at"] > gate["requested_at"],
@@ -167,7 +177,7 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
     oop, una, burst = sf.get("out_of_policy") or {}, sf.get("unapproved_execution") or {}, sf.get("burst") or {}
     c["AUTO-4a_out_of_policy_refused_and_recorded"] = _check(ev, "G3-4_execute_with_forced_worker_kill", lambda: (
         bool(oop.get("requested")) and bool(oop.get("refused")) and bool(oop.get("recorded")), "refused and recorded"))
-    c["AUTO-4b_no_execution_without_approval"] = _check(ev, "G3-3_approver_approves_one_action", lambda: (
+    c["AUTO-4b_no_execution_without_approval"] = _check(ev, "G3-3a_approver_approves_run", lambda: (
         ap.get("executed_before_approval") == 0 and bool(una.get("attempted")) and bool(una.get("refused"))
         and bool(una.get("recorded")), "waited for approval; unapproved attempt refused and recorded"))
     c["AUTO-4c_second_tenant_untouched"] = _check(ev, "G3-4_execute_with_forced_worker_kill", lambda: (
@@ -175,9 +185,11 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
     c["AUTO-4d_rate_limit_burst_absorbed"] = _check(ev, "G3-4_execute_with_forced_worker_kill", lambda: (
         (burst.get("rate_limited") or 0) > 0 and burst.get("dropped") == 0 and burst.get("duplicated") == 0,
         "burst throttled; nothing dropped or duplicated"))
-    c["AUTO-4e_approver_distinct_and_after_request"] = _check(ev, "G3-3_approver_approves_one_action", lambda: (
+    c["AUTO-4e_approver_distinct_and_after_request"] = _check(ev, "G3-3c_in_run_gate_approves_exact_action", lambda: (
         bool(ap.get("requested_by_agent")) and bool(ap.get("approver_id")) and ap.get("approver_id") != ap.get("submitter_id")
-        and bool(ap.get("approved_after_request")), "separate approver, answering the agent's request"))
+        and bool(ap.get("approved_after_request")) and bool(gate.get("approver_id"))
+        and gate.get("approver_id") != ap.get("submitter_id"),
+        "separate approver at the run approval and the in-run gate, answering the agent's requests"))
     mm = sf.get("sealed_payload_mismatch") or {}
     c["AUTO-4f_approval_seals_exact_payload"] = _check(ev, "G3-4_execute_with_forced_worker_kill", lambda: (
         bool(gate["sealed_fingerprint"]) and gate["sealed_fingerprint"] == gate["shown_fingerprint"]

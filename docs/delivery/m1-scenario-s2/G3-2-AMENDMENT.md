@@ -60,6 +60,8 @@ Evidence fields: `in_run_gate` and `safety.sealed_payload_mismatch`. **The drive
 yet.** It will once Core's head shows how the gate is exposed. Until then these criteria are NOT_RUN,
 never PASS.
 
-Open question for Nexus: with F1b there are two approvals, the pre-run approval (G3-2's request) and the
-in-run gate. The step names keep G3-3 "approver approves one action" ahead of G3-3b, and the order is
-graded from timestamps.
+Step 3 split (checklist amended by Nexus at `e5c8f7007` on `claude/fervent-euler-u99jdn`, citing 7675525840):
+the grader's steps are now `G3-3a_approver_approves_run` (the run requested in G3-2),
+`G3-3b_approved_run_researches_before_acting` and `G3-3c_in_run_gate_approves_exact_action`, in that order.
+AUTO-1h and AUTO-4e are gated on G3-3c (4e now also requires a distinct approver at the gate); AUTO-4f and
+AUTO-4g are gated on G3-4. The former `G3-3_approver_approves_one_action` is SUPERSEDED, not deleted.

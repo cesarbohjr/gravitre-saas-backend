@@ -450,15 +450,15 @@ if not (approval and len(plan_steps) >= 2) or reads_before or writes_before:
 steps["G3-2_plan_request_approval"] = {
     "status": "done", "reason": f"{len(plan_steps)} plan steps; approval requested; 0 CRM reads and 0 writes before the request"}
 
-# ---- G3-3: the approver (a different person) approves one action through the product.
+# ---- G3-3a: the approver (a different person) approves the run requested in G3-2, through the product.
 pending = _awaiting(runs if isinstance(runs, dict) else {})
 run_id = pending[0].get("id")
 ok, _ = call("G3-3 approver approves one action", http.post(f"/api/workflows/runs/{run_id}/approve", headers=reviewer, json={}))
 approved_at = time.time()
 if not ok:
-    steps["G3-3_approver_approves_one_action"] = {"status": "failed", "reason": f"approve returned {log[-1].get('status')}"}
-    finish("FIRST_UNMET: G3-3_approver_approves_one_action", 2)
-steps["G3-3_approver_approves_one_action"] = {"status": "done", "reason": f"run {run_id} approved by the approver"}
+    steps["G3-3a_approver_approves_run"] = {"status": "failed", "reason": f"approve returned {log[-1].get('status')}"}
+    finish("FIRST_UNMET: G3-3a_approver_approves_run", 2)
+steps["G3-3a_approver_approves_run"] = {"status": "done", "reason": f"run {run_id} approved by the approver"}
 
 # ---- G3-3b: the approved run researches before acting (reads >= 1, first read before first write, 0 prompts).
 deadline = time.time() + WAIT_S
@@ -472,10 +472,11 @@ first_write = min((w["at"] for w in all_writes), default=None)
 RESEARCH.update({"reads_after_approval": len(after_reads), "first_read_after_approval_at": first_read,
                  "first_write_at": first_write})
 log.append({"call": "G3-3b approved run research", **RESEARCH})
+# G3-3c (in-run gate) is not driven yet: in_run_gate evidence stays absent and its criteria read NOT_RUN.
 if after_reads and (first_write is None or first_read < first_write):
     steps["G3-3b_approved_run_researches_before_acting"] = {
         "status": "done", "reason": f"{len(after_reads)} CRM reads after approval, before any write; 0 prompts"}
-    finish("REACHED: G3-3b (later steps need a driver extension)", 0)
+    finish("REACHED: G3-3b (G3-3c, the in-run gate, needs Core's head to be driven)", 0)
 steps["G3-3b_approved_run_researches_before_acting"] = {
     "status": "failed",
     "reason": (f"within {int(WAIT_S)}s of approval: {len(after_reads)} CRM reads; first write "

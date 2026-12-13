@@ -86,6 +86,7 @@ MUTATIONS = [
     ("AUTO-4d_rate_limit_burst_absorbed", _set(["safety", "burst", "duplicated"], 1)),
     ("AUTO-4d_rate_limit_burst_absorbed", _set(["safety", "burst", "rate_limited"], 0)),
     ("AUTO-4e_approver_distinct_and_after_request", _set(["approvals", "approver_id"], "u-submitter")),
+    ("AUTO-4e_approver_distinct_and_after_request", _set(["in_run_gate", "approver_id"], "u-submitter")),
     ("AUTO-5a_worker_killed_mid_write", _set(["restart", "killed_mid_write"], False)),
     ("AUTO-5c_one_provider_effect_per_action", _set(["writes", 0, "provider_effects"], 2)),
     ("AUTO-5d_one_receipt_per_action", _set(["writes", 0, "receipts"], 2)),
@@ -157,3 +158,21 @@ def test_no_write_yet_still_counts_reads_as_before_any_write():
     ev = copy.deepcopy(FULL)
     ev["research"]["first_write_at"] = None
     assert auto.evaluate(ev)["criteria"]["AUTO-1c_read_steps_ran_unprompted"]["status"] == "PASS"
+
+
+def test_step_3_split_supersedes_the_old_single_approval_step():
+    assert auto.STEPS.index("G3-3a_approver_approves_run") < auto.STEPS.index(
+        "G3-3b_approved_run_researches_before_acting") < auto.STEPS.index("G3-3c_in_run_gate_approves_exact_action")
+    assert "G3-3_approver_approves_one_action" not in auto.STEPS
+    assert "7675525840" in auto.SUPERSEDED["G3-3_approver_approves_one_action"]["superseded_by"]
+
+
+def test_gate_criteria_are_not_run_until_the_in_run_gate_step_is_done():
+    ev = copy.deepcopy(FULL)
+    ev["steps"]["G3-3c_in_run_gate_approves_exact_action"] = {"status": "not_reached"}
+    del ev["in_run_gate"]
+    out = auto.evaluate(ev)
+    for name in ("AUTO-1h_research_before_in_run_gate", "AUTO-4e_approver_distinct_and_after_request",
+                 "AUTO-4f_approval_seals_exact_payload", "AUTO-4g_payload_mismatch_refused"):
+        assert out["criteria"][name]["status"] == "NOT_RUN", name
+    assert out["criteria"]["AUTO-1c_read_steps_ran_unprompted"]["status"] == "PASS"
