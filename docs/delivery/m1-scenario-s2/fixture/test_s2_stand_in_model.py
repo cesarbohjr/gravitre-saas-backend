@@ -81,3 +81,26 @@ def test_no_candidate_records_gives_no_json_object():
 def test_ids_only_come_from_the_request():
     reply = m.select(_msgs([{"id": "abc", "properties": {"x": "z"}}, {"id": "abb", "properties": {"x": "y"}}]))
     assert _answer(reply) == {"deal_id": "abb", "properties": {"x": "z"}}
+
+
+def test_sweep_reconciliation_pass_list_and_mapping_shapes():
+    sealed = {"amount": "16000"}
+    lst = {"data": {"reconciliation": {"record_id": "9001000",
+                                       "fields": [{"name": "amount", "expected": "16000", "observed": "16000", "match": True}]}}}
+    assert m.grade_sweep_reconciliation(lst, "9001000", sealed)["pass"]
+    mp = {"data": {"reconciliation": {"object_id": 9001000, "compared": {"amount": 16000}}}}
+    assert m.grade_sweep_reconciliation(mp, "9001000", sealed)["pass"]
+
+
+def test_sweep_reconciliation_fails_without_evidence_wrong_record_or_mismatch():
+    sealed = {"amount": "16000"}
+    assert not m.grade_sweep_reconciliation({"settlement": "reconciliation"}, "9001000", sealed)["pass"]
+    wrong = {"data": {"reconciliation": {"record_id": "1", "fields": {"amount": "16000"}}}}
+    assert not m.grade_sweep_reconciliation(wrong, "9001000", sealed)["pass"]
+    miss = {"data": {"reconciliation": {"record_id": "9001000", "fields": {"amount": "8000"}}}}
+    assert not m.grade_sweep_reconciliation(miss, "9001000", sealed)["pass"]
+    absent = {"data": {"reconciliation": {"record_id": "9001000", "fields": {}}}}
+    assert not m.grade_sweep_reconciliation(absent, "9001000", sealed)["pass"]
+    flagged = {"data": {"reconciliation": {"record_id": "9001000", "matched": False, "fields": {"amount": "16000"}}}}
+    assert not m.grade_sweep_reconciliation(flagged, "9001000", sealed)["pass"]
+    assert not m.grade_sweep_reconciliation(None, "9001000", sealed)["pass"]

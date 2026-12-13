@@ -889,10 +889,18 @@ if KILL_MID_WRITE:
     _sweep_reads = [r for r in RESTART.get("provider_requests_during_sweep") or []
                     if r.get("kind") == "read" and _rid in (r.get("ids") or [])]
     _run_final = _run_status(_run_detail(gate_run["id"]))
+    # Nexus 17f56a87c: graded from the sweep's own reconciliation evidence on the settled receipt (sealed fields
+    # compared and matched, on the sealed record id); the fixture readback stays a separate, independent check.
+    _sealed_rid, _sealed_props = _write_target(sealed[0]) if len(sealed) == 1 else (None, {})
+    _recon = (s2_stand_in_model.grade_sweep_reconciliation(_rcpt[0].get("result"), _sealed_rid, _sealed_props)
+              if len(_rcpt) == 1 else {"pass": False, "reason": f"{len(_rcpt)} receipts", "fields": []})
+    RESTART["sweep_reconciliation"] = _recon
+    RESTART["independent_fixture_readback"] = {"pass": bool((GATE.get("readback") or {}).get("pass")),
+                                               "sweep_reads_of_sealed_record": len(_sweep_reads)}
     RESTART.update(_restart_duplicates(gate_run["id"], OBJECTIVE["submitted_at"]))
     # Nexus ruling (option c): G3-5 PASS needs every one of these.
     RESTART["g3_5_conditions"] = {
-        "sweep_reconciled_by_readback_of_sealed_values": bool(_sweep_reads) and bool((GATE.get("readback") or {}).get("pass")),
+        "sweep_reconciled_by_readback_of_sealed_values": bool(_recon.get("pass")),
         "receipt_completed_with_settlement_reconciliation": len(_rcpt) == 1 and _rcpt[0].get("status") == "completed"
                                                             and _settlement == ["reconciliation"],
         "write_step_settled": _per_step.get(_write_node) == ["completed"],

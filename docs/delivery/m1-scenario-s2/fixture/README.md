@@ -336,3 +336,9 @@ redelivery is gone. Evidence: `evidence/s2-unattended-DIAGNOSTIC-102409022-kill-
   `in_progress` with dispatch committed. No readback of the sealed record (0 provider requests during the sweep), receipt
   left `in_progress` with no settlement. Exactly 1 provider write; no completed step re-executed (0 duplicate audit or
   credit rows).
+
+Nexus 17f56a87c review (ACCEPT WITH ONE CHANGE, applied): `sweep_reconciled_by_readback_of_sealed_values` is now graded
+from the settled receipt's `result.data.reconciliation` (`grade_sweep_reconciliation`): every sealed field must be
+listed as compared, with the sealed value and an observed value that matches, on the sealed record id. The fixture
+readback is reported separately as `restart.independent_fixture_readback`. No graded G3-4/G3-5 run until Core's
+recovery change lands and Nexus clears the pin.

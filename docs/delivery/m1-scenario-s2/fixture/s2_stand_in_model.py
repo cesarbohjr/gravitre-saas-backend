@@ -121,6 +121,45 @@ def grade_readback(pre: dict, sealed: dict, post: dict) -> dict:
     return {"fields": fields, "pass": bool(fields) and all(f["ok"] for f in fields)}
 
 
+def _first(d: dict, *keys):
+    return next((d[k] for k in keys if isinstance(d, dict) and d.get(k) is not None), None)
+
+
+def grade_sweep_reconciliation(result, sealed_record_id, sealed: dict) -> dict:
+    """Nexus 17f56a87c: the sweep's own evidence, from the settled receipt's result.data.reconciliation, must show
+    every sealed field compared and matched on the sealed record id. Core has not fixed the shape yet, so a field
+    entry may be a list item ({name|field|property, sealed|expected, observed|actual|post, match|matched}) or a
+    name -> entry / value mapping; an explicit match false anywhere fails. The fixture readback is graded apart."""
+    data = (result or {}).get("data") if isinstance(result, dict) else None
+    recon = (data or {}).get("reconciliation") if isinstance(data, dict) else None
+    if not isinstance(recon, dict):
+        return {"pass": False, "reason": "no result.data.reconciliation on the receipt", "fields": []}
+    rid = _first(recon, "record_id", "object_id", "deal_id", "id")
+    raw = _first(recon, "fields", "compared", "compared_fields")
+    entries: dict = {}
+    if isinstance(raw, list):
+        for e in raw:
+            if isinstance(e, dict) and _first(e, "name", "field", "property") is not None:
+                entries[str(_first(e, "name", "field", "property"))] = e
+    elif isinstance(raw, dict):
+        entries = {str(k): (v if isinstance(v, dict) else {"observed": v}) for k, v in raw.items()}
+    fields = []
+    for name, want in sorted((sealed or {}).items()):
+        e = entries.get(name)
+        exp = _first(e or {}, "sealed", "expected")
+        obs = _first(e or {}, "observed", "actual", "post")
+        flag = _first(e or {}, "match", "matched")
+        ok = (e is not None and obs is not None and str(obs) == str(want)
+              and (exp is None or str(exp) == str(want)) and flag is not False)
+        fields.append({"name": name, "sealed": want, "reported_sealed": exp, "observed": obs, "match": flag, "ok": ok})
+    same_record = rid is not None and sealed_record_id is not None and str(rid) == str(sealed_record_id)
+    overall = _first(recon, "matched", "match")
+    ok = bool(fields) and all(f["ok"] for f in fields) and same_record and overall is not False
+    return {"pass": ok, "record_id": rid, "same_record_as_sealed": same_record, "fields": fields,
+            "reason": None if ok else ("record id differs from the sealed record" if not same_record
+                                       else "a sealed field was not compared or did not match")}
+
+
 class StandIn:
     """Loopback server; counts only (answered / declined, 503s per endpoint), no prompt or record content kept."""
 
