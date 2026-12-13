@@ -1,5 +1,62 @@
 # M1 gap ledger (Nexus, M1 delivery owner)
 
+## M1 certification evidence (current as of 2026-12-13 ~21:20 UTC)
+
+**Verdict: NOT CERTIFIED.**
+- **First remaining blocker:** S2 check 3c. A stand-in model was approved (7680610686). Its fixture is under Nexus review, and then the graded run follows.
+- **After that:** a combined S1+S2 pin, verified by Nexus and given a hosted run on the pin path, then the certification review.
+
+Every row below cites the exact commit or run and the #638 comment that holds the evidence. Hosted, local, synthetic and production evidence are kept distinct. **NOT RUN means not run.** A green CI count, a clean S1 or a merged commit is not a PASS.
+
+### Journeys
+
+| Requirement | Status | Evidence | Next / blocker |
+|---|---|---|---|
+| S1 clean (signed-in) | **PASS, hosted** | Run 49155617337 on candidate `44125135e`, tree `af6460b6d`. `scenario_pass: true`, 13/13 gates, denied egress 0 (7679619470, Integration 7679637358) | Requalify on the combined pin |
+| S1 restart_reinstall | **PASS, hosted** | Same run: 16/16 gates, denied egress 0 | Requalify on the combined pin |
+| S2 G3-2: plan evidence | MET, local disposable stack | Graded at `5f02c1b67` (7679288075), still met at `d24af18af` | Requalify on the combined pin |
+| S2 3a: run approval by a separate approver | MET | Run approved by the approver; self-approval refused (4b) | Requalify |
+| S2 3b: research before acting | MET at `d24af18af` | 1 CRM read before the gate. The capability read-proof fix was accepted (7679451982, 7679501157) | Requalify |
+| S2 4b: submitter cannot self-approve | MET | 403 | Requalify |
+| S2 3c: gate → exact seal → one governed write → receipt → readback | **NOT RUN** | The disposable stack has no model, so the analysis selected nothing (0 writes). The owner approved a labelled harness-only stand-in model; 3c is graded as a **mechanics** pass only (7680610686) | Integration posts the fixture → Nexus review → graded run |
+| S2 3c: model judgement | **NOT RUN** | Needs a live provider: a separate owner decision, not requested | Owner, if wanted |
+| AUTO-1…6 | 7 PASS, 0 FAIL, 27 NOT RUN at `d24af18af` | Integration's graded run. Most NOT RUN items need the 3c write path | After 3c |
+
+### Governed write path (code accepted on Core `claude/magical-lovelace-b9p1wg`)
+
+| Item | Status | Evidence |
+|---|---|---|
+| GOV-Q1 trusted resume | ACCEPT | `a24a0e1e0` (7671746493) |
+| F1b approval after resolution (exact seal, single use, run-sourced IDs, fail closed) | ACCEPT | `318c71a2e`, tree `a86d536b0` (7677712838) |
+| N4 gaps 1–3: dispatch authority fence | ACCEPT (code); migration approved, **not applied** | `6c4219938`, `5f02c1b67` (7678586719, 7678875883); owner 7678893728 |
+| N4 gap 4: direct provider writers removed | ACCEPT | `635222ecf` |
+| N4 gap 5: one run per schedule window | ACCEPT (code); migration approved, **not applied** | `3b5a33579` (7679160337); owner 7679640131 |
+| N4 gap 6: write authority enforce | Approved **only if** a 7-day Railway count is 0 | Waiting on a person with ops access (7679640131) |
+| N4 gap 7: idempotency claims | Measurement log ACCEPT; claims stay **off** | `efc014e42` (7679960849) |
+| N4 gaps 8, 9 | ACCEPT | `025cf4996` (7679160337); `01a22b8de` (7679136050) |
+| G3-2 review lows N3–N6, records fallback | ACCEPT | `68f62b71b` (7679960849). The expiry sweep still has no caller; its wider scope is disclosed as part of the open gate-timeout decision |
+| Providers-failed / empty gate | ACCEPT WITH CHANGES; **pin held** | `61f3ed510` (7680436140). Needs: hand back only on failure, keep consent on an empty selection, narrow "unresolved", 3 tests |
+| `approver_roles` enforced at approval time | OPEN | Core; separate change (owner 7678893728) |
+| C04: current-turn/selection binding, replay-safe publication, downstream readback | OPEN | Core scopes it on #638 first (no audit text exists outside Core's directive) |
+| C08/C10 + D05/D10: replan from measured results | OPEN: reconcile | Core `d7146f2b3` and Nexus `60842c132` + `0fb667885` overlap. Core combines them into one trigger and one save path; Nexus reviews them together. Consent scope is kept as is (owner 7680610686) |
+| Remaining ambient records paths (unsealed writes) | OPEN, medium | `$…records` alias scan and the Clay safety net (7679960849) |
+
+### Release and production (stay NOT RUN until a person does them)
+
+| Item | Status | Blocker |
+|---|---|---|
+| Five approved migrations | **NOT APPLIED** | A person, through the runbook; see `docs/delivery/m1-migration-apply-sheet.md` |
+| Deploy alignment (Vercel hero assets, Railway `/health` `git_sha` = merged `main`) | NOT RUN | Nothing is merged to `main` under this directive |
+| Plays production acceptance workflow | NOT RUN | `workflow_dispatch` with production secrets: a person runs it from Actions |
+| Signed-in UI on gravitre.app (admin + non-admin: Plays, Workflows, Schedules) | NOT RUN | Needs real sessions; no agent session is available |
+| NEXUS-LEARN-001 / DG-001 | Partial (EVD04/EVD05 below) | Production learning stays off |
+| N6 | Not started | Conditional on a demonstrated SLO failure |
+| N7 | Hosted pin path proven by S1 | Combined S1+S2 hosted run pending |
+
+---
+
+The sections below are the original gap audit. Rows changed since then are marked **(updated 2026-12-13)**.
+
 **Integration baseline:** `development` `44cff61936cf03467d082cb83bdb39c81eeb3acc`, tree `fb6a5c88be5473293c46ff6714292612bf54d21b`. It was re-pinned on 2026-12-13 and is unchanged since the audit.
 
 **Scope authority:** the canonical Master Plan (PR #611 umbrella), NEXUS-LEARN-001 and DG-001 (PR #632), and founder decisions on #638.
@@ -28,10 +85,10 @@ The implementation, qualification and evidence lists below are kept separate. Th
 | D07 | Nexus reviewer hook reachable | OPEN | Production reviewer wiring: Integration implements, Nexus reviews | Integration |
 | D08 | Connector-neutral input binding | OPEN | Requested from Core | Core |
 | D09 | Goal-owned monitor | OPEN | Core owns the tick; Nexus owns the measurement trigger | Core + Nexus |
-| D10 | Replan from measured result versus target | FIXED-BRANCH | A replan reads verified progress, attaches `adaptation` (measured, expected, target, window) to the plan and records it on the revision as `measuredVsTarget`. Behind or missed forces a new revision (`behind_target`, `target_missed`), once per state change. The scheduled sweep also replans fresh plans that fall off pace. Recurring windows advance to the current occurrence. Ranking still comes from the verified-outcome ledger (`1a18ed3b3`), so no planner or store was added. **Open:** an end-to-end proof on the pinned build (EVD02) | Nexus |
+| D10 | Replan from measured result versus target | FIXED-BRANCH | A replan reads verified progress, attaches `adaptation` (measured, expected, target, window) to the plan and records it on the revision as `measuredVsTarget`. Behind or missed forces a new revision (`behind_target`, `target_missed`), once per state change. The scheduled sweep also replans fresh plans that fall off pace. Recurring windows advance to the current occurrence. Ranking still comes from the verified-outcome ledger (`1a18ed3b3`), so no planner or store was added. **Open:** an end-to-end proof on the pinned build (EVD02). **(updated 2026-12-13)** Not on development or Core. It overlaps Core's C08/C10 `d7146f2b3`; Core is combining them into one trigger, and an unchanged approach is recorded, not saved | Nexus |
 | D11 | Recovery path defaults | OPEN | Prove on the qualifying profile; no global default flip. Requested from Core | Core |
 | D12 | DATA-RETENTION-001 in legacy ingestion (Notion first) | FIXED-BRANCH (partial) | `source_copy_policy.py`: the legacy knowledge syncs no longer keep a durable source copy by default. Notion, Confluence, HubSpot, Zendesk and Workday are covered on the scheduled, manual, webhook and vendor-route entry points. A sync runs only when the connector carries a valid approval under the server-owned `managed_durable_source_copy` key: purpose, approving admin, time, the connector's own environment, optional expiry, revocable. The customer config filter already drops `managed_` keys, so a caller cannot approve its own copy. Without approval the sync refuses (403 `DURABLE_SOURCE_COPY_NOT_APPROVED`) before any sync job, RAG source, ingest job, provider call or content log line. Already-queued jobs of unapproved connectors are released by the standalone worker and the pilot without indexing or deletion, and the worker fails closed when the connector cannot be confirmed. On-demand reads are unchanged. No managed setting is changed and no data is deleted. **Open (owner and inventory):** source text already stored in existing `rag_ingest_jobs.request_payload`, chunks and embeddings for connectors that will not be approved needs an owner-approved purge through the existing lifecycle path. The explicit-upload path, logs, traces and backups still need the contract's full data-flow inventory. Approved save to a selected connected destination with independent readback is not built yet. Notion, Confluence, Zendesk and Workday still have no provider revoke | Nexus with Core |
-| GOV-Q1 | Operator-pause resume not bound to a runtime-written checkpoint (found by Core, 7666602281) | OPEN | Core implements fixes (a), (b) and (c); Nexus reviews | Core |
+| GOV-Q1 | Operator-pause resume not bound to a runtime-written checkpoint (found by Core, 7666602281) | ACCEPT **(updated 2026-12-13)** | Core `a24a0e1e0` (7671746493). The revoke migrations were approved for production (7669386639) and are not applied | Core |
 
 ## Qualification and process gaps
 
@@ -45,7 +102,7 @@ The implementation, qualification and evidence lists below are kept separate. Th
 
 | ID | Status | Step |
 |---|---|---|
-| T01 | CLOSED on the qualification lineage | Integration's rerun (#638 7667338348) passed restart_reinstall with A0–A9 PASS. The owner then ported the same fence rule, in a stronger form, into `99dca63db`, and pinned `registered-target.json` to candidate `99dca63db` (tree `08df47b1e72198bafd1f52bc086b85e591b07c6f`) in `cbe5a3101`. `99dca63db` carries `objective_single_write.py` byte-identical to the accepted lineage `ac88627e5`, including the deterministic waiver id (dedupe), together with the A9 `approved_measurement_source` binding. One pin therefore holds both, so a separate combined candidate is not needed. **Next:** a hosted rerun on the `cbe5a3101` registration, then independent certification. |
+| T01 | CLOSED on the qualification lineage. **(updated 2026-12-13)** Superseded: hosted S1 PASS on candidate `44125135e` (run 49155617337, 7679619470) | Integration's rerun (#638 7667338348) passed restart_reinstall with A0–A9 PASS. The owner then ported the same fence rule, in a stronger form, into `99dca63db`, and pinned `registered-target.json` to candidate `99dca63db` (tree `08df47b1e72198bafd1f52bc086b85e591b07c6f`) in `cbe5a3101`. `99dca63db` carries `objective_single_write.py` byte-identical to the accepted lineage `ac88627e5`, including the deterministic waiver id (dedupe), together with the A9 `approved_measurement_source` binding. One pin therefore holds both, so a separate combined candidate is not needed. **Next:** a hosted rerun on the `cbe5a3101` registration, then independent certification. |
 
 ## Evidence items, not counted as defects
 - **EVD01, lineage:** ACCEPT on `ac88627e5`, tree `abbd1719` (#638 7666784561). It must be requalified on the combined candidate.
@@ -55,7 +112,7 @@ The implementation, qualification and evidence lists below are kept separate. Th
 
 - **Nexus N0/N1 (coordination gates), FIXED-BRANCH (partial):** `backend/app/services/nexus_event_contract.py` is the versioned contract over the existing `domain_event_outbox`. It covers 4 event types: 3 SQL producers (2 triggers, 1 RPC) and 1 application producer. Each has exact payload keys, an idempotency scope, a criticality and its handlers. The guarantee is stated as at-least-once per handler; there is no exactly-once claim. Tests (18) fail if a migration or module adds a producer, payload key or handler without a contract entry. No new journal, broker or dispatcher. Gaps are recorded, not changed: the row carries no `environment` and no correlation id, and changing that needs a reviewed migration. N2 SQL behaviour already has `tests/db/test_domain_event_outbox_pg.py`. N3–N5 are open, N6 is conditional on a measured PostgreSQL/Redis SLO failure, and N7 is not run.
 
-## Dependency queue (first blocker first)
+## Dependency queue (first blocker first). Superseded by the current evidence section at the top **(updated 2026-12-13)**
 1. **Hosted-lane writer:** someone authorized to push to `qualification/m1-registered-evidence-20261213`. Needed to apply the Q03 patch and register the combined candidate and S2.
 2. **Core:** GOV-Q1, then D08, D11 profile proof and ID carry-through.
 3. **Nexus:** D02/D03 → D05 → D10 → D06, then D12.
