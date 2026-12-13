@@ -327,3 +327,27 @@ async def test_cancel_control_timing_is_monotonic_sanitized_and_reconnect_scoped
     finally:
         await strategy.cleanup()
         await service.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_replayed_end_of_turn_commits_one_final_and_a_new_turn_still_commits():
+    # V2 duplicate-final control: a provider replay of the same EndOfTurn
+    # (same turn_index on the same connection) must not produce a second final
+    # for the user aggregator, which appends every final it gets. The same
+    # words in a NEW turn are a new utterance and still commit.
+    from pipecat.frames.frames import TranscriptionFrame
+
+    service, strategy, _recorder, emitted = await connected_strategy()
+    try:
+        await service._handle_turn_info(dict(event='StartOfTurn', turn_index=2, transcript='yes'))
+        await service._handle_turn_info(dict(event='EndOfTurn', turn_index=2, transcript='yes'))
+        await service._handle_turn_info(dict(event='EndOfTurn', turn_index=2, transcript='yes'))
+        finals = [f.text for f in emitted if isinstance(f, TranscriptionFrame)]
+        assert finals == ['yes']
+        await service._handle_turn_info(dict(event='StartOfTurn', turn_index=3, transcript='yes'))
+        await service._handle_turn_info(dict(event='EndOfTurn', turn_index=3, transcript='yes'))
+        finals = [f.text for f in emitted if isinstance(f, TranscriptionFrame)]
+        assert finals == ['yes', 'yes']
+    finally:
+        await strategy.cleanup()
+        await service.cleanup()
