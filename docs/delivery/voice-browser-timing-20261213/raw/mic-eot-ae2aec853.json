@@ -1,0 +1,162 @@
+[
+  {
+    "trial": 1,
+    "firstAudibleEpoch": 1797123377194,
+    "firstTransportAudioEpoch": 1797123376929.1,
+    "firstEnqueueEpoch": 1797123376929.8,
+    "playbackStartedEpoch": 1797123377183.3,
+    "endEpoch": 1797123378515
+  },
+  {
+    "trial": 2,
+    "firstAudibleEpoch": 1797123380299.5999,
+    "firstTransportAudioEpoch": 1797123380026.8,
+    "firstEnqueueEpoch": 1797123380027.5999,
+    "playbackStartedEpoch": 1797123380285.7,
+    "endEpoch": 1797123381632
+  },
+  {
+    "trial": 3,
+    "firstAudibleEpoch": 1797123383391.2,
+    "firstTransportAudioEpoch": 1797123383117,
+    "firstEnqueueEpoch": 1797123383117.9001,
+    "playbackStartedEpoch": 1797123383385.5,
+    "endEpoch": 1797123384721
+  },
+  {
+    "trial": 4,
+    "firstAudibleEpoch": 1797123386540.5,
+    "firstTransportAudioEpoch": 1797123386265.8,
+    "firstEnqueueEpoch": 1797123386266.8,
+    "playbackStartedEpoch": 1797123386533.7,
+    "endEpoch": 1797123387850
+  },
+  {
+    "trial": 5,
+    "firstAudibleEpoch": 1797123389538,
+    "firstTransportAudioEpoch": 1797123389273.6,
+    "firstEnqueueEpoch": 1797123389277.5,
+    "playbackStartedEpoch": 1797123389526.1,
+    "endEpoch": 1797123390854
+  },
+  {
+    "trial": 6,
+    "firstAudibleEpoch": 1797123392611.8,
+    "firstTransportAudioEpoch": 1797123392345.1,
+    "firstEnqueueEpoch": 1797123392345.7,
+    "playbackStartedEpoch": 1797123392598.1,
+    "endEpoch": 1797123393919
+  },
+  {
+    "trial": 7,
+    "firstAudibleEpoch": 1797123395608.4,
+    "firstTransportAudioEpoch": 1797123395343.7,
+    "firstEnqueueEpoch": 1797123395344.2,
+    "playbackStartedEpoch": 1797123395595.8,
+    "endEpoch": 1797123396920
+  },
+  {
+    "trial": 8,
+    "firstAudibleEpoch": 1797123398649.8,
+    "firstTransportAudioEpoch": 1797123398376.7002,
+    "firstEnqueueEpoch": 1797123398377.2002,
+    "playbackStartedEpoch": 1797123398647.1,
+    "endEpoch": 1797123399959
+  },
+  {
+    "trial": 9,
+    "firstAudibleEpoch": 1797123401735.7,
+    "firstTransportAudioEpoch": 1797123401461.8,
+    "firstEnqueueEpoch": 1797123401465.2,
+    "playbackStartedEpoch": 1797123401732,
+    "endEpoch": 1797123403071
+  },
+  {
+    "trial": 10,
+    "firstAudibleEpoch": 1797123404815.3,
+    "firstTransportAudioEpoch": 1797123404542.6,
+    "firstEnqueueEpoch": 1797123404543.4001,
+    "playbackStartedEpoch": 1797123404802.1,
+    "endEpoch": 1797123406145
+  },
+  {
+    "trial": 11,
+    "firstAudibleEpoch": 1797123407863.4,
+    "firstTransportAudioEpoch": 1797123407597.9,
+    "firstEnqueueEpoch": 1797123407598.8,
+    "playbackStartedEpoch": 1797123407860.4,
+    "endEpoch": 1797123409176
+  },
+  {
+    "trial": 12,
+    "firstAudibleEpoch": 1797123410989.0999,
+    "firstTransportAudioEpoch": 1797123410717.8,
+    "firstEnqueueEpoch": 1797123410718.7,
+    "playbackStartedEpoch": 1797123410985.0999,
+    "endEpoch": 1797123412315
+  },
+  {
+    "trial": 13,
+    "firstAudibleEpoch": 1797123414069,
+    "firstTransportAudioEpoch": 1797123413795.6,
+    "firstEnqueueEpoch": 1797123413796.3,
+    "playbackStartedEpoch": 1797123414064.8,
+    "endEpoch": 1797123415393
+  },
+  {
+    "trial": 14,
+    "firstAudibleEpoch": 1797123417077.2002,
+    "firstTransportAudioEpoch": 1797123416810.2002,
+    "firstEnqueueEpoch": 1797123416810.8,
+    "playbackStartedEpoch": 1797123417064.3,
+    "endEpoch": 1797123418392
+  },
+  {
+    "trial": 15,
+    "firstAudibleEpoch": 1797123420135.4,
+    "firstTransportAudioEpoch": 1797123419860.6,
+    "firstEnqueueEpoch": 1797123419864.5,
+    "playbackStartedEpoch": 1797123420130.1,
+    "endEpoch": 1797123421456
+  },
+  {
+    "trial": 16,
+    "firstAudibleEpoch": 1797123423229.0999,
+    "firstTransportAudioEpoch": 1797123422958,
+    "firstEnqueueEpoch": 1797123422958.7,
+    "playbackStartedEpoch": 1797123423217.5,
+    "endEpoch": 1797123424539
+  },
+  {
+    "trial": 17,
+    "firstAudibleEpoch": 1797123426284.6,
+    "firstTransportAudioEpoch": 1797123426013.6,
+    "firstEnqueueEpoch": 1797123426018.5,
+    "playbackStartedEpoch": 1797123426281.9001,
+    "endEpoch": 1797123427613
+  },
+  {
+    "trial": 18,
+    "firstAudibleEpoch": 1797123429392.9001,
+    "firstTransportAudioEpoch": 1797123429119.2002,
+    "firstEnqueueEpoch": 1797123429120.1,
+    "playbackStartedEpoch": 1797123429379.4001,
+    "endEpoch": 1797123430703
+  },
+  {
+    "trial": 19,
+    "firstAudibleEpoch": 1797123432415.4001,
+    "firstTransportAudioEpoch": 1797123432142.6,
+    "firstEnqueueEpoch": 1797123432143.2,
+    "playbackStartedEpoch": 1797123432402.5,
+    "endEpoch": 1797123433744
+  },
+  {
+    "trial": 20,
+    "firstAudibleEpoch": 1797123435500.6,
+    "firstTransportAudioEpoch": 1797123435228.6,
+    "firstEnqueueEpoch": 1797123435229.5,
+    "playbackStartedEpoch": 1797123435497,
+    "endEpoch": 1797123436832
+  }
+]

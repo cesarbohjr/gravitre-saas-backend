@@ -1,0 +1,4 @@
+// Scratch-only wrapper (not committed): pin the container's preinstalled Chromium.
+import base from "./playwright.voice.config"
+const use: any = base.use ?? {}
+export default { ...base, use: { ...use, launchOptions: { ...(use.launchOptions ?? {}), executablePath: "/opt/pw-browsers/chromium" } } }
