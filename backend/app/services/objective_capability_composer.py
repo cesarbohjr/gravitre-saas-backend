@@ -786,6 +786,15 @@ def org_context(client: Any, org_id: str, *, environment_name: str = "production
         installs = {str(r.get("play_key")): r for r in rows if r.get("play_key")}
     except Exception:  # noqa: BLE001
         installs = {}
+    saved_agents: list[dict[str, Any]] = []
+    saved_workflows: list[dict[str, Any]] = []
+    try:
+        from app.capabilities.registry import list_agents, list_saved_workflows
+
+        saved_agents = list_agents(client, org_id)
+        saved_workflows = list_saved_workflows(client, org_id, environment_name)
+    except Exception:  # noqa: BLE001 - saved assets are optional; connectors still compose
+        logger.warning("objective_saved_assets_unavailable org=%s", org_id)
     tier = None
     if settings is not None:
         try:
@@ -798,6 +807,8 @@ def org_context(client: Any, org_id: str, *, environment_name: str = "production
         "connected": connected,
         "blocks": blocks,
         "playInstallations": installs,
+        "savedAgents": saved_agents,
+        "savedWorkflows": saved_workflows,
         "webResearch": web_research_available(settings),
         "plan": tier,
     }
@@ -1045,6 +1056,9 @@ def capability_resources(context: dict[str, Any], capabilities: set[str]) -> lis
         )
         for vendor, entry in sorted(by_vendor.items())
     ]
+    from app.services.objective_registry_resources import saved_resources
+
+    resources.extend(saved_resources(context, capabilities))
     if context.get("webResearch"):
         research = frozenset(c for c in capabilities if _binds_web_research(c))
         if research:
@@ -1236,6 +1250,7 @@ def plan_objective(
     record_reader: Any = None,
     window: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    from app.services.objective_registry_resources import reuse_lines, reused_assets
     from app.services.objective_source_evidence import evidence_lines, source_evidence
 
     contract = build_objective_contract(
@@ -1248,6 +1263,8 @@ def plan_objective(
     resources = discover_resources(client, org_id, contract, context=context)
     composition = compose(resources, context)
     feasibility = assess_feasibility(contract, resources, composition)
+    reused = reused_assets(composition, context)
+    feasibility["composition"]["reuses"] = reused
     evidence = strategy_evidence(org_id, contract.get("metricKey"), [r["playKey"] for r in resources], settings=settings)
     plan = recommend_plan(contract, resources, evidence=evidence)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
@@ -1258,6 +1275,9 @@ def plan_objective(
     summary_lines = summarize(contract, feasibility, plan).split("\n")
     at = next((i + 1 for i, line in enumerate(summary_lines) if line.startswith("Baseline:")), len(summary_lines))
     summary_lines[at:at] = evidence_lines(source)
+    after_plan = next((i + 1 for i, line in enumerate(summary_lines) if line.startswith("Plan:")), None)
+    if after_plan is not None:
+        summary_lines[after_plan:after_plan] = reuse_lines(reused)
     return {
         "_context": context,
         "contract": contract,

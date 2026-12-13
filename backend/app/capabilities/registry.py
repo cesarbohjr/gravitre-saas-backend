@@ -288,6 +288,63 @@ def list_agents(client: Any, org_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def _definition_nodes(definition: Any) -> list[dict[str, Any]]:
+    """Steps in the runtime's own order: graph.nodes, else nodes, else steps."""
+    if not isinstance(definition, dict):
+        return []
+    graph = definition.get("graph") if isinstance(definition.get("graph"), dict) else {}
+    for candidate in (graph.get("nodes"), definition.get("nodes"), definition.get("steps")):
+        if isinstance(candidate, list) and candidate:
+            return [n for n in candidate if isinstance(n, dict)]
+    return []
+
+
+def workflow_step_actions(definition: Any) -> list[str]:
+    """The tool action each executable step invokes, in order (no duplicates)."""
+    from app.services.tool_service import STEP_TYPE_TO_ACTION
+
+    actions: list[str] = []
+    for node in _definition_nodes(definition):
+        data = node.get("data") if isinstance(node.get("data"), dict) else {}
+        step_type = str(node.get("type") or node.get("step_type") or data.get("type") or "").strip()
+        config = node.get("config") if isinstance(node.get("config"), dict) else data.get("config")
+        config = config if isinstance(config, dict) else {}
+        action = str(config.get("action") or STEP_TYPE_TO_ACTION.get(step_type) or "").strip()
+        if step_type in {"invoke_tool", *STEP_TYPE_TO_ACTION} and action and action not in actions:
+            actions.append(action)
+    return actions
+
+
+def list_saved_workflows(
+    client: Any, org_id: str, environment_name: str = "production", *, limit: int = 25
+) -> list[dict[str, Any]]:
+    """Active saved workflows with the actions their active version invokes. Read-only."""
+    from app.workflows.repository import get_active_workflow_version, get_workflow_def, list_workflows
+
+    out: list[dict[str, Any]] = []
+    for row in list_workflows(client, org_id):
+        if str(row.get("status") or "").lower() != "active" or not row.get("id"):
+            continue
+        workflow_id = str(row["id"])
+        version = get_active_workflow_version(client, org_id, workflow_id, environment_name)
+        definition = (version or {}).get("definition")
+        if not isinstance(definition, dict):
+            definition = (get_workflow_def(client, org_id, workflow_id) or {}).get("definition")
+        out.append(
+            {
+                "id": workflow_id,
+                "name": row.get("name"),
+                "status": "active",
+                "versionId": (version or {}).get("id"),
+                "actions": workflow_step_actions(definition),
+                "provenance": "workflows",
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
 def connector_readiness(vendor: str, connected: set[str] | None) -> Readiness:
     """``connected=None`` means no org context: connection state is unknown, not absent."""
     key = str(vendor or "").strip().lower()
@@ -338,6 +395,7 @@ CANONICAL_SOURCES = {
     "operatorWorkflowAutonomy": "operators.execution_mode + auto_execute_trusted_scopes (workflow auto-execute, not invoke_tool)",
     "connectors": "connectors table via list_connectors (status only; no token refresh)",
     "agents": "operators via list_operators",
+    "workflows": "active workflow versions via list_saved_workflows",
     "workflowPrimitives": "app.workflows.constants.ALLOWED_STEP_TYPES",
     "events": "intelligence_outcome_path + outcome_learning_service + notification_emitter",
     "metrics": "app.services.cognitive_metrics",
