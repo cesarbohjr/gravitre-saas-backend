@@ -78,6 +78,20 @@ No capability has J, AH or ID/IS evidence, apart from what the J column states. 
 | **Status** | **Partial**: live transport (DEC-015 contract) and joined capture are missing |
 | **Owner** | Front (Claude): customer-facing Voice UX. Algo: Voice transport, routing, reconnect and the joined M1 run. Core (Codex): lifecycle envelope and receipts. |
 
+**Capability labels per client (audit F-03, 2026-12-13).** What each client may say it does. A row says only what the source does today.
+
+| Capability | Web Voice (`/ai`) | Desktop Talk | Phone Talk | Driving (phone, gated off) |
+|---|---|---|---|---|
+| How a turn starts and ends | Session turns through `/api/voice/session/turn` | Click to record, click to send (`/api/voice/stt`) | Tap Talk, tap Send (`/api/voice/stt`) | Not reachable (F-04) |
+| Spoken answer | Yes | Yes (`/api/voice/tts`) | Yes (`/api/voice/tts`) | No |
+| Stop the answer | Interrupt and cancel (`/cancel`) | Click stops playback and starts recording | Leaving Talk stops playback | No |
+| Voice barge-in (talk over the answer) | Not claimed here; the ≤300 ms p95 bound is unmeasured | **No** | **No** | No |
+| Streaming partial transcript | No claim | **No** | **No** | No |
+| Hands-free | No | **No** | **No** | Not offered: the Settings row says only that it will never approve anything |
+| Hand off to web | n/a | Opens the web app | Opens the web app | n/a |
+
+Guard: `apps/desktop/tests/f03-talk-claims.test.mjs` fails if desktop or phone copy outside the Driving code claims real-time, live, hands-free, duplex or barge-in voice. The phone's Settings row lost its "hands-free" promise in the same commit.
+
 ### Agents
 
 | | |

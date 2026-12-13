@@ -119,9 +119,9 @@ export function Settings({ version, profile, persistence, microphone = microphon
         <Row title="Talk" sub={mic ? MIC[mic].sub : "Checking…"} value={mic ? MIC[mic].value : null} />
       </Group>
 
-      <Group title="Coming soon" foot="Driving mode will be hands-free and never approves anything.">
+      <Group title="Coming soon" foot="Driving mode will never approve anything.">
         <Row title="Notifications" sub="Until then, approvals show here when you open the app." soon />
-        <Row title="Driving mode" sub={android ? "Hands-free, never approves anything" : ""} soon />
+        <Row title="Driving mode" sub={android ? "Never approves anything" : ""} soon />
       </Group>
 
       <Group title="Manage on web">
