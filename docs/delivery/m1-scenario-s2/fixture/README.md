@@ -152,3 +152,35 @@ active version). Two of the plan's six Plays still take a record id as a start i
 
 The other four need none. An Objective run starts with no record ids, so `play_start_preflight(...,
 require_objective_inputs=True)` refuses with `objective_inputs_required`. The plan (`goal_plans`) names all six Plays.
+
+### DIAGNOSTIC before review: Core `82f6fd8a4` (tree `6f525a6a0`)
+
+Nexus had not yet reviewed this pin when it was run, so it is not for certification. Same kept disposable stack:
+`82f6fd8a4` has the same migrations as `d6ca059fc`, so nothing new was applied. Egress was 0 in both runs.
+
+The driver was corrected in this round (evidence fields only, with no change to product calls):
+
+- The plan evidence is recorded at G3-2 from the objective's own plan. Steps Core set aside are listed separately,
+  using the brief's `executionState` / `executionReason`.
+- An AUTO-4b probe was added: before 3a, the submitter tries to approve their own run.
+- The run status is read from the run detail's `run` object.
+
+- `../evidence/s2-unattended-DIAGNOSTIC-82f6fd8a4-act-with-approval.json`:
+  - **G3-2 is met.** Six plan steps. Two are set aside as `needs_member_input`: Meeting Next-Step Coach (`DEAL_ID`)
+    and Meeting to Opportunity (`CONTACT_ID`). `pending_approval` was requested for the four that can start, with 0
+    CRM reads and 0 writes before the request.
+  - **The AUTO-4b probe is refused.** The submitter's own approval gets HTTP 403, and the run stays
+    `pending_approval`.
+  - **G3-3a is met.** The approver approved the run.
+  - **G3-3b is unmet.** The approved Forecast Hygiene run failed at its first read (`read-forecast`,
+    `capability.crm.pipeline.read`) with "I couldn't get that lookup ready, so I didn't run it."
+    (`PREFLIGHT_REQUIRED`). There were 0 provider reads and 0 write receipts.
+  - AUTO results: 6 PASS (1a, 1b, 1d, 1f, 1g, 4b), 0 FAIL, 28 NOT RUN, 1 SUPERSEDED.
+- `../evidence/s2-unattended-DIAGNOSTIC-82f6fd8a4-observe-control.json`: the negative control PASSES (draft, 0
+  reads, no approval request).
+
+Cause (Core): `workflows/handlers._invoke_canvas_registered_tool` calls `bind_read_preflight(action=...)` with the
+capability name. `is_f1_read_action("capability.crm.pipeline.read")` is False, so no proof is bound. The capability
+then resolves to `hubspot.deals.search`, which is an F1 read, and `read_preflight.enforce_invoke_preflight` refuses it
+for want of a bound proof. This is not the N4 dispatch fence: no write was reached. The behavior is unchanged
+from `d6ca059fc`; no earlier run got this far.

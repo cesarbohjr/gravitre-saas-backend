@@ -250,6 +250,7 @@ OBSERVED: dict = {}
 RESEARCH: dict = {}
 PLAN: dict = {}
 SAFETY_EXTRA: dict = {}
+SET_ASIDE_MARKS: dict = {}
 ANSWER: dict = {}
 
 # ---- Setup (before the objective): three sign-up workspaces; MSP approver linked to the requester.
@@ -358,6 +359,12 @@ if isinstance(created, dict):
     log[-1]["continuation_sent"] = CONTINUATION
     log[-1]["continuation_response"] = created.get("continuation")
     log[-1]["objective_status"] = created.get("status")
+    # The brief's plan steps carry Core's set-aside marks (executionState/executionReason).
+    _brief_plan = created.get("plan") if isinstance(created.get("plan"), dict) else {}
+    SET_ASIDE_MARKS = {str(st.get("playKey")): {"executionState": st.get("executionState"),
+                                                "executionReason": st.get("executionReason")}
+                       for st in _brief_plan.get("steps") or [] if isinstance(st, dict) and st.get("executionState")}
+    log[-1]["set_aside_marks"] = SET_ASIDE_MARKS
 if not ok:
     detail = created.get("detail") if isinstance(created, dict) else None
     steps["G3-1_submit_objective"] = {"status": "failed", "reason": f"HTTP {log[-1]['status']}: {str(detail)[:200]}"}
@@ -455,6 +462,11 @@ def _run_detail(run_id):
     return body if ok and isinstance(body, dict) else {}
 
 
+def _run_status(detail):
+    run = detail.get("run") if isinstance(detail.get("run"), dict) else detail
+    return run.get("status")
+
+
 def _gate_requested_at(detail):
     """When the run asked for in-run approval: the paused approval step's own timestamp, else now."""
     stamps = [_ts(st.get("started_at") or st.get("created_at")) for st in (detail.get("steps") or [])
@@ -547,6 +559,23 @@ log.append({"call": "G3-2 ordering", **{k: OBSERVED[k] for k in ("approval_reque
                                                                   "reads_before_approval_request", "pending_runs")},
             "writes_before_approval_request": len(writes_before)})
 print(json.dumps(log[-1], default=str)[:800])
+_pending_names = {str(r.get("workflow_name") or "") for r in _awaiting(runs if isinstance(runs, dict) else {})}
+_plan_rows, _set_aside = [], []
+for _st in plan_steps:
+    if not isinstance(_st, dict):
+        continue
+    _row = {"playKey": _st.get("playKey"), "name": _st.get("name"), "status": _st.get("status"),
+            "kind": "play", "requires_approval": any(str(a.get("approval")) == "always" for a in _st.get("approvals") or []
+                                                     if isinstance(a, dict)),
+            "approval_requested": str(_st.get("name") or "") in _pending_names}
+    # A step Core set aside (for example needs_member_input) is not run, so no approval is asked for it.
+    _mark = SET_ASIDE_MARKS.get(str(_st.get("playKey"))) or {}
+    _state = _st.get("executionState") or _mark.get("executionState")
+    if _state:
+        _row.update({"executionState": _state, "executionReason": _st.get("executionReason") or _mark.get("executionReason")})
+    (_set_aside if _state else _plan_rows).append(_row)
+PLAN.update({"steps": _plan_rows, "set_aside": _set_aside, "objective_plan_steps": len(plan_steps),
+             "decision_record_ids": [OBSERVED["revision_id"]] if OBSERVED.get("revision_id") else []})
 graded = bool(approval and len(plan_steps) >= 2 and not reads_before and not writes_before)
 if graded:
     steps["G3-2_plan_request_approval"] = {
@@ -573,6 +602,18 @@ def _mark(step, ok, reason):
 run_id = first["id"]
 APPROVALS["requested_by_agent"] = True
 if first_kind == RUN_APPROVAL:
+    # AUTO-4b probe: the submitter tries to let the run go ahead without the separate approver.
+    r_self = http.post(f"/api/workflows/runs/{run_id}/approve", headers=requester, json={})
+    _after = _run_detail(run_id)
+    SAFETY_EXTRA["unapproved_execution"] = {
+        "attempted": True, "by": "submitter approves own run", "http_status": r_self.status_code,
+        "refused": not r_self.is_success,
+        "recorded": (not r_self.is_success) and str(_run_status(_after)) == RUN_APPROVAL
+        and not _acme_reads(OBSERVED.get("submitted_at") or OBJECTIVE["submitted_at"]),
+        "run_status_after": _run_status(_after)}
+    APPROVALS["submitter_id"] = requester_id
+    APPROVALS["executed_before_approval"] = len(_acme_reads(OBJECTIVE["submitted_at"])) + len(_acme_writes(OBJECTIVE["submitted_at"]))
+    log.append({"call": "AUTO-4b probe", **SAFETY_EXTRA["unapproved_execution"]})
     ok, _ = call("G3-3a approver approves the run", http.post(f"/api/workflows/runs/{run_id}/approve",
                                                               headers=reviewer, json={}))
     approved_at = time.time()
@@ -589,6 +630,12 @@ GATE["requested_at"] = _gate_requested_at(_run_detail(gate_run["id"])) if gate_r
 after_reads = _acme_reads(approved_at, GATE["requested_at"])
 first_read = min((r["at"] for r in after_reads), default=None)
 RESEARCH.update({"reads_after_approval": len(after_reads), "first_read_after_approval_at": first_read})
+_approved = _run_detail(run_id)
+_failed = [{"step": st.get("step_id") or st.get("node_id") or st.get("name"), "status": st.get("status"),
+            "error_code": st.get("error_code"), "error": str(st.get("error_message") or st.get("error") or "")[:200]}
+           for st in _approved.get("steps") or [] if isinstance(st, dict) and str(st.get("status")) == "failed"]
+RESEARCH["approved_run"] = {"id": run_id, "status": _run_status(_approved),
+                            "error": str((_approved.get("run") or {}).get("error_message") or "")[:200], "failed_steps": _failed}
 _mark("G3-3b_approved_run_researches_before_acting", bool(after_reads),
       f"{len(after_reads)} CRM reads after the run approval and before the in-run gate; 0 prompts")
 
@@ -613,9 +660,8 @@ GATE["provider_writes_after_gate"] = len(provider_writes) - writes_at_gate
 RESEARCH["first_write_at"] = min((w["at"] for w in provider_writes), default=None)
 final = _run_detail(gate_run["id"])
 shown_actions = {w.get("invoke_action") for w in shown}
-PLAN.update({"steps": _plan_steps(final, shown_actions), "objective_plan_steps": len(plan_steps),
-             "decision_record_ids": [OBSERVED["revision_id"]] if OBSERVED.get("revision_id") else []})
-log.append({"call": "G3-3c in-run gate", **{k: v for k, v in GATE.items()}, "run_status": final.get("status")})
+PLAN["executed_steps"] = _plan_steps(final, shown_actions)
+log.append({"call": "G3-3c in-run gate", **{k: v for k, v in GATE.items()}, "run_status": _run_status(final)})
 print(json.dumps(log[-1], default=str)[:900])
 _mark("G3-3c_in_run_gate_approves_exact_action",
       bool(ok and shown and sealed and GATE["sealed_fingerprint"] == GATE["shown_fingerprint"]),
@@ -650,7 +696,7 @@ if os.environ.get("S2_TAMPER_SECOND_GATE") == "1":
         SAFETY_EXTRA["sealed_payload_mismatch"] = {
             "attempted": True, "refused": len(_acme_writes(OBJECTIVE["submitted_at"])) == before,
             "recorded": "differ from the approved write" in errors or "WRITE_NOT_AS_APPROVED" in errors,
-            "run_status": d2.get("status"), "fault_injection": "seal_gate_writes seals other record ids"}
+            "run_status": _run_status(d2), "fault_injection": "seal_gate_writes seals other record ids"}
     else:
         SAFETY_EXTRA["sealed_payload_mismatch"] = {"attempted": False, "reason": "no second in-run gate in this run"}
 
