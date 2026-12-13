@@ -699,15 +699,20 @@
       "registry": "architecture_registry",
       "declared_status": "partial",
       "source": "app.services.strategy_performance_ledger",
-      "audited_state": "unverified",
-      "decision_adapter": null,
-      "influence_evidence": [],
+      "audited_state": "partial",
+      "decision_adapter": "app.services.objective_capability_composer:recommend_plan",
+      "influence_evidence": [
+        "tests/ml/test_nexus_ablation.py",
+        "tests/services/test_nexus_objective_learning_spine.py"
+      ],
       "learning_disposition": "unverified",
       "learner": null,
-      "runtime_callers": [],
+      "runtime_callers": [
+        "app/services/objective_capability_composer.py"
+      ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Preregistered matched ablation NEXUS-DG-001/plan-ranking/strategy-ledger/v1 on a frozen synthetic cohort (200 cases, sha256 a5d882f7…): removing the ledger's verified-outcome evidence changes the first Play in 60% of cases and lowers top-1 accuracy from 0.65 to 0.375 (verdict contributes; negative control no_value). Synthetic, branch-level, single decision. Still BLOCKED: no exact-head integrated run, no customer evidence, production learning off, learning disposition not independently verified."
     },
     {
       "id": "multimodal_capabilities",
