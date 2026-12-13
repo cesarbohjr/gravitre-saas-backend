@@ -154,6 +154,11 @@ class ReplyPlayback:
     sent_audio_ms: float = 0.0
     # Audio of this reply that left the TTS (before the output transport).
     generated_audio_ms: float = 0.0
+    # The part of the two totals above credited without the reply's own
+    # generation stamp (current / last-stamped reply fallback). Kept for
+    # compatibility accounting, but never verified evidence (VS03).
+    unbound_sent_audio_ms: float = 0.0
+    unbound_generated_audio_ms: float = 0.0
     # (audio ms of this reply before the word, draft char end of the word).
     # Taken in TTS output order (before the transport) when the pipeline has
     # that tap, else when the word frame passed the output transport.
@@ -207,17 +212,40 @@ class ReplyPlayback:
         ]
 
     # ---- sent ----------------------------------------------------------------
-    def note_audio(self, num_bytes: int, sample_rate: int, num_channels: int = 1) -> None:
+    def note_audio(
+        self, num_bytes: int, sample_rate: int, num_channels: int = 1, *, bound: bool = True
+    ) -> None:
         if num_bytes <= 0 or sample_rate <= 0:
             return
         frames = num_bytes / (2 * max(1, int(num_channels)))
-        self.sent_audio_ms += frames * 1000.0 / float(sample_rate)
+        ms = frames * 1000.0 / float(sample_rate)
+        self.sent_audio_ms += ms
+        if not bound:
+            self.unbound_sent_audio_ms += ms
 
-    def note_generated_audio(self, num_bytes: int, sample_rate: int, num_channels: int = 1) -> None:
+    def note_generated_audio(
+        self, num_bytes: int, sample_rate: int, num_channels: int = 1, *, bound: bool = True
+    ) -> None:
         if num_bytes <= 0 or sample_rate <= 0:
             return
         frames = num_bytes / (2 * max(1, int(num_channels)))
-        self.generated_audio_ms += frames * 1000.0 / float(sample_rate)
+        ms = frames * 1000.0 / float(sample_rate)
+        self.generated_audio_ms += ms
+        if not bound:
+            self.unbound_generated_audio_ms += ms
+
+    @property
+    def audio_binding(self) -> str:
+        """``verified``: every audio frame credited here carried this reply's stamp.
+
+        ``unverified``: some was credited by fallback (no stamp), so it cannot
+        qualify the reply or prove a cut. ``none``: no audio was credited.
+        """
+        if self.unbound_sent_audio_ms > 0 or self.unbound_generated_audio_ms > 0:
+            return "unverified"
+        if self.sent_audio_ms > 0 or self.generated_audio_ms > 0:
+            return "verified"
+        return "none"
 
     def note_generated_word(self, text: str) -> None:
         """A TTS word frame in TTS output order, before the output transport.
@@ -490,7 +518,8 @@ class VoicePlaybackTracker:
 
     def note_generated_audio_frame(self, frame: Any) -> None:
         stamped = getattr(frame, AUDIO_REPLY_ID_ATTR, None)
-        if isinstance(stamped, int) and not isinstance(stamped, bool):
+        bound = isinstance(stamped, int) and not isinstance(stamped, bool)
+        if bound:
             self._gen_reply_id = stamped
         rid = self._gen_reply_id if self._gen_reply_id is not None else self.current_reply_id()
         reply = self.reply(rid, create=False)
@@ -501,13 +530,15 @@ class VoicePlaybackTracker:
             len(audio),
             int(getattr(frame, "sample_rate", None) or 0),
             int(getattr(frame, "num_channels", None) or 1),
+            bound=bound,
         )
 
     def note_audio_frame(self, frame: Any) -> None:
         audio = getattr(frame, "audio", None) or b""
         self.last_audio_activity = self._monotonic()
         stamped = getattr(frame, AUDIO_REPLY_ID_ATTR, None)
-        if isinstance(stamped, int) and not isinstance(stamped, bool):
+        bound = isinstance(stamped, int) and not isinstance(stamped, bool)
+        if bound:
             self._audio_reply_id = stamped
         reply = self.reply(self.audio_reply_id(), create=False)
         if reply is None:
@@ -516,6 +547,7 @@ class VoicePlaybackTracker:
             len(audio),
             int(getattr(frame, "sample_rate", None) or 0),
             int(getattr(frame, "num_channels", None) or 1),
+            bound=bound,
         )
 
     def note_client_report(self, msg: dict[str, Any]) -> bool:
@@ -575,6 +607,8 @@ def disconnect_heard_offset(reply: ReplyPlayback) -> tuple[int, dict[str, Any]]:
         "heard_source": "unknown",
         "played_to_text": server_method,
         "sent_audio_ms": int(round(reply.sent_audio_ms)),
+        # VS03: whether the server audio above was bound to this reply by its stamp.
+        "audio_binding": reply.audio_binding,
     }
     offset = server_offset
     if reply.client_reports and reply.client_played_ms is not None:

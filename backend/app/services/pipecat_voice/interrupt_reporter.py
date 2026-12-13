@@ -640,6 +640,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
                     "played_to_text": method,
                     "client_played_ms": int(round(reported.client_played_ms)),
                     "sent_audio_ms": int(round(reply.sent_audio_ms)),
+                    "audio_binding": reply.audio_binding,
                 }
             )
         text, resolved = resolve_heard_answer(
