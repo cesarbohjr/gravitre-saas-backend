@@ -876,10 +876,9 @@ def sync_builder_graph(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     """Replace workflow graph, compile definition, publish active version.
 
-    ``declared_parameters`` comes only from the server: Marketplace install
-    materialization, and a canvas save of a Marketplace-installed workflow (the
-    same set, read from its active install record). Other canvas saves and
-    assistant edits pass none, so their binding rules are unchanged.
+    ``declared_parameters`` is only for server-side materialization that knows
+    the workflow's published per-run inputs (Marketplace Play install). Canvas
+    and assistant saves pass none, so their binding rules are unchanged.
     """
     declared = {str(p).strip() for p in declared_parameters or () if str(p).strip()} or None
     # Phase 1 durability: validate compile + bindings BEFORE wiping prior graph.

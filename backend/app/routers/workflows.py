@@ -681,11 +681,6 @@ def save_workflow_builder(
         for node, original in zip(nodes_payload, body.nodes, strict=True):
             if "type" not in node and original.node_type:
                 node["type"] = original.node_type
-        # A Marketplace-installed workflow (an installed Play's $TICKET_ID, ...) is
-        # re-saved with the set its install validated with, read from the server's
-        # install record; any other workflow declares none, so $NAME is refused.
-        from app.marketplace.install_ready import installed_workflow_declared_inputs
-
         stored_nodes, stored_edges, definition = sync_builder_graph(
             client,
             org_id=org_id,
@@ -694,7 +689,6 @@ def save_workflow_builder(
             nodes=nodes_payload,
             edges=edges_payload,
             created_by=user.get("user_id"),
-            declared_parameters=installed_workflow_declared_inputs(client, org_id, wf),
         )
     except WorkflowValidationError as exc:
         raise HTTPException(

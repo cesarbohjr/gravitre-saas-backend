@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.workflows.binding_validation import validate_bindings
+from app.workflows.binding_validation import BindingError, validate_bindings
 from app.workflows.constants import SCHEMA_VERSION
 
 # Connectors without completed-work honesty audit (STA-337). Packs that require
@@ -44,42 +44,6 @@ def _declared_install_keys(asset: dict[str, Any]) -> set[str]:
             str(value).strip() for value in (config.get("runtime_inputs") or []) if str(value).strip()
         )
     return keys
-
-
-def installed_workflow_declared_inputs(client: Any, org_id: str, workflow_def: dict[str, Any] | None) -> set[str] | None:
-    """The declared set a canvas save of a Marketplace-installed workflow validates with.
-
-    It is the set install validated with (``_declared_install_keys``), taken only
-    from the server: the workflow's install-written ``marketplaceAssetId`` (no
-    workflow route lets a user set ``workflow_defs.config``) and an active
-    ``marketplace_installs`` row for this org and asset. Anything else returns
-    None, so the save refuses ``$NAME`` bindings exactly as before.
-    """
-    raw = workflow_def.get("config") if isinstance(workflow_def, dict) else None
-    config = raw if isinstance(raw, dict) else {}
-    asset_id = str(config.get("marketplaceAssetId") or "").strip()
-    if not asset_id or not org_id:
-        return None
-    try:
-        installed = (
-            client.table("marketplace_installs")
-            .select("id")
-            .eq("org_id", org_id)
-            .eq("asset_id", asset_id)
-            .eq("status", "active")
-            .limit(1)
-            .execute()
-        )
-        if not (installed.data or []):
-            return None
-        from app.marketplace.service import fetch_marketplace_asset
-
-        asset = fetch_marketplace_asset(client, asset_id)
-    except Exception:  # noqa: BLE001 - unknown install state declares nothing (fail closed)
-        return None
-    if str(asset.get("id") or "") != asset_id:
-        return None
-    return _declared_install_keys(asset) or None
 
 
 def _manual_setup_required(required_connectors: list[Any]) -> list[dict[str, str]]:
