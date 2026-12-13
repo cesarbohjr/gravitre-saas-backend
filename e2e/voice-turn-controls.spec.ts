@@ -22,7 +22,7 @@ const USER_UTTERANCE = "which account is our priority this quarter"
 const LONG_REPLY = "Acme is the priority account this quarter because its renewal is due and its usage doubled, " +
   "and the team has three open expansion threads with them that need attention before the board review."
 const BACKCHANNEL = "mm-hmm"
-const DROP_REPLY = [
+const DROP_REPLY_SENTENCES = [
   "Acme is the priority account now.",
   "Its renewal is due in six weeks.",
   "Its usage doubled since the spring.",
@@ -33,7 +33,8 @@ const DROP_REPLY = [
   "Its contract is stable for now.",
   "Its champion just changed roles recently.",
   "It needs a new executive sponsor.",
-].join(" ")
+]
+const DROP_REPLY = DROP_REPLY_SENTENCES.join(" ")
 const RESUME_UTTERANCE = "what did you just say"
 const RESUME_REPLY = "I said Acme is the priority account."
 const TRUNCATION_MARKER = "[interrupted: the user did not hear the rest of this reply]"
@@ -254,6 +255,12 @@ test.describe("V2 browser turn controls", () => {
     // The model is given what was heard, never the unheard tail.
     expect(resumed[0].history).toContain(heard)
     expect(resumed[0].history).not.toContain(DROP_REPLY)
+    // No unheard sentence reaches the model in any form, whole or embedded.
+    const unheard = DROP_REPLY_SENTENCES.filter((sentence) => !prefix.includes(sentence))
+    expect(unheard.length).toBeGreaterThan(0)
+    for (const sentence of unheard) {
+      expect((resumed[0].history ?? []).filter((m) => m.includes(sentence)), sentence).toEqual([])
+    }
     expect(rows(s, "user")).toEqual([USER_UTTERANCE, RESUME_UTTERANCE])
     expect(rows(s, "assistant")).toEqual([heard, RESUME_REPLY])
     expect(rows(s, "assistant")).not.toContain(DROP_REPLY)
