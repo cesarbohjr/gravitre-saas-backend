@@ -1,9 +1,7 @@
-"""approver_roles are enforced when a run is approved (owner decision, #638 7678893728).
+"""Approve-route membership refusals.
 
-Before: the approve route checked ``approve_writes`` only, so any role holding it could approve
-a non-Objective run whatever roles the run's approval policy selected. The run's snapshot
-(``workflow_runs.approver_roles``) was recorded and never read. Objective runs keep their own
-eligibility rules, which already enforce the snapshot.
+The approver_roles enforcement cases were removed with the revert of 5ef571ce3 (held for the
+owner's decision, #638). The route checks ``approve_writes`` only until that change is reapplied.
 """
 from __future__ import annotations
 
@@ -47,22 +45,6 @@ def approve(monkeypatch):
             SimpleNamespace(disable_execute=False, disable_connectors=False)))
 
     return call
-
-
-@pytest.mark.parametrize("role,roles", [("member", ["admin", "owner"]), ("admin", ["owner"]),
-                                        ("member", []), ("member", None)])
-def test_a_role_outside_the_runs_approver_roles_cannot_approve(approve, role, roles):
-    with pytest.raises(HTTPException) as exc:
-        approve(role, roles)
-    assert exc.value.status_code == 403
-    assert exc.value.detail["code"] == "approver_role_not_selected"
-
-
-@pytest.mark.parametrize("role,roles", [("admin", ["admin", "owner"]), ("member", ["admin", "member"]),
-                                        ("owner", []), ("Admin", ["ADMIN"])])
-def test_a_selected_role_records_its_approval(approve, role, roles):
-    with pytest.raises(_Recorded):
-        approve(role, roles)
 
 
 # --- Front interface request 4: a revoked member is refused (403), not a server error ----------

@@ -3013,14 +3013,6 @@ async def approve_run(
             client, org_id, run, current_user["user_id"], has_capability=has_capability)
         if reason is not None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=objective_review.denied_detail(reason))
-    elif str(role or "").strip().lower() not in objective_review.selected_reviewer_roles(run):
-        # The run's approver-role snapshot (taken from its approval policy at creation) is
-        # enforced at approval time; an empty snapshot means the safe default, admin and owner.
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "approver_role_not_selected", "reason": "role_not_selected",
-                    "message": "Your role is not one of the roles allowed to approve this run."},
-        )
     insert_run_approval(
         client=client,
         run_id=run_id_str,
