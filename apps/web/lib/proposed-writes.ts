@@ -43,10 +43,11 @@ const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typ
 /**
  * Characters that render as nothing, as ordinary space, or reorder text: C0 and C1 controls (JSON
  * already escapes C0 inside values; names are not JSON), zero-width and joiners, bidi controls and
- * isolates, soft hyphen, BOM, variation selectors, tag characters, and every space other than
+ * isolates, soft hyphen, BOM, variation selectors, tag characters, musical format controls
+ * (U+1D173–U+1D17A), and every space other than
  * U+0020. The marker's own opening bracket is listed too, so a literal marker can't pass for one.
  */
-const HIDDEN = /[\u0000-\u001F\u007F-\u00A0\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u2000-\u200F\u2028-\u202F\u205F-\u206F\u2800\u3000\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\u27E6]|\uDB40[\uDC00-\uDDEF]/g
+const HIDDEN = /[\u0000-\u001F\u007F-\u00A0\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u2000-\u200F\u2028-\u202F\u205F-\u206F\u2800\u3000\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\u27E6]|\uDB40[\uDC00-\uDDEF]|\uD834[\uDD73-\uDD7A]/g
 
 function codePointLabel(ch: string): string {
   return `⟦U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟧`
@@ -74,6 +75,17 @@ export function exactValue(value: unknown): { text: string; hidden: boolean } {
   return revealHidden(json ?? String(value))
 }
 
+/**
+ * A whole number beyond 2^53 has already been rounded by JSON parsing, so the value on screen would
+ * not be the sealed one. Such a write can't be shown exactly and counts as unreadable.
+ */
+function hasUnsafeInteger(value: unknown): boolean {
+  if (typeof value === "number") return Number.isInteger(value) && !Number.isSafeInteger(value)
+  if (Array.isArray(value)) return value.some(hasUnsafeInteger)
+  if (isRecord(value)) return Object.values(value).some(hasUnsafeInteger)
+  return false
+}
+
 function isTargetKey(key: string): boolean {
   return /(^|_)ids?$/i.test(key) || /[a-z]Ids?$/.test(key)
 }
@@ -92,6 +104,7 @@ export function readProposedWrites(approvalContext: unknown): ProposedWritesRead
     const nodeId = typeof entry.node_id === "string" ? entry.node_id.trim() : ""
     // Every write names its step: without it two writes can't be told apart (or keyed on screen).
     if (!nodeId || !action || !fingerprint || !isRecord(entry.arguments)) return { state: "unreadable" }
+    if (hasUnsafeInteger(entry.arguments)) return { state: "unreadable" }
     const id = `${nodeId}:${fingerprint}`
     if (seen.has(id)) return { state: "unreadable" }
     seen.add(id)

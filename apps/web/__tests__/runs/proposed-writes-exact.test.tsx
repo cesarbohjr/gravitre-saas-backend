@@ -120,3 +120,16 @@ describe("batch review when Approve is unavailable (unreadable writes)", () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 })
+
+// Nexus ACCEPT of af4723e1c, low follow-ups: an integer beyond 2^53 was rounded by JSON parsing, so it
+// can't be shown as sealed; musical format controls (U+1D173–U+1D17A) render as nothing.
+describe("follow-ups", () => {
+  it("a whole number beyond 2^53, at any depth, makes the write unreadable; safe numbers are fine", () => {
+    expect(readProposedWrites({ proposed_writes: [write({ DEAL_ID: "9", amount: 9007199254740993 })] }).state).toBe("unreadable")
+    expect(readProposedWrites({ proposed_writes: [write({ DEAL_ID: "9", lines: [{ qty: 2 ** 60 }] })] }).state).toBe("unreadable")
+    expect(readProposedWrites({ proposed_writes: [write({ DEAL_ID: "9", amount: 9007199254740991, rate: 1.5 })] }).state).toBe("ready")
+  })
+  it("musical format controls are revealed", () => {
+    expect(exactValue("a\u{1D173}b\u{1D17A}").text).toBe('"a⟦U+1D173⟧b⟦U+1D17A⟧"')
+  })
+})
