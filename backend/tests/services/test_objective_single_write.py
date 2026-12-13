@@ -53,16 +53,22 @@ class _Client:
         return T(self.tables.get(name, []))
 
 
+CONN = "conn-1"
+SEALED = {"connector_id": CONN, "ticket_id": 42, "status": 4}
+
+
 def _definition(steps=None, action=WRITE):
     return {
         "steps": steps or [
-            {"id": "sla-ticket-context", "type": "invoke_tool", "config": {"action": READ}},
-            {"id": "sla-ticket-activities", "type": "invoke_tool", "config": {"action": ACTIVITIES}},
+            {"id": "sla-ticket-context", "type": "invoke_tool",
+             "config": {"action": READ, "params": {"connector_id": CONN, "ticket_id": 42, "include": "stats"}}},
+            {"id": "sla-ticket-activities", "type": "invoke_tool",
+             "config": {"action": ACTIVITIES, "params": {"connector_id": CONN, "ticket_id": 42}}},
             {"id": "sla-rescue-analyze", "type": "agent", "config": {}},
-            {"id": STEP, "type": "invoke_tool", "config": {"action": WRITE}},
+            {"id": STEP, "type": "invoke_tool", "config": {"action": WRITE, "params": dict(SEALED)}},
         ],
         "_core_objective_binding": {
-            "version": 1, "action": action,
+            "version": 1, "action": action, "arguments": dict(SEALED),
             "scope": {"org_id": ORG, "environment_name": "production", "environment_id": ENV, "actor_id": REQUESTER,
                       "objective_id": OBJ, "revision_id": REV, "play_key": "sla-rescue"},
         },
@@ -163,6 +169,16 @@ def _mutate(case, run_row, tables, state):
         for step in run_row["definition_snapshot"]["steps"]:
             if step["id"] == STEP:
                 step["id"] = "write-1"
+    elif case == "edited_literal_binding":  # a catalog literal changed (include=stats -> all)
+        run_row["definition_snapshot"]["steps"][0]["config"]["params"]["include"] = "all"
+    elif case == "reads_another_ticket":  # $TICKET_ID bound to two different tickets
+        run_row["definition_snapshot"]["steps"][1]["config"]["params"]["ticket_id"] = 43
+    elif case == "write_not_the_approved_arguments":
+        run_row["definition_snapshot"]["steps"][3]["config"]["params"]["status"] = 5
+    elif case == "write_param_missing":
+        run_row["definition_snapshot"]["steps"][3]["config"]["params"].pop("status")
+    elif case == "read_extra_param":
+        run_row["definition_snapshot"]["steps"][1]["config"]["params"]["filter"] = "all"
     elif case == "catalog_gained_a_second_write":
         state["catalog"] = frozenset({WRITE, "freshservice.tickets.add_note"})
     elif case == "graph_two_writes":
@@ -177,7 +193,8 @@ def _mutate(case, run_row, tables, state):
     "plan_other_environment", "plan_missing", "binding_other_action", "binding_other_org", "binding_missing",
     "binding_version", "not_approved", "zero_required_approvals", "not_objective_run", "only_requester_approved",
     "approval_not_approved", "run_other_org", "revision_not_current", "graph_two_writes",
-    "another_play", "edited_plan_write_only", "edited_plan_extra_read", "edited_plan_renamed_write",
+    "another_play", "edited_plan_write_only", "edited_plan_extra_read", "edited_plan_renamed_write", "edited_literal_binding", "reads_another_ticket",
+    "write_not_the_approved_arguments", "write_param_missing", "read_extra_param",
     "catalog_gained_a_second_write",
 ])
 def test_each_condition_is_required(case, _current_revision, monkeypatch):
@@ -202,8 +219,10 @@ def test_the_frozen_sla_preparation_is_the_identity_the_rule_accepts():
 
 
 def _installed_sla_definition(monkeypatch):
-    """The SLA Play as install stores it: the real builder sync, where every canvas row
-    (and so every step id) gets a database UUID, as create_workflow_node does."""
+    """The SLA Play after a builder save (the canvas re-save, or install's canvas
+    materialization): the real builder sync, where every canvas row (and so every
+    step id) gets a database UUID, as create_workflow_node does. Install's final
+    active version keeps the catalog ids; the next canvas save replaces it."""
     import uuid
 
     from app.marketplace.seed_catalog import catalog_assets_by_slug
@@ -243,8 +262,8 @@ def _installed_sla_definition(monkeypatch):
     return definition
 
 
-def test_the_installed_sla_play_with_stored_uuid_step_ids_is_the_identity(monkeypatch):
-    """Install renames every step to a row UUID; the identity must not depend on catalog step ids."""
+def test_the_sla_play_after_a_builder_save_with_uuid_step_ids_is_the_identity(monkeypatch):
+    """A builder save renames every step to a row UUID; the identity must not depend on catalog step ids."""
     from app.services import objective_capability_binding as binding
     from tests.services import test_objective_approved_run_arguments as sla
 

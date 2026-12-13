@@ -108,8 +108,8 @@ def _top_level_tool_steps(definition: Any) -> list[str]:
 
 
 @lru_cache(maxsize=1)
-def frozen_sla_tool_steps() -> tuple[str, ...]:
-    """The actions of the frozen catalog SLA Play's tool steps, sorted."""
+def _frozen_catalog_bindings() -> tuple[tuple[str, tuple[tuple[str, Any], ...]], ...]:
+    """(action, catalog param_sources) of the frozen catalog SLA Play's tool steps."""
     from app.marketplace.seed_catalog import catalog_assets_by_slug
 
     asset = catalog_assets_by_slug().get(FROZEN_PLAY_ASSET)
@@ -118,8 +118,49 @@ def frozen_sla_tool_steps() -> tuple[str, ...]:
     for step in steps if isinstance(steps, list) else []:
         config = step.get("config") if isinstance(step, dict) and isinstance(step.get("config"), dict) else {}
         if isinstance(step, dict) and step.get("type") == "invoke_tool" and config.get("action"):
-            found.append(str(config["action"]))
+            sources = config.get("param_sources") if isinstance(config.get("param_sources"), dict) else {}
+            found.append((str(config["action"]), tuple(sorted(sources.items()))))
     return tuple(sorted(found))
+
+
+def frozen_sla_tool_steps() -> tuple[str, ...]:
+    """The actions of the frozen catalog SLA Play's tool steps, sorted."""
+    return tuple(action for action, _sources in _frozen_catalog_bindings())
+
+
+def _sealed_params_match_catalog(definition: Any, arguments: Any) -> bool:
+    """Each sealed tool step carries exactly its catalog parameters.
+
+    A catalog literal (``include: stats``) is unchanged; a ``$NAME`` input is
+    present and has one value across every step that binds it (the same ticket);
+    and the write's sealed parameters are the approved arguments.
+    """
+    catalog = dict(_frozen_catalog_bindings())
+    if len(catalog) != len(_frozen_catalog_bindings()):
+        return False  # catalog actions must identify their steps
+    steps = definition.get("steps") if isinstance(definition, dict) else None
+    from app.services.canvas_write_gate import _invoke_action_from_step
+
+    inputs: dict[str, Any] = {}
+    for step in steps if isinstance(steps, list) else []:
+        action = _invoke_action_from_step(step)
+        if not (isinstance(action, str) and action):
+            continue
+        config = step.get("config") if isinstance(step.get("config"), dict) else {}
+        params = config.get("params") if isinstance(config.get("params"), dict) else None
+        expected = dict(catalog.get(action, ()))
+        if params is None or set(params) - {"connector_id"} != set(expected):
+            return False
+        for key, source in expected.items():
+            value = params.get(key)
+            if isinstance(source, str) and source.startswith("$"):
+                if value in (None, "") or inputs.setdefault(source, value) != value:
+                    return False
+            elif value != source:
+                return False
+        if _governed(action) and params != arguments:
+            return False
+    return bool(inputs)
 
 
 @lru_cache(maxsize=16)
@@ -138,6 +179,12 @@ def frozen_sla_identity(definition: Any, play_key: str, action: str) -> bool:
         return False
     # Graph copies may repeat a step, never add or change one.
     if set(_tool_steps(definition)) != set(frozen):
+        return False
+    # Step ids are renamed by storage, so names alone are not the proof: the
+    # approved, digest-sealed parameters must be the catalog Play's own.
+    marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
+    arguments = marker.get("arguments") if isinstance(marker, dict) else None
+    if not isinstance(arguments, dict) or not _sealed_params_match_catalog(definition, arguments):
         return False
     return catalog_governed_writes(action.split(".", 1)[0]) == frozenset({action})
 
