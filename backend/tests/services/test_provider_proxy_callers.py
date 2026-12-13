@@ -23,13 +23,18 @@ ALLOWED = {
 
 
 def _calls_proxy_request(path: Path) -> bool:
+    """Any reference to proxy_request: a call, an attribute, an import (aliased too) or a string
+    (getattr(module, "proxy_request"))."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            func = node.func
-            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
-            if name == "proxy_request":
-                return True
+        if isinstance(node, ast.Name) and node.id == "proxy_request":
+            return True
+        if isinstance(node, ast.Attribute) and node.attr == "proxy_request":
+            return True
+        if isinstance(node, ast.ImportFrom) and any(a.name == "proxy_request" for a in node.names):
+            return True
+        if isinstance(node, ast.Constant) and node.value == "proxy_request":
+            return True
     return False
 
 
