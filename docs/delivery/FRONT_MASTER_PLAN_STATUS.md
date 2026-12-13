@@ -1,10 +1,12 @@
 # Front Master Plan status (repository mirror)
 
-Updated 2026-12-12. Owner of this file: Front engineering.
+Updated 2026-12-13. Owner of this file: Front engineering.
 
 This is a mirror kept in the repository so that every status points at a commit and a log. The authoritative checklist is the Master Plan Command Centre, which can't be reached from the engineering container. Algo reconciles the two.
 
 Certification still goes through the 12 QA gates, and E01–E24 traceability is unchanged. This file adds no new criteria and no certification of its own. Local results here are not M1, M2, M3 or release certification. `main` has not been changed and nothing has been deployed.
+
+**Release owner (2026-12-13, founder):** the founder assigned the release-owner role for Front surfaces (web, desktop, browser extension, phone) to Front engineering. Wherever this file or the FRONT docs say "release owner", the owner is Front. The role does not grant authorizations: signing, store accounts, Apple/Google requests, hosted sign-ins with real credentials, production secrets, production migrations, deploys and `main` each still need the founder's explicit approval. Physical devices and a Mac still have to be provided.
 
 Statuses: **Complete**, **In Progress**, **Blocked** or **Not Started**. An item is Complete only when its acceptance evidence exists, not because code was pushed.
 
