@@ -4,13 +4,30 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from "react"
 import useSWR from "swr"
 import { useAuth } from "@/lib/auth-context"
 import { fetcher } from "@/lib/fetcher"
-import { type RequestWorkspaceScope } from "@/lib/request-workspace-scope"
-import { readSelectedWorkspace, subscribeSelectedWorkspace } from "@/lib/selected-workspace"
+import { getSelectedOrgFromStorage, ORG_STORAGE_KEY } from "@/lib/org-context"
+import { getSelectedEnvironmentFromStorage, ENVIRONMENT_STORAGE_KEY } from "@/lib/environment-context"
+import { WORKSPACE_SCOPE_CHANGED, type RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 
 export type ApprovalWorkspaceIdentity = { userId: string; workspace: string; key: string }
 
-const readWorkspace = readSelectedWorkspace
-const subscribe = subscribeSelectedWorkspace
+function readWorkspace(): string {
+  const orgId = getSelectedOrgFromStorage()?.id
+  return orgId ? JSON.stringify([orgId, getSelectedEnvironmentFromStorage()]) : ""
+}
+
+function subscribe(onChange: () => void) {
+  const fromOtherTab = (event: StorageEvent) => {
+    if (!event.key || event.key === ORG_STORAGE_KEY || event.key === ENVIRONMENT_STORAGE_KEY) onChange()
+  }
+  window.addEventListener("storage", fromOtherTab)
+  window.addEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
+  window.addEventListener("gravitre:environment-changed", onChange)
+  return () => {
+    window.removeEventListener("storage", fromOtherTab)
+    window.removeEventListener(WORKSPACE_SCOPE_CHANGED, onChange)
+    window.removeEventListener("gravitre:environment-changed", onChange)
+  }
+}
 
 export function useApprovalWorkspace() {
   const { user, loading } = useAuth()
