@@ -49,6 +49,41 @@ Nothing below is native evidence or store acceptance.
 | Signing, TestFlight, Play Console | Not authorized | Release owner |
 | Store review notes, privacy labels, data-safety form | Not started | Release owner with Front's data inventory |
 
+### Android build-order reproducibility (directive 7663263182, 2026-12-13)
+
+Checked from fresh sparse scratch checkouts of baseline `aa9141cbf`, debug arm64 builds, inspected with aapt2. Both orders were run: production → QA (A) and QA → production (B). The Rust build cache was shared with the main worktree (a cold cache does not fit on this runner's disk). Build only: nothing was installed, run, signed or distributed.
+
+| Order | Build | Package / label | Deep-link scheme in APK | Activity | Tracked source after |
+|---|---|---|---|---|---|
+| A | production | `app.gravitre.mobile` / Gravitre | `gravitre` | `app.gravitre.mobile.MainActivity` | clean |
+| A | QA | `app.gravitre.mobile.qa` / Gravitre QA | `gravitre-qa` | `app.gravitre.mobile.qa.MainActivity` | **changed**: `AndroidManifest.xml` scheme `gravitre` → `gravitre-qa` |
+| B | QA | `app.gravitre.mobile.qa` / Gravitre QA | `gravitre-qa` | `app.gravitre.mobile.qa.MainActivity` | **changed**, same line |
+| B | production | `app.gravitre.mobile` / Gravitre | `gravitre` | `app.gravitre.mobile.MainActivity` | clean (the production build writes the line back) |
+
+**Result.**
+- **Identity and scheme:** every APK carries the intended identifier, label, activity and scheme in either order. No build produced a wrong-identity APK.
+- **Tracked source:** stays clean after a production build. It does not stay clean after a QA build.
+
+**Exact owned build step that changes tracked configuration.**
+- **Where:** `tauri-plugin-deep-link` 2.6.3 (`Cargo.lock`), in `build.rs`. It calls `tauri_plugin::mobile::update_android_manifest("DEEP LINK PLUGIN", "activity", …)` during the Rust build.
+- **What it writes:** the build's `plugins.deep-link.mobile` scheme, between the `DEEP LINK PLUGIN. AUTO-GENERATED` markers in the tracked `src-tauri/gen/android/app/src/main/AndroidManifest.xml`.
+  - `tauri.conf.json` sets `gravitre`.
+  - `tauri.qa.conf.json` sets `gravitre-qa`.
+- **Trigger:** `tauri android build … --config src-tauri/tauri.qa.conf.json`.
+- **When:** the line is rewritten before Gradle runs, so it is changed even when the build fails later.
+- **Ownership:** Front owns the build command and the tracked manifest. The plugin is upstream.
+
+**Cache guard (working as designed).** On every identity switch with a shared Rust cache, including the first build in a new checkout, Gradle stopped with Front's guard: "Tauri's generated Kotlin for <identifier> is missing (the Rust build was cached for the other identity). Run `cargo clean -p tauri -p wry --target <rust target>`". After that clean, each build passed. This happened in all four builds. It fails closed; it does not mix identities.
+
+**Safe containment, proposed for review and not applied.**
+1. **Process (no code change):**
+   - Build QA only in a scratch checkout or worktree, never in the checkout that commits.
+   - If a QA build runs in a working checkout, run `git checkout -- apps/mobile/src-tauri/gen/android/app/src/main/AndroidManifest.xml` before committing. A production build also restores the line.
+2. **Check (small, Front-owned, for review):** add a unit test that fails if the tracked manifest's deep-link block names any scheme other than `gravitre`. A QA-contaminated manifest then can't pass the phone suite or be committed unnoticed.
+3. **Cache:** give each identity its own `CARGO_TARGET_DIR`, for example `target/` and `target-qa/`. Switching identities then needs no `cargo clean`. This costs disk, a full Rust Android cache per identity.
+
+No release workflow was edited and no earlier Android build was restaged.
+
 ## Blockers to native qualification
 
 - **Android:** a runner with hardware acceleration (KVM) or a USB device. This cloud runner has no `/dev/kvm`, so the emulator can't boot. Everything else (SDK, NDK, targets, generated project) is in place.
