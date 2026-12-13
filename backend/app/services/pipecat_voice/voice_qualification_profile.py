@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.safe_dict import safe_normalize_stored_dict
+
 # Gravitre PCM over the Pipecat websocket, Deepgram Flux STT, ElevenLabs Flash v2.5
 # at 24 kHz: the approved development/integration baseline. Native WebRTC is a
 # separate, matched comparison lane, never this profile.
@@ -58,5 +60,5 @@ def assess_session_profile(session_ready: dict[str, Any] | None) -> dict[str, An
         "stt_fallback": stt_fallback,
         "audible_history": audible,
         "served": served,
-        "effective_flags": dict(meta.get("effective_flags") or {}),
+        "effective_flags": safe_normalize_stored_dict(meta, key="effective_flags"),
     }
