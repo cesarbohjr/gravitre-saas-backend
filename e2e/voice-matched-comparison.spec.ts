@@ -20,10 +20,40 @@ type Trial = {
   order: number
   witnessSampleRate?: number
   interruptResidualMs?: number
+  audibleUntilQuietMs?: number | null
   replacementOnsetAfterTriggerMs?: number
   oldAfterNew?: boolean
   error?: string
   evidenceIssues?: string[]
+}
+
+// Identity-free audible span after the trigger: the end of the last audible
+// render block (128 frames) before the first quiet span of at least 50 ms.
+// It needs no reply attribution, so it stays comparable where the strict
+// matcher fails closed; codec tails and any old audio count against it.
+// Assumes no old audio resumes after 50 ms of render silence (attributed
+// trials check that separately as oldAfterNew). Finer-grained than the
+// matcher's 16 ms windows, so it is not an upper bound on that figure.
+// Reported only; never part of the gate.
+const AUDIBLE_RMS = 48
+function audibleUntilQuietMs(witness: { sampleRate: number; triggerFrames: number[];
+  windows: Array<{ startFrame: number; pcm16: string }> }): number | null {
+  const trigger = witness.triggerFrames?.[0]
+  if (!Number.isSafeInteger(trigger)) return null
+  const quietNeeded = Math.round(witness.sampleRate * 0.05)
+  let lastAudibleEnd = trigger, quietRun = 0, expected: number | null = null
+  for (const w of witness.windows) {
+    const bytes = Buffer.from(w.pcm16, "base64")
+    const n = bytes.length / 2
+    if (expected !== null && w.startFrame !== expected) return null // render gap: no bound
+    expected = w.startFrame + n
+    if (w.startFrame + n <= trigger) continue
+    let power = 0
+    for (let i = 0; i < n; i++) power += bytes.readInt16LE(i * 2) ** 2
+    if (power > n * AUDIBLE_RMS ** 2) { lastAudibleEnd = w.startFrame + n; quietRun = 0 }
+    else if ((quietRun += n) >= quietNeeded) return 1000 * Math.max(0, lastAudibleEnd - trigger) / witness.sampleRate
+  }
+  return null
 }
 
 async function runTrial(browser: Browser, request: APIRequestContext, baseURL: string, harness: string,
@@ -35,6 +65,7 @@ async function runTrial(browser: Browser, request: APIRequestContext, baseURL: s
   const captureId = randomBytes(16).toString("hex")
   let stage = "open_session"
   let evidenceIssues: string[] = []
+  let boundMs: number | null | undefined
   try {
     const q = new URLSearchParams({ transport: "pipecat", ws: harness, playback: arm,
       frameWitness: "1", replyReference: captureId })
@@ -71,6 +102,8 @@ async function runTrial(browser: Browser, request: APIRequestContext, baseURL: s
     if (witness?.captureId !== captureId || witness.truncated ||
         !Number.isSafeInteger(witness.cancelledReplyId) || witness.cancelledReplyId < 0)
       throw Error("Missing exact cancellation witness")
+    boundMs = audibleUntilQuietMs(witness)
+    if (boundMs !== null) boundMs = Math.round(boundMs * 10) / 10
     stage = "seal_reference"
     const seal = new URL(harness + "/harness/reply-reference/" + captureId + "/seal")
     seal.searchParams.set("cancelled_reply_id", String(witness.cancelledReplyId))
@@ -90,13 +123,14 @@ async function runTrial(browser: Browser, request: APIRequestContext, baseURL: s
     return {
       arm, order, witnessSampleRate: witness.sampleRate,
       interruptResidualMs: Math.round(result.interruptResidualMs * 10) / 10,
+      audibleUntilQuietMs: boundMs,
       replacementOnsetAfterTriggerMs: Math.round(1000 * (result.firstNewFrame - result.triggerFrame) / witness.sampleRate),
       oldAfterNew: result.oldAfterNew,
     }
   } catch (error) {
     // Fixed labels only: no capture IDs, PCM or reply IDs in evidence.
     const detail = error instanceof Error ? error.message.replace(/[a-f0-9]{32}/g, "<id>").slice(0, 160) : "error"
-    return { arm, order, error: stage + ": " + detail, evidenceIssues }
+    return { arm, order, audibleUntilQuietMs: boundMs, error: stage + ": " + detail, evidenceIssues }
   } finally {
     await context.close()
   }
@@ -138,9 +172,15 @@ test.describe("provider-free matched PCM versus WebRTC comparison", () => {
     const summary = Object.fromEntries(ARMS.map(arm => {
       const ok = trials.filter(t => t.arm === arm && !t.error)
       const residuals = ok.map(t => t.interruptResidualMs!).sort((a, b) => a - b)
+      const bounds = trials.filter(t => t.arm === arm && typeof t.audibleUntilQuietMs === "number")
+        .map(t => t.audibleUntilQuietMs as number).sort((a, b) => a - b)
       return [arm, { trials: trials.filter(t => t.arm === arm).length, attributed: ok.length,
         residualMsMedian: residuals.length ? residuals[Math.floor(residuals.length / 2)] : null,
-        residualMsMax: residuals.at(-1) ?? null }]
+        residualMsMax: residuals.at(-1) ?? null,
+        // Reported only; never a substitute for attribution in the gate below.
+        audibleUntilQuietBounded: bounds.length,
+        audibleUntilQuietMsMedian: bounds.length ? bounds[Math.floor(bounds.length / 2)] : null,
+        audibleUntilQuietMsMax: bounds.at(-1) ?? null }]
     }))
     const evidence = JSON.stringify({ build, arms: summary, trials,
       scope: "provider-free fixture comparison; not acoustic, human or live evidence" }, null, 2)

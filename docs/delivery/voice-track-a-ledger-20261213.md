@@ -126,6 +126,23 @@ The other three WebRTC trials fail closed:
 
 An earlier 5-repeat run on the same files, from a working copy, gave PCM 5/5 and WebRTC 0/5. On the WebRTC path the old reply stops abruptly in the server track, about 70–120 ms after the trigger, with no fade. The rendered transient often matches neither source within the #610 thresholds. The PCM page fades on cut. The matcher was not loosened. The comparison is wired and reproducible on one build. The WebRTC arm is unstable at the cut: it needs either a cut fade in the server track or a separately calibrated matcher before its numbers are comparable. Both are Voice-owned follow-ups, and neither changes the PCM baseline. Where the WebRTC arm does attribute, its residual (about 120 ms) is above PCM's (about 13–24 ms) on this fixture. That is a fixture observation, not a qualification result.
 
+**Follow-up: WebRTC lane fairness and an identity-free measure.**
+
+The harness's native sender did not flush queued playout on interruption. The WebRTC candidate sender does: `livekit_candidate.py` calls `clear_queue()` on `speech.interrupted`. So the old reply drained from the harness queue, which accounts for the earlier ~120 ms. The harness now mirrors the candidate. With the flush, render stops about 76–80 ms after the trigger, which is mostly browser jitter buffering. It is followed by a ~15 ms decaying Opus concealment tail (RMS 437 down to 0) that matches neither source, so the strict matcher still fails closed (0/5). The tail was not relabelled.
+
+The spec now also reports `audibleUntilQuietMs`, the identity-free audible span after the trigger. It is report-only and outside the gate.
+
+| Arm | Attributed | Attributed residual (ms) | Audible span after trigger (ms) |
+|---|---|---|---|
+| Gravitre PCM | 5/5 | 19.5–26.2 | 11.6 (all 5) |
+| WebRTC (flushed like the candidate) | 0/5 | none | 84.2–87.1 (all 5) |
+
+The remaining first failures on the WebRTC arm:
+- the unattributable post-cut codec tail (3/5);
+- a ≥4 ms audible dropout inside the replacement reply (2/5).
+
+The tail would need a sender-side fade, which belongs in the WebRTC candidate, not in the fixture.
+
 Guard regression with the new harness:
 - default mode: 8 passed, 7 skipped;
 - render-smoke mode: 6 passed (including all three matched render-startup arms), 9 skipped.

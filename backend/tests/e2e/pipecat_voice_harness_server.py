@@ -483,6 +483,11 @@ class NativePlaybackSocket:
 
         message = json.loads(data)
         if message.get("type") != "audio":
+            # Mirror the WebRTC candidate sender (livekit_candidate.py): flush
+            # queued playout on the canonical interruption, so the native arm
+            # is cut at the same server event as production would cut it.
+            if self.track is not None and (message.get("event") or message.get("type")) == "speech.interrupted":
+                self.track.clear_queue()
             await self.socket.send_text(data)
             return
         reply = message.get("reply_id")
@@ -520,6 +525,9 @@ async def open_native_playback(socket: Any, reference: dict[str, Any] | None = N
             self.pending = bytearray()
             self.start: float | None = None
             self.pts = 0
+
+        def clear_queue(self) -> None:
+            self.pending.clear()
 
         def enqueue(self, pcm: bytes) -> None:
             if len(self.pending) + len(pcm) > 24000 * 2 * 2:
