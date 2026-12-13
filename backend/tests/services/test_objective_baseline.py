@@ -99,3 +99,27 @@ def test_a_non_linear_definition_is_refused_not_judged_by_step_order():
     # The graph runs the write first, though the steps list the read first.
     assert not ob.first_write_follows_evidence_read(_graph([_R, _W], [("write", "read")]))
     assert not ob.first_write_follows_evidence_read(_graph([_R, _W], []))
+
+
+def test_top_level_edges_are_judged_too():
+    """Nexus 7676533747 item 4: the runtime also reads top-level nodes/edges."""
+    backward = {"steps": [_R, _W], "nodes": [{"id": "read"}, {"id": "write"}],
+                "edges": [{"from_node_id": "write", "to_node_id": "read"}]}
+    assert not ob.first_write_follows_evidence_read(backward)
+    forward = {**backward, "edges": [{"from_node_id": "read", "to_node_id": "write"}]}
+    assert ob.first_write_follows_evidence_read(forward)
+
+
+@pytest.mark.parametrize("data", [
+    {"records": [], "paging": {"next": [{"id": "p-2"}]}},           # paging only: empty read
+    {"records": [], "failures": [{"id": "x"}]},
+    {"records": [{"owner": {"id": "u-1"}}]},                         # no record id of its own
+    {"unknown_shape": [{"id": "x"}]},                                # unknown: fail closed
+])
+def test_an_empty_or_unknown_read_has_no_records(data):
+    assert not handlers._read_returned_records(data)
+
+
+def test_record_lists_are_top_level_or_inside_data():
+    assert handlers._listed_record_ids([{"id": 1}]) == {"1"}
+    assert handlers._listed_record_ids({"data": {"results": [{"id": "a"}]}}) == {"a"}

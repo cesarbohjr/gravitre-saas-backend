@@ -349,3 +349,29 @@ async def continue_due_objectives(client: Any, settings: Any, org_id: str, *, li
         result = await continue_objective(client, settings, org_id, str(goal["id"]), trigger="schedule")
         started += 1 if result.get("outcome") == "started" else 0
     return {"scanned": len(consenting), "started": started}
+
+
+HANDBACK_AUDIT_ACTION = "objective.returned_to_member"
+
+
+def return_objective_to_member(client: Any, org_id: str, objective_id: str, *, run_id: str, reason: str) -> None:
+    """Stop unattended continuation and hand the objective back to a member (Nexus condition 4).
+
+    The consent is removed, so no event or schedule continues it until a member confirms
+    again; the objective itself stays as it is. Recorded with the run and the reason.
+    """
+    from app.services.objective_capability_composer import load_objective
+
+    goal = load_objective(client, org_id, objective_id)
+    if goal is None:
+        return
+    metrics = dict(goal.get("success_metrics") or {})
+    consent = metrics.pop("continuation", None)
+    if consent is not None:
+        (client.table("goals").update({"success_metrics": metrics, "updated_at": datetime.now(UTC).isoformat()})
+         .eq("id", objective_id).eq("org_id", org_id).execute())
+    actor = str((consent or {}).get("actorId") or "system")
+    from app.workflows.audit import write_audit_event
+
+    write_audit_event(client, org_id, actor, HANDBACK_AUDIT_ACTION, "goal", objective_id,
+                      {"runId": run_id, "reason": reason, "consentRevoked": consent is not None})

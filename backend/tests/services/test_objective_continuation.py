@@ -576,3 +576,29 @@ def test_one_installed_reviewer_serves_the_request_path_too(monkeypatch):
     override = object()
     request.app.state.goal_recommendation_reviewer = override
     assert pending.goal_recommendation_reviewer(request) is override
+
+
+def test_returning_the_objective_to_a_member_revokes_consent_and_records_why(monkeypatch):
+    """Nexus condition 4: after an expired gate, nothing continues until a member confirms again."""
+    updates, audits = [], []
+    goal = {"id": GOAL, "success_metrics": {"contract": {"metricKey": "m"}, "continuation": {"actorId": ACTOR}}}
+    monkeypatch.setattr(composer, "load_objective", lambda *_: goal)
+    monkeypatch.setattr("app.workflows.audit.write_audit_event", lambda *a: audits.append(a))
+
+    class Table:
+        def update(self, row):
+            updates.append(row)
+            return self
+
+        def eq(self, *_a):
+            return self
+
+        def execute(self):
+            return SimpleNamespace(data=[])
+
+    client = SimpleNamespace(table=lambda _t: Table())
+    continuation.return_objective_to_member(client, ORG, GOAL, run_id="run-1", reason="approval_gate_expired")
+    assert updates[0]["success_metrics"] == {"contract": {"metricKey": "m"}}
+    (_c, org, actor, action, _kind, objective, detail), = audits
+    assert (org, actor, action, objective) == (ORG, ACTOR, "objective.returned_to_member", GOAL)
+    assert detail == {"runId": "run-1", "reason": "approval_gate_expired", "consentRevoked": True}

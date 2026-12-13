@@ -12,7 +12,7 @@ import pytest
 from app.services.gate_write_seal import (
     GATE_SEALS_KEY,
     _fingerprint,
-    gate_decision_carries_seal,
+    gate_seal_is_current,
     matching_gate_seal,
     seal_for_node,
 )
@@ -152,30 +152,80 @@ def _client(rows):
 
 def _decision_row(**over):
     shown = {k: v for k, v in _SEAL.items() if k != "gate_node_id"}
-    row = {"org_id": "o", "run_id": "r", "step_id": "approve", "status": "completed",
+    row = {"org_id": "o", "run_id": "r", "step_id": "approve", "status": "completed", "step_index": 2,
            "output_snapshot": {"approved": True, "decision": "approved", "approval_context": {"proposed_writes": [shown]}}}
     row.update(over)
     return row
 
 
-def test_the_gate_decision_row_vouches_for_exactly_its_seal():
-    assert gate_decision_carries_seal(_client([_decision_row()]), "o", "r", _SEAL)
+def _write_row(**over):
+    return {"org_id": "o", "run_id": "r", "step_id": "update-deal", "status": "running", "step_index": 3, **over}
+
+
+def test_the_current_gate_decision_vouches_for_exactly_its_seal():
+    assert gate_seal_is_current(_client([_decision_row(), _write_row()]), "o", "r", _SEAL)
     other = {**_SEAL, "arguments": {**_ARGS, "deal_id": "D-9"}}
-    assert not gate_decision_carries_seal(_client([_decision_row()]), "o", "r", other)
-    assert not gate_decision_carries_seal(_client([_decision_row(run_id="r2")]), "o", "r", _SEAL)  # another run
-    assert not gate_decision_carries_seal(_client([_decision_row(org_id="o2")]), "o", "r", _SEAL)  # another org
-    assert not gate_decision_carries_seal(_client([_decision_row(status="running")]), "o", "r", _SEAL)
+    assert not gate_seal_is_current(_client([_decision_row()]), "o", "r", other)
+    assert not gate_seal_is_current(_client([_decision_row(run_id="r2")]), "o", "r", _SEAL)  # another run
+    assert not gate_seal_is_current(_client([_decision_row(org_id="o2")]), "o", "r", _SEAL)  # another org
+    assert not gate_seal_is_current(_client([_decision_row(status="running")]), "o", "r", _SEAL)
     rejected = _decision_row(output_snapshot={"approved": False, "decision": "rejected",
                                               "approval_context": {"proposed_writes": [_SEAL]}})
-    assert not gate_decision_carries_seal(_client([rejected]), "o", "r", _SEAL)
-    assert not gate_decision_carries_seal(_client([]), "o", "r", _SEAL)
+    assert not gate_seal_is_current(_client([rejected]), "o", "r", _SEAL)
+    assert not gate_seal_is_current(_client([]), "o", "r", _SEAL)
 
 
-def test_an_approval_edit_cannot_set_the_approval_scope():
-    """Finding 1: ``approval_scope`` is platform-owned in approval edits."""
-    from app.services.decision_queue_actions import _platform_owned
+def test_a_later_decision_of_the_same_gate_supersedes_the_approval():
+    """Nexus 7676533747 item 1: a reroute, then a rejection or skip of the gate, leaves the old seal stale."""
+    later_reject = _decision_row(step_index=6, status="skipped",
+                                 output_snapshot={"approved": False, "decision": "rejected"})
+    assert not gate_seal_is_current(_client([_decision_row(), later_reject]), "o", "r", _SEAL)
+    expired = _decision_row(step_index=6, output_snapshot={"approved": False, "decision": "expired"})
+    assert not gate_seal_is_current(_client([_decision_row(), expired]), "o", "r", _SEAL)
 
-    assert _platform_owned(APPROVAL_SCOPE_KEY)
+
+def test_a_rerun_of_the_write_cannot_reuse_the_approval():
+    """Item 1: after the write completed, re-running it (a route_upstream between gate and write)
+    needs the gate approved again; a retry inside the running step is still that one write."""
+    done = _write_row(status="completed")
+    rerun = _write_row(step_index=5)
+    assert not gate_seal_is_current(_client([_decision_row(), done, rerun]), "o", "r", _SEAL)
+
+
+def test_approving_the_gate_again_admits_one_more_write():
+    """The reverse case: a second approval of the same gate backs the write once more."""
+    first_write = _write_row(status="completed")
+    reapproved = _decision_row(step_index=6)
+    assert gate_seal_is_current(_client([_decision_row(), first_write, reapproved, _write_row(step_index=7)]),
+                                "o", "r", _SEAL)
+    assert not gate_seal_is_current(
+        _client([_decision_row(), first_write, reapproved, _write_row(step_index=7, status="completed")]),
+        "o", "r", _SEAL)
+
+
+def test_an_approval_edit_cannot_set_the_approval_scope_or_what_the_gate_shows():
+    """Finding 1 (and Nexus 16:36): ``approval_scope`` and ``approval_context`` are platform-owned."""
+    from app.services.decision_queue_actions import _edit_run, _platform_owned
+
+    assert _platform_owned(APPROVAL_SCOPE_KEY) and _platform_owned("approval_context")
+    written: list[dict] = []
+
+    class Table:
+        def update(self, row):
+            written.append(row)
+            return self
+
+        def eq(self, *_a):
+            return self
+
+        def execute(self):
+            return type("R", (), {"data": [{"id": "r"}]})()
+
+    client = type("C", (), {"table": lambda _s, _t: Table()})()
+    stored = {"approval_scope": {"gate_sealed_writes": []}, "approval_context": {"proposed_writes": [1]}, "note": "a"}
+    _edit_run(client, "o", {"id": "r", "parameters": stored},
+              {"approval_scope": {"gate_sealed_writes": [_SEAL]}, "approval_context": {"proposed_writes": [2]}, "note": "b"})
+    assert written == [{"parameters": {**stored, "note": "b"}}]
 
 
 def test_seal_for_node_needs_exactly_one_seal():

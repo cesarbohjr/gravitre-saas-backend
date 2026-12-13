@@ -20,7 +20,8 @@ import pytest
 from app.capability_ontology.registry import CAPABILITY_REGISTRY
 from app.marketplace.pack_prewiring import definition_with_sequential_graph
 from app.outcome_packs.manifests import growth_pipeline, sales_pipeline
-from app.services.gate_write_seal import GATE_SEALS_KEY, gate_decision_carries_seal
+from app.services.gate_write_seal import GATE_SEALS_KEY
+from app.services.tool_service import _gate_seal_backed
 from app.services.tool_types import ToolValidationError
 from app.services.workflow_approval_scope import (
     APPROVAL_SCOPE_KEY,
@@ -93,7 +94,7 @@ def run(monkeypatch):
             invoke_action=concrete, run_row={"required_approvals": 1}, run_parameters=state["params"],
             definition=definition, invoke_params={**call, "connector_id": "conn-hubspot"},
             step_id=_ctx.step_id,
-            seal_backed=lambda seal: gate_decision_carries_seal(_StepRows(rows), "org-1", "run-1", seal))
+            seal_backed=_gate_seal_backed(SimpleNamespace(client=_StepRows(rows), org_id="org-1", run_id="run-1")))
         if block is not None:
             refused.append(block["error_code"])
             raise ToolValidationError(block["reason"], code=block["error_code"])
@@ -146,7 +147,7 @@ def run(monkeypatch):
     monkeypatch.setattr("app.services.execution_outcome.finalize_execution_outcome", lambda *a, **k: None)
     monkeypatch.setattr("app.workflows.repository.merge_run_parameters", merge)  # the gate seal's write
 
-    def go(key: str, answer: str, parameters: dict | None = None, tamper=None):
+    def go(key: str, answer: str, parameters: dict | None = None, tamper=None, decision: str = "approved"):
         tasks: list[str] = []
 
         async def agent(_settings, *, step_def, **_k):
@@ -169,7 +170,7 @@ def run(monkeypatch):
         if tamper is not None:
             tamper(state["params"])
         status, _, errors, _ = resume_workflow_graph(
-            MagicMock(), "org-1", "user-1", "run-1", decision="approved", client=MagicMock(),
+            MagicMock(), "org-1", "user-1", "run-1", decision=decision, client=MagicMock(),
         )
         writes = [(a, p) for a, p in provider if not a.endswith(".read")]
         go.refused = refused
@@ -330,3 +331,78 @@ def test_a_seal_the_gate_decision_does_not_carry_is_refused_at_dispatch(run, mon
     status, _, writes, _ = run("pipeline-progression", _answer(**_FIELDS))
     assert status == RUN_STATUS_FAILED and writes == []
     assert run.refused == ["approval_scope_seal_unverified"]
+
+
+
+def test_an_expired_gate_writes_nothing_records_the_stop_and_returns_the_objective(run, monkeypatch):
+    """Nexus condition 4: an unanswered gate expires; no write, the stop is recorded, a member takes over."""
+    handed_back: list[tuple] = []
+    monkeypatch.setattr("app.services.objective_continuation.return_objective_to_member",
+                        lambda _c, org, objective, **kw: handed_back.append((org, objective, kw["reason"])))
+    status, errors, writes, _ = run("pipeline-progression", _answer(**_FIELDS),
+                                    {"play": {"key": "pipeline-progression", "objective_id": "obj-1"}},
+                                    decision="expired")
+    assert status == RUN_STATUS_FAILED and writes == []
+    assert errors == ["Approval gate expired; nothing was written"]
+    decisions = [r["output_snapshot"] for r in run.rows.values() if r["step_id"] == "approve-stage-change"]
+    assert [(d["approved"], d["decision"]) for d in decisions] == [(False, "expired")]
+    assert not (run.params.get(APPROVAL_SCOPE_KEY) or {}).get(GATE_SEALS_KEY)
+    assert handed_back == [("org-1", "obj-1", "approval_gate_expired")]
+
+
+def test_an_expired_gate_without_an_objective_hands_nothing_back(run, monkeypatch):
+    handed_back: list = []
+    monkeypatch.setattr("app.services.objective_continuation.return_objective_to_member",
+                        lambda *a, **k: handed_back.append(a))
+    status, _, writes, _ = run("pipeline-progression", _answer(**_FIELDS), decision="expired")
+    assert status == RUN_STATUS_FAILED and writes == [] and handed_back == []
+
+
+def test_a_seal_is_spent_once_its_write_step_completed(run, monkeypatch):
+    """Nexus condition 2: one seal, one write. A completed write step leaves the seal unusable."""
+    from app.services import gate_write_seal
+
+    seen: list[bool] = []
+    real = gate_write_seal.gate_seal_is_current
+
+    def spy(client, org, run_id, seal):
+        result = real(client, org, run_id, seal)
+        seen.append(result)
+        return result
+
+    monkeypatch.setattr(gate_write_seal, "gate_seal_is_current", spy)
+    status, errors, writes, _ = run("pipeline-progression", _answer(**_FIELDS))
+    assert status in _FINISHED and len(writes) == 1, errors
+    assert seen == [True]  # checked at the one dispatch, while the step was still running
+    # The write step's row is now completed: the same seal no longer backs a dispatch.
+    seal = run.params[APPROVAL_SCOPE_KEY][GATE_SEALS_KEY][0]
+    assert real(_StepRows(run.rows), "org-1", "run-1", seal) is False
+
+
+
+def test_a_static_dollar_alias_is_ambient_and_never_sealable(run, monkeypatch):
+    """Nexus 7676533747 item 2: ``params: {"deal_id": "$DEAL_ID"}`` resolves from the caller too."""
+    import copy
+
+    play = copy.deepcopy(_PLAYS["pipeline-progression"])
+    write = next(s for s in play["workflow_steps"] if s.get("type") == "invoke_tool"
+                 and "deal" in str((s.get("config") or {}).get("action")) and "update" in str(s["config"]["action"]))
+    write["config"]["params"] = {**(write["config"].get("params") or {}), "deal_id": "$DEAL_ID"}
+    write["config"]["param_sources"].pop("deal_id")
+    monkeypatch.setitem(_PLAYS, "pipeline-progression", play)
+    status, _, writes, _ = run("pipeline-progression", _answer(**_FIELDS), {"DEAL_ID": "D-404"})
+    assert status == RUN_STATUS_FAILED and writes == []
+    assert _shown_writes(run.shown) == []
+
+
+@pytest.mark.parametrize("read", [
+    {"records": [{"id": "D-9", "associations": {"deals": [{"id": "D-7"}]}}]},  # an associated record
+    {"records": [{"id": "D-9"}], "failures": [{"id": "D-7"}]},                 # a failure list
+    {"records": [{"id": "D-9"}], "paging": {"pages": [{"id": "D-7"}]}},         # paging
+])
+def test_only_the_reads_top_level_records_are_members(run, monkeypatch, read):
+    import sys
+
+    monkeypatch.setattr(sys.modules[__name__], "_READ", read)
+    status, _, writes, _ = run("pipeline-progression", _answer(**_FIELDS))
+    assert status == RUN_STATUS_FAILED and writes == []

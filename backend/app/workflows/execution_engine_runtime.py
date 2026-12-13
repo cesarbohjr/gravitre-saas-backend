@@ -1878,6 +1878,59 @@ def resolve_approval_batch_and_resume(
     )
 
 
+GATE_EXPIRED = "expired"
+GATE_EXPIRED_MESSAGE = "Approval gate expired; nothing was written"
+
+
+def _expire_gate(ctx: _GraphRunContext, gate: str, approval_context: dict[str, Any],
+                 reason: str | None) -> tuple[str, list[dict], list[str], bool]:
+    """An unanswered gate expires: the decision is recorded, nothing after it runs, the run fails.
+
+    Whatever the gate's reject route, an expiry never skips past the gate or re-runs work:
+    no one decided. The recorded decision is not an approval, so no seal can be backed by it.
+    An Objective's Play run hands the objective back to a member (Nexus condition 4).
+    """
+    decision = {"approved": False, "decision": GATE_EXPIRED, "comment": reason, "approval_context": approval_context}
+    ctx.node_outputs[gate] = decision
+    try:
+        _record_gate_decision(ctx, gate, decision, skipped=False)
+    except Exception as exc:  # noqa: BLE001 - the decision must not be carried unrecorded
+        return _gate_record_failed(ctx, exc)
+    merge_run_parameters(ctx.client, ctx.run_id, {_CHECKPOINT_KEY: None, "paused_at_node": None})
+    play = ctx.parameters.get("play") if isinstance(ctx.parameters.get("play"), dict) else {}
+    if play.get("objective_id"):
+        from app.services.objective_continuation import return_objective_to_member
+
+        try:
+            return_objective_to_member(ctx.client, ctx.org_id, str(play["objective_id"]), run_id=ctx.run_id,
+                                       reason="approval_gate_expired")
+        except Exception as exc:  # noqa: BLE001 - the run still stops; the handback failure is logged
+            logger.error("objective_handback_failed run_id=%s error=%s", ctx.run_id, exc)
+    return _finalize_run(ctx, final_status=RUN_STATUS_FAILED, errors=[GATE_EXPIRED_MESSAGE],
+                         run_error_message=GATE_EXPIRED_MESSAGE, rate_limited=False)
+
+
+def expire_stale_approval_gates(settings: Settings, client: Any, org_id: str, *, older_than: Any,
+                                environment_name: str = "default", limit: int = 50) -> list[str]:
+    """Expire this org's runs that have waited at an approval gate since before ``older_than``.
+
+    No default age and no schedule are set here: how long a gate may wait is an owner
+    decision. Each run is expired through the trusted resume path, which claims it first.
+    """
+    cutoff = older_than.isoformat() if hasattr(older_than, "isoformat") else str(older_than)
+    rows = (client.table("workflow_runs").select("id").eq("org_id", org_id)
+            .eq("status", RUN_STATUS_AWAITING_APPROVAL).lt("updated_at", cutoff).limit(limit).execute().data or [])
+    expired: list[str] = []
+    for row in rows:
+        try:
+            resume_workflow_graph(settings, org_id, "system", str(row["id"]), decision=GATE_EXPIRED, client=client,
+                                  environment_name=environment_name, comment="approval_gate_expired")
+            expired.append(str(row["id"]))
+        except GraphValidationError as exc:  # answered or changed meanwhile: nothing to expire
+            logger.info("approval_gate_expiry_skipped run_id=%s reason=%s", row.get("id"), exc)
+    return expired
+
+
 class _ApprovedWritesChanged(RuntimeError):
     """The writes Core would seal differ from the writes the approver was shown."""
 
@@ -1947,7 +2000,7 @@ def resume_workflow_graph(
     approval_context = _trusted_approval_context(graph, str(paused_at), checkpoint, params)
     on_reject = approval_context["on_reject"]
     normalized = str(decision or "").lower()
-    if normalized not in {"approved", "rejected"}:
+    if normalized not in {"approved", "rejected", GATE_EXPIRED}:
         raise GraphValidationError("decision must be approved or rejected")
     _claim_resume(client, org_id, run_id, RUN_STATUS_AWAITING_APPROVAL)
 
@@ -1965,6 +2018,9 @@ def resume_workflow_graph(
         skipped_nodes=list(checkpoint.get("skipped_nodes") or []),
         step_index=int(checkpoint.get("step_index") or 0),
     )
+
+    if normalized == GATE_EXPIRED:
+        return _expire_gate(ctx, str(paused_at), approval_context, comment)
 
     if normalized == "rejected":
         ctx.node_outputs[str(paused_at)] = {

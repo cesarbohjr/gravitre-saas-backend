@@ -65,10 +65,14 @@ def first_write_follows_evidence_read(definition: dict[str, Any] | None) -> bool
 
 def _runs_in_step_order(definition: Any, steps: list[dict[str, Any]]) -> bool:
     """True when the definition's graph, if any, is exactly the chain of its steps in order."""
-    graph = definition.get("graph") if isinstance(definition, dict) else None
-    if not isinstance(graph, dict):
+    if not isinstance(definition, dict):
         return True
-    edges = graph.get("edges") if isinstance(graph.get("edges"), list) else []
+    graph = definition.get("graph") if isinstance(definition.get("graph"), dict) else {}
+    # Edges in either place the runtime reads them: the graph block or the top level.
+    blocks = [graph.get("edges"), definition.get("edges")]
+    if not any(isinstance(b, list) for b in blocks) and "nodes" not in graph and "nodes" not in definition:
+        return True
+    edges = [e for b in blocks if isinstance(b, list) for e in b]
     # The runtime's edge keys (graph_model.build_execution_graph).
     pairs = {(str(e.get("from_node_id") or e.get("from") or ""), str(e.get("to_node_id") or e.get("to") or ""))
              for e in edges if isinstance(e, dict)}

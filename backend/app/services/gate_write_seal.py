@@ -100,9 +100,8 @@ def proposed_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str,
         config = step.get("config") if isinstance(step, dict) and isinstance(step.get("config"), dict) else {}
         if not isinstance(step, dict) or step.get("type") != "invoke_tool" or not (action := _write_action(config)):
             continue
-        sources = config.get("param_sources") if isinstance(config.get("param_sources"), dict) else {}
-        if any(isinstance(spec, str) and spec.startswith("$") for spec in sources.values()):
-            continue  # an ambient input: not produced in this run, so not sealable
+        if any(isinstance(spec, str) and spec.startswith("$") for spec in _bound_specs(config).values()):
+            continue  # an ambient input (in params or param_sources): not produced in this run
         producers = {str(spec["from_step"]) for spec in _bound_specs(config).values()
                      if isinstance(spec, dict) and spec.get("from_step")}
         if not producers <= before:
@@ -178,24 +177,48 @@ def matching_gate_seal(scope: dict[str, Any] | None, invoke_action: str, params:
     return None
 
 
-def gate_decision_carries_seal(client: Any, org_id: str, run_id: str, seal: dict[str, Any]) -> bool:
-    """True when the run's settled, approved decision row for the seal's gate shows exactly it.
+def _gate_rows(client: Any, org_id: str, run_id: str, step_id: str) -> list[dict[str, Any]]:
+    return (client.table("workflow_steps").select("step_index,status,output_snapshot").eq("org_id", org_id)
+            .eq("run_id", run_id).eq("step_id", step_id).execute().data or [])
 
-    Only the approved-resume path writes that row (``_record_gate_decision``), with the writes
-    it sealed in its approval context. Run parameters can be edited; step rows cannot.
+
+def _index(row: dict[str, Any]) -> int:
+    try:
+        return int(row.get("step_index"))
+    except (TypeError, ValueError):
+        return -1
+
+
+def gate_seal_is_current(client: Any, org_id: str, run_id: str, seal: dict[str, Any]) -> bool:
+    """True when the seal comes from the gate's current decision and has not been spent.
+
+    - The gate's newest decision row (by step index, any status) must be a completed approval
+      that shows exactly this write. An older approval, superseded by a later rejection, skip
+      or re-approval of the same gate, vouches for nothing (Nexus 7676533747, item 1).
+    - The sealed write step must not have completed after that decision: one approval, one
+      write. A re-run of the write after a reroute needs the gate approved again. A retry
+      inside the same step attempt is still that one write.
+
+    Only the approved-resume path writes these rows. Run parameters can be edited; step rows
+    cannot.
     """
-    gate = str(seal.get("gate_node_id") or "")
-    if not (client and org_id and run_id and gate):
+    gate, node = str(seal.get("gate_node_id") or ""), str(seal.get("node_id") or "")
+    if not (client and org_id and run_id and gate and node):
         return False
     try:
-        rows = (client.table("workflow_steps").select("status,output_snapshot").eq("org_id", org_id)
-                .eq("run_id", run_id).eq("step_id", gate).eq("status", "completed").limit(2).execute().data or [])
-    except Exception:  # noqa: BLE001 - an unreadable decision is not a decision
+        decisions = _gate_rows(client, org_id, run_id, gate)
+        writes = _gate_rows(client, org_id, run_id, node)
+    except Exception:  # noqa: BLE001 - an unreadable record cannot vouch for a write
         return False
-    if len(rows) != 1 or not isinstance(rows[0].get("output_snapshot"), dict):
+    if not decisions:
         return False
-    decision = rows[0]["output_snapshot"]
+    newest = max(decisions, key=_index)
+    if [d for d in decisions if _index(d) == _index(newest)] != [newest] or newest.get("status") != "completed":
+        return False
+    decision = newest.get("output_snapshot") if isinstance(newest.get("output_snapshot"), dict) else {}
     context = decision.get("approval_context") if isinstance(decision.get("approval_context"), dict) else {}
     shown = {k: v for k, v in seal.items() if k != "gate_node_id"}
-    return decision.get("approved") is True and decision.get("decision") == "approved" and any(
-        isinstance(w, dict) and w == shown for w in context.get("proposed_writes") or [])
+    if not (decision.get("approved") is True and decision.get("decision") == "approved"
+            and any(isinstance(w, dict) and w == shown for w in context.get("proposed_writes") or [])):
+        return False
+    return not any(w.get("status") == "completed" and _index(w) > _index(newest) for w in writes)

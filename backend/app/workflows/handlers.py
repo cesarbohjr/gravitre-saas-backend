@@ -249,28 +249,33 @@ def _attach_step_verification(
 
 WRITE_INPUT_UNRESOLVED = "WRITE_INPUT_UNRESOLVED"
 EVIDENCE_READ_EMPTY = "EVIDENCE_READ_EMPTY"
-_NOT_RECORD_LISTS = frozenset({"errors", "warnings", "messages"})
+_RECORD_LISTS = frozenset({
+    "records", "results", "items", "data", "deals", "contacts", "companies", "meetings", "tasks", "notes",
+    "opportunities", "leads", "persons", "people", "accounts", "tickets", "engagements",
+})
 
 
 def _listed_record_ids(value: Any) -> set[str]:
-    """The ids of the records a read returned: dicts with an ``id`` inside a list.
+    """The ids of the records a read returned: its top-level record list(s), each record's own id.
 
-    Envelope ids around the records (request, connector, page or workspace ids) do not count,
-    so an empty record list in an envelope is still an empty read. Error and warning lists are
-    not records (Nexus afe242964 follow-up)."""
+    A record list is the read output itself when it is a list, or a top-level list under a
+    record key (``_RECORD_LISTS``), also one level inside a top-level ``data`` object. Nothing
+    nested counts: associated records, owners, error, failure and paging lists, and envelope
+    ids are not this read's records (Nexus 7676533747, item 3). An unknown shape has no records,
+    so it stops the run (fail closed)."""
+    lists: list[Any] = []
+    if isinstance(value, list):
+        lists.append(value)
+    elif isinstance(value, dict):
+        scopes = [value, *([value["data"]] if isinstance(value.get("data"), dict) else [])]
+        lists.extend(child for scope in scopes for key, child in scope.items()
+                     if str(key).lower() in _RECORD_LISTS and isinstance(child, list))
     ids: set[str] = set()
-    stack: list[tuple[Any, bool]] = [(value, False)]
-    while stack:
-        current, in_list = stack.pop()
-        if isinstance(current, dict):
-            item = current.get("id", current.get("Id"))
-            if in_list and item not in (None, "") and not isinstance(item, (dict, list, bool)):
+    for records in lists:
+        for record in records:
+            item = record.get("id", record.get("Id")) if isinstance(record, dict) else None
+            if item not in (None, "") and not isinstance(item, (dict, list, bool)):
                 ids.add(str(item))
-            for key, child in current.items():
-                if str(key).lower() not in _NOT_RECORD_LISTS:
-                    stack.append((child, False))
-        elif isinstance(current, list):
-            stack.extend((child, True) for child in current)
     return ids
 
 
@@ -290,7 +295,10 @@ def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invok
     from app.services.catalog_write_authority import invoke_action_requires_write_approval
     from app.services.tool_service import _resolve_param_source
 
-    sources = cfg.get("param_sources") if isinstance(cfg.get("param_sources"), dict) else {}
+    sources: dict[str, Any] = {}
+    for block in (cfg.get("params"), cfg.get("param_sources")):  # a static "$NAME" binds like a source
+        if isinstance(block, dict):
+            sources.update(block)
     empty = (None, "", [], {})
     missing = sorted(
         key for key, spec in sources.items()

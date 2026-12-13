@@ -62,3 +62,14 @@ def test_a_write_whose_inputs_resolved_in_the_run_proceeds(calls):
 def test_a_read_with_an_unresolved_input_is_not_refused_here(calls):
     _run("capability.crm.meeting.read", {"deal_id": "$DEAL_ID"})
     assert len(calls) == 1
+
+
+def test_a_static_dollar_alias_that_resolves_to_nothing_stops_the_write():
+    """Nexus 7676533747 item 2: a static ``"$NAME"`` binds like a source."""
+    import pytest as _pytest
+
+    from app.workflows import handlers as _h
+
+    with _pytest.raises(_h.ToolStepFailedError) as exc:
+        _h._refuse_write_with_unresolved_inputs("hubspot.deals.update", {"params": {"deal_id": "$DEAL_ID"}}, {})
+    assert exc.value.reason_code == _h.WRITE_INPUT_UNRESOLVED

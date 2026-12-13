@@ -6033,10 +6033,10 @@ def params_for_step(
 
 
 def _gate_seal_backed(ctx: ToolContext):
-    """The F1b provenance check for gate seals: the run's settled gate decision carries the seal."""
-    from app.services.gate_write_seal import gate_decision_carries_seal
+    """The F1b provenance check for gate seals: the gate's current decision carries it, unspent."""
+    from app.services.gate_write_seal import gate_seal_is_current
 
     def backed(seal: dict[str, Any]) -> bool:
-        return gate_decision_carries_seal(ctx.client, str(ctx.org_id or ""), str(ctx.run_id or ""), seal)
+        return gate_seal_is_current(ctx.client, str(ctx.org_id or ""), str(ctx.run_id or ""), seal)
 
     return backed
