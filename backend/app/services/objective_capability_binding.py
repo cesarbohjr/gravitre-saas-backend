@@ -405,6 +405,13 @@ def compile_objective_approval_candidate(
         "providerWorkspaceId": workspace, "providerClientId": provider_client,
         "observedStatus": observed_status, "dueBy": due_by, "arguments": args,
     }
+    # Option A: a plan whose only governed write has no alternative in the catalog has no
+    # reviewable shortlist; seal that, so the approval covers it and dispatch can verify it.
+    from app.services.objective_single_option import plan_review_disposition
+
+    review = plan_review_disposition(compiled, action)
+    if review is not None:
+        compiled["_core_objective_binding"]["review"] = review
     approval_scope = seal_approval_scope(compiled)
     fingerprint = write_target_fingerprint(invoke_action=action, payload=args)
     if not fingerprint or not approval_scope["allowed_write_targets"] or any(
