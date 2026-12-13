@@ -16,10 +16,10 @@ const directive = (csp: string, name: string) =>
 const QA = { VITE_GRAVITRE_QA_APP_BASE: "https://qa.gravitre.test", VITE_GRAVITRE_QA_API_BASE: "https://qa-api.gravitre.test/" }
 
 describe("phone CSP profiles", () => {
-  it("production allows no localhost, plain http or ws: only Gravitre's origins", () => {
+  it("production allows no localhost, plain http, ws or wildcard: only Gravitre's exact origins (CSP D-2)", () => {
     const csp: string = config.app.security.csp
-    expect(csp).not.toMatch(/localhost|127\.0\.0\.1|http:|ws:/)
-    expect(directive(csp, "connect-src")).toEqual(["'self'", "https://gravitre.app", "https://*.gravitre.app", "https://*.up.railway.app"])
+    expect(csp).not.toMatch(/localhost|127\.0\.0\.1|http:|ws:|\*/)
+    expect(directive(csp, "connect-src")).toEqual(["'self'", "https://gravitre.app", "https://www.gravitre.app", "https://gravitre-saas-backend-production.up.railway.app"])
   })
 
   it("localhost stays for `tauri dev` only, through devCsp, with every other directive unchanged", () => {
