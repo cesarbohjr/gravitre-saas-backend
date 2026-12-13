@@ -179,7 +179,7 @@ KPIS: list[dict[str, Any]] = [
         "source_record_type": "deal",
         "verification_recipe": "crm-deal-progress",
         "evidence_strategy": "Re-read the deal and resolve its stage outcome from pipeline metadata.",
-        "synonyms": ["opportunities", "deals created", "new deals", "opps"],
+        "synonyms": ["opportunities", "deals created", "new deals", "opps", "sales opportunities"],
     },
     {
         "key": "qualified_pipeline_value",
@@ -195,7 +195,7 @@ KPIS: list[dict[str, Any]] = [
         "source_record_type": "deal",
         "verification_recipe": "crm-deal-progress",
         "evidence_strategy": "Sum the CRM deal amount; deals without an amount are reported, never counted as zero.",
-        "synonyms": ["pipeline", "pipeline value", "qualified pipeline", "pipeline generated"],
+        "synonyms": ["pipeline", "pipeline value", "qualified pipeline", "pipeline generated", "sales pipeline"],
     },
     {
         "key": "meeting_to_opportunity_conversion",
@@ -240,7 +240,8 @@ KPIS: list[dict[str, Any]] = [
         "source_record_type": "deal",
         "verification_recipe": "crm-deal-progress",
         "evidence_strategy": "Sum CRM amount on deals whose stage resolves to closed won.",
-        "synonyms": ["revenue", "won revenue", "closed revenue", "bookings", "new revenue"],
+        "synonyms": ["revenue", "won revenue", "closed revenue", "bookings", "new revenue",
+                     "sales", "total sales", "sales revenue", "closed sales"],
     },
     {
         "key": "opportunity_to_won_conversion",
