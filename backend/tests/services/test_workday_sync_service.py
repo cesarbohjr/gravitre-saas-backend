@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from unittest.mock import MagicMock, patch
 
 from app.services.workday_sync_service import (
@@ -71,3 +73,12 @@ def test_run_workday_sync_queues_jobs():
     assert result["jobs_queued"] == 1
     assert result["namespace"] == WORKDAY_HR_NAMESPACE
     queue.assert_called_once()
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

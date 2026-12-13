@@ -121,6 +121,17 @@ async def ingestion_held_handler(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=payload)
 
 
+async def durable_source_copy_not_approved_handler(_: Request, exc: Exception) -> JSONResponse:
+    """DurableSourceCopyNotApprovedError: DATA-RETENTION-001 refused a durable source copy."""
+    payload = {
+        "success": False,
+        "error": str(exc) or "This connector has no approval to keep a copy of its source content",
+        "code": "DURABLE_SOURCE_COPY_NOT_APPROVED",
+        "details": {},
+    }
+    return JSONResponse(status_code=status.HTTP_403_FORBIDDEN, content=payload)
+
+
 async def storage_quota_exceeded_handler(_: Request, exc: Exception) -> JSONResponse:
     """StorageQuotaExceededError: plan storage limit reached; new syncs/uploads refused."""
     payload = {

@@ -423,6 +423,7 @@ def run_scheduled_knowledge_syncs(
         return {"due_count": 0, "processed": 0, "outcomes": [], "skipped": "ingestion_disabled"}
 
     from app.services.ingestion_interlock import existing_ingestion_hold_reason
+    from app.services.source_copy_policy import durable_copy_hold_reason
 
     # Existing syncs run as before unless EXISTING_INGESTION_REQUIRES_LIFECYCLE=true.
     held = existing_ingestion_hold_reason(settings)
@@ -440,7 +441,7 @@ def run_scheduled_knowledge_syncs(
         org_id = str(connector["org_id"])
         connector_id = str(connector["id"])
         source_type = str(connector.get("type") or "").lower()
-        held = existing_ingestion_hold_reason(settings, source_type)
+        held = existing_ingestion_hold_reason(settings, source_type) or durable_copy_hold_reason(connector)
         if held:
             # Skipped before a sync job row is written, so nothing is queued or marked failed.
             outcomes.append({"connector_id": connector_id, "status": "held", "reason": held})
@@ -531,6 +532,10 @@ def trigger_connector_knowledge_sync(
 
     # Raises IngestionHeldError (503) only when EXISTING_INGESTION_REQUIRES_LIFECYCLE=true.
     ensure_existing_ingestion_allowed(settings, source_type)
+    from app.services.source_copy_policy import ensure_durable_copy_approved
+
+    # DATA-RETENTION-001: refused (403) before any sync job row when the connector has no approval.
+    ensure_durable_copy_approved(connector, source_type)
     from app.services.storage_meter import ensure_storage_quota
 
     # 402 only with STORAGE_QUOTA_ENFORCEMENT_ENABLED=true and the org over its plan limit.

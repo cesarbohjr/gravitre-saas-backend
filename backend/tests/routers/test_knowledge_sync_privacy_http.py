@@ -63,3 +63,12 @@ async def test_dependency_failure_stays_private_at_the_http_boundary(monkeypatch
     assert updates.call_args.args[-1]["error_message"] == "Knowledge sync failed"
     assert audit.call_args.kwargs["metadata"]["error"] == "Knowledge sync failed"
     assert incident_sample not in response.text + caplog.text
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

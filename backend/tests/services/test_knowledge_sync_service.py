@@ -123,3 +123,12 @@ def test_sync_keeps_fixed_preflight_diagnostic(monkeypatch):
     job = {"id": "j1", "org_id": "org-1", "source_type": "notion"}
     with pytest.raises(ValueError, match="^No Notion sync targets configured$"):
         sync.execute_knowledge_sync_job(MagicMock(), MagicMock(), job, connector, actor_id="admin")
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

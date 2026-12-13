@@ -12,6 +12,8 @@ that must be handled before the switch is turned on in production.
 """
 from __future__ import annotations
 
+import pytest
+
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -245,3 +247,12 @@ def test_disable_ingestion_wins_over_every_switch_state(lifecycle_runtime_ready)
         disabled = SimpleNamespace(**{**vars(settings), "disable_ingestion": True})
         assert _worker_poll(store, disabled) == "disabled"
         assert store.claims == []
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

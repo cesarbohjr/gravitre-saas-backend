@@ -420,3 +420,12 @@ def test_sandbox_guard_refuses_non_sandbox_zendesk_and_notion(provider):
     )
     with pytest.raises(pytest.fail.Exception):
         mod._notion_guard("tok")
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

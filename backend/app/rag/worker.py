@@ -338,6 +338,8 @@ def claimed_job_hold_reason(settings: Settings, client: Client, job: dict) -> st
       revoke wired, customer-context opt-in), whichever process claims them.
     * With EXISTING_INGESTION_REQUIRES_LIFECYCLE=true (owner switch, default off),
       jobs of sources whose provider has no revoke call wired are held too.
+    * DATA-RETENTION-001: jobs of a connector-sync source are held unless that
+      connector has a valid durable-copy approval (source_copy_policy).
     Otherwise None: the standalone worker indexes as it always has.
     """
     from app.schedulers.rag_ingest_pilot_scheduler import (
@@ -350,11 +352,16 @@ def claimed_job_hold_reason(settings: Settings, client: Client, job: dict) -> st
         existing_ingestion_hold_reason,
     )
 
+    from app.services.source_copy_policy import job_durable_copy_hold_reason
+
     if str(job.get("org_id") or "").lower() in pilot_org_ids(settings):
-        return pilot_job_hold_reason(settings, client, job)
+        return pilot_job_hold_reason(settings, client, job) or job_durable_copy_hold_reason(client, job)
     if existing_ingestion_gated(settings):
-        return existing_ingestion_hold_reason(settings, _source_type(client, job))
-    return None
+        held = existing_ingestion_hold_reason(settings, _source_type(client, job))
+        if held:
+            return held
+    # DATA-RETENTION-001: a connector-sync job is indexed only for an approved connector.
+    return job_durable_copy_hold_reason(client, job)
 
 
 def run_worker_once(

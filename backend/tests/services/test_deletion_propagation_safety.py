@@ -611,3 +611,12 @@ def test_hubspot_archived_listing_valueerror_is_recorded_and_cursors_saved():
     # The run completed: the incremental cursor was saved, so the next run does not
     # re-queue the same records.
     assert "note" in _saved_config(client)[hs.CURSORS_CONFIG_KEY]
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

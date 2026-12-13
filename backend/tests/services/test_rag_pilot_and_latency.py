@@ -257,3 +257,12 @@ def test_script_capture_and_check(tmp_path):
     slow.write_text("\n".join(json.dumps(_text(1500)) for _ in range(60)))
     assert mod.main(["check", "--input", str(slow), "--baseline", str(out)]) == 1
     assert mod.main(["check", "--input", str(traces), "--baseline", str(out)]) == 0
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

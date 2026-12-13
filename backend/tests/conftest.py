@@ -453,3 +453,17 @@ def sample_workflow_nodes() -> list[dict[str, Any]]:
         },
         {"id": "node_4", "node_type": "end", "name": "Complete", "config": {}, "order_index": 3},
     ]
+
+
+@pytest.fixture
+def approved_durable_source_copy(monkeypatch):
+    """Treat every connector as holding a valid DATA-RETENTION-001 durable-copy approval.
+
+    For tests of what an approved legacy sync does (cursors, deletion propagation,
+    quotas, worker scheduling). The default refusal, the approval rules and the
+    worker hold are covered without this fixture in test_source_copy_policy.py.
+    """
+    from app.services import source_copy_policy
+
+    monkeypatch.setattr(source_copy_policy, "durable_copy_hold_reason", lambda *_a, **_k: None)
+    monkeypatch.setattr(source_copy_policy, "job_durable_copy_hold_reason", lambda *_a, **_k: None)

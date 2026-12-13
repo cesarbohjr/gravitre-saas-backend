@@ -280,3 +280,12 @@ def test_plan_storage_limits_and_byo_entitlement(monkeypatch):
     assert unlimited["limits"]["storage_bytes"] is None
     addon = _entitlements(monkeypatch, code="control", addons=["byo_storage"])
     assert addon["features"]["byo_storage"] is True
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

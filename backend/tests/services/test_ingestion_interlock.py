@@ -313,3 +313,12 @@ def test_standalone_worker_honours_disable_ingestion_and_owner_switch(processed)
     assert run_worker_once(ready, _WorkerClient("notion", _job(OTHER_ORG, "j3")), "w") == "released"
     assert run_worker_once(ready, _WorkerClient("hubspot", _job(OTHER_ORG, "j3")), "w") == "processed"
     assert processed == ["j3"]
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

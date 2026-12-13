@@ -209,6 +209,10 @@ def run_hubspot_knowledge_sync(
     if not row.data:
         raise ValueError("Connector not found")
     connector = dict(row.data[0])
+    from app.services.source_copy_policy import ensure_durable_copy_approved
+
+    # DATA-RETENTION-001: no durable source copy without this connector's admin approval.
+    ensure_durable_copy_approved(connector, "hubspot")
     if not hubspot_knowledge_sync_enabled(connector):
         raise ValueError("HubSpot knowledge sync is disabled for this connector")
 

@@ -200,3 +200,12 @@ async def test_manual_sync_routes_answer_503_when_held(async_client, overrides, 
     assert resp.status_code == 503
     assert resp.json()["code"] == "INGESTION_HELD"
     assert client.inserted == []
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """
