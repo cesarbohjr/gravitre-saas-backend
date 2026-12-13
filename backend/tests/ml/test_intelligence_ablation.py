@@ -104,3 +104,20 @@ def test_parallel_run_matches_sequential_and_respects_call_cap():
     client = FakeClient()
     result = ia.run(client, prereg, workers=8)
     assert client.calls <= 40 and result["complete"] is False
+
+
+def test_v2_preregistration_is_frozen_and_multi_sample():
+    prereg = load_preregistration(ia.PREREG_V2_PATH)
+    assert prereg["samples"] == 3 and prereg["budget"]["max_usd"] == 45.0
+    assert prereg["cohort"] != load_preregistration(ia.PREREG_PATH)["cohort"]
+    out = subprocess.run([sys.executable, "scripts/generate_intelligence_ablation_cohort.py", "20261215", "140"],
+                         cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == json.loads((ia.ABLATION_DIR / prereg["cohort"]).read_text())
+
+
+def test_multi_sample_scores_are_means_and_detection_still_works():
+    prereg = load_preregistration(ia.PREREG_V2_PATH)
+    result = ia.run(FakeClient(favored="temporal"), prereg, workers=8)
+    assert result["arms"]["temporal"]["verdict"] == "contributes"
+    assert result["arms"]["control_identical_input"]["verdict"] == "no_value"
+    assert result["arms"]["temporal"]["net_preference"] == 1.0

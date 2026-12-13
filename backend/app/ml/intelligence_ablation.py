@@ -23,6 +23,7 @@ from app.services.intelligence_router import intelligence_context_block
 
 ABLATION_DIR = Path(__file__).resolve().parent / "ablation"
 PREREG_PATH = ABLATION_DIR / "intelligence_prereg.json"
+PREREG_V2_PATH = ABLATION_DIR / "intelligence_prereg_v2.json"
 STATUS_ONLY = frozenset({"unavailable", "insufficient_data", "not_supported"})
 CONTROL = "control_identical_input"
 
@@ -124,7 +125,7 @@ def judge_pair(client: Client, budget: Budget, prereg: dict[str, Any], case: dic
     return votes[0] if votes[0] == votes[1] else 0
 
 
-def _bootstrap_ci(scores: list[int], seed: int, n: int = 2000) -> tuple[float, float]:
+def _bootstrap_ci(scores: list[float], seed: int, n: int = 2000) -> tuple[float, float]:
     if not scores:
         return (0.0, 0.0)
     rng = random.Random(seed)
@@ -132,7 +133,7 @@ def _bootstrap_ci(scores: list[int], seed: int, n: int = 2000) -> tuple[float, f
     return (means[int(0.025 * n)], means[int(0.975 * n) - 1])
 
 
-def verdict(scores: list[int], thresholds: dict[str, float], seed: int) -> dict[str, Any]:
+def verdict(scores: list[float], thresholds: dict[str, float], seed: int) -> dict[str, Any]:
     n = len(scores)
     gain = sum(scores) / n if n else 0.0
     low, high = _bootstrap_ci(scores, seed)
@@ -149,22 +150,30 @@ def verdict(scores: list[int], thresholds: dict[str, float], seed: int) -> dict[
         label = "inconclusive"
     return {"cases": n, "net_preference": round(gain, 4), "ci95": [round(low, 4), round(high, 4)],
             "influence_rate": round(influence, 4), "verdict": label,
-            "full_wins": scores.count(1), "ablated_wins": scores.count(-1), "ties": scores.count(0)}
+            "full_wins": sum(1 for s in scores if s > 0), "ablated_wins": sum(1 for s in scores if s < 0),
+            "ties": sum(1 for s in scores if s == 0)}
 
 
 def _run_case(client: Client, budget: Budget, prereg: dict[str, Any], case: dict[str, Any]) -> list[dict[str, Any]]:
+    """Each arm's case score is the mean over ``samples`` independent full/ablated pairs."""
     gen = prereg["generator"]
+    samples = int(prereg.get("samples", 1))
     out: list[dict[str, Any]] = []
     user_full = f"{evidence_block(case)}\n\nQUESTION: {case['question']}"
-    full = _call(client, budget, gen["model"], GENERATOR_SYSTEM, user_full, gen["params"])
+    fulls = [_call(client, budget, gen["model"], GENERATOR_SYSTEM, user_full, gen["params"]) for _ in range(samples)]
     for arm in prereg["components"]:
         if arm != CONTROL and not informative(case, arm):
             continue
         drop = None if arm == CONTROL else arm
         user = f"{evidence_block(case, drop)}\n\nQUESTION: {case['question']}"
-        ablated = _call(client, budget, gen["model"], GENERATOR_SYSTEM, user, gen["params"])
-        score = judge_pair(client, budget, prereg, case, full, ablated)
-        out.append({"case": case["id"], "arm": arm, "score": score, "full": full, "ablated": ablated})
+        votes, ablateds = [], []
+        for full in fulls:
+            ablated = _call(client, budget, gen["model"], GENERATOR_SYSTEM, user, gen["params"])
+            votes.append(judge_pair(client, budget, prereg, case, full, ablated))
+            ablateds.append(ablated)
+        score = votes[0] if samples == 1 else sum(votes) / samples
+        out.append({"case": case["id"], "arm": arm, "score": score, "votes": votes,
+                    "full": fulls if samples > 1 else fulls[0], "ablated": ablateds if samples > 1 else ablateds[0]})
     return out
 
 
@@ -192,7 +201,7 @@ def run(client: Client, prereg: dict[str, Any] | None = None, *, transcript: Pat
             per_case = list(pool.map(one, cases))
     else:
         per_case = [one(c) for c in cases]
-    scores: dict[str, list[int]] = {arm: [] for arm in prereg["components"]}
+    scores: dict[str, list[float]] = {arm: [] for arm in prereg["components"]}
     with (transcript.open("w") if transcript else open("/dev/null", "w")) as log:
         for rows in per_case:  # cohort order, so the bootstrap is reproducible
             for row in rows:

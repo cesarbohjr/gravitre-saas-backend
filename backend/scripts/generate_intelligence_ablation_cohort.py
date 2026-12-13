@@ -115,11 +115,11 @@ def _evidence(rng: random.Random, cap: str, d: dict, informative: bool) -> dict:
     raise ValueError(cap)
 
 
-def build() -> dict:
-    rng = random.Random(SEED)
+def build(seed: int = SEED, n_cases: int = N_CASES) -> dict:
+    rng = random.Random(seed)
     cases = []
     domain_names = sorted(DOMAINS)
-    for i in range(N_CASES):
+    for i in range(n_cases):
         name = domain_names[i % len(domain_names)]
         d = DOMAINS[name]
         caps = {cap: _evidence(rng, cap, d, rng.random() < 0.5) for cap in CAPS}
@@ -127,9 +127,11 @@ def build() -> dict:
         caps["sentiment"] = {"status": "not_supported", "source": "router", "advisory_only": True}
         cases.append({"id": f"ia-{i:03d}", "domain": name, "question": rng.choice(d["questions"]),
                       "capabilities": caps})
-    return {"seed": SEED, "synthetic": True, "cases": cases}
+    return {"seed": seed, "synthetic": True, "cases": cases}
 
 
 if __name__ == "__main__":
-    json.dump(build(), sys.stdout, indent=1, sort_keys=True)
+    # Optional: <seed> <n_cases> (v2 cohort: 20261215 140). No args = the frozen v1 cohort.
+    args = [int(a) for a in sys.argv[1:3]]
+    json.dump(build(*args), sys.stdout, indent=1, sort_keys=True)
     sys.stdout.write("\n")
