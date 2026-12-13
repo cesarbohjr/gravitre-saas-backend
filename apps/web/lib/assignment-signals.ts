@@ -176,8 +176,21 @@ export function assignmentFlag(job: Pick<AgentJob, "status" | "error" | "result"
     const label = text ? classifyIssue(text) : "Some actions failed"
     return { label: label === "Failed" ? "Some actions failed" : label, tone: "amber", needsLook: true }
   }
+  // F-01: a finished job is not a finished objective. Core's write rollup decides.
+  const rollup = coreWriteRollup(result)
+  if (rollup === "partial_success" || rollup === "verification_inconclusive") {
+    return { label: "Not confirmed", tone: "amber", needsLook: true }
+  }
   if (result?.approval_status === "approved") return { label: "Approved", tone: "brand", needsLook: false }
   return null
+}
+
+/** Core's write rollup on a job result (`result.outcome.status`), or null when Core sent none. */
+export function coreWriteRollup(result: Record<string, unknown> | null | undefined): string | null {
+  const outcome = result?.outcome
+  if (!outcome || typeof outcome !== "object") return null
+  const status = (outcome as Record<string, unknown>).status
+  return typeof status === "string" && status ? status : null
 }
 
 const DOMAIN = /\b((?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:io|com|ai|app|co|net|org|dev)(?:\/[^\s)"'<>]*)?)/i

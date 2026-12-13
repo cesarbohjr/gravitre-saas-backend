@@ -382,7 +382,7 @@ export type StreamVoiceSessionTurnOptions = {
 
 export async function streamVoiceSessionTurn(
   options: StreamVoiceSessionTurnOptions,
-): Promise<{ ok: boolean; events: VoiceSessionEvent[]; error?: string }> {
+): Promise<{ ok: boolean; events: VoiceSessionEvent[]; error?: string; truncated?: boolean }> {
   let res: Response
   try {
     res = await apiFetch("/api/voice/session/turn", {
@@ -421,7 +421,18 @@ export async function streamVoiceSessionTurn(
   let buffer = ""
   const events: VoiceSessionEvent[] = []
   while (true) {
-    const { done, value } = await reader.read()
+    let chunk: ReadableStreamReadResult<Uint8Array>
+    try {
+      chunk = await reader.read()
+    } catch {
+      // The stream broke mid-reply. A barge-in or Stop is a cancellation; anything else cut the
+      // reply off, and what arrived so far is not a finished answer.
+      if (options.signal?.aborted) {
+        return { ok: true, events: [...events, { type: "voice.turn.cancelled", reason: "client_abort" }] }
+      }
+      return { ok: false, events, error: VOICE_REPLY_CUT_OFF, truncated: true }
+    }
+    const { done, value } = chunk
     if (done) break
     buffer += decoder.decode(value, { stream: true })
     let nl = buffer.indexOf("\n")
@@ -440,8 +451,18 @@ export async function streamVoiceSessionTurn(
       nl = buffer.indexOf("\n")
     }
   }
+  // The server closed the stream without saying how the turn ended: treat it as cut off.
+  if (!events.some((event) => VOICE_TURN_TERMINAL.has(event.type))) {
+    if (options.signal?.aborted) {
+      return { ok: true, events: [...events, { type: "voice.turn.cancelled", reason: "client_abort" }] }
+    }
+    return { ok: false, events, error: VOICE_REPLY_CUT_OFF, truncated: true }
+  }
   return { ok: true, events }
 }
+
+export const VOICE_REPLY_CUT_OFF = "The voice reply was cut off before it finished."
+const VOICE_TURN_TERMINAL = new Set(["voice.turn.complete", "voice.turn.cancelled", "voice.session.ended", "voice.error"])
 
 export async function cancelVoiceSessionTurn(body: {
   turnId: string

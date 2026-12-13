@@ -24,6 +24,7 @@ import {
   decideSocketFailure,
   isTerminalServerErrorClass,
   resolveFailureMessage,
+  serverErrorMessage,
 } from "@/lib/voice-socket-reconnect"
 import {
   recordVoiceSocketFailure,
@@ -1466,7 +1467,8 @@ export function useVoiceDuplexSession(options: Options) {
           assistantText: finalAssistant,
           conversationId,
           turnId,
-          cancelled: cancelled || abort.signal.aborted,
+          // A reply cut off mid-stream is not a finished answer: marked like a cancelled one.
+          cancelled: cancelled || abort.signal.aborted || result.truncated === true,
           events: result.events.length ? result.events : events,
           latency: stage,
         })
@@ -1866,7 +1868,7 @@ export function useVoiceDuplexSession(options: Options) {
           return
         }
         if (kind === "error") {
-          const err = String(msg.error || "Voice session failed")
+          const err = serverErrorMessage(msg)
           const billing = String(msg.error_class || "") === "billing"
           // A refusal (bad token, no seat, voice off) is settled: the close that
           // follows must not be retried, or the user waits out the whole ladder

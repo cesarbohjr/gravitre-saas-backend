@@ -135,3 +135,21 @@ describe("F-01: streamed and reloaded results carry Core's evidence", () => {
     expect(withLifecycleEvidence(null, {})).toBeNull()
   })
 })
+
+describe("F-01: a voice turn's thin write result replaces the previous result on refresh", () => {
+  it("keeps a { success, message } write so the last turn's 'completed' isn't left on screen", async () => {
+    const { isDisplayableStoredResult, withLifecycleEvidence } = await import("@/lib/gravitre-ai-runtime-state")
+    const thin = { success: true, message: "Sent the email" }
+    expect(isDisplayableStoredResult(thin)).toBe(true)
+    const shown = withLifecycleEvidence(thin, { lifecycle_envelope: { customer_stage: "verifying", pending_invoke_action: "gmail.send" } })
+    expect(deriveAiRuntimeState({ status: "ready", executionResult: shown })).toBe("verifying")
+  })
+
+  it("still ignores an empty or missing stored result", async () => {
+    const { isDisplayableStoredResult } = await import("@/lib/gravitre-ai-runtime-state")
+    expect(isDisplayableStoredResult(null)).toBe(false)
+    expect(isDisplayableStoredResult(undefined)).toBe(false)
+    expect(isDisplayableStoredResult({} as never)).toBe(false)
+    expect(isDisplayableStoredResult({ title: "Report" } as never)).toBe(true)
+  })
+})
