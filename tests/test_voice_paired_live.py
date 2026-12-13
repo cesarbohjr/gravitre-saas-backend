@@ -220,3 +220,20 @@ class CompletionTests(unittest.IsolatedAsyncioTestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+
+class TurnLatencyBreakdownTests(unittest.TestCase):
+    def test_keeps_only_numbers_and_short_labels_from_turn_traces(self):
+        rows = [
+            {"action": "runtime.turn_latency.critical_path", "metadata": {
+                "tier": "deep", "stage_durations_ms": {"durable_context_ms": 412, "flag": True, "note": "x"},
+                "extra": {"first_audio_kind": "filler", "speculative_outcome": "q" * 99}}},
+            {"action": "voice.slo.metric_a", "metadata": {"stage_durations_ms": {"a": 1}}},
+        ]
+        turns = paired.turn_latency_breakdown(rows)
+        self.assertEqual(turns, [{"stage_durations_ms": {"durable_context_ms": 412},
+                                  "tier": "deep", "first_audio_kind": "filler"}])
+
+    def test_missing_or_malformed_metadata_yields_an_empty_breakdown(self):
+        rows = [{"action": "runtime.turn_latency.critical_path", "metadata": "not a dict"}]
+        self.assertEqual(paired.turn_latency_breakdown(rows), [{"stage_durations_ms": {}}])

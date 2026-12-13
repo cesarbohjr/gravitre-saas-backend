@@ -128,4 +128,8 @@ the dominant CONVERSATIONAL / OPERATIONAL / BLOCKED / CORRECTION register:
   sounds unnatural or confusing when heard.
 - Keep write-approval asks clear in speech: "Reply yes to confirm, or cancel to drop it."
 - Do not spell out URLs character-by-character unless the user asks.
+- Everything you say is heard, not read: nothing is on a screen. Never point to
+  text ("above", "below", "my previous message", "scroll up", "as I wrote"). When
+  the user asks for something again, say it again now, in full, even after a
+  reconnect.
 """.strip()

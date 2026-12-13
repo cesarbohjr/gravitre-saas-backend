@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -199,8 +200,16 @@ def pick_deep_acknowledgement(previous: str | None = None, *, message: str = "")
     return random.choice(choices)
 
 
-async def with_ack_deadline(source: AsyncIterator[Any], *, delay_s: float) -> AsyncIterator[Any]:
+async def with_ack_deadline(
+    source: AsyncIterator[Any], *, delay_s: float, started_at: float | None = None
+) -> AsyncIterator[Any]:
     """Yield every event from ``source``, plus ``ACK_DUE`` once ``delay_s`` after the start.
+
+    ``started_at`` (``time.monotonic()``) anchors the deadline to when the turn
+    was confirmed. Work done before the stream opens (durable context, guard,
+    turn inputs) then counts toward the delay instead of adding to it; a
+    deadline already past fires at once. Without it the deadline runs from the
+    stream's start.
 
     The pending read is never cancelled by the deadline; ``delay_s <= 0`` is a
     plain pass-through. The turn loop decides whether the acknowledgement is
@@ -212,7 +221,10 @@ async def with_ack_deadline(source: AsyncIterator[Any], *, delay_s: float) -> As
             yield event
         return
     loop = asyncio.get_running_loop()
-    deadline: float | None = loop.time() + delay_s
+    remaining = delay_s
+    if started_at is not None:
+        remaining = max(0.0, started_at + delay_s - time.monotonic())
+    deadline: float | None = loop.time() + remaining
     pending: asyncio.Future[Any] | None = None
     try:
         while True:

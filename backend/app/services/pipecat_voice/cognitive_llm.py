@@ -1702,7 +1702,11 @@ class GravitreCognitiveLLMService(LLMService):
         # nothing has been said shortly after the turn is confirmed, acknowledge
         # it. Light turns and backing off ("never mind") are answered at once.
         if should_acknowledge_turn(voice_tier):
-            events_source = with_ack_deadline(events_source, delay_s=deep_ack_seconds(self._app_settings))
+            events_source = with_ack_deadline(
+                events_source,
+                delay_s=deep_ack_seconds(self._app_settings),
+                started_at=self._turn_started_mono,
+            )
         last_stop_poll = time.perf_counter()
         # Set when the turn is stopped mid-stream: nothing left over is said.
         turn_stopped = False
