@@ -624,10 +624,42 @@ if MEASUREMENT_CASE == "sufficient":
     if not counted or any(d["receipt"] != rc["id"] and d["receipt"] is not None for d in counted) \
             or not c9b or c9b["creditedReceipts_diagnostic"] != 1 or not c9b["attributedToObjective"]:
         finish(f"FIRST_BREAK: 9b credit not exactly one receipt for the original action: credit={c9b} decisions={decisions}", 2)
-    if len(handoff) != 1 or not handoff[0][0]:
-        finish(f"FIRST_BREAK: 9b credit cannot be traced to one original recommendation (run handoffs={handoff})", 2)
+    if len(handoff) == 1 and handoff[0][0]:
+        recommendation = f"its recommendation {handoff[0][0]}"
+    else:
+        # A4 split (#638 7663005512, Option A 7662938778): receipt/action credit above stays required; only the
+        # Nexus recommendation component may be N/A, and only for a plan whose sole governed write this is.
+        # Established independently: the recorded waiver for this run, plus the harness's own recount of the
+        # frozen plan, plus zero handoffs/attestations/model calls/recommendation ids (never zero counts alone).
+        from app.services.catalog_write_authority import invoke_action_requires_write_approval as _gw
+        with psycopg.connect(config["DB_URL"], autocommit=True) as db:
+            waivers = [w[0] for w in db.execute(
+                "SELECT metadata FROM audit_events WHERE org_id=%s AND resource_id=%s AND action=%s",
+                (client_org, run_id, "objective.nexus_review.not_applicable")).fetchall()]
+            plan_rows = db.execute("SELECT goal_id::text, proposed_steps FROM goal_plans WHERE id=%s AND org_id=%s",
+                                   ((waivers[0] or {}).get("revision_id") if len(waivers) == 1 else None, client_org)
+                                   ).fetchall() if len(waivers) == 1 else []
+            attest = db.execute("SELECT count(*) FROM nexus_model_call_attestations WHERE org_id=%s", (client_org,)).fetchone()[0]
+            calls = db.execute("SELECT count(*) FROM model_calls WHERE org_id=%s", (client_org,)).fetchone()[0]
+        options = sorted({(str(st.get("playKey")), a) for st in ((plan_rows[0][1] if plan_rows else None) or [])
+                          if isinstance(st, dict) and st.get("status") == "ready" and st.get("playKey")
+                          for a in (st.get("capabilityActions") or {}).values() if isinstance(a, str) and _gw(a)})
+        w = waivers[0] if len(waivers) == 1 else {}
+        rec_ids = sorted({str(x["recommendation_id"]) for x in [actioned[0], *decisions]} - {"None"})
+        na = {"handoffs": len(handoff), "waivers": len(waivers), "waiver": w, "plan_objective": plan_rows[0][0] if plan_rows else None,
+              "plan_write_options": options, "attestations": attest, "model_calls": calls, "recommendation_ids": rec_ids}
+        log.append({"checkpoint_9b_nexus_not_applicable": na})
+        print("NEXUS_NA", json.dumps(na, default=str)[:600])
+        if (handoff or len(waivers) != 1 or w.get("reason") != "single_eligible_governed_write"
+                or w.get("nexus_review") != "not_applicable" or w.get("run_id") != run_id
+                or w.get("objective_id") != oid or not plan_rows or plan_rows[0][0] != oid
+                or w.get("action") != rc["action"] or options != [(w.get("play_key"), w.get("action"))] or attest or calls or rec_ids):
+            finish(f"FIRST_BREAK: 9b credit cannot be traced to one original recommendation and the one-write "
+                   f"N/A is not established (run handoffs={handoff}, evidence={na})", 2)
+        recommendation = (f"recommendation credit N/A (sole governed write {w.get('play_key')}/{w.get('action')}, "
+                          f"waiver recorded, 0 handoffs/attestations/model calls)")
     finish(f"REACHED 9b: one effect, one receipt ({settlement}), replay inert, one independent measurement "
-           f"credited to the original action and its recommendation {handoff[0][0]} "
+           f"credited to the original action; {recommendation} "
            f"({len(counted)} counted metrics, {len(learning)} learning events, {len(reads)} provider ticket reads in total)", 0)
 if not c9b or c9b["creditedReceipts_diagnostic"] != 0 or c9b["attributedToObjective"] or any(d["state"] == "VERIFIED SUCCESS" for d in decisions):
     finish(f"FIRST_BREAK: 9b insufficient evidence produced credit: {c9b}", 2)
