@@ -1852,7 +1852,6 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
     try:
         required_approvals, approver_roles = resolve_policy(client, org_id, workflow_id, "execute")
     except PolicyResolutionError as e:
-        _refuse_if_not_member(e)
         logger.error("policy_resolution_failure org_id=%s workflow_id=%s error=%s stop_condition", org_id, workflow_id, e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2406,7 +2405,6 @@ def _execute_workflow_with_context(
     try:
         required_approvals, approver_roles = resolve_policy(client, org_id, workflow_id, "execute")
     except PolicyResolutionError as e:
-        _refuse_if_not_member(e)
         logger.error("policy_resolution_failure org_id=%s workflow_id=%s error=%s stop_condition", org_id, workflow_id, e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2880,6 +2878,12 @@ async def rollback_run(
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     client = get_supabase_client(settings)
+    try:
+        # Membership is checked live before the run lookup and the audit row (Nexus M3).
+        get_user_role(client, org_id, current_user["user_id"])
+    except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from e
     run = get_run_with_steps(client, org_id, str(run_id), environment_name)
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
@@ -2913,14 +2917,16 @@ async def rollback_run(
 @router.post("/runs/{run_id}/compensate")
 async def compensate_run(
     run_id: UUID,
-    current_user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    _admin: Annotated[tuple, Depends(require_admin)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
-    """Run compensating tool actions recorded for a failed workflow run (STA-107)."""
-    if org_id is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
+    """Run compensating tool actions recorded for a failed workflow run (STA-107).
+
+    Compensations are external writes, so this takes the same authority as retry: a current
+    admin of the org, read live from membership (``require_admin``), before the run is looked up.
+    """
+    current_user, org_id = _admin
     client = get_supabase_client(settings)
     run = get_run_with_steps(client, org_id, str(run_id), environment_name)
     if not run:
@@ -4117,7 +4123,10 @@ def _decide_extension_approval_or_none(
     reviewer_id = str(current_user.get("user_id") or "")
     try:
         is_admin = is_org_admin_role(get_user_role(client, org_id, reviewer_id))
-    except PolicyResolutionError:
+    except PolicyResolutionError as e:
+        # A revoked member is refused, never downgraded to a non-admin reviewer (Nexus M1):
+        # as the proposer they could otherwise still run their own write.
+        _refuse_if_not_member(e)
         is_admin = False
     ctx = ToolContext(
         settings=settings, client=client, org_id=org_id, actor_id=reviewer_id, environment_name=environment_name
@@ -4899,12 +4908,11 @@ async def rollback_run_alias(
 @runs_router.post("/{run_id}/compensate")
 async def compensate_run_alias(
     run_id: UUID,
-    current_user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    _admin: Annotated[tuple, Depends(require_admin)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
-    return await compensate_run(run_id, current_user, org_id, environment_name, settings)
+    return await compensate_run(run_id, _admin, environment_name, settings)
 
 
 @router.get("")
