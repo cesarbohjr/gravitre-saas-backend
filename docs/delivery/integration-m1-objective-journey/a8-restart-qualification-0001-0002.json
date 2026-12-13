@@ -1,0 +1,14 @@
+{
+  "label": "Disposable local stack only (Docker Supabase, Freshservice stand-in, deny-all egress = 0 attempts). No JOURNEY_SELFTEST_*. Names and status only. Not hosted, not M1 certification.",
+  "backend": {"commit": "19baf5cc87f2812d3d2e08848678a4339393ee5c", "note": "qualification pin backend (contains 56080cc58; lacks development 44cff6193 waiver dedupe and lineage ACCEPT ac88627e5)"},
+  "harness": "19baf5cc8 + 0001 (3dfab63ec) + 0002 (37c9a39e0, sha256 cf49fff8...674011) -> 20c40bae0; harness tests 145 passed",
+  "scenario": "restart_reinstall (INTERRUPT_CASE=kill REINSTALL_CASE=1)",
+  "driver_terminal": "SCENARIO PASS (restart_reinstall, worker_restart_reconciliation); Nexus N/A (one option; reviewer not configured); not M1 certification",
+  "assertions_pass": true,
+  "assertions": {"A0_frozen_sla_scope": "PASS", "A1_one_run_separately_approved": "PASS", "A2_one_confirmed_effect": "PASS", "A3_one_durable_receipt": "PASS", "A4_actioned_bound_to_receipt_action": "PASS", "A4_frozen_sla_no_nexus": "PASS", "A5_independent_measurement_bound": "PASS", "A6_no_duplicate_credit": "PASS", "A7_no_unbound_credit": "PASS", "A8_install_retry_evidence": "PASS", "A8_recovery_scenario": "PASS", "A8_reinstall_evidence": "PASS", "A8_replay_evidence": "PASS", "A8_replay_identical": "PASS", "A8_restart_evidence": "PASS", "A9_measurement_source_matches_write": "PASS"},
+  "A8_restart_failed_subchecks": [],
+  "A10_A11": "Not present in this evaluator (m1_acceptance at 20c40bae0 defines A0-A9 only); NOT RUN.",
+  "waiver_rows_for_run": 2,
+  "waiver_note": "This backend predates the waiver dedupe (44cff6193), so the restart recorded the single-write waiver twice. The evaluator does not count waiver rows. On development 44cff6193 / combined ac88627e5 the kill case records 1 row (b7ba0903a evidence). The combined pin should carry both A9 source binding and the dedupe.",
+  "egress_attempts": 0
+}
