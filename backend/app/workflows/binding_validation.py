@@ -510,6 +510,35 @@ def validate_bindings(
                 )
             # Literals (str/number/bool/list/dict without from_step) are allowed.
 
+        # An analysis binds each id field it selects to a read that ran before it. An unknown or
+        # later read would select nothing at run time, so it is refused at save and install.
+        metadata = step.get("metadata") if isinstance(step.get("metadata"), dict) else {}
+        members = metadata.get("select_members")
+        if isinstance(members, dict):
+            for selected_field, read_step in members.items():
+                read_id = str(read_step or "").strip()
+                if read_id not in step_ids:
+                    errors.append(
+                        BindingError(
+                            code="binding.select_member_unknown",
+                            message=f"step {step_id!r} select_members {selected_field!r} read {read_id!r} does not exist",
+                            step_id=step_id,
+                            param=str(selected_field),
+                        )
+                    )
+                elif read_id not in (upstream.get(step_id) or set()):
+                    errors.append(
+                        BindingError(
+                            code="binding.select_member_not_upstream",
+                            message=(
+                                f"step {step_id!r} select_members {selected_field!r} read {read_id!r} "
+                                "is not upstream of this step"
+                            ),
+                            step_id=step_id,
+                            param=str(selected_field),
+                        )
+                    )
+
     return BindingValidationResult(errors=errors)
 
 
