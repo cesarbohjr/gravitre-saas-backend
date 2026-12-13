@@ -20,7 +20,7 @@ from typing import Any
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = Path(__file__).with_name("genome_coverage_manifest.json")
 
-REGISTRIES = ("ml_catalog", "router_capability", "architecture_registry")
+REGISTRIES = ("ml_catalog", "router_capability", "architecture_registry", "learning_layer", "orchestration")
 AUDITED_STATES = frozenset({
     "functional", "partial", "dormant", "broken", "intentionally_gated", "retired", "unverified",
 })
@@ -40,6 +40,8 @@ def load_manifest(path: Path = MANIFEST_PATH) -> dict[str, Any]:
 def live_registries() -> dict[str, dict[str, str | None]]:
     """Declared status per capability, read from the registries themselves."""
     from app.ai_architecture_registry import AI_ARCHITECTURE_REGISTRY
+    from app.learning_layer_registry import LEARNING_LAYER_REGISTRY
+    from app.orchestration_registry import ORCHESTRATION_REGISTRY
     from app.ml.model_catalog import GRAVITRE_ML_CATALOG
     from app.services.intelligence_router import CAPABILITY_NAMES
 
@@ -50,6 +52,8 @@ def live_registries() -> dict[str, dict[str, str | None]]:
         "ml_catalog": {k: plain(v.get("status")) for k, v in GRAVITRE_ML_CATALOG.items()},
         "router_capability": {k: "declared" for k in CAPABILITY_NAMES},
         "architecture_registry": {k: plain(v.get("status")) for k, v in AI_ARCHITECTURE_REGISTRY.items()},
+        "learning_layer": {k: plain(v.get("status")) for k, v in LEARNING_LAYER_REGISTRY.items()},
+        "orchestration": {k: plain(v.get("status")) for k, v in ORCHESTRATION_REGISTRY.items()},
     }
 
 
