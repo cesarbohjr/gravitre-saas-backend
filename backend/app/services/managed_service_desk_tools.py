@@ -9,6 +9,7 @@ from __future__ import annotations
 from app.core.safe_dict import safe_normalize_stored_dict
 
 import re
+import time
 from datetime import datetime
 from typing import Any
 
@@ -16,7 +17,8 @@ import httpx
 
 from app.connectors.nango_client import proxy_request, scoped_connection
 from app.connectors.repository import get_connector, get_connector_by_type
-from app.connectors.rate_limit import enforce_rate_limit, note_connector_admitted
+from app.connectors.dispatch import connector_capacity
+from app.connectors.rate_limit import RateLimitError, enforce_rate_limit, note_connector_admitted
 from app.services.tool_types import (
     NormalizedResult,
     ToolAuthExpiredError,
@@ -413,6 +415,14 @@ MANAGED_SERVICE_DESK_TOOL_EXECUTORS = {
 MANAGED_SERVICE_DESK_WRITES = frozenset({FRESHSERVICE_STATUS_WRITE})
 
 
+# F1b: the sealed pre-write read takes the bucket's only token (Freshservice capacity 1,
+# refill 1/s), so admission waits a bounded time for that refill. Nothing has been sent
+# or committed while it waits; capacity, refill and one token per request are unchanged.
+ADMISSION_MAX_WAIT_S = 3.0
+_sleep = time.sleep
+_clock = time.monotonic
+
+
 def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str, Any], executor: Any) -> None:
     """Take a managed write's connector token as the last step before its dispatch commits.
 
@@ -426,5 +436,17 @@ def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str,
         return  # only the managed executor takes this token; another executor admits nothing
     vendor = action.split(".", 1)[0]
     _conn, cid, _config, _connection_id, _integration_id = _managed_connector_row(ctx, vendor, params)
-    enforce_rate_limit(ctx.client, ctx.org_id, vendor, vendor, cid)
+    deadline = _clock() + ADMISSION_MAX_WAIT_S
+    while True:
+        try:
+            enforce_rate_limit(ctx.client, ctx.org_id, vendor, vendor, cid)
+            break
+        except RateLimitError:
+            # Wait for the bucket's next token, never past the deadline; a throttle that
+            # does not free in time is still an ordinary refusal before dispatch.
+            _capacity, refill = connector_capacity(vendor)
+            remaining = deadline - _clock()
+            if remaining <= 0 or not refill or float(refill) <= 0:
+                raise
+            _sleep(min(remaining, 1.0 / float(refill)))
     note_connector_admitted(ctx.org_id, vendor, vendor, cid)

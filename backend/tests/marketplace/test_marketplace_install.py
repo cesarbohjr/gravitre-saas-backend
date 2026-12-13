@@ -164,6 +164,8 @@ def test_install_workflow_writes_workflow_defs(mock_plan, mock_version):
 
     assert result["entities"]["entityType"] == "workflow"
     mock_version.assert_called_once()
+    # Plain workflow assets keep the demo execute policy they have always had.
+    assert mock_version.call_args.kwargs["demo_execute_policy"] is True
 
 
 @patch("app.marketplace.service.create_operator")
@@ -566,6 +568,8 @@ def test_install_msp_play_with_runtime_inputs_materializes_workflow(_conn, _plan
     assert any("$TICKET_ID" in sources.values() for sources in validated), "bound ticket steps must be validated"
     assert result["entities"]["entityType"] == "play"
     bind.assert_called_once()
+    # A Play writes under approval: never installed with the zero-approval demo policy.
+    assert _version.call_args.kwargs["demo_execute_policy"] is False
 
 
 def test_install_still_refuses_an_undeclared_play_alias():
