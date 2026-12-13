@@ -52,6 +52,28 @@ class ToolStepFailedError(RuntimeError):
         self.reason_code = code if _REASON_CODE.fullmatch(code) else None
 
 
+class AgentStepFailedError(ToolStepFailedError):
+    """The agent could not produce an analysis, e.g. no model provider answered.
+
+    The step fails rather than completing with an empty answer, so nothing downstream
+    (selection, write inputs, an approval gate) is built from an analysis that never ran.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, action="agent", reason_code="AGENT_STEP_ERROR")
+
+
+def _agent_failure(output: object) -> str | None:
+    """The error of the first agent in the step whose own status is ``error``, if any."""
+    if not isinstance(output, dict):
+        return None
+    for key in ("source_output", "receiver_output"):
+        part = output.get(key)
+        if isinstance(part, dict) and str(part.get("status") or "").lower() == "error":
+            return str(part.get("error") or part.get("summary") or "agent returned an error")[:500]
+    return None
+
+
 def _truncate_output_snapshot(data: dict[str, Any]) -> dict[str, Any]:
     raw = json.dumps(data, separators=(",", ":"))
     if len(raw.encode("utf-8")) <= OUTPUT_SNAPSHOT_MAX_BYTES:
@@ -757,6 +779,9 @@ class AgentStepHandler(StepHandler):
                 client=context.client,
             )
         )
+        failure = _agent_failure(output)
+        if failure is not None:
+            raise AgentStepFailedError(f"agent step {context.step_id} failed: {failure}")
         summary = ""
         if isinstance(output, dict):
             summary = str(
