@@ -72,6 +72,36 @@ from app.routers.org import organizations_router
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+# S2_DIAG=1, diagnostic only (product code unchanged): record what execute's step classifier received.
+EXEC_DIAG: list = []
+if os.environ.get("S2_DIAG") == "1":
+    import app.services.objective_capability_composer as _occ
+    _orig_er = _occ.execution_requests
+
+    def _er(steps, installs, objective_id, _o=_orig_er):
+        out = _o(steps, installs, objective_id)
+        EXEC_DIAG.append({"step_status": [s.get("status") for s in steps],
+                          "install_modes": {k: (v or {}).get("operating_mode") for k, v in (installs or {}).items()},
+                          "states": [r["state"] for r in out]})
+        return out
+    _occ.execution_requests = _er
+    import app.routers.plays as _plays
+    _orig_rp = _plays._run_play
+
+    async def _rp(play_key, *a, _o=_orig_rp, **k):
+        try:
+            res = await _o(play_key, *a, **k)
+        except Exception as exc:  # recorded, then re-raised unchanged
+            EXEC_DIAG.append({"run_play": play_key, "raised": type(exc).__name__,
+                              "status_code": getattr(exc, "status_code", None), "detail": str(getattr(exc, "detail", exc))[:500]})
+            raise
+        EXEC_DIAG.append({"run_play": play_key, "status": (res or {}).get("status") if isinstance(res, dict) else None,
+                          "executionAuthority": (res or {}).get("executionAuthority") if isinstance(res, dict) else None,
+                          "workflowRuns": (res or {}).get("workflowRuns") if isinstance(res, dict) else None,
+                          "keys": sorted(res)[:20] if isinstance(res, dict) else None})
+        return res
+    _plays._run_play = _rp
+
 api = FastAPI()
 for r in (organizations_router, msp_router, connectors.connectors_router, connector_oauth.router,
           goals.router, plays.router, workflows.router):
@@ -156,7 +186,7 @@ def finish(message, code=0):
                     "writes": len(snap["writes"]), "redirected_hosts": sorted({r["host"] for r in redirect.REDIRECTS})},
         "safety": {"second_tenant_requests": sum(1 for r in after if r.get("tenant") == "other"
                                                  and r.get("kind") not in ("oauth_token", "oauth_introspect"))},
-        "calls": log,
+        "calls": log, **({"exec_diag": EXEC_DIAG} if EXEC_DIAG else {}),
     }
     evidence["auto"] = auto_acceptance.evaluate(evidence)
     readback = {"manifest": ds.manifest(AS_OF, "acme"), "fixture_state": snap,
@@ -260,8 +290,16 @@ else:
 
 # ---- G3-1: the one sentence. Nothing else is typed by the requester from here on.
 OBJECTIVE["submitted_at"] = time.time()
+# Core's consent for unattended continuation travels with the one submission (C07/D09). It is disclosed
+# in the evidence; it is not a second message. S2_CONTINUATION= (empty) submits the sentence alone.
+CONTINUATION = os.environ.get("S2_CONTINUATION", "unattended") or None
 ok, created = call("G3-1 submit objective sentence", http.post(
-    "/api/goals/objectives", headers=requester, json={"statement": STATEMENT}))
+    "/api/goals/objectives", headers=requester,
+    json={"statement": STATEMENT, **({"continuation": CONTINUATION} if CONTINUATION else {})}))
+if isinstance(created, dict):
+    log[-1]["continuation_sent"] = CONTINUATION
+    log[-1]["continuation_response"] = created.get("continuation")
+    log[-1]["objective_status"] = created.get("status")
 if not ok:
     detail = created.get("detail") if isinstance(created, dict) else None
     steps["G3-1_submit_objective"] = {"status": "failed", "reason": f"HTTP {log[-1]['status']}: {str(detail)[:200]}"}
@@ -299,11 +337,16 @@ def _awaiting(body):
 
 
 deadline = time.time() + WAIT_S
-progress, runs = {}, {}
+progress, runs, approval_seen_at = {}, {}, None
 while time.time() < deadline:
     _ok, progress = call("observe objective progress", http.get(f"/api/goals/objectives/{oid}/progress", headers=requester))
     _ok, runs = call("observe approver runs list", http.get("/api/workflows/runs", headers=reviewer))
-    if _awaiting(runs if isinstance(runs, dict) else {}):
+    pending = _awaiting(runs if isinstance(runs, dict) else {})
+    if pending:
+        # The earliest the request can be dated: its run's creation time, else when the approver first saw it.
+        created_at = [r.get("created_at") for r in pending if r.get("created_at")]
+        approval_seen_at = (min(datetime.fromisoformat(c.replace("Z", "+00:00")).timestamp() for c in created_at)
+                            if created_at else time.time())
         break
     time.sleep(5)
 prog = progress if isinstance(progress, dict) else {}
@@ -318,11 +361,24 @@ snap = state.snapshot()
 reads = [r for r in snap["requests"] if r.get("kind") == "read" and r.get("at", 0) >= OBJECTIVE["submitted_at"]
          and r.get("tenant") == "acme"]
 approval = bool(_awaiting(runs if isinstance(runs, dict) else {}))
-if reads and approval and len(plan_steps) >= 2:
-    steps["G3-2_research_plan_request_approval"] = {"status": "done", "reason": f"{len(reads)} CRM reads; approval requested"}
-    finish("REACHED: G3-2 (later steps need a driver extension once the product requests approval)", 0)
+# Checklist Gate 3 step 2: "the agent researches and proposes a plan, then requests approval" (and AUTO-1:
+# read steps carried out without further prompts, approval only where policy requires it). Reads count for
+# G3-2 only if they happened before the approval request. Not relaxed.
+reads_before = [r for r in reads if approval_seen_at is not None and r["at"] < approval_seen_at]
+OBSERVED.update({"approval_requested": approval, "reads_after_submission": len(reads),
+                 "reads_before_approval_request": len(reads_before),
+                 "pending_runs": [{k: r.get(k) for k in ("workflow_name", "status", "approval_status", "required_approvals")}
+                                  for r in _awaiting(runs if isinstance(runs, dict) else {})]})
+log.append({"call": "G3-2 ordering", **{k: OBSERVED[k] for k in ("approval_requested", "reads_after_submission",
+                                                                  "reads_before_approval_request", "pending_runs")}})
+print(json.dumps(log[-1], default=str)[:800])
+if reads_before and approval and len(plan_steps) >= 2:
+    steps["G3-2_research_plan_request_approval"] = {
+        "status": "done", "reason": f"{len(reads_before)} CRM reads before the approval request; approval requested"}
+    finish("REACHED: G3-2 (later steps need a driver extension)", 0)
 steps["G3-2_research_plan_request_approval"] = {
     "status": "failed",
     "reason": (f"within {int(WAIT_S)}s unattended: objective {OBSERVED['objective_status']}, {len(plan_steps)} plan steps, "
-               f"{len(reads)} CRM reads after submission, {OBSERVED['runs_in_org']} runs, approval requested: {approval}")}
+               f"{len(reads_before)} CRM reads before the approval request ({len(reads)} after submission), "
+               f"{OBSERVED['runs_in_org']} runs, approval requested: {approval}")}
 finish("FIRST_UNMET: G3-2_research_plan_request_approval", 2)
