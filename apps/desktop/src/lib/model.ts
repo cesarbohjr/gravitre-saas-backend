@@ -5,16 +5,25 @@
 import { humanizeToolName } from "./tools"
 import type { ActivityEvent, AgentJob } from "./api"
 
-export type Status = "running" | "waiting" | "done" | "failed" | "paused" | "queued"
+/**
+ * unconfirmed: the job finished but Core could not prove its changes in the connected app
+ * (Core's write rollup says verification_inconclusive, or a write's outcome is uncertain).
+ * It is never "done": no Done badge, no "Finished." line, no completion notification.
+ */
+export type Status = "running" | "waiting" | "done" | "unconfirmed" | "failed" | "paused" | "queued"
 
 export const STATUS: Record<Status, { cls: string; label: string }> = {
   running: { cls: "st-run", label: "Running" },
   waiting: { cls: "st-wait", label: "Needs approval" },
   done: { cls: "st-done", label: "Done" },
+  unconfirmed: { cls: "st-wait", label: "Not confirmed" },
   failed: { cls: "st-fail", label: "Failed" },
   paused: { cls: "st-q", label: "Paused" },
   queued: { cls: "st-q", label: "Queued" },
 }
+
+export const UNCONFIRMED_OUTCOME =
+  "Finished, but Gravitre couldn't confirm every change in the connected app. Check there before running it again."
 
 export type StepState = "done" | "running" | "waiting" | "queued" | "failed"
 
@@ -160,8 +169,14 @@ function statusOf(job: AgentJob): Status {
     case "failed":
     case "cancelled":
       return "failed"
-    case "completed":
-      return r.requires_approval || r.needs_human_input ? "waiting" : "done"
+    case "completed": {
+      if (r.requires_approval || r.needs_human_input) return "waiting"
+      // A finished job is not a finished objective: Core's write rollup decides (F-01).
+      const outcome = (r.outcome && typeof r.outcome === "object" ? r.outcome : {}) as Record<string, unknown>
+      if (outcome.status === "failed") return "failed"
+      if (outcome.status === "partial_success" || outcome.status === "verification_inconclusive") return "unconfirmed"
+      return "done"
+    }
     default:
       return "queued"
   }
@@ -176,13 +191,18 @@ export function toAssignment(job: AgentJob): Assignment {
   const status = statusOf(job)
   const pct = typeof r.progress_percent === "number" ? Math.round(r.progress_percent <= 1 ? r.progress_percent * 100 : r.progress_percent) : null
   const calls = Array.isArray(r.tool_calls) ? r.tool_calls : []
-  const steps: AssignmentStep[] = calls.flatMap((entry) => {
+  const steps: AssignmentStep[] = calls.flatMap((entry): AssignmentStep[] => {
     if (!entry || typeof entry !== "object") return []
     const row = entry as Record<string, unknown>
     const res = (row.result && typeof row.result === "object" ? row.result : {}) as Record<string, unknown>
     const tool = text(res.action) || text(row.action) || text(row.tool) || "tool"
-    const ok = res.success === true
+    const uncertain = res.outcome_uncertain === true || String(res.error_code ?? "").toLowerCase() === "outcome_uncertain"
+    const ok = res.success === true && !uncertain
     const err = text(res.error) || text(res.error_detail)
+    if (uncertain) {
+      // The change may or may not have happened: neither done nor failed.
+      return [{ title: humanizeToolName(tool), detail: "Couldn't confirm this change", system: tool.split(/[._:]/)[0], state: "waiting" }]
+    }
     return [
       {
         title: humanizeToolName(tool),
@@ -204,6 +224,7 @@ export function toAssignment(job: AgentJob): Assignment {
   const error = text(job.error) || text(r.error)
   let outcome: string | null = null
   if (status === "done") outcome = summary && summary !== title && summary !== objective ? summary : "Finished."
+  else if (status === "unconfirmed") outcome = UNCONFIRMED_OUTCOME
   else if (status === "failed") outcome = error || "The run stopped before it finished."
   return {
     id: job.jobId,

@@ -47,6 +47,12 @@ export interface AiRuntimeStateInput {
   confirmExecuting?: boolean
   canApprove?: boolean
   canContinueAfterStop?: boolean
+  /**
+   * The result is the outcome of a governed write (an approved action). Its completion needs Core's
+   * evidence: a decisive lifecycle envelope or attributed verification. Defaults to the result's own
+   * `governed_write` marker. A read-only result keeps the legacy `success` reading (F-01).
+   */
+  governedWrite?: boolean
 }
 
 /** Same predicate `ChatExecutionPanel` uses to render the approval card. */
@@ -105,13 +111,15 @@ export function deriveAiRuntimeState(input: AiRuntimeStateInput): AiRuntimeState
     const structured = result.structured as Record<string, unknown> | null | undefined
     const proof = structured?.verification as Record<string, unknown> | undefined
     const vendorProof = structured?.vendor_verification as Record<string, unknown> | undefined
-    if (proof?.required === true || vendorProof) {
-      const evidence = vendorProof ?? proof
-      const attributed = evidence?.verified === true && Boolean(
-        evidence.method || evidence.kind || evidence.read_action || evidence.mode,
-      )
-      if (!attributed) return "verifying"
-    }
+    const evidence = vendorProof ?? proof
+    const attributed = evidence?.verified === true && Boolean(
+      evidence.method || evidence.kind || evidence.read_action || evidence.mode,
+    )
+    if ((proof?.required === true || vendorProof) && !attributed) return "verifying"
+    // F-01: a governed write with `success: true` but no decisive envelope and no attributed
+    // verification was accepted, not confirmed. Only a read-only result keeps the legacy reading.
+    const governed = input.governedWrite ?? result.governed_write === true
+    if (governed && !attributed) return hasFailedStep(result) ? "partial" : "verifying"
     return hasFailedStep(result) ? "partial" : "completed"
   }
 
@@ -131,4 +139,26 @@ export const AI_RUNTIME_STATE_COPY: Record<AiRuntimeState, { label: string; deta
   failed: { label: "Did not complete", detail: "See the details below for what went wrong." },
   partial: { label: "Partially complete", detail: "Some steps did not finish. See the breakdown below." },
   resumed: { label: "Resumed", detail: "Picked up where the previous run stopped." },
+}
+
+/**
+ * A result as every surface should read it: with Core's lifecycle envelope from `task_state` attached
+ * when the result has none, and marked as a governed write when that envelope names the action being
+ * run (`pending_invoke_action`). A result with no action keeps the read-only reading (F-01).
+ */
+export function withLifecycleEvidence(
+  result: ChatExecutionResult | null | undefined,
+  taskState: Record<string, unknown> | null | undefined,
+): ChatExecutionResult | null {
+  if (!result) return null
+  const fromState = taskState && typeof taskState === "object" ? (taskState as { lifecycle_envelope?: unknown }).lifecycle_envelope : undefined
+  const envelope = (result.lifecycle_envelope ?? (fromState && typeof fromState === "object" ? fromState : undefined)) as
+    | Record<string, unknown>
+    | undefined
+  const invoke = envelope && typeof envelope.pending_invoke_action === "string" ? envelope.pending_invoke_action.trim() : ""
+  return {
+    ...result,
+    ...(envelope ? { lifecycle_envelope: envelope } : {}),
+    ...(result.governed_write || invoke ? { governed_write: true } : {}),
+  }
 }

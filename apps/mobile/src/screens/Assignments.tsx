@@ -27,7 +27,7 @@ type Props = {
 }
 
 /** Waiting for a person first, then what's running, then the rest, newest first within each. */
-const ORDER: Record<Status, number> = { waiting: 0, running: 1, paused: 2, queued: 3, failed: 4, done: 5 }
+const ORDER: Record<Status, number> = { waiting: 0, running: 1, paused: 2, queued: 3, unconfirmed: 4, failed: 4, done: 5 }
 const sortRows = (rows: Assignment[]) =>
   [...rows].sort((a, b) => ORDER[a.status] - ORDER[b.status] || (b.createdAt || "").localeCompare(a.createdAt || ""))
 
@@ -173,11 +173,11 @@ const GROUPS: { key: string; title: string; statuses: Status[] }[] = [
 ]
 
 /** The status pill's colour, from Core's status. */
-export const TONE: Record<Status, string> = { waiting: "risk-medium", running: "tone-run", failed: "risk-high", done: "risk-low", queued: "", paused: "" }
+export const TONE: Record<Status, string> = { waiting: "risk-medium", running: "tone-run", failed: "risk-high", unconfirmed: "risk-medium", done: "risk-low", queued: "", paused: "" }
 
 /** Steps done out of the plan, only when Core reported a plan or a percentage. */
 export function progressOf(a: Assignment): { value: number; label: string } | null {
-  if (a.status === "done" || a.status === "failed") return null
+  if (a.status === "done" || a.status === "failed" || a.status === "unconfirmed") return null
   const total = a.steps.length
   if (total > 1) {
     const doneSteps = a.steps.filter((s) => s.state === "done").length

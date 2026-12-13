@@ -41,7 +41,8 @@ import {
 } from "@/lib/department-context"
 import { resolveOperatorActiveContext } from "@/lib/operator-context"
 import { aiSendFailureFrom, setAiSendFailure } from "@/lib/ai-send-failure"
-import { describeApproveAnswer, describeApproveFailure } from "@/lib/assistant-approve-outcome"
+import { approveResultWithLifecycle, describeApproveAnswer, describeApproveFailure } from "@/lib/assistant-approve-outcome"
+import { deriveAiRuntimeState, withLifecycleEvidence } from "@/lib/gravitre-ai-runtime-state"
 import { voiceTurnBelongsToActiveConversation } from "@/lib/voice-turn-routing"
 import { lifecycleStatusLabel, mergeTaskStateMonotonic } from "@/lib/lifecycle-envelope"
 import { isUserChatAbort, recoverCompletedChatTurn, writeLastEventId } from "@/lib/chat-replay"
@@ -764,9 +765,16 @@ export function AiWorkspace({
         setActiveBusinessSignals(payload.businessSignals)
       }
       if (payload.executionResult) {
-        setExecutionResult(payload.executionResult)
+        // Read with Core's lifecycle evidence: a governed write is "Task completed" only when Core
+        // confirmed it, never on `success` alone (F-01).
+        const streamed = withLifecycleEvidence(payload.executionResult, payload.taskState as Record<string, unknown> | undefined)
+        setExecutionResult(streamed)
         if (payload.executionResult.success && !payload.pendingTask) setPendingTask(null)
-        if (payload.executionResult?.success && notifications) {
+        if (
+          payload.executionResult?.success &&
+          notifications &&
+          deriveAiRuntimeState({ status: "ready", executionResult: streamed }) === "completed"
+        ) {
           const resultUrl = payload.executionResult.result_url ?? undefined
           notifications.addNotification({
             type: "task_complete",
@@ -846,7 +854,7 @@ export function AiWorkspace({
         }
         const stored = data?.execution_result as ChatExecutionResult | null | undefined
         if (stored && (stored.artifacts?.length || stored.body || stored.title)) {
-          setExecutionResult(stored)
+          setExecutionResult(withLifecycleEvidence(stored, data?.task_state as Record<string, unknown> | undefined))
         } else if (stored === null) {
           setExecutionResult(null)
         }
@@ -870,7 +878,7 @@ export function AiWorkspace({
         )
       }
       if (result.execution_result && stillActive) {
-        setExecutionResult(result.execution_result)
+        setExecutionResult(approveResultWithLifecycle(result) ?? result.execution_result)
         setDialogueMode("answer")
         setPendingTask(null)
         const userText = result.persisted_user_text || "Approved"

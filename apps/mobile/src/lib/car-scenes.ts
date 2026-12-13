@@ -104,7 +104,7 @@ function approvalsRow(platform: CarPlatform, waiting: number | null): CarRow | n
     : { id: "approvals", title: `${n} wait${waiting === 1 ? "s" : ""} on your phone`, subtitle: "Review when you’re parked", action: null }
 }
 
-const ACTIVE: Record<Assignment["status"], number | null> = { waiting: 0, running: 1, failed: 2, paused: 3, queued: 4, done: null }
+const ACTIVE: Record<Assignment["status"], number | null> = { waiting: 0, running: 1, unconfirmed: 2, failed: 2, paused: 3, queued: 4, done: null }
 
 /**
  * CarPlay C3 "Recent" (pushed from the voice screen) or Android Auto A1 home. A list Core didn't
