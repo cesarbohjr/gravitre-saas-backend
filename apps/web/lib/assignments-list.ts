@@ -1,6 +1,6 @@
 import type { AgentJob } from "@/hooks/use-async-job"
 import { apiFetch } from "@/lib/fetcher"
-import { actionStats, assignmentFlag, reportedConfidencePercent, reportedIssueText } from "@/lib/assignment-signals"
+import { actionStats, assignmentFlag, coreWriteRollup, reportedConfidencePercent, reportedIssueText } from "@/lib/assignment-signals"
 import {
   type DemoAssignment,
   inferAgentIconForRole,
@@ -86,9 +86,19 @@ function mapJobStatus(job: AgentJob): DemoAssignment["status"] {
   if (job.status === "failed" || job.status === "cancelled") return "failed"
   if (job.status === "completed") {
     if (result?.requires_approval || result?.needs_human_input) return "needs_approval"
+    // Core's failed write rollup wins over the job status (F-01).
+    if (coreWriteRollup(result as Record<string, unknown> | null | undefined) === "failed") return "failed"
     return "completed"
   }
   return "pending"
+}
+
+export const ASSIGNMENT_UNCONFIRMED =
+  "Finished, but Gravitre couldn't confirm every change in the connected app. Check there before running it again."
+
+function unconfirmedNote(result: Record<string, unknown> | null | undefined): string | undefined {
+  const rollup = coreWriteRollup(result)
+  return rollup === "partial_success" || rollup === "verification_inconclusive" ? ASSIGNMENT_UNCONFIRMED : undefined
 }
 
 function countOrNull(value: unknown): number | null {
@@ -109,7 +119,7 @@ export function resultSummaryFor(
   return text
 }
 
-function mapJobToAssignment(job: AgentJob): DemoAssignment {
+export function mapJobToAssignment(job: AgentJob): DemoAssignment {
   const result = job.result
   const brief = readableAssignmentText(
     result?.task?.description?.trim() ||
@@ -166,7 +176,7 @@ function mapJobToAssignment(job: AgentJob): DemoAssignment {
       mode: mode ?? null,
       verified: typeof verified === "boolean" ? verified : null,
     },
-    blocker: reportedIssueText(job) || undefined,
+    blocker: reportedIssueText(job) || unconfirmedNote(result as Record<string, unknown> | null | undefined),
     approvalPrompt: result?.human_input_prompt?.trim() || undefined,
     resultSummary: resultSummaryFor(status, result?.summary, title, brief),
     agentId: result?.agent_id?.trim() || undefined,
