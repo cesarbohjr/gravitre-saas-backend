@@ -285,6 +285,7 @@ def create_objective(
     from app.services.objective_capability_composer import save_objective
     from app.services.objective_continuation import (
         EXECUTING_ROLES,
+        auto_confirm_blockers,
         consent_record,
         member_role,
     )
@@ -293,15 +294,10 @@ def create_objective(
     org = _objective_org(org_id)
     client = shared_service_client(settings, create_client)
     actor_id = str(_user.get("user_id") or "")
-    if body.continuation is not None:
-        # Consent is given only with the confirmation it continues, and only by
-        # a member who may execute the objective themselves.
-        if not body.definition_confirmed:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                                detail="Unattended continuation requires a confirmed definition")
-        if member_role(client, org, actor_id) not in EXECUTING_ROLES:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                                detail="Only a member who can execute objectives may consent to continuation")
+    # Consent is given only by a member who may execute the objective themselves.
+    if body.continuation is not None and member_role(client, org, actor_id) not in EXECUTING_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Only a member who can execute objectives may consent to continuation")
     environment_id = active_environment_id(client, org, environment_name)
     if not environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace is unavailable")
@@ -311,13 +307,24 @@ def create_objective(
     if active_environment_id(client, org, environment_name) != environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace changed during planning")
     brief["contract"]["environmentId"] = environment_id
-    consent = consent_record(actor_id, environment_id) if body.continuation is not None else None
-    saved = save_objective(client, org, brief, status="active" if body.definition_confirmed else "draft",
-                           continuation=consent)
+    confirmed = body.definition_confirmed
+    blockers: list[str] = []
+    if body.continuation is not None and not confirmed:
+        # Core confirms on the member's behalf only when intake's own resolution
+        # is unambiguous and a Play may act; otherwise it is a draft, as today.
+        blockers = auto_confirm_blockers(client, org, environment_id, brief, statement=body.statement,
+                                         period=body.period, metric_key=body.metric_key)
+        if not blockers:
+            confirmed = True
+            brief["contract"]["definitionConfirmed"] = True
+    consent = consent_record(actor_id, environment_id) if body.continuation is not None and confirmed else None
+    saved = save_objective(client, org, brief, status="active" if confirmed else "draft", continuation=consent)
+    if blockers:
+        saved["continuation"] = {"state": "needs_confirmation", "reasons": blockers}
     if consent is not None:
         from app.services.objective_continuation import continue_objective
 
-        saved["continuation"] = {"mode": consent["mode"], "consentedAt": consent["consentedAt"]}
+        saved["continuation"] = {"state": "continuing", "mode": consent["mode"], "consentedAt": consent["consentedAt"]}
         if saved.get("objectiveId"):
             # Event-driven first continuation; the measurement tick continues later revisions.
             background.add_task(continue_objective, client, settings, org, saved["objectiveId"],

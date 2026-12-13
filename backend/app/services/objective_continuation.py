@@ -42,6 +42,54 @@ def consent_record(actor_id: str, environment_id: str, *, now: datetime | None =
     }
 
 
+def auto_confirm_blockers(
+    client: Any, org_id: str, environment_id: str, brief: dict[str, Any], *,
+    statement: str, period: str | None, metric_key: str | None,
+) -> list[str]:
+    """Why intake's own resolution does not allow confirming without the member; [] when it does.
+
+    Core confirms only when every condition holds; otherwise the objective stays a
+    draft and the member is asked, as today:
+    - intake resolved exactly one metric without a clarifying question;
+    - the period came from the statement or the request, not intake's default;
+    - the metric's source system is connected and not blocked;
+    - no active objective in this workspace already targets that metric and period;
+    - a plan step is runnable, i.e. its Play is in an act mode (OBSERVE runs nothing).
+    """
+    from app.services.objective_capability_composer import (
+        GOAL_CATEGORY,
+        execution_requests,
+        parse_objective,
+    )
+
+    contract = brief.get("contract") if isinstance(brief.get("contract"), dict) else {}
+    context = brief.get("_context") if isinstance(brief.get("_context"), dict) else {}
+    plan = brief.get("plan") if isinstance(brief.get("plan"), dict) else {}
+    blockers: list[str] = []
+    key = str(contract.get("metricKey") or "")
+    if contract.get("status") != "proposed" or not key or (metric_key is None and contract.get("alternatives")):
+        blockers.append("metric_not_uniquely_resolved")
+    if period is None and parse_objective(statement).get("period") is None:
+        blockers.append("period_not_resolved")
+    source = str(contract.get("sourceSystem") or "")
+    blocked = {getattr(b, "vendor", None) for b in context.get("blocks") or [] if getattr(b, "action", None) == "*"}
+    if not source or source not in set(context.get("connected") or []) or source in blocked:
+        blockers.append("metric_source_not_readable")
+    resolved_period = str((contract.get("target") or {}).get("period") or "")
+    active = (client.table("goals").select("id,success_metrics").eq("org_id", org_id)
+              .eq("category", GOAL_CATEGORY).eq("status", "active").limit(200).execute().data or [])
+    for goal in active:
+        other = ((goal.get("success_metrics") or {}).get("contract") or {})
+        if (other.get("environmentId") == environment_id and other.get("metricKey") == key
+                and str((other.get("target") or {}).get("period") or "") == resolved_period):
+            blockers.append("conflicting_active_objective")
+            break
+    requests = execution_requests(plan.get("steps") or [], context.get("playInstallations") or {}, "pending")
+    if not any(r.get("state") == "runnable" for r in requests):
+        blockers.append("no_play_in_act_mode")
+    return blockers
+
+
 def member_role(client: Any, org_id: str, user_id: str) -> str | None:
     """The member's current role in this organization; platform admin grants nothing here."""
     rows = (client.table("organization_members").select("role").eq("org_id", org_id)

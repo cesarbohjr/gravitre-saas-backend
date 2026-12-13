@@ -25,7 +25,7 @@ class _Rows:
         return SimpleNamespace(data=[r for r in self.rows if all(r.get(k) == v for k, v in self.filters.items())])
 
 
-def _app(monkeypatch, role, saved, scheduled):
+def _app(monkeypatch, role, saved, scheduled, blockers=()):
     members = [{"org_id": ORG, "user_id": ACTOR, "role": role}] if role else []
     client = SimpleNamespace(table=lambda t: _Rows(members if t == "organization_members" else []))
     monkeypatch.setattr(goals, "shared_service_client", lambda *_: client)
@@ -40,6 +40,7 @@ def _app(monkeypatch, role, saved, scheduled):
     async def continue_objective(*args, **kwargs):
         scheduled.append((args, kwargs))
     monkeypatch.setattr(continuation, "continue_objective", continue_objective)
+    monkeypatch.setattr(continuation, "auto_confirm_blockers", lambda *_a, **_k: list(blockers))
     app = FastAPI()
     app.include_router(goals.router)
     app.dependency_overrides.update({
@@ -71,12 +72,24 @@ def test_without_consent_nothing_is_stored_or_scheduled(monkeypatch):
     assert saved[0]["continuation"] is None and scheduled == []
 
 
-def test_consent_requires_the_confirmation_it_continues(monkeypatch):
+def test_unambiguous_intake_is_confirmed_and_continued_without_the_member(monkeypatch):
     saved, scheduled = [], []
     response = _app(monkeypatch, "member", saved, scheduled).post("/api/goals/objectives", json={
         "statement": "Increase sales next month", "continuation": "unattended"})
-    assert response.status_code == 422
-    assert saved == [] and scheduled == []
+    assert response.status_code == 200
+    assert saved[0]["status"] == "active" and saved[0]["contract"]["definitionConfirmed"] is True
+    assert saved[0]["continuation"]["actorId"] == ACTOR and len(scheduled) == 1
+    assert response.json()["continuation"]["state"] == "continuing"
+
+
+def test_ambiguous_intake_stays_a_draft_and_asks(monkeypatch):
+    saved, scheduled = [], []
+    response = _app(monkeypatch, "member", saved, scheduled, blockers=["period_not_resolved"]).post(
+        "/api/goals/objectives", json={"statement": "Increase sales", "continuation": "unattended"})
+    assert response.status_code == 200
+    assert saved[0]["status"] == "draft" and saved[0]["continuation"] is None and scheduled == []
+    assert "definitionConfirmed" not in saved[0]["contract"]
+    assert response.json()["continuation"] == {"state": "needs_confirmation", "reasons": ["period_not_resolved"]}
 
 
 @pytest.mark.parametrize("role", ["viewer", None, "billing"])
@@ -154,3 +167,67 @@ def test_continuation_acts_only_as_the_consenting_member_with_their_current_role
     assert kwargs["environment_name"] == "synthetic" and kwargs["idempotency_key"] is None and kwargs["body"] is None
     assert result["outcome"] == "started"
     assert result["steps"] == [{"playKey": "p1", "state": "started", "runStatus": "awaiting_approval"}]
+
+
+# --- auto-confirm conditions ----------------------------------------------------
+
+class _Blocks:
+    def __init__(self, vendor, action="*"): self.vendor, self.action = vendor, action
+
+
+def _brief(**over):
+    brief = {
+        "contract": {"status": "proposed", "metricKey": "won_revenue", "alternatives": [], "sourceSystem": "hubspot",
+                     "target": {"period": "month"}},
+        "_context": {"connected": ["hubspot"], "blocks": [],
+                     "playInstallations": {"pipeline-progression": {"id": "i1", "operating_mode": "ACT WITH APPROVAL"}}},
+        "plan": {"steps": [{"playKey": "pipeline-progression", "name": "Pipeline", "status": "ready"}]},
+    }
+    for path, value in over.items():
+        node = brief
+        *parents, leaf = path.split(".")
+        for part in parents:
+            node = node[part]
+        node[leaf] = value
+    return brief
+
+
+def _blockers(brief, statement="Increase sales next month", period=None, metric_key=None, active=()):
+    client = SimpleNamespace(table=lambda _t: _Rows(list(active)))
+    return continuation.auto_confirm_blockers(client, ORG, ENV, brief, statement=statement,
+                                              period=period, metric_key=metric_key)
+
+
+def test_all_conditions_met_confirms():
+    assert _blockers(_brief()) == []
+
+
+@pytest.mark.parametrize(("over", "kwargs", "reason"), [
+    ({"contract.status": "needs_metric"}, {}, "metric_not_uniquely_resolved"),
+    ({"contract.alternatives": [{"metricKey": "qualified_pipeline_value"}]}, {}, "metric_not_uniquely_resolved"),
+    ({}, {"statement": "Increase sales"}, "period_not_resolved"),
+    ({"_context.connected": []}, {}, "metric_source_not_readable"),
+    ({"_context.blocks": [_Blocks("hubspot")]}, {}, "metric_source_not_readable"),
+    ({"contract.sourceSystem": None}, {}, "metric_source_not_readable"),
+    ({"_context.playInstallations": {"pipeline-progression": {"id": "i1", "operating_mode": "OBSERVE"}}}, {},
+     "no_play_in_act_mode"),
+    ({"_context.playInstallations": {}}, {}, "no_play_in_act_mode"),
+])
+def test_each_unmet_condition_keeps_the_draft(over, kwargs, reason):
+    assert reason in _blockers(_brief(**over), **kwargs)
+
+
+def test_explicit_period_or_metric_counts_as_resolved():
+    assert _blockers(_brief(), statement="Increase sales", period="month") == []
+    assert _blockers(_brief(**{"contract.alternatives": [{"metricKey": "x"}]}), metric_key="won_revenue") == []
+
+
+def test_conflicting_active_objective_on_same_metric_period_and_workspace():
+    same = {"org_id": ORG, "category": composer.GOAL_CATEGORY, "status": "active", "success_metrics": {
+        "contract": {"environmentId": ENV, "metricKey": "won_revenue", "target": {"period": "month"}}}}
+    assert "conflicting_active_objective" in _blockers(_brief(), active=[same])
+    other_period = {**same, "success_metrics": {"contract": {**same["success_metrics"]["contract"],
+                                                             "target": {"period": "quarter"}}}}
+    other_env = {**same, "success_metrics": {"contract": {**same["success_metrics"]["contract"],
+                                                          "environmentId": str(UUID(int=99))}}}
+    assert _blockers(_brief(), active=[other_period, other_env]) == []
