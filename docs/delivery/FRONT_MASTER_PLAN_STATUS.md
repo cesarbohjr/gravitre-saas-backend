@@ -192,6 +192,21 @@ FRONT-002 mobile rows:
    - Front needs Core to say, for the voice session and for conversation execute: (a) which workspace each is bound to (org and environment), and when; (b) the refusal code for a request whose `x-org-id`/`x-environment` differ from that binding, and that the refusal guarantees nothing ran; (c) whether the socket should also carry the environment.
    - Once agreed, Front will: end a live session on a switch, hold an Approve whose workspace no longer matches and say nothing was sent, and show Core's refusal after a refresh. Front had built this as `27e874814`; it is reverted (`900eb1384`) under the directive and will be reapplied only after agreement.
 
+### Workspace-switch qualification on local fixtures (directives 7669448534, 7669560092)
+
+Local browser fixtures only, desktop and phone Chromium, against `development` with no behaviour change. No Core, hosted sign-in or live provider. The test user owns two ordinary organizations, Harbor MSP and Acme Dental, and each test checks that the switch stuck. The app puts back an organization the user isn't in, and drops the harness's legacy demo organization once a real organization list exists.
+
+| Check | Result | Test |
+|---|---|---|
+| Approvals: Approve carries the selected organization and environment | PASS | `workspace-switch-qualification.spec.ts` |
+| Approvals: after an organization switch (this tab or another tab) or an environment switch, the old item leaves the screen and no Approve is sent | PASS | same |
+| Assistant (`/ai`): Approve carries the selected organization; with no switch it stays on screen | PASS | `assistant-approve-workspace-switch.spec.ts` |
+| Assistant: after an organization switch (this tab or another tab) or an environment switch, the pending Approve and its thread leave the screen, stay gone, and no execute is sent | PASS | same |
+| Voice: the socket names the organization it opened for, and no environment | PASS | `workspace-switch-qualification.spec.ts` |
+| Voice: an organization switch closes the old session | **FAIL (first failed check)**, recorded as an expected failure. Held by 7669119767 | same |
+
+Correction to the #638 report of `bae3fcbbf`: those approvals checks used a user who wasn't a member of the organization switched to, so the app may have put the original back afterwards. Rerun with a switch that stuck, they still pass. Cause of the assistant result: `WorkspaceBoundary` (`components/gravitre/workspace-boundary.tsx`) remounts the app on any organization or environment change, in this tab or another, and assistant threads are cached per workspace (`lib/ai-conversation-storage.ts`). Not covered: Firefox and WebKit (their pinned builds aren't on this machine), hosted runs.
+
 ## Web AI-workspace and Voice audit: dispositions (2026-12-13)
 
 These are the findings of the earlier read-only audit of `/ai` and web Voice, rechecked against `development`.
@@ -210,3 +225,4 @@ These are the findings of the earlier read-only audit of `/ai` and web Voice, re
 | Execution card shows success when the lifecycle disagrees | Fixed | `3ab540257` |
 | Voice orb can show a stale text-mode label | **Fixed** | `voiceActivityLabel()` in `chat-agent-status.ts` drops leftover text-turn labels ("Done…", "Running the requested action…"); the orb falls back to "<agent> is replying" and presence to "Working on it…". `voice-activity-label.test.ts` 6 tests, 6 failed before the fix |
 | Environment switch without reload: voice socket and approve POST carry no scope | **Open (held by founder directive 7669119767)** | Corrected: the socket carries `org_id` from when it opened, but no environment, and is never re-checked; Approve carries whatever workspace is selected when pressed. Scope needs written up as Interface request 4. Behaviour unchanged until Core and Front agree |
+| In-run approval must show the exact writes it seals (owner decision 7675525840, F1b option a) | **Targeted pass (local fixtures)** | `37bf98607`: the run page lists each of `approval_context.proposed_writes` (action, record, fields and values, short fingerprint; routing shown apart as not sealed). Approve stays disabled until that exact set has rendered and while it can't be read; Reject stays available. `proposed-writes.test.tsx` 4, `run-proposed-writes.spec.ts` 3 × desktop/phone. Nexus confirmed the field names. Waiting on Core's HOLD fix (#638 7675884219), which may bind each seal to its `node_id` or move seals out of run parameters, and on Integration's end-to-end rerun |

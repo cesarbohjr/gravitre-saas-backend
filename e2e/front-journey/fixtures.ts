@@ -8,6 +8,8 @@ import type { Page } from "@playwright/test"
  */
 export const ORG = "00000000-0000-0000-0000-000000000001" // the harness's selected org
 export const MSP_ORG = "00000000-0000-0000-0000-0000000000aa"
+/** A second ordinary organization. The harness org (ORG) is the app's legacy demo id, which it drops once a real list exists. */
+export const CLIENT_ORG = "00000000-0000-0000-0000-0000000000c1"
 
 export type Reply = { status?: number; body: unknown; /** Answer late, e.g. after a workspace switch. */ delayMs?: number }
 export type Overrides = Record<string, Reply>
@@ -41,6 +43,19 @@ export const persona = {
       }),
     },
     "/api/settings/lite-membership": { body: { is_admin: false } },
+  },
+  /**
+   * Owner in two ordinary organizations, starting in Harbor MSP, so a switch to Acme Dental is one the app keeps
+   * (it reverts an organization the user isn't in, and drops the harness's legacy demo org once a real list exists).
+   */
+  ownerInTwo: {
+    "/api/auth/me": {
+      body: me("owner", { orgId: MSP_ORG, organizations: [{ id: MSP_ORG, role: "owner" }, { id: CLIENT_ORG, role: "owner" }] }),
+    },
+    "/api/organizations": {
+      body: { organizations: [{ id: MSP_ORG, name: "Harbor MSP", role: "owner" }, { id: CLIENT_ORG, name: "Acme Dental", role: "owner" }] },
+    },
+    "/api/settings/lite-membership": { body: { is_admin: true } },
   },
   enterpriseAdmin: { "/api/auth/me": { body: me("admin") }, "/api/settings/lite-membership": { body: { is_admin: true } } },
 } satisfies Record<string, Overrides>
@@ -238,4 +253,15 @@ export async function selectWorkspaceInThisTab(page: Page, org: { id: string; na
     localStorage.setItem("gravitre:selectedOrg", JSON.stringify(next))
     window.dispatchEvent(new Event("gravitre:workspace-scope-changed"))
   }, org)
+}
+
+/** The organization this tab has selected now (after any correction the app made). */
+export async function selectedOrgId(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    try {
+      return (JSON.parse(localStorage.getItem("gravitre:selectedOrg") ?? "null") as { id?: string } | null)?.id ?? null
+    } catch {
+      return null
+    }
+  })
 }

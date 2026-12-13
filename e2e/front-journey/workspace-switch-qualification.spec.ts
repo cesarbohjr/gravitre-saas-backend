@@ -1,5 +1,5 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
-import { calls, installOverrides, persona, scopes, selectWorkspaceInThisTab, setReplies, ORG, MSP_ORG, type Overrides } from "./fixtures"
+import { calls, installOverrides, persona, scopes, selectedOrgId, selectWorkspaceInThisTab, setReplies, CLIENT_ORG, MSP_ORG, type Overrides } from "./fixtures"
 
 /**
  * Workspace-switch qualification against Core's scoped contract (Core 7669398795, founder directives
@@ -28,6 +28,7 @@ async function open(page: Page, overrides: Overrides) {
   await page.route("**/_vercel/**", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }))
   await installOverrides(page, overrides)
   await page.goto(`/e2e/shots/approvals?id=${ID}`)
+  await expect.poll(() => selectedOrgId(page), { message: "the page did not settle in Harbor MSP" }).toBe(MSP_ORG)
   await expect(page.getByRole("heading", { level: 2, name: HEADING })).toBeVisible()
 }
 const approveButtons = (page: Page) => page.locator('[data-review-cta="approve"]:visible')
@@ -41,7 +42,7 @@ const selectEnvironmentInThisTab = (page: Page, env: "production" | "staging") =
 const newWorkspaceHasNoItems = (page: Page) => setReplies(page, { "/api/approvals": { body: { approvals: [] } } })
 
 /** After a switch: the previous workspace's item leaves the screen, and pressing Approve or "a" sends nothing. */
-async function expectNoStaleApprove(page: Page) {
+async function expectNoStaleApprove(page: Page, org: string) {
   await expect(page.getByRole("heading", { level: 2, name: HEADING }), "the previous workspace's item is still shown").toHaveCount(0)
   for (const b of await approveButtons(page).all()) {
     if (await b.isEnabled()) await b.click({ timeout: 2000 }).catch(() => undefined)
@@ -49,40 +50,44 @@ async function expectNoStaleApprove(page: Page) {
   await page.keyboard.press("a")
   await page.waitForTimeout(500)
   expect(await calls(page, APPROVE), "an Approve was sent for an item shown in the previous workspace").toBe(0)
+  // The switch really happened and was kept (the app reverts an organization the user isn't in).
+  expect(await selectedOrgId(page), "the switch did not stick").toBe(org)
 }
 
 test.describe("Workspace switch qualification: approvals", () => {
   test("control: in the selected workspace, Approve carries that organization and environment", async ({ page }) => {
-    await open(page, { ...persona.smbOwner, [APPROVE]: { body: { success: true, status: "approved" } } })
+    await open(page, { ...persona.ownerInTwo, [APPROVE]: { body: { success: true, status: "approved" } } })
     await approveButtons(page).last().click()
     await expect.poll(() => calls(page, APPROVE)).toBe(1)
     const sent = await scopes(page, APPROVE)
-    expect(sent[0]?.org).toBe(ORG)
+    expect(sent[0]?.org).toBe(MSP_ORG)
     expect(sent[0]?.env).toBeTruthy()
   })
 
   test("organization switch in this tab: no Approve is sent for the previous workspace's item", async ({ page }) => {
-    await open(page, { ...persona.smbOwner, [APPROVE]: { body: { success: true, status: "approved" } } })
+    await open(page, { ...persona.ownerInTwo, [APPROVE]: { body: { success: true, status: "approved" } } })
     await newWorkspaceHasNoItems(page)
-    await selectWorkspaceInThisTab(page, { id: MSP_ORG, name: "Harbor MSP" })
-    await expectNoStaleApprove(page)
+    await selectWorkspaceInThisTab(page, { id: CLIENT_ORG, name: "Acme Dental" })
+    await expectNoStaleApprove(page, CLIENT_ORG)
   })
 
   test("environment switch in this tab: no Approve is sent for the previous environment's item", async ({ page }) => {
-    await open(page, { ...persona.smbOwner, [APPROVE]: { body: { success: true, status: "approved" } } })
+    await open(page, { ...persona.ownerInTwo, [APPROVE]: { body: { success: true, status: "approved" } } })
     await newWorkspaceHasNoItems(page)
     await selectEnvironmentInThisTab(page, "staging")
-    await expectNoStaleApprove(page)
+    await expectNoStaleApprove(page, MSP_ORG)
+    expect(await page.evaluate(() => localStorage.getItem("gravitre:selectedEnvironment")), "the environment switch did not stick").toBe("staging")
   })
 
   test("organization switch in another tab: no Approve is sent here for the previous workspace's item", async ({ page, context }) => {
-    await open(page, { ...persona.smbOwner, [APPROVE]: { body: { success: true, status: "approved" } } })
+    await open(page, { ...persona.ownerInTwo, [APPROVE]: { body: { success: true, status: "approved" } } })
     await newWorkspaceHasNoItems(page)
     const other = await context.newPage()
-    await other.goto("/e2e/shots/approvals")
-    await other.evaluate((org) => localStorage.setItem("gravitre:selectedOrg", JSON.stringify(org)), { id: MSP_ORG, name: "Harbor MSP" })
+    // A plain same-origin document: a fixture page here would first write its own harness org, a second switch.
+    await other.goto("/robots.txt")
+    await other.evaluate((org) => localStorage.setItem("gravitre:selectedOrg", JSON.stringify(org)), { id: CLIENT_ORG, name: "Acme Dental" })
     await other.close()
-    await expectNoStaleApprove(page)
+    await expectNoStaleApprove(page, CLIENT_ORG)
   })
 })
 
@@ -121,7 +126,7 @@ test.describe("Workspace switch qualification: Voice", () => {
   test("an organization switch closes the old Voice session", async ({ page }) => {
     test.fail(true, "Open: the voice session outlives an organization switch (held by 7669119767)")
     const { harness, sockets } = await startVoice(page)
-    await selectWorkspaceInThisTab(page, { id: MSP_ORG, name: "Harbor MSP" })
+    await selectWorkspaceInThisTab(page, { id: CLIENT_ORG, name: "Acme Dental" })
     await expect.poll(() => sockets[0].closed, { timeout: 5000, message: "the previous organization's voice socket is still open" }).toBe(true)
     await expect(harness).toHaveAttribute("data-active", "false")
   })
