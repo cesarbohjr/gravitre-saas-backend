@@ -188,9 +188,41 @@ On the stacked head the turn controls still pass 15/15 over 3 repeats, with the 
 - Rollback: revert B, then A, then 1, in reverse order.
 - Slice 1 changes a runtime default: the acoustic tap stops running.
 
+### Independent review (Core, #638 7668439815) and follow-ups
+
+Core reviewed the original commits independently and gave Core's concerns only; this is not a merge approval.
+
+| Item | Core verdict | Follow-up |
+|---|---|---|
+| `9123852a`, `5d10c507` (test tier) | no objection | Nit: the guard paths omitted the comparison spec and `.mjs` modules. **Fixed** in `91d5ed5a`: paths added, and the guard now runs the provider-free attribution unit tests (16/16) |
+| Slice 1 `17168991` | no objection; nothing reads the tap's signals | — |
+| Slice A `b8d39982` | no objection; it narrows dispatch | — |
+| Slice B `afc919d7` | no governance objection; `strict_generation` on by default is a runtime default and needs the Voice owner's sign-off | Nit: use `|=` for `recovery_retired_contexts`. **Fixed** in `6cd3fee2` on the held branch. Behaviour is unchanged today, and a new test fails with the old assignment |
+
+Core's checks:
+- `afc919d7`: 1727 passed, 1 skipped;
+- `5d10c507`: harness 4/4, diagnostics 16/16;
+- knockouts for the duplicate stop, the recovery token and once-only recovery each fail tests.
+
+**Voice owner sign-off on the `strict_generation` default (slice B): accepted for the candidate.**
+
+Rationale:
+- Fail-closed on unbound audio is the directive's own rule: no missing or unbound audio can certify a rendered reply.
+- Both transports (PCM route and WebRTC candidate) get the same binding, so the matched lanes stay matched.
+- Injected test adapters keep their explicit contract.
+
+Limits:
+- This sign-off is not a landing.
+- Integration into development still needs the established non-force process and coordinator approval.
+- The `|=` follow-up and the harness-conflict union were written by this lane and still need Core's look.
+
+**Final held head** `claude/voice-track-a-held-transport` @ `6cd3fee2`:
+- Voice unit + scenario suites: 1798 passed, 13 skipped;
+- default guard: 10 passed, 0 failed.
+
 ## What remains untested or owed
 
-- Independent review of the held transport stack (1, A, B) above.
+- Core's look at the two Voice-authored deltas on the held stack (`|=` follow-up, harness union); coordinator landing decision.
 - V0: hosted effective configuration (only a live session's `session.ready` can say), and an independent review of this ledger.
 - V1–V2: the browser-tier turn controls above are green on fixtures. Still owed: an independent review, and the same controls with real Flux timing (needs live-use approval). The browser guard is still red on the two held-candidate failures.
 - V3: signed-in browser/PCM → Core on the combined build (Core/Nexus joined gate).
