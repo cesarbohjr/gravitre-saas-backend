@@ -10,7 +10,24 @@
 -- has no direct writes. Client sessions keep SELECT; nothing else changes.
 -- This migration touches workflow_steps only. Its rollback must not grant anything on
 -- workflow_runs: 20261013010000 removed those client writes on purpose.
--- Rollback (workflow_steps only): GRANT INSERT, UPDATE, DELETE ON public.workflow_steps TO authenticated;
+--
+-- Owner-approved for production (2026-12-13); a human applies it through the migration
+-- governance runbook, together with the Core GOV-Q1 fix (A and B). No agent applies it.
+--
+-- Production preflight (read-only):
+--   select policyname, cmd, qual, with_check from pg_policies
+--   where schemaname = 'public' and tablename = 'workflow_steps';
+--   select grantee, privilege_type from information_schema.role_table_grants
+--   where table_schema = 'public' and table_name = 'workflow_steps'
+--     and grantee in ('anon','authenticated','service_role') order by 1, 2;
+--
+-- Post-apply verification:
+--   the grants query above shows only SELECT for anon/authenticated, service_role unchanged;
+--   then start and approve one workflow run in the product: its step rows are created and
+--   settled (service_role writes still work), and an org member's REST insert is refused.
+--
+-- Rollback (workflow_steps only; TRUNCATE is deliberately not restored):
+--   GRANT INSERT, UPDATE, DELETE ON public.workflow_steps TO authenticated;
 DO $$
 BEGIN
   IF to_regclass('public.workflow_steps') IS NOT NULL THEN

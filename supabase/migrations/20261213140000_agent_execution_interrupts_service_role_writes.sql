@@ -20,10 +20,20 @@
 --   where table_schema = 'public' and table_name = 'agent_execution_interrupts'
 --     and grantee in ('anon','authenticated') order by 1, 2;
 --
+-- Owner-approved for production (2026-12-13); a human applies it through the migration
+-- governance runbook, together with the Core GOV-Q1 fix (A and B). No agent applies it.
+--
+-- Post-apply verification:
+--   the grants query above shows only SELECT for authenticated and nothing for anon;
+--   pg_policies shows agent_execution_interrupts_org_scope_read (FOR SELECT) only;
+--   then an admin pause and resume of one workflow run through /api/agent-interrupts
+--   succeeds (service_role writes still work), and an org member's REST insert is refused.
+--
 -- Rollback (restores member writes on this table only):
 --   DROP POLICY IF EXISTS agent_execution_interrupts_org_scope_read ON public.agent_execution_interrupts;
---   re-run the CREATE POLICY "agent_execution_interrupts_org_scope" statement from
---   20260805210000_enable_rls_intelligence_public_tables.sql, then
+--   CREATE POLICY "agent_execution_interrupts_org_scope" ON public.agent_execution_interrupts FOR ALL
+--     USING (org_id IN (SELECT org_id FROM public.organization_members WHERE user_id = auth.uid()))
+--     WITH CHECK (org_id IN (SELECT org_id FROM public.organization_members WHERE user_id = auth.uid()));
 --   GRANT INSERT, UPDATE, DELETE ON public.agent_execution_interrupts TO authenticated;
 DO $$
 DECLARE
