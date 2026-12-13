@@ -1,0 +1,75 @@
+From 4ee82a97031d53cbf59c215dec6c3f411e9ae1f8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 06:11:47 +0000
+Subject: [PATCH] M1 harness: assert the dispatch fence was crossed before the
+ restart (T01/Q03)
+
+restart_reinstall kills the worker while the provider write is held. The
+product commits the dispatch (commit_run_write_dispatch) before it calls the
+provider, so at the kill the receipt must be in_progress with
+dispatch_committed_at set. That committed fence is what makes the replacement
+worker reconcile instead of dispatching again.
+
+The previous sub-check required the dispatch to be uncommitted, which can only
+hold if a provider write happened outside the fence. Replace it with
+receipt_in_progress_committed_before. The other 15 restart invariants and the
+gate's all() rule are unchanged. A mutation that clears the commit or marks the
+receipt completed before the restart fails the gate.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELRAFu8iahDPwKTRavK
+---
+ .../integration-m1-objective-journey/m1_acceptance.py    | 9 +++++++--
+ .../test_m1_acceptance_assertions.py                     | 9 ++++++---
+ 2 files changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/docs/delivery/integration-m1-objective-journey/m1_acceptance.py b/docs/delivery/integration-m1-objective-journey/m1_acceptance.py
+index 357a81625..95d69e49e 100644
+--- a/docs/delivery/integration-m1-objective-journey/m1_acceptance.py
++++ b/docs/delivery/integration-m1-objective-journey/m1_acceptance.py
+@@ -158,8 +158,13 @@ def restart_subchecks(entry: dict[str, Any], before: dict[str, Any], after: dict
+         "one_run_same_id": (one_run and before["runs"][0].get("id") == after["runs"][0].get("id") == run_id),
+         "run_incomplete_before": one_run and before["runs"][0].get("status") != "completed",
+         "run_completed_after": one_run and after["runs"][0].get("status") == "completed",
+-        "receipt_in_progress_uncommitted_before": (one_receipt and earlier[0].get("status") == "in_progress"
+-                                                   and not earlier[0].get("dispatch_committed_at")),
++        # The worker is killed while the provider write is held, so the dispatch fence
++        # (commit_run_write_dispatch, called before the provider) has already been crossed:
++        # an in-progress receipt WITH a committed dispatch is what makes the replacement
++        # worker reconcile instead of dispatching again. Uncommitted here would mean a
++        # provider write happened outside the fence.
++        "receipt_in_progress_committed_before": (one_receipt and earlier[0].get("status") == "in_progress"
++                                                 and bool(earlier[0].get("dispatch_committed_at"))),
+         "receipt_completed_committed_after": (one_receipt and later[0].get("status") == "completed"
+                                               and bool(later[0].get("dispatch_committed_at"))),
+         "receipt_after_equals_baseline": later == baseline["receipts"],
+diff --git a/docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py b/docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py
+index 3c96ba7d7..a5cba21f8 100644
+--- a/docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py
++++ b/docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py
+@@ -488,7 +488,9 @@ def _recovery_fixture():
+     rb["replay"] = copy.deepcopy(base)
+     pre_restart = copy.deepcopy(base)
+     pre_restart["runs"][0]["status"] = "running"
+-    pre_restart["receipts"][0].update(status="in_progress", dispatch_committed_at=None)
++    pre_restart["receipts"][0].update(status="in_progress",
++                                      dispatch_committed_at=pre_restart["receipts"][0].get("dispatch_committed_at")
++                                      or "2026-12-13T00:00:00Z")
+     pre_restart["ledger"] = []
+     post_restart = copy.deepcopy(base)
+     post_restart["ledger"] = [_actioned()]
+@@ -717,8 +719,9 @@ def test_a9_actioned_source_comes_from_the_receipt_and_sealed_write():
+     (lambda r: r["before"]["provider_writes"].clear(), "one_provider_write_before_kill"),
+     (lambda r: r["before"]["runs"][0].update(status="completed"), "run_incomplete_before"),
+     (lambda r: r["after"]["runs"][0].update(status="running"), "run_completed_after"),
+-    (lambda r: r["before"]["receipts"][0].update(dispatch_committed_at="2026-12-13T00:00:00Z"),
+-     "receipt_in_progress_uncommitted_before"),
++    (lambda r: r["before"]["receipts"][0].update(dispatch_committed_at=None),
++     "receipt_in_progress_committed_before"),
++    (lambda r: r["before"]["receipts"][0].update(status="completed"), "receipt_in_progress_committed_before"),
+     (lambda r: r["after"]["receipts"][0].update(dispatch_committed_at=None), "receipt_completed_committed_after"),
+     (lambda r: r["before"]["receipts"][0].update(idempotency_key="other-key"), "receipt_identity_preserved"),
+     (lambda r: r["before"].update(ledger=[_actioned()]), "no_ledger_before"),
+-- 
+2.43.0
+

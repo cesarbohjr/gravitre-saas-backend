@@ -45,7 +45,7 @@ The implementation, qualification and evidence lists below are kept separate. Th
 
 | ID | Status | Step |
 |---|---|---|
-| T01 | OPEN (diagnostic history; old product pin `56080cc58`) | Apply the Q03 patch and rerun restart/reinstall on the combined candidate, development plus lineage `ac88627e5`. Integration's local disposable stack can name the first failing invariant before the hosted rerun. |
+| T01 | ROOT-CAUSED (harness rule); hosted rerun pending | Integration's local run on the combined candidate `ac88627e5` with patch 0001 (#638 7667017562) failed one of the 16 sub-checks: `receipt_in_progress_uncommitted_before`. Nexus checked the code: `tool_service` calls `commit_run_write_dispatch` before `executor()`, and the kill happens while the provider write is held, so the dispatch must already be committed. Patch `0002-assert-dispatch-fence-before-restart.patch` (sha256 `cf49fff8…`, applies after 0001 on `19baf5cc8`) replaces the rule with `receipt_in_progress_committed_before`: the rule is stricter, no threshold is lowered, and harness tests pass 145. **Next:** Integration reruns restart/reinstall locally with 0001+0002, then a hosted-lane writer applies both. A9 on development needs `approved_measurement_source`, which exists only on the qualification pin, so the hosted run must use the qualification backend plus the combined candidate. |
 
 ## Evidence items, not counted as defects
 - **EVD01, lineage:** ACCEPT on `ac88627e5`, tree `abbd1719` (#638 7666784561). It must be requalified on the combined candidate.
