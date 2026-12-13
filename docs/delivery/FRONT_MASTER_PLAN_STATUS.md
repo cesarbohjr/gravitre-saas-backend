@@ -209,6 +209,29 @@ Local browser fixtures only, desktop and phone Chromium, against `development` w
 
 Correction to the #638 report of `bae3fcbbf`: those approvals checks used a user who wasn't a member of the organization switched to, so the app may have put the original back afterwards. Rerun with a switch that stuck, they still pass. Cause of the assistant result: `WorkspaceBoundary` (`components/gravitre/workspace-boundary.tsx`) remounts the app on any organization or environment change, in this tab or another, and assistant threads are cached per workspace (`lib/ai-conversation-storage.ts`). Not covered: Firefox and WebKit (their pinned builds aren't on this machine), hosted runs.
 
+### Wrong workspace and revoked access after a refresh (directive 7681400014), local fixtures
+
+`e2e/front-journey/workspace-refusal-fixtures.spec.ts` uses only the responses Core ships today (Core 7680869257). It does not assume the held `{"code":"not_a_member"}` (`a121aef9d`, HOLD 7681110612) or a mid-session Voice close code.
+
+| Case | Core response today | Front result (desktop + phone Chromium) |
+|---|---|---|
+| Page load, run in another org or environment | 404 "Run not found" | PASS: "Run details are unavailable… check that the right workspace is selected"; no run data, no decision buttons, 0 decision calls |
+| Page load, membership revoked | 403 "Not a member of the requested organization" | PASS: same as above |
+| Approve, run now in another environment | 404 "Run not found" | PASS: refusal shown, not held as unconfirmed, sent once |
+| Approve, revoked, cache expired | 403 "Not a member…" | PASS: refusal shown, not held, sent once |
+| Approve, revoked inside the 20 s cache window | 500 "Role validation failed" | PASS: held as unconfirmed, decisions disabled, never retried |
+| Voice connect refused | `error` frame `error_class: auth`, close 1008 | **FAIL (Front defect):** no reconnect, but the session stays active and the microphone and AudioContext are not released. Marked `test.fail` and reported on #638. A 6-line fix was verified locally and is not pushed, pending the owner's go-ahead. |
+
+### Signed-in S2 UI check: prepared, NOT RUN
+
+To run once Integration has a clean reviewed pin with the connector fix (`ffbb9b411` line) and without the held `5ef571ce3`, using Integration's approved disposable run (run id and `approval_context` from Integration). Synthetic accounts only. No production.
+1. Sign in as the synthetic approver and open `/runs/{run_id}` with the run's org and environment selected.
+2. For each entry in `approval_context.proposed_writes`, check that the page shows the same `invoke_action`, record and argument values (exact, quoted strings stay quoted) and the first 12 characters of the fingerprint. Compare field by field with Core's `approval_scope.gate_sealed_writes`.
+3. Approve is enabled only after the list has rendered. Approve once and confirm only that run resumes (Integration's readback).
+4. On a second run whose writes are unreadable (Integration's tamper or missing fingerprint), Approve is disabled with the reason shown, and Reject still works.
+5. Sign in as a non-admin member: no Approve or Reject is offered.
+6. Record the build (web and Core SHAs), screenshots, and the first failing step. Keep this signed-in evidence separate from the fixture and device evidence.
+
 ## Web AI-workspace and Voice audit: dispositions (2026-12-13)
 
 These are the findings of the earlier read-only audit of `/ai` and web Voice, rechecked against `development`.
