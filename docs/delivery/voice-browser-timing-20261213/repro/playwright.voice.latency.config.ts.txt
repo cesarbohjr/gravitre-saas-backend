@@ -1,0 +1,2 @@
+import base from "./playwright.voice.local.config"
+export default { ...base, testMatch: "**/zz-browser-latency-scratch.spec.ts", reporter: [["line"]] }

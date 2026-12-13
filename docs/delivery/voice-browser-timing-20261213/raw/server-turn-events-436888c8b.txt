@@ -1,0 +1,40 @@
+2026-12-13 00:55:10.270 LLMUserAggregator#0: User stopped speaking (strategy: ExternalUserTurnStopStrategy#0)
+2026-12-13 00:55:10.426 ToneTTS#0: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:13.515 LLMUserAggregator#1: User stopped speaking (strategy: ExternalUserTurnStopStrategy#1)
+2026-12-13 00:55:13.530 ToneTTS#1: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:16.526 LLMUserAggregator#2: User stopped speaking (strategy: ExternalUserTurnStopStrategy#2)
+2026-12-13 00:55:16.540 ToneTTS#2: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:19.547 LLMUserAggregator#3: User stopped speaking (strategy: ExternalUserTurnStopStrategy#3)
+2026-12-13 00:55:19.562 ToneTTS#3: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:22.701 LLMUserAggregator#4: User stopped speaking (strategy: ExternalUserTurnStopStrategy#4)
+2026-12-13 00:55:22.718 ToneTTS#4: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:25.838 LLMUserAggregator#5: User stopped speaking (strategy: ExternalUserTurnStopStrategy#5)
+2026-12-13 00:55:25.852 ToneTTS#5: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:28.932 LLMUserAggregator#6: User stopped speaking (strategy: ExternalUserTurnStopStrategy#6)
+2026-12-13 00:55:28.947 ToneTTS#6: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:31.948 LLMUserAggregator#7: User stopped speaking (strategy: ExternalUserTurnStopStrategy#7)
+2026-12-13 00:55:31.962 ToneTTS#7: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:35.037 LLMUserAggregator#8: User stopped speaking (strategy: ExternalUserTurnStopStrategy#8)
+2026-12-13 00:55:35.051 ToneTTS#8: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:38.048 LLMUserAggregator#9: User stopped speaking (strategy: ExternalUserTurnStopStrategy#9)
+2026-12-13 00:55:38.063 ToneTTS#9: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:41.082 LLMUserAggregator#10: User stopped speaking (strategy: ExternalUserTurnStopStrategy#10)
+2026-12-13 00:55:41.095 ToneTTS#10: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:44.092 LLMUserAggregator#11: User stopped speaking (strategy: ExternalUserTurnStopStrategy#11)
+2026-12-13 00:55:44.104 ToneTTS#11: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:47.182 LLMUserAggregator#12: User stopped speaking (strategy: ExternalUserTurnStopStrategy#12)
+2026-12-13 00:55:47.197 ToneTTS#12: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:50.263 LLMUserAggregator#13: User stopped speaking (strategy: ExternalUserTurnStopStrategy#13)
+2026-12-13 00:55:50.277 ToneTTS#13: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:53.394 LLMUserAggregator#14: User stopped speaking (strategy: ExternalUserTurnStopStrategy#14)
+2026-12-13 00:55:53.409 ToneTTS#14: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:56.363 LLMUserAggregator#15: User stopped speaking (strategy: ExternalUserTurnStopStrategy#15)
+2026-12-13 00:55:56.377 ToneTTS#15: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:55:59.329 LLMUserAggregator#16: User stopped speaking (strategy: ExternalUserTurnStopStrategy#16)
+2026-12-13 00:55:59.342 ToneTTS#16: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:56:02.325 LLMUserAggregator#17: User stopped speaking (strategy: ExternalUserTurnStopStrategy#17)
+2026-12-13 00:56:02.338 ToneTTS#17: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:56:05.297 LLMUserAggregator#18: User stopped speaking (strategy: ExternalUserTurnStopStrategy#18)
+2026-12-13 00:56:05.311 ToneTTS#18: Generating TTS [Acme is the priority account this quarter.]
+2026-12-13 00:56:08.350 LLMUserAggregator#19: User stopped speaking (strategy: ExternalUserTurnStopStrategy#19)
+2026-12-13 00:56:08.364 ToneTTS#19: Generating TTS [Acme is the priority account this quarter.]

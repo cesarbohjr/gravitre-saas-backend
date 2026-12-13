@@ -1,0 +1,77 @@
+// SCRATCH ONLY (not committed). Browser-tier, provider-free timing on the post-duck
+// render witness. Not the physical mic-to-speaker gate.
+import { test, expect } from "@playwright/test"
+import { randomBytes } from "node:crypto"
+import { writeFileSync } from "node:fs"
+
+const N = Number(process.env.LAT_N ?? 20)
+const OUT = process.env.LAT_OUT ?? "latency.json"
+const results: any[] = []
+test.use({ bypassCSP: true })
+test.afterAll(() => writeFileSync(OUT, JSON.stringify(results, null, 2)))
+
+for (const arm of ["pcm", "native"]) {
+  for (let i = 1; i <= N; i++) {
+    test(`${arm} trial ${i}`, async ({ page, context }) => {
+      const base = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+      await context.grantPermissions(["microphone"])
+      const q = new URLSearchParams({ transport: "pipecat", ws: base, playback: arm,
+        frameWitness: "1", replyReference: randomBytes(16).toString("hex") })
+      if (arm === "native") q.set("nativeActivation", "muted-element")
+      await page.goto("/e2e/voice-duplex?" + q)
+      const h = page.getByTestId("voice-duplex-harness")
+      await expect(h).toHaveAttribute("data-ready", "true")
+      await page.getByTestId("voice-duplex-start").click()
+      await expect(h).toHaveAttribute("data-session-ready", "true")
+      await page.getByTestId("acoustic-capture-start").click()
+      await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
+      // First audible: wall clock from final transcript submit to first audible witness block.
+      const firstAudibleMs = await page.evaluate(async () => {
+        const hh = window.__voiceDuplexHarness!
+        const t0 = performance.now()
+        hh.submitFinal("Give me the isolated render fixture.")
+        while ((hh.renderedAudibleBlocks?.() ?? 0) === 0) {
+          if (performance.now() - t0 > 10000) return null
+          await new Promise(r => setTimeout(r, 2))
+        }
+        ;(window as any).__t0 = t0
+        return performance.now() - t0
+      })
+      const t0 = await page.evaluate(() => (window as any).__t0)
+      // Interrupt mid-reply once ~35 ms of audible output has rendered.
+      await expect.poll(() => page.evaluate(() => window.__voiceDuplexHarness?.renderedAudibleBlocks?.() ?? 0),
+        { timeout: 10000, intervals: [5] }).toBeGreaterThanOrEqual(12)
+      await page.getByTestId("voice-duplex-interrupt").click()
+      await page.waitForTimeout(1500)
+      await page.getByTestId("acoustic-capture-stop").click()
+      const link = page.getByRole("link", { name: "Save timing manifest" })
+      await expect(link).toBeVisible()
+      const manifest = await link.evaluate(async el => (await fetch((el as HTMLAnchorElement).href)).json())
+      const w = manifest.renderWitness
+      const sr = w.sampleRate
+      const trig = w.triggerFrames.at(-1)
+      let firstAud: number | null = null, lastAudBefore: number | null = null, lastAudAfter: number | null = null
+      let audibleBlocksBeforeTrig = 0
+      for (const win of w.windows) {
+        const b = Buffer.from(win.pcm16, "base64")
+        const s = new Int16Array(b.buffer, b.byteOffset, b.length / 2)
+        const aud = s.some(x => Math.abs(x) > 500)
+        if (!aud) continue
+        // Last audible sample within the block, for sub-block precision.
+        let k = s.length - 1; while (k > 0 && Math.abs(s[k]) <= 500) k--
+        const end = win.startFrame + k
+        if (firstAud === null) firstAud = win.startFrame
+        if (win.startFrame < trig) { lastAudBefore = end; audibleBlocksBeforeTrig++ } else lastAudAfter = end
+      }
+      const residualMs = lastAudAfter === null ? Math.max(0, ((lastAudBefore ?? trig) - trig) / sr * 1000)
+        : (lastAudAfter - trig) / sr * 1000
+      const obs = (manifest.observations ?? []).filter((o: any) => o.monotonic_ms >= t0)
+      const firstOf = (e: string) => { const o = obs.find((x: any) => x.event === e); return o ? o.monotonic_ms - t0 : null }
+      const events = [...new Set(obs.map((o: any) => o.event))]
+      results.push({ firstPcmEnqueueMs: firstOf("pcm_enqueue"), playbackStartedMs: firstOf("playback_started"), events, arm, trial: i, firstAudibleWallMs: firstAudibleMs, interruptResidualMs: residualMs,
+        audibleAfterTrigger: lastAudAfter !== null, audibleBlocksBeforeTrig, sampleRate: sr,
+        truncated: w.truncated, windows: w.windows.length, cancelledReplyId: w.cancelledReplyId })
+      await page.getByTestId("voice-duplex-start").click()
+    })
+  }
+}

@@ -1,0 +1,2 @@
+import base from "./playwright.voice.local.config"
+export default { ...base, testMatch: "**/zz-mic-eot-scratch.spec.ts", reporter: [["line"]] }

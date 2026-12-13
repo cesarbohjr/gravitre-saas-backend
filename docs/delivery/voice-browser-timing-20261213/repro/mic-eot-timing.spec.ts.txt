@@ -1,0 +1,42 @@
+// SCRATCH ONLY (not committed). Mic-PCM path: server "user turn stopped" (log wall clock)
+// to browser first audible post-duck witness block / playback_started (epoch ms, same host clock).
+import { test, expect } from "@playwright/test"
+import { writeFileSync } from "node:fs"
+const N = Number(process.env.LAT_N ?? 20)
+const OUT = process.env.LAT_OUT ?? "mic.json"
+const rows: any[] = []
+test.use({ bypassCSP: true })
+test.afterAll(() => writeFileSync(OUT, JSON.stringify(rows, null, 2)))
+for (let i = 1; i <= N; i++) {
+  test(`mic trial ${i}`, async ({ page, context }) => {
+    const base = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+    await context.grantPermissions(["microphone"])
+    await page.goto(`/e2e/voice-duplex?transport=pipecat&ws=${encodeURIComponent(base)}&frameWitness=1`)
+    const h = page.getByTestId("voice-duplex-harness")
+    await expect(h).toHaveAttribute("data-ready", "true")
+    await page.getByTestId("voice-duplex-start").click()
+    await expect(h).toHaveAttribute("data-session-ready", "true", { timeout: 20000 })
+    await page.getByTestId("acoustic-capture-start").click()
+    await expect(page.getByTestId("acoustic-capture-stop")).toBeEnabled()
+    const firstAudibleEpoch = await page.evaluate(async () => {
+      const hh = window.__voiceDuplexHarness!
+      const t0 = performance.now()
+      while ((hh.renderedAudibleBlocks?.() ?? 0) === 0) {
+        if (performance.now() - t0 > 15000) return null
+        await new Promise(r => setTimeout(r, 2))
+      }
+      return performance.timeOrigin + performance.now()
+    })
+    await page.waitForTimeout(1200)
+    await page.getByTestId("acoustic-capture-stop").click()
+    const link = page.getByRole("link", { name: "Save timing manifest" })
+    await expect(link).toBeVisible()
+    const m = await link.evaluate(async el => (await fetch((el as HTMLAnchorElement).href)).json())
+    const origin = await page.evaluate(() => performance.timeOrigin)
+    const ev = (e: string) => { const o = m.observations.find((x: any) => x.event === e); return o ? origin + o.monotonic_ms : null }
+    rows.push({ trial: i, firstAudibleEpoch, firstTransportAudioEpoch: ev("transport_audio_received"),
+      firstEnqueueEpoch: ev("pcm_enqueue"), playbackStartedEpoch: ev("playback_started"), endEpoch: Date.now() })
+    await page.getByTestId("voice-duplex-start").click()
+    await expect(h).toHaveAttribute("data-active", "false")
+  })
+}
