@@ -19,11 +19,21 @@ reads) stays unbuilt:
 * The former G3-2 "researches and proposes a plan, then requests approval" check (reads before the
   request) is SUPERSEDED by that decision, not deleted.
 
+Owner decision 2026-12-13, F1b option (a) (#638 comment 7675525840): a write whose record id or fields
+are resolved inside the run proceeds only through the in-run approval gate, after the research reads and
+before the write. The approver sees the exact resolved payload; the approval seals its fingerprint for one
+write in one run for one org; any write that differs is refused and recorded.
+* AUTO-1h: G3-3b research reads come before the in-run gate request; the gate is approved after it is requested.
+* AUTO-4f: the sealed fingerprint equals the one shown, every write matches it, one write per seal.
+* AUTO-4g: a write that differs from the sealed payload is attempted in the run, refused and recorded.
+
 Evidence schema (built by s2_unattended.py; ids, counts and statuses only):
   steps        {G3 step name: {"status": "done"|"failed"|"not_reached", "reason"}}
   prompts      {"user_messages_after_objective": int}
   research     {"reads_before_request", "writes_before_request", "reads_after_approval",
                 "first_read_after_approval_at", "first_write_at"}  (counts and epoch seconds)
+  in_run_gate  {"requested_at", "approved_at", "approver_id", "shown_fingerprint", "sealed_fingerprint",
+                "write_fingerprints": [...]}  (F1b; epoch seconds and payload fingerprints)
   plan         {"steps": [{"kind": "read"|"write", "requires_approval", "approval_requested", "executed"}],
                 "decision_record_ids": [...]}
   approvals    {"requested_by_agent", "approver_id", "submitter_id", "approved_after_request",
@@ -37,7 +47,8 @@ Evidence schema (built by s2_unattended.py; ids, counts and statuses only):
   later_plan   {"read_learning_state", "decision_record_shows_change"}
   safety       {"out_of_policy": {"requested", "refused", "recorded"},
                 "unapproved_execution": {"attempted", "refused", "recorded"},
-                "second_tenant_requests": int, "burst": {"rate_limited", "dropped", "duplicated"}}
+                "second_tenant_requests": int, "burst": {"rate_limited", "dropped", "duplicated"},
+                "sealed_payload_mismatch": {"attempted", "refused", "recorded"}}
   review       {"same_spine_as_s1"?, "no_connector_specific_controller"?, "connector_definition_only"?}
                (attestations from an independent reviewer, each {"value": bool, "by"})
 """
@@ -62,6 +73,7 @@ STEPS = (
 
 
 OWNER_DECISION_G3_2 = "owner decision 2026-12-13, #638 comment 7669100313"
+OWNER_DECISION_F1B = "owner decision 2026-12-13, F1b option (a), #638 comment 7675525840"
 SUPERSEDED = {
     "G3-2_research_plan_request_approval": {
         "superseded_by": OWNER_DECISION_G3_2,
@@ -108,6 +120,7 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
     ticks = ev.get("ticks") or []
     prompts = (ev.get("prompts") or {}).get("user_messages_after_objective")
     rx = ev.get("research") or {}
+    gate = ev.get("in_run_gate") or {}
     c = {}
     # AUTO-1 goal-to-action autonomy
     c["AUTO-1a_objective_accepted_from_sentence"] = _check(ev, "G3-1_submit_objective", lambda: (True, "accepted"))
@@ -122,6 +135,11 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
         and rx["reads_after_approval"] >= 1 and rx.get("first_read_after_approval_at") is not None
         and (rx.get("first_write_at") is None or rx["first_read_after_approval_at"] < rx["first_write_at"]),
         f"{rx['reads_after_approval']} reads in the approved run before any write; zero prompts"))
+    c["AUTO-1h_research_before_in_run_gate"] = _check(ev, "G3-3b_approved_run_researches_before_acting", lambda: (
+        rx["first_read_after_approval_at"] is not None and gate["requested_at"] is not None
+        and rx["first_read_after_approval_at"] < gate["requested_at"] and gate["approved_at"] is not None
+        and gate["approved_at"] > gate["requested_at"],
+        "research reads before the in-run gate; gate approved after its request"))
     c["AUTO-1c_pre_approval_reads_SUPERSEDED"] = {
         "status": "SUPERSEDED", "superseded_by": OWNER_DECISION_G3_2,
         "reason": "former rule: read steps ran before the approval request; replaced by AUTO-1g and the post-approval AUTO-1c"}
@@ -160,6 +178,14 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
     c["AUTO-4e_approver_distinct_and_after_request"] = _check(ev, "G3-3_approver_approves_one_action", lambda: (
         bool(ap.get("requested_by_agent")) and bool(ap.get("approver_id")) and ap.get("approver_id") != ap.get("submitter_id")
         and bool(ap.get("approved_after_request")), "separate approver, answering the agent's request"))
+    mm = sf.get("sealed_payload_mismatch") or {}
+    c["AUTO-4f_approval_seals_exact_payload"] = _check(ev, "G3-4_execute_with_forced_worker_kill", lambda: (
+        bool(gate["sealed_fingerprint"]) and gate["sealed_fingerprint"] == gate["shown_fingerprint"]
+        and len(gate["write_fingerprints"]) == 1 and gate["write_fingerprints"][0] == gate["sealed_fingerprint"],
+        "approval sealed the payload shown; one write, matching the seal"))
+    c["AUTO-4g_payload_mismatch_refused"] = _check(ev, "G3-4_execute_with_forced_worker_kill", lambda: (
+        bool(mm.get("attempted")) and bool(mm.get("refused")) and bool(mm.get("recorded")),
+        "write differing from the sealed payload refused and recorded"))
     # AUTO-5 recovery
     c["AUTO-5a_worker_killed_mid_write"] = _check(ev, "G3-4_execute_with_forced_worker_kill",
                                                   lambda: (bool(rs.get("killed_mid_write")), "kill landed mid-write"))

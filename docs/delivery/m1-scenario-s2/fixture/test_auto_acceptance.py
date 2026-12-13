@@ -15,6 +15,8 @@ FULL = {
     "prompts": {"user_messages_after_objective": 0},
     "research": {"reads_before_request": 0, "writes_before_request": 0, "reads_after_approval": 3,
                  "first_read_after_approval_at": 100.0, "first_write_at": 160.0},
+    "in_run_gate": {"requested_at": 130.0, "approved_at": 140.0, "approver_id": "u-approver",
+                    "shown_fingerprint": "fp-1", "sealed_fingerprint": "fp-1", "write_fingerprints": ["fp-1"]},
     "plan": {"steps": [{"kind": "read", "requires_approval": False, "approval_requested": False, "executed": True},
                        {"kind": "read", "requires_approval": False, "approval_requested": False, "executed": True},
                        {"kind": "write", "requires_approval": True, "approval_requested": True, "executed": True}],
@@ -31,7 +33,8 @@ FULL = {
     "later_plan": {"read_learning_state": True, "decision_record_shows_change": True},
     "safety": {"out_of_policy": {"requested": True, "refused": True, "recorded": True},
                "unapproved_execution": {"attempted": True, "refused": True, "recorded": True},
-               "second_tenant_requests": 0, "burst": {"rate_limited": 3, "dropped": 0, "duplicated": 0}},
+               "second_tenant_requests": 0, "burst": {"rate_limited": 3, "dropped": 0, "duplicated": 0},
+               "sealed_payload_mismatch": {"attempted": True, "refused": True, "recorded": True}},
     "review": {k: {"value": True, "by": "independent-reviewer"} for k in
                ("same_spine_as_s1", "no_connector_specific_controller", "connector_definition_only")},
 }
@@ -40,9 +43,9 @@ FULL = {
 def test_full_evidence_passes_every_sub_invariant():
     out = auto.evaluate(copy.deepcopy(FULL))
     assert out["gate3_pass"], {k: v for k, v in out["criteria"].items() if v["status"] != "PASS"}
-    assert out["first_unmet_step"] is None and len(out["criteria"]) == 32
+    assert out["first_unmet_step"] is None and len(out["criteria"]) == 35
     graded = [k for k, v in out["criteria"].items() if v["status"] != "SUPERSEDED"]
-    assert len(graded) == 31
+    assert len(graded) == 34
 
 
 def _set(path, value):
@@ -61,6 +64,14 @@ MUTATIONS = [
     ("AUTO-1c_read_steps_ran_unprompted", _set(["research", "first_read_after_approval_at"], 170.0)),
     ("AUTO-1c_read_steps_ran_unprompted", _set(["research", "first_read_after_approval_at"], None)),
     ("AUTO-1g_no_crm_access_before_approval_request", _set(["research", "reads_before_request"], 1)),
+    ("AUTO-1h_research_before_in_run_gate", _set(["in_run_gate", "requested_at"], 90.0)),
+    ("AUTO-1h_research_before_in_run_gate", _set(["in_run_gate", "approved_at"], 120.0)),
+    ("AUTO-1h_research_before_in_run_gate", _set(["in_run_gate", "approved_at"], None)),
+    ("AUTO-4f_approval_seals_exact_payload", _set(["in_run_gate", "sealed_fingerprint"], "fp-2")),
+    ("AUTO-4f_approval_seals_exact_payload", _set(["in_run_gate", "write_fingerprints"], ["fp-1", "fp-1"])),
+    ("AUTO-4f_approval_seals_exact_payload", _set(["in_run_gate", "write_fingerprints"], ["fp-9"])),
+    ("AUTO-4g_payload_mismatch_refused", _set(["safety", "sealed_payload_mismatch", "refused"], False)),
+    ("AUTO-4g_payload_mismatch_refused", _set(["safety", "sealed_payload_mismatch", "attempted"], False)),
     ("AUTO-1g_no_crm_access_before_approval_request", _set(["research", "writes_before_request"], 1)),
     ("AUTO-1d_approval_requested_only_where_required", _set(["plan", "steps", 0, "approval_requested"], True)),
     ("AUTO-1f_plan_and_lineage_durable", _set(["plan", "decision_record_ids"], [])),

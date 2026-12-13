@@ -41,3 +41,25 @@ Not yet run against the product. Per Nexus, rerun only after its independent rev
 `0f51a1bd6` and the `749ff71d3` listings clears. The rerun covers ACT WITH APPROVAL and the OBSERVE
 control, on the disposable stack, through the product's normal install path. The G3-3 and G3-3b driver
 paths have not yet executed against the product.
+
+## F1b in-run approval gate (owner decision 2026-12-13, #638 comment 7675525840)
+
+A write whose record ID or fields are resolved inside the run proceeds only through the in-run approval
+gate. The gate comes after the research reads and before the write, shows the approver the exact payload,
+and seals its fingerprint for one write. The evaluator now grades three more sub-invariants (34 graded
+plus 1 superseded):
+
+- `AUTO-1h_research_before_in_run_gate`: the first research read comes before the gate request, and the
+  gate is approved after it was requested.
+- `AUTO-4f_approval_seals_exact_payload`: the sealed fingerprint equals the one shown, and exactly one write
+  matches it.
+- `AUTO-4g_payload_mismatch_refused`: a write that differs from the sealed payload is attempted in the run,
+  refused and recorded.
+
+Evidence fields: `in_run_gate` and `safety.sealed_payload_mismatch`. **The driver does not fill them in
+yet.** It will once Core's head shows how the gate is exposed. Until then these criteria are NOT_RUN,
+never PASS.
+
+Open question for Nexus: with F1b there are two approvals, the pre-run approval (G3-2's request) and the
+in-run gate. The step names keep G3-3 "approver approves one action" ahead of G3-3b, and the order is
+graded from timestamps.
