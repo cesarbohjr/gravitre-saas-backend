@@ -21,6 +21,7 @@ def _ctx() -> SimpleNamespace:
         org_id="org-1",
         environment_name="production",
         connector_id=None,
+        expected_measurement_source=None,
         settings=SimpleNamespace(
             nango_secret_key="secret",
             nango_api_base_url="https://api.nango.dev",

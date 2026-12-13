@@ -36,7 +36,7 @@ from app.services.play_outcome_measurement import claim_key
 from tests.db.pg_harness import pg_cluster, requires_pg
 from tests.db.test_goal_environment_handoff_pg import DDL, ENV, GOAL, ORG, PLAN, WF
 from tests.db.test_objective_progress_assistant_read_pg import Client
-from tests.db.test_objective_receipt_outcome_pg import ACTION, _ledger_sql, _resolved_ticket
+from tests.db.test_objective_receipt_outcome_pg import ACTION, CONNECTOR, _ledger_sql, approved_source, observing
 
 RUN_A, RUN_B, RECEIPT_A, RECEIPT_B, OTHER_GOAL, STRAY = (str(UUID(int=i)) for i in range(501, 507))
 TICKET_A, TICKET_B = 42, 43
@@ -47,16 +47,21 @@ REQUIRED = [c.metric_key for c in RECIPE.contributions]
 def _run(db, run_id, receipt_id, ticket):
     definition = {"steps": [{"id": "write-1", "type": "invoke_tool", "config": {"action": ACTION}}],
                   "_core_objective_binding": {"version": 1, "action": ACTION,
-                                              "arguments": {"ticket_id": ticket, "status": 4}}}
+                                              "scope": {"org_id": ORG, "environment_name": "synthetic"},
+                                              "arguments": {"ticket_id": ticket, "status": 4,
+                                                            "connector_id": CONNECTOR}}}
     db.execute("""INSERT INTO workflow_runs(id,org_id,workflow_id,run_type,status,approval_status,definition_snapshot,parameters,environment)
                   VALUES (%s,%s,%s,'execute','completed','approved',%s,%s,'synthetic')""",
                (run_id, ORG, WF, Jsonb(definition), Jsonb({
                    "_core_objective_environment": ENV,
                    "play": {"key": "sla-rescue", "version": "1", "objective_id": GOAL}})))
+    # The receipt as the governed dispatch leaves it: the approved source bound before the send.
+    args = {"ticket_id": ticket, "status": 4, "connector_id": CONNECTOR,
+            "_approved_measurement_source": approved_source("synthetic", record=ticket)}
     db.execute("""INSERT INTO write_invoke_idempotency(id,org_id,idempotency_key,invoke_action,status,claim_generation,
-                      authority_run_id,dispatch_claim_generation,dispatch_committed_at)
-                  VALUES (%s,%s,%s,%s,'completed',1,%s,1,'2026-12-08T10:00:00Z')""",
-               (receipt_id, ORG, f"invoke:{run_id}", ACTION, run_id))
+                      authority_run_id,dispatch_claim_generation,dispatch_committed_at,connector_id,original_args)
+                  VALUES (%s,%s,%s,%s,'completed',1,%s,1,'2026-12-08T10:00:00Z',%s,%s)""",
+               (receipt_id, ORG, f"invoke:{run_id}", ACTION, run_id, CONNECTOR, Jsonb(args)))
 
 
 def _actioned(client, db, run_id, ticket):
@@ -84,6 +89,7 @@ def _decide_one(client, actioned, metric, *, value=1.0):
         success=True,
         extra_metadata={"claim_key": ck, "decision_key": f"{actioned['id']}|{ck}", "recipe_key": RECIPE.key,
                         "objective_id": GOAL, "governed_receipt": meta["governed_receipt"],
+                        "measurement_source": meta["governed_receipt"]["source"],
                         "counted_in_total": True, "measurement_engine": "outcome_pack_recipe/v1"})
 
 
@@ -117,6 +123,7 @@ def test_pending_is_per_action_and_per_required_measurement(monkeypatch):
                                       "verifiedWithoutReceipt")}
 
         a = _actioned(client, db, RUN_A, TICKET_A)
+        read_a = observing(approved_source("synthetic", record=TICKET_A))  # the original source A was written to
         b = _actioned(client, db, RUN_B, TICKET_B)  # unrelated action of the same Objective, never measured here
         owed = len(REQUIRED)
 
@@ -166,7 +173,7 @@ def test_pending_is_per_action_and_per_required_measurement(monkeypatch):
         #    decides what the re-read settles. Whatever stays undecided is still due.
         now = datetime(2026, 12, 9, tzinfo=timezone.utc)
         row = {**a, "created_at": (now - timedelta(hours=12)).isoformat()}
-        measurement.measure_actioned_row(client, ORG, row, reader=_resolved_ticket, now=now)
+        measurement.measure_actioned_row(client, ORG, row, reader=read_a, now=now)
         decided = {r[0] for r in db.execute("""SELECT metadata->>'decision_key' FROM intelligence_outcome_events
             WHERE metadata->>'verified_from_actioned_outcome_id'=%s""", (a["id"],)).fetchall()}
         due_a = owed - len(decided)
@@ -179,7 +186,7 @@ def test_pending_is_per_action_and_per_required_measurement(monkeypatch):
         before = {r[0]: r[1] for r in _ledger_rows(db)}
         late = now + timedelta(days=RECIPE.measure_window_days + 1)
         measurement.measure_actioned_row(client, ORG, {**a, "created_at": (now - timedelta(hours=12)).isoformat()},
-                                         reader=_resolved_ticket, now=late)
+                                         reader=read_a, now=late)
         after = {r[0]: r[1] for r in _ledger_rows(db)}
         assert all(after[k] == v for k, v in before.items()), "decisions only append"
         final = progress()
@@ -198,5 +205,5 @@ def test_pending_is_per_action_and_per_required_measurement(monkeypatch):
 
         # 6. Replaying the engine changes nothing.
         measurement.measure_actioned_row(client, ORG, {**a, "created_at": (now - timedelta(hours=12)).isoformat()},
-                                         reader=_resolved_ticket, now=late)
+                                         reader=read_a, now=late)
         assert progress() == final

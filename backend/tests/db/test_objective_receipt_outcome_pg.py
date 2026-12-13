@@ -28,6 +28,12 @@ from tests.db.test_goal_environment_handoff_pg import DDL, ENV, GOAL, ORG, PLAN,
 RUN, OTHER_RUN, RECEIPT = (str(UUID(int=i)) for i in (201, 202, 203))
 ACTION = "freshservice.tickets.update_status"
 TICKET = 42
+CONNECTOR, ACCOUNT = "qa-freshservice", "fixture-msp"
+
+
+def approved_source(environment: str, account: str = ACCOUNT, record: int = TICKET) -> dict[str, str]:
+    """The original source the governed dispatch binds on the fenced receipt before it sends."""
+    return {"connector_id": CONNECTOR, "environment": environment, "account": account, "record_id": str(record)}
 
 
 def _ledger_sql() -> list[str]:
@@ -35,12 +41,16 @@ def _ledger_sql() -> list[str]:
     unique = [part.strip() + ";" for part in claims.split(";") if "CREATE UNIQUE INDEX" in part]
     dispatch = (MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql").read_text()
     columns = dispatch.split("ALTER TABLE public.write_invoke_idempotency", 1)[1].split(";", 1)[0]
+    # The recovery-context columns (connector and original arguments) the receipt's source is bound in.
+    recovery = (MIGRATIONS / "20261118030000_write_recovery_context.sql").read_text()
+    context = recovery.split("ALTER TABLE public.write_invoke_idempotency", 1)[1].split(";", 1)[0]
     return [
         (MIGRATIONS / "20260701170000_intelligence_outcome_events.sql").read_text(),
         *unique,
         (MIGRATIONS / "20261212090000_objective_actioned_receipt_unique.sql").read_text(),
         (MIGRATIONS / "20261016032018_write_invoke_idempotency.sql").read_text(),
-        "ALTER TABLE public.write_invoke_idempotency" + columns + ";",
+        "ALTER TABLE public.write_invoke_idempotency" + columns + ";"
+        " ALTER TABLE public.write_invoke_idempotency" + context + ";",
     ]
 
 
@@ -122,6 +132,22 @@ def _resolved_ticket(_recipe, record_id, _windows):
                                    "stats": {"resolved_at": "2026-12-08T12:00:00Z"}}}, "baseline": None}
 
 
+def observing(observed: dict[str, str]):
+    """The fixture re-read as the receipt-bound reader returns it: with the source it actually read.
+
+    The fixture provider reports its own identity (``observed``), never the expected source the
+    measurement asked for, so a different connector, environment, account or record stays a mismatch.
+    """
+    from app.services.approved_measurement_source import READ_EXPECTED_SOURCE
+
+    def read(recipe, record_id, windows):
+        record = _resolved_ticket(recipe, record_id, windows)
+        if windows.get(READ_EXPECTED_SOURCE) is not None:
+            record["measurement_source"] = dict(observed)
+        return record
+    return read
+
+
 RECEIPT_STATES = {
     # case: (status, claim_generation, dispatch_claim_generation, dispatch_committed_at, authority run)
     "receipted": ("completed", 1, 1, "2026-12-08T10:00:00Z", RUN),
@@ -130,6 +156,10 @@ RECEIPT_STATES = {
     "not_completed": ("in_progress", 1, 1, "2026-12-08T10:00:00Z", RUN),
     "other_run_receipt": ("completed", 1, 1, "2026-12-08T10:00:00Z", OTHER_RUN),
     "bound_record_mismatch": ("completed", 1, 1, "2026-12-08T10:00:00Z", RUN),
+    # A committed receipt with no approved source bound on it, and one whose source the re-read
+    # does not match: both stay fail-closed (no measurement decision, no credit).
+    "receipt_without_source": ("completed", 1, 1, "2026-12-08T10:00:00Z", RUN),
+    "observed_source_mismatch": ("completed", 1, 1, "2026-12-08T10:00:00Z", RUN),
 }
 
 
@@ -148,7 +178,9 @@ def test_objective_credit_requires_same_run_durable_receipt(case, monkeypatch):
         bound = TICKET + 1 if case == "bound_record_mismatch" else TICKET
         definition = {"steps": [{"id": "write-1", "type": "invoke_tool", "config": {"action": ACTION}}],
                       "_core_objective_binding": {"version": 1, "action": ACTION,
-                                                  "arguments": {"ticket_id": bound, "status": 4}}}
+                                                  "scope": {"org_id": ORG, "environment_name": "synthetic"},
+                                                  "arguments": {"ticket_id": bound, "status": 4,
+                                                                "connector_id": CONNECTOR}}}
         db.execute("""INSERT INTO workflow_runs(id,org_id,workflow_id,run_type,status,approval_status,definition_snapshot,parameters,environment)
                       VALUES (%s,%s,%s,'execute','completed','approved',%s,%s,'synthetic')""",
                    (RUN, ORG, WF, Jsonb(definition), Jsonb({
@@ -156,10 +188,16 @@ def test_objective_credit_requires_same_run_durable_receipt(case, monkeypatch):
                        "play": {"key": "sla-rescue", "version": "1", "objective_id": GOAL}})))
         if case != "no_receipt":
             state, generation, dispatched, committed_at, authority = RECEIPT_STATES[case]
+            # The recovery context the governed dispatch binds before it sends: the connector and the
+            # write arguments, with the approved measurement source (unless this case leaves it out).
+            original_args = {"ticket_id": TICKET, "status": 4, "connector_id": CONNECTOR}
+            if case != "receipt_without_source":
+                original_args["_approved_measurement_source"] = approved_source("synthetic")
             db.execute("""INSERT INTO write_invoke_idempotency(id,org_id,idempotency_key,invoke_action,status,claim_generation,
-                              authority_run_id,dispatch_claim_generation,dispatch_committed_at)
-                          VALUES (%s,%s,'invoke:fixture',%s,%s,%s,%s,%s,%s)""",
-                       (RECEIPT, ORG, ACTION, state, generation, authority, dispatched, committed_at))
+                              authority_run_id,dispatch_claim_generation,dispatch_committed_at,connector_id,original_args)
+                          VALUES (%s,%s,'invoke:fixture',%s,%s,%s,%s,%s,%s,%s,%s)""",
+                       (RECEIPT, ORG, ACTION, state, generation, authority, dispatched, committed_at, CONNECTOR,
+                        Jsonb(original_args)))
 
         client = Client(db)
         monkeypatch.setattr("app.services.cognitive_metrics.get_org_metric_semantics", lambda *_: {})
@@ -175,10 +213,18 @@ def test_objective_credit_requires_same_run_durable_receipt(case, monkeypatch):
                                  WHERE metadata->>'verification_state'='ACTIONED' ORDER BY created_at""").fetchall()
             return [r[0] for r in rows]
 
+        # The fixture provider's identity: the approved source, or another account for the mismatch case.
+        observed = observing(approved_source("synthetic", "other-msp" if case == "observed_source_mismatch" else ACCOUNT))
+        reads = []
+
+        def reader(recipe, record_id, windows):
+            reads.append(record_id)
+            return observed(recipe, record_id, windows)
+
         def measure(row):
             now = datetime(2026, 12, 9, tzinfo=timezone.utc)
             row = {**row, "created_at": (now - timedelta(hours=12)).isoformat()}
-            return measurement.measure_actioned_row(client, ORG, row, reader=_resolved_ticket, now=now)
+            return measurement.measure_actioned_row(client, ORG, row, reader=reader, now=now)
 
         def progress():
             return composer.objective_progress(client, ORG, GOAL)
@@ -189,6 +235,27 @@ def test_objective_credit_requires_same_run_durable_receipt(case, monkeypatch):
         # Dispatch is not an outcome: before measurement nothing is credited.
         before = progress()
         assert before["attributedToObjective"] == {} and before["actionsAwaitingVerification"] == 1
+
+        if case in {"receipt_without_source", "observed_source_mismatch"}:
+            receipt = meta["governed_receipt"]
+            assert meta["objective_credit_basis"] == "durable_receipt"
+            assert (receipt["receiptId"], receipt["runId"], receipt["action"]) == (RECEIPT, RUN, ACTION)
+            if case == "receipt_without_source":
+                assert "source" not in receipt
+            else:
+                assert receipt["source"] == approved_source("synthetic")
+            # Missing or mismatched source evidence never falls back: nothing is decided or credited.
+            summary = measure(first)
+            # Without an approved source there is no read at all (never the default connector).
+            assert reads == ([] if case == "receipt_without_source" else [str(TICKET)])
+            assert (summary.verified, summary.failed, summary.inconclusive) == (0, 0, 0), summary.as_dict()
+            assert summary.pending >= 1 and all(
+                e["message"].endswith("approved measurement source unavailable") for e in summary.exceptions)
+            assert not db.execute("""SELECT 1 FROM intelligence_outcome_events
+                WHERE metadata->>'verification_state'='VERIFIED SUCCESS'""").fetchall()
+            after = progress()
+            assert after["attributedToObjective"] == {} and after["actionsAwaitingVerification"] == 1
+            return
 
         summary = measure(first)
         assert summary.verified >= 1, summary.as_dict()
@@ -201,7 +268,9 @@ def test_objective_credit_requires_same_run_durable_receipt(case, monkeypatch):
             receipt = meta["governed_receipt"]
             assert meta["objective_credit_basis"] == "durable_receipt"
             assert (receipt["receiptId"], receipt["runId"], receipt["action"]) == (RECEIPT, RUN, ACTION)
+            assert receipt["source"] == approved_source("synthetic")
             assert all(v["metadata"]["governed_receipt"] == receipt for v in verified)
+            assert all(v["metadata"]["measurement_source"] == receipt["source"] for v in verified)
             credited = after["attributedToObjective"]
             assert credited.get("tickets_resolved_within_sla") == 1.0 and credited.get("tickets_rescued") == 1.0
             assert after["verifiedWithoutReceipt"] == 0
@@ -231,16 +300,28 @@ def test_objective_credit_requires_same_run_durable_receipt(case, monkeypatch):
 def test_receipt_reference_copied_to_another_run_earns_nothing():
     from app.services.objective_outcome_receipts import credit_objective_results
 
-    receipt = {"receiptId": RECEIPT, "runId": RUN, "action": ACTION}
+    source = approved_source("synthetic")
+    receipt = {"receiptId": RECEIPT, "runId": RUN, "action": ACTION, "source": source}
     action = {"id": "act-1", "workflow_run_id": RUN,
               "metadata": {"objective_id": GOAL, "verification_state": "ACTIONED", "governed_receipt": receipt}}
     meta = {"objective_id": GOAL, "verification_state": "VERIFIED SUCCESS", "counted_in_total": True,
             "metric_key": "tickets_rescued", "delta_value": 1, "governed_receipt": receipt,
+            "measurement_source": source,
             "verified_from_actioned_outcome_id": "act-1", "decision_key": "act-1|tickets_rescued"}
     own = credit_objective_results([action, {"id": "v-1", "workflow_run_id": RUN, "metadata": meta}], GOAL)
     copied = credit_objective_results([action, {"id": "v-2", "workflow_run_id": OTHER_RUN, "metadata": meta}], GOAL)
     assert own["attributedToObjective"] == {"tickets_rescued": 1.0}
     assert copied["attributedToObjective"] == {} and copied["verifiedWithoutReceipt"] == 1
+    # The same run's own receipt still earns nothing without the approved source on it,
+    # or when the measured source is not that approved source.
+    bare = {k: v for k, v in receipt.items() if k != "source"}
+    unsourced_action = {**action, "metadata": {**action["metadata"], "governed_receipt": bare}}
+    unsourced = credit_objective_results(
+        [unsourced_action, {"id": "v-4", "workflow_run_id": RUN, "metadata": {**meta, "governed_receipt": bare}}], GOAL)
+    assert unsourced["attributedToObjective"] == {} and unsourced["verifiedWithoutReceipt"] == 1
+    other = credit_objective_results([action, {"id": "v-5", "workflow_run_id": RUN, "metadata": {
+        **meta, "measurement_source": approved_source("synthetic", "other-msp")}}], GOAL)
+    assert other["attributedToObjective"] == {} and other["verifiedWithoutReceipt"] == 1
     # A verified row with no ACTIONED action of this Objective behind it earns nothing.
     orphan = credit_objective_results([{"id": "v-3", "workflow_run_id": RUN, "metadata": meta}], GOAL)
     assert orphan["attributedToObjective"] == {} and orphan["verifiedWithoutReceipt"] == 0
