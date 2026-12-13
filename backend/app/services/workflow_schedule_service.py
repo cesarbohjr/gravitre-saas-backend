@@ -84,6 +84,23 @@ def schedule_run_exists_for_window(
     return bool(result.data)
 
 
+def _window_taken_by_another_dispatch(client: Any, org_id: str, schedule_id: str, window_key: str) -> bool:
+    """After a failed start: did a concurrent dispatch create this window's run?
+
+    The window check and the run insert are separate statements, so two dispatchers can both pass
+    the check; workflow_runs_schedule_window_uidx refuses the second insert. That refusal is an
+    idempotent skip, not a dispatch error. A failed lookup keeps today's error result.
+    """
+    try:
+        return schedule_run_exists_for_window(client, org_id, schedule_id, window_key)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _idempotent_skip(schedule_id: str, window_key: str) -> dict[str, Any]:
+    return {"schedule_id": schedule_id, "status": "skipped", "reason": "idempotent", "window": window_key}
+
+
 def _advance_schedule(
     client: Any,
     schedule: dict[str, Any],
@@ -151,12 +168,7 @@ def dispatch_single_schedule(
 
     if schedule_run_exists_for_window(client, org_id, schedule_id, window_key):
         _advance_schedule(client, schedule, now=now, last_run_at=None, updated_by=actor_id)
-        return {
-            "schedule_id": schedule_id,
-            "status": "skipped",
-            "reason": "idempotent",
-            "window": window_key,
-        }
+        return _idempotent_skip(schedule_id, window_key)
 
     run_actor = str(schedule.get("created_by") or actor_id)
     parameters = {"schedule_window": window_key}
@@ -181,6 +193,9 @@ def dispatch_single_schedule(
             "window": window_key,
         }
     except HTTPException as exc:
+        if _window_taken_by_another_dispatch(client, org_id, schedule_id, window_key):
+            _advance_schedule(client, schedule, now=now, last_run_at=None, updated_by=actor_id)
+            return _idempotent_skip(schedule_id, window_key)
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
         logger.warning(
             "workflow_schedule_dispatch_failed schedule_id=%s org_id=%s detail=%s",
@@ -196,6 +211,9 @@ def dispatch_single_schedule(
             "window": window_key,
         }
     except Exception as exc:  # noqa: BLE001
+        if _window_taken_by_another_dispatch(client, org_id, schedule_id, window_key):
+            _advance_schedule(client, schedule, now=now, last_run_at=None, updated_by=actor_id)
+            return _idempotent_skip(schedule_id, window_key)
         msg = str(exc)[:500]
         logger.warning(
             "workflow_schedule_dispatch_failed schedule_id=%s org_id=%s error=%s",
