@@ -502,7 +502,7 @@ async def run_play(
     return await _run_play(play_key, body, member, environment_name, settings)
 
 
-def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | None) -> dict[str, str]:
+def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | None, client: Any = None) -> dict[str, str]:
     """Plan revision and decision ids for this run, or a refusal.
 
     Only an Objective execution carries them, so a manual Play run cannot attach
@@ -528,6 +528,15 @@ def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | Non
         raise ObjectiveClaimConflict("Plan revision does not match the Objective claim")
     lineage = {"plan_revision_id": objective_claim.revision}
     if body.decision_id is not None:
+        from app.services.objective_decision_lineage import (
+            UNRESOLVED_DETAIL,
+            plan_decision_resolves,
+        )
+
+        if not plan_decision_resolves(client, org_id=objective_claim.org_id,
+                                      environment_id=objective_claim.environment_id,
+                                      revision_id=objective_claim.revision, decision_id=body.decision_id):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
         lineage["decision_id"] = body.decision_id
     return lineage
 
@@ -549,7 +558,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         return {"playRunId": row["id"], "status": row.get("status"),
                 "objectiveReplay": True, "executionAuthority": "canonical_workflow_runtime"}
 
-    lineage = _run_lineage(body, objective_claim)
+    lineage = _run_lineage(body, objective_claim, client)
     if objective_claim is not None:
         if (objective_claim.org_id != org_id or objective_claim.actor_id != user.get("user_id")
                 or objective_claim.objective_id != body.objective_id

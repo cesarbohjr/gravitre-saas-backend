@@ -156,8 +156,11 @@ def test_registered_execute_requires_exact_prepared_revision(monkeypatch):
         assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
         assert http.post(url,json={"revisionId":scope.revision_id,"decisionId":"not-a-uuid"}).status_code == 422
         assert http.post(url,json={"revisionId":scope.revision_id,"decisionId":DECISION.upper()}).status_code == 422
+        # A decision that does not resolve to this revision is refused before any claim.
+        refused = http.post(url,json={"revisionId":scope.revision_id,"decisionId":DECISION})
+        assert refused.status_code == 422, refused.text
         assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
-        response = http.post(url,json={"revisionId":scope.revision_id,"decisionId":DECISION})
+        response = http.post(url,json={"revisionId":scope.revision_id})
         assert response.status_code == 200, response.text
         assert response.json()["started"] == ["sla-rescue"], response.text
         assert response.json()["steps"][0]["runStatus"] == "awaiting_approval"
@@ -167,12 +170,11 @@ def test_registered_execute_requires_exact_prepared_revision(monkeypatch):
         assert row[3] == reviewed["definition"] and row[4]["approval_scope"]["definition_digest"] == digest
         # ID carry-through: the plan revision is the claim's, the decision is the planner's.
         assert {k: row[4]["play"].get(k) for k in ("objective_id", "plan_revision_id", "decision_id")} == {
-            "objective_id": GOAL, "plan_revision_id": scope.revision_id, "decision_id": DECISION}
+            "objective_id": GOAL, "plan_revision_id": scope.revision_id, "decision_id": None}
         meta, = db.execute("SELECT metadata FROM play_runs").fetchone()
-        assert (meta["objective_id"], meta["plan_revision_id"], meta["decision_id"]) == (GOAL, scope.revision_id, DECISION)
+        assert (meta["objective_id"], meta["plan_revision_id"], meta.get("decision_id")) == (GOAL, scope.revision_id, None)
         from app.services.objective_outcome_receipts import receipt_lineage
-        assert receipt_lineage(row[3], row[4]) == {
-            "objectiveId": GOAL, "planRevisionId": scope.revision_id, "decisionId": DECISION}
+        assert receipt_lineage(row[3], row[4]) == {"objectiveId": GOAL, "planRevisionId": scope.revision_id}
         replay = http.post(url,json={"revisionId":scope.revision_id})
         assert replay.json()["steps"][0]["state"] == "existing_execution", replay.text
         assert db.execute("SELECT (SELECT count(*) FROM workflow_runs),(SELECT count(*) FROM write_invoke_idempotency)").fetchone() == (1,0)

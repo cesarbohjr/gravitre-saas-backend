@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from app.routers.goals import ObjectiveExecuteRequest
 from app.routers.plays import RunPlayRequest, _run_lineage
+from app.services import objective_decision_lineage as lineage_mod
 from app.services import objective_outcome_receipts as receipts
 from app.services.objective_execution_scope import ObjectiveClaimConflict
 
@@ -19,7 +20,8 @@ RECEIPT = {"receiptId": str(UUID(int=4)), "runId": str(UUID(int=5)), "action": "
 
 
 def _claim(revision=REVISION):
-    return SimpleNamespace(revision=revision, objective_id=OBJECTIVE)
+    return SimpleNamespace(revision=revision, objective_id=OBJECTIVE, org_id=str(UUID(int=10)),
+                           environment_id=str(UUID(int=11)))
 
 
 def _body(**ids):
@@ -28,9 +30,31 @@ def _body(**ids):
 
 # --- run lineage ---------------------------------------------------------------
 
-def test_objective_run_carries_claim_revision_and_decision():
-    assert _run_lineage(_body(planRevisionId=REVISION, decisionId=DECISION), _claim()) == {
+ORG = str(UUID(int=10))
+ENVIRONMENT = str(UUID(int=11))
+
+
+def test_resolved_decision_is_carried_and_resolved_against_the_claims_own_scope(monkeypatch):
+    seen = []
+    def resolves(client, **scope):
+        seen.append(scope)
+        return True
+    monkeypatch.setattr(lineage_mod, "plan_decision_resolves", resolves)
+    # No revision in the request: the resolver must take the claim's.
+    assert _run_lineage(_body(decisionId=DECISION), _claim()) == {
         "plan_revision_id": REVISION, "decision_id": DECISION}
+    assert seen == [{"org_id": ORG, "environment_id": ENVIRONMENT, "revision_id": REVISION, "decision_id": DECISION}]
+
+
+@pytest.mark.parametrize("case", ["unknown_uuid", "other_org_decision", "other_revision_decision"])
+def test_unresolved_decision_is_refused(case):
+    # No persisted decision is bound to a plan revision yet, so none resolves:
+    # an unknown id, another org's decision and another revision's decision are all refused.
+    decision = {"unknown_uuid": str(UUID(int=77)), "other_org_decision": DECISION,
+                "other_revision_decision": "9b2e1c3d-4f5a-4b6c-8d7e-0f1a2b3c4d5e"}[case]
+    with pytest.raises(HTTPException) as exc:
+        _run_lineage(_body(decisionId=decision), _claim())
+    assert exc.value.status_code == 422
 
 
 def test_objective_run_without_supplied_ids_still_records_claim_revision():

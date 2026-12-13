@@ -670,6 +670,17 @@ async def execute_objective(
     prepared = (plan.get("estimated_impact") or {}).get("bindingDispatchable") is False
     if selected is not None and (not prepared or selected != plan.get("id")):
         raise HTTPException(status_code=409, detail="Prepared Objective revision changed")
+    decision_id = body.decision_id if body else None
+    if decision_id is not None:
+        from app.services.objective_decision_lineage import (
+            UNRESOLVED_DETAIL,
+            plan_decision_resolves,
+        )
+
+        # Lineage feeds attribution: a decision must be this revision's own, or nothing is written.
+        if not plan_decision_resolves(client, org_id=org, environment_id=environment_id,
+                                      revision_id=str(plan.get("id") or ""), decision_id=decision_id):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
     if prepared and selected is None:
         return {"objectiveId": objective_id, "started": [], "steps": [{
             "state": "clarification_required",
@@ -701,7 +712,7 @@ async def execute_objective(
                     objectiveId=objective_id,
                     capabilityVendors=request["capabilityVendors"],
                     planRevisionId=claim.revision,
-                    decisionId=body.decision_id if body else None,
+                    decisionId=decision_id,
                 ),
                 member=member,
                 environment_name=environment_name,
