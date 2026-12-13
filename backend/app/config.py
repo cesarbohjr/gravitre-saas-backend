@@ -118,6 +118,14 @@ class Settings(BaseSettings):
             "DOMAIN_ADAPTIVE_LEARNING_ENABLED", "domain_adaptive_learning_enabled"
         ),
     )
+    # NEXUS-DG-001: bounded outcome models learn only from verified,
+    # receipt-bound decision outcomes. Off keeps the existing source.
+    nexus_verified_outcome_admission: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "NEXUS_VERIFIED_OUTCOME_ADMISSION", "nexus_verified_outcome_admission"
+        ),
+    )
     audio_transcription_model: str = Field(
         default="gpt-4o-mini-transcribe",
         validation_alias=AliasChoices(

@@ -35,10 +35,16 @@ async def train_bounded_outcome_model(org_id: str, model_name: str, *, settings:
     from app.ml.model_catalog import get_model_instance
 
     active = settings or get_settings()
-    rows = await asyncio.to_thread(_measured_revenue, org_id, active)
+    verified_only = bool(getattr(active, "nexus_verified_outcome_admission", False))
+    if verified_only:
+        from app.ml.verified_outcome_admission import read_verified_decision_outcomes
+        rows = await asyncio.to_thread(read_verified_decision_outcomes, org_id, active)
+    else:
+        rows = await asyncio.to_thread(_measured_revenue, org_id, active)
     required = 500 if model_name == "world_model" else 100
     if len(rows) < required:
-        return {"trained": False, "reason": "insufficient_measured_revenue_outcomes", "current": len(rows), "required": required}
+        reason = "insufficient_verified_decision_outcomes" if verified_only else "insufficient_measured_revenue_outcomes"
+        return {"trained": False, "reason": reason, "current": len(rows), "required": required}
     if model_name == "world_model":
         if (rows[-1]["measured"] - rows[0]["measured"]).days < 180:
             return {"trained": False, "reason": "six_months_measured_history_required"}
@@ -50,7 +56,8 @@ async def train_bounded_outcome_model(org_id: str, model_name: str, *, settings:
         labels = [row["after"]-row["before"] for row in rows]
     elif model_name == "agentic_planning":
         inputs = [{"action": row["action_type"], "deal_amount_before": row["before"]} for row in rows]
-        labels = [int(row["after"] > row["before"]) for row in rows]
+        # A verified decision is the label when admission is verified-only.
+        labels = [int(row["verified_success"]) if verified_only else int(row["after"] > row["before"]) for row in rows]
     else:
         raise ValueError("Unsupported bounded outcome model")
     instance = get_model_instance(model_name)
@@ -64,6 +71,7 @@ async def train_bounded_outcome_model(org_id: str, model_name: str, *, settings:
         description="Org-local observed deal_amount outcomes; advisory, not causal proof",
     )
     return {**registration_summary(registration), "metric_name": "deal_amount",
+            "learning_source": "verified_decision_outcomes" if verified_only else "measured_revenue",
             "causal_proof": False, "training_samples": metrics.training_samples}
 
 

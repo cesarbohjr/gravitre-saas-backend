@@ -427,18 +427,18 @@
       ],
       "gate": "FAIL",
       "owner_approval": null,
-      "rationale": "train_catalog_model -> register_trained_artifact_detailed admits outcomes not bound to a governed decision and deploys the first version (strict xfail in tests/ml/test_nexus_learning_admission.py). Learning admission must refuse unbound outcomes."
+      "rationale": "train_catalog_model -> register_trained_artifact_detailed admits outcomes not bound to a governed decision and deploys the first version (strict xfail in tests/ml/test_nexus_learning_admission.py). A verified-only admission path exists (app.ml.verified_outcome_admission: source-of-record VERIFIED SUCCESS/FAILURE bound to the ACTIONED row's governed receipt and run; tests/ml/test_nexus_verified_outcome_admission.py), behind nexus_verified_outcome_admission, default off. The gate stays FAIL until the owner enables it, because the default still admits unbound outcomes."
     },
     {
       "id": "world_model",
       "registry": "ml_catalog",
       "declared_status": "planned",
       "source": "app.ml.world_models",
-      "audited_state": "unverified",
+      "audited_state": "partial",
       "decision_adapter": null,
       "influence_evidence": [],
-      "learning_disposition": "unverified",
-      "learner": null,
+      "learning_disposition": "learner_update",
+      "learner": "app.ml.world_models",
       "runtime_callers": [
         "app/ai_architecture_registry.py",
         "app/routers/admin_intelligence.py",
@@ -446,9 +446,9 @@
         "app/services/long_horizon_policy_service.py",
         "app/services/ml_upgrade_service.py"
       ],
-      "gate": "BLOCKED",
+      "gate": "FAIL",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Trained automatically by the same bounded outcome path as agentic_planning (AUTOMATIC_MODELS, _measured_revenue from agent_action_outcomes, correlational and unbound). No decision influence evidence yet. A verified-only admission path exists (app.ml.verified_outcome_admission: source-of-record VERIFIED SUCCESS/FAILURE bound to the ACTIONED row's governed receipt and run; tests/ml/test_nexus_verified_outcome_admission.py), behind nexus_verified_outcome_admission, default off. The gate stays FAIL until the owner enables it, because the default still admits unbound outcomes."
     },
     {
       "id": "domain_specific_llm",

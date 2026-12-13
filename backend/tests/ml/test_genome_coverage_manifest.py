@@ -105,7 +105,8 @@ def test_false_gate_closed_claim_fails(manifest):
 
 
 def test_known_defects_stay_recorded(manifest):
-    assert entry(manifest, "ml_catalog", "agentic_planning")["gate"] == "FAIL"
+    for model in ("agentic_planning", "world_model"):  # unbound learning admitted by default
+        assert entry(manifest, "ml_catalog", model)["gate"] == "FAIL"
     for registry in ("ml_catalog", "architecture_registry"):
         gated = entry(manifest, registry, "federated_learning")
         assert gated["audited_state"] == "intentionally_gated" and gated["gate"] == "BLOCKED"
