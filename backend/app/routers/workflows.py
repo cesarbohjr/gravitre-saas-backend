@@ -2974,6 +2974,16 @@ async def approve_run(
     run_id_str = str(run_id)
     client = get_supabase_client(settings)
     require_feature(get_plan_for_org(client, org_id), "approvals")
+    # Membership first, so a revoked member cannot probe whether a run exists.
+    try:
+        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
+    except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
+        logger.error("approve_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Role validation failed",
+        ) from e
     run = get_run_with_steps(client, org_id, run_id_str, environment_name)
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
@@ -2987,15 +2997,6 @@ async def approve_run(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Run is not pending approval",
         )
-    try:
-        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
-    except PolicyResolutionError as e:
-        _refuse_if_not_member(e)
-        logger.error("approve_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Role validation failed",
-        ) from e
 
     if not has_capability(client, org_id, role, "approve_writes"):
         raise HTTPException(
@@ -3200,6 +3201,16 @@ async def reject_run(
     run_id_str = str(run_id)
     client = get_supabase_client(settings)
     require_feature(get_plan_for_org(client, org_id), "approvals")
+    # Membership first, so a revoked member cannot probe whether a run exists.
+    try:
+        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
+    except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
+        logger.error("reject_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Role validation failed",
+        ) from e
     run = get_run_with_steps(client, org_id, run_id_str, environment_name)
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
@@ -3213,15 +3224,6 @@ async def reject_run(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Run is not pending approval",
         )
-    try:
-        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
-    except PolicyResolutionError as e:
-        _refuse_if_not_member(e)
-        logger.error("reject_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Role validation failed",
-        ) from e
 
     if not has_capability(client, org_id, role, "approve_writes"):
         raise HTTPException(
@@ -3309,19 +3311,7 @@ def resume_graph_run(
     run_id_str = str(run_id)
     client = get_supabase_client(settings)
     require_feature(get_plan_for_org(client, org_id), "approvals")
-    run = get_run_with_steps(client, org_id, run_id_str, environment_name)
-    if not run:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
-    if run.get("run_type") != RUN_TYPE_EXECUTE:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Run is not an execute run",
-        )
-    if run.get("status") != RUN_STATUS_AWAITING_APPROVAL:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Run is not awaiting in-graph approval",
-        )
+    # Membership first, so a revoked member cannot probe whether a run exists.
     try:
         role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
@@ -3336,6 +3326,19 @@ def resume_graph_run(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Role validation failed",
         ) from e
+    run = get_run_with_steps(client, org_id, run_id_str, environment_name)
+    if not run:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    if run.get("run_type") != RUN_TYPE_EXECUTE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Run is not an execute run",
+        )
+    if run.get("status") != RUN_STATUS_AWAITING_APPROVAL:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Run is not awaiting in-graph approval",
+        )
 
     if not has_capability(client, org_id, role, "approve_writes"):
         raise HTTPException(

@@ -159,3 +159,18 @@ def test_assistant_execute_shows_the_structured_refusal_message(monkeypatch):
     monkeypatch.setattr(wf, "_execute_workflow_with_context", refuse)
     out = assistant_tools.tool_execute_workflow("org-1", "hygiene", SETTINGS, user_id="user-revoked")
     assert out == {"error": "workflow_execute_failed", "message": "You are no longer a member of this workspace."}
+
+
+@pytest.mark.parametrize("route", ["approve", "reject", "resume"])
+def test_membership_is_checked_before_the_run_lookup(env, route):
+    """A revoked member learns nothing about whether the run exists (Nexus low)."""
+    env.run = None  # an unknown run would be a 404 if it were looked up first
+    with pytest.raises(HTTPException) as exc:
+        if route == "resume":
+            wf.resume_graph_run(uuid4(), SimpleNamespace(decision="approve", comment=None, node_id=None),
+                                USER, "org-1", "production", SETTINGS)
+        else:
+            fn = wf.approve_run if route == "approve" else wf.reject_run
+            asyncio.run(fn(uuid4(), SimpleNamespace(comment=None), USER, "org-1", "production", SETTINGS))
+    _refused(exc)
+    assert "run_lookup" not in env.side_effects

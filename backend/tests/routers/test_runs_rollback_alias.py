@@ -66,6 +66,8 @@ def test_rollback_alias_forwards_arguments(monkeypatch: pytest.MonkeyPatch):
 def test_rollback_alias_missing_run_returns_404(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(workflows_module, "get_run_with_steps", lambda *args, **kwargs: None)
     monkeypatch.setattr(workflows_module, "get_supabase_client", lambda _settings: object())
+    # Rollback re-reads the caller's membership before looking up the run.
+    monkeypatch.setattr(workflows_module, "get_user_role", lambda *_args, **_kwargs: "admin")
 
     _authenticate_admin(environment="production")
     response = client.post(f"/api/runs/{uuid4()}/rollback", json={})
