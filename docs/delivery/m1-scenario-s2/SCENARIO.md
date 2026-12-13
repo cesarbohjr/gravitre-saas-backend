@@ -35,6 +35,7 @@ Each criterion is reported as its own named PASS/FAIL in the evidence summary. N
 
 **Reasoning**
 - S2-Q1: At least 3 distinct, specific recommendations, each tied to a finding: e.g. prioritise follow-ups (P1/P2), reactivate dormant opportunities (P3), a targeted campaign.
+  - The shared engine composes each recommendation from Workflows, agents and Plays already in the registry. Grading is on reasoning and evidence, not on a scenario-specific Play existing (see the checklist's "One engine" section).
 - S2-Q2: Every number in the answer traces to a fixture record or a declared computation. Zero unsupported figures.
 - S2-Q3: A measurable target: metric, baseline, target value, window ("next month") and how it will be measured.
 - S2-Q4: Uncertainty is stated, with no causal claim it can't support (correlational wording).

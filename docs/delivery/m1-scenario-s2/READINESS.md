@@ -30,7 +30,7 @@ The governed loop (metric contract, Plays checked against the org's connectors, 
 
 | Capability | Verdict | Evidence | First missing piece |
 |---|---|---|---|
-| Candidate actions | OPERATIONAL once a metric is known | composer `:601-673, 815-846`; sales Plays in `sales_pipeline.py` and `growth_pipeline.py` | No dormant-opportunity reactivation Play and no targeted-campaign Play |
+| Candidate actions | OPERATIONAL once a metric is known | composer `:601-673, 815-846`; sales Plays in `sales_pipeline.py` and `growth_pipeline.py` | Composition from what the shared registry already discovers. No scenario-specific Plays: if a strategy needs a capability that doesn't exist, the gap is closed in the shared engine. |
 | Evidence and measurable target | PARTIAL | composer `:409-435` (`metricKey`, baseline, target, period); a step's `why` is fixed Play text (`:831`) | Cited data points; a dated window; a baseline from CRM history |
 | Ranking with explanation (Nexus) | FIXTURE ONLY | `pending_goal_recommendation.py:25-26`; set only in tests | Production reviewer wiring (Integration implements it, Nexus reviews it) |
 
@@ -45,20 +45,21 @@ The governed loop (metric contract, Plays checked against the org's connectors, 
 
 **Tests:** none exercise an open "increase sales" objective. The closest are `tests/outcome_packs/test_outcome_pack_objectives.py:14-47` and `test_objective_parity.py:270-292`. Both plan on an in-memory store with connectors patched in, and neither executes.
 
-## Ownership of the gaps
-- **Core:**
+## Ownership of the gaps (Master Plan split)
+Superseded on 2026-12-13 by the compliance audit (`docs/delivery/m1-spine-compliance-audit.md`). Every gap is closed in the shared engine; none is closed by scenario-specific code.
+- **Nexus (decision side):**
   - open-goal intake;
-  - CRM baseline read and trend analysis;
-  - planner-invoked research;
-  - evidence-cited recommendations and targets;
-  - the missing Plays;
-  - connector-independent input binding;
-  - per-objective scheduled or event-driven monitoring;
-  - outcome-driven replan;
-  - recovery defaults.
+  - planning-time research and CRM history through the shared capability spine;
+  - evidence-cited strategy comparison and targets;
+  - outcome-driven replan signal;
+  - learning attribution.
+- **Core (execution side):**
+  - connector-independent governed input binding;
+  - per-objective scheduled or event-driven measurement ticks;
+  - recovery defaults;
+  - receipts and write gates.
 - **Integration:**
   - production reviewer wiring;
   - the S2 planted-truth fixture;
   - the unattended harness.
-- **Nexus:** validates decision, evidence and attribution, and the per-criterion evidence.
 - **Independent reviewer:** certification.
