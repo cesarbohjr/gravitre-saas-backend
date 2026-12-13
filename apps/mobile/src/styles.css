@@ -473,6 +473,7 @@ body:has(.detail-page) .screen { padding-bottom: 24px; }
 [data-platform="android"] .acct-out { background: none; border-color: var(--bx); }
 [data-platform="android"] .acct-out svg { fill: currentColor; stroke: none; }
 .acct-foot { text-align: center !important; }
+.acct-del { display: block; margin: 16px auto 0; text-align: center; }
 /* Sign-in */
 .signin { min-height: 100dvh; display: flex; flex-direction: column; padding-top: calc(72px + env(safe-area-inset-top)); padding-bottom: 0; }
 .hero-t { margin: 26px 0 10px; font-size: 34px; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }

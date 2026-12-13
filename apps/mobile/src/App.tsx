@@ -333,6 +333,7 @@ export function App(props: {
           }}
           onClose={() => { setAccount(false); (document.querySelector(".avatar-btn") as HTMLButtonElement | null)?.focus() }}
           onOpen={(id) => { setAccount(false); setPage({ id, scope }) }}
+          onDeleteAccount={() => { setAccount(false); openWeb("/delete-account") }}
           onSignOut={() => {
             // The session this phone held at the moment of sign-out: Core is asked to revoke it once
             // the phone has already forgotten it. Signing out never waits for Core.

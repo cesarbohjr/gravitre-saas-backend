@@ -19,6 +19,7 @@ describe("usesMarketingProviderTree", () => {
     "/get-started",
     "/about",
     "/privacy",
+    "/delete-account",
     "/terms",
     "/security",
     "/forgot-password",

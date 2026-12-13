@@ -12,7 +12,7 @@ export const PRIVATE_ROUTE_ROOTS = [
 ] as const
 
 export const PUBLIC_MARKETING_ROUTE_ROOTS = [
-  "about", "api", "blog", "careers", "changelog", "contact", "docs",
+  "about", "api", "blog", "careers", "changelog", "contact", "delete-account", "docs",
   "download", "features", "forgot-password", "get-started", "guides",
   "login", "pricing", "privacy", "roadmap", "security", "support", "terms",
 ] as const
