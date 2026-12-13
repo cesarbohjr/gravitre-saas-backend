@@ -81,6 +81,8 @@ def test_authenticator_can_assume_role_without_inheriting(db):
      "schema_privileges_exactly_public_usage"),
     ("GRANT service_role TO gravitre_model_attestor", "member_of_nothing"),
     ("GRANT gravitre_model_attestor TO anon", "members_exactly_authenticator"),
+    ("CREATE ROLE creator; GRANT gravitre_model_attestor TO creator WITH ADMIN TRUE, INHERIT FALSE, SET TRUE",
+     "members_exactly_authenticator"),
     ("ALTER ROLE gravitre_model_attestor INHERIT", "role_attributes"),
     ("ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO gravitre_model_attestor", "no_default_privileges"),
     ("CREATE TABLE owned_by_attestor(); ALTER TABLE owned_by_attestor OWNER TO gravitre_model_attestor",
@@ -92,6 +94,19 @@ def test_each_widening_is_reported(db, widen, check):
     db.execute(PROVISION)
     db.execute(widen)
     assert failing(db) == {check}
+
+
+def test_admin_only_creator_grant_is_listed_not_failed(db):
+    # PostgreSQL 16+ gives a non-superuser CREATEROLE creator this grant automatically.
+    db.execute(PROVISION)
+    db.execute("CREATE ROLE creator; GRANT gravitre_model_attestor TO creator WITH ADMIN TRUE, INHERIT FALSE, SET FALSE")
+    result = audit(db)
+    assert all(ok for ok, _ in result.values()), result
+    assert "creator(admin=t,inherit=f,set=f)" in result["members_exactly_authenticator"][1]
+    can_set, can_use = db.execute(
+        "SELECT pg_has_role('creator', 'gravitre_model_attestor', 'SET'),"
+        " pg_has_role('creator', 'gravitre_model_attestor', 'USAGE')").fetchone()
+    assert (can_set, can_use) == (False, False)
 
 
 def test_provisioning_refuses_widened_role(db):

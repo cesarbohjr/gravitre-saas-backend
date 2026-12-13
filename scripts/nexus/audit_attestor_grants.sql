@@ -11,10 +11,16 @@ attrs AS (
            rolcanlogin, rolinherit, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls), ''), 'role missing') AS detail
   FROM pg_roles WHERE rolname = 'gravitre_model_attestor'
 ),
+-- Members that can use the role (SET or INHERIT) must be exactly authenticator.
+-- PostgreSQL 16+ gives a non-superuser CREATEROLE creator an automatic
+-- ADMIN-only grant (inherit=false, set=false): it can administer membership but
+-- cannot use the role's privileges. Such grants are allowed and listed.
 members AS (
   SELECT 'members_exactly_authenticator',
-         coalesce(array_agg(m.rolname ORDER BY m.rolname) = ARRAY['authenticator']::name[], false),
-         coalesce(string_agg(m.rolname, ',' ORDER BY m.rolname), 'none')
+         coalesce(array_agg(m.rolname ORDER BY m.rolname)
+                  FILTER (WHERE a.set_option OR a.inherit_option) = ARRAY['authenticator']::name[], false),
+         coalesce(string_agg(format('%s(admin=%s,inherit=%s,set=%s)', m.rolname, a.admin_option,
+                  a.inherit_option, a.set_option), ',' ORDER BY m.rolname), 'none')
   FROM pg_auth_members a JOIN pg_roles m ON m.oid = a.member, r WHERE a.roleid = r.oid
 ),
 member_of AS (
