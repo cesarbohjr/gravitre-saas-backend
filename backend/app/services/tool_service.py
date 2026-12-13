@@ -5076,6 +5076,15 @@ def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id,
     return result
 
 
+def _log_would_claim(ctx: ToolContext, action: str) -> None:
+    """Measurement only (N4 gap 7, owner decision): a write that would take an idempotency claim
+    if ``write_invoke_idempotency_enabled`` were on. Identifiers only, no payload; no behaviour."""
+    logger.info(
+        "write_idempotency_would_claim org_id=%s action=%s run_id=%s",
+        getattr(ctx, "org_id", None), action, getattr(ctx, "run_id", None),
+    )
+
+
 def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = None) -> NormalizedResult:
     """Invoke a registered connector tool with audit, rate limits, retries, and agent permissions."""
     from dataclasses import replace
@@ -5386,6 +5395,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     idempotency_enabled = run_dispatch_required or (
         _is_write_invoke(action) and bool(getattr(ctx.settings, "write_invoke_idempotency_enabled", False))
     )
+    if not idempotency_enabled and _is_write_invoke(action):
+        _log_would_claim(ctx, action)
     if idempotency_enabled:
         from app.services.write_invoke_idempotency import (
             WriteIdempotencyUnavailable,
