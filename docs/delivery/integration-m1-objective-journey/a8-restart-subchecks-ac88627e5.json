@@ -1,0 +1,16 @@
+{
+  "label": "Disposable local stack only (Docker Supabase, Freshservice stand-in fixture, deny-all egress = 0 attempts). No JOURNEY_SELFTEST_*. Names and status fields only; no raw trace or tenant data. Not hosted, not an M1 PASS.",
+  "candidate": {"commit": "ac88627e596d7e6386e061ea8678d3dbd47c75d9", "tree": "abbd1719eb462771d42b2707e566611c04b84ea4", "contains": "development 44cff6193 + lineage ACCEPT (#638 7666784561)"},
+  "harness": {"base": "19baf5cc87f2812d3d2e08848678a4339393ee5c", "patch": "claude/fervent-euler-u99jdn 3dfab63ec docs/delivery/m1-a8/0001-name-restart-invariants.patch (git am -> b42aec9e5)"},
+  "scenario": "restart_reinstall (INTERRUPT_CASE=kill REINSTALL_CASE=1)",
+  "terminal": "FIRST_BREAK 9b frozen SLA evidence failed: [A8_restart_evidence, A9_measurement_source_matches_write]",
+  "A8_restart_failed_subchecks": ["receipt_in_progress_uncommitted_before"],
+  "observed_status_fields": {
+    "before_restart": {"receipt": {"status": "in_progress", "dispatch_committed": true}, "run": "running", "provider_writes": 1, "ledger_rows": 0},
+    "after_restart": {"receipt": {"status": "completed", "dispatch_committed": true}, "run": "completed", "provider_writes": 1, "ledger_rows": 1},
+    "kill_returncode": -9, "worker_processed": true
+  },
+  "analysis": "Harness rule defect, not a product defect. tool_service commits the dispatch (commit_run_write_dispatch sets dispatch_committed_at) before executor() makes the provider call; the harness kills the worker while the provider PUT is held (writes_at_kill == 1). A pre-restart receipt that is in_progress AND committed is the committed-dispatch fence that forces reconciliation instead of re-dispatch. Proposed rule: receipt_in_progress_committed_before = status in_progress and dispatch_committed_at set.",
+  "A9": "Expected fail on this candidate: development lacks app.services.approved_measurement_source (present only on the qualification pin, e.g. 829154c29/56080cc58). The same module absence explains 19 of 144 harness tests failing locally against this backend; they pass against the qualification backend.",
+  "egress_attempts": 0
+}
