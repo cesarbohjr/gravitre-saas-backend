@@ -12,6 +12,13 @@ type ItemDecision = "approved" | "rejected"
 interface ApprovalBatchPanelProps {
   batch: ApprovalBatchView
   disabled?: boolean
+  /**
+   * Approve only is unavailable (for example, the exact writes it would seal aren't readable).
+   * Reject stays usable, and a batch whose every decision is a rejection can still be submitted.
+   */
+  approveDisabled?: boolean
+  /** id of the element that says why Approve is unavailable. */
+  approveDisabledReasonId?: string
   isSubmitting?: boolean
   onSubmit: (decisions: Array<{ itemKey: string; decision: ItemDecision; comment?: string }>) => Promise<void>
 }
@@ -19,6 +26,8 @@ interface ApprovalBatchPanelProps {
 export function ApprovalBatchPanel({
   batch,
   disabled,
+  approveDisabled,
+  approveDisabledReasonId,
   isSubmitting,
   onSubmit,
 }: ApprovalBatchPanelProps) {
@@ -41,11 +50,14 @@ export function ApprovalBatchPanel({
       })
       .filter(Boolean) as Array<{ itemKey: string; decision: ItemDecision }>
     if (payload.length !== pendingItems.length) return
+    if (approveDisabled && payload.some((entry) => entry.decision === "approved")) return
     await onSubmit(payload)
     setDecisions({})
   }
 
   const allDecided = pendingItems.every((item) => decisions[item.itemKey])
+  // An approval chosen before Approve became unavailable must not be submitted.
+  const approvalBlocked = Boolean(approveDisabled) && pendingItems.some((item) => decisions[item.itemKey] === "approved")
 
   return (
     <div className="mb-4 space-y-3 rounded-[var(--np-radius-md)] border border-divide bg-[color:var(--g-surface-2)] p-3">
@@ -59,6 +71,8 @@ export function ApprovalBatchPanel({
             item={item}
             decision={decisions[item.itemKey]}
             disabled={disabled || isSubmitting || item.status !== "pending"}
+            approveDisabled={approveDisabled}
+            approveDisabledReasonId={approveDisabledReasonId}
             onDecision={setDecision}
           />
         ))}
@@ -67,7 +81,8 @@ export function ApprovalBatchPanel({
         <Button
           size="sm"
           className="h-8"
-          disabled={disabled || isSubmitting || !allDecided}
+          disabled={disabled || isSubmitting || !allDecided || approvalBlocked}
+          aria-describedby={approvalBlocked ? approveDisabledReasonId : undefined}
           onClick={() => void handleSubmit()}
         >
           {isSubmitting ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : null}
@@ -82,11 +97,15 @@ function BatchItemRow({
   item,
   decision,
   disabled,
+  approveDisabled,
+  approveDisabledReasonId,
   onDecision,
 }: {
   item: ApprovalBatchItemView
   decision?: ItemDecision
   disabled?: boolean
+  approveDisabled?: boolean
+  approveDisabledReasonId?: string
   onDecision: (itemKey: string, decision: ItemDecision) => void
 }) {
   const statusLabel =
@@ -115,7 +134,8 @@ function BatchItemRow({
               size="sm"
               variant={decision === "approved" ? "default" : "outline"}
               className="h-7 gap-1 px-2"
-              disabled={disabled}
+              disabled={disabled || approveDisabled}
+              aria-describedby={approveDisabled ? approveDisabledReasonId : undefined}
               onClick={() => onDecision(item.itemKey, "approved")}
             >
               <CheckCircle className="h-3.5 w-3.5" />

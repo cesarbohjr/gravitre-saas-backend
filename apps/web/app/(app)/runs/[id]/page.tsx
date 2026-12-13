@@ -88,6 +88,9 @@ import "@/components/workspace/ops-v4.css"
 import "@/components/workspace/automate-v1.css"
 import "@/components/runs/run-outcome.css"
 
+/** The element that says why Approve is unavailable while the exact writes aren't shown. */
+const WRITES_GATE_REASON_ID = "proposed-writes-gate-reason"
+
 type StepStatus = ExecutionStepView["status"]
 
 interface RunView {
@@ -601,6 +604,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
 
   const handleGraphApproval = async (decision: "approved" | "rejected") => {
     if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "single") return
+    // Backstop for the button: never approve writes that weren't shown in full.
+    if (decision === "approved" && writesGateClosed) return
     if (unconfirmedDecisions.has(id)) return
     if (mutationLock.current) return
     mutationLock.current = true
@@ -626,6 +631,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     decisions: Array<{ itemKey: string; decision: "approved" | "rejected"; comment?: string }>,
   ) => {
     if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "batch" || !approvalBatch?.batchId) return
+    if (writesGateClosed && decisions.some((entry) => entry.decision === "approved")) return
     if (unconfirmedDecisions.has(id)) return
     if (mutationLock.current) return
     mutationLock.current = true
@@ -925,8 +931,13 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <ProposedWritesPanel writes={proposedWrites.writes} writesKey={proposedWrites.key} onShown={setShownWritesKey} />
                 ) : null}
                 {canResolveGraphApproval && proposedWrites.state === "unreadable" ? (
-                  <p role="alert" className="err">
+                  <p role="alert" className="err" id={WRITES_GATE_REASON_ID}>
                     The exact changes this approval allows didn&apos;t load, so approving is paused. Reject stays available.
+                  </p>
+                ) : null}
+                {canResolveGraphApproval && proposedWrites.state === "ready" && writesGateClosed ? (
+                  <p className="sr-only" id={WRITES_GATE_REASON_ID}>
+                    Approve becomes available once the changes above are shown.
                   </p>
                 ) : null}
                 {decisionUnconfirmed ? (
@@ -943,7 +954,9 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 {approvalBatch ? (
                   <ApprovalBatchPanel
                     batch={approvalBatch}
-                    disabled={!isAdmin || authLoading || decisionUnconfirmed || writesGateClosed}
+                    disabled={!isAdmin || authLoading || decisionUnconfirmed}
+                    approveDisabled={writesGateClosed}
+                    approveDisabledReasonId={writesGateClosed ? WRITES_GATE_REASON_ID : undefined}
                     isSubmitting={isResolvingApproval}
                     onSubmit={handleBatchApproval}
                   />
@@ -963,6 +976,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                       className="ov-btn sm dark"
                       data-review-cta="approve"
                       disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed || writesGateClosed}
+                      aria-describedby={writesGateClosed ? WRITES_GATE_REASON_ID : undefined}
                       onClick={() => canResolveGraphApproval ? handleGraphApproval("approved") : handleExecuteApproval("approved")}
                     >
                       {isResolvingApproval ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}

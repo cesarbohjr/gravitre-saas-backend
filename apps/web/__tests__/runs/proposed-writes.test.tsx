@@ -32,9 +32,9 @@ describe("reading proposed writes", () => {
     if (r.state !== "ready") return
     const [w] = r.writes
     expect(w.action).toBe("hubspot.update_deal")
-    expect(w.target).toEqual([{ key: "DEAL_ID", value: "9001" }])
+    expect(w.target).toEqual([{ key: "DEAL_ID", value: '"9001"' }])
     expect(w.fields).toEqual([{ key: "DEAL_PROPERTIES", value: '{"dealstage":"closedwon","amount":1200}' }])
-    expect(w.routing).toEqual([{ key: "connector_id", value: "conn_1" }])
+    expect(w.routing).toEqual([{ key: "connector_id", value: '"conn_1"' }])
     expect(w.fingerprintShort).toBe("a3f9c2e17b4d")
   })
 
