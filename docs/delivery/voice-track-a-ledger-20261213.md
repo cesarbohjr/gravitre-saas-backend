@@ -348,13 +348,57 @@ Not covered (owed):
 - **Reconnect provider.** After the error, the reconnect still starts on the primary provider; this is a coordinator design call.
 - **Not verified live.** Real ElevenLabs and Deepgram failure behaviour has not been tested.
 
-## What remains untested or owed
+## C2 follow-up after Core's review (held `e1b0559e`)
 
-- Core's review of held slices C (`070d70cd`) and C2 (`a3de08b8`). Core reviewed the earlier deltas with no objection (#638 7669012939). Coordinator landing decision.
-- V0: hosted effective configuration (only a live session's `session.ready` can say), and an independent review of this ledger.
-- V1–V2: the browser-tier turn controls above are green on fixtures. Still owed: an independent review, and the same controls with real Flux timing (needs live-use approval). The browser guard is still red on the two held-candidate failures.
-- V3: signed-in browser/PCM → Core on the combined build (Core/Nexus joined gate).
-- V2/V4 reconnect: heard-only history across a mid-reply drop is green on fixtures (above). The cut is not certified (unverified binding, sentence granularity).
-- V4–V5: the matched lane is wired (above). The WebRTC arm cannot be attributed at the cut yet. Still owed: a live matched run (needs approval), and blind human scores.
-- V6: fit into #611 QA30.
-- V7: physical mic-to-speaker ≤300 ms p95, first meaningful audible ≤500 ms p50, plan-only ≤5 s p50, five consecutive natural exchanges, 20-minute iOS Safari and desktop sessions. Needs a human or devices. NOT RUN.
+Core accepted slice C2 with three findings (#638 7676307657).
+
+- **F1 (medium), closed.** If a later reply produced no audio, the disconnect reconcile looked at the last reply that did produce audio. The unspoken later reply was then stored in full. The reconcile now checks the current reply first: if it has text, no sent or generated audio, and is not an aside, it is stored as `[interrupted: the user did not hear this reply]` with `heard_source: no_audio_produced`.
+  - Unit control (stamped frames, as in production): red without the fix, green with it.
+  - Subprocess control (TTS fails on turn 2): turn 1 stored in full, turn 2 stored as a marked stub, one decision.
+- **F2 (low), closed.** The reconcile before cancel is bounded at 2 s. A failure or timeout is logged and the session still ends.
+- **F3 (low), owner decision: no change.** With heard history off (the production default), the full unspoken reply is still stored, as it was before C2. Changing that is a default/flag decision, and the coordinator has said no flag changes. It stays a coordinator call.
+
+Reconnect acceptance (coordinator 7669250245), on fixtures:
+- A healthy session stays open, with no error.
+- A failed speech session emits exactly one retryable error and closes with code 1000. Front's client reconnects on a non-intentional close.
+- The next session is healthy, and `session.ready` names the same provider (`flux`, no fallback). Provider selection is unchanged.
+
+Evidence on `e1b0559e`:
+
+| Check | Result |
+|---|---|
+| Liveness subprocess tests | 6/6 |
+| Voice unit + PCM recovery + scenario + render + liveness | 1805 passed, 1 skipped |
+| Browser default guard + turn controls (held) | 13 passed, 0 failed |
+| Lint | Equal to the base set |
+
+The event and measurement contract for Front is posted on #638 (7677663023), pinned to `e1b0559e` by tree and blob ids.
+
+## Landing on development
+
+The held stack (`e1b0559e`) is merged with development (`37bf9860`) in the landing candidate. It touches no `apps/web` file, no migration, no flag default and no provider selection.
+
+- The full backend suite on the landing candidate matches development's own baseline. The one failure, `tests/connectors/test_managed_health.py::test_frontend_catalog_matches_canonical_registry`, also fails on plain development and is outside Voice.
+
+## Closure (Voice, Track A)
+
+Closed means proven on fixtures on this build, never certified. NOT RUN means it cannot be done in this environment, and the blocker is named.
+
+| Item | State | Evidence or blocker |
+|---|---|---|
+| VS01–VS04, VQ01 | Closed | Sections above |
+| Held aside slices and Core H1/H2 | Closed, reviewed | Core 7669012939 |
+| Slice C (STT liveness) | Closed, reviewed | Core 7669394858 |
+| Slice C2 (TTS liveness) + F1/F2 | Closed, reviewed | Core 7676307657; follow-up `e1b0559e` |
+| F3 (default-off storage) | Owner decision: unchanged | Coordinator owns flag defaults |
+| V1–V2 browser turn controls (400/800/1200 ms, correction, overlap, backchannel, duplicate final) | Closed on fixtures | 13/0 on the held build |
+| V2/V4 reconnect and heard-only history | Closed on fixtures | Reconnect section; same provider after reconnect |
+| Front event and measurement contract | Delivered | #638 7677663023 |
+| V0 hosted effective configuration | NOT RUN | Needs a live hosted session's `session.ready`; no production access |
+| V1–V2 with real Flux timing | NOT RUN | Needs provider credentials and live-use approval, both withheld |
+| V3 signed-in PCM → Core joined gate | NOT RUN | Needs the joined-progress fixture server, which is not in the repository, and the Core/Nexus joined build |
+| V4–V5 live matched run | NOT RUN | Needs live providers and paid use, withheld |
+| V4–V5 blind human scores | NOT RUN | Needs human raters |
+| V6 fit into #611 QA30 | NOT RUN | QA30 owner's gate |
+| V7 physical (≤300 ms p95, ≤500 ms p50, ≤5 s plan p50, five exchanges, 20-minute iOS Safari and desktop) | NOT RUN | Needs devices and a human |
+| Other processors' liveness; real ElevenLabs/Deepgram failure behaviour | Not covered | Out of slice scope; live behaviour needs credentials |
