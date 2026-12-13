@@ -220,6 +220,29 @@ Limits:
 - Voice unit + scenario suites: 1798 passed, 13 skipped;
 - default guard: 10 passed, 0 failed.
 
+## V2 browser controls, second set: backchannel and duplicate final (provider-free)
+
+These are two new turn-script modes in `e2e/voice-turn-controls.spec.ts`, which now has 7 controls.
+
+| Control | Asserts | Negative control |
+|---|---|---|
+| Backchannel: "mm-hmm" 400 ms into the reply | The reply is never cut (`data-interrupted-reply` stays -1); 0 stale frames; one model run; user rows contain only the original request; one assistant row with the full reply; no egress | Using the real interruption phrase instead of "mm-hmm" fails (the reply is cut) |
+| Duplicate final: an exact retransmission (same text and timestamp) | One model run; synthesized text equals one reply; one user row and one assistant row; 0 stale frames; no egress | A distinct final 100 ms later fails (two model runs) |
+
+Scope and observations:
+- **Downstream fence only.** The harness emits frames after the Flux adapter, so the duplicate-final control exercises the downstream defence. The adapter's own turn-index fence is pinned by the unit control in `test_flux_partial_bridge.py`.
+- **No barrier needed.** The control passes on the test tier, without slice A's barrier, so development already absorbs an exact downstream retransmission.
+- **Same-instant distinct final.** A *different* final arriving at the same instant as the first was dropped entirely. Flux finals carry turn indexes, so this is not a realistic sequence. It is recorded as an observation, not a defect.
+
+Results:
+
+| Head | Turn controls (7 × 3) | Default guard |
+|---|---|---|
+| Test tier | 21/21 | — |
+| Held stack `b541a448` | 21/21 | 12 passed, 0 failed |
+
+Still not covered at the browser tier: STT fallback (needs a non-Flux route) and reconnect during an interrupted reply, which goes beyond the existing strict reconnect case.
+
 ## What remains untested or owed
 
 - Core's look at the two Voice-authored deltas on the held stack (`|=` follow-up, harness union); coordinator landing decision.
