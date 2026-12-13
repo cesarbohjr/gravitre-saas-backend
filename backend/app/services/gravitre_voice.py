@@ -203,8 +203,41 @@ def same_spoken_request(earlier: str, now: str) -> bool:
     a, b = a_text.split(), b_text.split()
     if min(len(a), len(b)) < 4:
         return False
-    overlap = len(set(a) & set(b)) / len(set(a) | set(b))
-    return overlap >= 0.75 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
+    # Only transcription drift may differ, never a change of meaning: a token
+    # replaced by a near-spelling ("alex"/"alec") or one determiner by another,
+    # never by a number or a different word ("won"/"lost", "march"/"may"); and
+    # at most one non-number word dropped or added.
+    added_or_dropped = 0
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        if op == "replace":
+            if i2 - i1 != j2 - j1:
+                return False
+            for x, y in zip(a[i1:i2], b[j1:j2], strict=True):
+                if not _drift_token_pair(x, y):
+                    return False
+            continue
+        changed = a[i1:i2] if op == "delete" else b[j1:j2]
+        added_or_dropped += len(changed)
+        if added_or_dropped > 1 or any(_has_digit(t) for t in changed):
+            return False
+    return True
+
+
+_DETERMINERS = frozenset({"a", "an", "the", "this", "that", "these", "those"})
+
+
+def _has_digit(token: str) -> bool:
+    return any(ch.isdigit() for ch in token)
+
+
+def _drift_token_pair(x: str, y: str) -> bool:
+    if _has_digit(x) or _has_digit(y):
+        return False
+    if x in _DETERMINERS and y in _DETERMINERS:
+        return True
+    return difflib.SequenceMatcher(None, x, y).ratio() >= 0.75
 
 
 def is_repeated_request(user_text: str | None, history: list[dict] | None) -> bool:

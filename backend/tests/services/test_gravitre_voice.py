@@ -275,6 +275,16 @@ def test_a_repeat_transcribed_slightly_differently_still_counts_as_a_repeat():
                   'Rewrite this welcome note: welcome to the team, Alex.'):
         assert 'provide the requested content in full' in repeated_request_prompt_section(heard, history), heard
     # A different request that shares words is not a repeat.
+    # One-word changes of meaning are new requests, not repeats (Core review).
+    base = [{'role': 'user', 'content': 'Show me the deals we won in the last 7 days'}]
+    for changed in ('Show me the deals we won in the last 30 days',
+                    'Show me the deals we lost in the last 7 days'):
+        assert repeated_request_prompt_section(changed, base) == '', changed
+    tickets = [{'role': 'user', 'content': 'List the open support tickets from March for Alex'}]
+    for changed in ('List the closed support tickets from March for Alex',
+                    'List the open support tickets from March for Sam',
+                    'List the open support tickets from May for Alex'):
+        assert repeated_request_prompt_section(changed, tickets) == '', changed
     for other in ('Please send this welcome note to the team',
                   'please rewrite this goodbye note goodbye to the team alex now please',
                   'rewrite it'):
