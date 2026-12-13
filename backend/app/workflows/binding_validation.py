@@ -231,6 +231,18 @@ def _registered_actions() -> set[str]:
         return set()
 
 
+def _capability_resolves(action: str, actions: set[str]) -> bool:
+    """A ``capability.<id>`` step is known when the capability is registered and at
+    least one of its alternative actions is in the tool catalog: the runtime resolves
+    it to a connected one (``resolve_capability_invoke_action``)."""
+    if not action.startswith("capability."):
+        return False
+    from app.capability_ontology.registry import capability_actions, get_capability
+
+    capability_id = action.removeprefix("capability.").strip().lower()
+    return get_capability(capability_id) is not None and any(a in actions for a in capability_actions(capability_id))
+
+
 def _validate_from_step_spec(
     *,
     step_id: str,
@@ -465,7 +477,7 @@ def validate_bindings(
                         step_id=step_id,
                     )
                 )
-            elif actions and action not in actions:
+            elif actions and action not in actions and not _capability_resolves(action, actions):
                 errors.append(
                     BindingError(
                         code="binding.action_unknown",
