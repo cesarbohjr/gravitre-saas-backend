@@ -99,6 +99,8 @@ status=0
     JOURNEY_LOG="$scratch/home/journey.json" JOURNEY_READBACK="$scratch/home/readback.json" \
     "${case_env[@]}" "$scratch/venv/bin/python" "$driver") >"$scratch/private-run.log" 2>&1 || status=$?
 
+sudo chgrp "$service" "$scratch/private-run.log"
+chmod 640 "$scratch/private-run.log"
 denied=0
 for fw in iptables ip6tables; do
     count=$(sudo "$fw" -L "$chain" -vxn | awk '$3=="REJECT" {n++; packets+=$1} END {if(n!=1)exit 2; print packets+0}')
@@ -108,7 +110,7 @@ mkdir -p "$work/m1-signed-in-evidence"
 # Raw output and readback can contain disposable auth tokens or tenant data.
 # Copy nothing except the explicit aggregate summary produced by this reducer.
 sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I "$scratch/reducer.py" summary \
-    "$scratch/home" "$scenario" "$M1_CANDIDATE" "$M1_TREE" "$status" "$denied" \
+    "$scratch/home" "$scenario" "$M1_CANDIDATE" "$M1_TREE" "$status" "$denied" "$scratch/private-run.log" \
     >"$work/m1-signed-in-evidence/result.json"
 cat "$work/m1-signed-in-evidence/result.json"
 python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["scenario_pass"])' \

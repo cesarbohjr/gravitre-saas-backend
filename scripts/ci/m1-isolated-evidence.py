@@ -9,6 +9,18 @@ from urllib.parse import urlsplit
 TARGET = Path("docs/delivery/integration-m1-objective-journey/registered-target.json")
 SHA = re.compile(r"[0-9a-f]{40}")
 FAILURE_CODES = ("rate_limited", "prepared_lineage_required", "approval_scope_mismatch")
+TERMINAL_CLASSES = {
+    "approved run ended": "approved_run_missing_receipt_or_write",
+    "expected exactly one governed effect": "effect_or_receipt_count",
+    "receipt is uncertain": "receipt_uncertain",
+    "persisted Play claim": "play_claim_binding",
+    "expected one ACTIONED row": "actioned_row_count",
+    "credit not exactly one receipt": "measurement_not_credited",
+    "governed write left no ACTIONED": "missing_actioned_outcome",
+    "write not reached before kill": "interruption_did_not_reach_write",
+    "install recovery changed": "reinstall_state_changed",
+    "frozen SLA evidence failed": "qualification_gate_failed",
+}
 
 
 def pin():
@@ -56,18 +68,26 @@ def load(path, fallback):
         return fallback
 
 
-def summary(root, scenario, sha, tree, code, denied):
+def summary(root, scenario, sha, tree, code, denied, private_log=None):
     evidence = load(Path(root) / "readback.json", {})
     trace = load(Path(root) / "journey.json", [])
     verdict = next((x["checkpoint_9b_sla_verdict"] for x in reversed(trace)
                     if isinstance(x, dict) and "checkpoint_9b_sla_verdict" in x), {})
     recovery = evidence.get("recovery") or {}
     nexus = evidence.get("nexus") or {}
-    bad = next((x for x in reversed(trace) if isinstance(x, dict) and x.get("expected") is False), {})
-    # Emit only a stable numeric checkpoint and recognized code. Never copy a
-    # provider payload, arbitrary error string, session, or auth material.
-    last = next((x for x in reversed(trace) if isinstance(x, dict) and "step" in x), {})
-    checkpoint = re.match(r"[0-9]{1,2}[a-z]?[0-9]?", str((bad or last).get("step") or ""))
+    # The driver may log a failed optional probe and then stop at a later
+    # checkpoint. Use its explicit terminal marker, never the last red probe.
+    terminal = ""
+    if private_log:
+        for line in Path(private_log).read_text(errors="replace").splitlines():
+            if line.startswith(("FIRST_BREAK: ", "UNCERTAIN: ")):
+                terminal = line.split(": ", 1)[1]
+    checkpoint = re.match(r"[0-9]{1,2}[a-z]?[0-9]?\b", terminal)
+    terminal_status = re.search(r" -> ([1-5][0-9][0-9])$", terminal)
+    completed = [x for x in trace if isinstance(x, dict) and x.get("expected") is True]
+    last_success = re.match(r"[0-9]{1,2}[a-z]?[0-9]?\b",
+                            str(completed[-1].get("step") or "")) if completed else None
+    terminal_class = next((label for phrase, label in TERMINAL_CLASSES.items() if phrase in terminal), None)
     candidate_gates = verdict.get("assertions", {})
     gates = {k: v.get("pass") is True for k, v in candidate_gates.items()
              if isinstance(v, dict) and re.fullmatch(r"A[0-9]_[a-z0-9_]+", k)}
@@ -86,7 +106,9 @@ def summary(root, scenario, sha, tree, code, denied):
     print(json.dumps({"candidate": sha, "tree": tree, "scenario": scenario, "scenario_pass": passed,
                       "exit_code": int(code), "denied_egress_attempts": int(denied),
                       "checkpoint": checkpoint.group() if checkpoint else None,
-                      "http_status": (bad or last).get("status") if type((bad or last).get("status")) is int else None,
+                      "http_status": int(terminal_status.group(1)) if terminal_status else None,
+                      "last_success_checkpoint": last_success.group() if last_success else None,
+                      "terminal_class": terminal_class,
                       "failure_codes": failure_codes, "gates": gates}, indent=2))
 
 
