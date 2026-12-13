@@ -6027,6 +6027,10 @@ RUNTIME_STEP_CONTEXT_KEYS = ("upstream_outputs", "skipped_nodes")
 _APPROVED_OBJECTIVE_WRITE_CONTEXT_KEYS = ("_core_objective_environment", "play", *RUNTIME_STEP_CONTEXT_KEYS)
 
 
+_CLAY_RECORD_WRITES = frozenset({"clay.leads.push", "clay.enrichments.request", "clay.crm.sync"})
+_CLAY_RECORD_KEYS = ("records", "record", "payload")
+
+
 def params_for_step(
     step_type: str,
     config: dict[str, Any],
@@ -6062,6 +6066,13 @@ def params_for_step(
             for context_key in _APPROVED_OBJECTIVE_WRITE_CONTEXT_KEYS:
                 if context_key not in sources:
                     params.pop(context_key, None)
+        action = str(cfg.get("action") or cfg.get("tool_action") or "")
+        if action in _CLAY_RECORD_WRITES:
+            # Nexus M-2: a Clay record write sends only records the step binds (from_step, or a
+            # run input it names). Run parameters such as a webhook body never become records.
+            for key in _CLAY_RECORD_KEYS:
+                if key not in sources:
+                    params.pop(key, None)
         for key, spec in sources.items():
             resolved = _resolve_param_source(spec, parameters, step_outputs)
             if resolved is not None and resolved != "":
@@ -6069,7 +6080,6 @@ def params_for_step(
         # Safety net for the Clay output *read* only: with unbound records it takes them from the
         # named record steps (``$records`` fallbacks), never from any step (Nexus 7679960849).
         # Write actions take records only from a source the Play binds (Nexus ruling on ea923fae7).
-        action = str(cfg.get("action") or cfg.get("tool_action") or "")
         if action == "clay.workflows.output.get":
             existing = params.get("records")
             if not _nonempty_records(existing):
