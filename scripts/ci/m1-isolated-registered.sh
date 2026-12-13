@@ -70,6 +70,17 @@ for port in 54321 54322; do
 done
 for fw in iptables ip6tables; do sudo "$fw" -A "$chain" -j REJECT; done
 
+# The disposable migration ledger initializes publishers, not the application
+# catalog. Install only the canonical top-level SLA Rescue Play before sign-in.
+# This does not create a tenant installation or approve/execute any workflow.
+install -m 644 "$work/scripts/ci/m1-isolated-evidence.py" "$scratch/reducer.py"
+if ! sudo -u "$service" env -i PATH=/usr/bin:/bin HOME="$scratch/home" \
+    "$scratch/venv/bin/python" -I "$scratch/reducer.py" seed-sla \
+    "$scratch/home/config.json" "$scratch/src/backend" >"$scratch/private-seed.log" 2>&1; then
+    echo 'STOP: canonical SLA Rescue catalog seed failed on the disposable database'
+    exit 2
+fi
+
 # Require the candidate driver to support the pinned socket contract before
 # running it. Older drivers bind an unapproved random service port.
 driver="$scratch/src/docs/delivery/integration-m1-objective-journey/journey_m1b.py"
@@ -96,7 +107,6 @@ done
 mkdir -p "$work/m1-signed-in-evidence"
 # Raw output and readback can contain disposable auth tokens or tenant data.
 # Copy nothing except the explicit aggregate summary produced by this reducer.
-install -m 644 "$work/scripts/ci/m1-isolated-evidence.py" "$scratch/reducer.py"
 sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I "$scratch/reducer.py" summary \
     "$scratch/home" "$scenario" "$M1_CANDIDATE" "$M1_TREE" "$status" "$denied" \
     >"$work/m1-signed-in-evidence/result.json"

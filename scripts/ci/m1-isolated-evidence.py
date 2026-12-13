@@ -30,6 +30,23 @@ def check_local(path):
             or db.hostname != "127.0.0.1" or db.port != 54322 or db.path != "/postgres"
             or db.query or db.fragment):
         raise SystemExit("Refusing non-disposable Supabase endpoints")
+    return config
+
+
+def seed_sla(config_path, backend):
+    config = check_local(config_path)
+    sys.path.insert(0, str(Path(backend).resolve()))
+    from supabase import create_client
+    from app.marketplace.seed_catalog import list_catalog_assets
+    from app.marketplace.seed_service import fetch_publisher_id, upsert_catalog_asset
+
+    slug = "msp3-play-sla-rescue"
+    assets = [asset for asset in list_catalog_assets() if asset.slug == slug and asset.asset_type == "play"]
+    if len(assets) != 1:
+        raise SystemExit("Expected exactly one product SLA Rescue catalog Play")
+    client = create_client(config["API_URL"], config["SERVICE_ROLE_KEY"])
+    upsert_catalog_asset(client, fetch_publisher_id(client, slug="gravitre"), assets[0])
+    print("Disposable SLA Rescue catalog Play ready")
 
 
 def load(path, fallback):
@@ -74,4 +91,4 @@ def summary(root, scenario, sha, tree, code, denied):
 
 
 if __name__ == "__main__":
-    {"pin": pin, "check-local": check_local, "summary": summary}[sys.argv[1]](*sys.argv[2:])
+    {"pin": pin, "check-local": check_local, "seed-sla": seed_sla, "summary": summary}[sys.argv[1]](*sys.argv[2:])
