@@ -1,0 +1,15 @@
+{
+  "label": "F1b bounded refill wait, landed on development. Registered clean SLA run now completes the governed write. Not an M1 pass.",
+  "landed": {"before": "a850ae50db293a1799fc51236d64d6f02840643b", "after": "171c42e04720fd676c1b791361a3013e836ba1f5", "tree": "a6f4fdfbcf48a040c8fe3db460cfebe10deb9188", "approval": "founder, explicit"},
+  "supersedes": "patches/f1b-option-bounded-refill-wait.patch (written before Core's F1 admission landed; not applied). Only the wait is added, on Core's admit_write_before_dispatch.",
+  "change": "admit_write_before_dispatch retries the managed executor's admission at the bucket's refill interval for at most ADMISSION_MAX_WAIT_S=3.0 s while nothing is committed or sent. Capacity, refill and one token per provider request unchanged; a throttle that does not free in time is still an ordinary refusal before dispatch.",
+  "tests": {"tests/connectors/test_admission_refill_wait.py": "5 passed", "tests/db/test_freshservice_local_throttle_receipt_pg.py": "3 passed (throttled with wait 0 = never-frees control; refill_wait completes exactly once; ambiguous stays uncertain)",
+            "negative control (wait 0 by default)": "refill unit test and refill_wait pg case fail",
+            "connector/write/objective unit suites": "708 passed, 1 failed pre-existing on development (test_managed_health frontend catalog)", "tests/db": "464 passed, 10 skipped", "lint": "no new findings"},
+  "registered_clean_run": {"runId": "a43c9416-3eb1-4937-86a2-28ca3d1390cf", "tree": "171c42e04 (pre-push candidate, same tree)", "switches": "JOURNEY_CONNECTORS=on only; reviewer not configured",
+            "write": "one provider write at the stand-in (ticket 4242, status 4); receipt completed, dispatch committed", "measurement": "independent read verified",
+            "lineage": "objective.nexus_review.not_applicable / single_eligible_governed_write recorded",
+            "firstBreak": "9b (Integration harness): credit cannot be traced to one original recommendation (run handoffs=[]). Under Option A recommendation credit is N/A for SLA; the harness check must be split (A4 per 7663005512), not the product.",
+            "egress": 0},
+  "notYetRun": ["harness steps after 9b (replay/restart no-duplicate, A9 source match)", "interrupted/reinstall case on this tree", "worker kill/restart case"]
+}
