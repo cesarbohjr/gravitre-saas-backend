@@ -150,7 +150,7 @@ def _sealed_params_match_catalog(steps: Any, arguments: Any) -> bool:
             continue
         config = step.get("config") if isinstance(step.get("config"), dict) else {}
         params = config.get("params") if isinstance(config.get("params"), dict) else None
-        expected = dict(catalog.get(action, ()))
+        expected = dict(catalog[action]) if action in catalog else {}
         if params is None or set(params) - {"connector_id"} != set(expected):
             return False
         for key, source in expected.items():
