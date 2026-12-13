@@ -421,16 +421,20 @@ def _continue_run(client: Any, run: dict[str, Any], settings: Any) -> str | None
     from app.workers.workflow_dispatch import try_enqueue_workflow_run_sync
     from app.workers.workflow_queue import WorkflowRunJob
     from app.workers.workflow_worker import process_workflow_run_job
+    from app.workflows.recovery_continuation import recovery_job_key
 
     org_id, run_id, workflow_id = str(run["org_id"]), str(run["id"]), str(run.get("workflow_id") or "")
+    key = recovery_job_key(run_id)
     try:
-        if try_enqueue_workflow_run_sync(settings, client, org_id=org_id, workflow_id=workflow_id, run_id=run_id):
+        if try_enqueue_workflow_run_sync(settings, client, org_id=org_id, workflow_id=workflow_id, run_id=run_id,
+                                         idempotency_key=key):
             return "queued"
     except Exception as exc:  # noqa: BLE001
         logger.warning("stale_run_continue_enqueue_failed run_id=%s error=%s", run_id, exc)
     try:
-        job = WorkflowRunJob(run_id=run_id, org_id=org_id, workflow_id=workflow_id, idempotency_key=run_id)
-        if process_workflow_run_job(settings, json.dumps(asdict(job))):
+        job = WorkflowRunJob(run_id=run_id, org_id=org_id, workflow_id=workflow_id, idempotency_key=key)
+        # Same handler as the queue worker; a crash here is left for the caller to flag, never failed.
+        if process_workflow_run_job(settings, json.dumps(asdict(job)), finalize_crash=False):
             return "inline"
     except Exception as exc:  # noqa: BLE001
         logger.warning("stale_run_continue_inline_failed run_id=%s error=%s", run_id, exc)

@@ -190,7 +190,7 @@ def _sweep(db: _DB, provider: _Provider, *, queue_ok: bool = True, inline_ok: bo
         enqueued.append(kw)
         return True
 
-    def run_job(settings, raw):
+    def run_job(settings, raw, **kw):
         inline.append(raw)
         return inline_ok
 
@@ -229,7 +229,7 @@ def test_committed_and_present_write_settles_and_continues_with_one_provider_wri
     assert step["output_snapshot"]["verification"]["detail"] == "follow_up_fields_confirmed"
     # The run stays running and is queued once; the completed read step is untouched.
     assert db.run()["status"] == "running"
-    assert enqueued == [{"org_id": ORG, "workflow_id": "wf1", "run_id": RUN}]
+    assert enqueued == [{"org_id": ORG, "workflow_id": "wf1", "run_id": RUN, "idempotency_key": f"stale_recovery:{RUN}"}]
     assert db.step("s-read")["status"] == "completed"
     assert not any(t == "workflow_steps" and f.get("id") == "s-read" for t, f, _ in db.writes)
     # Read-back used the receipt's bound connector and sealed record id; nothing was dispatched.
@@ -480,4 +480,37 @@ def test_a_fence_that_reclaims_the_receipt_is_released_as_failed_and_nothing_is_
     assert db.receipt()["status"] == "failed"
     assert provider.reads == [] and provider.writes == 1
     assert not [c for c in db.rpc_calls if c[0] == "reconcile_write_invoke_idempotency"]
+    assert enqueued == []
+
+
+def test_a_write_whose_sealed_args_are_only_identifiers_is_flagged_never_settled():
+    """Core 7682746615: with no comparable sealed field, ``matched`` is false and the run is flagged."""
+    args = {"id": "c-9", "connector_id": "conn-hs", "_gravitre_idempotency_key": "k"}
+    db, provider = _DB(_receipt(original_args=args)), _Provider({"id": "c-9"})
+    out, enqueued, _ = _sweep(db, provider)
+
+    assert out["by_outcome"] == {"flagged_for_review": 1}
+    assert db.receipt()["status"] == "uncertain"  # fenced, never settled
+    assert not [c for c in db.rpc_calls if c[0] == "reconcile_write_invoke_idempotency"]
+    assert enqueued == [] and provider.writes == 1
+
+
+def test_a_reclaimed_fence_whose_release_raises_still_flags_and_sends_nothing():
+    """Core 7682746615: if releasing the reclaimed claim raises, the run is flagged and nothing is sent; the
+    claim then lapses through its lease into ``uncertain`` for a later sweep."""
+    db, provider = _DB(_receipt()), _Provider(dict(SEALED))
+
+    def reclaim(client, **kw):
+        db.receipt().update(status="in_progress", claim_token="tok-new", claim_generation=2)
+        return WriteClaimResult(outcome="claimed", status="in_progress", claim_token="tok-new", claim_generation=2)
+
+    def finalize(client, **kw):
+        raise ConnectionError("ledger down")
+
+    with patch("app.services.write_invoke_idempotency.finalize_write_invoke", finalize):
+        out, enqueued, _ = _sweep(db, provider, fence=reclaim)
+
+    assert out["by_outcome"] == {"flagged_for_review": 1}
+    assert db.run()["status"] == "flagged_for_review"
+    assert provider.reads == [] and provider.writes == 1
     assert enqueued == []

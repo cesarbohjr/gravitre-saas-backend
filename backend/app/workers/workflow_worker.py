@@ -7,23 +7,42 @@ from typing import Any
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.services.execution_outcome import is_terminal_run_status
-from app.workflows.execute import execute_workflow_steps
-from app.workflows.repository import get_run_with_steps, get_supabase_client
 from app.workers.workflow_queue import (
     acknowledge_workflow_run,
     dequeue_workflow_run,
     parse_workflow_run_job,
-    requeue_workflow_run,
     renew_workflow_run_claim,
+    requeue_workflow_run,
     workflow_queue_lease_seconds,
     workflow_run_claim,
 )
+from app.workflows.execute import execute_workflow_steps
+from app.workflows.repository import get_run_with_steps, get_supabase_client
 
 logger = get_logger(__name__)
 
 
-def process_workflow_run_job(settings: Settings, job_raw: str) -> bool:
-    """Execute one queued workflow run. Returns True when a job was processed."""
+def process_workflow_run_job(settings: Settings, job_raw: str, *, finalize_crash: bool = True) -> bool:
+    """Execute one queued workflow run. Returns True when a job was processed.
+
+    ``finalize_crash=False`` is only for stale-run recovery continuing a run inline after it settled the
+    run's interrupted write: a crash then leaves the run as it is (no ``failed`` outcome) and returns
+    False, so the sweep flags it for review instead (Nexus 7682749880, condition g)."""
+    from app.workflows.recovery_continuation import (
+        RECOVERY_CONTINUATION,
+        is_recovery_job_key,
+    )
+
+    job = parse_workflow_run_job(job_raw)
+    # A ``stale_recovery:<run_id>`` job continues a recovered run: the engine holds it rather than restart.
+    marker = RECOVERY_CONTINUATION.set(bool(job and is_recovery_job_key(job.idempotency_key)))
+    try:
+        return _process_workflow_run_job(settings, job_raw, finalize_crash=finalize_crash)
+    finally:
+        RECOVERY_CONTINUATION.reset(marker)
+
+
+def _process_workflow_run_job(settings: Settings, job_raw: str, *, finalize_crash: bool) -> bool:
     job = parse_workflow_run_job(job_raw)
     if job is None:
         logger.warning("workflow_worker_invalid_job payload=%s", job_raw[:200])
@@ -78,9 +97,14 @@ def process_workflow_run_job(settings: Settings, job_raw: str) -> bool:
             job.run_id,
             str(exc),
         )
+        if not finalize_crash:
+            return False
         # Crash path: ensure terminal fanout so the run cannot stay 'running'.
         try:
-            from app.services.execution_outcome import VerifiedOutputRef, finalize_execution_outcome
+            from app.services.execution_outcome import (
+                VerifiedOutputRef,
+                finalize_execution_outcome,
+            )
 
             finalize_execution_outcome(
                 client,

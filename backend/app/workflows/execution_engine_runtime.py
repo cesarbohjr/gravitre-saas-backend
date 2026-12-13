@@ -13,8 +13,15 @@ from app.config import Settings
 from app.connectors.rate_limit import RateLimitError
 from app.core.async_bridge import call_with_resource_retry
 from app.core.logging import get_logger, request_id_ctx
-from app.services.agent_interrupt_service import AgentExecutionInterrupted, enforce_interrupt
-from app.services.council_workflow_service import resolve_active_branch, should_skip_for_branch
+from app.services.agent_interrupt_service import (
+    AgentExecutionInterrupted,
+    enforce_interrupt,
+)
+from app.services.council_workflow_service import (
+    resolve_active_branch,
+    should_skip_for_branch,
+)
+from app.workflows import graph_model as _graph
 from app.workflows.audit import write_audit_event
 from app.workflows.builder_sync import _node_to_step
 from app.workflows.constants import (
@@ -36,7 +43,6 @@ from app.workflows.constants import (
     STEP_STATUS_FAILED,
     STEP_STATUS_SKIPPED,
 )
-from app.workflows import graph_model as _graph
 from app.workflows.graph_model import ExecutionGraph, GraphValidationError
 from app.workflows.step_outcome import rollup_summary as _rollup_summary
 from app.workflows.step_outcome import snapshot_dict as _snapshot_dict
@@ -48,6 +54,7 @@ _CHECKPOINT_KEY = "_graph_execution"
 _PASSTHROUGH_NODE_TYPES = frozenset({"source", "trigger"})
 
 
+from app.core.safe_dict import safe_normalize_stored_dict
 from app.workflows.registry import StepContext, get_handler
 from app.workflows.repository import (
     StepClaimConflict,
@@ -63,7 +70,6 @@ from app.workflows.repository import (
     update_run,
     update_step,
 )
-from app.core.safe_dict import safe_normalize_stored_dict
 
 logger = get_logger(__name__)
 
@@ -225,7 +231,10 @@ def _reconcile_step(
     exc: Exception,
 ):
     """Settle an ambiguous write against the source of record (never raises)."""
-    from app.services.outcome_reconciliation import ReconciliationResult, reconcile_uncertain_write
+    from app.services.outcome_reconciliation import (
+        ReconciliationResult,
+        reconcile_uncertain_write,
+    )
     from app.services.outcome_verification import step_action
     from app.services.tool_service import tool_context_from_step
 
@@ -881,9 +890,13 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
             )
             emit_execute_step_completed(ctx.client, ctx.org_id, ctx.user_id, ctx.run_id, step_index, step_id)
             try:
-                from app.services.workflow_execution_strategy import workflow_observation
+                from app.services.workflow_execution_strategy import (
+                    workflow_observation,
+                )
                 from app.workflows.audit import write_audit_event as _write_child_obs
-                from app.workflows.constants import RESOURCE_TYPE_WORKFLOW_RUN as _RT_RUN
+                from app.workflows.constants import (
+                    RESOURCE_TYPE_WORKFLOW_RUN as _RT_RUN,
+                )
 
                 parent_plan = getattr(context, "plan_id", None)
                 if parent_plan and bool(
@@ -1237,11 +1250,12 @@ def _node_outputs_from_completed_steps(steps: list[dict[str, Any]]) -> dict[str,
     return outputs
 
 
-def _prior_attempt_progress(client: Any, run_id: str, graph: ExecutionGraph) -> tuple[dict[str, Any], int]:
-    """Recorded outputs of this run's completed nodes, and the next free step index.
+def _prior_attempt_progress(client: Any, run_id: str, graph: ExecutionGraph) -> tuple[dict[str, Any], int, bool]:
+    """Recorded outputs of this run's completed nodes, the next free step index, and whether the rows were read.
 
     Empty for a run's first execution. Unreadable step rows also give empty
-    progress: the run then executes from the start, as before.
+    progress: an ordinary run then executes from the start, as before, while a
+    stale-recovery continuation is held (``execute_workflow_graph``).
     """
     try:
         rows = (
@@ -1252,7 +1266,7 @@ def _prior_attempt_progress(client: Any, run_id: str, graph: ExecutionGraph) -> 
         ).data or []
     except Exception as exc:  # noqa: BLE001
         logger.info("workflow_prior_progress_unreadable run_id=%s err=%s", run_id, exc)
-        return {}, 0
+        return {}, 0, False
     rows = [r for r in rows if isinstance(r, dict)]
     outputs = {
         node_id: out
@@ -1260,9 +1274,9 @@ def _prior_attempt_progress(client: Any, run_id: str, graph: ExecutionGraph) -> 
         if node_id in graph.nodes_by_id
     }
     if not outputs:
-        return {}, 0
+        return {}, 0, True
     indices = [int(r.get("step_index") or 0) for r in rows]
-    return outputs, (max(indices) + 1) if indices else 0
+    return outputs, (max(indices) + 1) if indices else 0, True
 
 
 def _synthesize_nodes_from_definition_steps(
@@ -1349,7 +1363,9 @@ def _approved_graph(run: dict[str, Any]) -> tuple[ExecutionGraph, list[list[str]
         nodes = graph_block.get("nodes") if isinstance(graph_block, dict) else None
         edges = graph_block.get("edges") if isinstance(graph_block, dict) else None
         if isinstance(nodes, list) and nodes and isinstance(edges, list) and isinstance(steps, list) and steps:
-            from app.workflows.definition_resolver import _overlay_step_bindings_onto_graph_nodes
+            from app.workflows.definition_resolver import (
+                _overlay_step_bindings_onto_graph_nodes,
+            )
 
             run = {**run, "definition_snapshot": {
                 **definition, "graph": {**graph_block, "nodes": _overlay_step_bindings_onto_graph_nodes(nodes, steps)},
@@ -1723,7 +1739,16 @@ def execute_workflow_graph(
     graph = _graph.build_execution_graph(nodes, edges)
     _graph.validate_execution_graph(graph)
     batches = _graph.topological_batches(graph)
-    prior_outputs, next_step_index = _prior_attempt_progress(client, run_id, graph)
+    prior_outputs, next_step_index, progress_read = _prior_attempt_progress(client, run_id, graph)
+    from app.workflows.recovery_continuation import (
+        RECOVERY_CONTINUATION,
+        hold_continuation,
+    )
+
+    if RECOVERY_CONTINUATION.get() and (not progress_read or not prior_outputs):
+        # A recovery continuation that cannot see the completed steps never restarts the graph (#638 7682761944).
+        logger.warning("workflow_recovery_continuation_held run_id=%s read=%s", run_id, progress_read)
+        return hold_continuation(client, org_id, run_id)
 
     ctx = _GraphRunContext(
         settings=settings,
