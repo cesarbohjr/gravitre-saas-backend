@@ -16,6 +16,7 @@ ORG, RUN, OBJ, REV, ENV = "org-1", "run-1", "obj-1", "rev-2", "env-1"
 REQUESTER, REVIEWER = "user-requester", "user-reviewer"
 WRITE, READ, OTHER_WRITE = "freshservice.tickets.update_status", "freshservice.tickets.get", "hubspot.sequences.enroll"
 STEP = "sla-approved-status-update"
+ACTIVITIES = "freshservice.tickets.activities"
 
 
 class _Query:
@@ -60,15 +61,22 @@ class _Client:
         return T(self.tables.get(name, []))
 
 
+CONN = "conn-1"
+SEALED = {"connector_id": CONN, "ticket_id": 42, "status": 4}
+
+
 def _definition(steps=None, action=WRITE):
     return {
         "steps": steps or [
-            {"id": "sla-ticket-context", "type": "invoke_tool", "config": {"action": READ}},
+            {"id": "sla-ticket-context", "type": "invoke_tool",
+             "config": {"action": READ, "params": {"connector_id": CONN, "ticket_id": 42, "include": "stats"}}},
+            {"id": "sla-ticket-activities", "type": "invoke_tool",
+             "config": {"action": ACTIVITIES, "params": {"connector_id": CONN, "ticket_id": 42}}},
             {"id": "sla-rescue-analyze", "type": "agent", "config": {}},
-            {"id": STEP, "type": "invoke_tool", "config": {"action": WRITE}},
+            {"id": STEP, "type": "invoke_tool", "config": {"action": WRITE, "params": dict(SEALED)}},
         ],
         "_core_objective_binding": {
-            "version": 1, "action": action,
+            "version": 1, "action": action, "arguments": dict(SEALED),
             "scope": {"org_id": ORG, "environment_name": "production", "environment_id": ENV, "actor_id": REQUESTER,
                       "objective_id": OBJ, "revision_id": REV, "play_key": "sla-rescue"},
         },
@@ -116,6 +124,7 @@ def test_the_plans_only_governed_write_is_exempt_with_evidence():
     assert (got["reason"], got["nexus_review"], got["revision_id"], got["play_key"], got["action"], got["step_key"]) == (
         "single_eligible_governed_write", "not_applicable", REV, "sla-rescue", WRITE, STEP)
     assert got["approvers"] == [REVIEWER] and len(got["plan_steps_digest"]) == 64
+    assert (got["basis"], got["catalog_options"]) == ("frozen_sla_objective", [WRITE])
 
 
 def _mutate(case, run_row, tables, state):
@@ -154,6 +163,32 @@ def _mutate(case, run_row, tables, state):
         tables["workflow_runs"][0]["org_id"] = "org-other"
     elif case == "revision_not_current":
         state["current"] = False
+    elif case == "another_play":  # an unrelated one-option Objective: same single write, another Play
+        run_row["definition_snapshot"]["_core_objective_binding"]["scope"]["play_key"] = "stale-ticket-recovery"
+        for step in tables["goal_plans"][0]["proposed_steps"]:
+            if step["playKey"] == "sla-rescue":
+                step["playKey"] = "stale-ticket-recovery"
+    elif case == "edited_plan_write_only":
+        run_row["definition_snapshot"]["steps"] = [s for s in run_row["definition_snapshot"]["steps"] if s["id"] == STEP]
+    elif case == "edited_plan_extra_read":
+        run_row["definition_snapshot"]["steps"].insert(
+            0, {"id": "sla-extra", "type": "invoke_tool", "config": {"action": "freshservice.tickets.list"}})
+    elif case == "edited_plan_renamed_write":
+        for step in run_row["definition_snapshot"]["steps"]:
+            if step["id"] == STEP:
+                step["id"] = "write-1"
+    elif case == "edited_literal_binding":  # a catalog literal changed (include=stats -> all)
+        run_row["definition_snapshot"]["steps"][0]["config"]["params"]["include"] = "all"
+    elif case == "reads_another_ticket":  # $TICKET_ID bound to two different tickets
+        run_row["definition_snapshot"]["steps"][1]["config"]["params"]["ticket_id"] = 43
+    elif case == "write_not_the_approved_arguments":
+        run_row["definition_snapshot"]["steps"][3]["config"]["params"]["status"] = 5
+    elif case == "write_param_missing":
+        run_row["definition_snapshot"]["steps"][3]["config"]["params"].pop("status")
+    elif case == "read_extra_param":
+        run_row["definition_snapshot"]["steps"][1]["config"]["params"]["filter"] = "all"
+    elif case == "catalog_gained_a_second_write":
+        state["catalog"] = frozenset({WRITE, "freshservice.tickets.add_note"})
     elif case == "graph_two_writes":
         steps = copy.deepcopy(run_row["definition_snapshot"]["steps"])
         steps.append({"id": "extra-write", "type": "invoke_tool", "config": {"action": OTHER_WRITE}})
@@ -166,11 +201,133 @@ def _mutate(case, run_row, tables, state):
     "plan_other_environment", "plan_missing", "binding_other_action", "binding_other_org", "binding_missing",
     "binding_version", "not_approved", "zero_required_approvals", "not_objective_run", "only_requester_approved",
     "approval_not_approved", "run_other_org", "revision_not_current", "graph_two_writes",
+    "another_play", "edited_plan_write_only", "edited_plan_extra_read", "edited_plan_renamed_write", "edited_literal_binding", "reads_another_ticket",
+    "write_not_the_approved_arguments", "write_param_missing", "read_extra_param",
+    "catalog_gained_a_second_write",
 ])
-def test_each_condition_is_required(case, _current_revision):
+def test_each_condition_is_required(case, _current_revision, monkeypatch):
     run_row, tables = _world()
     _mutate(case, run_row, tables, _current_revision)
+    if "catalog" in _current_revision:
+        monkeypatch.setattr(rule, "catalog_governed_writes", lambda vendor: _current_revision["catalog"])
     assert _decide(run_row, tables) is None
+
+
+def test_the_frozen_sla_preparation_is_the_identity_the_rule_accepts():
+    """The real SLA preparation path (catalog asset, sealed graph copies) passes the frozen identity check."""
+    from app.services import objective_capability_binding as binding
+    from tests.services import test_objective_approved_run_arguments as sla
+
+    compiled = binding.compile_objective_approval_candidate(
+        scope=sla.SCOPE, prepared_plan=sla._prepared_plan(), definition=sla._stored_definition())["definition"]
+    assert rule.frozen_sla_identity(compiled, "sla-rescue", WRITE)
+    assert not rule.frozen_sla_identity(compiled, "stale-ticket-recovery", WRITE)
+    assert rule.catalog_governed_writes("freshservice") == frozenset({WRITE})
+    assert len(rule.catalog_governed_writes("hubspot")) >= 2
+
+
+def _installed_sla_definition(monkeypatch):
+    """The SLA Play after a builder save (the canvas re-save, or install's canvas
+    materialization): the real builder sync, where every canvas row (and so every
+    step id) gets a database UUID, as create_workflow_node does. Install's final
+    active version keeps the catalog ids; the next canvas save replaces it."""
+    import uuid
+
+    from app.marketplace.seed_catalog import catalog_assets_by_slug
+    from app.marketplace.workflow_contract import steps_to_rich_contract
+    from app.workflows import builder_sync
+
+    def node(_c, **kw):
+        return {"id": str(uuid.uuid4()), **{k: v for k, v in kw["payload"].items() if k != "id"}}
+
+    def edge(_c, **kw):
+        return {"id": str(uuid.uuid4()), **kw["payload"]}
+
+    class _Client:
+        def table(self, _name):
+            return self
+
+        def __getattr__(self, _name):
+            return lambda *_a, **_k: self
+
+        def execute(self):
+            return type("R", (), {"data": []})()
+
+    for name, value in (("create_workflow_node", node), ("create_workflow_edge", edge),
+                        ("delete_workflow_graph", lambda *_a, **_k: None),
+                        ("create_workflow_version", lambda *_a, **_k: {"id": "v1", "version": 1}),
+                        ("get_next_workflow_version_number", lambda *_a, **_k: 1),
+                        ("set_active_workflow_version", lambda *_a, **_k: None),
+                        ("sync_legacy_workflow_to_contract", lambda *_a, **_k: None)):
+        monkeypatch.setattr(builder_sync, name, value)
+    steps = catalog_assets_by_slug()["msp3-play-sla-rescue"].config["workflow_steps"]
+    nodes, edges = steps_to_rich_contract(steps)
+    edges = [{"from_node_id": e.get("from") or e.get("from_node_id"), "to_node_id": e.get("to") or e.get("to_node_id")}
+             for e in edges]
+    _n, _e, definition = builder_sync.sync_builder_graph(
+        _Client(), org_id=ORG, workflow_id="wf-1", environment_name="production", nodes=nodes, edges=edges,
+        created_by=REQUESTER, declared_parameters={"TICKET_ID", "TARGET_STATUS"})
+    return definition
+
+
+def test_the_sla_play_after_a_builder_save_with_uuid_step_ids_is_the_identity(monkeypatch):
+    """A builder save renames every step to a row UUID; the identity must not depend on catalog step ids."""
+    from app.services import objective_capability_binding as binding
+    from tests.services import test_objective_approved_run_arguments as sla
+
+    stored = _installed_sla_definition(monkeypatch)
+    ids = {str(s.get("id")) for s in stored["steps"]}
+    assert not ids & {"sla-ticket-context", "sla-ticket-activities", "sla-approved-status-update"}
+    compiled = binding.compile_objective_approval_candidate(
+        scope=sla.SCOPE, prepared_plan=sla._prepared_plan(), definition=stored)["definition"]
+    assert rule.frozen_sla_identity(compiled, "sla-rescue", WRITE)
+    write_ids = [k for k, a in rule._graph_writes(compiled) if a == WRITE]
+    assert len(write_ids) == 1 and write_ids[0] not in {"sla-approved-status-update"}
+
+
+def _prepared(monkeypatch, path):
+    from app.services import objective_capability_binding as binding
+    from tests.services import test_objective_approved_run_arguments as sla
+
+    stored = sla._stored_definition() if path == "catalog_ids" else _installed_sla_definition(monkeypatch)
+    return binding.compile_objective_approval_candidate(
+        scope=sla.SCOPE, prepared_plan=sla._prepared_plan(), definition=stored)["definition"]
+
+
+def _graph_node(holder, action):
+    nodes = [n for n in holder["nodes"] if (n.get("config") or {}).get("action") == action]
+    assert len(nodes) == 1, nodes
+    return nodes[0]
+
+
+@pytest.mark.parametrize("copy_at", ["graph_nodes", "top_level_nodes"])
+@pytest.mark.parametrize("path", ["catalog_ids", "builder_saved_uuid_ids"])
+@pytest.mark.parametrize("edit", ["none", "read_other_ticket", "literal_changed", "write_status", "write_ticket",
+                                  "read_param_added", "graph_tool_action_swapped"])
+def test_the_executed_graph_copy_is_held_to_the_same_parameters(monkeypatch, path, edit, copy_at):
+    """The runtime executes graph.nodes, else top-level nodes; editing only that copy (steps untouched) must refuse."""
+    compiled = _prepared(monkeypatch, path)
+    assert compiled["graph"]["nodes"], "prepared SLA definitions carry the executed graph"
+    if copy_at == "top_level_nodes":  # _graph_from_run falls back to definition.nodes when graph.nodes is empty
+        compiled["nodes"], compiled["edges"] = compiled["graph"]["nodes"], compiled["graph"]["edges"]
+        compiled["graph"] = {"nodes": [], "edges": []}
+        graph_holder = compiled
+    else:
+        graph_holder = compiled["graph"]
+    if edit == "read_other_ticket":
+        _graph_node(graph_holder, ACTIVITIES)["config"]["params"]["ticket_id"] = 43
+    elif edit == "literal_changed":
+        _graph_node(graph_holder, READ)["config"]["params"]["include"] = "all"
+    elif edit == "write_status":
+        _graph_node(graph_holder, WRITE)["config"]["params"]["status"] = 5
+    elif edit == "write_ticket":
+        _graph_node(graph_holder, WRITE)["config"]["params"]["ticket_id"] = 43
+    elif edit == "read_param_added":
+        _graph_node(graph_holder, ACTIVITIES)["config"]["params"]["filter"] = "all"
+    elif edit == "graph_tool_action_swapped":
+        node = _graph_node(graph_holder, ACTIVITIES)
+        node["config"]["action"] = node["config"]["tool_action"] = "freshservice.tickets.list"
+    assert rule.frozen_sla_identity(compiled, "sla-rescue", WRITE) is (edit == "none")
 
 
 @pytest.mark.parametrize("over", [{"step_key": "sla-ticket-context"}, {"action": READ}, {"action": OTHER_WRITE},
