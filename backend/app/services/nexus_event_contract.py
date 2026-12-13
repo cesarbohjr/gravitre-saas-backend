@@ -39,6 +39,8 @@ class EventContract:
     handlers: tuple[str, ...]           # handler names registered by the relay scheduler
     conditional_handlers: tuple[str, ...] = ()  # registered only behind a flag
     privacy: str = "identifiers_only"
+    # Identifiers a pending, owner-approved proposal adds; accepted before and after it is applied.
+    optional_payload_keys: frozenset[str] = frozenset()
     gaps: tuple[str, ...] = field(default=("environment_not_carried", "no_correlation_id"))
 
 
@@ -56,6 +58,8 @@ CONTRACTS: dict[str, EventContract] = {
             payload_keys=frozenset({"run_id", "workflow_id", "status", "previous_status", "completed_at"}),
             handlers=(),
             conditional_handlers=("outcome_learning.record_run_outcome",),  # OUTCOME_LEARNING_HANDLER_ENABLED
+            # docs/delivery/proposals/nexus_n1_event_environment_correlation.sql (not applied)
+            optional_payload_keys=frozenset({"environment", "environment_id", "correlation_id"}),
         ),
         EventContract(
             event_type="source.disconnected",
@@ -138,7 +142,7 @@ def validate_event(row: dict[str, Any]) -> list[str]:
     if not isinstance(payload, dict):
         problems.append("payload_not_object")
     else:
-        extra = set(payload) - contract.payload_keys
+        extra = set(payload) - contract.payload_keys - contract.optional_payload_keys
         if extra:
             problems.append("payload_unexpected_keys")  # thin-payload rule: no content beyond identifiers
         if contract.payload_keys - set(payload):

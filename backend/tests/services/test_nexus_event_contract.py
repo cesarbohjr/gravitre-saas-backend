@@ -139,3 +139,18 @@ def test_inventory_never_claims_exactly_once_and_records_known_gaps():
     assert {r["eventType"] for r in rows} == set(CONTRACTS)
     assert all(r["delivery"] == DELIVERY_GUARANTEE == "at_least_once_per_handler" for r in rows)
     assert all({"environment_not_carried", "no_correlation_id"} <= set(r["gaps"]) for r in rows)
+
+
+def test_n1_proposal_keys_are_optional_for_outcome_events_only():
+    from app.services.nexus_event_contract import CONTRACTS, validate_event
+
+    base = {"run_id": "r", "workflow_id": None, "status": "completed", "previous_status": "running",
+            "completed_at": None}
+    row = {"event_type": "execution.outcome_finalized", "schema_version": 1, "aggregate_type": "workflow_run",
+           "aggregate_id": "r", "idempotency_key": "r:completed", "org_id": "o", "criticality": "critical"}
+    before = validate_event({**row, "payload": base})
+    after = validate_event({**row, "payload": {**base, "environment": "production",
+                                               "environment_id": "e", "correlation_id": "r"}})
+    assert "payload_unexpected_keys" not in before and "payload_unexpected_keys" not in after
+    assert not CONTRACTS["source.disconnected"].optional_payload_keys
+    assert "payload_unexpected_keys" in validate_event({**row, "payload": {**base, "body": "x"}})
