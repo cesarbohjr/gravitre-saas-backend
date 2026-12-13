@@ -2,7 +2,7 @@
 
 This module decides whether one readback proves M1: one governed run, one confirmed
 provider effect, one durable receipt, and one independently measured result bound to
-that receipt, to the original action and to the original recommendation, read from
+that receipt and original action (and recommendation where applicable), read from
 the same connector, environment, account and record the write changed, with a replay
 that changes nothing.
 
@@ -13,6 +13,12 @@ Readback shape (keys mirror the real tables and the Nango/Freshservice stand-in)
 
     {
       "source": "fixture" | "registered",
+      "profile": "recommendation" (default) | "frozen_sla",
+      # Only frozen_sla: independently read prepared plan + persisted execute claim + Nexus observations:
+      "sla_scope": {"objective_id", "statement", "metric_key", "revision_id",
+                    "executed_revision_id", "environment_id", "executed_environment_id", "plan_unchanged",
+                    "eligible_writes", "selected_write"},
+      "nexus": {"reviewer_mode", "model_calls", "attestations"},
       "selftest_switches": [...],            # any JOURNEY_SELFTEST_* in force
       "candidate": {"sha": ..., "tree": ...},
       "run": {"id", "org_id", "objective_id", "requested_by", "status", "environment"},
@@ -33,6 +39,9 @@ verification or measurement can return ``m1_accepted``.
 from __future__ import annotations
 
 from typing import Any
+
+FROZEN_SLA_STATEMENT = "Reduce SLA breaches by 20% this quarter"
+FROZEN_SLA_WRITE = ("sla-rescue", "freshservice.tickets.update_status")
 
 DECISION_STATES = {"VERIFIED SUCCESS", "VERIFIED FAILURE", "INCONCLUSIVE"}
 
@@ -121,11 +130,31 @@ def evaluate(readback: dict[str, Any]) -> dict[str, Any]:
         checks[key] = {"pass": bool(ok), **detail}
         return bool(ok)
 
+    profile = readback.get("profile", "recommendation")
+    sla = profile == "frozen_sla"
+    scope = readback.get("sla_scope") or {}
+    nexus = readback.get("nexus") or {}
+    scope_ok = False
+    if profile not in ("recommendation", "frozen_sla"):
+        check("A0_acceptance_profile", False)
+    if sla:
+        write = list(FROZEN_SLA_WRITE)
+        scope_ok = check(
+            "A0_frozen_sla_scope",
+            bool(objective_id and scope.get("objective_id") == objective_id
+                 and scope.get("statement") == FROZEN_SLA_STATEMENT and scope.get("metric_key") == "sla_compliance"
+                 and scope.get("revision_id") and scope["revision_id"] == scope.get("executed_revision_id")
+                 and scope.get("environment_id") and scope["environment_id"] == scope.get("executed_environment_id")
+                 and scope.get("plan_unchanged") is True
+                 and scope.get("eligible_writes") == [write] and scope.get("selected_write") == write),
+        )
+
     # A1 one run, approved by a distinct reviewer
     approvals = [a for a in readback.get("approvals") or [] if str(a.get("run_id")) == run_id]
     approved = [a for a in approvals if a.get("status") == "approved"]
     distinct = [a for a in approved if a.get("approver_id") and a.get("approver_id") != run.get("requested_by")]
-    check("A1_one_run_separately_approved", bool(run_id) and run.get("status") == "completed" and bool(distinct),
+    check("A1_one_run_separately_approved", bool(run_id) and run.get("status") == "completed"
+          and bool(distinct) and (not sla or bool(run.get("requested_by"))),
           run_status=run.get("status"), approvals=len(approved), distinct_reviewers=len(distinct))
 
     # A2 exactly one confirmed provider effect
@@ -162,14 +191,40 @@ def evaluate(readback: dict[str, Any]) -> dict[str, Any]:
         rec, binding = next(iter(recommendations)), "run_handoff"
     else:
         rec, binding = None, "unbound"
-    check("A4_actioned_bound_to_receipt_action_recommendation",
-          bool(actioned and receipt_id and isinstance(gr, dict) and str(gr.get("receiptId")) == receipt_id
-               and str(gr.get("runId")) == run_id and gr.get("action") == action
-               and _meta(actioned).get("objective_credit_basis") == "durable_receipt" and rec is not None),
-          recommendation_binding=binding,
-          actioned_rows=len(actioned_rows), receipt_bound=bool(isinstance(gr, dict) and str(gr.get("receiptId")) == receipt_id),
-          action_bound=bool(isinstance(gr, dict) and action and gr.get("action") == action),
-          recommendation=rec, run_recommendations=sorted(recommendations))
+    action_receipt_bound = bool(
+        actioned and receipt_id and isinstance(gr, dict) and str(gr.get("receiptId")) == receipt_id
+        and str(gr.get("runId")) == run_id and gr.get("action") == action
+        and _meta(actioned).get("objective_credit_basis") == "durable_receipt"
+    )
+    nexus_review = None
+    if sla:
+        check("A4_actioned_bound_to_receipt_action",
+              action_receipt_bound and action == FROZEN_SLA_WRITE[1])
+        run_handoffs = [h for h in readback.get("handoffs") or [] if str(h.get("run_id")) == run_id]
+        replay = readback.get("replay") or {}
+        # Require measured zeros, not absent fields, false booleans or an unset switch.
+        no_nexus = check(
+            "A4_frozen_sla_no_nexus",
+            isinstance(readback.get("handoffs"), list) and not run_handoffs
+            and nexus.get("reviewer_mode") == "not_configured"
+            and all(type(nexus.get(k)) is int and nexus[k] == 0 for k in ("model_calls", "attestations"))
+            and not any(r.get("recommendation_id") or _meta(r).get("recommendation_id")
+                        for r in [*ledger, *(replay.get("ledger") or [])]
+                        if str(r.get("workflow_run_id") or "") == run_id),
+        )
+        # No claim that a configured reviewer was observed declining.
+        binding = "not_applicable" if scope_ok and no_nexus else "unproved"
+        nexus_review = {"status": "N/A" if binding == "not_applicable" else "HOLD",
+                        "reason": "no_qualifying_shortlist" if binding == "not_applicable" else "unproved",
+                        "reviewer_mode": nexus.get("reviewer_mode")}
+        rec = None
+    else:
+        check("A4_actioned_bound_to_receipt_action_recommendation", action_receipt_bound and rec is not None,
+              recommendation_binding=binding,
+              actioned_rows=len(actioned_rows),
+              receipt_bound=bool(isinstance(gr, dict) and str(gr.get("receiptId")) == receipt_id),
+              action_bound=bool(isinstance(gr, dict) and action and gr.get("action") == action),
+              recommendation=rec, run_recommendations=sorted(recommendations))
 
     # A5 an independent measurement decided the result: a provider re-read after the receipt, not the write echo
     decisions = [r for r in ledger if actioned and _state(r) in DECISION_STATES
@@ -259,5 +314,6 @@ def evaluate(readback: dict[str, Any]) -> dict[str, Any]:
                   "FIXTURE: assertions qualified, not M1 acceptance" if assertions_pass else
                   "NOT ACCEPTED"),
         "failed": sorted(k for k, c in checks.items() if not c["pass"]),
-        "recommendation_binding": checks["A4_actioned_bound_to_receipt_action_recommendation"]["recommendation_binding"],
+        "recommendation_binding": binding,
+        **({"nexus_review": nexus_review} if sla else {}),
     }

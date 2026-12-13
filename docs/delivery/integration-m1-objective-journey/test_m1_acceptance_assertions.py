@@ -381,3 +381,89 @@ def test_an_unprovable_write_side_cannot_be_matched(mutate):
     mutate(rb)
     v = evaluate(rb)
     assert "A9_measurement_source_matches_write" in v["failed"] and v["m1_accepted"] is False
+
+
+# --- founder-confirmed frozen one-option SLA profile -------------------------------------------
+
+def _frozen_sla():
+    rb = positive()
+    rb["profile"] = "frozen_sla"
+    rb["handoffs"] = []
+    rb["sla_scope"] = {
+        "objective_id": OBJ, "statement": "Reduce SLA breaches by 20% this quarter",
+        "metric_key": "sla_compliance", "revision_id": "rev-1", "executed_revision_id": "rev-1",
+        "environment_id": "env-1", "executed_environment_id": "env-1", "plan_unchanged": True,
+        "eligible_writes": [["sla-rescue", ACTION]], "selected_write": ["sla-rescue", ACTION],
+    }
+    rb["nexus"] = {"reviewer_mode": "not_configured", "model_calls": 0, "attestations": 0}
+    return rb
+
+
+def test_frozen_sla_qualifies_without_a_nexus_recommendation():
+    v = evaluate(_frozen_sla())
+    assert v["assertions_pass"] and not v["m1_accepted"]
+    assert v["recommendation_binding"] == "not_applicable"
+    assert v["nexus_review"] == {"status": "N/A", "reason": "no_qualifying_shortlist",
+                                 "reviewer_mode": "not_configured"}
+
+
+@pytest.mark.parametrize("key,value", [
+    ("objective_id", "another-objective"), ("statement", "Resolve another SLA objective"),
+    ("metric_key", "churn"), ("executed_revision_id", "other-revision"),
+    ("executed_environment_id", "other-environment"), ("plan_unchanged", False),
+    ("eligible_writes", []), ("eligible_writes", [["sla-rescue", ACTION], ["other-play", ACTION]]),
+    ("selected_write", ["other-play", ACTION]),
+])
+def test_frozen_sla_profile_refuses_wrong_scope(key, value):
+    rb = _frozen_sla()
+    rb["sla_scope"][key] = value
+    v = evaluate(rb)
+    assert not v["assertions_pass"] and "A0_frozen_sla_scope" in v["failed"]
+    assert v["nexus_review"]["status"] != "N/A"
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda rb: rb["handoffs"].append({"run_id": RUN, "observed_recommendation_id": None}),
+    lambda rb: rb["nexus"].update(model_calls=1),
+    lambda rb: rb["nexus"].update(attestations=1),
+    lambda rb: rb["nexus"].pop("model_calls"),
+    lambda rb: rb["nexus"].update(attestations=False),
+    lambda rb: rb["nexus"].update(reviewer_mode="configured"),
+    lambda rb: rb["ledger"][0].update(recommendation_id=REC),
+    lambda rb: rb["ledger"][1]["metadata"].update(recommendation_id=REC),
+    lambda rb: rb["replay"]["ledger"][1].update(recommendation_id=REC),
+])
+def test_frozen_sla_refuses_unexpected_or_unproved_nexus_activity(mutate):
+    rb = _frozen_sla()
+    mutate(rb)
+    v = evaluate(rb)
+    assert "A4_frozen_sla_no_nexus" in v["failed"] and not v["m1_accepted"]
+
+
+def test_absent_recommendation_does_not_select_the_sla_profile():
+    rb = _frozen_sla()
+    rb.pop("profile")
+    assert "A4_actioned_bound_to_receipt_action_recommendation" in _failed(rb)
+
+
+def test_unknown_profile_fails_closed():
+    rb = positive("registered")
+    rb["profile"] = "some-other-exception"
+    assert "A0_acceptance_profile" in _failed(rb)
+
+
+@pytest.mark.parametrize("mutate,gate", [
+    (lambda rb: rb["approvals"][0].update(approver_id=REQUESTER), "A1_one_run_separately_approved"),
+    (lambda rb: rb["run"].pop("requested_by"), "A1_one_run_separately_approved"),
+    (lambda rb: rb["receipts"].clear(), "A3_one_durable_receipt"),
+    (lambda rb: rb["ledger"][0]["metadata"]["governed_receipt"].update(action="other.action"),
+     "A4_actioned_bound_to_receipt_action"),
+    (lambda rb: rb["ledger"][1]["metadata"].update(source_of_record_verified=False),
+     "A5_independent_measurement_bound"),
+    (lambda rb: _set_source(rb, account="wrong-account"), "A9_measurement_source_matches_write"),
+    (lambda rb: rb["replay"]["provider_writes"].clear(), "A8_replay_identical"),
+])
+def test_frozen_sla_keeps_non_nexus_gates(mutate, gate):
+    rb = _frozen_sla()
+    mutate(rb)
+    assert gate in _failed(rb)

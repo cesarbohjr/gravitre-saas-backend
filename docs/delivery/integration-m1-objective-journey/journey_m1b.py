@@ -10,6 +10,10 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx
+import psycopg
+from psycopg.rows import dict_row
+
+from m1_acceptance import FROZEN_SLA_STATEMENT, FROZEN_SLA_WRITE, evaluate
 
 config = json.loads(Path(os.environ["MSP_LOCAL_CONFIG"]).read_text())
 base = config["API_URL"]
@@ -182,7 +186,7 @@ step("client approves full access for the MSP owner", http.post(
 reviewer_auth = {"Authorization": msp_auth["Authorization"], "x-org-id": client_org}
 
 
-statement = "Reduce SLA breaches by 20% this quarter"
+statement = FROZEN_SLA_STATEMENT
 objective = step("1b create objective (client owner)", http.post("/api/goals/objectives", headers=client_auth,
                  json={"statement": statement, "definitionConfirmed": True}))
 oid = objective.get("objectiveId")
@@ -381,10 +385,56 @@ step("6c0 execute without the prepared revision (expect no start)", http.post(
 step("6c1 execute with the stale pre-confirmation revision (expect 409)", http.post(
      f"/api/goals/objectives/{oid}/execute", headers=client_auth, json={"revisionId": rev}),
      ok=lambda x: x.status_code == 409)
+# Sample the actual prepared revision before execute, independently of Nexus output.
+def sla_plan_snapshot():
+    with psycopg.connect(config["DB_URL"], row_factory=dict_row) as db:
+        return db.execute("""SELECT g.objective, g.success_metrics->'contract'->>'metricKey' AS metric_key,
+            p.id::text AS revision_id, p.estimated_impact->>'environmentId' AS environment_id,
+            p.proposed_steps
+            FROM goal_plans p JOIN goals g ON g.id=p.goal_id AND g.org_id=p.org_id
+            WHERE p.org_id=%s AND p.goal_id=%s AND p.id=%s""",
+            (client_org, oid, conf["revisionId"])).fetchone()
+
+
+def nexus_counts(db):
+    # The org is newly created for this run. Require observed zeros, not a delta
+    # that could hide activity during an earlier negative control.
+    calls = db.execute("""SELECT count(*) AS n FROM model_calls
+                         WHERE org_id=%s AND task_type='decision_reasoning'""", (client_org,)).fetchone()["n"]
+    attestations = db.execute("SELECT count(*) AS n FROM nexus_model_call_attestations WHERE org_id=%s",
+                              (client_org,)).fetchone()["n"]
+    return calls, attestations
+
+
+from app.services.catalog_write_authority import invoke_action_requires_write_approval  # noqa: E402
+prepared = sla_plan_snapshot()
+eligible_writes = set()
+if not prepared or not isinstance(prepared["proposed_steps"], list):
+    finish("FIRST_BREAK: 6c missing persisted prepared SLA revision", 2)
+for candidate in prepared["proposed_steps"]:
+    actions = candidate.get("capabilityActions") if isinstance(candidate, dict) else None
+    if not isinstance(actions, dict) or any(not isinstance(a, str) for a in actions.values()):
+        finish("FIRST_BREAK: 6c malformed persisted plan action list", 2)
+    if candidate.get("status") == "ready":
+        for action in actions.values():
+            if action and invoke_action_requires_write_approval(action):
+                play = candidate.get("playKey")
+                if not isinstance(play, str) or not play:
+                    finish("FIRST_BREAK: 6c governed write lacks a Play key", 2)
+                eligible_writes.add((play, action))
+if (prepared["objective"] != FROZEN_SLA_STATEMENT or prepared["metric_key"] != "sla_compliance"
+        or not prepared["environment_id"] or eligible_writes != {FROZEN_SLA_WRITE}):
+    finish("FIRST_BREAK: 6c prepared Objective is not the frozen one-option SLA plan", 2)
+reviewer_before = getattr(api.state, "goal_recommendation_reviewer", None)
+
 executed = step("6c execute objective with the prepared revision (client owner)", http.post(
                 f"/api/goals/objectives/{oid}/execute", headers={**client_auth, "Idempotency-Key": "m1-" + oid},
                 json={"revisionId": conf["revisionId"]}), ok=lambda x: x.is_success and x.json().get("started"))
-sla = next(x for x in executed["steps"] if x.get("playKey") == "sla-rescue")
+if executed.get("objectiveId") != oid or executed.get("started") != [FROZEN_SLA_WRITE[0]]:
+    finish("FIRST_BREAK: 6c execute did not start only the frozen SLA Play", 2)
+sla = next((x for x in executed["steps"] if x.get("playKey") == FROZEN_SLA_WRITE[0]), {})
+if not sla.get("playRunId"):
+    finish("FIRST_BREAK: 6c no persisted Play claim id", 2)
 log.append({"execute_sla_step": sla})
 def _awaiting(body):
     return [r for r in (body.get("runs") or []) if r.get("status") in ("awaiting_approval", "pending_approval")
@@ -428,7 +478,6 @@ step("6e no provider write before approval (stand-in)", type("R", (), {"is_succe
      "json": lambda self=None: {"writes": nango_state.snapshot()["writes"]}})(), ok=lambda x: x.json()["writes"] == [])
 step("7a requester approves own run (expect 403)", http.post(f"/api/workflows/runs/{run_id}/approve",
      headers=client_auth, json={}), ok=lambda x: x.status_code == 403)
-import psycopg  # noqa: E402
 import signal, subprocess  # noqa: E401,E402
 CHILD = str(Path(os.environ.get("M1_CHILD", Path(__file__).with_name("m1_child.py"))))
 def _child(*args, timeout=None):
@@ -624,11 +673,64 @@ if MEASUREMENT_CASE == "sufficient":
     if not counted or any(d["receipt"] != rc["id"] and d["receipt"] is not None for d in counted) \
             or not c9b or c9b["creditedReceipts_diagnostic"] != 1 or not c9b["attributedToObjective"]:
         finish(f"FIRST_BREAK: 9b credit not exactly one receipt for the original action: credit={c9b} decisions={decisions}", 2)
-    if len(handoff) != 1 or not handoff[0][0]:
-        finish(f"FIRST_BREAK: 9b credit cannot be traced to one original recommendation (run handoffs={handoff})", 2)
-    finish(f"REACHED 9b: one effect, one receipt ({settlement}), replay inert, one independent measurement "
-           f"credited to the original action and its recommendation {handoff[0][0]} "
-           f"({len(counted)} counted metrics, {len(learning)} learning events, {len(reads)} provider ticket reads in total)", 0)
+    with psycopg.connect(config["DB_URL"], row_factory=dict_row) as db:
+        linked = db.execute("""SELECT p.metadata->>'objective_id' AS objective_id, p.play_key, p.workflow_run_ids,
+            p.metadata->'objective_execution'->>'revision' AS revision_id,
+            p.metadata->'objective_execution'->>'environment_id' AS environment_id
+            FROM play_runs p WHERE p.id=%s AND p.org_id=%s""", (sla["playRunId"], client_org)).fetchone()
+        evidence_run = db.execute("""SELECT id::text, org_id::text, status, triggered_by::text AS requested_by,
+            environment, environment_id::text FROM workflow_runs WHERE id=%s AND org_id=%s""",
+            (run_id, client_org)).fetchone()
+        if (not linked or not evidence_run or linked["objective_id"] != oid
+                or linked["play_key"] != FROZEN_SLA_WRITE[0]
+                or [str(v) for v in (linked["workflow_run_ids"] or [])] != [run_id]
+                or linked["environment_id"] != evidence_run["environment_id"]
+                or evidence_run["requested_by"] != client_owner):
+            finish("FIRST_BREAK: 9b persisted Play claim does not bind to the original SLA run", 2)
+        evidence_run["objective_id"] = oid
+        evidence_approvals = db.execute("""SELECT run_id::text, approver_id::text, status
+             FROM run_approvals WHERE run_id=%s""", (run_id,)).fetchall()
+        if not any(a["approver_id"] == msp_owner and a["status"] == "approved"
+                   for a in evidence_approvals):
+            finish("FIRST_BREAK: 9b no persisted approval from the signed-in reviewer", 2)
+        evidence_handoffs = db.execute("""SELECT s.run_id::text, h.observed_recommendation_id
+             FROM core_planner_step_handoffs h JOIN workflow_steps s ON s.id=h.step_row_id
+             WHERE s.run_id=%s""", (run_id,)).fetchall()
+        evidence_receipts = db.execute("""SELECT id::text, authority_run_id::text, invoke_action, status,
+             claim_generation, dispatch_claim_generation, dispatch_committed_at::text, connector_id::text, result
+             FROM write_invoke_idempotency WHERE authority_run_id=%s""", (run_id,)).fetchall()
+        evidence_ledger = db.execute("""SELECT id::text, outcome_event, recommendation_id::text,
+             workflow_run_id::text, metadata FROM intelligence_outcome_events WHERE org_id=%s""",
+             (client_org,)).fetchall()
+        after_calls, after_attestations = nexus_counts(db)
+    reviewer_after = getattr(api.state, "goal_recommendation_reviewer", None)
+    verdict = evaluate({
+        "source": "fixture",  # This driver does not yet collect the oracle's post-recovery snapshot.
+        "profile": "frozen_sla", "run": evidence_run,
+        "selftest_switches": [key for key, value in os.environ.items()
+                              if key.startswith("JOURNEY_SELFTEST_") and value],
+        "sla_scope": {
+            "objective_id": oid, "statement": prepared["objective"], "metric_key": prepared["metric_key"],
+            "revision_id": prepared["revision_id"], "executed_revision_id": linked["revision_id"],
+            "environment_id": prepared["environment_id"], "executed_environment_id": linked["environment_id"],
+            "plan_unchanged": prepared == sla_plan_snapshot(),
+            "eligible_writes": [list(v) for v in sorted(eligible_writes)],
+            "selected_write": [linked["play_key"], rc["action"]],
+        },
+        "nexus": {
+            "reviewer_mode": "not_configured" if reviewer_before is reviewer_after is None else "configured",
+            "model_calls": after_calls, "attestations": after_attestations,
+        },
+        "approvals": evidence_approvals, "handoffs": evidence_handoffs, "provider_writes": _writes(),
+        "receipts": evidence_receipts, "ledger": evidence_ledger,
+    })
+    log.append({"checkpoint_9b_sla_verdict": verdict})
+    failed = [gate for gate in verdict["failed"] if gate != "A8_replay_identical"]
+    if failed or verdict["diagnostic_substitutes"]["parts"]:
+        finish(f"FIRST_BREAK: 9b frozen SLA evidence failed: {failed or verdict['diagnostic_substitutes']['parts']}", 2)
+    finish(f"REACHED 9b: frozen SLA action/receipt/measurement checks passed ({settlement}); "
+           "Nexus N/A (no qualifying shortlist; reviewer not configured). "
+           "M1 NOT ACCEPTED: integrated recovery readback is not yet wired.", 4)
 if not c9b or c9b["creditedReceipts_diagnostic"] != 0 or c9b["attributedToObjective"] or any(d["state"] == "VERIFIED SUCCESS" for d in decisions):
     finish(f"FIRST_BREAK: 9b insufficient evidence produced credit: {c9b}", 2)
 finish(f"UNCERTAIN: 9b insufficient evidence stays uncredited (closed without credit="
