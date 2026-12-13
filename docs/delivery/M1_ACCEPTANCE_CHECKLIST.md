@@ -1,0 +1,64 @@
+# M1 acceptance checklist
+
+**Status:** NOT CERTIFIED. **M1 owner:** Nexus. **Repository:** `cesarbohjr/gravitre-saas-backend`. **Decision record:** issue #638.
+
+This checklist collects in one place what M1 needs for a final PASS. It adds requirements; it removes none. The Master Plan gates (NEXUS-LEARN-001, NEXUS-DG-001 and the code-health gate, currently on PR #632) still apply in full. Where this file and the Master Plan differ, the stricter requirement wins.
+
+## Roles
+- **Core:** implements any missing capability: planning, execution, authorization, approvals, receipts, scheduling and recovery.
+- **Nexus:** validates decision, evidence and attribution: research and reasoning quality, recommendation-to-action lineage, outcome evaluation and learning attribution.
+- **Integration:** owns the registered qualification harness and hosted runs.
+- **Independent reviewer:** certifies the final evidence. Nexus doesn't certify its own work alone.
+
+## Gate 1 — Registered journeys (one pinned commit and tree for all)
+- [ ] **S1:** frozen SLA Objective journey (Freshservice): clean, plus restart/reinstall. Contract is on the qualification branch.
+- [ ] **S2:** open objective "Increase sales next month", graded for research, reasoning and execution. Contract: `docs/delivery/m1-scenario-s2/SCENARIO.md`.
+
+## Gate 2 — Product-agent autonomy (mandatory for M1; not deferred to M2)
+Owner decision, 2026-12-13. The product agent must achieve business objectives, not just answer questions or call tools when told to.
+
+| ID | Requirement | Pass evidence |
+|---|---|---|
+| AUTO-1 | **Goal-to-action autonomy.** The agent plans and executes a multi-step business objective on its own. | From the objective alone, the agent produces a plan of at least 2 steps, carries out the read steps without further prompts, requests approval only where policy requires it, and executes the approved steps. Plan, step lineage and decision records are durable. |
+| AUTO-2 | **Persistent operation.** Work continues through scheduled or event-driven execution, without repeated user prompts. | After the initial objective (and any approvals policy requires), monitoring, measurement and replanning are driven by a scheduler tick or a connector event. The user sends zero follow-up prompts. The ticks and events are recorded with their outcomes. |
+| AUTO-3 | **Connector independence.** The same autonomy framework works with Freshservice and future connectors. | S1 (Freshservice) and S2 (a second, CRM-shaped connector) run through the same planner, approval, execution, receipt and measurement path. Neither uses a connector-specific controller. Adding the second connector needs a connector definition only, not a change to the autonomy framework. |
+| AUTO-4 | **Safe execution.** Actions respect permissions, approval policies, tenant isolation and rate limits. | Negative cases refuse: an action outside policy; execution without the required approval; any read or write against a second tenant's fixture; and a burst beyond the connector rate limit (throttled or deferred, never dropped or duplicated). Each refusal is recorded. |
+| AUTO-5 | **Recovery.** The agent resumes safely after interruptions, with no duplicate writes. | A worker killed mid-write, then restarted, resumes. The result is exactly one provider effect and one durable receipt per approved action, and no duplicate audit or credit records. Each recovery invariant is reported separately. |
+| AUTO-6 | **Verifiable outcomes.** Every action produces durable evidence, and the agent judges whether the objective succeeded. | Every write has a receipt and an independent readback from the source of record. At the end of the measurement window the agent records a verdict (succeeded, failed or inconclusive) against the stated target, with the evidence it relied on. Below-target results lead to a recorded adjustment. |
+
+## Gate 3 — The unattended end-to-end test (required before any final PASS)
+M1 doesn't get a final PASS until one **unattended** run on the pinned build demonstrates AUTO-1 to AUTO-6 together.
+- **Unattended** means:
+  - after a person submits the objective, nobody prompts the agent again;
+  - policy-required approvals are given by a separate approver identity, only in response to the agent's own approval request;
+  - the agent must wait, or fail closed, without that approval.
+- **Minimum run:**
+  1. submit the S2 objective;
+  2. the agent researches and proposes a plan, then requests approval;
+  3. the approver approves one action;
+  4. the agent executes it, and a forced worker kill/restart happens mid-write;
+  5. the agent resumes;
+  6. a scheduled tick or a connector event triggers measurement;
+  7. a below-target result triggers a recorded replan;
+  8. the agent records its success verdict.
+- **Inside the same run:**
+  - a second tenant must not be touched;
+  - a rate-limit burst is absorbed;
+  - an out-of-policy action is refused.
+- **Evidence:**
+  - one named PASS/FAIL per AUTO criterion and per sub-invariant;
+  - commit SHA and tree, run IDs, the fixture truth manifest and its hash;
+  - receipts, readbacks, the scheduler and event log, and the verdict record;
+  - no raw customer data.
+
+## Gate 4 — Master Plan gates
+- [ ] NEXUS-LEARN-001 capability audit
+- [ ] NEXUS-DG-001 Decision Genome acceptance
+- [ ] Code-health gate
+
+## Certification
+- [ ] Gates 1–4 pass on one pinned commit and tree.
+- [ ] Independent reviewer sign-off.
+- [ ] Owner acceptance.
+
+Live providers, production data, managed database changes and spending each still need separate owner approval. This checklist authorizes none of them.

@@ -6,7 +6,7 @@ M1 now has two registered scenarios, both run on the **same pinned commit and tr
 - **S1:** the frozen SLA Objective journey (clean, plus restart/reinstall), as already defined;
 - **S2:** this scenario.
 
-M1 is certified only when S1 and S2 both pass on that one build and an independent reviewer accepts the evidence. This document adds S2. It doesn't replace or relax the Master Plan's M1 gates (NEXUS-LEARN-001, NEXUS-DG-001) or the S1 contract.
+M1 is certified only when S1 and S2 both pass on that one build and an independent reviewer accepts the evidence. S2 is also the base for the unattended product-agent autonomy test (`docs/delivery/M1_ACCEPTANCE_CHECKLIST.md`, Gates 2 and 3). This document adds S2. It doesn't replace or relax the Master Plan's M1 gates (NEXUS-LEARN-001, NEXUS-DG-001) or the S1 contract.
 
 Three capabilities are verified separately, because architectural intent isn't proof that they're operational:
 - **Research:** gathering relevant internal and external information without being told where to look;
