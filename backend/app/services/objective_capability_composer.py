@@ -1135,8 +1135,13 @@ def summarize(contract: dict[str, Any], feasibility: dict[str, Any], plan: dict[
 GOAL_CATEGORY = "objective"
 
 
-def save_objective(client: Any, org_id: str, brief: dict[str, Any], *, status: str = "draft") -> dict[str, Any]:
-    """Persist on goals/goal_plans: the contract lives in goals.success_metrics, the plan in goal_plans."""
+def save_objective(client: Any, org_id: str, brief: dict[str, Any], *, status: str = "draft",
+                   continuation: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Persist on goals/goal_plans: the contract lives in goals.success_metrics, the plan in goal_plans.
+
+    ``continuation`` is the confirming member's consent to unattended continuation
+    (see objective_continuation); only the create route supplies it.
+    """
     contract = brief["contract"]
     plan = brief.get("plan") or {}
     now = _now().isoformat()
@@ -1148,7 +1153,8 @@ def save_objective(client: Any, org_id: str, brief: dict[str, Any], *, status: s
                 "objective": contract["statement"][:800],
                 "category": GOAL_CATEGORY,
                 "department": next((r["department"] for r in brief.get("resources") or [] if r.get("movesPrimary")), None),
-                "success_metrics": {"contract": contract, "planned_at": now},
+                "success_metrics": {"contract": contract, "planned_at": now,
+                                    **({"continuation": continuation} if continuation else {})},
                 "connected_systems": list((brief.get("context") or {}).get("connected") or []),
                 "status": status,
                 "created_at": now,

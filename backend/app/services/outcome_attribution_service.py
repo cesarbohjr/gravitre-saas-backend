@@ -234,6 +234,14 @@ class OutcomeAttributionService:
             await asyncio.to_thread(replan_due_objectives, client, settings=self.settings, org_id=org_id)
         except Exception as exc:  # noqa: BLE001
             logger.warning("objective_replan_tick_failed org_id=%s error=%s", org_id, exc)
+        try:
+            # Then continue: objectives whose submitter consented to unattended
+            # continuation run their current revision through the Execute path.
+            from app.services.objective_continuation import continue_due_objectives
+
+            await continue_due_objectives(client, self.settings, org_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("objective_continuation_tick_failed org_id=%s error=%s", org_id, exc)
         return int(summary.get("verified") or 0)
 
     def _mirror_outcome_to_clickhouse(self, row: dict[str, Any], *, after: bool) -> None:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
 from pydantic import AwareDatetime, BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
@@ -227,6 +227,9 @@ class ObjectiveRequest(BaseModel):
     target: float | None = None
     period: str | None = Field(default=None, pattern="^(week|month|quarter|year)$")
     definition_confirmed: bool = Field(default=False, alias="definitionConfirmed")
+    # The confirming member's consent for Core to continue this objective without
+    # them: research reads run and approval is requested where policy requires.
+    continuation: Literal["unattended"] | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -276,12 +279,29 @@ def create_objective(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    background: BackgroundTasks,
+    reviewer: Annotated[Any, Depends(goal_recommendation_reviewer)] = None,
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import save_objective
+    from app.services.objective_continuation import (
+        EXECUTING_ROLES,
+        consent_record,
+        member_role,
+    )
     from app.services.objective_execution_scope import active_environment_id
 
     org = _objective_org(org_id)
     client = shared_service_client(settings, create_client)
+    actor_id = str(_user.get("user_id") or "")
+    if body.continuation is not None:
+        # Consent is given only with the confirmation it continues, and only by
+        # a member who may execute the objective themselves.
+        if not body.definition_confirmed:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail="Unattended continuation requires a confirmed definition")
+        if member_role(client, org, actor_id) not in EXECUTING_ROLES:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Only a member who can execute objectives may consent to continuation")
     environment_id = active_environment_id(client, org, environment_name)
     if not environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace is unavailable")
@@ -291,7 +311,18 @@ def create_objective(
     if active_environment_id(client, org, environment_name) != environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace changed during planning")
     brief["contract"]["environmentId"] = environment_id
-    return save_objective(client, org, brief, status="active" if body.definition_confirmed else "draft")
+    consent = consent_record(actor_id, environment_id) if body.continuation is not None else None
+    saved = save_objective(client, org, brief, status="active" if body.definition_confirmed else "draft",
+                           continuation=consent)
+    if consent is not None:
+        from app.services.objective_continuation import continue_objective
+
+        saved["continuation"] = {"mode": consent["mode"], "consentedAt": consent["consentedAt"]}
+        if saved.get("objectiveId"):
+            # Event-driven first continuation; the measurement tick continues later revisions.
+            background.add_task(continue_objective, client, settings, org, saved["objectiveId"],
+                                trigger="event", reviewer=reviewer)
+    return saved
 
 
 class LegacyObjectiveResolutionRequest(BaseModel):
