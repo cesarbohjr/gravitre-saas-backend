@@ -112,8 +112,15 @@ def reconcile_uncertain_write(
     ctx: Any,
     invoke_action: str,
     args: dict[str, Any] | None,
+    confirm_sealed_values: bool = False,
 ) -> ReconciliationResult:
-    """Decide whether an ambiguous write took effect. Never raises."""
+    """Decide whether an ambiguous write took effect. Never raises.
+
+    With ``confirm_sealed_values`` (stale-run recovery settling a write from its
+    bound recovery context), ``applied`` additionally requires the record read
+    back by id to hold every requested value: a record found by its natural key
+    is not enough, and a value the read omits or disagrees with is ``unknown``.
+    """
     action = str(invoke_action or "").strip().lower()
     parts = action.split(".")
     if len(parts) < 3 or ctx is None:
@@ -126,11 +133,23 @@ def reconcile_uncertain_write(
             None,
         )
         if record_id and any(v in verb for v in _IDEMPOTENT_VERBS):
-            return _reconcile_by_id(ctx, vendor, resource, action, record_id, args)
+            return _reconcile_by_id(ctx, vendor, resource, action, record_id, args,
+                                    require_all=confirm_sealed_values)
         natural = _natural_key(flat)
         if natural is None:
             return ReconciliationResult("unknown", "no_natural_key_to_search")
-        return _reconcile_by_lookup(ctx, vendor, resource, natural)
+        found = _reconcile_by_lookup(ctx, vendor, resource, natural)
+        if not confirm_sealed_values or found.state != "applied":
+            return found
+        if not found.resource_id:
+            return ReconciliationResult("unknown", "sealed_values_unconfirmed:no_record_id",
+                                        None, found.lookup_action, found.evidence)
+        by_id = _reconcile_by_id(ctx, vendor, resource, action, found.resource_id, args, require_all=True)
+        if by_id.state == "applied":
+            return by_id
+        return ReconciliationResult("unknown", f"sealed_values_unconfirmed:{by_id.detail}",
+                                    found.resource_id, by_id.lookup_action or found.lookup_action,
+                                    by_id.evidence or found.evidence)
     except Exception as exc:  # noqa: BLE001
         logger.info("reconcile_uncertain_write_failed action=%s err=%s", action, exc)
         return ReconciliationResult("unknown", f"reconcile_error:{type(exc).__name__}")
@@ -143,6 +162,8 @@ def _reconcile_by_id(
     action: str,
     record_id: str,
     args: dict[str, Any] | None,
+    *,
+    require_all: bool = False,
 ) -> ReconciliationResult:
     from app.services.outcome_verification import VerificationEvidence, _assert_requested_fields
 
@@ -153,7 +174,7 @@ def _reconcile_by_id(
     if not read_action:
         return ReconciliationResult("unknown", "no_read_action_for_record")
     base = VerificationEvidence(True, "entity_get", action=action, read_action=read_action, resource_id=record_id)
-    checked = _assert_requested_fields(base, ctx=ctx, request_params=args)
+    checked = _assert_requested_fields(base, ctx=ctx, request_params=args, require_all=require_all)
     if checked.verified and checked.detail == "follow_up_fields_confirmed":
         return ReconciliationResult(
             "applied", "requested_values_present", record_id, read_action, checked.as_dict()

@@ -1237,6 +1237,34 @@ def _node_outputs_from_completed_steps(steps: list[dict[str, Any]]) -> dict[str,
     return outputs
 
 
+def _prior_attempt_progress(client: Any, run_id: str, graph: ExecutionGraph) -> tuple[dict[str, Any], int]:
+    """Recorded outputs of this run's completed nodes, and the next free step index.
+
+    Empty for a run's first execution. Unreadable step rows also give empty
+    progress: the run then executes from the start, as before.
+    """
+    try:
+        rows = (
+            client.table("workflow_steps")
+            .select("step_id,step_index,status,output_snapshot")
+            .eq("run_id", run_id)
+            .execute()
+        ).data or []
+    except Exception as exc:  # noqa: BLE001
+        logger.info("workflow_prior_progress_unreadable run_id=%s err=%s", run_id, exc)
+        return {}, 0
+    rows = [r for r in rows if isinstance(r, dict)]
+    outputs = {
+        node_id: out
+        for node_id, out in _node_outputs_from_completed_steps(rows).items()
+        if node_id in graph.nodes_by_id
+    }
+    if not outputs:
+        return {}, 0
+    indices = [int(r.get("step_index") or 0) for r in rows]
+    return outputs, (max(indices) + 1) if indices else 0
+
+
 def _synthesize_nodes_from_definition_steps(
     definition: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1684,11 +1712,18 @@ def execute_workflow_graph(
     environment_name: str = "default",
     steps_exist: bool = False,
 ) -> tuple[str, list[dict], list[str], bool]:
-    """Execute a builder graph in topological batches with upstream context."""
+    """Execute a builder graph in topological batches with upstream context.
+
+    A run that already has completed (or skipped) step rows was started before:
+    a queue redelivery after a worker died, or stale-run recovery continuing it
+    once its interrupted write was reconciled. Those nodes keep their recorded
+    outputs and are not executed again; execution continues with the rest.
+    """
     del steps_exist  # reserved for resume/idempotency
     graph = _graph.build_execution_graph(nodes, edges)
     _graph.validate_execution_graph(graph)
     batches = _graph.topological_batches(graph)
+    prior_outputs, next_step_index = _prior_attempt_progress(client, run_id, graph)
 
     ctx = _GraphRunContext(
         settings=settings,
@@ -1700,8 +1735,9 @@ def execute_workflow_graph(
         parameters=dict(parameters or {}),
         client=client,
         environment_name=environment_name,
-        node_outputs={},
+        node_outputs=prior_outputs,
         skipped_nodes=[],
+        step_index=next_step_index,
     )
 
     def _run_batches() -> tuple[str, list[str], bool]:

@@ -312,10 +312,10 @@ def test_restart_reconciles_the_killed_claims_receipt_once(tmp_path):
         assert _restart_steps(db, registered) == [("completed", None)]
         assert _links(db) == [(registered,)]
 
-        # Repeated delivery: the settled receipt replays; no effect, receipt or lineage is added.
+        # Repeated delivery: the write step completed, so a redelivered job does not execute it again
+        # (S2 G3-5: completed steps keep their recorded outputs): no ledger call, effect, receipt or lineage.
         for name in ("worker3", "worker4"):
-            assert _restart(pg, tmp_path, name) == [
-                STAGE_DUPLICATE, ("claim_approved_autonomous_write", None, "replay", None)]
+            assert _restart(pg, tmp_path, name) == []
         assert db.execute("SELECT status, writes FROM fixture_tickets").fetchone() == (4, 1)
         assert _receipts(db) == [(receipt_id, "completed", "reconciliation")]
         assert committed_run_receipt(client, ORG, RUN, ACTION) == settled
