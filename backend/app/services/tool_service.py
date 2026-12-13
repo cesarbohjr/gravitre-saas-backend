@@ -5461,14 +5461,16 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 code="write_idempotency_unavailable",
             )
         write_claim_token = claim.claim_token
-        if run_dispatch_required:
+        if run_dispatch_required and prepared_binding is None:
+            from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
             from app.services.write_invoke_idempotency import bind_write_recovery_context
             recovery_connector_id = str(params.get("connector_id") or ctx.connector_id or "")
             if not bind_write_recovery_context(
                 ctx.client, org_id=ctx.org_id,
                 idempotency_key=write_idempotency_key,
                 claim_token=write_claim_token, invoke_action=action,
-                connector_id=recovery_connector_id, original_args=params,
+                connector_id=recovery_connector_id,
+                original_args={key: value for key, value in params.items() if key != RECEIPT_SOURCE_ARG},
             ):
                 # Nothing has crossed the provider boundary. Release only the
                 # same fenced claim as failed so a later authorized request can
@@ -5531,7 +5533,22 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     if action != FRESHSERVICE_STATUS_WRITE or prepared_binding.get("action") != action:
                         raise ToolValidationError("This write is not the sealed Objective write",
                                                   code="prepared_binding_action_mismatch")
-                    verify_freshservice_write_binding(ctx, params, prepared_binding)
+                    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, measurement_source
+                    from app.services.write_invoke_idempotency import bind_write_recovery_context
+
+                    verified = verify_freshservice_write_binding(ctx, params, prepared_binding)
+                    source = measurement_source({
+                        "connector_id": verified["connector_id"], "environment": ctx.environment_name,
+                        "account": verified["account"], "record_id": verified["ticket_id"],
+                    })
+                    # Store observed provenance on this fenced receipt, not in the provider arguments.
+                    # This remains available even if the worker dies after the write.
+                    if source is None or not bind_write_recovery_context(
+                        ctx.client, org_id=ctx.org_id, idempotency_key=write_idempotency_key,
+                        claim_token=write_claim_token, invoke_action=action, connector_id=source["connector_id"],
+                        original_args={**params, RECEIPT_SOURCE_ARG: source},
+                    ):
+                        raise WriteIdempotencyUnavailable("Approved measurement source could not be bound before dispatch")
                 # The local connector token is admission, not delivery: take it
                 # before the commit so a decline cannot strand a never-sent write
                 # as uncertain behind the committed-dispatch fence.

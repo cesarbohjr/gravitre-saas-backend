@@ -192,7 +192,8 @@ def _handler(state: FixtureState):
                     return self._json(404, {"fixture": "ticket not in this fixture; error body not modeled"})
                 state.ticket["ticket"].update({k: v for k, v in body.items() if k == "status"})
                 state.writes.append({"connection_id": conn["connection_id"], "ticket_id": int(match[1]),
-                                     "body": body})
+                                     # Bind the effect to the account at dispatch, not a later connection lookup.
+                                     "account": conn["connection_config"].get("subdomain"), "body": body})
                 return self._json(200, {"ticket": copy.deepcopy(state.ticket["ticket"])})
 
         def _operator(self, path: str, body: dict[str, Any]):
