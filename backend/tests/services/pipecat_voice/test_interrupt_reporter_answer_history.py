@@ -34,7 +34,10 @@ from app.services.pipecat_voice.interrupt_reporter import (
     _HeardContext,
     resolve_heard_answer,
 )
-from app.services.pipecat_voice.spoken_text_tap import SpokenTextLedger, SpokenTextTapProcessor
+from app.services.pipecat_voice.spoken_text_tap import (
+    SpokenTextLedger,
+    SpokenTextTapProcessor,
+)
 from app.services.pipecat_voice.voice_audio_origin import VoicePipelineSession
 from app.services.pipecat_voice.voice_reply_playback import (
     ANSWER,
@@ -57,7 +60,7 @@ RATE = 24000
 FILLER_TEXT = "Sure, let me look. "
 PROGRESS_TEXT = "Let me check your CRM. "
 ANSWER_TEXT = "Revenue was up twelve percent this quarter. Churn fell to two percent."
-SPOKEN = "Sure, let me look. Let me check your CRM. Revenue was up twelve percent this quarter.".split()
+SPOKEN = ["Sure,", "let", "me", "look.", "Let", "me", "check", "your", "CRM.", "Revenue", "was", "up", "twelve", "percent", "this", "quarter."]
 
 
 @pytest.fixture
@@ -450,3 +453,49 @@ async def test_a_barge_in_during_an_aside_never_stores_the_aside_as_the_task_ans
     assert db.rows("conversation_messages", role="assistant") == []
     assert db.rows("conversation_messages", role="user") == []
     assert rewrites == []
+
+
+@pytest.mark.asyncio
+async def test_drop_after_a_newer_reply_produced_no_audio_stores_it_as_not_heard(db: FakeSupabase) -> None:
+    # Core C2 finding 1: turn 1's stamped reply played in full; the TTS died
+    # before turn 2's reply made any sound. The last audio belongs to turn 1,
+    # so the tracker points at it; turn 2's reply must still not be stored as
+    # heard.
+    from app.services.pipecat_voice.voice_reply_playback import AUDIO_REPLY_ID_ATTR
+
+    conv = db.seed_conversation(org_id=ORG, user_id=USER)
+    env = await _setup(conv, grounded=True)
+    words = (FILLER_TEXT + PROGRESS_TEXT + ANSWER_TEXT).split()
+    await _completed_turn(env, db, conv, words=words)
+    first = env["session"].reply_id
+    stamped = TTSAudioRawFrame(b"\x00\x00" * 240, RATE, 1)
+    setattr(stamped, AUDIO_REPLY_ID_ATTR, first)
+    env["tracker"].note_audio_frame(stamped)
+    reply = env["tracker"].reply(first, create=False)
+    env["tracker"].note_client_report({"type": "playback.progress", "reply_id": first, "played_ms": reply.sent_audio_ms})
+
+    second_text = "Costs were flat this quarter."
+    second_id = "00000000-0000-4000-8000-0000000000d5"
+    env["session"].begin_reply()
+    reporter = env["reporter"]
+    reporter.begin_turn("And costs?")
+    await reporter.process_frame(LLMFullResponseStartFrame(), FrameDirection.DOWNSTREAM)
+    await reporter.process_frame(
+        OutputTransportMessageUrgentFrame(message={"type": "assistant_text", "delta": second_text, "kind": ANSWER}),
+        FrameDirection.DOWNSTREAM,
+    )
+    await reporter.process_frame(LLMFullResponseEndFrame(), FrameDirection.DOWNSTREAM)
+    _persist_conversation_turn(
+        SETTINGS, org_id=ORG, user_id=USER, conversation_id=conv, user_text="And costs?",
+        assistant_text=second_text, tool_results=[], assistant_message_id=second_id,
+    )
+    reporter.mark_turn_persisted(conversation_id=conv, assistant_message_id=second_id)
+    assert env["tracker"].audio_reply_id() == first != env["session"].reply_id
+
+    meta = await reporter.reconcile_on_disconnect()
+    await _finish(reporter)
+
+    assert meta is not None and meta["reply_id"] == env["session"].reply_id
+    assert meta["heard_source"] == "no_audio_produced" and meta["action"] == "rewritten"
+    stored = [row["content"] for row in db.rows("conversation_messages", role="assistant")]
+    assert stored == [ANSWER_TEXT, NOTHING_HEARD_MARKER]

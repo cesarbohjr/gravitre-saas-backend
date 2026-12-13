@@ -178,6 +178,13 @@ def validate_turn_script(body: Any) -> dict[str, Any]:
         if not isinstance(grounded, bool):
             raise TypeError("playback_grounded must be a boolean")
         script: dict[str, Any] = {"mode": mode, "playback_grounded": grounded}
+        if mode == "tts_unusable":
+            # Which user turn's reply the TTS fails on: the first, or the
+            # second after the first reply was spoken in full.
+            fail_on_turn = body.get("fail_on_turn", 1)
+            if fail_on_turn not in (1, 2):
+                raise ValueError("fail_on_turn must be 1 or 2")
+            script["fail_on_turn"] = fail_on_turn
         if mode == "resume":
             conversation_id = body.get("conversation_id")
             known = {row.get("id") for row in DB.tables.get("conversations", [])}
@@ -261,6 +268,16 @@ class ScriptedFluxSTT(FrameProcessor):
         while self._steps and self._steps[0][0] <= audio_ms:
             at, event, text = self._steps.pop(0)
             await self._emit(event, text, at)
+        if (self._script and self._script["mode"] == "tts_unusable" and self._script.get("fail_on_turn") == 2
+                and not self._steps and not self._overlap_fired):
+            # The second user turn, 1.5 s after the first reply's last audio.
+            tts = STATE.get("tts_events") or []
+            if tts and _now_ms() - tts[-1]["t_ms"] >= 1500:
+                self._overlap_fired = True
+                self._steps = [(audio_ms, "start", ""), (audio_ms, "interim", RESUME_UTTERANCE),
+                               (audio_ms + SEGMENT_MS + EOT_DELAY_MS, "final", RESUME_UTTERANCE)]
+                at, event, text = self._steps.pop(0)
+                await self._emit(event, text, at)
         if self._script and self._script["mode"] in {"overlap", "backchannel"} and not self._steps and not self._overlap_fired:
             # The user speaks over the reply 400 ms after its first audio was generated.
             spoken = OVERLAP_UTTERANCE if self._script["mode"] == "overlap" else BACKCHANNEL_UTTERANCE
@@ -324,8 +341,12 @@ class ToneTTS(TTSService):
         # recovery synthesis inject provider-late frames under the original and
         # (after cancellation) the recovery context. None may reach the socket.
         self.recovery_fault = recovery_fault
-        # Test-only: report a permanent provider failure at the first synthesis.
+        # Test-only: report a permanent provider failure at the first synthesis
+        # of the reply to user turn ``fail_on_turn``.
         self.unusable = False
+        self.fail_on_turn = 1
+        self.spoken_contexts: set[str] = set()
+        self.unusable_contexts: set[str] = set()
         self.recovery_context: str | None = None
         self.original_contexts: set[str] = set()
         self.session: Any = None
@@ -342,7 +363,14 @@ class ToneTTS(TTSService):
         )
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
-        if self.unusable:
+        if self.unusable and context_id not in self.spoken_contexts | self.unusable_contexts:
+            # Replies before the scripted turn are spoken normally; from that
+            # turn's reply on, synthesis fails.
+            if len(self.spoken_contexts) + 1 < self.fail_on_turn:
+                self.spoken_contexts.add(context_id)
+            else:
+                self.unusable_contexts.add(context_id)
+        if self.unusable and context_id in self.unusable_contexts:
             STATE.setdefault("tts_unusable_texts", []).append(text)
             if "tts_unusable_at_ms" not in STATE:
                 STATE["tts_unusable_at_ms"] = _now_ms()
@@ -428,7 +456,7 @@ class ScriptedIntelligence:
                 reply = OVERLAP_REPLY
             elif script["mode"] == "drop":
                 reply = DROP_REPLY
-            elif script["mode"] == "resume":
+            elif script["mode"] in {"resume", "tts_unusable"}:
                 reply = RESUME_REPLY if q == RESUME_UTTERANCE else ASSISTANT_REPLY
         for word in reply.split(" "):
             yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": word + " "})
@@ -780,6 +808,7 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             STATE.pop("tts_unusable_at_ms", None)
             STATE["tts_unusable_texts"] = []
             tts.unusable = True
+            tts.fail_on_turn = script["fail_on_turn"]
 
         def record_dispatch(stage: str, meta: dict[str, Any]) -> None:
             STATE["dispatch_events"].append({"stage": stage, **meta})
@@ -802,7 +831,9 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             stt_service=ScriptedFluxSTT(explicit_transcript=scripted_render_smoke, script=script),
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
             tts_service=tts,
-            strict_injected_tts_generation=recovery_fault,
+            # Production stamps every reply frame (strict generation); the
+            # TTS-failure mode runs the same way so reply attribution matches.
+            strict_injected_tts_generation=recovery_fault or (script is not None and script["mode"] == "tts_unusable"),
             dispatch_diagnostic_sink=record_dispatch,
         )
         if recovery_fault:

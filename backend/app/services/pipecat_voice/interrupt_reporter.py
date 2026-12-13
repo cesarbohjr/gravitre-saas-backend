@@ -325,6 +325,27 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         tracker = self._playback_tracker
         reply_id = tracker.audio_reply_id()
         reply = tracker.reply(reply_id, create=False) if reply_id is not None else None
+        current_id = tracker.current_reply_id()
+        current = tracker.reply(current_id, create=False) if current_id is not None else None
+        if (
+            current is not None
+            and current_id != reply_id
+            and current.segments
+            and current_id not in self._aside_reply_ids
+            and current.sent_audio_ms <= 0
+            and current.generated_audio_ms <= 0
+        ):
+            # The newest reply produced no audio at all (its TTS failed before
+            # it spoke) while an older reply's audio was the last to play.
+            # Nothing of the newest one was heard: store it only as the
+            # not-heard stub, never in full.
+            meta = {
+                "reply_id": current_id,
+                "heard_source": "no_audio_produced",
+                "answer_truncated": True,
+                "truncation_marked": True,
+            }
+            return await self._store_disconnect_cut(NOTHING_HEARD_MARKER, meta)
         if reply is None or not reply.segments:
             return None
         if reply_id in self._aside_reply_ids:
@@ -350,6 +371,10 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         if not resolved.get("answer_truncated") and not exposure_unknown:
             meta["action"] = "heard_in_full"
             return meta
+        return await self._store_disconnect_cut(text, meta)
+
+    async def _store_disconnect_cut(self, text: str, meta: dict[str, Any]) -> dict[str, Any]:
+        """Store ``text`` for the active turn's reply now, or once it is persisted."""
         turn = self._snapshot_turn()
         if not turn.assistant_message_id:
             # Not stored yet (still generating): cut it when it is.
@@ -360,7 +385,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
             meta["action"] = "rewritten"
         logger.info(
             "pipecat_disconnect_heard_resolved reply_id=%s source=%s action=%s chars=%s",
-            reply_id,
+            meta.get("reply_id"),
             meta.get("heard_source"),
             meta.get("action"),
             len(text),

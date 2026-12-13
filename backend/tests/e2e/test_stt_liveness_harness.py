@@ -15,6 +15,7 @@ import time
 import urllib.request
 
 import pytest
+
 from tests.e2e.test_scripted_render_harness import _start
 
 PCM_100MS = base64.b64encode(b"\x10\x00" * 1600).decode()
@@ -156,3 +157,61 @@ def test_unusable_tts_with_heard_history_never_stores_the_unspoken_reply(harness
     assert FULL_REPLY not in rows
     # Stored, if at all, only as a marked stub: nothing of the answer was heard.
     assert all(row.startswith("[interrupted:") for row in rows)
+
+
+def test_tts_failing_on_a_later_turn_never_stores_that_unspoken_reply(harness: int) -> None:
+    # Core C2 finding 1: turn 1 is spoken in full, the TTS fails before turn
+    # 2's reply makes any sound. The last audio belongs to turn 1, but turn 2's
+    # reply must still not be stored as heard.
+    port = harness
+    _post(port, "/harness/turn-script", {"mode": "tts_unusable", "playback_grounded": True, "fail_on_turn": 2})
+    messages, code = asyncio.run(_session(port, seconds=12.0))
+
+    assert [m["error_class"] for m in messages if m.get("type") == "error" and m.get("error_class")] == ["tts_unavailable"]
+    assert code is not None
+    resume_reply = "I said Acme is the priority account."
+    deadline = time.monotonic() + 10
+    while True:
+        state = _state(port)
+        rows = _assistant_rows(state)
+        if (len(rows) >= 2 and resume_reply not in rows) or time.monotonic() > deadline:
+            break
+        time.sleep(0.25)
+    assert [e["query"] for e in state["llm_query_events"]] == [
+        "which account is our priority this quarter", "what did you just say",
+    ]
+    assert state["tts_unusable_texts"] == [resume_reply]
+    # The decision is about turn 2's reply. Which path decides it depends on
+    # whether its frames were reply-stamped; the unit control pins the stamped
+    # case (test_drop_after_a_newer_reply_produced_no_audio_stores_it_as_not_heard).
+    assert len(state["disconnect_reconcile"]) == 1
+    assert rows[0] == FULL_REPLY
+    assert rows[1].startswith("[interrupted:")
+    assert resume_reply not in rows
+
+
+def test_after_a_speech_failure_the_reconnect_is_healthy_on_the_same_provider(harness: int) -> None:
+    # Coordinator acceptance for slice C: one actionable retry state, then the
+    # browser's reconnect gets a working session with the provider selection
+    # unchanged (no failover is introduced).
+    port = harness
+    _post(port, "/harness/turn-script", {"mode": "stt_unusable"})
+    failed, failed_code = asyncio.run(_session(port, seconds=6.0))
+    retry_states = [m for m in failed if m.get("type") == "error" and m.get("error_class")]
+    assert [m["error_class"] for m in retry_states] == ["stt_unavailable"]
+    # A normal close: not an auth/policy refusal (1008), so it is retried.
+    assert failed_code == 1000
+
+    _post(port, "/harness/turn-script", {"mode": "duplicate_final"})
+    healthy, healthy_code = asyncio.run(_session(port, seconds=5.0))
+    assert healthy_code is None
+    assert not [m for m in healthy if m.get("type") == "error"]
+
+    def ready(messages: list[dict]) -> dict:
+        return next(m for m in messages if m.get("type") == "session.ready")
+
+    assert ready(failed)["stt_provider_key"] == "flux"
+    for key in ("stt_provider", "stt_provider_key", "stt_fallback_from"):
+        assert ready(healthy).get(key) == ready(failed).get(key), key
+    assert ready(healthy).get("stt_fallback_from") is None
+    assert [e["query"] for e in _state(port)["llm_query_events"]] == ["which account is our priority this quarter"]

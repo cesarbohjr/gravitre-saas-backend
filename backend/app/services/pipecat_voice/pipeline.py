@@ -65,6 +65,9 @@ from app.services.tier1_voice_service import resolve_voice_id
 
 logger = get_logger(__name__)
 
+# How long a provider failure waits for the heard-text store before ending the session.
+PROVIDER_UNUSABLE_RECONCILE_TIMEOUT_S = 2.0
+
 
 # Voice-quality standing safeguard (2026-09-06, live regression investigation):
 # every model that is a genuine per-turn conversational speech risk if it were
@@ -490,8 +493,12 @@ def build_pipecat_voice_task(
         if playback_grounded:
             # A session the server ends never sees on_client_disconnected, so
             # cut the reply in flight to what was heard here, as a drop does.
+            # Bounded: a hung store must not hold the session open and mute,
+            # which is the failure this handler ends.
             try:
-                await interrupt_reporter.reconcile_on_disconnect()
+                await asyncio.wait_for(
+                    interrupt_reporter.reconcile_on_disconnect(), timeout=PROVIDER_UNUSABLE_RECONCILE_TIMEOUT_S
+                )
             except Exception:
                 # The session ends either way.
                 logger.warning("pipecat_provider_unusable_heard_reconcile_failed", exc_info=True)
