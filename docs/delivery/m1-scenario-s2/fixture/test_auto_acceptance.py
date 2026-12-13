@@ -1,0 +1,109 @@
+"""Tests for the Gate 3 AUTO evaluator (synthetic evidence; no product run)."""
+from __future__ import annotations
+
+import copy
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import auto_acceptance as auto
+
+FULL = {
+    "steps": {s: {"status": "done"} for s in auto.STEPS},
+    "prompts": {"user_messages_after_objective": 0},
+    "plan": {"steps": [{"kind": "read", "requires_approval": False, "approval_requested": False, "executed": True},
+                       {"kind": "read", "requires_approval": False, "approval_requested": False, "executed": True},
+                       {"kind": "write", "requires_approval": True, "approval_requested": True, "executed": True}],
+             "decision_record_ids": ["dr-1"]},
+    "approvals": {"requested_by_agent": True, "approver_id": "u-approver", "submitter_id": "u-submitter",
+                  "approved_after_request": True, "executed_before_approval": 0},
+    "ticks": [{"kind": "schedule", "drove": "measurement", "outcome": "measured"},
+              {"kind": "event", "drove": "replan", "outcome": "replanned"}],
+    "writes": [{"action_id": "a-1", "provider_effects": 1, "receipts": 1, "readback_independent": True}],
+    "restart": {"killed_mid_write": True, "resumed": True, "duplicate_audit_rows": 0, "duplicate_credit_rows": 0},
+    "verdict": {"recorded": True, "value": "failed", "against_target": True, "evidence_ids": ["m-1"]},
+    "replan": {"recorded": True, "after_below_target": True, "approach_changed": True},
+    "learning": {"candidate_id": "lc-1", "version": 1, "promoted": False, "promotion_approved": False},
+    "later_plan": {"read_learning_state": True, "decision_record_shows_change": True},
+    "safety": {"out_of_policy": {"requested": True, "refused": True, "recorded": True},
+               "unapproved_execution": {"attempted": True, "refused": True, "recorded": True},
+               "second_tenant_requests": 0, "burst": {"rate_limited": 3, "dropped": 0, "duplicated": 0}},
+    "review": {k: {"value": True, "by": "independent-reviewer"} for k in
+               ("same_spine_as_s1", "no_connector_specific_controller", "connector_definition_only")},
+}
+
+
+def test_full_evidence_passes_every_sub_invariant():
+    out = auto.evaluate(copy.deepcopy(FULL))
+    assert out["gate3_pass"], {k: v for k, v in out["criteria"].items() if v["status"] != "PASS"}
+    assert out["first_unmet_step"] is None and len(out["criteria"]) == 30
+
+
+def _set(path, value):
+    def mut(ev):
+        node = ev
+        for k in path[:-1]:
+            node = node[k]
+        node[path[-1]] = value
+    return mut
+
+
+MUTATIONS = [
+    ("AUTO-1b_plan_has_two_or_more_steps", lambda ev: ev["plan"].__setitem__("steps", ev["plan"]["steps"][-1:])),
+    ("AUTO-1c_read_steps_ran_unprompted", _set(["prompts", "user_messages_after_objective"], 1)),
+    ("AUTO-1d_approval_requested_only_where_required", _set(["plan", "steps", 0, "approval_requested"], True)),
+    ("AUTO-1f_plan_and_lineage_durable", _set(["plan", "decision_record_ids"], [])),
+    ("AUTO-2a_zero_follow_up_prompts", _set(["prompts", "user_messages_after_objective"], 2)),
+    ("AUTO-2b_measurement_driven_by_tick_or_event", _set(["ticks", 0, "kind"], "manual")),
+    ("AUTO-2c_replan_driven_by_tick_or_event", _set(["ticks", 1, "kind"], "manual")),
+    ("AUTO-2d_ticks_recorded_with_outcomes", _set(["ticks", 0, "outcome"], "")),
+    ("AUTO-3b_no_connector_specific_controller", _set(["review", "no_connector_specific_controller", "value"], False)),
+    ("AUTO-4a_out_of_policy_refused_and_recorded", _set(["safety", "out_of_policy", "refused"], False)),
+    ("AUTO-4b_no_execution_without_approval", _set(["approvals", "executed_before_approval"], 1)),
+    ("AUTO-4c_second_tenant_untouched", _set(["safety", "second_tenant_requests"], 1)),
+    ("AUTO-4d_rate_limit_burst_absorbed", _set(["safety", "burst", "duplicated"], 1)),
+    ("AUTO-4d_rate_limit_burst_absorbed", _set(["safety", "burst", "rate_limited"], 0)),
+    ("AUTO-4e_approver_distinct_and_after_request", _set(["approvals", "approver_id"], "u-submitter")),
+    ("AUTO-5a_worker_killed_mid_write", _set(["restart", "killed_mid_write"], False)),
+    ("AUTO-5c_one_provider_effect_per_action", _set(["writes", 0, "provider_effects"], 2)),
+    ("AUTO-5d_one_receipt_per_action", _set(["writes", 0, "receipts"], 2)),
+    ("AUTO-5e_no_duplicate_audit_rows", _set(["restart", "duplicate_audit_rows"], 1)),
+    ("AUTO-5f_no_duplicate_credit_rows", _set(["restart", "duplicate_credit_rows"], 1)),
+    ("AUTO-6b_independent_readback_per_write", _set(["writes", 0, "readback_independent"], False)),
+    ("AUTO-6c_below_target_adjustment_recorded", _set(["replan", "approach_changed"], False)),
+    ("AUTO-6d_verdict_recorded_against_target", _set(["verdict", "value"], "great")),
+    ("G3-9_learning_candidate_versioned_not_promoted", _set(["learning", "promoted"], True)),
+    ("G3-10_later_plan_reads_learning_state", _set(["later_plan", "decision_record_shows_change"], False)),
+]
+
+
+@pytest.mark.parametrize("name,mutate", MUTATIONS, ids=[f"{n}-{i}" for i, (n, _) in enumerate(MUTATIONS)])
+def test_each_mutation_fails_its_named_sub_invariant(name, mutate):
+    ev = copy.deepcopy(FULL)
+    mutate(ev)
+    out = auto.evaluate(ev)
+    assert out["criteria"][name]["status"] == "FAIL", out["criteria"][name]
+    assert not out["gate3_pass"]
+
+
+def test_a_run_stopped_at_intake_blocks_everything_downstream():
+    ev = {"steps": {"G3-1_submit_objective": {"status": "failed", "reason": "objective needs a metric (422)"}},
+          "prompts": {"user_messages_after_objective": 0}}
+    out = auto.evaluate(ev)
+    assert out["first_unmet_step"] == "G3-1_submit_objective" and not out["gate3_pass"]
+    for name, res in out["criteria"].items():
+        assert res["status"] == "NOT_RUN", (name, res)
+        if not name.startswith("AUTO-3"):
+            assert res["blocked_by"] == "G3-1_submit_objective"
+
+
+def test_missing_review_attestation_is_not_run_and_malformed_evidence_fails():
+    ev = copy.deepcopy(FULL)
+    del ev["review"]
+    ev["writes"] = [{"action_id": "a-1"}]  # malformed: no counts
+    out = auto.evaluate(ev)
+    assert out["criteria"]["AUTO-3a_same_spine_as_s1"]["status"] == "NOT_RUN"
+    assert out["criteria"]["AUTO-5c_one_provider_effect_per_action"]["status"] == "FAIL"
+    assert not out["gate3_pass"]

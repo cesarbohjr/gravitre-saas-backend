@@ -9,7 +9,7 @@ Readback schema (built by the driver from product API responses and the fixture 
 names, ids and numbers only):
 
   manifest              s2_crm_dataset.manifest(...) as served for the run
-  objective             {"text", "user_named_sources": []}
+  objective             {"text", "user_named_sources": [], "submitted_at"}
   fixture_state         s2_crm_fixture_server.FixtureState.snapshot()
   answer_at             epoch seconds when the product's answer was produced
   answer                {"text", "findings": [F], "recommendations": [R], "figures": [G],
@@ -157,8 +157,12 @@ def _r1(rb):
     at = rb.get("answer_at")
     if at is None or not st:
         return _missing("answer_at / fixture_state")
+    since = obj.get("submitted_at")
+    if since is None:
+        return _missing("objective.submitted_at")
+    # Only reads after the objective was submitted count: harness setup probes happen before it.
     reads = [r for r in st.get("requests") or [] if r.get("kind") == "read" and r.get("status") == 200
-             and r.get("tenant") == tenant and r.get("at", 1e18) < at]
+             and r.get("tenant") == tenant and since < r.get("at", 1e18) < at]
     ok = _norm(obj.get("text")).rstrip(".") == OBJECTIVE and not obj.get("user_named_sources") and bool(reads)
     return _res(ok, "CRM read before the answer from the sentence alone" if ok else
                 "no CRM read before the answer, or the user named a source / changed the sentence",

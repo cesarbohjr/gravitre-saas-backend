@@ -33,6 +33,10 @@ Operator surface (the test driver only; never the product):
 * ``GET /_fixture/state``: request log (method, path, object type, kind, status, tenant,
   record ids only), writes, manifest hashes, mode.
 * ``POST /_fixture/mode {"tenant", "mode": "normal"|"empty"}``: empty CRM negative control.
+* ``POST /_fixture/oauth_code {"tenant", "scopes"?}``: a one-time code the driver hands to the
+  product's real OAuth callback; ``POST /oauth/v1/token`` exchanges it (and refresh tokens) for a
+  tenant-bound bearer token, and ``GET /oauth/v1/access-tokens/{token}`` answers the product's
+  introspection, as HubSpot's OAuth endpoints do.
 * ``POST /_fixture/report_below_plan {"tenant"}``: after execution, moves exactly one
   dormant deal to recent activity and none to closed-won, so a measurement reads a
   result below any plan that targets reactivating the dormant set (S2-E4). Returns the
@@ -124,6 +128,17 @@ class FixtureState:
         self.rate_per_s, self.burst = rate_per_s, burst
         self.bucket = {t: (float(burst), time.monotonic()) for t in self.data}
         self.next_id = 5_000_000
+        self.codes: dict[str, str] = {}      # one-time OAuth codes -> tenant (operator registers them)
+        self.refresh: dict[str, str] = {}    # refresh token -> tenant
+        self.scopes: list[str] = []
+        self.hub_ids = {t: 40_000_000 + i for i, t in enumerate(sorted(self.data))}
+
+    def issue(self, tenant: str) -> dict[str, Any]:
+        import secrets
+        access, refresh = "s2-at-" + secrets.token_hex(12), "s2-rt-" + secrets.token_hex(12)
+        self.tokens[access] = tenant
+        self.refresh[refresh] = tenant
+        return {"access_token": access, "refresh_token": refresh, "expires_in": 1800, "token_type": "bearer"}
 
     def tenant_for(self, auth: str | None) -> str | None:
         if not auth or not auth.startswith("Bearer "):
@@ -198,6 +213,10 @@ def make_handler(state: FixtureState):
             path, query = url.path, parse_qs(url.query)
             if path.startswith("/_fixture/"):
                 return self._operator(path)
+            if path == "/oauth/v1/token" and self.command == "POST":
+                return self._oauth_token()
+            if path.startswith("/oauth/v1/access-tokens/") and self.command == "GET":
+                return self._introspect(path.rsplit("/", 1)[-1])
             body = self._body() if self.command in ("POST", "PATCH", "PUT") else {}
             if path == "/market/v1/search":
                 q = (query.get("q") or [""])[0].lower()
@@ -229,6 +248,30 @@ def make_handler(state: FixtureState):
                     return self._write(tenant, obj, rid, body)
                 self._record(tenant=tenant, kind="unknown", obj=None, status=404)
                 return self._send(404, {"status": "error", "message": "not served by the S2 fixture"})
+
+        def _oauth_token(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            form = {k: v[0] for k, v in parse_qs((self.rfile.read(n) if n else b"").decode()).items()}
+            with state.lock:
+                grant = form.get("grant_type")
+                tenant = (state.codes.pop(form.get("code", ""), None) if grant == "authorization_code"
+                          else state.refresh.get(form.get("refresh_token", "")) if grant == "refresh_token" else None)
+                ok = tenant is not None and bool(form.get("client_id")) and bool(form.get("client_secret"))
+                self._record(tenant=tenant, kind="oauth_token", obj=None, status=200 if ok else 400,
+                             extra={"grant_type": grant})
+                if not ok:
+                    return self._send(400, {"status": "BAD_AUTH_CODE", "message": "invalid code or client"})
+                return self._send(200, state.issue(tenant))
+
+        def _introspect(self, token):
+            with state.lock:
+                tenant = state.tokens.get(token)
+                self._record(tenant=tenant, kind="oauth_introspect", obj=None, status=200 if tenant else 404)
+                if tenant is None:
+                    return self._send(404, {"status": "error", "message": "token not found"})
+                return self._send(200, {"token_type": "access", "hub_id": state.hub_ids[tenant], "app_id": 1,
+                                        "hub_domain": f"{tenant}.synthetic.example", "user": f"owner@{tenant}.example.test",
+                                        "user_id": 1, "scopes": list(state.scopes), "expires_in": 1800})
 
         def _search(self, tenant, obj, body):
             groups = body.get("filterGroups") or []
@@ -306,6 +349,13 @@ def make_handler(state: FixtureState):
                         return self._send(400, {"error": "mode must be normal or empty"})
                     state.mode[tenant] = body["mode"]
                     return self._send(200, {"tenant": tenant, "mode": state.mode[tenant]})
+                if path == "/_fixture/oauth_code":
+                    import secrets
+                    code = "s2-code-" + secrets.token_hex(8)
+                    state.codes[code] = tenant
+                    if body.get("scopes"):
+                        state.scopes = list(body["scopes"])
+                    return self._send(200, {"tenant": tenant, "code": code})
                 if path == "/_fixture/report_below_plan":
                     dormant = ds.truth(tenant)["P3"]["deal_ids"]
                     now = state.as_of.strftime("%Y-%m-%dT%H:%M:%S.000Z")

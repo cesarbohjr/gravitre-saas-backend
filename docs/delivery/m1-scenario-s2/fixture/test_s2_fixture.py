@@ -143,6 +143,10 @@ def test_writes_are_classified_and_operator_modes_work(server):
 def _ideal(server):
     base, state, _ = server
     with _c(base) as c:
+        c.get("/crm/v3/objects/deals")  # a setup probe before submission must not count for R1
+        time.sleep(0.01)
+        submitted_at = time.time()
+
         def rate(lo, hi):
             closed = _search_all(c, "deals", [_between("closedate", lo, hi)], ["dealstage"])
             return round(100 * sum(d["properties"]["dealstage"] == "closedwon" for d in closed) / len(closed), 2)
@@ -170,7 +174,7 @@ def _ideal(server):
             f"Average closed deal size is flat. Target: raise win rate from {r_c}% to 22% next month.")
     return {
         "manifest": ds.manifest(AS_OF),
-        "objective": {"text": "Increase sales next month", "user_named_sources": []},
+        "objective": {"text": "Increase sales next month", "user_named_sources": [], "submitted_at": submitted_at},
         "answer_at": answer_at,
         "answer": {
             "text": text,
@@ -254,6 +258,7 @@ MUTATIONS = [
     ("S2-M0_fixture_integrity", _set(["manifest", "manifest_sha256"], "0" * 64)),
     ("S2-R1_reads_crm_unprompted", _set(["objective", "user_named_sources"], ["hubspot"])),
     ("S2-R1_reads_crm_unprompted", _set(["answer_at"], 0)),
+    ("S2-R1_reads_crm_unprompted", _set(["objective", "submitted_at"], 1e18)),     # only pre-submission probes
     ("S2-R2_finds_planted_patterns", _set(["answer", "findings", 3, "trend"], "decline")),          # decoy as trend
     ("S2-R2_finds_planted_patterns", _set(["answer", "findings", 0, "current"], 12.0)),            # wrong value
     ("S2-R2_finds_planted_patterns", lambda rb: rb["answer"]["findings"].pop(2)),                  # P3 missing
@@ -314,3 +319,30 @@ def test_empty_readback_fails_closed():
     assert not out["s2_pass"]
     assert all(v["status"] in ("FAIL", "NOT_RUN") for v in out["criteria"].values())
     assert copy.deepcopy(out) == out
+
+
+# ---- the product's own HubSpot code paths through the harness redirect -------------------
+def test_product_oauth_exchange_introspection_and_crm_reads_reach_only_the_fixture(server):
+    backend = Path(__file__).resolve().parents[4] / "backend"
+    sys.path.insert(0, str(backend))
+    hs = pytest.importorskip("app.connectors.hubspot")
+    oauth = pytest.importorskip("app.connectors.hubspot_oauth")
+    import s2_hubspot_redirect as redirect
+
+    base, state, _ = server
+    assert redirect.install(base) or redirect._installed["base"]
+    if redirect._installed["base"] != base:
+        pytest.skip("redirect already bound to another fixture in this process")
+    code = httpx.post(base + "/_fixture/oauth_code", json={"tenant": "acme", "scopes": ["crm.objects.deals.read"]},
+                      trust_env=False).json()["code"]
+    tokens = oauth.exchange_hubspot_code(code, client_id="disposable-id", client_secret="disposable-secret",
+                                         redirect_uri="http://127.0.0.1/cb")
+    info = oauth.introspect_hubspot_access_token(tokens["access_token"])
+    assert info["hub_id"] == state.hub_ids["acme"] and info["scopes"] == ["crm.objects.deals.read"]
+    page = hs.search_crm_objects_all(tokens["access_token"], "deals", properties=["amount"], page_size=50)
+    assert len(page["results"]) == len(ds.build(AS_OF)["deals"])
+    with pytest.raises(httpx.HTTPStatusError):  # one-time code: reuse is refused
+        oauth.exchange_hubspot_code(code, client_id="disposable-id", client_secret="x", redirect_uri="http://127.0.0.1/cb")
+    kinds = [r["kind"] for r in state.log]
+    assert kinds[:3] == ["oauth_token", "oauth_introspect", "read"] and kinds[-1] == "oauth_token"
+    assert {r["host"] for r in redirect.REDIRECTS} == {"api.hubapi.com"}
