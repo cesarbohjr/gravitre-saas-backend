@@ -50,6 +50,14 @@ class _Client:
                     raise RuntimeError("audit unavailable")
                 client.inserted.append((name, row))
                 return SimpleNamespace(execute=lambda: SimpleNamespace(data=[row]))
+
+            def upsert(self, row, on_conflict="", ignore_duplicates=False):
+                if client.fail_insert:
+                    raise RuntimeError("audit unavailable")
+                assert on_conflict == "id" and ignore_duplicates  # never overwrite a recorded decision
+                if not any(r[1].get("id") == row["id"] for r in client.inserted):
+                    client.inserted.append((name, row))
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data=[row]))
         return T(self.tables.get(name, []))
 
 
@@ -340,3 +348,18 @@ def test_record_writes_the_decision_on_the_run_or_reports_failure():
     assert rule.record_single_write_exemption(client, ORG, None, exemption) is True
     assert client.inserted[0][1]["actor_id"] == REVIEWER
     assert rule.record_single_write_exemption(_Client({}, fail_insert=True), ORG, "actor-1", exemption) is False
+
+
+def test_a_resumed_worker_records_the_same_waiver_once():
+    # Kill/restart: the resumed worker re-enters the write path with another actor; one decision row stays.
+    run_row, tables = _world()
+    exemption = _decide(run_row, tables)
+    client = _Client({})
+    assert rule.record_single_write_exemption(client, ORG, "actor-1", exemption) is True
+    assert rule.record_single_write_exemption(client, ORG, "worker-2", exemption) is True
+    (_, row), = client.inserted
+    assert row["actor_id"] == "actor-1" and row["id"] == rule.waiver_record_id(ORG, exemption)
+    # Different evidence (another plan) is a different decision, never folded into the first.
+    changed = {**exemption, "plan_steps_digest": "0" * 64}
+    assert rule.waiver_record_id(ORG, changed) != row["id"]
+    assert rule.waiver_record_id("other-org", exemption) != row["id"]

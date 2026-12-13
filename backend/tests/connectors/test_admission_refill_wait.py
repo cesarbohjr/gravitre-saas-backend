@@ -1,0 +1,84 @@
+"""F1b: a managed write's pre-dispatch admission waits a bounded time for the bucket's refill."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.connectors.rate_limit import RateLimitError
+from app.services import managed_service_desk_tools as desk
+
+ACTION = desk.FRESHSERVICE_STATUS_WRITE
+
+
+class _Clock:
+    def __init__(self):
+        self.now, self.sleeps = 100.0, []
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+@pytest.fixture
+def world(monkeypatch):
+    clock = _Clock()
+    state = {"free_at": None, "attempts": 0, "admitted": []}
+
+    def enforce(_client, org, step_type, connector_type, cid):
+        state["attempts"] += 1
+        if state["free_at"] is None or clock.now < state["free_at"]:
+            raise RateLimitError("Rate limit exceeded")
+
+    monkeypatch.setattr(desk, "_clock", clock)
+    monkeypatch.setattr(desk, "_sleep", clock.sleep)
+    monkeypatch.setattr(desk, "enforce_rate_limit", enforce)
+    monkeypatch.setattr(desk, "note_connector_admitted", lambda *a: state["admitted"].append(a))
+    monkeypatch.setattr(desk, "_managed_connector_row", lambda *_a: (None, "conn-1", {}, "nc-1", "freshservice"))
+    ctx = SimpleNamespace(client=object(), org_id="org-1")
+    return clock, state, ctx
+
+
+def _admit(ctx):
+    desk.admit_write_before_dispatch(ctx, ACTION, {}, desk.MANAGED_SERVICE_DESK_TOOL_EXECUTORS[ACTION])
+
+
+def test_a_free_token_is_admitted_without_waiting(world):
+    clock, state, ctx = world
+    state["free_at"] = clock.now
+    _admit(ctx)
+    assert clock.sleeps == [] and state["attempts"] == 1 and state["admitted"] == [("org-1", "freshservice", "freshservice", "conn-1")]
+
+
+def test_admission_waits_for_the_refill_then_takes_one_token(world):
+    clock, state, ctx = world
+    state["free_at"] = clock.now + 1.0  # refill 1/s after the sealed read took the only token
+    _admit(ctx)
+    assert clock.sleeps == [1.0] and state["attempts"] == 2 and len(state["admitted"]) == 1
+
+
+def test_a_throttle_that_never_frees_refuses_within_the_window(world):
+    clock, state, ctx = world
+    start = clock.now
+    with pytest.raises(RateLimitError):
+        _admit(ctx)
+    assert sum(clock.sleeps) <= desk.ADMISSION_MAX_WAIT_S and clock.now - start <= desk.ADMISSION_MAX_WAIT_S
+    assert state["admitted"] == []  # nothing admitted, so nothing is committed or sent
+
+
+def test_no_wait_window_refuses_at_once(world, monkeypatch):
+    clock, state, ctx = world
+    monkeypatch.setattr(desk, "ADMISSION_MAX_WAIT_S", 0.0)
+    state["free_at"] = clock.now + 1.0
+    with pytest.raises(RateLimitError):
+        _admit(ctx)
+    assert clock.sleeps == [] and state["attempts"] == 1
+
+
+def test_another_executor_is_never_admitted_or_delayed(world):
+    clock, state, ctx = world
+    desk.admit_write_before_dispatch(ctx, ACTION, {}, object())
+    assert state["attempts"] == 0 and clock.sleeps == []

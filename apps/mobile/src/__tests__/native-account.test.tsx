@@ -36,6 +36,18 @@ describe("account sheet", () => {
     expect(onSignOut).toHaveBeenCalledTimes(1)
   })
 
+  it("offers Delete account only when the app can open the web page, and never deletes from the phone", async () => {
+    await act(async () => root.render(<AccountSheet me={me} workspace="Acme" role="admin" onSignOut={() => {}} onClose={() => {}} />))
+    expect(button("Delete account")).toBeUndefined()
+    const onDeleteAccount = vi.fn()
+    const onSignOut = vi.fn()
+    await act(async () => root.render(<AccountSheet me={me} workspace="Acme" role="admin" onSignOut={onSignOut} onClose={() => {}} onDeleteAccount={onDeleteAccount} />))
+    expect(host.textContent).toContain("Opens gravitre.app in your browser. Signing out doesn't delete your account.")
+    await act(async () => button("Delete account")!.click())
+    expect(onDeleteAccount).toHaveBeenCalledTimes(1)
+    expect(onSignOut).not.toHaveBeenCalled()
+  })
+
   it("before Core answers, still offers Sign out", async () => {
     await act(async () => root.render(<AccountSheet me={null} workspace={null} role={null} onSignOut={() => {}} onClose={() => {}} />))
     expect(button("Sign out")).toBeDefined()

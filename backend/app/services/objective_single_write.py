@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from functools import lru_cache
 from typing import Any
 
@@ -312,6 +313,14 @@ def single_write_exemption(client: Any, org_id: str, run_row: dict[str, Any] | N
             "nexus_review": "not_applicable", "basis": BASIS, "catalog_options": [action]}
 
 
+def waiver_record_id(org_id: str, exemption: dict[str, Any]) -> str:
+    """Deterministic audit row id for one waiver decision (stable across worker restarts)."""
+    key = json.dumps(["objective-single-write-waiver/v1", str(org_id), exemption.get("run_id"),
+                      exemption.get("step_key"), exemption.get("action"), exemption.get("plan_steps_digest")],
+                     separators=(",", ":"))
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, key))
+
+
 def record_single_write_exemption(client: Any, org_id: str, actor_id: str | None,
                                   exemption: dict[str, Any]) -> bool:
     """Record the decision on the run before dispatch. False if it could not be written (caller refuses)."""
@@ -319,10 +328,13 @@ def record_single_write_exemption(client: Any, org_id: str, actor_id: str | None
     if not actor:
         return False
     try:
-        client.table("audit_events").insert({
+        # One decision per run/step/action/plan: a resumed worker re-entering the write path (kill/restart)
+        # re-derives the same exemption and must not record a second waiver. Different evidence -> new id.
+        client.table("audit_events").upsert({
+            "id": waiver_record_id(org_id, exemption),
             "org_id": org_id, "action": AUDIT_ACTION, "resource_type": "workflow_run",
             "resource_id": exemption["run_id"], "actor_id": actor, "metadata": exemption,
-        }).execute()
+        }, on_conflict="id", ignore_duplicates=True).execute()
     except Exception:  # noqa: BLE001 - an unrecorded waiver must not dispatch
         return False
     return True

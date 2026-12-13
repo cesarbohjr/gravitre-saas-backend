@@ -37,8 +37,10 @@ export function AccountSheet(props: {
   onSignOut: () => void
   onClose: () => void
   onOpen?: (page: AccountPage) => void
+  /** Opens gravitre.app/delete-account in the browser (store prep O2). */
+  onDeleteAccount?: () => void
 }) {
-  const { me, workspace, role, counts, onSignOut, onClose, onOpen } = props
+  const { me, workspace, role, counts, onSignOut, onClose, onOpen, onDeleteAccount } = props
   const where = [roleLabel(role), workspace].filter(Boolean).join(" · ")
   const android = currentPlatform() === "android"
   return (
@@ -70,6 +72,12 @@ export function AccountSheet(props: {
       ) : null}
       <button className="btn acct-out" onClick={onSignOut}><Icon name="signout" size={20} />Sign out</button>
       <p className="foot acct-foot">Signs this {android ? "phone" : "iPhone"} out and asks gravitre.app to end its session.</p>
+      {onDeleteAccount ? (
+        <>
+          <button className="link acct-del" onClick={onDeleteAccount}>Delete account</button>
+          <p className="foot acct-foot">Opens gravitre.app in your browser. Signing out doesn&apos;t delete your account.</p>
+        </>
+      ) : null}
     </Sheet>
   )
 }

@@ -82,7 +82,7 @@ def _transport(provider, *, drop_put):
     return lambda **kw: real_client(transport=httpx.MockTransport(handle), **kw)
 
 
-@pytest.mark.parametrize("case", ["throttled", "ambiguous"])
+@pytest.mark.parametrize("case", ["throttled", "refill_wait", "ambiguous"])
 def test_local_throttle_after_dispatch_commit_is_not_possibly_sent(case, monkeypatch):
     with pg_cluster(*_schema()) as pg, psycopg.connect(
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
@@ -120,6 +120,9 @@ def test_local_throttle_after_dispatch_commit_is_not_possibly_sent(case, monkeyp
                 time.sleep(1.1)  # real refill: the write gets its own token
             return scope
         monkeypatch.setattr(desk, "verify_freshservice_write_binding", verify_then_wait)
+        if case == "throttled":
+            # A throttle that does not free within the admission window (F1b's wait set to 0).
+            monkeypatch.setattr(desk, "ADMISSION_MAX_WAIT_S", 0.0)
 
         def run_worker():
             try:
@@ -132,8 +135,17 @@ def test_local_throttle_after_dispatch_commit_is_not_possibly_sent(case, monkeyp
         done = run_worker()
         receipts = db.execute("SELECT status, dispatch_committed_at IS NOT NULL FROM write_invoke_idempotency").fetchall()
         puts = [c for c in provider.calls if c[0] == "PUT"]
-        assert not done
         assert bucket.decisions[0] is True  # the sealed pre-write check took a token
+        if case == "refill_wait":
+            # F1b: admission waits (bounded) for the real refill instead of refusing, then the
+            # write takes that one token and is sent exactly once. Capacity and refill unchanged.
+            assert done
+            assert bucket.decisions[1] is False and bucket.decisions[-1] is True
+            assert bucket.decisions.count(True) == 2  # the sealed read's token and the write's token
+            assert puts == [("PUT", "/api/v2/tickets/4242")]
+            assert receipts == [("completed", True)], receipts
+            return
+        assert not done
         if case == "ambiguous":
             # Sent, connection lost: may have been applied. Reconcile, never retry.
             assert puts == [("PUT", "/api/v2/tickets/4242")]

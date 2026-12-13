@@ -93,6 +93,8 @@ export async function proxy(request: NextRequest) {
     "/api",
     "/forgot-password",
     "/privacy",
+    // Account deletion requests (store prep O2): public so stores and people without the app reach it
+    "/delete-account",
     "/terms",
     "/security",
     "/api/auth",

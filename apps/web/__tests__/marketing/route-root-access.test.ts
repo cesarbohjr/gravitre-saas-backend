@@ -8,7 +8,7 @@ describe("route classification and crawlable missing paths", () => {
     }
   })
   it("recognizes marketing pages and their article URLs", () => {
-    for (const path of ["/", "/about", "/pricing", "/blog/example", "/docs/guide", "/features/technology"]) {
+    for (const path of ["/", "/about", "/pricing", "/delete-account", "/blog/example", "/docs/guide", "/features/technology"]) {
       expect(classifyTopLevelRoute(path)).toBe("marketing")
     }
   })
