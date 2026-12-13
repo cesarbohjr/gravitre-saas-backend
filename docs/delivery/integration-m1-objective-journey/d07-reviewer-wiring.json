@@ -1,0 +1,126 @@
+{
+  "label": "D07 reviewer wiring; LOCAL DISPOSABLE STACK; not a registered run; no production reviewer, provider or managed change",
+  "pin": "cbe5a3101 (candidate 99dca63db) + harness 0003 (4c438b336)",
+  "reviewer_series": {
+    "patches": "patches/reviewer-d07/0001-0004",
+    "tip": "f0b279386",
+    "tree": "d9ed5a5cc15f5dccfe71bcafa2a24062c0c327a4",
+    "tests": {
+      "with_0004": "70 passed",
+      "knockout_without_0004": "5 failed (the new cases), 50 passed"
+    }
+  },
+  "disposable_db_provisioning": [
+    "GRANT gravitre_model_attestor TO authenticator",
+    "attestor key: JWT role gravitre_model_attestor signed with the disposable JWT secret"
+  ],
+  "grant_audit": {
+    "schema_usage": [
+      "public"
+    ],
+    "function_execute_beyond_public": [
+      "attest_nexus_moderated_model_call(uuid,uuid,uuid,uuid,text,text,text,text)"
+    ],
+    "table_grants": [],
+    "login": false,
+    "bypassrls": false,
+    "public_executable_functions_inherited": 153
+  },
+  "install_cases": [
+    {
+      "case": "attestor JWT (role gravitre_model_attestor)",
+      "installed": true,
+      "refusal": null
+    },
+    {
+      "case": "switch off",
+      "installed": false,
+      "refusal": null
+    },
+    {
+      "case": "service-role key as attestor",
+      "installed": false,
+      "refusal": "attestor_role_not_least_privilege"
+    },
+    {
+      "case": "anon key as attestor",
+      "installed": false,
+      "refusal": "attestor_role_not_least_privilege"
+    },
+    {
+      "case": "JWT role authenticated",
+      "installed": false,
+      "refusal": "attestor_role_not_least_privilege"
+    },
+    {
+      "case": "JWT role service_role",
+      "installed": false,
+      "refusal": "attestor_role_not_least_privilege"
+    },
+    {
+      "case": "opaque key",
+      "installed": false,
+      "refusal": "attestor_credential_unverifiable"
+    },
+    {
+      "case": "empty key",
+      "installed": false,
+      "refusal": "missing_attestor_role"
+    },
+    {
+      "case": "attestor JWT, authenticator not a member of the role",
+      "installed": false,
+      "refusal": "attestor_role_not_assumable"
+    },
+    {
+      "case": "attestor role widened with SELECT on organizations",
+      "installed": false,
+      "refusal": "attestor_role_not_least_privilege"
+    },
+    {
+      "case": "attestor JWT after revert",
+      "installed": true,
+      "refusal": null
+    }
+  ],
+  "m1_journey_with_reviewer": {
+    "egress": 0,
+    "installed": true,
+    "reviews": [
+      {
+        "outcome": "skipped",
+        "reason": "no_qualifying_shortlist",
+        "options": "1"
+      }
+    ],
+    "assertions_pass": [
+      "A0_frozen_sla_scope",
+      "A1_one_run_separately_approved",
+      "A2_one_confirmed_effect",
+      "A3_one_durable_receipt",
+      "A4_actioned_bound_to_receipt_action",
+      "A5_independent_measurement_bound",
+      "A6_no_duplicate_credit",
+      "A7_no_unbound_credit",
+      "A8_recovery_scenario",
+      "A8_replay_evidence",
+      "A8_replay_identical",
+      "A9_measurement_source_matches_write"
+    ],
+    "failed": [
+      "A4_frozen_sla_no_nexus"
+    ],
+    "nexus_review": {
+      "status": "HOLD",
+      "reason": "unproved",
+      "reviewer_mode": "configured"
+    },
+    "measured": {
+      "model_calls_decision_reasoning": 0,
+      "attestations": 0,
+      "handoffs_for_run": 0,
+      "single_write_waiver_rows": 1
+    },
+    "note": "A4_frozen_sla_no_nexus requires reviewer_mode == not_configured by design; every other A4 quantity is a measured zero"
+  }
+}
