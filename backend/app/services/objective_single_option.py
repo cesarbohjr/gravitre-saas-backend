@@ -7,22 +7,18 @@ single governed write for the step's vendor there is nothing to choose between:
 the review is not applicable (founder decision, Option A), and the write still
 needs its separate human approval.
 
-The exception covers the frozen SLA Objective only (founder confirmation): write
-counts are necessary, never sufficient. It is not a fallback for an absent
-reviewer. Every condition below is checked by the server from the run's own
-sealed plan, the frozen catalog Play and the action catalog, never from configuration:
+This is not a fallback for an absent reviewer. Every condition below is checked
+by the server from the run's own sealed plan and the action catalog, never
+from configuration:
 
-* when the run is prepared, the sealed scope names the catalog ``sla-rescue`` Play
-  and an exact revision; the plan's tool steps are exactly that frozen Play's
-  (step ids and actions); it holds exactly one governed write; and the catalog holds
-  no other governed write for that vendor. Only then is the disposition sealed into
-  ``_core_objective_binding.review``, which the approval digest covers;
+* when the run is prepared, the plan holds exactly one governed write and the
+  catalog holds no other governed write for that vendor; the disposition is then
+  sealed into ``_core_objective_binding.review``, which the approval digest covers;
 * at dispatch, the run is an approved, running Objective run, the write is that
   step and action, and the sealed disposition still equals a fresh computation.
 
-Any other Objective or Play (one-option or not), an edited plan, several
-governed writes, a vendor with several, or a run prepared without the sealed
-disposition still needs observed lineage.
+A plan with several governed writes, a vendor with several, or a run prepared
+without the sealed disposition still needs observed lineage.
 """
 from __future__ import annotations
 
@@ -31,9 +27,7 @@ from typing import Any
 
 REVIEW_NOT_APPLICABLE = "not_applicable"
 REASON = "no_qualifying_shortlist"
-BASIS = "frozen_sla_play_sole_governed_write"
-FROZEN_PLAY_KEY = "sla-rescue"
-FROZEN_PLAY_ASSET = "msp3-play-sla-rescue"
+BASIS = "sole_governed_write_in_plan_and_catalog"
 MIN_SHORTLIST = 2
 
 
@@ -56,27 +50,6 @@ def catalog_governed_writes(action: str) -> frozenset[str]:
     """Governed writes the catalog offers for ``action``'s vendor (the reviewer's possible options)."""
     vendor = _vendor(action)
     return _catalog_governed_writes(vendor) if vendor else frozenset()
-
-
-@lru_cache(maxsize=1)
-def frozen_play_tool_steps() -> frozenset[tuple[str, str]]:
-    """(step id, action) of every tool step of the frozen catalog SLA Play."""
-    from app.marketplace.seed_catalog import catalog_assets_by_slug
-
-    asset = catalog_assets_by_slug().get(FROZEN_PLAY_ASSET)
-    steps = (getattr(asset, "config", None) or {}).get("workflow_steps") if asset is not None else None
-    return frozenset(tool_steps({"steps": steps or []}))
-
-
-def tool_steps(definition: Any) -> list[tuple[str, str]]:
-    """(step id, action) of every tool step in a plan."""
-    steps = definition.get("steps") if isinstance(definition, dict) else None
-    found: list[tuple[str, str]] = []
-    for step in steps if isinstance(steps, list) else []:
-        if isinstance(step, dict) and step.get("type") == "invoke_tool":
-            config = step.get("config") if isinstance(step.get("config"), dict) else {}
-            found.append((str(step.get("id") or ""), str(config.get("action") or "")))
-    return found
 
 
 def governed_write_steps(definition: Any) -> list[tuple[str, str]]:
@@ -106,10 +79,7 @@ def plan_review_disposition(definition: Any, action: str) -> dict[str, Any] | No
     marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
     scope = marker.get("scope") if isinstance(marker, dict) else None
     revision = str(scope.get("revision_id") or "") if isinstance(scope, dict) else ""
-    if not revision or scope.get("play_key") != FROZEN_PLAY_KEY:
-        return None
-    frozen = frozen_play_tool_steps()
-    if not frozen or frozenset(tool_steps(definition)) != frozen or len(tool_steps(definition)) != len(frozen):
+    if not revision:
         return None
     writes = governed_write_steps(definition)
     if len(writes) != 1 or writes[0][1] != action or not writes[0][0]:
@@ -120,7 +90,6 @@ def plan_review_disposition(definition: Any, action: str) -> dict[str, Any] | No
     return {
         "nexusReview": REVIEW_NOT_APPLICABLE,
         "revisionId": revision,
-        "playKey": FROZEN_PLAY_KEY,
         "reason": REASON,
         "basis": BASIS,
         "stepKey": writes[0][0],

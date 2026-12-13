@@ -13,7 +13,7 @@ from app.services.objective_single_option import (
 )
 
 ACTION = "freshservice.tickets.update_status"
-STEP = "sla-approved-status-update"
+STEP = "write-1"
 
 
 def _run(**overrides):
@@ -23,15 +23,12 @@ def _run(**overrides):
         "parameters": {"_core_objective_environment": "env-1"},
         "definition_snapshot": {
             "steps": [
-                {"id": "sla-ticket-context", "type": "invoke_tool", "config": {"action": "freshservice.tickets.get"}},
-                {"id": "sla-ticket-activities", "type": "invoke_tool",
-                 "config": {"action": "freshservice.tickets.activities"}},
-                {"id": "sla-rescue-analyze", "type": "agent", "config": {}},
+                {"id": "read-1", "type": "invoke_tool", "config": {"action": "freshservice.tickets.get"}},
                 {"id": STEP, "type": "invoke_tool", "config": {"action": ACTION}},
             ],
             "_core_objective_binding": {"version": 1, "action": ACTION, "arguments": {"ticket_id": "1"},
                                         "scope": {"org_id": "org-1", "objective_id": "obj-1",
-                                                  "revision_id": "rev-1", "play_key": "sla-rescue"}},
+                                                  "revision_id": "rev-1"}},
         },
     }
     definition = run["definition_snapshot"]
@@ -48,55 +45,13 @@ def test_the_catalog_offers_one_freshservice_write_and_several_elsewhere():
 
 def test_the_sole_sla_write_is_not_applicable_for_review():
     sealed = {
-        "nexusReview": "not_applicable", "revisionId": "rev-1", "playKey": "sla-rescue",
-        "reason": "no_qualifying_shortlist", "basis": "frozen_sla_play_sole_governed_write", "stepKey": STEP, "action": ACTION,
+        "nexusReview": "not_applicable", "revisionId": "rev-1", "reason": "no_qualifying_shortlist",
+        "basis": "sole_governed_write_in_plan_and_catalog", "stepKey": STEP, "action": ACTION,
         "catalogOptions": [ACTION],
     }
     run = _run()
     assert run["definition_snapshot"]["_core_objective_binding"]["review"] == sealed
     assert sole_option_disposition(run, STEP, ACTION) == sealed
-
-
-def _plan(run):
-    return run["definition_snapshot"]
-
-
-def _resealed(mutate):
-    """A plan changed before preparation, then sealed by the server as preparation would."""
-    run = _run()
-    definition = _plan(run)
-    del definition["_core_objective_binding"]["review"]
-    mutate(definition)
-    review = plan_review_disposition(definition, ACTION)
-    if review is not None:
-        definition["_core_objective_binding"]["review"] = review
-    return run
-
-
-def _other_play(definition):
-    definition["_core_objective_binding"]["scope"]["play_key"] = "stale-ticket-recovery"
-
-
-def _write_only(definition):
-    definition["steps"] = [s for s in definition["steps"] if s["id"] == STEP]
-
-
-def _extra_read(definition):
-    definition["steps"].insert(0, {"id": "sla-extra", "type": "invoke_tool",
-                                   "config": {"action": "freshservice.tickets.list"}})
-
-
-def _renamed_write(definition):
-    definition["steps"][3]["id"] = "write-1"
-
-
-@pytest.mark.parametrize("mutate", [_other_play, _write_only, _extra_read, _renamed_write])
-def test_an_unrelated_one_option_objective_seals_nothing_and_stays_refused(mutate):
-    """One Freshservice write and no catalog alternative, but not the frozen SLA Play and plan."""
-    run = _resealed(mutate)
-    assert "review" not in _plan(run)["_core_objective_binding"]
-    step = next(s for s, a in objective_single_option.governed_write_steps(_plan(run)))
-    assert sole_option_disposition(run, step, ACTION) is None
 
 
 def test_a_reviewable_plan_seals_nothing():
@@ -119,7 +74,7 @@ def _other_revision():
 
 def _tampered():
     run = _run()
-    run["definition_snapshot"]["_core_objective_binding"]["review"]["stepKey"] = "sla-ticket-context"
+    run["definition_snapshot"]["_core_objective_binding"]["review"]["stepKey"] = "read-1"
     return run
 
 
@@ -139,7 +94,7 @@ def _with_second_write():
 
 def _vendor_with_alternatives():
     run = _run()
-    run["definition_snapshot"]["steps"][3]["config"]["action"] = "hubspot.contacts.update"
+    run["definition_snapshot"]["steps"][1]["config"]["action"] = "hubspot.contacts.update"
     run["definition_snapshot"]["_core_objective_binding"]["action"] = "hubspot.contacts.update"
     return run
 
@@ -147,7 +102,7 @@ def _vendor_with_alternatives():
 @pytest.mark.parametrize(("case", "run", "step", "action"), [
     ("second governed write in the plan", _with_second_write(), STEP, ACTION),
     ("vendor has alternative writes", _vendor_with_alternatives(), STEP, "hubspot.contacts.update"),
-    ("another step", _run(), "sla-ticket-context", ACTION),
+    ("another step", _run(), "read-1", ACTION),
     ("no step identity", _run(), None, ACTION),
     ("another action", _run(), STEP, "freshservice.tickets.get"),
     ("not approved", _run(approval_status="pending_approval"), STEP, ACTION),
@@ -180,11 +135,10 @@ def test_preparing_the_sla_plan_seals_the_disposition_under_the_approval_digest(
     compiled, approval = candidate["definition"], candidate["approval_scope"]
     review = compiled["_core_objective_binding"]["review"]
     write_step = next(s["id"] for s in compiled["steps"] if (s.get("config") or {}).get("action") == sla.ACTION)
-    assert write_step == "sla-approved-status-update"
     assert review == {
         "nexusReview": "not_applicable", "revisionId": str(compiled["_core_objective_binding"]["scope"]["revision_id"]),
-        "playKey": "sla-rescue", "reason": "no_qualifying_shortlist",
-        "basis": "frozen_sla_play_sole_governed_write", "stepKey": write_step, "action": sla.ACTION, "catalogOptions": [sla.ACTION],
+        "reason": "no_qualifying_shortlist", "basis": "sole_governed_write_in_plan_and_catalog",
+        "stepKey": write_step, "action": sla.ACTION, "catalogOptions": [sla.ACTION],
     }
     assert definition_digest_matches(approval, compiled)
     for tamper in ("drop", "step"):
