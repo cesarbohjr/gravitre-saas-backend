@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, measurement_source
+
 RECEIPT_LEDGER = "write_invoke_idempotency"
 CREDIT_BASIS_RECEIPT = "durable_receipt"
 
@@ -29,7 +31,7 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     rows = (
         client.table(RECEIPT_LEDGER)
         .select("id,org_id,invoke_action,status,claim_generation,dispatch_claim_generation,"
-                "dispatch_committed_at,authority_run_id")
+                "dispatch_committed_at,authority_run_id,connector_id,original_args")
         .eq("org_id", org_id)
         .eq("authority_run_id", run_id)
         .eq("invoke_action", action)
@@ -49,12 +51,21 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     if len(committed) != 1:
         return None
     row = committed[0]
+    args = row.get("original_args")
+    source = measurement_source(args.get(RECEIPT_SOURCE_ARG)) if isinstance(args, dict) else None
+    if source is not None and (
+        source["connector_id"] != row.get("connector_id")
+        or source["connector_id"] != args.get("connector_id")
+        or source["record_id"] != str(args.get("ticket_id"))
+    ):
+        source = None
     return {
         "receiptId": str(row["id"]),
         "runId": str(run_id),
         "action": action,
         "dispatchGeneration": row["dispatch_claim_generation"],
         "committedAt": str(row["dispatch_committed_at"]),
+        **({"source": source} if source is not None else {}),
     }
 
 
@@ -94,6 +105,16 @@ def objective_receipt_metadata(
     receipt = committed_run_receipt(client, org_id, run_id, action)
     if receipt is None:
         return {"governed_receipt": None, "objective_credit_basis": "no_durable_receipt"}
+    # A source is authoritative only for a compiled run that had those exact
+    # scope and record identifiers in its reviewed snapshot.
+    marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
+    scope = marker.get("scope") if isinstance(marker, dict) else None
+    args = marker.get("arguments") if isinstance(marker, dict) else None
+    source = receipt.get("source")
+    if source and (not isinstance(scope, dict) or not isinstance(args, dict)
+                   or scope.get("org_id") != org_id or scope.get("environment_name") != source["environment"]
+                   or args.get("connector_id") != source["connector_id"] or bound != {source["record_id"]}):
+        receipt.pop("source")
     return {"governed_receipt": receipt, "objective_credit_basis": CREDIT_BASIS_RECEIPT}
 
 
@@ -166,6 +187,11 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
         run_id = str(row.get("workflow_run_id") or "")
         if (not receipt or not receipt.get("receiptId") or not run_id or str(receipt.get("runId")) != run_id
                 or receipt != own or str(action.get("workflow_run_id") or "") != run_id):
+            uncredited += 1
+            continue
+        approved_source = measurement_source(receipt.get("source"))
+        observed_source = measurement_source(meta.get("measurement_source"))
+        if approved_source is None or observed_source != approved_source:
             uncredited += 1
             continue
         key = str(meta.get("metric_key") or "")
