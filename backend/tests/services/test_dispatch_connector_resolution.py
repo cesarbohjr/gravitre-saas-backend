@@ -34,7 +34,7 @@ ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 RUN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
 
-def _run(args, *, by_type=None, by_type_error=None, vendor_rows=()):
+def _run(args, *, by_type=None, by_type_error=None, vendor_rows=(), bucket=None):
     """The real worker → canvas handler → invoke_tool path; ledger RPCs and provider simulated.
 
     ``bind_write_recovery_context`` refuses an empty connector, as the real RPC wrapper does.
@@ -48,6 +48,8 @@ def _run(args, *, by_type=None, by_type_error=None, vendor_rows=()):
     seen: dict = {}
 
     def executor(ctx, params):
+        if bucket is not None:  # the HubSpot executor's own token check, as _hubspot_connector_and_token runs it
+            tool_service._enforce_tool_rate_limit(ctx, "hubspot", str(params.get("connector_id") or ""))
         sent.append(dict(params))
         return NormalizedResult(success=True, action=ACTION, data={"id": params.get("id")},
                                 connector_id=params.get("connector_id"))
@@ -114,12 +116,20 @@ def _run(args, *, by_type=None, by_type_error=None, vendor_rows=()):
         bind = stack.enter_context(patch(
             "app.services.write_invoke_idempotency.bind_write_recovery_context",
             side_effect=lambda *a, **k: bool(k.get("connector_id"))))
-        stack.enter_context(patch("app.services.write_invoke_idempotency.commit_run_write_dispatch",
-                                  return_value=WriteDispatchResult("committed")))
-        stack.enter_context(patch("app.services.write_invoke_idempotency.finalize_write_invoke",
-                                  return_value=WriteFinalizeResult(outcome="finalized")))
+        commit = stack.enter_context(patch("app.services.write_invoke_idempotency.commit_run_write_dispatch",
+                                           return_value=WriteDispatchResult("committed")))
+        finalize = stack.enter_context(patch("app.services.write_invoke_idempotency.finalize_write_invoke",
+                                             return_value=WriteFinalizeResult(outcome="finalized")))
+        if bucket is not None:
+            from app.services import managed_service_desk_tools as desk
+
+            stack.enter_context(patch("app.connectors.rate_limit._consume", side_effect=bucket.consume))
+            stack.enter_context(patch.object(desk, "_clock", bucket.now))
+            stack.enter_context(patch.object(desk, "_sleep", bucket.sleep))
+            stack.enter_context(patch.object(tool_service, "_RETRY_BACKOFF_SEC", ()))
         process_workflow_run_job(settings, job)
-    return SimpleNamespace(result=seen["result"], sent=sent, claim=claim, bind=bind)
+    return SimpleNamespace(result=seen["result"], sent=sent, claim=claim, bind=bind, commit=commit,
+                           finalize=finalize)
 
 
 def test_a_sealed_write_without_a_connector_dispatches_on_the_resolved_one():
@@ -174,3 +184,52 @@ def test_the_idempotency_key_is_unchanged_by_resolution(explicit):
         _run(args, by_type={"id": "conn-hubspot", "status": "active"})
     assert key.call_args.args[2].get("connector_id") == explicit
     assert build_write_idempotency_key(ctx, ACTION, args)[0].startswith("invoke:")
+
+
+# --- S2 3c rerun (#638 7681491795, Nexus 7681501626): the write's token is taken before the commit ------
+
+class _Bucket:
+    """A connector bucket of capacity 1 that the sealed pre-write read has just drained."""
+
+    def __init__(self, free_after: float | None):
+        self.t = 0.0
+        self.free_at = None if free_after is None else free_after
+        self.taken: list[tuple] = []
+        self.sleeps: list[float] = []
+
+    def now(self) -> float:
+        return self.t
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.t += seconds
+
+    def consume(self, _client, org_id, step_type, connector_type, connector_id):
+        from app.connectors.rate_limit import RateLimitError
+
+        if self.free_at is None or self.t < self.free_at or self.taken:
+            raise RateLimitError("Rate limit exceeded")
+        self.taken.append((org_id, step_type, connector_type, connector_id))
+
+
+def test_a_write_whose_bucket_the_read_drained_waits_then_dispatches_with_one_token():
+    bucket = _Bucket(free_after=1.0)  # refill 1/s
+    out = _run({"id": "9001000", "amount": 16000}, by_type={"id": "conn-hubspot", "status": "active"},
+               bucket=bucket)
+    assert out.result.success is True
+    assert len(out.sent) == 1  # the provider request went out
+    assert len(bucket.taken) == 1 and bucket.taken[0][2:] == ("hubspot", "conn-hubspot")  # exactly one token
+    assert bucket.sleeps == [1.0]  # admission waited for the refill, before anything was committed
+    out.commit.assert_called_once()
+
+
+def test_a_throttle_that_never_frees_is_refused_before_the_commit():
+    bucket = _Bucket(free_after=None)
+    out = _run({"id": "9001000", "amount": 16000}, by_type={"id": "conn-hubspot", "status": "active"},
+               bucket=bucket)
+    assert out.result.success is False
+    assert out.sent == [] and bucket.taken == []
+    out.commit.assert_not_called()  # nothing claimed as dispatched
+    assert sum(bucket.sleeps) <= 3.0
+    statuses = [c.kwargs.get("status") for c in out.finalize.call_args_list]
+    assert statuses and "uncertain" not in statuses  # the receipt is an ordinary failure, not uncertain

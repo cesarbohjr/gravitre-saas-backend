@@ -82,3 +82,33 @@ def test_another_executor_is_never_admitted_or_delayed(world):
     clock, state, ctx = world
     desk.admit_write_before_dispatch(ctx, ACTION, {}, object())
     assert state["attempts"] == 0 and clock.sleeps == []
+
+
+# --- every governed run write, not only the managed service desk (#638 Nexus 7681501626) ----------
+
+def test_a_hubspot_write_is_admitted_on_its_resolved_connector_under_the_executors_key(world):
+    clock, state, _ctx = world
+    state["free_at"] = clock.now + 1.0
+    ctx = SimpleNamespace(client=object(), org_id="org-1", step_type="invoke_tool", connector_id=None)
+    desk.admit_write_before_dispatch(ctx, "hubspot.deals.update", {"connector_id": "conn-h"}, object())
+    assert clock.sleeps == [1.0]
+    assert state["admitted"] == [("org-1", "invoke_tool", "hubspot", "conn-h")]  # = _enforce_tool_rate_limit's key
+
+
+def test_a_write_falls_back_to_the_context_connector_and_the_vendor_step_type(world):
+    clock, state, _ctx = world
+    state["free_at"] = clock.now
+    ctx = SimpleNamespace(client=object(), org_id="org-1", step_type=None, connector_id="conn-ctx")
+    desk.admit_write_before_dispatch(ctx, "salesforce.opportunities.update", {}, object())
+    assert state["admitted"] == [("org-1", "salesforce", "salesforce", "conn-ctx")]
+
+
+@pytest.mark.parametrize("action,params", [
+    ("clay.leads.push", {"connector_id": "c"}),          # its executor keeps its own check
+    ("hubspot.deals.update", {}),                          # no resolved connector
+])
+def test_other_writes_are_not_admitted_or_delayed(world, action, params):
+    clock, state, _ctx = world
+    ctx = SimpleNamespace(client=object(), org_id="org-1", step_type=None, connector_id=None)
+    desk.admit_write_before_dispatch(ctx, action, params, object())
+    assert state["attempts"] == 0 and clock.sleeps == [] and state["admitted"] == []
