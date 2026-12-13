@@ -221,14 +221,36 @@ def _freshservice_tickets_get(ctx: ToolContext, params: dict[str, Any]) -> Norma
     query = {}
     if params.get("include") is not None:
         query["include"] = params["include"]
-    cid, data = _request(
-        ctx,
-        params,
-        vendor="freshservice",
-        method="GET",
-        endpoint=f"/api/v2/tickets/{ticket_id}",
-        query=query or None,
-    )
+    proof = None
+    expected = ctx.expected_measurement_source
+    if expected is None:
+        cid, data = _request(
+            ctx, params, vendor="freshservice", method="GET", endpoint=f"/api/v2/tickets/{ticket_id}",
+            query=query or None,
+        )
+    else:
+        from app.services.approved_measurement_source import measurement_source
+
+        if (measurement_source(expected) != expected
+                or expected["environment"] != ctx.environment_name
+                or str(ticket_id) != expected["record_id"]
+                or ctx.connector_id != expected["connector_id"]
+                or (params.get("connector_id") or params.get("connectorId") or ctx.connector_id) != ctx.connector_id):
+            raise ToolValidationError("Measurement read does not match the approved source")
+        conn, connection_id, integration_id, remote = _managed_connection(ctx, "freshservice", params)
+        cid = str(conn["id"])
+        account = _reported_account(remote)
+        if (cid != expected["connector_id"] or conn.get("environment") != expected["environment"]
+                or account != expected["account"]):
+            raise ToolValidationError("Original Freshservice measurement account is unavailable")
+        data = _proxy_json(ctx, vendor="freshservice", connection_id=connection_id, integration_id=integration_id,
+                           method="GET", endpoint=f"/api/v2/tickets/{ticket_id}", query=query or None)
+        # Never derive the observed record from the requested id as a fallback.
+        observed_ticket = data.get("ticket") if isinstance(data.get("ticket"), dict) else data
+        proof = measurement_source({"connector_id": cid, "environment": conn.get("environment"),
+                                    "account": account, "record_id": observed_ticket.get("id")})
+        if proof != expected:
+            raise ToolValidationError("Freshservice returned a different or unidentified measurement record")
     ticket = data.get("ticket") if isinstance(data.get("ticket"), dict) else data
     normalized_id = str(ticket.get("id") or ticket_id) if isinstance(ticket, dict) else str(ticket_id)
     return NormalizedResult(
@@ -236,6 +258,7 @@ def _freshservice_tickets_get(ctx: ToolContext, params: dict[str, Any]) -> Norma
         action="freshservice.tickets.get",
         connector_id=cid,
         data={"ticket": ticket, "id": normalized_id},
+        measurement_source=proof,
     )
 
 
