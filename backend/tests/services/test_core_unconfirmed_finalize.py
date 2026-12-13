@@ -21,3 +21,32 @@ def test_unconfirmed_provider_success_never_returns_success(monkeypatch, outcome
     assert actual.error_code == "outcome_uncertain"
     finalize.assert_called_once()
     audit.assert_called_once()
+
+
+def test_every_logger_call_in_tool_service_resolves_to_the_module_logger():
+    """C01: both fail-closed paths log through ``logger`` (finalize and recovery cleanup).
+
+    Without a module-level ``logger`` the recovery cleanup path raised NameError instead
+    of refusing dispatch with ``write_idempotency_unavailable``.
+    """
+    import ast
+    import inspect
+    import logging
+
+    tree = ast.parse(inspect.getsource(tool_service))
+    module_names = {
+        target.id
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    used = {
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "logger"
+    }
+    assert used, "expected the finalize and recovery-cleanup paths to log"
+    assert "logger" in module_names
+    assert isinstance(tool_service.logger, logging.Logger)
+    assert tool_service.logger.name == "app.services.tool_service"
