@@ -7,7 +7,9 @@ for the outcome-trained decision ranker. Only the data source
 (``_measured_revenue``) and the model registry are scripted, on a synthetic
 cohort. No customer data, approval, provider or production learning.
 
-The strict xfail states the admission rule the current gate does not enforce.
+The legacy measured-revenue source is exercised with
+``nexus_verified_outcome_admission`` pinned off. The owner enabled verified-only
+admission (#638), so under the default configuration unbound outcomes are refused.
 Promotion follows the owner's decision: consent governs, no separate approval. Synthetic input proves nothing about lift.
 """
 from __future__ import annotations
@@ -16,9 +18,9 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-import pytest
 
-from app.ml import advanced_training, intelligence_training
+from app.config import Settings
+from app.ml import advanced_training, intelligence_training, verified_outcome_admission
 
 ORG = "00000000-0000-4000-8000-0000000000d1"
 
@@ -60,8 +62,9 @@ class _Registry:
         return True
 
 
-def _run(monkeypatch, *, consent: bool, rows: list[dict]):
+def _run(monkeypatch, *, consent: bool, rows: list[dict], legacy: bool = True):
     reads, registry = [], _Registry()
+    settings = Settings(nexus_verified_outcome_admission=False) if legacy else Settings()
 
     async def approved(org_id, model_name, settings):
         return consent
@@ -72,6 +75,10 @@ def _run(monkeypatch, *, consent: bool, rows: list[dict]):
 
     monkeypatch.setattr("app.ml.training_consent.training_is_approved", approved)
     monkeypatch.setattr(advanced_training, "_measured_revenue", measured)
+    monkeypatch.setattr(advanced_training, "get_settings", lambda: settings)
+    monkeypatch.setattr(intelligence_training, "get_settings", lambda: settings)
+    # The verified ledger holds no admissible outcome for this synthetic org.
+    monkeypatch.setattr(verified_outcome_admission, "read_verified_decision_outcomes", lambda *_a: [])
     monkeypatch.setattr(intelligence_training, "get_model_registry", lambda: registry)
     result = asyncio.run(intelligence_training.train_catalog_model(ORG, "agentic_planning"))
     return result, reads, registry
@@ -98,22 +105,20 @@ def test_a_single_outcome_class_in_the_temporal_holdout_is_refused(monkeypatch):
     assert "temporal holdout" in result["detail"] and registry.added == []
 
 
-def test_observed_today_unbound_outcomes_train_and_the_first_version_deploys(monkeypatch):
+def test_legacy_source_admits_unbound_outcomes_and_the_first_version_deploys(monkeypatch):
     """Any measured row is admitted, and a first passing version goes live.
 
     Automatic deployment after consent and a held-out pass is the owner-approved
     promotion rule (#638): the org's consent is the governance control, with no
-    separate promotion approval. The unbound-evidence admission is still a gap.
+    separate promotion approval. Legacy source only: the default refuses unbound evidence.
     """
     result, _, registry = _run(monkeypatch, consent=True, rows=_cohort())
     assert len(registry.added) == 1
     assert registry.deployed == [("m-1", 1)] and result["deployed"] is True
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Admission gap: agentic_planning learns from agent_action_outcomes rows with any measured_at. "
-    "Nothing requires the outcome to be the independently VERIFIED, receipt-bound result of the "
-    "original decision, so activity or unconfirmed evidence is admitted."))
 def test_outcomes_not_bound_to_a_verified_receipt_are_refused(monkeypatch):
-    result, _, registry = _run(monkeypatch, consent=True, rows=_cohort())
-    assert result["trained"] is False and registry.added == []
+    """Default configuration: plentiful unbound measured rows are never read or admitted."""
+    result, reads, registry = _run(monkeypatch, consent=True, rows=_cohort(), legacy=False)
+    assert result["trained"] is False and result["reason"] == "insufficient_verified_decision_outcomes"
+    assert reads == [] and registry.added == [] and registry.deployed == []

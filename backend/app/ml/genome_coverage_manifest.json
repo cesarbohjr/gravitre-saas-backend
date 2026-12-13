@@ -425,9 +425,9 @@
         "app/services/decision_service.py",
         "app/services/intelligence_router.py"
       ],
-      "gate": "FAIL",
+      "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "train_catalog_model -> register_trained_artifact_detailed admits outcomes not bound to a governed decision and deploys the first version (strict xfail in tests/ml/test_nexus_learning_admission.py). A verified-only admission path exists (app.ml.verified_outcome_admission: source-of-record VERIFIED SUCCESS/FAILURE bound to the ACTIONED row's governed receipt and run; tests/ml/test_nexus_verified_outcome_admission.py), behind nexus_verified_outcome_admission, default off. The gate stays FAIL until the owner enables it, because the default still admits unbound outcomes."
+      "rationale": "Learning admission fixed and enabled by the owner (#638): nexus_verified_outcome_admission defaults on, so bounded outcome training reads only source-of-record VERIFIED SUCCESS/FAILURE outcomes bound to the ACTIONED row's governed receipt and run (app.ml.verified_outcome_admission; tests/ml/test_nexus_verified_outcome_admission.py, tests/ml/test_nexus_learning_admission.py). BLOCKED, not PASS: no exact-head decision-influence ablation yet, and the verified-outcome volume available for training is unmeasured."
     },
     {
       "id": "world_model",
@@ -446,9 +446,9 @@
         "app/services/long_horizon_policy_service.py",
         "app/services/ml_upgrade_service.py"
       ],
-      "gate": "FAIL",
+      "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Trained automatically by the same bounded outcome path as agentic_planning (AUTOMATIC_MODELS, _measured_revenue from agent_action_outcomes, correlational and unbound). No decision influence evidence yet. A verified-only admission path exists (app.ml.verified_outcome_admission: source-of-record VERIFIED SUCCESS/FAILURE bound to the ACTIONED row's governed receipt and run; tests/ml/test_nexus_verified_outcome_admission.py), behind nexus_verified_outcome_admission, default off. The gate stays FAIL until the owner enables it, because the default still admits unbound outcomes."
+      "rationale": "Learning admission fixed and enabled by the owner (#638): nexus_verified_outcome_admission defaults on, so bounded outcome training reads only source-of-record VERIFIED SUCCESS/FAILURE outcomes bound to the ACTIONED row's governed receipt and run (app.ml.verified_outcome_admission; tests/ml/test_nexus_verified_outcome_admission.py, tests/ml/test_nexus_learning_admission.py). BLOCKED, not PASS: no exact-head decision-influence ablation yet, and the verified-outcome volume available for training is unmeasured."
     },
     {
       "id": "domain_specific_llm",

@@ -119,9 +119,10 @@ class Settings(BaseSettings):
         ),
     )
     # NEXUS-DG-001: bounded outcome models learn only from verified,
-    # receipt-bound decision outcomes. Off keeps the existing source.
+    # receipt-bound decision outcomes. Enabled by the owner (#638);
+    # false restores the legacy measured-revenue source.
     nexus_verified_outcome_admission: bool = Field(
-        default=False,
+        default=True,
         validation_alias=AliasChoices(
             "NEXUS_VERIFIED_OUTCOME_ADMISSION", "nexus_verified_outcome_admission"
         ),

@@ -6,8 +6,8 @@ FAILURE that links to an org-scoped ACTIONED result carrying the same governed
 receipt. Activity, INCONCLUSIVE results, unbound evidence and correlational
 agent_action_outcomes rows are never admitted.
 
-Reads only. Used by bounded outcome training when
-``nexus_verified_outcome_admission`` is enabled; the default is unchanged.
+Reads only. Used by bounded outcome training while
+``nexus_verified_outcome_admission`` is enabled (the default, by owner approval).
 """
 from __future__ import annotations
 

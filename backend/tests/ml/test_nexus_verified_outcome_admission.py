@@ -2,8 +2,8 @@
 
 Offline. The admission rule is pure; the training path is driven through the
 real ``train_catalog_model`` chain with only the ledger read and model registry
-scripted. ``nexus_verified_outcome_admission`` defaults to off, so the existing
-behaviour (and its strict xfail in test_nexus_learning_admission) is unchanged.
+scripted. ``nexus_verified_outcome_admission`` defaults to on (owner approval, #638);
+false restores the legacy measured-revenue source.
 """
 from __future__ import annotations
 
@@ -141,8 +141,8 @@ def _unbound(n=150):
              "measured": START + timedelta(days=i)} for i in range(n)]
 
 
-def test_setting_defaults_off():
-    assert Settings().nexus_verified_outcome_admission is False
+def test_setting_defaults_on_after_owner_approval():
+    assert Settings().nexus_verified_outcome_admission is True
 
 
 def test_flag_on_refuses_unbound_rows_even_when_plentiful(monkeypatch):
