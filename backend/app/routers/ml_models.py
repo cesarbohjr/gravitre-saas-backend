@@ -198,6 +198,17 @@ def start_training(
 ) -> dict:
     if org_id is None:
         raise HTTPException(status_code=403, detail="Organization context required")
+    # The worker reads the job with the service role by id alone, so ownership is
+    # checked here: a job from another organization is indistinguishable from none.
+    from app.config import get_settings
+    from app.workflows.repository import get_supabase_client
+
+    owned = (
+        get_supabase_client(get_settings()).table("training_jobs").select("id")
+        .eq("id", job_id).eq("org_id", org_id).limit(1).execute()
+    )
+    if not owned.data:
+        raise HTTPException(status_code=404, detail="Training job not found")
     worker = create_training_worker()
     background_tasks.add_task(worker.process_job, job_id)
     return {"ok": True, "message": "Training started"}
