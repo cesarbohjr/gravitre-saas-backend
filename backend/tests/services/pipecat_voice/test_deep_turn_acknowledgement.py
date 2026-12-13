@@ -35,7 +35,8 @@ DECLINE_TEXT = "never mind"
 
 
 def _turn(user_text: str, *, first_text_after_s: float, ack_s: float = 0.05, guard: Any = None,
-          pre_stream_s: float = 0.0) -> tuple[list[str], list[str], list[tuple[str, str]]]:
+          pre_stream_s: float = 0.0, deliberate_wait_s: float = 0.0,
+          ) -> tuple[list[str], list[str], list[tuple[str, str]]]:
     """Run one bridge turn; return (narrations spoken, answer chunks pushed), in order."""
     order: list[tuple[str, str]] = []
 
@@ -71,6 +72,16 @@ def _turn(user_text: str, *, first_text_after_s: float, ack_s: float = 0.05, gua
             await original_context()
 
         service._ensure_durable_context = _slow_context  # type: ignore[method-assign]
+    if deliberate_wait_s:
+        # A deliberate wait before the brain (here the reconnect wait; a held
+        # go-ahead uses the same path).
+        original_recovery = service._await_connection_recovery
+
+        async def _slow_recovery() -> None:
+            await asyncio.sleep(deliberate_wait_s)
+            await original_recovery()
+
+        service._await_connection_recovery = _slow_recovery  # type: ignore[method-assign]
     service._push_llm_text = _answer  # type: ignore[method-assign]
 
     class _FakeContext:
@@ -149,17 +160,17 @@ def test_ack_delay_defaults_and_can_be_disabled() -> None:
 
 def test_ack_deadline_counts_from_when_the_turn_was_confirmed() -> None:
     async def _source():
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.1)
         yield "first"
 
     async def _collect(**kwargs: Any) -> list[Any]:
-        return [item async for item in with_ack_deadline(_source(), delay_s=0.3, **kwargs)]
+        return [item async for item in with_ack_deadline(_source(), delay_s=0.5, **kwargs)]
 
-    # Without an anchor the 0.3 s deadline runs from the stream's start: the
-    # first event at 0.2 s beats it and no acknowledgement is owed.
+    # Without an anchor the 0.5 s deadline runs from the stream's start: the
+    # first event at 0.1 s beats it and no acknowledgement is owed.
     assert asyncio.run(_collect()) == ["first"]
-    # Confirmed 0.3 s ago (pre-stream work): the deadline is already past.
-    assert asyncio.run(_collect(started_at=time.monotonic() - 0.3)) == [ACK_DUE, "first"]
+    # Confirmed 0.6 s ago (pre-stream work): the deadline is already past.
+    assert asyncio.run(_collect(started_at=time.monotonic() - 0.6)) == [ACK_DUE, "first"]
 
 
 def test_slow_pre_stream_work_counts_toward_the_acknowledgement_delay() -> None:
@@ -168,3 +179,12 @@ def test_slow_pre_stream_work_counts_toward_the_acknowledgement_delay() -> None:
     narrations, answers, order = _turn(DEEP_TEXT, first_text_after_s=0.15, ack_s=0.2, pre_stream_s=0.3)
     assert narrations and narrations[0] in DEEP_ACKNOWLEDGEMENTS
     assert order.index(("narration", narrations[0])) < order.index(("answer", answers[0]))
+
+
+def test_a_deliberate_wait_before_the_brain_is_not_silence_owed_an_acknowledgement() -> None:
+    # 0.5 s of deliberate waiting (a held go-ahead, a reconnect wait), then
+    # the first words 0.05 s into the stream: the user waited on purpose, so
+    # only the 0.05 s counts and the 0.3 s delay is not reached.
+    narrations, answers, _ = _turn(DEEP_TEXT, first_text_after_s=0.05, ack_s=0.3, deliberate_wait_s=0.5)
+    assert narrations == []
+    assert answers

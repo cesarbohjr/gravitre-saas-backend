@@ -569,7 +569,10 @@ def turn_latency_breakdown(rows):
 
 def independent_audit(client, org, cid, since):
     # Separate read-back, not the assistant's claim or an in-process ledger.
-    rows = client.table("audit_events").select("id,action,resource_id,metadata").eq("org_id", org).gte("created_at", since).limit(1000).execute().data
+    # Filtered by conversation in the query, so metadata is read only for
+    # this conversation's rows; the local check stays as a second fence.
+    rows = (client.table("audit_events").select("id,action,resource_id,metadata").eq("org_id", org)
+            .eq("resource_id", cid).gte("created_at", since).limit(1000).execute().data)
     relevant = [r for r in rows if str(r.get("resource_id")) == cid]
     return {"scope": "durable audit_events for this conversation", "row_ids": [r["id"] for r in relevant],
             "actions": [r["action"] for r in relevant], "complete_window": len(rows) < 1000,

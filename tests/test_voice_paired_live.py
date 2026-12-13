@@ -274,3 +274,24 @@ class LogSummaryTests(unittest.TestCase):
                 (d / 'manifest.json').write_text('{"trials": [{"engine": "pipecat", "scenario": "baseline", "status": "PASS"}]}')
             rows = voice_log_summary.summarize(Path(tmp))
         self.assertEqual([r['repetition'] for r in rows], ['repetition-1', 'repetition-2'])
+
+
+class IndependentAuditQueryTests(unittest.TestCase):
+    def test_audit_read_is_filtered_by_conversation_in_the_query(self):
+        calls = []
+
+        class _Q:
+            def __getattr__(self, name):
+                def _call(*args):
+                    calls.append((name, args))
+                    return self
+                return _call
+
+            def execute(self):
+                return SimpleNamespace(data=[{'id': 'a1', 'action': 'x', 'resource_id': 'c-1', 'metadata': {}},
+                                             {'id': 'a2', 'action': 'x', 'resource_id': 'other', 'metadata': {}}])
+
+        client = SimpleNamespace(table=lambda _name: _Q())
+        result = paired.independent_audit(client, 'org-1', 'c-1', '2026-01-01T00:00:00Z')
+        self.assertIn(('eq', ('resource_id', 'c-1')), calls)
+        self.assertEqual(result['row_ids'], ['a1'])
