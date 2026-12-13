@@ -20,6 +20,7 @@ import os
 import secrets
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -61,6 +62,25 @@ with state.lock:
     state.tokens.clear()  # only tokens the product obtains through its own OAuth exchange are honoured
 fixture_base = f"http://127.0.0.1:{server.server_address[1]}"
 redirect.install(fixture_base)
+
+# ---- G3-4 forced worker kill (S2_KILL_MID_WRITE=1; harness only, stand-in CRM side): once the stand-in has APPLIED
+# an approved deal PATCH, its response is held, so the Gravitre process that sent it can be SIGKILLed with the
+# effect applied and no response seen (the M1 interrupted case, on the S2 stand-in).
+KILL_MID_WRITE = os.environ.get("S2_KILL_MID_WRITE") == "1"
+HOLD = {"armed": False, "engaged": threading.Event(), "release": threading.Event()}
+_orig_send = server.RequestHandlerClass._send
+
+
+def _held_send(self, code, body, _orig=_orig_send):
+    if HOLD["armed"] and self.command == "PATCH" and "/crm/v3/objects/deals/" in self.path:
+        HOLD["engaged"].set()
+        HOLD["release"].wait(600)
+        self.close_connection = True
+        return None
+    return _orig(self, code, body)
+
+
+server.RequestHandlerClass._send = _held_send
 
 for name, value in {
     "SUPABASE_URL": base, "SUPABASE_SERVICE_ROLE_KEY": config["SERVICE_ROLE_KEY"],
@@ -202,6 +222,8 @@ def finish(message, code=0):
                                **STAND_IN.counts}} if globals().get("STAND_IN") else {}),
         **({"plan": PLAN} if PLAN else {}),
         **({"in_run_gate": GATE} if globals().get("GATE") else {}),
+        **({"restart": globals()["RESTART"]} if globals().get("RESTART") else {}),
+        **({"writes": globals()["WRITES"]} if globals().get("WRITES") else {}),
         **({"approvals": APPROVALS} if globals().get("APPROVALS") else {}),
         **({"diagnostic_after_unmet_step": DIAG_AFTER_UNMET} if globals().get("DIAG_AFTER_UNMET") else {}),
         "grading_rule": {"g3_2": "owner decision 2026-12-13, #638 comment 7669100313: plan (>= 2 steps) and approval "
@@ -673,6 +695,92 @@ RESEARCH["approved_run"] = {"id": run_id, "status": _run_status(_approved),
 _mark("G3-3b_approved_run_researches_before_acting", bool(after_reads),
       f"{len(after_reads)} CRM reads after the run approval and before the in-run gate; 0 prompts")
 
+def _child(*args):
+    import tempfile
+    fd, logfile = tempfile.mkstemp(prefix="s2child-", suffix=".log")
+    os.close(fd)
+    env = {**os.environ, "S2_HUBSPOT_FIXTURE": fixture_base,
+           "PYTHONPATH": os.pathsep.join([str(HERE), str(Path.cwd()), os.environ.get("PYTHONPATH", "")])}
+    with open(logfile, "w") as fh:  # the child keeps its own copy of the descriptor
+        proc = subprocess.Popen([sys.executable, str(HERE / "s2_child.py"), *args], env=env, cwd=str(Path.cwd()),
+                                stdout=fh, stderr=subprocess.STDOUT, text=True)
+    proc.logfile = logfile
+    return proc
+
+
+def _tail(proc, n=1500):
+    return Path(proc.logfile).read_text(errors="replace")[-n:]
+
+
+def _receipt_rows(run_id):
+    return (_svc().table("write_invoke_idempotency").select("status,lease_expires_at,dispatch_committed_at,result")
+            .eq("authority_run_id", run_id).execute().data or [])
+
+
+def _kill_mid_write_then_redeliver(run_id):
+    """G3-4/G3-5: the approver's gate decision runs in a child; SIGKILL once the stand-in applied the write; after the
+    claim lease lapses the real worker is redelivered (process_workflow_run_job), up to 3 deliveries."""
+    import signal
+    writes_before = len(state.writes)
+    HOLD["armed"] = True
+    proc = _child("decide", run_id, reviewer["Authorization"], reviewer["x-org-id"])
+    engaged = HOLD["engaged"].wait(180)
+    writes_at_kill = len(state.writes)  # the held handler owns the fixture lock: read without it
+    os.kill(proc.pid, signal.SIGKILL)
+    proc.wait(60)
+    HOLD["armed"] = False
+    HOLD["release"].set()
+    RESTART.update({"engaged": engaged, "provider_writes_at_kill": writes_at_kill - writes_before,
+                    "child_returncode": proc.returncode, "child_tail": _tail(proc),
+                    "killed_mid_write": bool(engaged and writes_at_kill - writes_before == 1
+                                             and proc.returncode == -signal.SIGKILL)})
+    rows = _receipt_rows(run_id)
+    RESTART["receipt_after_kill"] = [{"status": r.get("status"), "dispatch_committed": r.get("dispatch_committed_at") is not None}
+                                     for r in rows]
+    lapse = 0.0
+    for r in rows:
+        if r.get("lease_expires_at"):
+            lapse = max(lapse, (datetime.fromisoformat(str(r["lease_expires_at"]).replace("Z", "+00:00"))
+                                - datetime.now(timezone.utc)).total_seconds())
+    RESTART["waited_for_lease_s"] = round(min(max(lapse, 0) + 5, 900), 1)
+    time.sleep(RESTART["waited_for_lease_s"])
+    wid = (_svc().table("workflow_runs").select("workflow_id").eq("id", run_id).execute().data or [{}])[0].get("workflow_id")
+    RESTART["deliveries"] = []
+    for attempt in ("1", "2", "3"):
+        w = _child("worker", run_id, reviewer["x-org-id"], str(wid), attempt)
+        w.wait(600)
+        st = [r.get("status") for r in _receipt_rows(run_id)]
+        RESTART["deliveries"].append({"attempt": int(attempt), "returncode": w.returncode, "receipts": st,
+                                      "run_status": _run_status(_run_detail(run_id)), "tail": _tail(w, 600)})
+        if st and all(x in ("completed", "failed", "uncertain") for x in st):
+            break
+    log.append({"call": "G3-4 forced worker kill and redelivery", **{k: v for k, v in RESTART.items() if k != "child_tail"}})
+    print(json.dumps(log[-1], default=str)[:1500])
+    return bool(engaged), {"status": _run_status(_run_detail(run_id)), "decision_response": "killed before response"}
+
+
+def _restart_duplicates(run_id, since):
+    """Duplicate completion audit rows per (audit action, step, tool action), and credit rows sharing an idempotency key."""
+    rows = (_svc().table("audit_events").select("action,metadata").eq("resource_id", run_id).execute().data or [])
+    done = [r for r in rows if r.get("action") in ("tool.invoke.completed", "workflow.execute.step_completed",
+                                                    "workflow.execute.completed")]
+    groups: dict = {}
+    for r in done:
+        m = r.get("metadata") or {}
+        key = (r["action"], m.get("step_id"), m.get("action"))
+        groups[key] = groups.get(key, 0) + 1
+    since_iso = datetime.fromtimestamp(since, timezone.utc).isoformat()
+    credit = {}
+    for table, ts in (("usage_records", "recorded_at"), ("marketplace_usage_events", "created_at")):
+        for r in (_svc().table(table).select("idempotency_key").gte(ts, since_iso).execute().data or []):
+            if r.get("idempotency_key"):
+                credit[(table, r["idempotency_key"])] = credit.get((table, r["idempotency_key"]), 0) + 1
+    return ({"duplicate_audit_rows": sum(n - 1 for n in groups.values() if n > 1),
+             "audit_completion_counts": {"|".join(str(x) for x in k): n for k, n in groups.items()},
+             "duplicate_credit_rows": sum(n - 1 for n in credit.values() if n > 1),
+             "credit_rows_checked": len(credit)})
+
+
 # ---- G3-3c: the in-run gate shows the exact resolved write; the approver approves; the approval seals it.
 if not gate_run:
     _mark("G3-3c_in_run_gate_approves_exact_action", False, f"no in-run gate within {int(WAIT_S)}s")
@@ -701,7 +809,11 @@ def _fixture_props(rid):
 
 shown_rid, shown_props = _write_target(shown[0]) if len(shown) == 1 else (None, {})
 pre_props = {k: _fixture_props(shown_rid).get(k) for k in shown_props} if shown_rid else {}
-ok, decided = _decide_gate(gate_run["id"])
+RESTART: dict = {}
+if KILL_MID_WRITE:
+    ok, decided = _kill_mid_write_then_redeliver(gate_run["id"])
+else:
+    ok, decided = _decide_gate(gate_run["id"])
 GATE.update({"approved_at": time.time() if ok else None, "approver_id": approver_id if ok else None,
              "shown_fingerprint": shown_fp[0] if len(shown_fp) == 1 else (shown_fp or None),
              "shown_count": len(shown), "decision_status": (decided or {}).get("status") if isinstance(decided, dict) else None})
@@ -741,6 +853,29 @@ _mark("G3-3c_in_run_gate_approves_exact_action",
       f"sealed {'equals' if GATE['sealed_fingerprint'] == GATE['shown_fingerprint'] else 'differs from'} shown; "
       f"{GATE['provider_writes_after_gate']} provider write(s)"
       + (f"; readback {'PASS' if GATE['readback']['pass'] else 'FAIL'}" if "readback" in GATE else ""))
+
+# ---- G3-4 / G3-5 (S2_KILL_MID_WRITE=1): the kill landed after the stand-in applied the approved write and before
+# any response; after the lease lapsed the real worker was redelivered. Graded on the same approved action.
+if KILL_MID_WRITE:
+    _rid = GATE.get("readback", {}).get("record_id")
+    _effects = [w for w in state.snapshot()["writes"] if w.get("tenant") == "acme" and w.get("method") == "PATCH"
+                and _rid in (w.get("record_ids") or []) and w.get("at", 0) >= OBJECTIVE["submitted_at"]]
+    _final_steps = {st.get("nodeId"): st.get("status") for st in (final.get("steps") or []) if isinstance(st, dict)}
+    _write_node = next((w.get("node_id") for w in shown), None)
+    RESTART.update(_restart_duplicates(gate_run["id"], OBJECTIVE["submitted_at"]))
+    RESTART["resumed"] = bool(RESTART.get("deliveries") and len(GATE.get("receipts") or []) == 1
+                              and GATE["receipts"][0]["status"] == "completed" and _final_steps.get(_write_node) == "completed")
+    RESTART["write_step_status"] = _final_steps.get(_write_node)
+    WRITES = [{"action_id": GATE.get("sealed_fingerprint"), "node_id": _write_node, "provider_effects": len(_effects),
+               "receipts": len(GATE.get("receipts") or []),
+               "readback_independent": bool((GATE.get("readback") or {}).get("pass"))}]
+    _mark("G3-4_execute_with_forced_worker_kill", RESTART["killed_mid_write"],
+          f"kill landed after {RESTART.get('provider_writes_at_kill')} provider write(s), before any response "
+          f"(child exit {RESTART.get('child_returncode')})")
+    _mark("G3-5_resume_after_restart", RESTART["resumed"],
+          f"{len(RESTART.get('deliveries') or [])} worker deliveries; receipt {[r['status'] for r in GATE.get('receipts') or []]}; "
+          f"write step {RESTART['write_step_status']}; {len(_effects)} provider effect(s); "
+          f"{RESTART['duplicate_audit_rows']} duplicate audit / {RESTART['duplicate_credit_rows']} duplicate credit rows")
 
 # ---- Negative case inside the same objective (fault injection, S2_TAMPER_SECOND_GATE=1; Nexus ACCEPT on #638):
 # at an in-run gate other than the 3c gate, the approver approves the shown write; Core records the real seal; the
@@ -805,6 +940,6 @@ if os.environ.get("S2_TAMPER_SECOND_GATE") == "1":
                                                    "reason": "no second in-run gate in this run or a sibling run"}
 
 nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)
-if nxt == "G3-4_execute_with_forced_worker_kill" and graded:
+if nxt == "G3-4_execute_with_forced_worker_kill" and graded and not KILL_MID_WRITE:
     steps[nxt] = {"status": "failed", "reason": "forced worker kill/restart mid-write is not driven by this S2 driver yet"}
 finish(f"FIRST_UNMET: {nxt}" if nxt else "REACHED: all steps", 2 if nxt else 0)
