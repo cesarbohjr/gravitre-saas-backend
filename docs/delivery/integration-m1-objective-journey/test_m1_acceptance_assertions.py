@@ -39,7 +39,8 @@ def _receipt(**over):
 
 
 def _gr(receipt=RECEIPT, run=RUN):
-    return {"runId": run, "action": ACTION, "receiptId": receipt, "committedAt": COMMITTED, "dispatchGeneration": 1}
+    return {"runId": run, "action": ACTION, "receiptId": receipt, "committedAt": COMMITTED, "dispatchGeneration": 1,
+            "source": dict(SOURCE)}
 
 
 def _actioned(**meta):
@@ -585,7 +586,7 @@ def _a9_credit_calculator():
     {"connector_id": None}, {"environment": None}, {"account": None}, {"record_id": None},
 ], ids=["wrong-connector", "wrong-environment", "wrong-account", "wrong-record",
         "no-connector", "no-environment", "no-account", "no-record"])
-def test_product_a9_current_gap_is_pinned_against_frozen_sla_oracle(override):
+def test_product_a9_refuses_missing_or_mismatched_sources(override):
     """Qualify the negative against the real product calculation, not a stub.
 
     The receipt, run and ACTIONED identity are deliberately unchanged, so
@@ -604,9 +605,106 @@ def test_product_a9_current_gap_is_pinned_against_frozen_sla_oracle(override):
     assert evaluate(rb)["failed"] == ["A9_measurement_source_matches_write"]
 
     negative = credit(rb["ledger"], OBJ)
-    if (negative["creditedReceipts"] == positive_credit["creditedReceipts"]
-            and negative["attributedToObjective"] == positive_credit["attributedToObjective"]):
-        pytest.xfail("A9 product gap: source-mismatched or source-missing measurement still earns credit")
-    # A different wrong result is a failure, not an expected failure.
     assert negative["creditedReceipts"] == 0 and not negative["attributedToObjective"]
-    pytest.fail("A9 product behavior now refuses the bad source: retire this gap pin and keep the regression")
+
+
+def test_product_a9_refuses_a_legacy_receipt_without_an_original_source():
+    rb = _frozen_sla()
+    for row in rb["ledger"]:
+        row["metadata"]["governed_receipt"].pop("source")
+    result = _a9_credit_calculator()(rb["ledger"], OBJ)
+    assert result["creditedReceipts"] == 0 and result["attributedToObjective"] == {}
+
+
+
+@pytest.mark.parametrize("key,value,queried", [
+    (None, None, True),
+    ("connector_id", "unrelated-connector", False), ("environment", "other-environment", False),
+    ("account", "unrelated-account", False), ("record_id", "9999", True),
+    ("connector_id", None, False), ("environment", None, False),
+    ("account", None, False), ("record_id", None, True),
+], ids=["matching", "wrong-connector", "wrong-environment", "wrong-account", "wrong-record",
+        "no-connector", "no-environment", "no-account", "no-record"])
+def test_freshservice_a9_read_measures_only_original_verified_source(monkeypatch, key, value, queried):
+    """Use the actual provider adapter with a stand-in transport and remote connection evidence."""
+    import types
+    from app.services import managed_service_desk_tools as adapter
+
+    original = dict(SOURCE)
+    actual = dict(original)
+    if key is not None:
+        actual[key] = value
+    sent = []
+
+    def connection(ctx, vendor, params):
+        assert vendor == "freshservice" and params["connector_id"] == original["connector_id"]
+        return ({"id": actual["connector_id"], "environment": actual["environment"]}, "connection", "integration",
+                {"connection_config": {"subdomain": actual["account"]}})
+
+    def proxy(ctx, **kwargs):
+        sent.append((kwargs["method"], kwargs["endpoint"]))
+        ticket = {"status": 4}
+        if actual["record_id"] is not None:
+            ticket["id"] = actual["record_id"]
+        return {"ticket": ticket}
+
+    monkeypatch.setattr(adapter, "_managed_connection", connection)
+    monkeypatch.setattr(adapter, "_proxy_json", proxy)
+    ctx = types.SimpleNamespace(expected_measurement_source=original, connector_id=original["connector_id"],
+                                environment_name=original["environment"])
+    args = {"connector_id": original["connector_id"], "ticket_id": original["record_id"]}
+    if key is None:
+        result = adapter._freshservice_tickets_get(ctx, args)
+        assert result.success and result.measurement_source == original
+    else:
+        with pytest.raises(adapter.ToolValidationError):
+            adapter._freshservice_tickets_get(ctx, args)
+    assert sent == ([("GET", "/api/v2/tickets/4242")] if queried else [])
+
+
+def test_a9_actioned_source_comes_from_the_receipt_and_sealed_write():
+    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
+    from app.services.objective_outcome_receipts import objective_receipt_metadata
+
+    class ReceiptStore:
+        def __init__(self, row):
+            self.row = row
+
+        def table(self, name):
+            assert name == "write_invoke_idempotency"
+            return self
+
+        def select(self, fields):
+            assert "original_args" in fields and "connector_id" in fields
+            return self
+
+        def eq(self, key, value):
+            assert self.row[key] == value
+            return self
+
+        def execute(self):
+            from types import SimpleNamespace
+            return SimpleNamespace(data=[self.row])
+
+    args = {"ticket_id": 4242, "connector_id": CONNECTOR, RECEIPT_SOURCE_ARG: dict(SOURCE)}
+    store = ReceiptStore(_receipt(original_args=args))
+    definition = {"_core_objective_binding": {"scope": {"org_id": ORG, "environment_name": ENVIRONMENT},
+                                              "action": ACTION, "arguments": {"ticket_id": 4242,
+                                                                             "connector_id": CONNECTOR}}}
+    run_params = {"_core_objective_environment": {"id": "env-id"}}
+    candidates = [{"record_id": "4242"}]
+
+    def source():
+        data = objective_receipt_metadata(store, ORG, RUN, ACTION, candidates, definition, run_params)
+        return (data.get("governed_receipt") or {}).get("source")
+
+    assert source() == SOURCE
+    # The live marker, receipt connector and recorded ticket must still agree.
+    definition["_core_objective_binding"]["scope"]["environment_name"] = "other"
+    assert source() is None
+    definition["_core_objective_binding"]["scope"]["environment_name"] = ENVIRONMENT
+    store.row["connector_id"] = "another-connector"
+    assert source() is None
+    store.row["connector_id"] = CONNECTOR
+    args["ticket_id"] = 9999
+    assert source() is None

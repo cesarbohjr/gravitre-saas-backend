@@ -91,6 +91,8 @@ class ToolContext:
     capability_id: str | None = None
     cognitive_invoke: bool = False
     autonomous_write_guarded: bool = False
+    # Server-only source constraint for receipt-bound outcome reads.
+    expected_measurement_source: dict[str, str] | None = None
 
 
 @dataclass
@@ -104,6 +106,8 @@ class NormalizedResult:
     error_message: str | None = None
     connector_id: str | None = None
     latency_ms: int | None = None
+    # Observed provenance stays separate from the connector payload.
+    measurement_source: dict[str, str] | None = None
 
     @property
     def error_detail(self) -> str | None:

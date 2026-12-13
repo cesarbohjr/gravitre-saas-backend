@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.core.logging import get_logger
+from app.services.approved_measurement_source import READ_EXPECTED_SOURCE, measurement_source
 from app.marketplace.schemas import (
     PredicateConfig,
     RecipeContributionConfig,
@@ -167,6 +168,8 @@ def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
     turn must: invoke_tool refuses an F1 READ without a bound proof (PREFLIGHT_REQUIRED).
     A read the compiler blocks is a failed read, so the measurement stays undecided.
     """
+    from dataclasses import replace
+
     from app.config import get_settings
     from app.services.sealed_read_execution import invoke_compiled_read
     from app.services.tool_types import ToolContext
@@ -180,6 +183,21 @@ def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
     )
 
     def read(recipe: VerificationRecipeConfig, record_id: str, windows: dict[str, Any]) -> dict[str, Any]:
+        expected = windows.get(READ_EXPECTED_SOURCE)
+        if expected is not None:
+            source = measurement_source(expected)
+            if (source is None or source["record_id"] != record_id
+                    or recipe.read_action != "freshservice.tickets.get" or recipe.baseline_read):
+                return {"current": None, "baseline": None}
+            bound = replace(ctx, connector_id=source["connector_id"], environment_name=source["environment"],
+                            expected_measurement_source=source)
+            args = read_params(recipe, record_id, windows, baseline=False)
+            current = invoke_compiled_read(bound, recipe.read_action, {**args, "connector_id": source["connector_id"]})
+            observed = measurement_source(current.measurement_source)
+            if not current.success or current.connector_id != source["connector_id"] or observed != source:
+                return {"current": None, "baseline": None}
+            return {"current": current.data, "baseline": None, "measurement_source": observed}
+
         current = invoke_compiled_read(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=False))
         baseline = None
         if recipe.baseline_read:
@@ -395,6 +413,7 @@ def _write_decision(
         "objective_id": candidate.get("objective_id"),
         "governed_receipt": candidate.get("governed_receipt"),
         "measurement_engine": "outcome_pack_recipe/v1",
+        **({"measurement_source": candidate["measurement_source"]} if candidate.get("measurement_source") else {}),
     }
     evidence = SourceVerificationEvidence(
         system=system,
@@ -495,13 +514,27 @@ def measure_actioned_row(
             summary.pending += len(open_contributions)
             continue
         windows = measurement_windows(actioned_at, now, recipe)
+        receipt = candidate.get("governed_receipt")
+        expected = measurement_source(receipt.get("source")) if isinstance(receipt, dict) else None
+        if expected is not None:
+            windows[READ_EXPECTED_SOURCE] = expected
         try:
-            record = reader(recipe, str(candidate["record_id"]), windows)
+            if receipt and expected is None:
+                record = {}  # Never fall back to the default connector for an unproved governed write.
+            else:
+                record = reader(recipe, str(candidate["record_id"]), windows)
         except Exception as exc:  # noqa: BLE001 — a failed read is retried next run
             summary.errors += 1
             summary.exceptions.append({"outcomeId": actioned_id, "kind": "read_failed", "message": str(exc)[:300]})
             continue
-        if recipe_uses_observations(recipe) and isinstance(record, dict):
+        if receipt:
+            observed = measurement_source(record.get("measurement_source")) if isinstance(record, dict) else None
+            if (expected is None or observed != expected or expected["record_id"] != str(candidate["record_id"])):
+                # Keep pending while retrying unproven source, then close as inconclusive.
+                record = {}
+            else:
+                candidate["measurement_source"] = observed
+        if recipe_uses_observations(recipe) and isinstance(record, dict) and not receipt:
             record = {
                 **record,
                 "observations": observation_operands(
@@ -519,12 +552,13 @@ def measure_actioned_row(
             if metric not in semantics_cache:
                 semantics_cache[metric] = get_org_metric_semantics(client, org_id, metric)
             definition = metric_definition(metric) or {}
-            decision = evaluate_contribution(
-                contribution,
-                record,
-                direction=str(definition.get("direction") or "increase"),
-                semantics=semantics_cache[metric],
-            )
+            if receipt and not candidate.get("measurement_source"):
+                decision = ContributionDecision(metric, "undecided", reason="approved measurement source unavailable")
+            else:
+                decision = evaluate_contribution(
+                    contribution, record, direction=str(definition.get("direction") or "increase"),
+                    semantics=semantics_cache[metric],
+                )
             if decision.decision in {"success", "failure"}:
                 try:
                     _write_decision(client, org_id, actioned_id, candidate, recipe, decision,
