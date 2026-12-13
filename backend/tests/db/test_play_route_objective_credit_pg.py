@@ -36,7 +36,7 @@ from app.workflows.step_outcome import step_outcome_rollup
 from tests.db import test_autonomous_full_dispatcher_pg as worker
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_goal_environment_handoff_pg import DDL, Query, registration_dependencies
-from tests.db.test_objective_receipt_outcome_pg import TICKET, Client, _ledger_sql, _resolved_ticket
+from tests.db.test_objective_receipt_outcome_pg import TICKET, Client, _ledger_sql, approved_source, observing
 from tests.db.test_objective_reviewer_eligibility_pg import ATOMIC_CLAIM, _rpc
 
 pytestmark = requires_pg
@@ -239,18 +239,28 @@ def test_play_entry_point_decides_objective_credit(entry, monkeypatch):
 
         now = datetime(2026, 12, 9, tzinfo=timezone.utc)
         row = {**actioned, "created_at": (now - timedelta(hours=12)).isoformat()}
-        assert measurement.measure_actioned_row(client, ORG, row, reader=_resolved_ticket, now=now).verified >= 1
+        # The fixture provider re-read reports the connector and ticket the write went to.
+        reader = observing(approved_source("acceptance"))
+        summary = measurement.measure_actioned_row(client, ORG, row, reader=reader, now=now)
         progress = composer.objective_progress(client, ORG, GOAL)
         counted = db.execute("""SELECT count(*) FROM intelligence_outcome_events WHERE workflow_run_id=%s
             AND metadata->>'verification_state'='VERIFIED SUCCESS' AND metadata->>'counted_in_total'='true'""",
                              (run_id,)).fetchone()[0]
-        assert counted > 0
         if entry == "goal_route":
+            # Objective-governed and receipted, but this unprepared run sealed no Objective binding, so no
+            # approved measurement source is bound on its receipt: the measurement never falls back to the
+            # default connector, nothing is decided and nothing is credited. (Credit with the approved
+            # source bound is covered end to end by test_objective_freshservice_receipt_pg.)
             assert actioned["metadata"]["objective_credit_basis"] == "durable_receipt"
             assert actioned["metadata"]["governed_receipt"]["receiptId"] == receipt_id
-            assert progress["attributedToObjective"].get("tickets_resolved_within_sla") == 1.0
+            assert "source" not in actioned["metadata"]["governed_receipt"]
+            assert (summary.verified, summary.failed, summary.inconclusive) == (0, 0, 0), summary.as_dict()
+            assert summary.pending >= 1 and counted == 0
+            assert progress["attributedToObjective"] == {}
+            assert progress["actionsAwaitingVerification"] == 1
             assert progress["verifiedWithoutReceipt"] == 0
         else:
+            assert summary.verified >= 1 and counted > 0
             # The write was real, receipted and independently verified, but not Objective-governed.
             assert actioned["metadata"]["objective_credit_basis"] == "not_governed_objective_run"
             assert actioned["metadata"]["governed_receipt"] is None

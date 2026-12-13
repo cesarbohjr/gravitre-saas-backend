@@ -41,7 +41,7 @@ from app.workflows import repository
 from tests.db import test_autonomous_full_dispatcher_pg as worker
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_goal_environment_handoff_pg import DDL, ENV, GOAL, PLAN, WF, Query, registration_dependencies
-from tests.db.test_objective_receipt_outcome_pg import TICKET, Client, _ledger_sql, _resolved_ticket
+from tests.db.test_objective_receipt_outcome_pg import ACCOUNT, TICKET, Client, _ledger_sql, approved_source, observing
 from tests.db.test_objective_reviewer_eligibility_pg import ATOMIC_CLAIM, _rpc
 
 pytestmark = requires_pg
@@ -49,6 +49,7 @@ ORG, RUN = worker.ORG_A, worker.RUN
 ACTION = "freshservice.tickets.update_status"
 WRITE = {"ticket_id": TICKET, "status": 4, "connector_id": "qa-freshservice"}
 REQUESTER, REVIEWER = str(uuid4()), str(uuid4())
+SOURCE = approved_source("acceptance")
 
 
 def _schema() -> tuple[str, ...]:
@@ -69,8 +70,16 @@ def _schema() -> tuple[str, ...]:
     )
 
 
-def _seed(db) -> str:
+def _seed(db, *, prepared: bool = False) -> str:
+    """Seed the approved run. ``prepared``: the run's sealed snapshot carries the Objective binding."""
     step = str(uuid4())
+    definition = {"steps": [{"id": "write-1", "type": "invoke_tool", "config": {"action": ACTION}}]}
+    if prepared:
+        definition["_core_objective_binding"] = {
+            "version": 1, "action": ACTION, "arguments": dict(WRITE),
+            # The sealed BindingScope: this org, environment, requester, Objective and current revision.
+            "scope": {"org_id": ORG, "environment_name": "acceptance", "environment_id": ENV, "actor_id": REQUESTER,
+                      "objective_id": GOAL, "revision_id": PLAN, "play_key": "sla-rescue"}}
     db.execute("INSERT INTO organizations VALUES (%s, NULL)", (ORG,))
     db.execute("INSERT INTO environments VALUES (%s,%s,'acceptance',true)", (ENV, ORG))
     for user in (REQUESTER, REVIEWER):
@@ -83,20 +92,45 @@ def _seed(db) -> str:
                       run_type,status,triggered_by,required_approvals,approver_roles,approval_status,definition_snapshot,parameters)
                   VALUES (%s,%s,%s,%s,'hash','acceptance',%s,'execute','pending_approval',%s,1,%s,'pending_approval',%s,%s)""",
                (RUN, ORG, WF, str(uuid4()), ENV, REQUESTER, Jsonb(["admin", "owner"]),
-                Jsonb({"steps": [{"id": "write-1", "type": "invoke_tool", "config": {"action": ACTION}}]}),
+                Jsonb(definition),
                 Jsonb({"_core_objective_environment": ENV,
                        "play": {"key": "sla-rescue", "version": "1", "objective_id": GOAL}})))
     db.execute("INSERT INTO workflow_steps(id,org_id,run_id,step_id,step_type,status) "
                "VALUES (%s,%s,%s,'write-1','invoke_tool','pending')", (step, ORG, RUN))
     db.execute("INSERT INTO fixture_tickets VALUES (%s, 2)", (TICKET,))
+    if prepared:
+        _register_lineage(db, step)
     return step
 
 
-@pytest.mark.parametrize("case", ["committed", "uncertain_then_reconciled"])
+def _register_lineage(db, step: str) -> None:
+    """Observed planner lineage on the pending write row, as a prepared Objective requires.
+
+    The attestor and registration RPCs stand in for Nexus's reviewer, as in the restart test.
+    """
+    call, decision = str(uuid4()), str(uuid4())
+    db.execute("SET request.jwt.claim.role='service_role'")
+    db.execute("INSERT INTO model_calls(id,org_id,task_type,provider,model_name) "
+               "VALUES(%s,%s,'decision_reasoning','fixture','model')", (call, ORG))
+    db.execute("SET ROLE gravitre_model_attestor")
+    assert db.execute("SELECT attest_nexus_moderated_model_call(%s,%s,%s,%s,'model','fixture','rec',%s)",
+                      (call, ORG, ENV, decision, ACTION)).fetchone() == (True,)
+    db.execute("SET ROLE service_role")
+    verdict, = db.execute("""SELECT register_nexus_observed_handoff(%s,%s,'acceptance',%s,%s,%s,%s,
+                          'model-selector','v1','seg','llm:fast',%s,'model','fixture','rec')""",
+                          (ORG, ENV, RUN, step, ACTION, decision, call)).fetchone()
+    db.execute("RESET ROLE")
+    assert db.execute("SELECT step_row_id::text FROM core_planner_step_handoffs").fetchall() == [(step,)], verdict
+
+
+@pytest.mark.parametrize("case", ["committed", "uncertain_then_reconciled", "committed_unprepared"])
 def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatch):
+    # ``committed_unprepared``: the same governed write from a run without the sealed Objective binding,
+    # so no approved measurement source is bound on its receipt and it earns no credit.
+    prepared = case != "committed_unprepared"
     with pg_cluster(*_schema()) as pg, psycopg.connect(
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
-        step = _seed(db)
+        step = _seed(db, prepared=prepared)
         db.execute("SET request.jwt.claim.role='service_role'")
         monkeypatch.setattr(worker, "ACTION", ACTION)
         route_client = SimpleNamespace(table=lambda t: Query(db, t, lambda: None), rpc=_rpc(db))
@@ -118,6 +152,14 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             status, = db.execute("SELECT status FROM fixture_tickets WHERE id=%s", (TICKET,)).fetchone()
             return worker.NormalizedResult(success=True, action=read_action, data={"ticket": {"id": TICKET, "status": status}})
         monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", read_ticket)
+        reverified = []
+
+        def reverify(ctx, params, binding):
+            # The pre-dispatch provider re-verification is a provider call; this is its verified scope.
+            reverified.append(binding["action"])
+            return {"connector_id": binding["arguments"]["connector_id"], "account": ACCOUNT,
+                    "ticket_id": int(binding["arguments"]["ticket_id"])}
+        monkeypatch.setattr("app.services.managed_service_desk_tools.verify_freshservice_write_binding", reverify)
         monkeypatch.setattr("app.services.write_success_verification.schedule_write_success_verification", lambda **_: None)
         original = worker.SqlRpc.execute
 
@@ -179,6 +221,11 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
         approved = http.post(f"/api/workflows/runs/{RUN}/approve", json={})
         assert approved.status_code == 200, approved.text
         assert provider_writes == [RUN]
+        assert reverified == ([ACTION] if prepared else [])
+        # The approved source is bound on the fenced receipt before dispatch, only for the prepared run.
+        bound_source, = db.execute("SELECT original_args->'_approved_measurement_source' "
+                                   "FROM write_invoke_idempotency").fetchone()
+        assert bound_source == (SOURCE if prepared else None)
 
         receipts = db.execute("""SELECT id::text, status, claim_generation, dispatch_claim_generation,
                                         dispatch_committed_at IS NOT NULL, authority_run_id::text
@@ -258,7 +305,7 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
         def measure(row):
             now = datetime(2026, 12, 9, tzinfo=timezone.utc)
             row = {**row, "created_at": (now - timedelta(hours=12)).isoformat()}
-            return measurement.measure_actioned_row(client, ORG, row, reader=_resolved_ticket, now=now)
+            return measurement.measure_actioned_row(client, ORG, row, reader=observing(SOURCE), now=now)
 
         def verified_ids():
             return sorted(r[0] for r in db.execute("""SELECT id::text FROM intelligence_outcome_events
@@ -270,9 +317,19 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
         assert first["metadata"]["governed_receipt"]["receiptId"] == receipt_id
         assert progress()["attributedToObjective"] == {} and progress()["actionsAwaitingVerification"] == 1
 
-        assert measure(first).verified >= 1
-        credited = progress()["attributedToObjective"]
-        assert credited.get("tickets_resolved_within_sla") == 1.0
+        if prepared:
+            assert first["metadata"]["governed_receipt"]["source"] == SOURCE
+            assert measure(first).verified >= 1
+            credited = progress()["attributedToObjective"]
+            assert credited.get("tickets_resolved_within_sla") == 1.0
+        else:
+            # No approved source on the receipt: no fallback read, no decision, no credit.
+            assert "source" not in first["metadata"]["governed_receipt"]
+            summary = measure(first)
+            assert (summary.verified, summary.failed, summary.inconclusive) == (0, 0, 0), summary.as_dict()
+            assert summary.pending >= 1
+            credited = progress()["attributedToObjective"]
+            assert credited == {} and progress()["actionsAwaitingVerification"] == 1
         ids = verified_ids()
 
         # Replay and restart: a fresh worker replays the receipt without a second provider write,

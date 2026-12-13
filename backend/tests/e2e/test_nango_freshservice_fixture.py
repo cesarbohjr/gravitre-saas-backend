@@ -172,7 +172,7 @@ def test_fixture_drives_connect_webhook_binding_and_one_write(stack, monkeypatch
         deepcopy(row) if (org, cid) == (ORG, connector_id) else None))
     monkeypatch.setattr(desk, "enforce_rate_limit", lambda *_a, **_k: None)
     ctx = SimpleNamespace(client=stack.client, org_id=ORG, environment_name=ENV, connector_id=None,
-                          settings=stack.settings, run_id="run-m1", actor_id="owner-1")
+                          expected_measurement_source=None, settings=stack.settings, run_id="run-m1", actor_id="owner-1")
     # The SLA Rescue Play's evidence steps, through the real executors: step 0 reads the
     # ticket, step 1 reads its activity (the route Integration's M1 run reached first).
     read = {"connector_id": connector_id, "ticket_id": 4242}
@@ -289,7 +289,7 @@ def test_the_provider_credential_never_leaves_connector_code(stack, monkeypatch,
         deepcopy(row) if (org, cid) == (ORG, connector_id) else None))
     monkeypatch.setattr(desk, "enforce_rate_limit", lambda *_a, **_k: None)
     ctx = SimpleNamespace(client=stack.client, org_id=ORG, environment_name=ENV, connector_id=None,
-                          settings=stack.settings, run_id="run-m1", actor_id="owner-1")
+                          expected_measurement_source=None, settings=stack.settings, run_id="run-m1", actor_id="owner-1")
     params = {"connector_id": connector_id, "ticket_id": 4242, "status": 4}
     seen.append(repr(desk.verify_freshservice_write_binding(ctx, dict(params), _binding(connector_id))))
     seen.append(repr(desk._freshservice_ticket_update_status(ctx, dict(params))))

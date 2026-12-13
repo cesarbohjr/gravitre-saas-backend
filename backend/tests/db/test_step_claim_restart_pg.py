@@ -73,6 +73,10 @@ DEFINITION = {
     # before dispatch. The re-verification is a provider call, so it is the recorded fixture below.
     "_core_objective_binding": {"version": 1, "action": ACTION, "arguments": dict(WRITE)},
 }
+# The account the recorded re-verification reports; the receipt binds it as the approved measurement source.
+ACCOUNT = "fixture-msp"
+SOURCE = {"connector_id": WRITE["connector_id"], "environment": "acceptance", "account": ACCOUNT,
+          "record_id": str(TICKET)}
 
 
 def _connect(host, port):
@@ -146,7 +150,10 @@ def run_worker(host: str, port: str, stage: str, marker: str, trace: str, readba
     def reverify(ctx, params, binding):
         with Path(trace).open("a") as out:
             out.write(json.dumps(["reverify_sealed_write", None, binding["action"], None]) + "\n")
-        return {}
+        # The verified scope verify_freshservice_write_binding returns: the sealed connector, the
+        # account the provider reported and the sealed ticket.
+        return {"connector_id": binding["arguments"]["connector_id"], "account": ACCOUNT,
+                "ticket_id": int(binding["arguments"]["ticket_id"])}
 
     def read_ticket(ctx, read_action, params):
         status, = db.execute("SELECT status FROM fixture_tickets WHERE id=%s", (TICKET,)).fetchone()
@@ -241,14 +248,18 @@ def _kill_after_effect(pg, db, tmp_path) -> tuple[str, str]:
             proc.kill()
             proc.communicate(timeout=10)
     assert db.execute("SELECT status, writes FROM fixture_tickets").fetchone() == (4, 1)
-    # Killed after the provider applied, before any settle.
+    # Killed after the provider applied, before any settle. A prepared write binds its recovery
+    # context once, after re-verification, so the observed source is on the fenced receipt before dispatch.
     assert [tuple(t[:3]) for t in _trace(trace)] == [
         ("stage_durable_core_handoff", None, "staged"),
         ("claim_approved_autonomous_write", None, "claimed"),
-        ("bind_write_recovery_context", None, "bound"),
         ("reverify_sealed_write", None, ACTION),
+        ("bind_write_recovery_context", None, "bound"),
         ("commit_run_write_dispatch", None, "committed"),
     ]
+    # The approved source survives the kill on the receipt itself, not only in worker memory.
+    assert db.execute("SELECT connector_id, original_args->'_approved_measurement_source' "
+                      "FROM write_invoke_idempotency").fetchall() == [(WRITE["connector_id"], SOURCE)]
     # The interrupted claim: the registered row is still running, the reservation still held.
     assert db.execute("SELECT id::text, status FROM workflow_steps WHERE step_id=%s", (STEP,)).fetchall() == [
         (registered, "running")]
@@ -306,6 +317,8 @@ def test_restart_reconciles_the_killed_claims_receipt_once(tmp_path):
         assert _receipts(db) == [(receipt_id, "completed", "reconciliation")]
         settled = committed_run_receipt(client, ORG, RUN, ACTION)
         assert settled is not None
+        # The reconciled receipt still carries the source bound before the killed dispatch.
+        assert settled["source"] == SOURCE
         assert _restart_steps(db, registered) == [("completed", None)]
         assert _links(db) == [(registered,)]
 
