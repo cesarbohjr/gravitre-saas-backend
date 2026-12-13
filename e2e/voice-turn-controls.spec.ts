@@ -22,13 +22,29 @@ const USER_UTTERANCE = "which account is our priority this quarter"
 const LONG_REPLY = "Acme is the priority account this quarter because its renewal is due and its usage doubled, " +
   "and the team has three open expansion threads with them that need attention before the board review."
 const BACKCHANNEL = "mm-hmm"
+const DROP_REPLY = [
+  "Acme is the priority account now.",
+  "Its renewal is due in six weeks.",
+  "Its usage doubled since the spring.",
+  "The team has three expansion threads.",
+  "Northwind comes next on the list.",
+  "Its pilot ends in two weeks.",
+  "Globex is third this quarter.",
+  "Its contract is stable for now.",
+  "Its champion just changed roles recently.",
+  "It needs a new executive sponsor.",
+].join(" ")
+const RESUME_UTTERANCE = "what did you just say"
+const RESUME_REPLY = "I said Acme is the priority account."
+const TRUNCATION_MARKER = "[interrupted: the user did not hear the rest of this reply]"
 
 type SttEvent = { event: string; t_ms: number; audio_ms: number | null; text: string }
 type TtsEvent = { t_ms: number; text: string }
 type HarnessState = {
   stt_events: SttEvent[]
   tts_events: TtsEvent[]
-  llm_query_events: { t_ms: number; query: string }[]
+  llm_query_events: { t_ms: number; query: string; history?: string[] }[]
+  disconnect_reconcile?: (Record<string, unknown> | null)[]
   seeded_conversation_id: string
   conversation_messages: { conversation_id: string; role: string; content: string }[]
   external_egress?: string[]
@@ -190,5 +206,63 @@ test.describe("V2 browser turn controls", () => {
     expect(Number(await harness.getAttribute("data-stale-audio-frames"))).toBe(0)
     expect(s.external_egress ?? []).toEqual([])
     await record("duplicate_final", s, {})
+  })
+
+  // V2/V4 reconnect: the socket drops while a long reply is still playing, then
+  // the browser opens a new socket on the same conversation. Only what the
+  // browser reported as played may be stored or reach the next turn's model.
+  test("reconnect after a mid-reply drop: only the heard prefix is stored and recalled", async ({ page, context, request }) => {
+    await context.grantPermissions(["microphone"])
+    await arm(request, { mode: "drop" })
+    const harness = await openSession(page)
+    await expect.poll(async () => (await state(request)).tts_events.length, { timeout: 30_000 }).toBeGreaterThan(0)
+    // About 2.4 s of reply audio in ten short sentences; drop after ~1.2 s so
+    // periodic playback reports (every 500 ms) exist and most was never played.
+    // The harness TTS has no word timings, so heard text ends on a sentence.
+    await page.waitForTimeout(1200)
+    await page.getByTestId("voice-duplex-start").click()
+    await expect(harness).toHaveAttribute("data-active", "false")
+
+    await expect.poll(async () => (await state(request)).disconnect_reconcile?.length ?? 0, { timeout: 15_000 }).toBe(1)
+    let s = await state(request)
+    const conversation = s.seeded_conversation_id
+    const decision = s.disconnect_reconcile![0]!
+    expect(decision.heard_source).toBe("client_playback")
+    expect(decision.answer_truncated).toBe(true)
+    expect(["rewritten", "pending_until_persisted"]).toContain(decision.action)
+    // The stored row becomes the heard prefix (the rewrite runs off the socket's close).
+    await expect.poll(async () => rows(await state(request), "assistant"), { timeout: 15_000 })
+      .toEqual([expect.any(String)])
+    await expect.poll(async () => rows(await state(request), "assistant")[0].length, { timeout: 15_000 })
+      .toBeLessThan(DROP_REPLY.length)
+    s = await state(request)
+    const heard = rows(s, "assistant")[0]
+    // Stored as "<played prefix> <marker>", so the model knows the rest was not heard.
+    expect(heard.endsWith(` ${TRUNCATION_MARKER}`)).toBe(true)
+    const prefix = heard.slice(0, -TRUNCATION_MARKER.length - 1)
+    expect(prefix.length).toBeGreaterThan(0)
+    expect(DROP_REPLY.startsWith(prefix)).toBe(true)
+    expect(decision.truncation_marked).toBe(true)
+
+    await arm(request, { mode: "resume", conversation_id: conversation })
+    await page.getByTestId("voice-duplex-start").click()
+    await expect.poll(async () => harness.getAttribute("data-assistant-text"), { timeout: 30_000 }).toBe(RESUME_REPLY)
+    s = await state(request)
+    expect(s.seeded_conversation_id).toBe(conversation)
+    const resumed = s.llm_query_events.filter((e) => e.query === RESUME_UTTERANCE)
+    expect(resumed).toHaveLength(1)
+    // The model is given what was heard, never the unheard tail.
+    expect(resumed[0].history).toContain(heard)
+    expect(resumed[0].history).not.toContain(DROP_REPLY)
+    expect(rows(s, "user")).toEqual([USER_UTTERANCE, RESUME_UTTERANCE])
+    expect(rows(s, "assistant")).toEqual([heard, RESUME_REPLY])
+    expect(rows(s, "assistant")).not.toContain(DROP_REPLY)
+    expect(Number(await harness.getAttribute("data-stale-audio-frames"))).toBe(0)
+    expect(s.external_egress ?? []).toEqual([])
+    await record("reconnect_drop", s, {
+      heard_prefix_chars: prefix.length,
+      reply_chars: DROP_REPLY.length,
+      decision: { action: decision.action, heard_source: decision.heard_source, audio_binding: decision.audio_binding },
+    })
   })
 })
