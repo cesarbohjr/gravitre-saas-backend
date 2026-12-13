@@ -1,0 +1,576 @@
+From 41b7cb0b39f684a6f28f494042df2fa2c1e50173 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 00:58:55 +0000
+Subject: [PATCH 2/4] Nexus reviewer: bind the review to the execute claim (H1)
+ and install only with a least-privilege attestor (H2)
+
+H1: the pending step carries the execute claim's request digest and a digest of
+the plan steps it froze. Before any model work the reviewer requires both, reads
+the claimed play_runs marker (objective, revision, environment, request digest)
+and refuses claim_binding_missing, claim_marker_mismatch or plan_revision_changed.
+The stored claim marker is unchanged, so replays of existing claims still match.
+
+H2: install verifies the attestor key first: it must be a JWT whose role is
+gravitre_model_attestor, must not equal the service or anon key, and a read of
+organizations must be refused with 42501. Otherwise the reviewer is not installed
+and the reason is logged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELQ4Ubux9VPXvSyDtEz
+(cherry picked from commit 141fb3a8ec807b3fb8a1fbc503b4608c86b9cf2c)
+---
+ backend/app/routers/workflows.py              |   2 +
+ backend/app/services/nexus_goal_reviewer.py   | 111 ++++++++++--
+ .../app/services/objective_execution_scope.py |  12 +-
+ .../services/pending_goal_recommendation.py   |   4 +
+ .../db/test_nexus_goal_reviewer_factory_pg.py |  93 +++++++++-
+ .../services/test_nexus_goal_reviewer.py      | 165 +++++++++++++++++-
+ 6 files changed, 361 insertions(+), 26 deletions(-)
+
+diff --git a/backend/app/routers/workflows.py b/backend/app/routers/workflows.py
+index 12f04adee..8c7424dc4 100644
+--- a/backend/app/routers/workflows.py
++++ b/backend/app/routers/workflows.py
+@@ -1971,6 +1971,8 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
+                         org_id, current_user["user_id"], environment_name, objective_environment_id,
+                         objective_claim.objective_id, objective_claim.revision, objective_claim.run_id,
+                         workflow_id, workflow_version_id, run_hash, run_id, str(step["id"]), sdef["id"], action,
++                        claim_request_digest=objective_claim.request_digest,
++                        claim_plan_digest=getattr(objective_claim, "plan_digest", ""),
+                     ))
+         # Exactly one eligible write is offered on its own pending row; zero or several stay unresolved.
+         if len(pending_targets) == 1:
+diff --git a/backend/app/services/nexus_goal_reviewer.py b/backend/app/services/nexus_goal_reviewer.py
+index cedbc7390..f3169e34b 100644
+--- a/backend/app/services/nexus_goal_reviewer.py
++++ b/backend/app/services/nexus_goal_reviewer.py
+@@ -109,10 +109,34 @@ def _load_plan(client: Any, target: Any) -> dict[str, Any] | None:
+     return rows[0]
+ 
+ 
+-def _executed_play(client: Any, target: Any) -> str | None:
+-    rows = _rows(client.table("play_runs").select("id,org_id,play_key")
++def _claimed_play(client: Any, target: Any) -> tuple[str | None, str | None]:
++    """The executed Play, and None when the stored claim matches the target; else a refusal reason.
++
++    The play run is the row the execution claim reserved. Its stored marker must name
++    this Objective, revision and environment, and exactly the request digest the target carries.
++    """
++    rows = _rows(client.table("play_runs").select("id,org_id,play_key,metadata")
+                  .eq("id", target.play_run_id).eq("org_id", target.org_id).limit(2).execute())
+-    return str(rows[0].get("play_key") or "") or None if len(rows) == 1 else None
++    if len(rows) != 1 or str(rows[0].get("id") or "") != target.play_run_id:
++        return None, "executed_play_unavailable"
++    row = rows[0]
++    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
++    marker = meta.get("objective_execution") if isinstance(meta.get("objective_execution"), dict) else {}
++    if (str(meta.get("objective_id") or "") != target.objective_id
++            or str(marker.get("revision") or "") != target.plan_revision
++            or str(marker.get("environment_id") or "") != target.environment_id
++            or not marker.get("request_digest")
++            or marker.get("request_digest") != getattr(target, "claim_request_digest", "")):
++        return None, "claim_marker_mismatch"
++    return str(row.get("play_key") or "") or None, None
++
++
++def plan_matches_claim(target: Any, plan: dict[str, Any]) -> bool:
++    """Whether the plan row still holds exactly the steps the execution claim was computed from."""
++    from app.services.objective_execution_scope import plan_steps_digest
++
++    claimed = getattr(target, "claim_plan_digest", "")
++    return bool(claimed) and plan_steps_digest(target.plan_revision, plan.get("proposed_steps")) == claimed
+ 
+ 
+ def build_goal_recommendation_reviewer(
+@@ -143,13 +167,20 @@ def build_goal_recommendation_reviewer(
+                         " ".join(f"{k}={v}" for k, v in detail.items()))
+ 
+         try:
++            if not getattr(target, "claim_request_digest", "") or not getattr(target, "claim_plan_digest", ""):
++                return skip("claim_binding_missing")
+             client = service_client()
+             plan = await asyncio.to_thread(_load_plan, client, target)
+             if plan is None:
+                 return skip("plan_revision_unavailable")
+-            play_key = await asyncio.to_thread(_executed_play, client, target)
++            play_key, refusal = await asyncio.to_thread(_claimed_play, client, target)
++            if refusal:
++                return skip(refusal)
+             if not play_key:
+                 return skip("executed_play_unavailable")
++            # The shortlist must be the frozen plan the claim committed to, not the row as it reads now.
++            if not plan_matches_claim(target, plan):
++                return skip("plan_revision_changed")
+             short = plan_shortlist(target.org_id, target.plan_revision, target.environment_id, plan,
+                                    play_key=play_key, action_key=target.action_key)
+             if short.reason:
+@@ -188,29 +219,79 @@ def build_goal_recommendation_reviewer(
+     return review
+ 
+ 
+-def install_goal_recommendation_reviewer(app: Any, settings: Any) -> None:
+-    """Install the production reviewer when configured; leave it absent otherwise."""
++ATTESTOR_ROLE = "gravitre_model_attestor"
++
++
++def _jwt_role(key: str) -> str | None:
++    """The role claim of a JWT-shaped key (its signature is checked by PostgREST, not here)."""
++    import base64
++    import json
++
++    parts = key.split(".")
++    if len(parts) != 3:
++        return None
++    try:
++        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
++    except (ValueError, TypeError):
++        return None
++    role = payload.get("role") if isinstance(payload, dict) else None
++    return role if isinstance(role, str) else None
++
++
++def verify_attestor_credential(settings: Any, make_client: Callable[[str], Any]) -> str | None:
++    """None when the attestor credential is verifiably least-privilege, else the refusal reason.
++
++    Both checks are required:
++    * local: not the service-role or anon key, and a JWT whose role claim is exactly
++      ``gravitre_model_attestor``. Opaque key formats carry no role to check, so they stay off;
++    * server: the database must refuse this credential a read that the service role and
++      anon are granted (``organizations``). A permitted read means broader privileges.
++    """
++    key = str(getattr(settings, "nexus_attestor_supabase_key", "") or "").strip()
++    if not key:
++        return "missing_attestor_role"
++    privileged = {str(getattr(settings, name, "") or "").strip()
++                  for name in ("supabase_service_role_key", "supabase_anon_key")} - {""}
++    if key in privileged:
++        return "attestor_role_not_least_privilege"
++    role = _jwt_role(key)
++    if role is None:
++        return "attestor_credential_unverifiable"
++    if role != ATTESTOR_ROLE:
++        return "attestor_role_not_least_privilege"
++    try:
++        make_client(key).table("organizations").select("id").limit(1).execute()
++    except Exception as exc:  # noqa: BLE001 - only a database permission refusal proves least privilege
++        return None if str(getattr(exc, "code", "") or "") == "42501" else "attestor_credential_unverifiable"
++    return "attestor_role_not_least_privilege"
++
++
++def install_goal_recommendation_reviewer(app: Any, settings: Any, *,
++                                         make_attestor_client: Callable[[str], Any] | None = None) -> None:
++    """Install the production reviewer when configured and verified; leave it absent otherwise."""
+     from supabase import create_client
+ 
+     from app.core.db import shared_service_client
+ 
++    app.state.goal_recommendation_reviewer = None
++    if getattr(settings, "nexus_goal_reviewer_enabled", False) is not True:
++        return
++    make_client = make_attestor_client or (lambda key: create_client(settings.supabase_url, key))
++    refusal = verify_attestor_credential(settings, make_client)
++    if refusal:
++        logger.warning("nexus_goal_reviewer_not_installed reason=%s", refusal)
++        return
++    verified_key = str(settings.nexus_attestor_supabase_key).strip()
++
+     def service() -> Any:
+         return shared_service_client(settings, create_client)
+ 
+     def attestor() -> Any | None:
+-        key = str(getattr(settings, "nexus_attestor_supabase_key", "") or "").strip()
+-        if not key:
+-            return None
+-        return create_client(settings.supabase_url, key)
++        return make_client(verified_key)
+ 
+     def model_router() -> Any:
+         from app.services.model_router import get_model_router
+         return get_model_router()
+ 
+-    if not str(getattr(settings, "nexus_attestor_supabase_key", "") or "").strip():
+-        if getattr(settings, "nexus_goal_reviewer_enabled", False) is True:
+-            logger.warning("nexus_goal_reviewer_not_installed reason=missing_attestor_role")
+-        app.state.goal_recommendation_reviewer = None
+-        return
+     app.state.goal_recommendation_reviewer = build_goal_recommendation_reviewer(
+         settings, service_client=service, attestor_client=attestor, router=model_router)
+diff --git a/backend/app/services/objective_execution_scope.py b/backend/app/services/objective_execution_scope.py
+index 68d7ca3dc..e89ee2768 100644
+--- a/backend/app/services/objective_execution_scope.py
++++ b/backend/app/services/objective_execution_scope.py
+@@ -60,6 +60,9 @@ class ObjectivePlayClaim:
+     key_digest: str
+     request_digest: str
+     index: int
++    # Digest of the frozen plan steps this claim was computed from. In memory only: it is
++    # not part of marker(), so stored claims and their replays are unchanged.
++    plan_digest: str = ""
+ 
+     @property
+     def run_id(self) -> str:
+@@ -84,10 +87,17 @@ def objective_claims(
+         raise ObjectiveClaimConflict("Invalid Idempotency-Key")
+     digest = _digest((revision, plan.get("proposed_steps"), requests))
+     key_digest = _digest(("explicit", key)) if key else _digest(("implicit", revision))
+-    return [ObjectivePlayClaim(org_id, environment_id, actor_id, objective_id, revision, key_digest, digest, i)
++    plan_digest = plan_steps_digest(revision, plan.get("proposed_steps"))
++    return [ObjectivePlayClaim(org_id, environment_id, actor_id, objective_id, revision, key_digest, digest, i,
++                               plan_digest)
+             for i in range(len(requests))]
+ 
+ 
++def plan_steps_digest(revision: str, proposed_steps: Any) -> str:
++    """The frozen plan evidence a claim was computed from: its revision and proposed steps."""
++    return _digest(("plan-steps/v1", revision, proposed_steps))
++
++
+ def existing_objective_claim(client: Any, claim: ObjectivePlayClaim, *, play_key: str) -> dict | None:
+     rows = _rows(client.table("play_runs").select("id,org_id,play_key,created_by,status,workflow_run_ids,metadata")
+                  .eq("id", claim.run_id).eq("org_id", claim.org_id).limit(2))
+diff --git a/backend/app/services/pending_goal_recommendation.py b/backend/app/services/pending_goal_recommendation.py
+index 42cc9d984..91df6a46c 100644
+--- a/backend/app/services/pending_goal_recommendation.py
++++ b/backend/app/services/pending_goal_recommendation.py
+@@ -20,6 +20,10 @@ class PendingGoalStep:
+     step_row_id: str
+     step_key: str
+     action_key: str
++    # The execution claim's evidence: the request digest stored on its play run, and the
++    # digest of the plan steps it was computed from. Empty means the binding is unknown.
++    claim_request_digest: str = ""
++    claim_plan_digest: str = ""
+ 
+ 
+ def goal_recommendation_reviewer(request: Request):
+diff --git a/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py b/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
+index 04f93f9a7..d5de1f91a 100644
+--- a/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
++++ b/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
+@@ -80,12 +80,14 @@ def _executed(steps: list[dict]) -> tuple[str, list[dict], str]:
+     raise AssertionError("no ready Play with one governed write")
+ 
+ 
+-MODES = ["leads_valid", "leads_sibling", "sla_one_option", "no_attestor", "timeout"]
++# plan_edited_after_claim: Nexus H1 probe (7662355846). The one-option SLA plan row gains a second ready
++# governed write between the claim and the review, so a review of the row as it reads now would qualify.
++MODES = ["leads_valid", "leads_sibling", "sla_one_option", "no_attestor", "timeout", "plan_edited_after_claim"]
+ 
+ 
+ @pytest.mark.parametrize("mode", MODES)
+ def test_factory_reviews_only_a_genuine_shortlist(monkeypatch, tmp_path, mode):
+-    text = SLA if mode == "sla_one_option" else LEADS
++    text = SLA if mode in ("sla_one_option", "plan_edited_after_claim") else LEADS
+     plan_steps = _plan_steps(text)
+     play_key, graph, write_action = _executed(plan_steps)
+     expected = factory._recommendation_id(PLAN, play_key, write_action)
+@@ -250,6 +252,18 @@ def test_factory_reviews_only_a_genuine_shortlist(monkeypatch, tmp_path, mode):
+ 
+         async def review(target):
+             targets.append(target)
++            if mode == "plan_edited_after_claim":
++                # A service-role writer edits the frozen plan row in place after the claim.
++                extra = next(st for st in _plan_steps(LEADS)
++                             if any(invoke_action_requires_write_approval(a)
++                                    for a in (st.get("capabilityActions") or {}).values()))
++                db.execute("UPDATE goal_plans SET proposed_steps = proposed_steps || %s WHERE id=%s",
++                           (Jsonb([extra]), PLAN))
++                edited = db.execute("SELECT proposed_steps FROM goal_plans WHERE id=%s", (PLAN,)).fetchone()[0]
++                widened = factory.plan_shortlist(ORG, PLAN, ENV, {"id": PLAN, "org_id": ORG, "proposed_steps": edited,
++                                                                  "estimated_impact": {"environmentId": ENV}},
++                                                 play_key=play_key, action_key=write_action)
++                assert widened.reason is None and len(widened.options) == 2  # the edit alone would qualify
+             return await built(target)
+ 
+         app = FastAPI()
+@@ -292,7 +306,80 @@ def test_factory_reviews_only_a_genuine_shortlist(monkeypatch, tmp_path, mode):
+                 assert len(provider_calls) == 1
+             else:
+                 assert provider_calls == [] and model_calls == 0
+-            if mode == "sla_one_option":
++            if mode in ("sla_one_option", "plan_edited_after_claim"):
+                 assert len(options) == 1
++        # The target carries the claim's evidence, and it matches the play run the claim reserved.
++        marker = db.execute("SELECT metadata->'objective_execution'->>'request_digest' FROM play_runs WHERE id=%s",
++                            (target.play_run_id,)).fetchone()[0]
++        assert marker and target.claim_request_digest == marker and target.claim_plan_digest
+         assert db.execute("SELECT count(*) FROM nexus_step_consent_pins").fetchone() == (0,)
+         print(mode, "options", len(options), "handoffs", len(handoffs), "model_calls", model_calls)
++
++
++H2_CASES = {
++    # case: (key role or literal, extra grant, installed?, reason)
++    "attestor_role": ("gravitre_model_attestor", None, True, None),
++    "service_role_jwt": ("service_role", None, False, "attestor_role_not_least_privilege"),
++    "anon_jwt": ("anon", None, False, "attestor_role_not_least_privilege"),
++    "configured_service_key": ("=service", None, False, "attestor_role_not_least_privilege"),
++    "opaque_key": ("sb_secret_opaque_fixture", None, False, "attestor_credential_unverifiable"),
++    # The role claim is right, but the database grants it more than attestation: the probe refuses it.
++    "attestor_role_widened": ("gravitre_model_attestor", "GRANT SELECT ON organizations TO gravitre_model_attestor;",
++                              False, "attestor_role_not_least_privilege"),
++}
++
++
++@pytest.mark.parametrize("case", list(H2_CASES))
++def test_reviewer_installs_only_with_a_verified_least_privilege_attestor(monkeypatch, tmp_path, case, caplog):
++    """Nexus H2 (7662355846): no misconfigured credential installs the reviewer, so no review can spend a call."""
++    role, grant, installed, reason = H2_CASES[case]
++    binary = os.environ["GRAVITRE_POSTGREST_BIN"]
++    mapping = ("CREATE ROLE fixture_api LOGIN NOINHERIT; GRANT anon,service_role,gravitre_model_attestor TO fixture_api;"
++               "GRANT SELECT ON organizations TO service_role, anon;" + (grant or ""))
++    with pg_cluster(portable.DDL, *portable.registration_dependencies(),
++                    (MIGRATIONS / "20261210004000_observed_pending_step_registration.sql").read_text(),
++                    mapping) as pg, ExitStack() as stack:
++        with socket.socket() as sock:
++            sock.bind(("127.0.0.1", 0))
++            port = sock.getsockname()[1]
++        secret = secrets.token_hex(32)
++        process = subprocess.Popen([binary], env={
++            "HOME": str(tmp_path), "PGRST_SERVER_HOST": "127.0.0.1", "PGRST_SERVER_PORT": str(port),
++            "PGRST_DB_URI": f"postgresql://fixture_api@127.0.0.1:{pg.port}/postgres",
++            "PGRST_DB_ANON_ROLE": "anon", "PGRST_JWT_SECRET": secret,
++        }, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++        stack.callback(process.wait, 5)
++        stack.callback(process.terminate)
++        url = f"http://127.0.0.1:{port}"
++        with httpx.Client(trust_env=False) as http:
++            for _ in range(100):
++                try:
++                    if http.get(url).is_success:
++                        break
++                except httpx.ConnectError:
++                    pass
++                time.sleep(0.05)
++            else:
++                pytest.fail("disposable PostgREST unavailable")
++
++        def token(r):
++            return jwt.encode({"role": r, "exp": int(time.time()) + 120}, secret, algorithm="HS256")
++        service_key = token("service_role")
++        key = service_key if role == "=service" else role if role.startswith("sb_") else token(role)
++        probes = []
++
++        def make_client(k):
++            probes.append(k)
++            return stack.enter_context(SyncPostgrestClient(url, headers={"Authorization": f"Bearer {k}"}))
++        settings = SimpleNamespace(nexus_goal_reviewer_enabled=True, nexus_goal_review_policy_version="v2",
++                                   nexus_attestor_supabase_key=key, supabase_service_role_key=service_key,
++                                   supabase_anon_key=token("anon-configured"), supabase_url=url)
++        app = SimpleNamespace(state=SimpleNamespace())
++        with caplog.at_level("WARNING", logger=factory.__name__):
++            factory.install_goal_recommendation_reviewer(app, settings, make_attestor_client=make_client)
++        assert (app.state.goal_recommendation_reviewer is not None) is installed
++        assert factory.verify_attestor_credential(settings, make_client) == reason
++        if not installed:
++            assert f"reason={reason}" in caplog.text
++        # The server probe runs only for a JWT that claims the attestor role.
++        assert bool(probes) is (role == "gravitre_model_attestor")
+diff --git a/backend/tests/services/test_nexus_goal_reviewer.py b/backend/tests/services/test_nexus_goal_reviewer.py
+index 3ef03a1d6..f7197f075 100644
+--- a/backend/tests/services/test_nexus_goal_reviewer.py
++++ b/backend/tests/services/test_nexus_goal_reviewer.py
+@@ -74,9 +74,23 @@ def test_out_of_scope_plans_offer_nothing(change, reason):
+     assert factory.plan_shortlist(ORG, REV, ENV, plan, play_key=play, action_key=option.action_key).reason == reason
+ 
+ 
+-def _target(action="hubspot.sequences.enroll"):
++REQUEST_DIGEST = "req-digest"
++
++
++def _target(action="hubspot.sequences.enroll", plan=None, **over):
++    from app.services.objective_execution_scope import plan_steps_digest
++
++    fields = {"claim_request_digest": REQUEST_DIGEST,
++              "claim_plan_digest": plan_steps_digest(REV, (plan or {}).get("proposed_steps"))}
++    fields.update(over)
+     return PendingGoalStep(ORG, "actor", "synthetic", ENV, GOAL, REV, PLAY_RUN, "wf", "ver", "hash", "run",
+-                           "row", "s1", action)
++                           "row", "s1", action, **fields)
++
++
++def _play_run(play_key, **marker):
++    return {"id": PLAY_RUN, "org_id": ORG, "play_key": play_key,
++            "metadata": {"objective_id": GOAL, "objective_execution": {
++                "revision": REV, "environment_id": ENV, "request_digest": REQUEST_DIGEST, **marker}}}
+ 
+ 
+ class _Table:
+@@ -90,8 +104,8 @@ class _Table:
+         return SimpleNamespace(data=self.rows)
+ 
+ 
+-def _client(plan, play_key):
+-    return SimpleNamespace(table=lambda t: _Table([plan] if t == "goal_plans" else [{"play_key": play_key}]))
++def _client(plan, play_key, **marker):
++    return SimpleNamespace(table=lambda t: _Table([plan] if t == "goal_plans" else [_play_run(play_key, **marker)]))
+ 
+ 
+ ON = SimpleNamespace(nexus_goal_reviewer_enabled=True, nexus_goal_review_policy_version="v2")
+@@ -109,7 +123,8 @@ def test_default_off_or_unconfigured_builds_nothing(settings):
+ def test_install_leaves_the_reviewer_absent_without_an_attestor_credential():
+     app = SimpleNamespace(state=SimpleNamespace())
+     factory.install_goal_recommendation_reviewer(app, SimpleNamespace(
+-        nexus_goal_reviewer_enabled=True, nexus_goal_review_policy_version="v2", nexus_attestor_supabase_key=""))
++        nexus_goal_reviewer_enabled=True, nexus_goal_review_policy_version="v2", nexus_attestor_supabase_key=""),
++        make_attestor_client=_never)
+     assert app.state.goal_recommendation_reviewer is None
+ 
+ 
+@@ -123,12 +138,12 @@ def test_each_refusal_registers_nothing_and_skips_the_model(case):
+                  else "Help me generate 150 qualified leads per month.")
+     option = factory.plan_shortlist(ORG, REV, ENV, plan, play_key="x", action_key="y").options[0]
+     play = next(s["playKey"] for s in plan["proposed_steps"] if option.action_key in s["capabilityActions"].values())
+-    target = _target("freshservice.tickets.update_status" if case == "one_option" else option.action_key)
++    target = _target("freshservice.tickets.update_status" if case == "one_option" else option.action_key, plan)
+     if case == "one_option":
+         play = "sla-rescue"
+     client = _client(plan, play)
+     if case == "no_plan":
+-        client = SimpleNamespace(table=lambda t: _Table([] if t == "goal_plans" else [{"play_key": play}]))
++        client = SimpleNamespace(table=lambda t: _Table([] if t == "goal_plans" else [_play_run(play)]))
+     if case == "no_play":
+         client = SimpleNamespace(table=lambda t: _Table([plan] if t == "goal_plans" else []))
+ 
+@@ -144,3 +159,139 @@ def test_each_refusal_registers_nothing_and_skips_the_model(case):
+         attestor_client=(lambda: None) if case == "no_attestor" else (lambda: object()),
+         router=_never, selector=(lambda: Selector()) if selector_reached else _never, reviewer_service=_never)
+     assert asyncio.run(reviewer(target)) is None
++
++
++# --- H1: the review is bound to the execution claim's frozen plan evidence ------------------------
++
++def _leads_reviewer(plan, client):
++    return factory.build_goal_recommendation_reviewer(
++        ON, service_client=lambda: client, attestor_client=lambda: object(),
++        router=_never, selector=_never, reviewer_service=_never)
++
++
++def _leads():
++    plan = _plan("Help me generate 150 qualified leads per month.")
++    option = factory.plan_shortlist(ORG, REV, ENV, plan, play_key="x", action_key="y").options[0]
++    play = next(s["playKey"] for s in plan["proposed_steps"] if option.action_key in s["capabilityActions"].values())
++    return plan, option, play
++
++
++@pytest.mark.parametrize("case", [
++    "no_request_digest", "no_plan_digest", "marker_other_digest", "marker_other_revision",
++    "marker_other_environment", "marker_other_objective", "plan_edited", "plan_reordered",
++])
++def test_a_review_not_bound_to_its_claim_reaches_nothing(case):
++    plan, option, play = _leads()
++    target = _target(option.action_key, plan)
++    marker = {}
++    if case == "no_request_digest":
++        target = _target(option.action_key, plan, claim_request_digest="")
++    elif case == "no_plan_digest":
++        target = _target(option.action_key, plan, claim_plan_digest="")
++    elif case == "marker_other_digest":
++        marker = {"request_digest": "other"}
++    elif case == "marker_other_revision":
++        marker = {"revision": "other"}
++    elif case == "marker_other_environment":
++        marker = {"environment_id": "other"}
++    client = _client(plan, play, **marker)
++    if case == "marker_other_objective":
++        row = _play_run(play)
++        row["metadata"]["objective_id"] = "other"
++        client = SimpleNamespace(table=lambda t: _Table([plan] if t == "goal_plans" else [row]))
++    if case == "plan_edited":
++        plan = {**plan, "proposed_steps": [*plan["proposed_steps"], dict(plan["proposed_steps"][0], name="edited")]}
++        client = _client(plan, play)
++    if case == "plan_reordered":
++        plan = {**plan, "proposed_steps": list(reversed(plan["proposed_steps"]))}
++        client = _client(plan, play)
++    assert asyncio.run(_leads_reviewer(plan, client)(target)) is None
++
++
++def test_the_claim_digest_is_what_the_execute_claim_computes():
++    from app.services.objective_execution_scope import objective_claims, plan_steps_digest
++
++    plan = {**_leads()[0], "id": REV}
++    claim, = objective_claims(org_id=ORG, environment_id=ENV, actor_id=GOAL, objective_id=GOAL, plan=plan,
++                              requests=[{"playKey": "p"}], key=None)
++    assert claim.plan_digest == plan_steps_digest(REV, plan["proposed_steps"])
++    assert "plan_digest" not in claim.marker()  # stored claims and their replays are unchanged
++
++
++# --- H2: only a verifiably least-privilege attestor credential installs the reviewer --------------
++
++def _jwt(role):
++    import base64
++    import json
++
++    def seg(obj):
++        return base64.urlsafe_b64encode(json.dumps(obj).encode()).rstrip(b"=").decode()
++    return f"{seg({'alg': 'HS256'})}.{seg({'role': role})}.sig"
++
++
++class _Probe:
++    def __init__(self, error=None):
++        self.error, self.calls = error, 0
++
++    def __call__(self, _key):
++        probe = self
++
++        class Client:
++            def table(self, _name):
++                return self
++
++            def select(self, *_a):
++                return self
++
++            def limit(self, _n):
++                return self
++
++            def execute(self):
++                probe.calls += 1
++                if probe.error:
++                    raise probe.error
++                return SimpleNamespace(data=[])
++        return Client()
++
++
++def _denied(code="42501"):
++    return type("APIError", (Exception,), {"code": code})("denied")
++
++
++@pytest.mark.parametrize("key,probe,reason,probed", [
++    ("", None, "missing_attestor_role", False),
++    ("SERVICE", None, "attestor_role_not_least_privilege", False),
++    ("ANON", None, "attestor_role_not_least_privilege", False),
++    ("sb_secret_opaque", None, "attestor_credential_unverifiable", False),
++    ("not.a-jwt.!!", None, "attestor_credential_unverifiable", False),
++    (_jwt("service_role"), None, "attestor_role_not_least_privilege", False),
++    (_jwt("authenticated"), None, "attestor_role_not_least_privilege", False),
++    (_jwt("gravitre_model_attestor"), None, "attestor_role_not_least_privilege", True),  # read was allowed
++    (_jwt("gravitre_model_attestor"), _denied("PGRST301"), "attestor_credential_unverifiable", True),
++    (_jwt("gravitre_model_attestor"), _denied(), None, True),
++])
++def test_attestor_credential_check(key, probe, reason, probed):
++    settings = SimpleNamespace(nexus_attestor_supabase_key=key, supabase_service_role_key="SERVICE",
++                               supabase_anon_key="ANON")
++    client = _Probe(probe)
++    assert factory.verify_attestor_credential(settings, client) == reason
++    assert bool(client.calls) is probed
++
++
++def test_a_refused_credential_installs_nothing_and_a_verified_one_installs():
++    base = {"nexus_goal_reviewer_enabled": True, "nexus_goal_review_policy_version": "v2",
++            "supabase_service_role_key": "SERVICE", "supabase_anon_key": "ANON", "supabase_url": "http://x"}
++    refused = SimpleNamespace(state=SimpleNamespace())
++    factory.install_goal_recommendation_reviewer(
++        refused, SimpleNamespace(**base, nexus_attestor_supabase_key="SERVICE"), make_attestor_client=_never)
++    assert refused.state.goal_recommendation_reviewer is None
++    off = SimpleNamespace(state=SimpleNamespace())
++    factory.install_goal_recommendation_reviewer(
++        off, SimpleNamespace(**{**base, "nexus_goal_reviewer_enabled": False},
++                             nexus_attestor_supabase_key=_jwt("gravitre_model_attestor")), make_attestor_client=_never)
++    assert off.state.goal_recommendation_reviewer is None
++    ok = SimpleNamespace(state=SimpleNamespace())
++    factory.install_goal_recommendation_reviewer(
++        ok, SimpleNamespace(**base, nexus_attestor_supabase_key=_jwt("gravitre_model_attestor")),
++        make_attestor_client=_Probe(_denied()))
++    assert callable(ok.state.goal_recommendation_reviewer)
+-- 
+2.43.0
+

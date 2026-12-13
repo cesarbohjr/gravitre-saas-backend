@@ -1,0 +1,57 @@
+[
+  {
+    "case": "attestor JWT (role gravitre_model_attestor)",
+    "installed": true,
+    "refusal": null
+  },
+  {
+    "case": "switch off",
+    "installed": false,
+    "refusal": null
+  },
+  {
+    "case": "service-role key as attestor",
+    "installed": false,
+    "refusal": "attestor_role_not_least_privilege"
+  },
+  {
+    "case": "anon key as attestor",
+    "installed": false,
+    "refusal": "attestor_role_not_least_privilege"
+  },
+  {
+    "case": "JWT role authenticated",
+    "installed": false,
+    "refusal": "attestor_role_not_least_privilege"
+  },
+  {
+    "case": "JWT role service_role",
+    "installed": false,
+    "refusal": "attestor_role_not_least_privilege"
+  },
+  {
+    "case": "opaque key",
+    "installed": false,
+    "refusal": "attestor_credential_unverifiable"
+  },
+  {
+    "case": "empty key",
+    "installed": false,
+    "refusal": "missing_attestor_role"
+  },
+  {
+    "case": "attestor JWT, authenticator not a member of the role",
+    "installed": false,
+    "refusal": "attestor_role_not_assumable"
+  },
+  {
+    "case": "attestor role widened with SELECT on organizations",
+    "installed": false,
+    "refusal": "attestor_role_not_least_privilege"
+  },
+  {
+    "case": "attestor JWT after revert",
+    "installed": true,
+    "refusal": null
+  }
+]

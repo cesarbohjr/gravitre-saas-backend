@@ -1,0 +1,113 @@
+From f0b279386de5c37dc690942882ef67469f35a280 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 07:59:30 +0000
+Subject: [PATCH 4/4] Nexus reviewer install: accept only the organizations
+ refusal itself as least-privilege proof (D07)
+
+Found wiring the reviewer on the disposable stack. PostgREST answers 42501 in two other cases the
+probe accepted: it cannot switch to gravitre_model_attestor at all (authenticator not a member:
+the reviewer installed but could never attest), and the role was granted SELECT on organizations
+but its row-security policy reads organization_members (the widened role installed). Both now
+leave the reviewer off: attestor_role_not_assumable and attestor_role_not_least_privilege.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELQ4Ubux9VPXvSyDtEz
+---
+ backend/app/services/nexus_goal_reviewer.py      | 16 +++++++++++++---
+ .../db/test_nexus_goal_reviewer_factory_pg.py    | 10 ++++++++++
+ .../tests/services/test_nexus_goal_reviewer.py   | 10 ++++++++--
+ 3 files changed, 31 insertions(+), 5 deletions(-)
+
+diff --git a/backend/app/services/nexus_goal_reviewer.py b/backend/app/services/nexus_goal_reviewer.py
+index f3169e34b..f5c1855b5 100644
+--- a/backend/app/services/nexus_goal_reviewer.py
++++ b/backend/app/services/nexus_goal_reviewer.py
+@@ -220,6 +220,7 @@ def build_goal_recommendation_reviewer(
+ 
+ 
+ ATTESTOR_ROLE = "gravitre_model_attestor"
++ORGANIZATIONS_REFUSAL = "permission denied for table organizations"
+ 
+ 
+ def _jwt_role(key: str) -> str | None:
+@@ -245,7 +246,9 @@ def verify_attestor_credential(settings: Any, make_client: Callable[[str], Any])
+     * local: not the service-role or anon key, and a JWT whose role claim is exactly
+       ``gravitre_model_attestor``. Opaque key formats carry no role to check, so they stay off;
+     * server: the database must refuse this credential a read that the service role and
+-      anon are granted (``organizations``). A permitted read means broader privileges.
++      anon are granted (``organizations``), with the refusal for that table itself. A permitted
++      read, a refusal on another table (a row-security policy reached past the table grant), or
++      a refusal to switch to the role all leave the reviewer off.
+     """
+     key = str(getattr(settings, "nexus_attestor_supabase_key", "") or "").strip()
+     if not key:
+@@ -261,8 +264,15 @@ def verify_attestor_credential(settings: Any, make_client: Callable[[str], Any])
+         return "attestor_role_not_least_privilege"
+     try:
+         make_client(key).table("organizations").select("id").limit(1).execute()
+-    except Exception as exc:  # noqa: BLE001 - only a database permission refusal proves least privilege
+-        return None if str(getattr(exc, "code", "") or "") == "42501" else "attestor_credential_unverifiable"
++    except Exception as exc:  # noqa: BLE001 - only the table's own permission refusal proves least privilege
++        if str(getattr(exc, "code", "") or "") != "42501":
++            return "attestor_credential_unverifiable"
++        message = str(getattr(exc, "message", "") or "")
++        # 42501 alone is not proof. PostgREST also returns it when it cannot switch to the role at all,
++        # and when the role may read organizations but a row-security policy reads a table it may not.
++        if message.startswith("permission denied to set role"):
++            return "attestor_role_not_assumable"
++        return None if message == ORGANIZATIONS_REFUSAL else "attestor_role_not_least_privilege"
+     return "attestor_role_not_least_privilege"
+ 
+ 
+diff --git a/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py b/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
+index 57f6439be..fc3c1ba41 100644
+--- a/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
++++ b/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
+@@ -329,6 +329,16 @@ H2_CASES = {
+     # The role claim is right, but the database grants it more than attestation: the probe refuses it.
+     "attestor_role_widened": ("gravitre_model_attestor", "GRANT SELECT ON organizations TO gravitre_model_attestor;",
+                               False, "attestor_role_not_least_privilege"),
++    # D07 (disposable stack): PostgREST answers 42501 when it cannot switch to the role at all.
++    "attestor_role_not_assumable": ("gravitre_model_attestor", "REVOKE gravitre_model_attestor FROM fixture_api;",
++                                    False, "attestor_role_not_assumable"),
++    # D07: with row security on organizations, a widened role is refused on the policy's own table instead.
++    "attestor_role_widened_under_rls": (
++        "gravitre_model_attestor",
++        ("GRANT SELECT ON organizations TO gravitre_model_attestor; CREATE TABLE d07_org_members(org_id text);"
++         "ALTER TABLE organizations ENABLE ROW LEVEL SECURITY; CREATE POLICY d07_member_read ON organizations"
++         " FOR SELECT USING (EXISTS (SELECT 1 FROM d07_org_members m WHERE m.org_id = organizations.id::text));"),
++        False, "attestor_role_not_least_privilege"),
+ }
+ 
+ 
+diff --git a/backend/tests/services/test_nexus_goal_reviewer.py b/backend/tests/services/test_nexus_goal_reviewer.py
+index 714790884..9b5f09ff7 100644
+--- a/backend/tests/services/test_nexus_goal_reviewer.py
++++ b/backend/tests/services/test_nexus_goal_reviewer.py
+@@ -263,8 +263,8 @@ class _Probe:
+         return Client()
+ 
+ 
+-def _denied(code="42501"):
+-    return type("APIError", (Exception,), {"code": code})("denied")
++def _denied(code="42501", message="permission denied for table organizations"):
++    return type("APIError", (Exception,), {"code": code, "message": message})("denied")
+ 
+ 
+ @pytest.mark.parametrize("key,probe,reason,probed", [
+@@ -278,6 +278,12 @@ def _denied(code="42501"):
+     (_jwt("gravitre_model_attestor"), None, "attestor_role_not_least_privilege", True),  # read was allowed
+     (_jwt("gravitre_model_attestor"), _denied("PGRST301"), "attestor_credential_unverifiable", True),
+     (_jwt("gravitre_model_attestor"), _denied(), None, True),
++    # 42501 for another reason is not proof of least privilege (D07, found on the disposable stack).
++    (_jwt("gravitre_model_attestor"), _denied(message='permission denied to set role "gravitre_model_attestor"'),
++     "attestor_role_not_assumable", True),
++    (_jwt("gravitre_model_attestor"), _denied(message="permission denied for table organization_members"),
++     "attestor_role_not_least_privilege", True),
++    (_jwt("gravitre_model_attestor"), _denied(message=""), "attestor_role_not_least_privilege", True),
+ ])
+ def test_attestor_credential_check(key, probe, reason, probed):
+     settings = SimpleNamespace(nexus_attestor_supabase_key=key, supabase_service_role_key="SERVICE",
+-- 
+2.43.0
+

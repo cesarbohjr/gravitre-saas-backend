@@ -1,0 +1,107 @@
+From 64172c4313159add11b53947c616f47f4b0ee668 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 01:08:49 +0000
+Subject: [PATCH 3/4] Nexus reviewer H1 tests: the plan-edit probe really
+ edits, and each refusal names its reason
+
+The plan_edited_after_claim probe composed its extra step after the composer was
+patched, raised inside the reviewer and was swallowed as advisory, so the plan was
+never edited. It now composes the step first and the test asserts the edit happened.
+The unit H1 cases assert the logged skip reason, with a bound control that passes
+every claim check. Negative controls: removing each guard now fails a test.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELQ4Ubux9VPXvSyDtEz
+---
+ .../db/test_nexus_goal_reviewer_factory_pg.py | 11 ++++++----
+ .../services/test_nexus_goal_reviewer.py      | 21 +++++++++++++------
+ 2 files changed, 22 insertions(+), 10 deletions(-)
+
+diff --git a/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py b/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
+index d5de1f91a..57f6439be 100644
+--- a/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
++++ b/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
+@@ -95,6 +95,10 @@ def test_factory_reviews_only_a_genuine_shortlist(monkeypatch, tmp_path, mode):
+                                                       "estimated_impact": {"environmentId": ENV}},
+                                      play_key=play_key, action_key=write_action).options
+     sibling = next((o.recommendation_id for o in options if o.recommendation_id != expected), None)
++    # H1 probe input, composed before the composer is patched: a ready governed write from another plan.
++    extra = next(st for st in _plan_steps(LEADS)
++                 if any(invoke_action_requires_write_approval(a) for a in (st.get("capabilityActions") or {}).values()))
++    edits = []
+ 
+     binary = os.environ["GRAVITRE_POSTGREST_BIN"]
+     mapping = ("CREATE ROLE fixture_api LOGIN NOINHERIT; GRANT anon,service_role,gravitre_model_attestor TO fixture_api;"
+@@ -254,16 +258,13 @@ def test_factory_reviews_only_a_genuine_shortlist(monkeypatch, tmp_path, mode):
+             targets.append(target)
+             if mode == "plan_edited_after_claim":
+                 # A service-role writer edits the frozen plan row in place after the claim.
+-                extra = next(st for st in _plan_steps(LEADS)
+-                             if any(invoke_action_requires_write_approval(a)
+-                                    for a in (st.get("capabilityActions") or {}).values()))
+                 db.execute("UPDATE goal_plans SET proposed_steps = proposed_steps || %s WHERE id=%s",
+                            (Jsonb([extra]), PLAN))
+                 edited = db.execute("SELECT proposed_steps FROM goal_plans WHERE id=%s", (PLAN,)).fetchone()[0]
+                 widened = factory.plan_shortlist(ORG, PLAN, ENV, {"id": PLAN, "org_id": ORG, "proposed_steps": edited,
+                                                                   "estimated_impact": {"environmentId": ENV}},
+                                                  play_key=play_key, action_key=write_action)
+-                assert widened.reason is None and len(widened.options) == 2  # the edit alone would qualify
++                edits.append((widened.reason, len(widened.options)))
+             return await built(target)
+ 
+         app = FastAPI()
+@@ -275,6 +276,8 @@ def test_factory_reviews_only_a_genuine_shortlist(monkeypatch, tmp_path, mode):
+         response = TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute", json={"decision_id": OTHER})
+         assert response.status_code == 200 and response.json()["started"] == [play_key], response.text
+ 
++        # The route treats reviewer errors as advisory, so prove the probe's edit really happened.
++        assert edits == ([(None, 2)] if mode == "plan_edited_after_claim" else [])  # the edit alone would qualify
+         # C1: offered once, for the sole governed write's own pending row.
+         target, = targets
+         assert (target.step_key, target.action_key, target.plan_revision) == (graph[-1]["id"], write_action, PLAN)
+diff --git a/backend/tests/services/test_nexus_goal_reviewer.py b/backend/tests/services/test_nexus_goal_reviewer.py
+index f7197f075..714790884 100644
+--- a/backend/tests/services/test_nexus_goal_reviewer.py
++++ b/backend/tests/services/test_nexus_goal_reviewer.py
+@@ -176,11 +176,14 @@ def _leads():
+     return plan, option, play
+ 
+ 
+-@pytest.mark.parametrize("case", [
+-    "no_request_digest", "no_plan_digest", "marker_other_digest", "marker_other_revision",
+-    "marker_other_environment", "marker_other_objective", "plan_edited", "plan_reordered",
++@pytest.mark.parametrize("case,reason", [
++    ("bound", "error"),  # control: past every claim check, it reaches the (raising) model selector
++    ("no_request_digest", "claim_binding_missing"), ("no_plan_digest", "claim_binding_missing"),
++    ("marker_other_digest", "claim_marker_mismatch"), ("marker_other_revision", "claim_marker_mismatch"),
++    ("marker_other_environment", "claim_marker_mismatch"), ("marker_other_objective", "claim_marker_mismatch"),
++    ("plan_edited", "plan_revision_changed"), ("plan_reordered", "plan_revision_changed"),
+ ])
+-def test_a_review_not_bound_to_its_claim_reaches_nothing(case):
++def test_a_review_not_bound_to_its_claim_reaches_nothing(case, reason, caplog):
+     plan, option, play = _leads()
+     target = _target(option.action_key, plan)
+     marker = {}
+@@ -205,11 +208,17 @@ def test_a_review_not_bound_to_its_claim_reaches_nothing(case):
+     if case == "plan_reordered":
+         plan = {**plan, "proposed_steps": list(reversed(plan["proposed_steps"]))}
+         client = _client(plan, play)
+-    assert asyncio.run(_leads_reviewer(plan, client)(target)) is None
++    with caplog.at_level("INFO", logger=factory.__name__):
++        assert asyncio.run(_leads_reviewer(plan, client)(target)) is None
++    skips = [r.getMessage() for r in caplog.records if "nexus_goal_review_skipped" in r.getMessage()]
++    assert len(skips) == 1 and f"reason={reason} " in skips[0], skips
+ 
+ 
+ def test_the_claim_digest_is_what_the_execute_claim_computes():
+-    from app.services.objective_execution_scope import objective_claims, plan_steps_digest
++    from app.services.objective_execution_scope import (
++        objective_claims,
++        plan_steps_digest,
++    )
+ 
+     plan = {**_leads()[0], "id": REV}
+     claim, = objective_claims(org_id=ORG, environment_id=ENV, actor_id=GOAL, objective_id=GOAL, plan=plan,
+-- 
+2.43.0
+

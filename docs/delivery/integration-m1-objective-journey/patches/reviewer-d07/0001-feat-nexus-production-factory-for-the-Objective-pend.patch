@@ -1,0 +1,760 @@
+From 3f32bd31676019ea6fd38e6188365e827997d2c0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 12 Dec 2026 23:15:22 +0000
+Subject: [PATCH 1/4] feat(nexus): production factory for the Objective
+ pending-step reviewer, default off
+
+Installs app.state.goal_recommendation_reviewer only when the reviewer switch,
+the scoped-learner policy version and a credential for the separate
+gravitre_model_attestor role are all configured. Otherwise it stays absent
+and the execute route offers nothing.
+
+The reviewer uses the existing governed bridge (bind_pending_review ->
+review_scoped_recommendation -> receive_pending_recommendation). Its
+shortlist is the Objective's frozen plan revision (goal_plans.proposed_steps,
+the execute claim's revision): ready steps' governed write actions, once per
+(playKey, action), never reads and never padded. The selected option is the
+executed Play's own write. It registers nothing, and makes no model call,
+when the plan or play run is unavailable, the shortlist is not 2-5 options,
+the attestor role is missing or no scoped decision exists. It also registers
+nothing on timeout or error. Approval and dispatch are untouched.
+
+Qualified on the disposable stack with a scripted provider (Nexus factory
+evidence, not M1): the leads plan attests and registers the selected write's
+pending row; the single-option MSP SLA plan fails closed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELQ4Ubux9VPXvSyDtEz
+(cherry picked from commit 7740ff409545710629654d079b91156f2f4c276f)
+(cherry picked from commit 93dd644fc80afabc690e2628516e4213441469b7)
+---
+ backend/app/config.py                         |   6 +
+ backend/app/main.py                           |  11 +
+ backend/app/services/nexus_goal_reviewer.py   | 216 +++++++++++++
+ .../db/test_nexus_goal_reviewer_factory_pg.py | 298 ++++++++++++++++++
+ .../services/test_nexus_goal_reviewer.py      | 146 +++++++++
+ 5 files changed, 677 insertions(+)
+ create mode 100644 backend/app/services/nexus_goal_reviewer.py
+ create mode 100644 backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
+ create mode 100644 backend/tests/services/test_nexus_goal_reviewer.py
+
+diff --git a/backend/app/config.py b/backend/app/config.py
+index 3e4de7080..8604f5a05 100644
+--- a/backend/app/config.py
++++ b/backend/app/config.py
+@@ -815,6 +815,12 @@ class Settings(BaseSettings):
+         ),
+     )
+     nexus_durable_core_handoff_enabled: bool = False
++    # Objective pending-step reviewer (app.services.nexus_goal_reviewer). Off unless all three are set:
++    # the switch, the scoped-learner policy version, and a credential for the separate
++    # gravitre_model_attestor role (provisioned outside this repo; never the service role key).
++    nexus_goal_reviewer_enabled: bool = False
++    nexus_goal_review_policy_version: str = ""
++    nexus_attestor_supabase_key: str = ""
+     write_invoke_idempotency_enabled: bool = Field(
+         default=False,
+         validation_alias=AliasChoices(
+diff --git a/backend/app/main.py b/backend/app/main.py
+index 52e9ac572..e4d2ad48e 100644
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -395,6 +395,17 @@ async def lifespan(app: FastAPI):
+     temporal_host = (os.environ.get("TEMPORAL_HOST") or "").strip()
+     use_temporal = bool(temporal_host)
+ 
++    try:
++        # Default off: absent unless the reviewer switch, policy version and attestor credential are all set.
++        from app.config import get_settings as _reviewer_settings
++        from app.services.nexus_goal_reviewer import (
++            install_goal_recommendation_reviewer,
++        )
++
++        install_goal_recommendation_reviewer(app, _reviewer_settings())
++    except Exception as exc:  # noqa: BLE001 - an unavailable reviewer must never block startup
++        app.state.goal_recommendation_reviewer = None
++        logger.warning("goal_recommendation_reviewer_install_failed error=%s", type(exc).__name__)
+     app.state.usage_sync_task = start_usage_sync_scheduler()
+     app.state.knowledge_sync_task = start_knowledge_sync_scheduler()
+     app.state.source_sync_task = start_source_sync_scheduler()
+diff --git a/backend/app/services/nexus_goal_reviewer.py b/backend/app/services/nexus_goal_reviewer.py
+new file mode 100644
+index 000000000..cedbc7390
+--- /dev/null
++++ b/backend/app/services/nexus_goal_reviewer.py
+@@ -0,0 +1,216 @@
++"""Production factory for the Objective pending-step reviewer (``app.state.goal_recommendation_reviewer``).
++
++Default off. The execute route offers this reviewer one ``PendingGoalStep``: the
++sole eligible governed write's pending row (C1). The reviewer may return a
++decision carrying one observation, which ``receive_pending_recommendation``
++registers through ``register_nexus_observed_handoff``. It never approves,
++dispatches or changes the run's approval path.
++
++Every input is server-owned:
++
++* **Shortlist.** The Objective's frozen plan revision, ``goal_plans.proposed_steps``,
++  where ``goal_plans.id`` is the execute claim's ``revision``. An option is one
++  ready step's governed write action (``invoke_action_requires_write_approval``),
++  counted once per ``(playKey, action)``. Reads are never options, and nothing
++  is padded. ``review_scoped_recommendation`` needs 2 to 5 options.
++* **Selected option.** The step whose ``playKey`` is the executed Play (from the
++  claimed ``play_runs`` row) *and* whose action is the target's action. Two
++  Plays may share one action, so the action alone is not enough.
++* **Decision.** ``ModelSelector.select_scoped_llm_with_decision`` in the
++  target's own environment scope. No decision means no review.
++* **Attestation.** A separate client acting as the least-privilege
++  ``gravitre_model_attestor`` role. No such client means no review.
++
++Anything missing, ambiguous or late registers nothing and makes no model call
++where it can be avoided, with one logged reason.
++"""
++from __future__ import annotations
++
++import asyncio
++import hashlib
++import logging
++from collections.abc import Callable
++from dataclasses import dataclass
++from typing import Any
++
++logger = logging.getLogger(__name__)
++
++REVIEW_DEPARTMENT = "objective"
++REVIEW_TIMEOUT_S = 20.0
++MIN_OPTIONS, MAX_OPTIONS = 2, 5
++_EVIDENCE_MAX = 800
++
++
++@dataclass(frozen=True)
++class ShortlistResult:
++    options: tuple[Any, ...]
++    selected: Any | None
++    reason: str | None
++
++
++def _rows(response: Any) -> list[dict[str, Any]]:
++    data = getattr(response, "data", None) or []
++    return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
++
++
++def _recommendation_id(revision: str, play_key: str, action: str) -> str:
++    digest = hashlib.sha256(f"{revision}\x1f{play_key}\x1f{action}".encode()).hexdigest()[:40]
++    return f"objplan:{digest}"
++
++
++def _evidence(step: dict[str, Any], action: str) -> str:
++    parts = [str(step.get("name") or "").strip(), str(step.get("why") or "").strip()]
++    recipes = [str(m.get("recipe")) for m in step.get("measurement") or [] if isinstance(m, dict) and m.get("recipe")]
++    if recipes:
++        parts.append("measured by " + ", ".join(sorted(set(recipes))))
++    parts.append(f"action {action}")
++    return " | ".join(p for p in parts if p)[:_EVIDENCE_MAX]
++
++
++def plan_shortlist(org_id: str, revision: str, environment_id: str, plan: dict[str, Any],
++                   *, play_key: str, action_key: str) -> ShortlistResult:
++    """The genuine same-scope options in one frozen plan revision, and the executed one among them."""
++    from app.services.catalog_write_authority import (
++        invoke_action_requires_write_approval,
++    )
++    from app.services.decision_intelligence_service import ScopedRecommendationOption
++
++    impact = plan.get("estimated_impact") if isinstance(plan.get("estimated_impact"), dict) else {}
++    if str(plan.get("id") or "") != revision or str(plan.get("org_id") or "") != org_id:
++        return ShortlistResult((), None, "plan_revision_mismatch")
++    if str(impact.get("environmentId") or "") != environment_id:
++        return ShortlistResult((), None, "plan_environment_mismatch")
++    seen: dict[tuple[str, str], Any] = {}
++    for step in plan.get("proposed_steps") or []:
++        if not isinstance(step, dict) or step.get("status") != "ready" or not step.get("playKey"):
++            continue
++        actions = step.get("capabilityActions") if isinstance(step.get("capabilityActions"), dict) else {}
++        for action in actions.values():
++            if not isinstance(action, str) or not invoke_action_requires_write_approval(action):
++                continue
++            key = (str(step["playKey"]), action)
++            if key not in seen:
++                seen[key] = ScopedRecommendationOption(
++                    org_id, _recommendation_id(revision, *key), action, _evidence(step, action))
++    options = tuple(seen.values())
++    selected = seen.get((play_key, action_key))
++    if selected is None:
++        return ShortlistResult(options, None, "selected_write_not_in_plan")
++    if not MIN_OPTIONS <= len(options) <= MAX_OPTIONS:
++        return ShortlistResult(options, selected, "no_qualifying_shortlist")
++    return ShortlistResult(options, selected, None)
++
++
++def _load_plan(client: Any, target: Any) -> dict[str, Any] | None:
++    rows = _rows(client.table("goal_plans").select("id,org_id,goal_id,proposed_steps,estimated_impact")
++                 .eq("id", target.plan_revision).eq("org_id", target.org_id).limit(2).execute())
++    if len(rows) != 1 or str(rows[0].get("goal_id") or "") != target.objective_id:
++        return None
++    return rows[0]
++
++
++def _executed_play(client: Any, target: Any) -> str | None:
++    rows = _rows(client.table("play_runs").select("id,org_id,play_key")
++                 .eq("id", target.play_run_id).eq("org_id", target.org_id).limit(2).execute())
++    return str(rows[0].get("play_key") or "") or None if len(rows) == 1 else None
++
++
++def build_goal_recommendation_reviewer(
++    settings: Any,
++    *,
++    service_client: Callable[[], Any],
++    attestor_client: Callable[[], Any | None],
++    router: Callable[[], Any],
++    selector: Callable[[], Any] | None = None,
++    reviewer_service: Callable[[], Any] | None = None,
++    timeout_s: float = REVIEW_TIMEOUT_S,
++) -> Callable[[Any], Any] | None:
++    """The reviewer to install in ``app.state``, or None when it is switched off or unconfigured."""
++    if getattr(settings, "nexus_goal_reviewer_enabled", False) is not True:
++        return None
++    policy_version = str(getattr(settings, "nexus_goal_review_policy_version", "") or "").strip()
++    if not policy_version:
++        logger.warning("nexus_goal_reviewer_not_installed reason=no_policy_version")
++        return None
++
++    async def review(target: Any) -> Any | None:
++        from app.services.nexus_pending_review import bind_pending_review
++        from app.services.nexus_scoped_llm_reader import LLMReadScope
++
++        def skip(reason: str, **detail: Any) -> None:
++            logger.info("nexus_goal_review_skipped reason=%s org_id=%s run_id=%s step_row_id=%s %s",
++                        reason, target.org_id, target.run_id, target.step_row_id,
++                        " ".join(f"{k}={v}" for k, v in detail.items()))
++
++        try:
++            client = service_client()
++            plan = await asyncio.to_thread(_load_plan, client, target)
++            if plan is None:
++                return skip("plan_revision_unavailable")
++            play_key = await asyncio.to_thread(_executed_play, client, target)
++            if not play_key:
++                return skip("executed_play_unavailable")
++            short = plan_shortlist(target.org_id, target.plan_revision, target.environment_id, plan,
++                                   play_key=play_key, action_key=target.action_key)
++            if short.reason:
++                return skip(short.reason, options=len(short.options))
++            attestor = attestor_client()
++            if attestor is None:
++                return skip("missing_attestor_role")
++            scope = LLMReadScope(target.environment_id, target.environment, policy_version)
++            classification = {"intent": "objective_review", "department": REVIEW_DEPARTMENT, "risk_level": "low"}
++            if selector is None:
++                from app.services.model_selector import ModelSelector
++                chosen = ModelSelector(settings)
++            else:
++                chosen = selector()
++            _selection, decision = await chosen.select_scoped_llm_with_decision(target.org_id, classification, scope)
++            if decision is None:
++                return skip("no_scoped_decision")
++            if reviewer_service is None:
++                from app.services.decision_intelligence_service import (
++                    DecisionIntelligenceService,
++                )
++                service = DecisionIntelligenceService(settings)
++            else:
++                service = reviewer_service()
++            bound = bind_pending_review(target, decision, short.selected, short.options,
++                                        reviewer=service, router=router(), attestor_client=attestor)
++            reviewed = await asyncio.wait_for(bound(target), timeout=timeout_s)
++            if reviewed is None:
++                return skip("not_attested", options=len(short.options))
++            return reviewed
++        except TimeoutError:
++            return skip("timeout", timeout_s=timeout_s)
++        except Exception as exc:  # noqa: BLE001 - review is advisory; the run's approval path is untouched
++            return skip("error", error=type(exc).__name__)
++
++    return review
++
++
++def install_goal_recommendation_reviewer(app: Any, settings: Any) -> None:
++    """Install the production reviewer when configured; leave it absent otherwise."""
++    from supabase import create_client
++
++    from app.core.db import shared_service_client
++
++    def service() -> Any:
++        return shared_service_client(settings, create_client)
++
++    def attestor() -> Any | None:
++        key = str(getattr(settings, "nexus_attestor_supabase_key", "") or "").strip()
++        if not key:
++            return None
++        return create_client(settings.supabase_url, key)
++
++    def model_router() -> Any:
++        from app.services.model_router import get_model_router
++        return get_model_router()
++
++    if not str(getattr(settings, "nexus_attestor_supabase_key", "") or "").strip():
++        if getattr(settings, "nexus_goal_reviewer_enabled", False) is True:
++            logger.warning("nexus_goal_reviewer_not_installed reason=missing_attestor_role")
++        app.state.goal_recommendation_reviewer = None
++        return
++    app.state.goal_recommendation_reviewer = build_goal_recommendation_reviewer(
++        settings, service_client=service, attestor_client=attestor, router=model_router)
+diff --git a/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py b/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
+new file mode 100644
+index 000000000..04f93f9a7
+--- /dev/null
++++ b/backend/tests/db/test_nexus_goal_reviewer_factory_pg.py
+@@ -0,0 +1,298 @@
++"""The production Objective reviewer factory on the disposable stack (Nexus factory evidence, not M1).
++
++Real: the Objective execute route, the C1 pending-row selection, the factory in
++``app.services.nexus_goal_reviewer`` (plan shortlist, executed Play, scoped
++decision, bound review), ``DecisionIntelligenceService.review_scoped_recommendation``,
++the model router's own call logging, the attestor RPC over PostgREST as the
++separate ``gravitre_model_attestor`` role, and ``register_nexus_observed_handoff``.
++Scripted: the model provider (an ``httpx.MockTransport`` behind the router's
++OpenAI client) and the scoped learner state read. No test reviewer is installed
++in ``app.state``: the factory's own reviewer is.
++
++Plans are the product's own compositions (``plan_objective`` /
++``objective_plan_fields``) stored as the frozen revision. The leads plan has two
++genuine governed write options. The MSP SLA plan has one, so it must fail closed
++(#638 7661510651, 7661567900, 7661598004).
++"""
++from __future__ import annotations
++
++import asyncio
++import json
++import os
++import secrets
++import socket
++import subprocess
++import time
++from contextlib import ExitStack
++from types import SimpleNamespace
++from unittest.mock import AsyncMock, patch
++
++import httpx
++import jwt
++import psycopg
++import pytest
++from fastapi import FastAPI
++from fastapi.testclient import TestClient
++from openai import AsyncOpenAI
++from postgrest import SyncPostgrestClient
++from psycopg.types.json import Jsonb
++
++from app.config import Settings
++from app.outcome_packs.memory_store import MemoryStore
++from app.routers import goals, plays, workflows
++from app.services import decision_intelligence_service as di
++from app.services import model_router as mr
++from app.services import nexus_goal_reviewer as factory
++from app.services import objective_capability_composer as composer
++from app.services.catalog_write_authority import invoke_action_requires_write_approval
++from app.services.model_selector import ModelSelector
++from app.workflows import repository
++from tests.db import test_nexus_portable_goal as portable
++from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
++
++pytestmark = requires_pg
++ORG, ENV, ACTOR, GOAL, PLAN, INSTALL, WF, VERSION, OTHER = (
++    portable.ORG, portable.ENV, portable.ACTOR, portable.GOAL, portable.PLAN,
++    portable.INSTALL, portable.WF, portable.VERSION, portable.OTHER)
++VENDORS = {"freshservice", "hubspot", "salesforce", "slack", "gmail", "zendesk"}
++LEADS = "Help me generate 150 qualified leads per month."
++SLA = "Improve SLA compliance to 95% this month."
++
++
++def _plan_steps(text: str) -> list[dict]:
++    with ExitStack() as stack:
++        stack.enter_context(patch("app.capabilities.registry.connected_vendors", return_value=VENDORS))
++        stack.enter_context(patch("app.services.capability_availability.web_research_available", return_value=False))
++        brief = composer.plan_objective(MemoryStore(), ORG, text)
++    return composer.objective_plan_fields(brief, revision=1, reason="test")["proposed_steps"]
++
++
++def _executed(steps: list[dict]) -> tuple[str, list[dict], str]:
++    """The first ready Play with a governed write, as a workflow: its reads, then that one write."""
++    for step in steps:
++        actions = list((step.get("capabilityActions") or {}).values())
++        writes = [a for a in actions if invoke_action_requires_write_approval(a)]
++        if step.get("status") == "ready" and len(writes) == 1:
++            ordered = [a for a in actions if a not in writes] + writes
++            graph = [{"id": f"s{i}", "name": a, "type": "invoke_tool", "config": {"action": a}}
++                     for i, a in enumerate(ordered)]
++            return step["playKey"], graph, writes[0]
++    raise AssertionError("no ready Play with one governed write")
++
++
++MODES = ["leads_valid", "leads_sibling", "sla_one_option", "no_attestor", "timeout"]
++
++
++@pytest.mark.parametrize("mode", MODES)
++def test_factory_reviews_only_a_genuine_shortlist(monkeypatch, tmp_path, mode):
++    text = SLA if mode == "sla_one_option" else LEADS
++    plan_steps = _plan_steps(text)
++    play_key, graph, write_action = _executed(plan_steps)
++    expected = factory._recommendation_id(PLAN, play_key, write_action)
++    options = factory.plan_shortlist(ORG, PLAN, ENV, {"id": PLAN, "org_id": ORG, "proposed_steps": plan_steps,
++                                                      "estimated_impact": {"environmentId": ENV}},
++                                     play_key=play_key, action_key=write_action).options
++    sibling = next((o.recommendation_id for o in options if o.recommendation_id != expected), None)
++
++    binary = os.environ["GRAVITRE_POSTGREST_BIN"]
++    mapping = ("CREATE ROLE fixture_api LOGIN NOINHERIT; GRANT anon,service_role,gravitre_model_attestor TO fixture_api;"
++               """CREATE OR REPLACE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE
++                  AS $$ SELECT nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'role' $$;""")
++    with pg_cluster(portable.DDL, *portable.registration_dependencies(),
++                    (MIGRATIONS / "20261210004000_observed_pending_step_registration.sql").read_text(),
++                    (MIGRATIONS / "20261206202000_bind_workflow_run_environment_at_insert.sql").read_text(),
++                    mapping) as pg, ExitStack() as stack:
++        db = stack.enter_context(psycopg.connect(host=pg.host, port=pg.port, user="postgres",
++                                                dbname="postgres", autocommit=True))
++        with socket.socket() as sock:
++            sock.bind(("127.0.0.1", 0))
++            port = sock.getsockname()[1]
++        secret = secrets.token_hex(32)
++        process = subprocess.Popen([binary], env={
++            "HOME": str(tmp_path), "PGRST_SERVER_HOST": "127.0.0.1", "PGRST_SERVER_PORT": str(port),
++            "PGRST_DB_URI": f"postgresql://fixture_api@127.0.0.1:{pg.port}/postgres",
++            "PGRST_DB_ANON_ROLE": "anon", "PGRST_JWT_SECRET": secret,
++        }, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++        stack.callback(process.wait, 5)
++        stack.callback(process.terminate)
++        url = f"http://127.0.0.1:{port}"
++        with httpx.Client(trust_env=False) as http:
++            for _ in range(100):
++                try:
++                    if http.get(url).is_success:
++                        break
++                except httpx.ConnectError:
++                    pass
++                time.sleep(0.05)
++            else:
++                pytest.fail("disposable PostgREST unavailable")
++
++        def pgrst(role):
++            token = jwt.encode({"role": role, "exp": int(time.time()) + 120}, secret, algorithm="HS256")
++            return stack.enter_context(SyncPostgrestClient(url, headers={"Authorization": f"Bearer {token}"}))
++        logger_client = pgrst("service_role")
++        attestor = pgrst("gravitre_model_attestor")
++
++        db.execute("INSERT INTO organizations VALUES (%s)", (ORG,))
++        db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)", (ENV, ORG))
++        db.execute("INSERT INTO goals VALUES (%s,%s,%s,%s,'planned')",
++                   (GOAL, ORG, composer.GOAL_CATEGORY, Jsonb({"contract": {"environmentId": ENV}})))
++        db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps) VALUES (%s,%s,%s,%s,%s)",
++                   (PLAN, ORG, GOAL, Jsonb({"environmentId": ENV}), Jsonb(plan_steps)))
++
++        # Scripted scoped learner state: prefer the reasoning tier, so a planner decision is issued.
++        def scoped_rpc(name, args):
++            assert name == "read_nexus_scoped_llm_state"
++            assert (args["p_environment_id"], args["p_policy_version"], args["p_segment_key"]) == (
++                ENV, "v2", f"{factory.REVIEW_DEPARTMENT}:objective_review")
++            rows = [{"strategy_key": "llm:" + k, "wins": 5, "losses": 0, "weight": w} for k, w in (("standard", 1), ("reasoning", 1.05))]
++            return SimpleNamespace(execute=lambda: SimpleNamespace(data=rows))
++        monkeypatch.setattr("app.services.model_selector.get_supabase_client",
++                            lambda *_a, **_k: SimpleNamespace(rpc=scoped_rpc))
++
++        # Scripted provider behind the real router: answers with the selected option (or its sibling).
++        provider_calls = []
++
++        async def transport(request):
++            body = json.loads(request.content)
++            provider_calls.append(body["model"])
++            if mode == "timeout":
++                await asyncio.sleep(2)
++            answer = sibling if mode == "leads_sibling" else expected
++            content = json.dumps({"recommendation_id": answer})
++            return httpx.Response(200, json={"id": "fixture", "model": body["model"], "object": "chat.completion",
++                                             "created": 0, "choices": [{"index": 0, "message": {"role": "assistant", "content": content},
++                                                                       "finish_reason": "stop"}],
++                                             "usage": {"prompt_tokens": 4, "completion_tokens": 3, "total_tokens": 7}})
++        settings = Settings(openai_api_key="", anthropic_api_key="", gemini_api_key="", redis_url="",
++                            ai_failover_enabled=False, domain_adaptive_learning_enabled=False)
++        router = mr.ModelRouter(settings)
++        router._adapters = {"openai": router._adapters["openai"]}
++        router._openai = AsyncOpenAI(api_key="offline", base_url="https://offline.invalid/v1",
++                                     http_client=httpx.AsyncClient(transport=httpx.MockTransport(transport)))
++        for target_obj, name, value in (
++            (router, "_assert_model_policy", lambda *_a, **_k: None),
++            (router, "_enforce_rate_and_budget", AsyncMock()),
++            (router, "_log_guardrail_event", AsyncMock()),
++            (mr, "get_supabase_client", lambda *_a, **_k: logger_client),
++            (mr, "get_model_router", lambda *_a, **_k: router),
++            (mr, "moderate_input", AsyncMock()),
++            (mr, "moderate_output", AsyncMock()),
++        ):
++            monkeypatch.setattr(target_obj, name, value)
++
++        rpc_calls, verdicts = [], []
++
++        def service_rpc(name, *args, **kwargs):
++            rpc_calls.append(name)
++            assert name == "register_nexus_observed_handoff"
++            request = logger_client.rpc(name, *args, **kwargs)
++
++            def execute():
++                response = request.execute()
++                verdicts.append(response.data)
++                return response
++            return SimpleNamespace(execute=execute)
++        client = SimpleNamespace(table=lambda t: portable.Query(db, t, lambda: None), rpc=service_rpc)
++        route_settings = SimpleNamespace(policy_allowed_envs="", policy_max_steps=0, policy_max_runtime_seconds=0)
++        definition = {"name": "Synthetic", "steps": graph}
++        active = lambda *_: {"id": VERSION, "definition": definition}
++        for module, replacements in (
++            (goals, {"shared_service_client": lambda *_: client}),
++            (composer, {"org_context": lambda *_a, **_k: {"playInstallations": {}},
++                        "execution_requests": lambda *_: [{"playKey": play_key, "installationId": INSTALL,
++                                                               "state": "runnable", "capabilityVendors": {}}]}),
++            (plays, {"get_supabase_client": lambda *_: client,
++                     "_load_installation": lambda *_a, **_k: {"operating_mode": "ACT WITH APPROVAL"},
++                     "connected_vendors": lambda *_: set(),
++                     "resolve_play_readiness": lambda *_a, **_k: SimpleNamespace(act_with_approval_ready=True),
++                     "_observed_signals": lambda *_: set(), "list_play_workflow_bindings": lambda *_: [{"workflowId": WF}],
++                     "get_workflow_def": lambda *_: {"id": WF}, "resolve_policy": lambda *_: (1, ["admin"]),
++                     "write_audit_event": lambda *_a, **_k: None}),
++            (workflows, {"get_supabase_client": lambda *_: client, "get_plan_for_org": lambda *_: {},
++                         "get_workflow_def": lambda *_: {"id": WF},
++                         "stored_play_binding": lambda *_a, **_k: {"key": play_key, "version": "1"},
++                         "get_active_workflow_version": active, "validate_definition": lambda d: d,
++                         "validate_execute_steps": lambda *_: None,
++                         "enrich_vertical_workflow_parameters": lambda _o, _w, p, *_a, **_k: p,
++                         "resolve_policy": lambda *_: (1, ["admin"]), "get_user_role": lambda *_: "admin",
++                         "check_concurrency": lambda *_a, **_k: None, "require_feature": lambda *_: None,
++                         "evaluate_policy": lambda *_: SimpleNamespace(allowed=True, required_approvals=1,
++                                                                       approver_roles=["admin"], approval_floor_applied=False),
++                         **dict.fromkeys(["_record_workflow_run_usage", "emit_execute_created",
++                                          "emit_execute_pending_approval"], lambda *_a, **_k: None)}),
++            (repository, {"get_active_workflow_version": active, "mirror_legacy_run_to_contract": lambda *_: None}),
++        ):
++            for name, value in replacements.items():
++                monkeypatch.setattr(module, name, value)
++        for path, fn in {
++            "app.workflows.definition_resolver.resolve_executable_definition": lambda _c, _o, _w, v, _e: v,
++            "app.services.vertical_workflow_helper.enrich_vertical_workflow_parameters": lambda *_a, **_k: {},
++            "app.services.work_loop_links.resolve_run_links": lambda *_a, **_k: (None, None),
++            "app.services.org_approval_rules.required_approvals_for_definition": lambda *_: 1,
++            "app.services.workflow_approval_scope.persist_run_approval_scope": lambda *_: None,
++            "app.services.approval_record_service.sync_workflow_pending_approval": lambda *_a, **_k: None,
++            "app.services.notification_emitter.emit_notification": lambda *_a, **_k: None,
++        }.items():
++            monkeypatch.setattr(path, fn)
++
++        reviewer_settings = SimpleNamespace(nexus_goal_reviewer_enabled=True, nexus_goal_review_policy_version="v2")
++        targets = []
++        built = factory.build_goal_recommendation_reviewer(
++            reviewer_settings,
++            service_client=lambda: client,
++            attestor_client=lambda: None if mode == "no_attestor" else attestor,
++            router=lambda: router,
++            selector=lambda: ModelSelector(Settings(redis_url="", domain_adaptive_learning_enabled=False)),
++            reviewer_service=lambda: di.DecisionIntelligenceService(settings),
++            timeout_s=0.5 if mode == "timeout" else factory.REVIEW_TIMEOUT_S,
++        )
++
++        async def review(target):
++            targets.append(target)
++            return await built(target)
++
++        app = FastAPI()
++        app.state.goal_recommendation_reviewer = review
++        app.include_router(goals.router)
++        app.dependency_overrides.update({goals.require_org_member: lambda: ({"user_id": ACTOR}, ORG, "admin"),
++                                         goals.get_environment_context: lambda: "synthetic",
++                                         goals.get_settings: lambda: route_settings})
++        response = TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute", json={"decision_id": OTHER})
++        assert response.status_code == 200 and response.json()["started"] == [play_key], response.text
++
++        # C1: offered once, for the sole governed write's own pending row.
++        target, = targets
++        assert (target.step_key, target.action_key, target.plan_revision) == (graph[-1]["id"], write_action, PLAN)
++        steps = db.execute("SELECT id::text, status FROM workflow_steps WHERE run_id=%s ORDER BY step_index",
++                           (target.run_id,)).fetchall()
++        assert [s[1] for s in steps] == ["pending"] * len(graph) and steps[-1][0] == target.step_row_id
++        # Separate approval: the run still waits for its human approval, whatever the reviewer did.
++        assert db.execute("SELECT status, approval_status FROM workflow_runs WHERE id=%s",
++                          (target.run_id,)).fetchone()[0] in {"pending_approval", "pending"}
++
++        handoffs = db.execute("""SELECT h.step_row_id::text, a.recommendation_id, a.action_key, h.environment_id::text
++                                 FROM core_planner_step_handoffs h JOIN nexus_model_call_attestations a
++                                   ON a.model_call_id=h.observed_model_call_id""").fetchall()
++        attestations = db.execute("SELECT count(*) FROM nexus_model_call_attestations").fetchone()[0]
++        model_calls = db.execute("SELECT count(*) FROM model_calls").fetchone()[0]
++        if mode == "leads_valid":
++            assert 2 <= len(options) <= 5
++            assert handoffs == [(target.step_row_id, expected, write_action, ENV)]
++            assert rpc_calls == ["register_nexus_observed_handoff"] and verdicts == ["unconsented"]
++            assert model_calls == 1 and len(provider_calls) == 1
++        elif mode == "leads_sibling":
++            # The model chose another genuine option: logged as a call, never attested or registered.
++            assert sibling and handoffs == [] and attestations == 0 and rpc_calls == []
++            assert model_calls == 1
++        else:
++            # Fail closed before any model call (one option, no attestor role), or late (timeout).
++            assert handoffs == [] and attestations == 0 and rpc_calls == []
++            if mode == "timeout":
++                assert len(provider_calls) == 1
++            else:
++                assert provider_calls == [] and model_calls == 0
++            if mode == "sla_one_option":
++                assert len(options) == 1
++        assert db.execute("SELECT count(*) FROM nexus_step_consent_pins").fetchone() == (0,)
++        print(mode, "options", len(options), "handoffs", len(handoffs), "model_calls", model_calls)
+diff --git a/backend/tests/services/test_nexus_goal_reviewer.py b/backend/tests/services/test_nexus_goal_reviewer.py
+new file mode 100644
+index 000000000..3ef03a1d6
+--- /dev/null
++++ b/backend/tests/services/test_nexus_goal_reviewer.py
+@@ -0,0 +1,146 @@
++"""The Objective reviewer factory's fail-closed rules (provider-free, no database).
++
++The disposable-stack journey is ``tests/db/test_nexus_goal_reviewer_factory_pg.py``.
++These pin the shortlist rules on the product's own plan compositions, the
++default-off install and each early refusal, none of which may reach the model.
++"""
++from __future__ import annotations
++
++import asyncio
++from contextlib import ExitStack
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++from app.outcome_packs.memory_store import MemoryStore
++from app.services import nexus_goal_reviewer as factory
++from app.services import objective_capability_composer as composer
++from app.services.pending_goal_recommendation import PendingGoalStep
++
++ORG, ENV, REV, GOAL, PLAY_RUN = (f"00000000-0000-4000-8000-00000000000{i}" for i in range(1, 6))
++VENDORS = {"freshservice", "hubspot", "salesforce", "slack", "gmail", "zendesk"}
++
++
++def _plan(text, env=ENV):
++    with ExitStack() as stack:
++        stack.enter_context(patch("app.capabilities.registry.connected_vendors", return_value=VENDORS))
++        stack.enter_context(patch("app.services.capability_availability.web_research_available", return_value=False))
++        brief = composer.plan_objective(MemoryStore(), ORG, text)
++    steps = composer.objective_plan_fields(brief, revision=1, reason="t")["proposed_steps"]
++    return {"id": REV, "org_id": ORG, "goal_id": GOAL, "proposed_steps": steps, "estimated_impact": {"environmentId": env}}
++
++
++def test_sla_plan_has_one_option_and_fails_closed():
++    short = factory.plan_shortlist(ORG, REV, ENV, _plan("Improve SLA compliance to 95% this month."),
++                                   play_key="sla-rescue", action_key="freshservice.tickets.update_status")
++    assert short.reason == "no_qualifying_shortlist" and len(short.options) == 1
++
++
++def test_leads_plan_offers_two_genuine_options_with_the_executed_one_selected():
++    plan = _plan("Help me generate 150 qualified leads per month.")
++    first = factory.plan_shortlist(ORG, REV, ENV, plan, play_key="x", action_key="y")
++    assert first.reason == "selected_write_not_in_plan" and 2 <= len(first.options) <= 5
++    option = first.options[0]
++    play = next(s["playKey"] for s in plan["proposed_steps"] if option.action_key in s["capabilityActions"].values())
++    short = factory.plan_shortlist(ORG, REV, ENV, plan, play_key=play, action_key=option.action_key)
++    assert short.reason is None and short.selected == option
++    assert option.recommendation_id == factory._recommendation_id(REV, play, option.action_key)
++    assert all(0 < len(o.evidence_summary) <= 800 for o in short.options)
++    # Reads are never options.
++    reads = [a for s in plan["proposed_steps"] for a in s["capabilityActions"].values()
++             if a not in {o.action_key for o in short.options}]
++    assert reads and not any(o.action_key in reads for o in short.options)
++
++
++def test_churn_selection_needs_the_play_key_as_well_as_the_action():
++    plan = _plan("Reduce churn to 3% this quarter.")
++    options = factory.plan_shortlist(ORG, REV, ENV, plan, play_key="x", action_key="y").options
++    shared = [o for o in options if sum(p.action_key == o.action_key for p in options) > 1]
++    assert len(shared) >= 2 and len({o.recommendation_id for o in shared}) == len(shared)
++
++
++@pytest.mark.parametrize("change,reason", [
++    (lambda p: p["estimated_impact"].update(environmentId="other"), "plan_environment_mismatch"),
++    (lambda p: p.update(org_id="other"), "plan_revision_mismatch"),
++    (lambda p: p.update(id="other"), "plan_revision_mismatch"),
++    (lambda p: [s.update(status="blocked") for s in p["proposed_steps"]], "selected_write_not_in_plan"),
++])
++def test_out_of_scope_plans_offer_nothing(change, reason):
++    plan = _plan("Help me generate 150 qualified leads per month.")
++    option = factory.plan_shortlist(ORG, REV, ENV, plan, play_key="x", action_key="y").options[0]
++    play = next(s["playKey"] for s in plan["proposed_steps"] if option.action_key in s["capabilityActions"].values())
++    change(plan)
++    assert factory.plan_shortlist(ORG, REV, ENV, plan, play_key=play, action_key=option.action_key).reason == reason
++
++
++def _target(action="hubspot.sequences.enroll"):
++    return PendingGoalStep(ORG, "actor", "synthetic", ENV, GOAL, REV, PLAY_RUN, "wf", "ver", "hash", "run",
++                           "row", "s1", action)
++
++
++class _Table:
++    def __init__(self, rows):
++        self.rows = rows
++
++    def __getattr__(self, _name):
++        return lambda *_a, **_k: self
++
++    def execute(self):
++        return SimpleNamespace(data=self.rows)
++
++
++def _client(plan, play_key):
++    return SimpleNamespace(table=lambda t: _Table([plan] if t == "goal_plans" else [{"play_key": play_key}]))
++
++
++ON = SimpleNamespace(nexus_goal_reviewer_enabled=True, nexus_goal_review_policy_version="v2")
++
++
++@pytest.mark.parametrize("settings", [
++    SimpleNamespace(), SimpleNamespace(nexus_goal_reviewer_enabled=False, nexus_goal_review_policy_version="v2"),
++    SimpleNamespace(nexus_goal_reviewer_enabled=True, nexus_goal_review_policy_version=""),
++])
++def test_default_off_or_unconfigured_builds_nothing(settings):
++    assert factory.build_goal_recommendation_reviewer(
++        settings, service_client=None, attestor_client=None, router=None) is None
++
++
++def test_install_leaves_the_reviewer_absent_without_an_attestor_credential():
++    app = SimpleNamespace(state=SimpleNamespace())
++    factory.install_goal_recommendation_reviewer(app, SimpleNamespace(
++        nexus_goal_reviewer_enabled=True, nexus_goal_review_policy_version="v2", nexus_attestor_supabase_key=""))
++    assert app.state.goal_recommendation_reviewer is None
++
++
++def _never(*_a, **_k):
++    raise AssertionError("must not be reached")
++
++
++@pytest.mark.parametrize("case", ["no_plan", "no_play", "one_option", "no_attestor", "no_decision", "error"])
++def test_each_refusal_registers_nothing_and_skips_the_model(case):
++    plan = _plan("Improve SLA compliance to 95% this month." if case == "one_option"
++                 else "Help me generate 150 qualified leads per month.")
++    option = factory.plan_shortlist(ORG, REV, ENV, plan, play_key="x", action_key="y").options[0]
++    play = next(s["playKey"] for s in plan["proposed_steps"] if option.action_key in s["capabilityActions"].values())
++    target = _target("freshservice.tickets.update_status" if case == "one_option" else option.action_key)
++    if case == "one_option":
++        play = "sla-rescue"
++    client = _client(plan, play)
++    if case == "no_plan":
++        client = SimpleNamespace(table=lambda t: _Table([] if t == "goal_plans" else [{"play_key": play}]))
++    if case == "no_play":
++        client = SimpleNamespace(table=lambda t: _Table([plan] if t == "goal_plans" else []))
++
++    class Selector:
++        async def select_scoped_llm_with_decision(self, *_a):
++            if case == "error":
++                raise RuntimeError("boom")
++            return {}, None
++
++    selector_reached = case in {"no_decision", "error"}
++    reviewer = factory.build_goal_recommendation_reviewer(
++        ON, service_client=lambda: client,
++        attestor_client=(lambda: None) if case == "no_attestor" else (lambda: object()),
++        router=_never, selector=(lambda: Selector()) if selector_reached else _never, reviewer_service=_never)
++    assert asyncio.run(reviewer(target)) is None
+-- 
+2.43.0
+
