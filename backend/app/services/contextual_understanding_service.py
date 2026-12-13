@@ -39,13 +39,13 @@ async def perceive_turn(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Shared perception before routing shortcuts; respects org preferences."""
     from app.services.chat_dialogue_settings import load_chat_dialogue_settings
-    from app.services.sentiment_friction_service import get_sentiment_friction_service
+    from app.services.sentiment_friction_service import WORKSPACE_AUDIENCE, analyze_for_audience
 
     dialogue = await load_chat_dialogue_settings(org_id, settings, client=client)
-    sentiment = (
-        get_sentiment_friction_service().analyze(message, history)
-        if dialogue.get("sentiment_detection_enabled", True)
-        else {"recommended_adaptation": "none", "status": "disabled"}
+    # Chat turns come from the org's own team: never analyzed for sentiment.
+    sentiment = analyze_for_audience(
+        message, history, audience=WORKSPACE_AUDIENCE,
+        enabled=bool(dialogue.get("sentiment_detection_enabled", True)),
     )
     understanding = await get_contextual_understanding_service(settings).understand(
         message, history, org_id, spoken_mode=spoken_mode,

@@ -22,6 +22,36 @@ URGENCY_PHRASES = ("urgent", "asap", "immediately", "right now", "by today", "du
 UNCERTAINTY_PHRASES = ("not sure", "maybe", "i think", "i'm confused", "dont understand", "don't understand")
 
 
+# Founder decision (NEXUS-LEARN-001 Phase B, 2026-12-13): no employee sentiment.
+# The friction check runs only when the person writing is an external customer.
+# Every chat surface in this backend is a workspace surface (the org's own team),
+# so none is customer-facing today. Customer tone from connected systems is read
+# by ``entity_observations``, which excludes employee and HR sources.
+CUSTOMER_FACING_SURFACES: frozenset[str] = frozenset()
+WORKSPACE_AUDIENCE = "workspace"
+CUSTOMER_AUDIENCE = "customer"
+
+
+def audience_for_surface(surface: str | None) -> str:
+    return CUSTOMER_AUDIENCE if str(surface or "") in CUSTOMER_FACING_SURFACES else WORKSPACE_AUDIENCE
+
+
+def not_analyzed(reason: str = "employee_conversation") -> dict[str, Any]:
+    """What a skipped check reports: nothing about the person, no adaptation."""
+    return {"status": "not_supported", "reason": reason, "recommended_adaptation": "none",
+            "frustration_score": 0.0, "signals": []}
+
+
+def analyze_for_audience(message: str, history: list[dict] | None, *, audience: str,
+                         enabled: bool = True) -> dict[str, Any]:
+    """The only entry point chat paths use. Workspace conversations are never analyzed."""
+    if audience != CUSTOMER_AUDIENCE:
+        return not_analyzed()
+    if not enabled:
+        return {**not_analyzed("disabled"), "status": "disabled"}
+    return get_sentiment_friction_service().analyze(message, history or [])
+
+
 class SentimentFrictionService:
     """
     Detects user emotional state from conversation context.

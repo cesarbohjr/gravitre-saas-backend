@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 VALID = frozenset({"conservative", "balanced", "proactive"})
+# The single definition of the seven intelligences; the router and overview import it.
 CAPABILITIES = ("contextual", "sentiment", "causal", "temporal", "relational", "adaptive", "predictive")
 # Abilities an admin may turn off: without them answers get less rich, never wrong
 # or unsafe. Context, time and relationships always stay on.

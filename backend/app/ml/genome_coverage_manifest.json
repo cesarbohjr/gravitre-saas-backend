@@ -551,13 +551,15 @@
       "source": "app.services.sentiment_friction_service",
       "audited_state": "partial",
       "decision_adapter": "app.services.intelligence_router:sentiment",
-      "influence_evidence": [],
+      "influence_evidence": [
+        "tests/services/test_no_employee_sentiment.py"
+      ],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A finding: sentiment is computed per turn and reaches the live chat prompt as sentiment_adaptation (app/operators/agent_intelligence.py) and router evidence, but DialoguePolicyEngine.select_mode explicitly discards it (`_ = sentiment`), so it never changes the routing mode (clarify/confirm/escalate/guide). No controlled ablation of its prompt effect yet; no learner."
+      "rationale": "Founder decision 2026-12-13 (Phase B, no employee sentiment): the rule-based friction check runs only for a customer audience; every chat surface is a workspace surface, so it is not run in team chat (tests/services/test_no_employee_sentiment.py). Customer tone from connected systems is entity_observations (off by default, excludes employee/HR sources). Still BLOCKED: no ablation or outcome lineage."
     },
     {
       "id": "causal",
@@ -794,7 +796,7 @@
       "registry": "architecture_registry",
       "declared_status": "partial",
       "source": "app.services.business_digital_twin_engine",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -802,7 +804,7 @@
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Phase B disposition 2026-12-13: retained as dormant. The module has no importer in app/ (referenced only as a registry string). Retirement needs a per-item owner-approved scope change; nothing removed."
     },
     {
       "id": "process_mining",
@@ -1112,7 +1114,7 @@
       "registry": "architecture_registry",
       "declared_status": "live",
       "source": "app.services.rads_service",
-      "audited_state": "unverified",
+      "audited_state": "dormant",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -1120,7 +1122,7 @@
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Phase B disposition 2026-12-13: retained as dormant. The module has no importer in app/ (referenced only as a registry string). Retirement needs a per-item owner-approved scope change; nothing removed."
     },
     {
       "id": "cognitive_architecture",

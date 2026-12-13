@@ -32,10 +32,11 @@ async def test_perception_survives_shortcuts_and_respects_org_setting(monkeypatc
     dialogue.assert_awaited_once_with("org-1", settings, client=client)
     understanding.assert_awaited_once_with("I am confused", history, "org-1", spoken_mode=spoken)
     assert result["already_known_from_history"] == ["it"]
-    assert sentiment["recommended_adaptation"] == ("offer_options" if enabled else "none")
-    assert detector.analyze.call_count == int(enabled)
-    if not enabled:
-        assert sentiment["status"] == "disabled"
+    # Founder decision 2026-12-13 (no employee sentiment): workspace chat turns are
+    # never analyzed, whatever the org setting; nothing is inferred about the person.
+    assert detector.analyze.call_count == 0
+    assert sentiment["recommended_adaptation"] == "none"
+    assert sentiment["status"] == "not_supported" and sentiment["reason"] == "employee_conversation"
 
 
 def test_live_pcm_preserves_rate_scope_and_clears_buffer(monkeypatch):
