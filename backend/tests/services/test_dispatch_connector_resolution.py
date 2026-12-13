@@ -54,6 +54,8 @@ def _run(args, *, by_type=None, by_type_error=None, vendor_rows=(), bucket=None)
         return NormalizedResult(success=True, action=ACTION, data={"id": params.get("id")},
                                 connector_id=params.get("connector_id"))
 
+    executor.__module__ = "app.services.tool_service"  # stands in for the HubSpot executor, admitted under its key
+
     def run_workflow(**kwargs):
         step = StepContext(
             settings=kwargs["settings"], org_id=kwargs["org_id"], user_id=kwargs["user_id"],

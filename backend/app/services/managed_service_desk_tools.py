@@ -400,14 +400,40 @@ _sleep = time.sleep
 _clock = time.monotonic
 
 
-# Executors that take their connector token with ``enforce_rate_limit(org, ctx.step_type or vendor,
-# vendor, connector_id)`` (``_enforce_tool_rate_limit``), where vendor is the action's prefix. Only for
-# these does an admission taken here match the executor's own check, so the executor uses it instead
-# of taking a second token. Another executor is not admitted here and keeps its own check.
-DISPATCH_ADMITTED_VENDORS = frozenset({
-    "email", "github", "hubspot", "jira", "linkedin", "netsuite", "pagerduty", "quickbooks",
-    "salesforce", "slack", "stripe", "webhook", "zendesk",
-})
+# Where each executor module takes its connector token, so the admission taken before the commit
+# uses exactly the executor's own key and the executor's check consumes it instead of taking a second.
+#   context: ``_enforce_tool_rate_limit`` -> ``(ctx.step_type or vendor, vendor, connector_id)``
+#   vendor:  ``enforce_rate_limit(client, org, vendor, vendor, connector_id)``
+# Vendors are the literal connector types each module passes; a write is admitted only when its
+# action prefix is one of them. ``tests/connectors/test_dispatch_admission_keys.py`` pins this map to
+# the modules' own calls, so a new executor module or key cannot be missed silently.
+_CONTEXT = "context"
+_VENDOR = "vendor"
+DISPATCH_ADMISSION_KEYS: dict[str, tuple[str, frozenset[str]]] = {
+    "app.services.tool_service": (_CONTEXT, frozenset({
+        "email", "github", "gmail", "google_ads", "google_analytics", "google_calendar", "google_docs",
+        "google_drive", "google_search_console", "google_sheets", "hubspot", "jira", "microsoft365",
+        "pagerduty", "quickbooks", "salesforce", "slack", "stripe", "webhook", "zendesk"})),
+    "app.services.linkedin_tools": (_CONTEXT, frozenset({"linkedin"})),
+    "app.services.netsuite_tools": (_CONTEXT, frozenset({"netsuite"})),
+    "app.services.priority_connector_tools": (_VENDOR, frozenset({"microsoft365", "slack", "zendesk"})),
+    "app.services.microsoft365_teams_tools": (_VENDOR, frozenset({"microsoft365"})),
+    **{f"app.services.{vendor}_tools": (_VENDOR, frozenset({vendor})) for vendor in (
+        "ahrefs", "apollo", "asana", "bamboohr", "canva", "clay", "clickup", "clio", "constant_contact",
+        "engagebay", "fhir", "figma", "finseo", "greenhouse", "gusto", "intercom", "marketo", "monday",
+        "odoo", "pdl", "pipedrive", "plaid", "segment", "semrush", "xero")},
+    "app.services.ai_visibility_ui_tools": (_VENDOR, frozenset({"ai_visibility_ui"})),
+}
+
+
+def dispatch_admission_key(ctx: ToolContext, action: str, executor: Any) -> tuple[str, str] | None:
+    """``(step_type, connector_type)`` the executor's own token check will use, or None."""
+    vendor = action.split(".", 1)[0]
+    entry = DISPATCH_ADMISSION_KEYS.get(str(getattr(executor, "__module__", "") or ""))
+    if entry is None or vendor not in entry[1]:
+        return None
+    mode, _vendors = entry
+    return ((getattr(ctx, "step_type", None) or vendor) if mode == _CONTEXT else vendor), vendor
 
 
 def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str, Any], executor: Any) -> None:
@@ -420,8 +446,9 @@ def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str,
     uses this token, so each provider request still costs exactly one.
 
     Managed service-desk writes are admitted on their managed connector row. Other writes are
-    admitted on the vendor's connector that dispatch resolved (``params.connector_id``, else
-    ``ctx.connector_id``), under the same key the executor's own check uses.
+    admitted on the connector dispatch resolved (``params.connector_id``, else ``ctx.connector_id``),
+    under the key the executor's module uses (``DISPATCH_ADMISSION_KEYS``). An executor outside that
+    map (a private or partner runtime, a wrapper) is not admitted here and keeps its own check.
     """
     vendor = action.split(".", 1)[0]
     if action in MANAGED_SERVICE_DESK_WRITES:
@@ -430,12 +457,14 @@ def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str,
         _conn, cid, _config, _connection_id, _integration_id = _managed_connector_row(ctx, vendor, params)
         _admit_with_wait(ctx, vendor, vendor, cid)
         return
-    if vendor not in DISPATCH_ADMITTED_VENDORS:
+    key = dispatch_admission_key(ctx, action, executor)
+    if key is None:
         return
     cid = str((params or {}).get("connector_id") or getattr(ctx, "connector_id", None) or "")
     if not cid:
         return  # dispatch refuses a write with no resolved connector before this point
-    _admit_with_wait(ctx, getattr(ctx, "step_type", None) or vendor, vendor, cid)
+    step_type, connector_type = key
+    _admit_with_wait(ctx, step_type, connector_type, cid)
 
 
 def _admit_with_wait(ctx: ToolContext, step_type: str, vendor: str, cid: str) -> None:
