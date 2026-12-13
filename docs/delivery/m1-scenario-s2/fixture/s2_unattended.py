@@ -75,6 +75,15 @@ for name, value in {
 }.items():
     os.environ[name] = value
 
+# S2 check 3c only, owner decision #638 7680610686: point the backend's existing OpenAI client at the
+# loopback stand-in (s2_stand_in_model.py) with the SDK's own settings. The key is a placeholder, not a key.
+STAND_IN = None
+if os.environ.get("S2_STAND_IN_MODEL") == "1":
+    import s2_stand_in_model
+    STAND_IN = s2_stand_in_model.StandIn()
+    os.environ["OPENAI_BASE_URL"] = STAND_IN.base_url
+    os.environ["OPENAI_API_KEY"] = "s2-stand-in-placeholder-not-a-key"
+
 from app.routers import connector_oauth, connectors, goals, marketplace, plays, workflows
 from app.routers.msp_program import router as msp_router
 from app.routers.org import organizations_router
@@ -188,6 +197,9 @@ def finish(message, code=0):
         "negative_control": _negative_control(),
         "prompts": {"user_messages_after_objective": 0},
         **({"research": RESEARCH} if RESEARCH else {}),
+        **({"stand_in_model": {"label": "harness stand-in; mechanics only; model judgement NOT RUN",
+                               "rule": "smallest record id among this run's read records (s2_stand_in_model.py R1-R5)",
+                               **STAND_IN.counts}} if globals().get("STAND_IN") else {}),
         **({"plan": PLAN} if PLAN else {}),
         **({"in_run_gate": GATE} if globals().get("GATE") else {}),
         **({"approvals": APPROVALS} if globals().get("APPROVALS") else {}),
