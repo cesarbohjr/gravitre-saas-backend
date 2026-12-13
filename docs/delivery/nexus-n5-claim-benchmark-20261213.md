@@ -48,7 +48,7 @@ The migration makes the claim round-robin across tenants. To qualify, it must re
 - **The cost is real but inside the preregistered bounds.** With many equal tenants (steady), the fair claim has about 13% less throughput and about 17% higher P99, because of its per-tenant scan. It costs nothing with one dominant tenant.
 - **Crash caveat (observed, not a threshold failure).** The fair claim mixes small tenants into every batch. A worker that dies therefore holds some small-tenant events, and they wait for the lease to expire before another worker reclaims them.
   - This happened in 2 of the 5 crash trials (small-tenant P99 1.00 s and 0.86 s), where the benchmark expires the lease immediately.
-  - In production they would wait for the real lease of 60 to 120 s.
+  - In production they would wait for the relay's real lease: `DomainEventRelay` defaults to 120 s, with batches of 50 (`backend/app/services/domain_events.py:168-169`). A graceful shutdown releases claimed events early (`release_domain_event`), so only a hard crash strands them.
   - The current claim behaves the same way for whichever events sit in the dead worker's batch. The fair claim simply makes small tenants more likely to be among them.
   - A shorter lease or a heartbeat would bound this. That is not part of this proposal.
 
