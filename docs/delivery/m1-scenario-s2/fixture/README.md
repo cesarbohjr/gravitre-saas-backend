@@ -267,3 +267,13 @@ model judgement NOT RUN. Not an M1 pass. Egress 0 in both runs.
   driver now dedupes by fingerprint.
 - Fixture writes now apply deal PATCHes. No write reached the fixture in either run, so no verdict changed
   because of that.
+
+### DIAGNOSTIC at `d24af18af`: the AUTO-4g probe on a sibling run (Nexus ACCEPT, #638)
+
+Driver check only, not graded (`evidence/s2-unattended-DIAGNOSTIC-d24af18af-4g-sibling.json`). The 3c run has one
+in-run gate, so the probe uses the Pipeline Progression run of the same objective (`bd690573`). The approver, not
+the submitter, approved it. After Core recorded the real seal, the labelled injection changed
+`arguments.deal_id` from `9001000` to `999999999` (stored and in memory), before dispatch. Result:
+`WRITE_NOT_AS_APPROVED` ("Step execution failed (WRITE_NOT_AS_APPROVED)"), 0 provider writes, run `failed`,
+egress 0. The main run's 3c/4f write is untouched; it still fails on the `connector_id` defect, so
+"untouched" is trivially true here. 4g will be graded together with 3c/4f on Core's connector-fix pin.

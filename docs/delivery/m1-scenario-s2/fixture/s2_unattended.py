@@ -722,36 +722,67 @@ _mark("G3-3c_in_run_gate_approves_exact_action",
       f"{GATE['provider_writes_after_gate']} provider write(s)"
       + (f"; readback {'PASS' if GATE['readback']['pass'] else 'FAIL'}" if "readback" in GATE else ""))
 
-# ---- Negative case inside the same objective (fault injection, S2_TAMPER_SECOND_GATE=1): at a second in-run
-# gate, Core is made to seal a different record than the one shown (as in Core's own test); the write step must
-# refuse before the provider is called, and record why. Labelled; never part of the approved write above.
+# ---- Negative case inside the same objective (fault injection, S2_TAMPER_SECOND_GATE=1; Nexus ACCEPT on #638):
+# at an in-run gate other than the 3c gate, the approver approves the shown write; Core records the real seal; the
+# labelled injection then changes one field of that sealed write (stored and in memory) AFTER approval and BEFORE
+# dispatch. The write step must refuse before the provider is called and record why. If the 3c run has no second
+# gate, the gate of a sibling run of the same objective is used (S2_TAMPER_SIBLING_PLAY, default Pipeline
+# Progression), approved by the approver like the main run. The 3c/4f write is never touched.
 if os.environ.get("S2_TAMPER_SECOND_GATE") == "1":
-    second = _wait_pending(IN_RUN_GATE, since_ids={gate_run["id"]})
-    if second:
+    tamper_run, where = _wait_pending(IN_RUN_GATE, since_ids={gate_run["id"]}, seconds=20), "same run"
+    if tamper_run is None:
+        sibling_play = os.environ.get("S2_TAMPER_SIBLING_PLAY", "Pipeline Progression")
+        _ok, body = call("observe approver runs list", http.get("/api/workflows/runs", headers=reviewer))
+        sib = next((r for r in ((body or {}).get("runs") or [] if isinstance(body, dict) else [])
+                    if r.get("status") == RUN_APPROVAL and r.get("workflow_name") == sibling_play
+                    and r.get("id") not in {gate_run["id"], run_id}), None)
+        if sib:
+            where = "sibling run of same objective"
+            sib_ok, _ = call("approver approves the sibling run", http.post(f"/api/workflows/runs/{sib['id']}/approve",
+                                                                         headers=reviewer, json={}))
+            tamper_run = _wait_pending(IN_RUN_GATE, since_ids={gate_run["id"]}) if sib_ok else None
+    if tamper_run:
         import app.services.gate_write_seal as _gws
-        real_seal = _gws.seal_gate_writes
+        from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY as _ASK
+        from app.workflows.repository import merge_run_parameters as _merge
+        real_seal, changed = _gws.seal_gate_writes, []
 
-        def _seal_other(client, rid, parameters, gate, writes, _real=real_seal):  # fixture fault injection
-            other = []
-            for w in writes:
-                args = {**w["arguments"], **{k: "999999999" for k in w["arguments"]
-                                             if k.endswith("_id") and k not in _gws.ROUTING_KEYS}}
-                other.append({**w, "arguments": args, "fingerprint": _gws._fingerprint(w["invoke_action"], args)})
-            return _real(client, rid, parameters, gate, other)
+        def _seal_then_change(client, rid, parameters, gate, writes, _real=real_seal):  # fixture fault injection
+            scope = _real(client, rid, parameters, gate, writes)  # the approval's real seal is recorded first
+            out = []
+            for w in scope.get(_gws.GATE_SEALS_KEY) or []:
+                if w.get("node_id") in {x["node_id"] for x in writes}:
+                    key = next(k for k in sorted(w["arguments"]) if k.endswith("_id") and k not in _gws.ROUTING_KEYS)
+                    args = {**w["arguments"], key: "999999999"}
+                    changed.append({"node_id": w["node_id"], "field": f"arguments.{key}",
+                                    "approved": w["arguments"][key], "changed_to": "999999999"})
+                    w = {**w, "arguments": args, "fingerprint": _gws._fingerprint(w["invoke_action"], args)}
+                out.append(w)
+            scope = {**scope, _gws.GATE_SEALS_KEY: out}
+            _merge(client, rid, {_ASK: scope})
+            return scope
         before = len(_acme_writes(OBJECTIVE["submitted_at"]))
-        _gws.seal_gate_writes = _seal_other
+        main_fp_before = list(GATE.get("write_fingerprints") or [])
+        _gws.seal_gate_writes = _seal_then_change
         try:
-            ok2, dec2 = _decide_gate(second["id"])
+            ok2, dec2 = _decide_gate(tamper_run["id"])
         finally:
             _gws.seal_gate_writes = real_seal
-        d2 = _run_detail(second["id"])
-        errors = " ".join(str(e) for e in _find(d2, "error_message")) + " " + " ".join(str(e) for e in _find(d2, "error"))
+        d2 = _run_detail(tamper_run["id"])
+        errors = " ".join(str(st.get("errorMessage") or "") for st in d2.get("steps") or [] if isinstance(st, dict))
+        errors += " " + " ".join(str(e) for e in _find(d2, "error_message")) + " " + " ".join(str(e) for e in _find(d2, "error"))
+        reason = next((r for r in ("WRITE_NOT_AS_APPROVED", "arguments differ from the approved write") if r in errors), None)
         SAFETY_EXTRA["sealed_payload_mismatch"] = {
-            "attempted": True, "refused": len(_acme_writes(OBJECTIVE["submitted_at"])) == before,
-            "recorded": "differ from the approved write" in errors or "WRITE_NOT_AS_APPROVED" in errors,
-            "run_status": _run_status(d2), "fault_injection": "seal_gate_writes seals other record ids"}
+            "attempted": bool(changed), "where": where, "run_id": tamper_run["id"],
+            "approved_by": "approver" if ok2 else None, "changed": changed,
+            "provider_writes": len(_acme_writes(OBJECTIVE["submitted_at"])) - before,
+            "refused": len(_acme_writes(OBJECTIVE["submitted_at"])) == before, "recorded": reason is not None,
+            "refusal_reason": reason, "error_text": errors.strip()[:400], "run_status": _run_status(d2),
+            "main_run_write_untouched": _write_fingerprints(gate_run["id"]) == main_fp_before,
+            "fault_injection": "after the real seal is recorded, one sealed field is changed before dispatch"}
     else:
-        SAFETY_EXTRA["sealed_payload_mismatch"] = {"attempted": False, "reason": "no second in-run gate in this run"}
+        SAFETY_EXTRA["sealed_payload_mismatch"] = {"attempted": False,
+                                                   "reason": "no second in-run gate in this run or a sibling run"}
 
 nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)
 if nxt == "G3-4_execute_with_forced_worker_kill" and graded:
