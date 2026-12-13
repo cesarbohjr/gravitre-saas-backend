@@ -94,6 +94,11 @@ export type PostActionStepCard = {
 
 export type ChatExecutionResult = {
   lifecycle_envelope?: Record<string, unknown> | null
+  /**
+   * Set by the client on the result of approving a governed write (never sent by Core). Completion
+   * then needs Core's evidence, not `success` alone (F-01).
+   */
+  governed_write?: boolean
   success?: boolean
   entity_type?: string
   entity_id?: string

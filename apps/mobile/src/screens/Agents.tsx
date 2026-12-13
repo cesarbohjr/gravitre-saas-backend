@@ -38,7 +38,7 @@ export function agentStatus(status: string | null): { label: string; tone: strin
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-const ORDER: Record<Status, number> = { waiting: 0, running: 1, paused: 2, queued: 3, failed: 4, done: 5 }
+const ORDER: Record<Status, number> = { waiting: 0, running: 1, paused: 2, queued: 3, unconfirmed: 4, failed: 4, done: 5 }
 const sortJobs = (rows: Assignment[]) =>
   [...rows].sort((a, b) => ORDER[a.status] - ORDER[b.status] || (b.createdAt || "").localeCompare(a.createdAt || ""))
 

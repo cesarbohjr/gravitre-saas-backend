@@ -23,7 +23,7 @@ function matches(a: Assignment, f: Filter): boolean {
 }
 
 function rowLine(a: Assignment): string {
-  if (a.status === "done" || a.status === "failed") return a.outcome || ""
+  if (a.status === "done" || a.status === "failed" || a.status === "unconfirmed") return a.outcome || ""
   return progressLine(a)
 }
 

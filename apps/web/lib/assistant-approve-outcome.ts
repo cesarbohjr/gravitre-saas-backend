@@ -46,7 +46,8 @@ export function approveResultWithLifecycle(answer: ApproveAnswer): ChatExecution
   const result = answer.execution_result
   if (!result) return null
   const envelope = answer.task_state?.lifecycle_envelope ?? (result as { lifecycle_envelope?: unknown }).lifecycle_envelope
-  return { ...(result as ChatExecutionResult), lifecycle_envelope: envelope as Record<string, unknown> | undefined }
+  // Approving always concerns a governed write: completion needs Core's evidence (F-01).
+  return { ...(result as ChatExecutionResult), lifecycle_envelope: envelope as Record<string, unknown> | undefined, governed_write: true }
 }
 
 export function describeApproveAnswer(answer: ApproveAnswer): ApproveOutcome {
