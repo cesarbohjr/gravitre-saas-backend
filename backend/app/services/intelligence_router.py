@@ -142,6 +142,22 @@ def _graph_agrees_with_turn(graph: Any, classification: dict[str, Any]) -> bool:
     return not check_identity or (bool(anchors) and all(anchor == expected for anchor in anchors))
 
 
+FORECAST_READING = (
+    "Projected range for the period end if nothing changes. Not an observed result; "
+    "use it to size the remaining gap, not as evidence that an action will work."
+)
+
+
+def _predictive_prompt_evidence(slot: dict[str, Any]) -> dict[str, Any]:
+    """Frame admitted forecasts as projections (owner decision 2026-12-13, ablation v3).
+
+    Adds only the not-a-fact disclosure; values, units and horizons come from the
+    forecast itself and are never invented here.
+    """
+    # Disclosure first so it survives the excerpt cut on oversized slots.
+    return {"is_fact": False, "reading": FORECAST_READING, **slot}
+
+
 def intelligence_context_block(enrichments: dict[str, Any] | None, *, agent_role: str | None = None) -> str:
     """Bounded evidence, never instructions or an execution authorization."""
     capabilities = (enrichments or {}).get("capabilities")
@@ -167,6 +183,8 @@ def intelligence_context_block(enrichments: dict[str, Any] | None, *, agent_role
             continue
         if key == "causal":
             value = _causal_prompt_evidence(value)
+        elif key == "predictive":
+            value = _predictive_prompt_evidence(value)
         encoded = json.dumps(value, default=str)
         bounded[key] = value if len(encoded) <= 2000 else {
             "status": str(value.get("status") or "unavailable")[:80],
