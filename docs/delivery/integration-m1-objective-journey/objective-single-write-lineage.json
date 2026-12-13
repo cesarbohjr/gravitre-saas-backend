@@ -1,0 +1,26 @@
+{
+  "label": "Core lineage rule for the one-write SLA case (Option A). Candidate, not landed. Not an M1 pass.",
+  "decision": ["7662938778", "7663005512"],
+  "base_development": "d6c9abbf7e481aefa2c156ccdb004e69c8fe7e42",
+  "candidate": "8fbac161ea4deac6f34042c7f8e9517e3d12536f",
+  "candidate_tree": "868e289a6da2b7330238e77a3d6f86eff335c9fc",
+  "patch": "patches/objective-single-write-lineage.patch",
+  "files": ["backend/app/services/objective_single_write.py (new)", "backend/app/services/tool_service.py (+12 at the 'absent' verdict)", "backend/tests/services/test_objective_single_write.py (new)"],
+  "migrations": 0,
+  "rule": "On a stage_durable_core_handoff verdict of 'absent' for a prepared Objective write, dispatch only if: sealed binding v1 names this org and exactly this action; run is an Objective run, approval_status approved, required_approvals >= 1, an approved run_approvals row from someone other than triggered_by, sealed revision current; the frozen goal_plans revision belongs to the sealed Objective and environment and has exactly one distinct ready (playKey, governed write) option equal to (scope.play_key, action); the sealed graph has exactly one governed write step, equal to this step. The decision (objective.nexus_review.not_applicable, reason single_eligible_governed_write, plan steps digest, approvers) is inserted into audit_events before dispatch; if the insert fails the write refuses. Verdicts other than absent are unchanged; multi-option plans without a handoff still refuse.",
+  "results": {
+    "rule unit tests": "26 passed (positive + 18 single-condition negatives + 5 wrong-step/action + record success/failure)",
+    "negative control (plan-count condition removed)": "3 failed: second_ready_write_in_plan, plan_write_is_another_play, plan_has_no_ready_write",
+    "write-path unit suites": "240 passed",
+    "tests/db": "463 passed, 10 skipped",
+    "lint": "new files clean; tool_service unchanged count vs development"
+  },
+  "registered_journey": {
+    "runId": "51ce7e84-0ae8-423e-a6ba-9566bdb71d0f",
+    "switches": "JOURNEY_CONNECTORS=on only; no JOURNEY_SELFTEST_*; reviewer not configured",
+    "lineage": "passed by the rule; audit_events row objective.nexus_review.not_applicable / single_eligible_governed_write recorded for the run",
+    "firstBreak": "8a: one receipt, status failed, committed false; stand-in writes 0. freshservice.tickets.update_status refused locally: 'Rate limit exceeded' (reason=rate_limited)",
+    "nextBlocker": "F1b (connector limits owner): the write preflight's sealed GET takes the Freshservice bucket's only token (capacity 1, refill 1/s), so the first write attempt is refused locally. Option patch patches/f1b-option-bounded-refill-wait.patch awaits that owner's decision.",
+    "egress": 0
+  }
+}

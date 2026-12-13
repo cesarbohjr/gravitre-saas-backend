@@ -1,0 +1,412 @@
+From 8fbac161ea4deac6f34042c7f8e9517e3d12536f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 02:54:20 +0000
+Subject: [PATCH] fix(goals): let the plan's only governed write dispatch
+ without a Nexus handoff (Option A)
+
+A write from a prepared Objective needs an observed planner handoff, and only
+Nexus attestation writes one. A frozen plan with a single governed write has no
+2-5 option shortlist, so Nexus review does not apply and the approved write could
+never dispatch (issue #638 decision 7662938778, confirmed 7663005512).
+
+On an 'absent' lineage verdict the write may proceed only when the server verifies
+that the sealed binding names this org and action; the run is an approved Objective
+run needing at least one approval and holding one from someone other than the
+requester, with its sealed revision current; the frozen plan revision offers exactly
+one ready governed-write option, this Play and action; and the sealed graph has
+exactly one governed write step, this one. The decision is written to audit_events
+(objective.nexus_review.not_applicable) before dispatch; if that fails the write
+refuses. Multi-option plans without a handoff still refuse.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELQ4Ubux9VPXvSyDtEz
+---
+ .../app/services/objective_single_write.py    | 151 ++++++++++++++
+ backend/app/services/tool_service.py          |  13 +-
+ .../services/test_objective_single_write.py   | 192 ++++++++++++++++++
+ 3 files changed, 355 insertions(+), 1 deletion(-)
+ create mode 100644 backend/app/services/objective_single_write.py
+ create mode 100644 backend/tests/services/test_objective_single_write.py
+
+diff --git a/backend/app/services/objective_single_write.py b/backend/app/services/objective_single_write.py
+new file mode 100644
+index 000000000..8153f5961
+--- /dev/null
++++ b/backend/app/services/objective_single_write.py
+@@ -0,0 +1,151 @@
++"""Lineage rule for a prepared Objective whose frozen plan has exactly one governed write.
++
++A write from a prepared Objective (``_core_objective_binding`` in the run's sealed
++definition) normally needs an observed planner handoff for its step: Nexus reviews a
++2-5 option shortlist of the plan's governed writes and registers the handoff. A plan
++with only **one** governed write has no shortlist, so Nexus review does not apply and
++no handoff can ever exist (founder decision, issue #638 comments 7662938778 and
++7663005512: "N/A (one governed write in the catalog)", never a Nexus pass).
++
++This module decides that narrow case from server-side state only. It is **not** a
++fallback for an absent or failing reviewer. A multi-option plan with no handoff
++still refuses, whatever the reviewer's state. Every condition below must hold:
++
++* the sealed binding names this org, a scope, and exactly this write action;
++* the run is an Objective run, approved, requiring at least one approval, and holds
++  an approval from someone other than its requester; its sealed revision is current;
++* the frozen plan revision (``goal_plans``) belongs to the sealed Objective and
++  environment and offers exactly one distinct ready ``(playKey, governed write)``
++  option, which is this Play and this action (the reviewer's shortlist counting);
++* the run's sealed graph has exactly one governed write step, and it is this step.
++
++When it holds, :func:`record_single_write_exemption` writes the decision to
++``audit_events`` for the run before anything is dispatched. If that record cannot
++be written the caller refuses, so a waived lineage check is never silent.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++from typing import Any
++
++REASON = "single_eligible_governed_write"
++AUDIT_ACTION = "objective.nexus_review.not_applicable"
++
++
++def _rows(response: Any) -> list[dict[str, Any]]:
++    data = getattr(response, "data", None)
++    return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
++
++
++def _governed(action: Any) -> bool:
++    from app.services.catalog_write_authority import (
++        invoke_action_requires_write_approval,
++    )
++
++    return isinstance(action, str) and bool(action) and invoke_action_requires_write_approval(action)
++
++
++def plan_write_options(plan: dict[str, Any]) -> set[tuple[str, str]]:
++    """Distinct ready ``(playKey, governed write action)`` options in one frozen plan revision."""
++    options: set[tuple[str, str]] = set()
++    for step in plan.get("proposed_steps") or []:
++        if not isinstance(step, dict) or step.get("status") != "ready" or not step.get("playKey"):
++            continue
++        actions = step.get("capabilityActions") if isinstance(step.get("capabilityActions"), dict) else {}
++        options.update((str(step["playKey"]), a) for a in actions.values() if _governed(a))
++    return options
++
++
++def _graph_writes(definition: dict[str, Any]) -> list[tuple[str, str]]:
++    from app.services.canvas_write_gate import (
++        _invoke_action_from_step,
++        _iter_definition_steps,
++    )
++
++    seen: dict[str, str] = {}
++    for step in _iter_definition_steps(definition):
++        action = _invoke_action_from_step(step)
++        if _governed(action):
++            seen.setdefault(str(step.get("id") or ""), str(action))
++    return list(seen.items())
++
++
++def single_write_exemption(client: Any, org_id: str, run_row: dict[str, Any] | None, *,
++                           run_id: str, step_key: str, action: str) -> dict[str, Any] | None:
++    """The evidence that this write is the plan's only governed write, or None (keep refusing)."""
++    from app.services.objective_review_eligibility import (
++        is_objective_run,
++        objective_revision_current,
++    )
++
++    if not isinstance(run_row, dict) or not run_id or not step_key or not _governed(action):
++        return None
++    definition = run_row.get("definition_snapshot")
++    marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
++    scope = marker.get("scope") if isinstance(marker, dict) else None
++    if (not isinstance(scope, dict) or marker.get("version") != 1 or marker.get("action") != action
++            or str(scope.get("org_id") or "") != str(org_id)):
++        return None
++    objective_id, revision_id = str(scope.get("objective_id") or ""), str(scope.get("revision_id") or "")
++    environment_id, play_key = str(scope.get("environment_id") or ""), str(scope.get("play_key") or "")
++    if not (objective_id and revision_id and environment_id and play_key):
++        return None
++
++    # Separate human approval: approved, at least one required, from someone other than the requester.
++    if (not is_objective_run(run_row) or str(run_row.get("approval_status") or "").lower() != "approved"
++            or int(run_row.get("required_approvals") or 0) < 1):
++        return None
++    runs = _rows(client.table("workflow_runs").select("id,org_id,triggered_by")
++                 .eq("id", run_id).eq("org_id", org_id).limit(2).execute())
++    if len(runs) != 1:
++        return None
++    requester = str(runs[0].get("triggered_by") or "")
++    approvals = _rows(client.table("run_approvals").select("approver_id,status").eq("run_id", run_id).execute())
++    reviewers = sorted({str(a.get("approver_id")) for a in approvals
++                        if a.get("status") == "approved" and a.get("approver_id")
++                        and str(a.get("approver_id")) != requester})
++    if not requester or not reviewers:
++        return None
++    if not objective_revision_current(client, org_id, run_row):
++        return None
++
++    # The frozen plan: this Objective and environment, exactly one governed write option, and it is this one.
++    plans = _rows(client.table("goal_plans").select("id,org_id,goal_id,proposed_steps,estimated_impact")
++                  .eq("id", revision_id).eq("org_id", org_id).limit(2).execute())
++    if len(plans) != 1 or str(plans[0].get("goal_id") or "") != objective_id:
++        return None
++    plan = plans[0]
++    impact = plan.get("estimated_impact") if isinstance(plan.get("estimated_impact"), dict) else {}
++    if str(impact.get("environmentId") or "") != environment_id:
++        return None
++    if plan_write_options(plan) != {(play_key, action)}:
++        return None
++
++    # The sealed graph: exactly one governed write step, and it is the step being dispatched.
++    if _graph_writes(definition) != [(step_key, action)]:
++        return None
++
++    digest = hashlib.sha256(json.dumps(
++        ["plan-steps/v1", revision_id, plan.get("proposed_steps")], sort_keys=True, default=str,
++    ).encode()).hexdigest()
++    return {"reason": REASON, "objective_id": objective_id, "revision_id": revision_id,
++            "environment_id": environment_id, "play_key": play_key, "action": action,
++            "step_key": step_key, "run_id": run_id, "approvers": reviewers, "plan_steps_digest": digest,
++            "nexus_review": "not_applicable"}
++
++
++def record_single_write_exemption(client: Any, org_id: str, actor_id: str | None,
++                                  exemption: dict[str, Any]) -> bool:
++    """Record the decision on the run before dispatch. False if it could not be written (caller refuses)."""
++    actor = str(actor_id or "") or (exemption.get("approvers") or [""])[0]
++    if not actor:
++        return False
++    try:
++        client.table("audit_events").insert({
++            "org_id": org_id, "action": AUDIT_ACTION, "resource_type": "workflow_run",
++            "resource_id": exemption["run_id"], "actor_id": actor, "metadata": exemption,
++        }).execute()
++    except Exception:  # noqa: BLE001 - an unrecorded waiver must not dispatch
++        return False
++    return True
+diff --git a/backend/app/services/tool_service.py b/backend/app/services/tool_service.py
+index bae427b8c..5c3af601a 100644
+--- a/backend/app/services/tool_service.py
++++ b/backend/app/services/tool_service.py
+@@ -5400,7 +5400,18 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
+                     "p_action_key": action, "p_write_key": write_idempotency_key,
+                 }).execute().data
+                 if prepared_lineage_required and verdict == "absent":
+-                    raise WriteIdempotencyUnavailable("Prepared Objective has no observed step lineage")
++                    # Only the plan's sole governed write may go ahead without a handoff (Nexus review
++                    # does not apply to it), and only once that decision is recorded on the run.
++                    from app.services.objective_single_write import (
++                        record_single_write_exemption,
++                        single_write_exemption,
++                    )
++                    exemption = single_write_exemption(
++                        ctx.client, ctx.org_id, run_row,
++                        run_id=str(ctx.run_id), step_key=str(ctx.step_id), action=action)
++                    if exemption is None or not record_single_write_exemption(
++                            ctx.client, ctx.org_id, ctx.actor_id, exemption):
++                        raise WriteIdempotencyUnavailable("Prepared Objective has no observed step lineage")
+                 if verdict not in ("absent", "staged", "duplicate"):
+                     raise WriteIdempotencyUnavailable("Scoped planner lineage did not match the governed step")
+             claim = claim_approved_autonomous_write(
+diff --git a/backend/tests/services/test_objective_single_write.py b/backend/tests/services/test_objective_single_write.py
+new file mode 100644
+index 000000000..f8bc7f9a6
+--- /dev/null
++++ b/backend/tests/services/test_objective_single_write.py
+@@ -0,0 +1,192 @@
++"""The one-governed-write lineage rule (founder Option A for the SLA Objective).
++
++Each negative changes exactly one condition from the positive case and must leave
++the write refused (``single_write_exemption`` returns None).
++"""
++from __future__ import annotations
++
++import copy
++from types import SimpleNamespace
++
++import pytest
++
++from app.services import objective_single_write as rule
++
++ORG, RUN, OBJ, REV, ENV = "org-1", "run-1", "obj-1", "rev-2", "env-1"
++REQUESTER, REVIEWER = "user-requester", "user-reviewer"
++WRITE, READ, OTHER_WRITE = "freshservice.tickets.update_status", "freshservice.tickets.get", "hubspot.sequences.enroll"
++STEP = "sla-approved-status-update"
++
++
++class _Query:
++    def __init__(self, rows):
++        self._rows, self._filters = rows, []
++
++    def select(self, *_a):
++        return self
++
++    def eq(self, column, value):
++        self._filters.append((column, value))
++        return self
++
++    def limit(self, _n):
++        return self
++
++    def execute(self):
++        return SimpleNamespace(data=[r for r in self._rows if all(r.get(c) == v for c, v in self._filters)])
++
++
++class _Client:
++    def __init__(self, tables, fail_insert=False):
++        self.tables, self.inserted, self.fail_insert = tables, [], fail_insert
++
++    def table(self, name):
++        client = self
++
++        class T(_Query):
++            def insert(self, row):
++                if client.fail_insert:
++                    raise RuntimeError("audit unavailable")
++                client.inserted.append((name, row))
++                return SimpleNamespace(execute=lambda: SimpleNamespace(data=[row]))
++        return T(self.tables.get(name, []))
++
++
++def _definition(steps=None, action=WRITE):
++    return {
++        "steps": steps or [
++            {"id": "sla-ticket-context", "type": "invoke_tool", "config": {"action": READ}},
++            {"id": "sla-rescue-analyze", "type": "agent", "config": {}},
++            {"id": STEP, "type": "invoke_tool", "config": {"action": WRITE}},
++        ],
++        "_core_objective_binding": {
++            "version": 1, "action": action,
++            "scope": {"org_id": ORG, "environment_name": "production", "environment_id": ENV, "actor_id": REQUESTER,
++                      "objective_id": OBJ, "revision_id": REV, "play_key": "sla-rescue"},
++        },
++    }
++
++
++def _plan(extra_steps=()):
++    return {"id": REV, "org_id": ORG, "goal_id": OBJ, "estimated_impact": {"environmentId": ENV},
++            "proposed_steps": [
++                {"playKey": "sla-rescue", "status": "ready",
++                 "capabilityActions": {"read": READ, "write": WRITE}},
++                {"playKey": "client-communication-manager", "status": "needs_setup",
++                 "capabilityActions": {"write": OTHER_WRITE}},
++                *extra_steps]}
++
++
++def _world():
++    run_row = {"id": RUN, "status": "running", "approval_status": "approved", "required_approvals": 1,
++               "parameters": {"_core_objective_environment": ENV}, "definition_snapshot": _definition()}
++    tables = {
++        "workflow_runs": [{"id": RUN, "org_id": ORG, "triggered_by": REQUESTER}],
++        "run_approvals": [{"run_id": RUN, "approver_id": REVIEWER, "status": "approved"}],
++        "goal_plans": [_plan()],
++    }
++    return run_row, tables
++
++
++@pytest.fixture(autouse=True)
++def _current_revision(monkeypatch):
++    state = {"current": True}
++    monkeypatch.setattr("app.services.objective_review_eligibility.objective_revision_current",
++                        lambda *_a, **_k: state["current"])
++    return state
++
++
++def _decide(run_row, tables, **over):
++    args = {"run_id": RUN, "step_key": STEP, "action": WRITE, **over}
++    return rule.single_write_exemption(_Client(tables), ORG, run_row, **args)
++
++
++def test_the_plans_only_governed_write_is_exempt_with_evidence():
++    run_row, tables = _world()
++    got = _decide(run_row, tables)
++    assert got is not None
++    assert (got["reason"], got["nexus_review"], got["revision_id"], got["play_key"], got["action"], got["step_key"]) == (
++        "single_eligible_governed_write", "not_applicable", REV, "sla-rescue", WRITE, STEP)
++    assert got["approvers"] == [REVIEWER] and len(got["plan_steps_digest"]) == 64
++
++
++def _mutate(case, run_row, tables, state):
++    if case == "second_ready_write_in_plan":  # a genuine shortlist exists: Nexus applies, so no exemption
++        tables["goal_plans"] = [_plan([{"playKey": "lead-gen", "status": "ready",
++                                        "capabilityActions": {"write": OTHER_WRITE}}])]
++    elif case == "plan_write_is_another_play":
++        tables["goal_plans"][0]["proposed_steps"][0]["playKey"] = "other-play"
++    elif case == "plan_has_no_ready_write":
++        tables["goal_plans"][0]["proposed_steps"][0]["status"] = "needs_setup"
++    elif case == "plan_other_objective":
++        tables["goal_plans"][0]["goal_id"] = "obj-other"
++    elif case == "plan_other_environment":
++        tables["goal_plans"][0]["estimated_impact"] = {"environmentId": "env-other"}
++    elif case == "plan_missing":
++        tables["goal_plans"] = []
++    elif case == "binding_other_action":
++        run_row["definition_snapshot"] = _definition(action=OTHER_WRITE)
++    elif case == "binding_other_org":
++        run_row["definition_snapshot"]["_core_objective_binding"]["scope"]["org_id"] = "org-other"
++    elif case == "binding_missing":
++        run_row["definition_snapshot"].pop("_core_objective_binding")
++    elif case == "binding_version":
++        run_row["definition_snapshot"]["_core_objective_binding"]["version"] = 2
++    elif case == "not_approved":
++        run_row["approval_status"] = "pending_approval"
++    elif case == "zero_required_approvals":
++        run_row["required_approvals"] = 0
++    elif case == "not_objective_run":
++        run_row["parameters"] = {}
++    elif case == "only_requester_approved":
++        tables["run_approvals"] = [{"run_id": RUN, "approver_id": REQUESTER, "status": "approved"}]
++    elif case == "approval_not_approved":
++        tables["run_approvals"][0]["status"] = "rejected"
++    elif case == "run_other_org":
++        tables["workflow_runs"][0]["org_id"] = "org-other"
++    elif case == "revision_not_current":
++        state["current"] = False
++    elif case == "graph_two_writes":
++        steps = copy.deepcopy(run_row["definition_snapshot"]["steps"])
++        steps.append({"id": "extra-write", "type": "invoke_tool", "config": {"action": OTHER_WRITE}})
++        run_row["definition_snapshot"]["steps"] = steps
++    return {}
++
++
++@pytest.mark.parametrize("case", [
++    "second_ready_write_in_plan", "plan_write_is_another_play", "plan_has_no_ready_write", "plan_other_objective",
++    "plan_other_environment", "plan_missing", "binding_other_action", "binding_other_org", "binding_missing",
++    "binding_version", "not_approved", "zero_required_approvals", "not_objective_run", "only_requester_approved",
++    "approval_not_approved", "run_other_org", "revision_not_current", "graph_two_writes",
++])
++def test_each_condition_is_required(case, _current_revision):
++    run_row, tables = _world()
++    _mutate(case, run_row, tables, _current_revision)
++    assert _decide(run_row, tables) is None
++
++
++@pytest.mark.parametrize("over", [{"step_key": "sla-ticket-context"}, {"action": READ}, {"action": OTHER_WRITE},
++                                  {"run_id": ""}, {"step_key": ""}])
++def test_only_the_bound_write_step_itself(over):
++    run_row, tables = _world()
++    assert _decide(run_row, tables, **over) is None
++
++
++def test_an_unreadable_run_never_exempts():
++    _run_row, tables = _world()
++    assert _decide(None, tables) is None
++
++
++def test_record_writes_the_decision_on_the_run_or_reports_failure():
++    run_row, tables = _world()
++    exemption = _decide(run_row, tables)
++    client = _Client({})
++    assert rule.record_single_write_exemption(client, ORG, "actor-1", exemption) is True
++    (table, row), = client.inserted
++    assert table == "audit_events" and row["action"] == "objective.nexus_review.not_applicable"
++    assert row["resource_type"] == "workflow_run" and row["resource_id"] == RUN and row["metadata"] == exemption
++    # No acting user: the approving reviewer is recorded as the actor.
++    client = _Client({})
++    assert rule.record_single_write_exemption(client, ORG, None, exemption) is True
++    assert client.inserted[0][1]["actor_id"] == REVIEWER
++    assert rule.record_single_write_exemption(_Client({}, fail_insert=True), ORG, "actor-1", exemption) is False
+-- 
+2.43.0
+
