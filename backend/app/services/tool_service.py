@@ -10,7 +10,7 @@ from app.connectors.email import body_hash as _body_hash
 from app.connectors.email import extract_to_domain
 from app.connectors.email import send_email_smtp
 from app.connectors.email import subject_hash as _subject_hash
-from app.connectors.rate_limit import RateLimitError, enforce_rate_limit
+from app.connectors.rate_limit import RateLimitError, clear_connector_admission, enforce_rate_limit
 from app.connectors.repository import get_connector, get_connector_by_type, get_decrypted_secret
 from app.connectors.slack import (
     conversation_history,
@@ -5493,6 +5493,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     attempts = _invoke_attempt_budget(ctx, action)
     for attempt in range(attempts):
         started = time.perf_counter()
+        clear_connector_admission()
         try:
             if _is_write_invoke(action):
                 from app.workers.workflow_queue import assert_current_workflow_claim_live
@@ -5520,8 +5521,13 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                         raise ToolValidationError("This write is not the sealed Objective write",
                                                   code="prepared_binding_action_mismatch")
                     verify_freshservice_write_binding(ctx, params, prepared_binding)
+                # The local connector token is admission, not delivery: take it
+                # before the commit so a decline cannot strand a never-sent write
+                # as uncertain behind the committed-dispatch fence.
+                from app.services.managed_service_desk_tools import admit_write_before_dispatch
                 from app.services.write_invoke_idempotency import commit_run_write_dispatch
 
+                admit_write_before_dispatch(ctx, action, params, executor)
                 dispatch = commit_run_write_dispatch(
                     ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,
                     idempotency_key=write_idempotency_key,
@@ -5707,6 +5713,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             if attempt < len(_RETRY_BACKOFF_SEC):
                 time.sleep(_RETRY_BACKOFF_SEC[attempt])
 
+    clear_connector_admission()
     if write_idempotency_key and idempotency_enabled and last_error is not None:
         from app.services.write_invoke_idempotency import finalize_write_invoke
 

@@ -91,10 +91,10 @@
 | Shared APIs and brand | Done: Core's APIs, native iOS/Android design slices 1–6, Dec 10 screens, splash |
 | Secure sign-in and session storage | iOS done (S256 handoff, Keychain, revoke on sign-out). **Android Keystore: not done** (needs the SDK) |
 | Device permissions | Microphone: iOS done. Face ID: done (`9cfd80bc0`). **Android `RECORD_AUDIO`: not done** (SDK) |
-| Background, foreground, interruptions | Resume and sign-out-during-refresh tests: done. Talk stops in the background, on purpose. **Native interruption handling (calls, Siri, route changes): not started** (D5) |
+| Background, foreground, interruptions | Resume and sign-out-during-refresh tests: done. Talk stops in the background, on purpose. Native interruption and route-change handling for Driving (D5): built behind the gate (`4940b7b9a`); **native compile and device runs: not run** |
 | Mobile voice | Talk (tap to talk): done. Hands-free: see Driving below |
 | Push and approvals where authorized | Approvals, with Face ID before Approve: done. **Push notifications: not started.** Settings shows "Soon". They need a Core push contract and authorization |
-| Deep links | Sign-in callback: done. **Links into an approval or assignment: not started** (Front can do this now) |
+| Deep links | Sign-in callback: done. Links into an approval or assignment: **done locally** (`51b40e03`, 2026-12-12), the desktop's `gravitre://open` format and rules; device run is checklist F5 |
 | Unreliable networks | Done locally: offline blocks decisions, unknown outcomes are held, nothing is retried blindly |
 | Distribution readiness on actual devices | **Not run.** → release owner: devices, signing, TestFlight / Play Console (D8, D9) |
 | Scope unsupported or gated capabilities explicitly | Done: "Soon" rows, Driving gated, A1 recorded as having no eligible category |
@@ -104,11 +104,11 @@
 | Requirement | Where it stands |
 |---|---|
 | Start, conduct, interrupt and end voice-only, without the screen | Screens (layout), state mapping and the session client for Voice's socket: done behind the gate. **Activation: blocked** until the server enforces waiting-only approvals (Voice + Core) and the token transport is agreed |
-| Vehicle audio routing (Bluetooth, CarPlay audio) | **Not started.** Native audio-session plugin (D4) — Front |
+| Vehicle audio routing (Bluetooth, CarPlay audio) | Native audio-session plugin (D4) built behind the gate (`4940b7b9a`); page side tested here. **Native compile and car runs: not run** (Mac / Android SDK, release owner) |
 | Auto-save to existing history, with date/time, title, resume | Client done (Core conversations). The `"mobile"` origin waits for Core's migration and release. Spoken-turn persistence: Core to confirm |
 | Resume across surfaces | "Continue by talking": done. Voice "resume my last one": needs Voice, Core and Nexus (D3) |
 | Optional transcript, summary and follow-ups when parked | Transcript: the history already shows it. **Summary and follow-ups: not started.** Needs a Nexus or Core field |
-| **Disclose auto-saving, consent, retention/deletion/export** | **Not started.** Front can build the disclosure and consent screen. Retention, deletion and export → Core |
+| **Disclose auto-saving, consent, retention/deletion/export** | Disclosure and consent screen built behind the gate (`6813f40b2`). It shows only Core's answer about what is kept and keeps Driving off without it. Retention, deletion and export, and a Core consent record → **Core** |
 | No raw audio or proprietary content silently stored | Front stores none. Server side → Core to confirm |
 | Real iOS/Android device and car-audio tests | **Not run** → release owner (D8) |
 | Locked phone | **Blocked: founder and security decision** (D6: audio background mode, Keychain after-first-unlock) |
@@ -125,10 +125,10 @@
 
 ## What Front can still do now, without anyone
 
-1. Add FRONT-002 map rows for the phone's Dec 10 screens, Face ID and the theme picker.
-2. Phone deep links into an approval or assignment (`gravitre://`), following the desktop's link rules.
-3. Driving disclosure and consent screen (auto-saving, what is kept), behind the gate. The wording is checked against Core's answer on retention.
-4. Native audio-session plugin (D4/D5), built and unit-tested to the extent possible without a device.
+1. ~~Add FRONT-002 map rows for the phone's Dec 10 screens, Face ID and the theme picker.~~ Done 2026-12-12 in the phone capability table of `FRONT_MASTER_PLAN_STATUS.md` (local evidence only).
+2. ~~Phone deep links into an approval or assignment (`gravitre://`), following the desktop's link rules.~~ Done locally, `51b40e03` (2026-12-12).
+3. ~~Driving disclosure and consent screen (auto-saving, what is kept), behind the gate. The wording is checked against Core's answer on retention.~~ Built locally behind the gate, `6813f40b2` (2026-12-12). Everything about what Gravitre keeps comes from Core's answer (`DrivingPolicy`, field names proposed by Front for Core to confirm). Without that answer the screen keeps Driving mode off.
+4. ~~Native audio-session plugin (D4/D5), built and unit-tested to the extent possible without a device.~~ Built behind the gate, `4940b7b9a` (2026-12-12). The page side and the Rust crate are tested; the Swift and Kotlin code still has to be compiled on a Mac or with the Android SDK, then device runs (checklist F7).
 
 ## What Front needs from others
 

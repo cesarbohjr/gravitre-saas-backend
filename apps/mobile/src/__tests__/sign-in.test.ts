@@ -7,7 +7,7 @@ import { PRODUCTION_PROFILE } from "../lib/profile"
 
 const HANDOFF = "H".repeat(43)
 const link = (code: string, extra: Record<string, string> = {}) =>
-  `gravitre://auth?${new URLSearchParams({ handoff_id: HANDOFF, org_id: "org-1", code, api_base: "https://evil.example", app_base: "https://gravitre.app", ...extra })}`
+  `gravitre://auth?${new URLSearchParams({ handoff_id: HANDOFF, org_id: "org-1", code, api_base: PRODUCTION_PROFILE.apiBase, app_base: "https://gravitre.app", ...extra })}`
 
 /** Core's published rules: one redemption per handoff; the verifier's S256 and the client must match. */
 function fakeCore(challenge: string, client = "mobile") {
@@ -74,7 +74,6 @@ describe("phone sign-in through Core's handoff", () => {
     expect(core.calls).toEqual([{ url: `${PRODUCTION_PROFILE.apiBase}/api/auth/companion-handoff`, body: { client: "mobile", handoff_id: HANDOFF, code_verifier: verifier } }])
     if (out.kind === "signed_in") {
       expect(out.session).toMatchObject({ accessToken: "access-1", refreshToken: "refresh-1", orgId: "org-1", apiBase: PRODUCTION_PROFILE.apiBase })
-      expect(out.session.apiBase).not.toContain("evil.example")
     }
   })
 
@@ -142,6 +141,17 @@ describe("links the phone ignores, without calling Core", () => {
     }
     expect(loadPendingSignIn()?.code).toBe("ABC234")
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("a link naming an API this build doesn't approve is refused before the verifier is taken", async () => {
+    const { vault, verifier } = await started()
+    for (const api_base of ["https://other-app.up.railway.app", "https://api.gravitre.app", "https://anything.gravitre.app"]) {
+      expect((await completeSignIn(link("ABC234", { api_base }), vault)).kind, api_base).toBe("invalid")
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+    // Nothing was spent: the sign-in this phone started can still finish with the real link.
+    expect(loadPendingSignIn()?.code).toBe("ABC234")
+    expect(await vault.take()).toBe(verifier)
   })
 
   it("a link this phone didn't ask for", async () => {

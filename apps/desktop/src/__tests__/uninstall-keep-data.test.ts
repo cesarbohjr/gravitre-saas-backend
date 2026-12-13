@@ -41,7 +41,7 @@ const TOKENS = {
   [QA]: { accessToken: "synthetic-qa-access", refreshToken: "synthetic-qa-refresh" },
 }
 const SESSIONS = {
-  [PROD]: { ...TOKENS[PROD], orgId: "org_synthetic_prod", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app", expiresAt: null },
+  [PROD]: { ...TOKENS[PROD], orgId: "org_synthetic_prod", environment: "production", apiBase: "https://gravitre-saas-backend-production.up.railway.app", appBase: "https://gravitre.app", expiresAt: null },
   [QA]: { ...TOKENS[QA], orgId: "org_synthetic_qa", environment: "production", apiBase: "https://qa-api.gravitre.app", appBase: "https://qa.gravitre.app", expiresAt: null },
 }
 const QA_PROFILE = { name: "qa" as const, scheme: "gravitre-qa", apiBase: SESSIONS[QA].apiBase, appBase: SESSIONS[QA].appBase, releaseFeed: "https://qa.gravitre.app/desktop/latest.json" }

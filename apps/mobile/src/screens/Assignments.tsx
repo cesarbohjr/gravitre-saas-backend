@@ -9,6 +9,7 @@ import { onConnectivity, onResume } from "../lib/lifecycle"
 import { Icon } from "../ui/icons"
 import { RejectSheet } from "../ui/RejectSheet"
 import type { ConfirmApprove } from "../lib/approval-lock"
+import { LINK_ASSIGNMENT_GONE } from "../lib/open-link"
 
 const REASON_MAX = 500
 
@@ -20,6 +21,9 @@ type Props = {
   confirmApprove: ConfirmApprove
   initiallyOnline?: boolean
   openWeb?: (path: string) => void
+  /** An assignment a link pointed at: opened once the list is read, or the screen says it isn't there. */
+  openFirst?: string | null
+  onOpened?: () => void
 }
 
 /** Waiting for a person first, then what's running, then the rest, newest first within each. */
@@ -31,7 +35,7 @@ const sortRows = (rows: Assignment[]) =>
  * Assignments from Core's own list, pinned to the signed-in workspace. Decisions are taken from an
  * assignment's detail, never from the list, and follow the same one-request rules as approvals.
  */
-export function Assignments({ api, jobScope, stillCurrent, confirmApprove, initiallyOnline, openWeb = () => {} }: Props) {
+export function Assignments({ api, jobScope, stillCurrent, confirmApprove, initiallyOnline, openWeb = () => {}, openFirst = null, onOpened }: Props) {
   const [rows, setRows] = useState<Assignment[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [online, setOnline] = useState(initiallyOnline ?? navigator.onLine)
@@ -67,6 +71,19 @@ export function Assignments({ api, jobScope, stillCurrent, confirmApprove, initi
       if (stillCurrent() && caps) setCanApprove(caps.capabilities.includes("approve_writes"))
     }).catch(() => {})
   }, [api, stillCurrent])
+
+  // A link opens only the assignment it names, and only from Core's own list.
+  const opened = useRef(onOpened)
+  opened.current = onOpened
+  useEffect(() => {
+    if (!openFirst || rows === null) return
+    if (rows.some((a) => a.id === openFirst)) {
+      setMessage(null)
+      setRejecting(false)
+      setOpenId(openFirst)
+    } else setMessage({ tone: "error", text: LINK_ASSIGNMENT_GONE })
+    opened.current?.()
+  }, [openFirst, rows])
 
   const open = rows?.find((a) => a.id === openId) ?? null
 

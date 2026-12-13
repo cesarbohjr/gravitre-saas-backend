@@ -54,7 +54,6 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
   const stateRef = useRef(state)
   stateRef.current = state
   const recorder = useRef<MediaRecorder | null>(null)
-  const chunks = useRef<Blob[]>([])
   const stream = useRef<MediaStream | null>(null)
   const audio = useRef<HTMLAudioElement | null>(null)
   const convRef = useRef<string | null>(null)
@@ -113,9 +112,13 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
   /** Stops recording without sending what was recorded. */
   const dropRecording = () => {
     capture.current++
-    if (recorder.current?.state === "recording") {
-      recorder.current.onstop = () => releaseMic()
-      recorder.current.stop()
+    const rec = recorder.current
+    recorder.current = null
+    if (rec?.state === "recording") {
+      // Its events may still arrive after a newer capture starts: they belong to nobody now.
+      rec.ondataavailable = null
+      rec.onstop = null
+      rec.stop()
     }
     releaseMic()
   }
@@ -239,13 +242,16 @@ export function Voice({ api, stillCurrent, openApprovals, initiallyOnline, conti
       }
       const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t))
       const rec = new MediaRecorder(media, type ? { mimeType: type } : undefined)
-      chunks.current = []
+      // This capture's own samples: a late event from an earlier recorder can't add to them.
+      const own: Blob[] = []
       rec.ondataavailable = (e) => {
-        if (e.data.size) chunks.current.push(e.data)
+        if (e.data.size) own.push(e.data)
       }
       rec.onstop = () => {
+        if (recorder.current !== rec) return
+        recorder.current = null
         releaseMic()
-        const blob = new Blob(chunks.current, { type: rec.mimeType || type || "audio/webm" })
+        const blob = new Blob(own, { type: rec.mimeType || type || "audio/webm" })
         if (blob.size < 1200) {
           setReason(VOICE_TOO_SHORT)
           setState("idle")

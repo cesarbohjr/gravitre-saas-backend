@@ -1,4 +1,4 @@
-import { isAllowedBase, type DesktopSession } from "./session"
+import { isApprovedApiBase, isApprovedAppBase, type DesktopSession, type OriginOptions } from "./session"
 import type { DesktopProfile } from "./profile"
 
 /**
@@ -37,8 +37,10 @@ export type HandoffLink = { handoffId: string; code: string; orgId: string; envi
  * gravitre://auth (gravitre-qa://auth in a QA build)?handoff_id&code&org_id&environment&api_base&app_base.
  * Each build answers only its own scheme. A link that carries a token is refused outright: the
  * apps no longer take sessions from a URL. A QA build keeps its own origins whatever the link says.
+ * A production link that names an API other than the build profile's is refused, so nothing is
+ * redeemed or sent there; an unknown web-app origin falls back to the profile's (it is never sent tokens).
  */
-export function parseHandoffLink(url: string, profile: DesktopProfile): HandoffLink | null {
+export function parseHandoffLink(url: string, profile: DesktopProfile, opts: OriginOptions = {}): HandoffLink | null {
   try {
     const parsed = new URL(url)
     if (parsed.protocol !== `${profile.scheme}:`) return null
@@ -49,14 +51,16 @@ export function parseHandoffLink(url: string, profile: DesktopProfile): HandoffL
     const handoffId = q.get("handoff_id") || ""
     const orgId = q.get("org_id") || ""
     if (!HANDOFF_ID.test(handoffId) || !orgId) return null
-    const pick = (value: string | null, fallback: string) => (value && isAllowedBase(value) ? value : fallback)
+    const api = q.get("api_base")
+    if (profile.name !== "qa" && api && !isApprovedApiBase(api, profile, opts)) return null
+    const app = q.get("app_base")
     return {
       handoffId,
       code: (q.get("code") || "").toUpperCase().replace(/\s+/g, ""),
       orgId,
       environment: q.get("environment") || "production",
-      apiBase: profile.name === "qa" ? profile.apiBase : pick(q.get("api_base"), profile.apiBase),
-      appBase: profile.name === "qa" ? profile.appBase : pick(q.get("app_base"), profile.appBase),
+      apiBase: profile.name === "qa" ? profile.apiBase : api || profile.apiBase,
+      appBase: profile.name === "qa" || !app || !isApprovedAppBase(app, profile, opts) ? profile.appBase : app,
     }
   } catch {
     return null
@@ -72,7 +76,12 @@ export type Redemption =
   /** No usable answer. Never retried: a second try could only meet a spent handoff. */
   | { kind: "failed" }
 
-export async function redeemHandoff(link: HandoffLink, verifier: string, client: "desktop" | "mobile"): Promise<Redemption> {
+/**
+ * Redeems only at an API this build approves: anything else fails here, before the verifier or
+ * handoff id leaves the app (parseHandoffLink already refuses such links; this is the second check).
+ */
+export async function redeemHandoff(link: HandoffLink, verifier: string, client: "desktop" | "mobile", profile: DesktopProfile, opts: OriginOptions = {}): Promise<Redemption> {
+  if (!isApprovedApiBase(link.apiBase, profile, opts)) return { kind: "failed" }
   let res: Response
   try {
     res = await fetch(`${link.apiBase}/api/auth/companion-handoff`, {

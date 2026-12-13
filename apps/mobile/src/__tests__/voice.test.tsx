@@ -37,10 +37,22 @@ class FakeRecorder {
   start() { this.state = "recording" }
   stop() {
     this.state = "inactive"
-    this.ondataavailable?.({ data: new Blob([new Uint8Array(recorded)]) })
-    setTimeout(() => this.onstop?.(), 0)
+    const data = new Blob([new Uint8Array(recorded)])
+    // Like a real recorder, events reach whatever handler is set when they're delivered.
+    const deliver = () => {
+      this.ondataavailable?.({ data })
+      this.onstop?.()
+    }
+    if (holdEvents) queued.push(deliver)
+    else {
+      this.ondataavailable?.({ data })
+      setTimeout(() => this.onstop?.(), 0)
+    }
   }
 }
+/** When set, a stopped recorder's dataavailable/stop events wait in `queued` until the test delivers them. */
+let holdEvents = false
+let queued: Array<() => void> = []
 
 class FakeAudio {
   src: string
@@ -73,6 +85,8 @@ describe("Voice on the phone", () => {
     played = []
     micStopped = 0
     recorders = []
+    holdEvents = false
+    queued = []
     host = document.createElement("div")
     document.body.append(host)
     root = createRoot(host)
@@ -314,6 +328,39 @@ describe("Voice on the phone", () => {
     expect(played).toEqual([])
   })
 
+  it("late recorder events from a discarded capture can't stop, feed or send a newer capture", async () => {
+    const api = fakeApi()
+    await render(api)
+    // Capture A: 3000 bytes, then discarded unsent by going to the background, its events still queued.
+    recorded = 3000
+    holdEvents = true
+    await talk()
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")))
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    await flush()
+    expect(queued).toHaveLength(1)
+
+    // Capture B starts, then A's late dataavailable and stop arrive.
+    recorded = 5000
+    await talk()
+    expect(host.textContent).toContain("Listening")
+    await act(async () => queued.shift()!())
+    await flush()
+    expect(tracks[1].stopped).toBe(false)
+    expect(recorders[1].state).toBe("recording")
+    expect(host.textContent).toContain("Listening")
+    expect(api.transcribe).not.toHaveBeenCalled()
+
+    // Control: B completes normally and sends only its own audio.
+    holdEvents = false
+    await send()
+    expect(api.transcribe).toHaveBeenCalledTimes(1)
+    expect(((api.transcribe.mock.calls[0] as unknown[])[0] as Blob).size).toBe(5000)
+    expect(api.chat).toHaveBeenCalledTimes(1)
+    expect(tracks[1].stopped).toBe(true)
+  })
+
   /** Holds the next microphone permission request until the test answers it with a fake stream. */
   const holdPermission = () => {
     let grant!: () => Promise<void>
@@ -397,7 +444,7 @@ describe("Talk in the app", () => {
       if (path === "/api/conversations") return Response.json({ conversations: [] })
       return Response.json({ approvals: [] })
     }))
-    const values = new Map([["session", JSON.stringify({ accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org-a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app" })]])
+    const values = new Map([["session", JSON.stringify({ accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org-a", environment: "production", apiBase: "https://gravitre-saas-backend-production.up.railway.app", appBase: "https://gravitre.app" })]])
     const store: SecureStore = { kind: "native", async get(n) { return values.get(n) ?? null }, async set(n, v) { values.set(n, v) }, async delete(n) { values.delete(n) } }
     const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     await act(async () => root.render(<App keeper={createSessionKeeper(store)} openWeb={async () => true} listenForLinks={() => () => {}} />))
@@ -430,7 +477,7 @@ describe("Talk in the app", () => {
       if (path === "/api/conversations/c9/messages") return Response.json({ messages: [{ id: "m1", role: "user", content: "Who is overdue?" }, { id: "m2", role: "assistant", content: "Three customers." }] })
       return Response.json({ approvals: [] })
     }))
-    const values = new Map([["session", JSON.stringify({ accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org-a", environment: "production", apiBase: "https://api.gravitre.app", appBase: "https://gravitre.app" })]])
+    const values = new Map([["session", JSON.stringify({ accessToken: "t", refreshToken: "r", expiresAt: null, orgId: "org-a", environment: "production", apiBase: "https://gravitre-saas-backend-production.up.railway.app", appBase: "https://gravitre.app" })]])
     const store: SecureStore = { kind: "native", async get(n) { return values.get(n) ?? null }, async set(n, v) { values.set(n, v) }, async delete(n) { values.delete(n) } }
     const flush = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)) })
     await act(async () => root.render(<App keeper={createSessionKeeper(store)} openWeb={async () => true} listenForLinks={() => () => {}} />))

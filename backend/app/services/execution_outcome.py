@@ -631,6 +631,32 @@ def _receipted_action_recorded(client: Any, org_id: str, run_id: str, receipt: d
     return False
 
 
+def _observed_recommendation(client: Any, org_id: str, run_id: str, receipt: Any) -> str | None:
+    """The attested recommendation behind this receipted write, or None.
+
+    Only a durable receipt can carry one, and the database decides whether the
+    run's handoff lineage proves it (``observed_recommendation_for_receipt``).
+    A failed or empty read records nothing: the ACTIONED row is written either
+    way, never with an inferred recommendation.
+    """
+    receipt_id = _uuid_or_none(receipt.get("receiptId")) if isinstance(receipt, dict) else None
+    if not receipt_id:
+        return None
+    try:
+        data = client.rpc("observed_recommendation_for_receipt", {
+            "p_org_id": org_id, "p_run_id": run_id, "p_receipt_id": receipt_id,
+        }).execute().data
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("observed_recommendation_read_failed org_id=%s run_id=%s error=%s", org_id, run_id, exc)
+        return None
+    if isinstance(data, list):
+        data = data[0] if len(data) == 1 else None
+    if isinstance(data, dict):
+        data = data.get("observed_recommendation_for_receipt")
+    value = str(data).strip() if isinstance(data, str) else ""
+    return value if 0 < len(value) <= 120 else None
+
+
 def _record_play_actioned_result(
     client: Any,
     event: ExecutionOutcomeEvent,
@@ -717,6 +743,8 @@ def _record_play_actioned_result(
                     # keeps the one ACTIONED row this receipt already has.
                     recorded += 1
                     continue
+            recommendation_id = _observed_recommendation(client, event.org_id, str(event.run_id),
+                                                         receipt_meta.get("governed_receipt"))
             result = PlayBusinessResult(
                 org_id=event.org_id,
                 play_key=play_key,
@@ -747,6 +775,7 @@ def _record_play_actioned_result(
                     "objective_id": play.get("objective_id"),
                     **receipt_meta,
                 },
+                recommendation_id=recommendation_id,
             )
             try:
                 record_play_business_result(client, result)

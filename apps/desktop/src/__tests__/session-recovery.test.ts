@@ -212,9 +212,13 @@ describe("load errors", () => {
 })
 
 describe("gravitre://auth deep links", () => {
-  it("rejects hosts outside Gravitre's and falls back to production", () => {
+  it("refuses a link naming another API; an unknown web-app origin falls back to production", () => {
+    expect(parseHandoffLink(
+      "gravitre://auth?handoff_id=HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH&org_id=o&code=abc%20def&api_base=https://evil.example.com",
+      PRODUCTION_PROFILE,
+    )).toBeNull()
     const link = parseHandoffLink(
-      "gravitre://auth?handoff_id=HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH&org_id=o&code=abc%20def&api_base=https://evil.example.com&app_base=http://gravitre.app",
+      "gravitre://auth?handoff_id=HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH&org_id=o&code=abc%20def&app_base=http://gravitre.app",
       PRODUCTION_PROFILE,
     )
     expect(link?.code).toBe("ABCDEF")

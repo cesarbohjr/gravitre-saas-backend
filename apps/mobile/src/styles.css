@@ -553,6 +553,10 @@ body:has(.detail-page) .screen { padding-bottom: 24px; }
 .drive-resume .ic { fill: currentColor; stroke: none; }
 .drive-end-quiet { height: 64px; border-radius: 32px; font-size: 20px; background: var(--s1); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06); }
 [data-platform="android"] .drive-end-quiet { background: var(--s3); box-shadow: none; }
+/* Driving disclosure (screens/DrivingConsent.tsx): existing rows and buttons, stacked, in thumb reach. */
+.drive-consent .drive-pill { align-self: flex-start; }
+.drive-consent-bar { display: grid; grid-template-columns: 1fr; gap: 12px; padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); }
+.drive-consent-bar .btn { height: 56px; border-radius: 28px; font-size: 18px; }
 .drive-page[data-state="paused"] .drive-orb-wrap { margin: 24px 0 12px; padding: 30px; }
 .drive-page[data-state="paused"] .drive-orb { width: 140px; height: 140px; }
 
