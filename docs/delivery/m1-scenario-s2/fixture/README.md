@@ -184,3 +184,26 @@ capability name. `is_f1_read_action("capability.crm.pipeline.read")` is False, s
 then resolves to `hubspot.deals.search`, which is an F1 read, and `read_preflight.enforce_invoke_preflight` refuses it
 for want of a bound proof. This is not the N4 dispatch fence: no write was reached. The behavior is unchanged
 from `d6ca059fc`; no earlier run got this far.
+
+### S2 rerun pinned to Core `5f02c1b67` (tree `c5da5b202`), graded
+
+This rerun used the same kept disposable stack. The updated `20261213150000` was re-applied in one transaction to that
+disposable DB only. Egress was 0 in both runs.
+
+PG tests at this pin (PostgREST required, 0 skipped):
+
+| Test | Result |
+|---|---|
+| `test_gate_seal_spend_postgrest_pg.py` | 2 passed |
+| `test_nexus_n4_cancel_fence_pg.py` | 1 passed |
+| `test_autonomous_full_dispatcher_pg.py` | 4 passed |
+
+- `../evidence/s2-unattended-5f02c1b67-act-with-approval.json`: the same outcome as the `82f6fd8a4` DIAGNOSTIC.
+  - G3-2 met: two Plays are `needs_member_input` (`DEAL_ID`, `CONTACT_ID`), and four request approval.
+  - The AUTO-4b probe is refused with HTTP 403.
+  - 3a met.
+  - **3b unmet:** the approved run fails `read-forecast` with `PREFLIGHT_REQUIRED`, with 0 reads and 0 write receipts.
+  - 3c and AUTO-1h/4e/4f/4g are NOT RUN.
+  - AUTO results: 6 PASS, 0 FAIL, 28 NOT RUN, 1 SUPERSEDED.
+  - There was no fence refusal, because no write was reached.
+- `../evidence/s2-unattended-5f02c1b67-observe-control.json`: the negative control PASSES.
