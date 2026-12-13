@@ -1009,7 +1009,11 @@ def plan_objective(
     environment_name: str = "production",
     settings: Any = None,
     constraints: dict[str, Any] | None = None,
+    list_reader: Any = None,
+    record_reader: Any = None,
 ) -> dict[str, Any]:
+    from app.services.objective_source_evidence import evidence_lines, source_evidence
+
     contract = build_objective_contract(
         client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints
     )
@@ -1022,6 +1026,13 @@ def plan_objective(
     evidence = strategy_evidence(org_id, contract.get("metricKey"), [r["playKey"] for r in resources], settings=settings)
     plan = recommend_plan(contract, resources, evidence=evidence)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
+    source = source_evidence(
+        client, org_id, contract.get("metricKey"), connected=context["connected"], settings=settings,
+        list_reader=list_reader, record_reader=record_reader,
+    )
+    summary_lines = summarize(contract, feasibility, plan).split("\n")
+    at = next((i + 1 for i, line in enumerate(summary_lines) if line.startswith("Baseline:")), len(summary_lines))
+    summary_lines[at:at] = evidence_lines(source)
     return {
         "_context": context,
         "contract": contract,
@@ -1036,7 +1047,8 @@ def plan_objective(
         "resources": resources,
         "feasibility": feasibility,
         "plan": plan,
-        "summary": summarize(contract, feasibility, plan),
+        "sourceEvidence": source,
+        "summary": "\n".join(summary_lines),
     }
 
 

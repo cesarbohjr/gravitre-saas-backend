@@ -20,8 +20,8 @@ The implementation, qualification and evidence lists below are kept separate. Th
 | ID | Gap | Status | Evidence / first remaining step | Owner |
 |---|---|---|---|---|
 | D01 | Goal intake | FIXED-BRANCH (partial) | `1a18ed3b3`: domain-taxonomy intake with explicit assumptions and no prompt synonyms. The S2 prompt, cash flow and marketing resolve. Hiring returns an honest "domain understood, no supported metric" answer. **Open:** IT downtime is still unclassified. The rule classifier is diluted by keyword count, and the catalog has no uptime metric (data). | Nexus |
-| D02 | CRM-history diagnosis during planning | OPEN | Next: run the existing router enrichments (`collect_execution_intelligence`) inside `plan_objective` and cite records | Nexus |
-| D03 | Research invoked during planning | OPEN | Same seam. Use the deterministic fixture source; no live provider | Nexus |
+| D02 | CRM-history diagnosis during planning | FIXED-BRANCH (partial) | `plan_objective` now reads the metric's system of record (`objective_source_evidence.py`). It uses the catalog list read for the census, the recipe's read action on the governed F1 path for each record, and the recipe's own contribution rule to score it. Facts carry record ids, estimates carry method and sample size, and unknowns are explicit (not connected, refused, empty, unreadable, sample cap). It picks the recipe whose system is connected and names no provider. **Open:** a dated trend, because catalog list reads are not date-scoped, so trend is reported as unknown | Nexus |
+| D03 | Research invoked during planning | OPEN | The source-of-record half is covered under D02. Still open: authorized external research in the same evidence packet (deterministic fixture source, no live provider) | Nexus |
 | D04 | Evidence-ranked alternatives | FIXED-BRANCH (partial) | `1a18ed3b3`: ranked by the verified-outcome ledger per metric, with evidence shown on each step. **Open:** reproducible calculations from CRM evidence (depends on D02) | Nexus |
 | D05 | Dated measurable target | OPEN | Propose baseline, goal value, start/end dates and measurement method | Nexus |
 | D06 | Compose Workflows, agents and Plays | OPEN | Discover saved workflows and agents through the shared registry | Nexus |
@@ -58,3 +58,7 @@ The implementation, qualification and evidence lists below are kept separate. Th
 2. **Core:** GOV-Q1, then D08, D11 profile proof and ID carry-through.
 3. **Nexus:** D02/D03 → D05 → D10 → D06, then D12.
 4. **Integration:** D07 reviewer wiring, the S2 fixture, and the unattended harness.
+
+## Pre-existing failures seen during D02 checks
+
+- `test_platform_execution_2_0_automated_acceptance.py::test_k_tool_success_then_business_outcome_biases_plan` and `test_platform_execution_2_0_klm_invariants.py::test_outcome_bias_ignores_tool_success` fail at `951d74687`, the development merge before any Nexus commit on this branch, with `assert 'business_metric_improved' in ''`. Not caused by D02. Owner to confirm.
