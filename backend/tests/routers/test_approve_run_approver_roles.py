@@ -63,3 +63,31 @@ def test_a_role_outside_the_runs_approver_roles_cannot_approve(approve, role, ro
 def test_a_selected_role_records_its_approval(approve, role, roles):
     with pytest.raises(_Recorded):
         approve(role, roles)
+
+
+# --- Front interface request 4: a revoked member is refused (403), not a server error ----------
+
+def test_a_member_revoked_after_the_page_loaded_gets_403_before_any_approval_is_recorded(approve, monkeypatch):
+    from app.workflows import policy
+
+    def gone(*_a, **_k):
+        raise policy.MembershipNotFound("User has no organization membership")
+
+    monkeypatch.setattr(wf, "get_user_role", gone)
+    monkeypatch.setattr(policy, "get_member_role", gone)
+    with pytest.raises(HTTPException) as exc:
+        approve("admin", ["admin"])  # insert_run_approval would raise _Recorded if reached
+    assert exc.value.status_code == 403 and exc.value.detail["code"] == "not_a_member"
+
+
+def test_another_role_resolution_failure_is_still_a_server_error(approve, monkeypatch):
+    from app.workflows import policy
+
+    def broken(*_a, **_k):
+        raise policy.PolicyResolutionError("Invalid or missing role: 'x'")
+
+    monkeypatch.setattr(wf, "get_user_role", broken)
+    monkeypatch.setattr(policy, "get_member_role", broken)
+    with pytest.raises(HTTPException) as exc:
+        approve("admin", ["admin"])
+    assert exc.value.status_code == 500

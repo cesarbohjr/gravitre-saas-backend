@@ -16,6 +16,10 @@ class PolicyResolutionError(Exception):
     """Raised when policy or role cannot be resolved."""
 
 
+class MembershipNotFound(PolicyResolutionError):
+    """The user has no membership in the org (e.g. it was revoked): a refusal, not a server error."""
+
+
 def resolve_policy(
     client: Client,
     org_id: str,
@@ -76,7 +80,7 @@ def get_user_role(client: Client, org_id: str, user_id: str) -> str:
         .execute()
     )
     if not r.data or len(r.data) == 0:
-        raise PolicyResolutionError("User has no organization membership")
+        raise MembershipNotFound("User has no organization membership")
     role = (r.data[0].get("role") or "").strip().lower()
     if not role or role not in ALLOWED_ROLES:
         raise PolicyResolutionError(f"Invalid or missing role: {role!r}; allowed: {ALLOWED_ROLES}")
@@ -100,7 +104,7 @@ def get_member_role(client: Client, org_id: str, user_id: str) -> str:
         .execute()
     )
     if not r.data:
-        raise PolicyResolutionError("User has no organization membership")
+        raise MembershipNotFound("User has no organization membership")
     role = (r.data[0].get("role") or "").strip().lower()
     if not is_org_member_role(role):
         raise PolicyResolutionError(f"Invalid or missing role: {role!r}")

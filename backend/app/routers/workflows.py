@@ -598,6 +598,18 @@ def _run_step_out(s: dict, interrupted: dict[str, str] | None = None) -> dict:
     }
 
 
+def _refuse_if_not_member(exc: Exception) -> None:
+    """A user who is no longer a member of the org (e.g. revoked after their page loaded) is
+    refused with 403 before any side effect, not a 500 role failure (Front interface request 4)."""
+    from app.workflows.policy import MembershipNotFound
+
+    if isinstance(exc, MembershipNotFound):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "not_a_member", "message": "You are no longer a member of this workspace."},
+        ) from exc
+
+
 @router.get("/{workflow_id}/nodes")
 def list_workflow_nodes_route(
     workflow_id: UUID,
@@ -1473,6 +1485,7 @@ def create_workflow_version_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("version_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from e
     if not can_manage_workflow_versions(role):
@@ -1566,6 +1579,7 @@ def activate_workflow_version_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("activate_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from e
     if not can_activate_workflow_version(role):
@@ -1654,6 +1668,7 @@ def promote_workflow_version_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("promote_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from e
     if not can_promote_workflow_version(role):
@@ -1837,6 +1852,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
     try:
         required_approvals, approver_roles = resolve_policy(client, org_id, workflow_id, "execute")
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("policy_resolution_failure org_id=%s workflow_id=%s error=%s stop_condition", org_id, workflow_id, e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1849,6 +1865,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
     try:
         get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("role_validation_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2389,6 +2406,7 @@ def _execute_workflow_with_context(
     try:
         required_approvals, approver_roles = resolve_policy(client, org_id, workflow_id, "execute")
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("policy_resolution_failure org_id=%s workflow_id=%s error=%s stop_condition", org_id, workflow_id, e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2400,6 +2418,7 @@ def _execute_workflow_with_context(
     try:
         get_user_role(client, org_id, actor_id)
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("role_validation_failure org_id=%s user_id=%s error=%s stop_condition", org_id, actor_id, e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2965,6 +2984,7 @@ async def approve_run(
     try:
         role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("approve_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -3190,6 +3210,7 @@ async def reject_run(
     try:
         role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("reject_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -3298,6 +3319,7 @@ def resume_graph_run(
     try:
         role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error(
             "resume_graph_role_failure org_id=%s user_id=%s error=%s stop_condition",
             org_id,
@@ -3363,6 +3385,7 @@ def _require_graph_approval_admin(
     try:
         role = widen_to_member_role(get_user_role, client, org_id, user_id)
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error(
             "approval_batch_role_failure org_id=%s user_id=%s error=%s stop_condition",
             org_id,
