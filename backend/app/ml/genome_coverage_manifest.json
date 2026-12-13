@@ -536,13 +536,15 @@
       "source": "app.services.contextual_understanding_service",
       "audited_state": "unverified",
       "decision_adapter": "app.services.intelligence_router:contextual",
-      "influence_evidence": [],
+      "influence_evidence": [
+        "app/ml/ablation/intelligence_result.json"
+      ],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.2889 CI [0.0, 0.5556], verdict inconclusive. The negative control was not no_value (instrument check unmet), so no verdict is certified."
     },
     {
       "id": "sentiment",
@@ -568,13 +570,15 @@
       "source": "app.services.correlational_causal_context",
       "audited_state": "unverified",
       "decision_adapter": "app.services.intelligence_router:causal",
-      "influence_evidence": [],
+      "influence_evidence": [
+        "app/ml/ablation/intelligence_result.json"
+      ],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.1017 CI [-0.1186, 0.322], verdict inconclusive. The negative control was not no_value (instrument check unmet), so no verdict is certified."
     },
     {
       "id": "temporal",
@@ -583,13 +587,15 @@
       "source": "app.services.contextual_understanding_service",
       "audited_state": "unverified",
       "decision_adapter": "app.services.intelligence_router:temporal",
-      "influence_evidence": [],
+      "influence_evidence": [
+        "app/ml/ablation/intelligence_result.json"
+      ],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.1528 CI [-0.0694, 0.375], verdict inconclusive. The negative control was not no_value (instrument check unmet), so no verdict is certified."
     },
     {
       "id": "relational",
@@ -598,13 +604,15 @@
       "source": "app.services.knowledge_graph_service",
       "audited_state": "unverified",
       "decision_adapter": "app.services.intelligence_router:relational",
-      "influence_evidence": [],
+      "influence_evidence": [
+        "app/ml/ablation/intelligence_result.json"
+      ],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.3378 CI [0.1351, 0.527], verdict contributes. The negative control was not no_value (instrument check unmet), so no verdict is certified."
     },
     {
       "id": "adaptive",
@@ -613,13 +621,15 @@
       "source": "app.services.adaptive_learning_service",
       "audited_state": "unverified",
       "decision_adapter": "app.services.intelligence_router:adaptive",
-      "influence_evidence": [],
+      "influence_evidence": [
+        "app/ml/ablation/intelligence_result.json"
+      ],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.5932 CI [0.3898, 0.7797], verdict contributes. The negative control was not no_value (instrument check unmet), so no verdict is certified."
     },
     {
       "id": "predictive",
@@ -628,13 +638,15 @@
       "source": "app.services.predictive_operations_engine",
       "audited_state": "unverified",
       "decision_adapter": "app.services.intelligence_router:predictive",
-      "influence_evidence": [],
+      "influence_evidence": [
+        "app/ml/ablation/intelligence_result.json"
+      ],
       "learning_disposition": "unverified",
       "learner": null,
       "runtime_callers": [],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured."
+      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence. Learning attribution: the route strategy key credited this slot whenever it held any dict, including timeout, provider_error and insufficient-data stubs; fixed so only delivered evidence is credited (app.services.learning_strategy_keys.enrichment_contributed; tests/services/test_nexus_strategy_key_attribution.py). Decision influence beyond prompt context and strategy segmentation is not yet measured. Live ablation 2026-12-13 (preregistered, synthetic): net preference 0.0984 CI [-0.1148, 0.3279], verdict inconclusive. The negative control was not no_value (instrument check unmet), so no verdict is certified."
     },
     {
       "id": "continuous_feedback_loops",
