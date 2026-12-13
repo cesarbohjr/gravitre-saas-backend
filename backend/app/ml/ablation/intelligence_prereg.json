@@ -1,0 +1,81 @@
+{
+  "id": "NEXUS-DG-001/router-intelligences/live-pairwise/v1",
+  "registered_at": "2026-12-13",
+  "decision": "workspace assistant answer: intelligence_context_block evidence fed to the production default chat model",
+  "components": [
+    "contextual",
+    "causal",
+    "temporal",
+    "relational",
+    "adaptive",
+    "predictive",
+    "control_identical_input"
+  ],
+  "component_notes": {
+    "each capability": "Ablated = that capability's slot removed from the real intelligence_context_block. An arm is scored only on cases where that capability carries informative evidence (not status-only).",
+    "control_identical_input": "Negative control: the ablated prompt is identical to the full prompt (a fresh generation). Expected verdict no_value; anything else means the judge or the generator noise breaks the instrument."
+  },
+  "not_measured": {
+    "sentiment": "Never runs on workspace surfaces (founder decision 2026-12-13); every chat surface is a workspace surface, so there is nothing to ablate."
+  },
+  "metric": "net_pairwise_preference",
+  "metric_definition": "Per case +1 if the blinded judge prefers the full answer in both A/B orders, -1 if it prefers the ablated answer in both, else 0. Arm score = mean; 95% CI by seeded bootstrap (2000 resamples).",
+  "cohort": "intelligence_cohort.json",
+  "cohort_sha256": "2fad62680971cc83f81b09507750929048b2408f67ac99e31976c1468a787ee1",
+  "cohort_generator": "scripts/generate_intelligence_ablation_cohort.py (seed 20261214, 120 synthetic cases, no customer, employee or HR data)",
+  "generator": {
+    "model": "gpt-4o-mini",
+    "why": "production default for unified chat turns (unified_turn_task_model_tier empty)",
+    "params": {
+      "temperature": 0,
+      "max_completion_tokens": 350,
+      "seed": 7
+    }
+  },
+  "judge": {
+    "model": "gpt-5.5",
+    "why": "stronger than the generator; blinded to which answer had full evidence; both orders",
+    "params": {
+      "reasoning_effort": "low",
+      "max_completion_tokens": 1500
+    }
+  },
+  "matched_budget": "Full and ablated answers use the same generator model, temperature, seed and token cap; every pair gets exactly two judge calls with the same cap.",
+  "thresholds": {
+    "min_cases": 100,
+    "min_cases_per_arm": 40,
+    "min_influence_rate": 0.1,
+    "min_quality_gain": 0.1,
+    "max_regression": 0.0
+  },
+  "verdict_rules": {
+    "contributes": "net >= min_quality_gain and CI low > 0",
+    "regresses": "net < 0 and CI high < 0",
+    "no_value": "CI inside (-min_quality_gain, +min_quality_gain)",
+    "inconclusive": "otherwise, or fewer than min_cases_per_arm cases"
+  },
+  "analysis_seed": 20261213,
+  "budget": {
+    "max_calls": 1800,
+    "max_usd": 25.0,
+    "note": "Hard stop before the next call once either limit is reached; a stopped run is reported as incomplete and gives no verdict upgrade."
+  },
+  "prices": {
+    "gpt-4o-mini": {
+      "input_per_mtok": 0.15,
+      "output_per_mtok": 0.6
+    },
+    "gpt-5.5": {
+      "input_per_mtok": 5.0,
+      "output_per_mtok": 40.0
+    }
+  },
+  "prices_note": "Conservative per-million-token assumptions used only to enforce the cap; actual billing is read from the provider dashboard by the owner.",
+  "hypothesis": "Each capability whose evidence is informative improves the answer by at least min_quality_gain net preference; the control shows no_value.",
+  "limitations": [
+    "Evidence is synthetic and fixture-shaped: this measures whether the prompt evidence helps the model answer, not the quality of the services that produce it.",
+    "A model judge is not a customer outcome; outcome lineage is still required before any manifest entry leaves BLOCKED."
+  ],
+  "synthetic": true,
+  "gateClosure": false
+}

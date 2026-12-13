@@ -1,0 +1,8499 @@
+{
+ "cases": [
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.35,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "CRM"
+      ],
+      "current_value": 78,
+      "metric": "overdue receivables",
+      "period": "this month",
+      "target_value": 304,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-000",
+   "question": "How should we reduce overdue receivables this month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 58,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.71
+       },
+       {
+        "samples": 8,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.55
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "billing",
+       "CRM"
+      ],
+      "current_value": 728,
+      "metric": "inbound leads",
+      "period": "this month",
+      "target_value": 863,
+      "unit": ""
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-001",
+   "question": "Which campaigns should we put more budget into next month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "flat",
+      "weekly_change_pct": 0.2
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-002",
+   "question": "What is driving late orders and what can we change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 384,
+      "forecast_low": 184,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "qualified pipeline"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": -9.8
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-003",
+   "question": "Which deals should the team focus on this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 15,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.21
+       },
+       {
+        "samples": 34,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.29
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.33,
+        "driver": "seasonal demand"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 491,
+      "forecast_low": 334,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Account Z32"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Account V70"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Account P24"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-004",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 40,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.27
+       },
+       {
+        "samples": 35,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.47
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "ERP",
+       "helpdesk"
+      ],
+      "current_value": 302,
+      "metric": "median first response time",
+      "period": "this month",
+      "target_value": 433,
+      "unit": "min"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 187,
+      "forecast_low": 126,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "median first response time"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue J79"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Ticket Queue P31"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Ticket Queue F41"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "support",
+   "id": "ia-005",
+   "question": "How do we bring first response time back under target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "ERP"
+      ],
+      "current_value": 587,
+      "metric": "overdue receivables",
+      "period": "this month",
+      "target_value": 610,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Invoice U63"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Invoice W23"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Invoice A84"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "flat",
+      "weekly_change_pct": -11.2
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-006",
+   "question": "Which overdue invoices should we chase first?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 20,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.49
+       },
+       {
+        "samples": 53,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.19
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Campaign X16"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Campaign R33"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Campaign N83"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "flat",
+      "weekly_change_pct": 3.5
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-007",
+   "question": "Why did inbound leads drop and what should we try?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 18,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.44
+       },
+       {
+        "samples": 9,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.11
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.69,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 637,
+      "forecast_low": 482,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "on-time fulfilment"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse B67"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse F42"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse X18"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "falling",
+      "weekly_change_pct": -7.8
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-008",
+   "question": "What is driving late orders and what can we change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.24,
+        "driver": "owner changes"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "billing"
+      ],
+      "current_value": 860,
+      "metric": "qualified pipeline",
+      "period": "this month",
+      "target_value": 495,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "falling",
+      "weekly_change_pct": 2.1
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-009",
+   "question": "What is the most useful thing to do today to grow pipeline?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 5,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.71
+       },
+       {
+        "samples": 57,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.67
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "CRM"
+      ],
+      "current_value": 323,
+      "metric": "renewal rate",
+      "period": "this month",
+      "target_value": 818,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 432,
+      "forecast_low": 276,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Account M47"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Account X37"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Account J17"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-010",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 27,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.11
+       },
+       {
+        "samples": 23,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.42
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.43,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 449,
+      "forecast_low": 410,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "median first response time"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue X17"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue A45"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Ticket Queue U87"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": 3.0
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-011",
+   "question": "How do we bring first response time back under target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 33,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.77
+       },
+       {
+        "samples": 6,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.47
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 335,
+      "forecast_low": 164,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "overdue receivables"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Invoice G17"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Invoice Q58"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Invoice U73"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": -0.6
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-012",
+   "question": "Which overdue invoices should we chase first?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 25,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.77
+       },
+       {
+        "samples": 12,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.3
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "ERP",
+       "CRM"
+      ],
+      "current_value": 151,
+      "metric": "inbound leads",
+      "period": "this month",
+      "target_value": 115,
+      "unit": ""
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Campaign V97"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Campaign P76"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Campaign X69"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-013",
+   "question": "Why did inbound leads drop and what should we try?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Warehouse X15"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse H95"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse C35"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "rising",
+      "weekly_change_pct": 5.5
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-014",
+   "question": "How do we improve on-time fulfilment next week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Deal F55"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Deal A29"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Deal H33"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "falling",
+      "weekly_change_pct": -10.7
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-015",
+   "question": "How should we close the gap to our pipeline target this month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.26,
+        "driver": "owner changes"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "CRM",
+       "analytics"
+      ],
+      "current_value": 118,
+      "metric": "renewal rate",
+      "period": "this month",
+      "target_value": 908,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 239,
+      "forecast_low": 45,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-016",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 58,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.23
+       },
+       {
+        "samples": 37,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.51
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 572,
+      "forecast_low": 385,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "median first response time"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "falling",
+      "weekly_change_pct": -8.6
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-017",
+   "question": "What should the support lead change this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 22,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.6
+       },
+       {
+        "samples": 49,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.71
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 115,
+      "forecast_low": 31,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "overdue receivables"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "flat",
+      "weekly_change_pct": -7.4
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-018",
+   "question": "How should we reduce overdue receivables this month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 50,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.22
+       },
+       {
+        "samples": 21,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.68
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "CRM",
+       "billing"
+      ],
+      "current_value": 820,
+      "metric": "inbound leads",
+      "period": "this month",
+      "target_value": 271,
+      "unit": ""
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 293,
+      "forecast_low": 156,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "inbound leads"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-019",
+   "question": "Why did inbound leads drop and what should we try?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "billing",
+       "ERP"
+      ],
+      "current_value": 47,
+      "metric": "on-time fulfilment",
+      "period": "this month",
+      "target_value": 275,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-020",
+   "question": "What is driving late orders and what can we change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 454,
+      "forecast_low": 362,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "qualified pipeline"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Deal R80"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Deal F84"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Deal U50"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "falling",
+      "weekly_change_pct": 11.7
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-021",
+   "question": "Why is pipeline coverage lower than last quarter and what should we do?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 15,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.69
+       },
+       {
+        "samples": 31,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.17
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-022",
+   "question": "How do we keep next month's renewal rate on target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.46,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 256,
+      "forecast_low": 143,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "median first response time"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "support",
+   "id": "ia-023",
+   "question": "How do we bring first response time back under target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 36,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.2
+       },
+       {
+        "samples": 47,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.11
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "CRM"
+      ],
+      "current_value": 279,
+      "metric": "overdue receivables",
+      "period": "this month",
+      "target_value": 269,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 535,
+      "forecast_low": 431,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "overdue receivables"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Invoice L65"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Invoice M27"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Invoice B73"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-024",
+   "question": "Is collections getting better or worse, and what should change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "CRM",
+       "ERP"
+      ],
+      "current_value": 387,
+      "metric": "inbound leads",
+      "period": "this month",
+      "target_value": 536,
+      "unit": ""
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "falling",
+      "weekly_change_pct": -3.8
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-025",
+   "question": "What should marketing prioritize to hit the lead target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 46,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.49
+       },
+       {
+        "samples": 25,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.41
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "CRM",
+       "ERP"
+      ],
+      "current_value": 671,
+      "metric": "on-time fulfilment",
+      "period": "this month",
+      "target_value": 461,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 403,
+      "forecast_low": 346,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "on-time fulfilment"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "rising",
+      "weekly_change_pct": -7.4
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-026",
+   "question": "How do we improve on-time fulfilment next week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 37,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.58
+       },
+       {
+        "samples": 32,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.26
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 485,
+      "forecast_low": 300,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "qualified pipeline"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Deal A33"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Deal E45"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Deal K60"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "flat",
+      "weekly_change_pct": 9.3
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-027",
+   "question": "How should we close the gap to our pipeline target this month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 19,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.63
+       },
+       {
+        "samples": 29,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.57
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "analytics",
+       "CRM"
+      ],
+      "current_value": 290,
+      "metric": "renewal rate",
+      "period": "this month",
+      "target_value": 824,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Account R50"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Account G41"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Account C12"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "flat",
+      "weekly_change_pct": -11.2
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-028",
+   "question": "How do we keep next month's renewal rate on target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 47,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.53
+       },
+       {
+        "samples": 55,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.57
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 302,
+      "forecast_low": 105,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "median first response time"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "flat",
+      "weekly_change_pct": 7.8
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-029",
+   "question": "How do we bring first response time back under target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 49,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.69
+       },
+       {
+        "samples": 51,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.75
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.45,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Invoice M60"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Invoice C59"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Invoice P30"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-030",
+   "question": "Which overdue invoices should we chase first?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.46,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "ERP"
+      ],
+      "current_value": 56,
+      "metric": "inbound leads",
+      "period": "this month",
+      "target_value": 789,
+      "unit": ""
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-031",
+   "question": "What should marketing prioritize to hit the lead target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "analytics"
+      ],
+      "current_value": 282,
+      "metric": "on-time fulfilment",
+      "period": "this month",
+      "target_value": 337,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse L35"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse K90"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse E77"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "flat",
+      "weekly_change_pct": -4.7
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-032",
+   "question": "Which site needs attention first and why?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 60,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.4
+       },
+       {
+        "samples": 9,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.65
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.32,
+        "driver": "seasonal demand"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 352,
+      "forecast_low": 182,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "qualified pipeline"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Deal T97"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Deal W98"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Deal U44"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "falling",
+      "weekly_change_pct": 8.4
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-033",
+   "question": "Which deals should the team focus on this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 52,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.15
+       },
+       {
+        "samples": 33,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.62
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.62,
+        "driver": "seasonal demand"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "billing",
+       "CRM"
+      ],
+      "current_value": 472,
+      "metric": "renewal rate",
+      "period": "this month",
+      "target_value": 258,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-034",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "analytics"
+      ],
+      "current_value": 288,
+      "metric": "median first response time",
+      "period": "this month",
+      "target_value": 303,
+      "unit": "min"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "falling",
+      "weekly_change_pct": 4.8
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-035",
+   "question": "Is the backlog getting worse and what should we do?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 33,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.74
+       },
+       {
+        "samples": 17,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.6
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": -9.9
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-036",
+   "question": "How should we reduce overdue receivables this month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 23,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.56
+       },
+       {
+        "samples": 57,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.39
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.3,
+        "driver": "owner changes"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 250,
+      "forecast_low": 123,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "inbound leads"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-037",
+   "question": "Which campaigns should we put more budget into next month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "ERP"
+      ],
+      "current_value": 44,
+      "metric": "on-time fulfilment",
+      "period": "this month",
+      "target_value": 65,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 74,
+      "forecast_low": 40,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "on-time fulfilment"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse N13"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse T59"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse Q32"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-038",
+   "question": "Which site needs attention first and why?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.24,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Deal N74"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Deal D78"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Deal J31"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-039",
+   "question": "How should we close the gap to our pipeline target this month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "analytics",
+       "ERP"
+      ],
+      "current_value": 595,
+      "metric": "renewal rate",
+      "period": "this month",
+      "target_value": 484,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 226,
+      "forecast_low": 187,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Account K58"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Account B73"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Account R77"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "rising",
+      "weekly_change_pct": -1.8
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-040",
+   "question": "How do we keep next month's renewal rate on target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.68,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "analytics"
+      ],
+      "current_value": 396,
+      "metric": "median first response time",
+      "period": "this month",
+      "target_value": 551,
+      "unit": "min"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Ticket Queue M37"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue W96"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue B84"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "support",
+   "id": "ia-041",
+   "question": "Is the backlog getting worse and what should we do?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 23,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.79
+       },
+       {
+        "samples": 52,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.75
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.42,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 272,
+      "forecast_low": 172,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "overdue receivables"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-042",
+   "question": "Which overdue invoices should we chase first?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 34,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.72
+       },
+       {
+        "samples": 31,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.66
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.53,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "analytics",
+       "helpdesk"
+      ],
+      "current_value": 51,
+      "metric": "inbound leads",
+      "period": "this month",
+      "target_value": 241,
+      "unit": ""
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Campaign M48"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Campaign A58"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Campaign N12"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-043",
+   "question": "Why did inbound leads drop and what should we try?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 25,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.74
+       },
+       {
+        "samples": 49,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.67
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.7,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "analytics",
+       "helpdesk"
+      ],
+      "current_value": 391,
+      "metric": "on-time fulfilment",
+      "period": "this month",
+      "target_value": 310,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse C28"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Warehouse M80"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse V89"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "falling",
+      "weekly_change_pct": 11.6
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-044",
+   "question": "What is driving late orders and what can we change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.25,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Deal B89"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Deal G93"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Deal K36"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-045",
+   "question": "Which deals should the team focus on this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.25,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 605,
+      "forecast_low": 406,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "falling",
+      "weekly_change_pct": 2.2
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-046",
+   "question": "How do we keep next month's renewal rate on target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.28,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Ticket Queue W15"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Ticket Queue A22"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue Z73"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "support",
+   "id": "ia-047",
+   "question": "Is the backlog getting worse and what should we do?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 303,
+      "forecast_low": 152,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "overdue receivables"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Invoice Y42"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Invoice L70"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Invoice W66"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "falling",
+      "weekly_change_pct": 6.9
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-048",
+   "question": "Which overdue invoices should we chase first?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.46,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "billing"
+      ],
+      "current_value": 736,
+      "metric": "inbound leads",
+      "period": "this month",
+      "target_value": 940,
+      "unit": ""
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 279,
+      "forecast_low": 199,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "inbound leads"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-049",
+   "question": "What should marketing prioritize to hit the lead target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 51,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.49
+       },
+       {
+        "samples": 24,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.65
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.65,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse N80"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse M70"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse T53"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "rising",
+      "weekly_change_pct": 7.5
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-050",
+   "question": "How do we improve on-time fulfilment next week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.47,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Deal X39"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Deal V73"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Deal T99"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "falling",
+      "weekly_change_pct": -7.1
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-051",
+   "question": "What is the most useful thing to do today to grow pipeline?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 14,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.55
+       },
+       {
+        "samples": 29,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.44
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.42,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 502,
+      "forecast_low": 318,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Account S77"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Account U77"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Account A86"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "rising",
+      "weekly_change_pct": 6.1
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-052",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.49,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue P78"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Ticket Queue H99"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Ticket Queue V25"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "flat",
+      "weekly_change_pct": -11.9
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-053",
+   "question": "Is the backlog getting worse and what should we do?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "CRM",
+       "analytics"
+      ],
+      "current_value": 653,
+      "metric": "overdue receivables",
+      "period": "this month",
+      "target_value": 230,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Invoice A16"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Invoice R98"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Invoice Y88"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "rising",
+      "weekly_change_pct": 8.0
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-054",
+   "question": "How should we reduce overdue receivables this month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 44,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.63
+       },
+       {
+        "samples": 54,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.32
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.47,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 309,
+      "forecast_low": 289,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "inbound leads"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Campaign Q67"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Campaign Z56"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Campaign A43"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "rising",
+      "weekly_change_pct": -6.5
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-055",
+   "question": "Why did inbound leads drop and what should we try?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 18,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.55
+       },
+       {
+        "samples": 40,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.12
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 346,
+      "forecast_low": 252,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "on-time fulfilment"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse A73"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Warehouse N73"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Warehouse F65"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": -4.3
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-056",
+   "question": "What is driving late orders and what can we change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 16,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.34
+       },
+       {
+        "samples": 41,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.12
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 542,
+      "forecast_low": 395,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "qualified pipeline"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Deal X58"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Deal C67"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Deal H48"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-057",
+   "question": "Why is pipeline coverage lower than last quarter and what should we do?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 213,
+      "forecast_low": 90,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "rising",
+      "weekly_change_pct": -0.9
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-058",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 24,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.66
+       },
+       {
+        "samples": 38,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.11
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Ticket Queue C15"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue N56"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Ticket Queue V37"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "flat",
+      "weekly_change_pct": -7.7
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-059",
+   "question": "How do we bring first response time back under target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 48,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.73
+       },
+       {
+        "samples": 41,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.64
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.62,
+        "driver": "seasonal demand"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Invoice R69"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Invoice L79"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Invoice E95"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "rising",
+      "weekly_change_pct": -0.9
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-060",
+   "question": "Is collections getting better or worse, and what should change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.33,
+        "driver": "seasonal demand"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Campaign L55"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Campaign Y87"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Campaign D72"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": 8.4
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-061",
+   "question": "What should marketing prioritize to hit the lead target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 50,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.42
+       },
+       {
+        "samples": 23,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.37
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-062",
+   "question": "How do we improve on-time fulfilment next week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.25,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "falling",
+      "weekly_change_pct": -1.3
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-063",
+   "question": "How should we close the gap to our pipeline target this month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.46,
+        "driver": "owner changes"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-064",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.46,
+        "driver": "seasonal demand"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Ticket Queue L61"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Ticket Queue P70"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue N35"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "falling",
+      "weekly_change_pct": -0.9
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-065",
+   "question": "What should the support lead change this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.29,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "analytics",
+       "billing"
+      ],
+      "current_value": 133,
+      "metric": "overdue receivables",
+      "period": "this month",
+      "target_value": 958,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 603,
+      "forecast_low": 488,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "overdue receivables"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Invoice K20"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Invoice T12"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Invoice L62"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-066",
+   "question": "Which overdue invoices should we chase first?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 50,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.65
+       },
+       {
+        "samples": 45,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.15
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.56,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Campaign Z54"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Campaign B18"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Campaign A99"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-067",
+   "question": "Which campaigns should we put more budget into next month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 42,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.64
+       },
+       {
+        "samples": 58,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.51
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.64,
+        "driver": "owner changes"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse R97"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse T36"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse E92"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "falling",
+      "weekly_change_pct": 2.5
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-068",
+   "question": "Which site needs attention first and why?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 39,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.12
+       },
+       {
+        "samples": 39,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.77
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "ERP",
+       "analytics"
+      ],
+      "current_value": 93,
+      "metric": "qualified pipeline",
+      "period": "this month",
+      "target_value": 717,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Deal R11"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Deal Y44"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Deal P57"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "rising",
+      "weekly_change_pct": 0.0
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-069",
+   "question": "What is the most useful thing to do today to grow pipeline?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 38,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.28
+       },
+       {
+        "samples": 55,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.62
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.59,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 592,
+      "forecast_low": 425,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "flat",
+      "weekly_change_pct": -0.2
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-070",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "billing"
+      ],
+      "current_value": 373,
+      "metric": "median first response time",
+      "period": "this month",
+      "target_value": 977,
+      "unit": "min"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue Y22"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Ticket Queue P85"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Ticket Queue S48"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": 3.7
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-071",
+   "question": "Is the backlog getting worse and what should we do?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 32,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.7
+       },
+       {
+        "samples": 51,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.59
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 85,
+      "forecast_low": 31,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "overdue receivables"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Invoice B49"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Invoice F16"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Invoice T55"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "rising",
+      "weekly_change_pct": -4.0
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-072",
+   "question": "Is collections getting better or worse, and what should change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 44,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.54
+       },
+       {
+        "samples": 40,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.62
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.2,
+        "driver": "seasonal demand"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "billing",
+       "ERP"
+      ],
+      "current_value": 223,
+      "metric": "inbound leads",
+      "period": "this month",
+      "target_value": 342,
+      "unit": ""
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 286,
+      "forecast_low": 208,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "inbound leads"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "rising",
+      "weekly_change_pct": -9.4
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-073",
+   "question": "Which campaigns should we put more budget into next month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.61,
+        "driver": "owner changes"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "ERP",
+       "analytics"
+      ],
+      "current_value": 622,
+      "metric": "on-time fulfilment",
+      "period": "this month",
+      "target_value": 528,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 133,
+      "forecast_low": 95,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "on-time fulfilment"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "falling",
+      "weekly_change_pct": 5.3
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-074",
+   "question": "How do we improve on-time fulfilment next week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.6,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "CRM",
+       "ERP"
+      ],
+      "current_value": 453,
+      "metric": "qualified pipeline",
+      "period": "this month",
+      "target_value": 599,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-075",
+   "question": "Which deals should the team focus on this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.34,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "billing",
+       "helpdesk"
+      ],
+      "current_value": 726,
+      "metric": "renewal rate",
+      "period": "this month",
+      "target_value": 886,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 642,
+      "forecast_low": 476,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Account R27"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Account A23"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Account G23"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-076",
+   "question": "Which renewals are at risk and what should we do about them?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 45,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.62
+       },
+       {
+        "samples": 54,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.21
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.59,
+        "driver": "owner changes"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Ticket Queue E96"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue V90"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue H48"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "flat",
+      "weekly_change_pct": -8.5
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-077",
+   "question": "What should the support lead change this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 32,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.3
+       },
+       {
+        "samples": 10,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.12
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "analytics",
+       "CRM"
+      ],
+      "current_value": 780,
+      "metric": "overdue receivables",
+      "period": "this month",
+      "target_value": 100,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 378,
+      "forecast_low": 327,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "overdue receivables"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-078",
+   "question": "How should we reduce overdue receivables this month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 29,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.54
+       },
+       {
+        "samples": 24,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.38
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.43,
+        "driver": "seasonal demand"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 420,
+      "forecast_low": 317,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "inbound leads"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": 7.6
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-079",
+   "question": "Which campaigns should we put more budget into next month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.55,
+        "driver": "owner changes"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 623,
+      "forecast_low": 473,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "on-time fulfilment"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "rising",
+      "weekly_change_pct": 5.5
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-080",
+   "question": "How do we improve on-time fulfilment next week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.56,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Deal B19"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Deal G69"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Deal L67"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "rising",
+      "weekly_change_pct": -9.8
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-081",
+   "question": "What is the most useful thing to do today to grow pipeline?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Account Z78"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Account L65"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Account T99"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-082",
+   "question": "Which renewals are at risk and what should we do about them?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.57,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 527,
+      "forecast_low": 459,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "median first response time"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue K50"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Ticket Queue Z77"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue A39"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "support",
+   "id": "ia-083",
+   "question": "Is the backlog getting worse and what should we do?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 5,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.71
+       },
+       {
+        "samples": 31,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.65
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "billing"
+      ],
+      "current_value": 768,
+      "metric": "overdue receivables",
+      "period": "this month",
+      "target_value": 633,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "falling",
+      "weekly_change_pct": 10.2
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-084",
+   "question": "Which overdue invoices should we chase first?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 12,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.66
+       },
+       {
+        "samples": 36,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.15
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.29,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 294,
+      "forecast_low": 181,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "inbound leads"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Campaign X28"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Campaign C97"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Campaign D86"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "falling",
+      "weekly_change_pct": 9.1
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-085",
+   "question": "What should marketing prioritize to hit the lead target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-086",
+   "question": "What is driving late orders and what can we change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.23,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 273,
+      "forecast_low": 238,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "qualified pipeline"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Deal X20"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Deal C92"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Deal V42"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": -7.5
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-087",
+   "question": "What is the most useful thing to do today to grow pipeline?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 58,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.61
+       },
+       {
+        "samples": 33,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.34
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.37,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "CRM",
+       "helpdesk"
+      ],
+      "current_value": 792,
+      "metric": "renewal rate",
+      "period": "this month",
+      "target_value": 718,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-088",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 322,
+      "forecast_low": 206,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "median first response time"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Ticket Queue W98"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Ticket Queue H56"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue G91"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "support",
+   "id": "ia-089",
+   "question": "What should the support lead change this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Invoice M86"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Invoice B65"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Invoice P40"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "rising",
+      "weekly_change_pct": 1.9
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-090",
+   "question": "Is collections getting better or worse, and what should change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.52,
+        "driver": "owner changes"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "CRM"
+      ],
+      "current_value": 640,
+      "metric": "inbound leads",
+      "period": "this month",
+      "target_value": 142,
+      "unit": ""
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 172,
+      "forecast_low": 54,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "inbound leads"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "rising",
+      "weekly_change_pct": 4.7
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-091",
+   "question": "Which campaigns should we put more budget into next month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "billing",
+       "CRM"
+      ],
+      "current_value": 317,
+      "metric": "on-time fulfilment",
+      "period": "this month",
+      "target_value": 113,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 214,
+      "forecast_low": 160,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "on-time fulfilment"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse E49"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse X45"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse D61"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "flat",
+      "weekly_change_pct": 0.9
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-092",
+   "question": "How do we improve on-time fulfilment next week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.4,
+        "driver": "seasonal demand"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "billing"
+      ],
+      "current_value": 720,
+      "metric": "qualified pipeline",
+      "period": "this month",
+      "target_value": 423,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Deal T69"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Deal U19"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Deal G88"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "rising",
+      "weekly_change_pct": 8.7
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-093",
+   "question": "Why is pipeline coverage lower than last quarter and what should we do?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 8,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.5
+       },
+       {
+        "samples": 41,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.2
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.47,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "CRM",
+       "helpdesk"
+      ],
+      "current_value": 150,
+      "metric": "renewal rate",
+      "period": "this month",
+      "target_value": 261,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 492,
+      "forecast_low": 469,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Account U34"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Account C44"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Account J83"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "flat",
+      "weekly_change_pct": 4.5
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-094",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "helpdesk",
+       "CRM"
+      ],
+      "current_value": 695,
+      "metric": "median first response time",
+      "period": "this month",
+      "target_value": 518,
+      "unit": "min"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 502,
+      "forecast_low": 311,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "median first response time"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "falling",
+      "weekly_change_pct": 3.6
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-095",
+   "question": "What should the support lead change this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.69,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "ERP",
+       "billing"
+      ],
+      "current_value": 379,
+      "metric": "overdue receivables",
+      "period": "this month",
+      "target_value": 563,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Invoice U25"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Invoice F76"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Invoice X38"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "flat",
+      "weekly_change_pct": 0.5
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-096",
+   "question": "Which overdue invoices should we chase first?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 41,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.79
+       },
+       {
+        "samples": 38,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.47
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Campaign G78"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Campaign V90"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Campaign S40"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "falling",
+      "weekly_change_pct": 7.9
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-097",
+   "question": "Which campaigns should we put more budget into next month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Warehouse Y60"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Warehouse B87"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Warehouse Z40"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-098",
+   "question": "Which site needs attention first and why?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 39,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.44
+       },
+       {
+        "samples": 54,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.46
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.28,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 391,
+      "forecast_low": 318,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "qualified pipeline"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": 0.8
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-099",
+   "question": "Which deals should the team focus on this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 29,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.47
+       },
+       {
+        "samples": 28,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.11
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 324,
+      "forecast_low": 177,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Account H83"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Account Y93"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Account N56"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-100",
+   "question": "How do we keep next month's renewal rate on target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 28,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.3
+       },
+       {
+        "samples": 52,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.76
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "flat",
+      "weekly_change_pct": 2.3
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-101",
+   "question": "What should the support lead change this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 18,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.45
+       },
+       {
+        "samples": 59,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.29
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-102",
+   "question": "Is collections getting better or worse, and what should change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.55,
+        "driver": "owner changes"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Campaign X41"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Campaign Z47"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Campaign Q32"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-103",
+   "question": "What should marketing prioritize to hit the lead target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse N47"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Warehouse G31"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse W17"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-104",
+   "question": "Which site needs attention first and why?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 47,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.59
+       },
+       {
+        "samples": 38,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.4
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 94,
+      "forecast_low": 80,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "qualified pipeline"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Deal K81"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Deal Q90"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Deal A77"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "falling",
+      "weekly_change_pct": -9.0
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-105",
+   "question": "Which deals should the team focus on this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 43,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.48
+       },
+       {
+        "samples": 17,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.59
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.53,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Account Y28"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Account S97"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Account N79"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-106",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 60,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.63
+       },
+       {
+        "samples": 9,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.33
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "Monday dip",
+      "trend_8w": "flat",
+      "weekly_change_pct": -8.4
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-107",
+   "question": "What should the support lead change this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 39,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.57
+       },
+       {
+        "samples": 34,
+        "strategy": "reassign owner",
+        "verified_win_rate": 0.36
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "billing",
+       "helpdesk"
+      ],
+      "current_value": 460,
+      "metric": "overdue receivables",
+      "period": "this month",
+      "target_value": 894,
+      "unit": "$"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 223,
+      "forecast_low": 106,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "overdue receivables"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Invoice B68"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Invoice R18"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Invoice U68"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "falling",
+      "weekly_change_pct": -1.2
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-108",
+   "question": "Which overdue invoices should we chase first?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "analytics",
+       "ERP"
+      ],
+      "current_value": 725,
+      "metric": "inbound leads",
+      "period": "this month",
+      "target_value": 665,
+      "unit": ""
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 332,
+      "forecast_low": 271,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "inbound leads"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "rising",
+      "weekly_change_pct": 1.9
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-109",
+   "question": "What should marketing prioritize to hit the lead target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "ERP",
+       "billing"
+      ],
+      "current_value": 294,
+      "metric": "on-time fulfilment",
+      "period": "this month",
+      "target_value": 365,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 222,
+      "forecast_low": 191,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "on-time fulfilment"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse W41"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse V32"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse R63"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "rising",
+      "weekly_change_pct": -0.8
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-110",
+   "question": "How do we improve on-time fulfilment next week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.41,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 258,
+      "forecast_low": 100,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "qualified pipeline"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Deal Y35"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Deal M86"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Deal J44"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "falling",
+      "weekly_change_pct": -9.2
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-111",
+   "question": "How should we close the gap to our pipeline target this month?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 47,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.25
+       },
+       {
+        "samples": 5,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.13
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.33,
+        "driver": "response delay"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 476,
+      "forecast_low": 423,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Account A46"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Account Y71"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Account Q25"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-112",
+   "question": "How do we keep next month's renewal rate on target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.55,
+        "driver": "discount depth"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 148,
+      "forecast_low": 51,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "median first response time"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Ticket Queue E58"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue D91"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Ticket Queue Q20"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "support",
+   "id": "ia-113",
+   "question": "How do we bring first response time back under target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.29,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 572,
+      "forecast_low": 434,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "overdue receivables"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Invoice W97"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Invoice J24"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Invoice E70"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": -9.4
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "billing",
+   "id": "ia-114",
+   "question": "Is collections getting better or worse, and what should change?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 45,
+        "strategy": "bundle offer",
+        "verified_win_rate": 0.57
+       },
+       {
+        "samples": 7,
+        "strategy": "escalate to manager",
+        "verified_win_rate": 0.12
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "data": {
+      "candidate_drivers": [
+       {
+        "association": 0.36,
+        "driver": "late follow-up"
+       }
+      ],
+      "causation_established": false
+     },
+     "source": "causal_inference",
+     "status": "correlational"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 271,
+      "forecast_low": 203,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "inbound leads"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    }
+   },
+   "domain": "marketing",
+   "id": "ia-115",
+   "question": "What should marketing prioritize to hit the lead target?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "data": {
+      "connected_systems": [
+       "CRM",
+       "ERP"
+      ],
+      "current_value": 585,
+      "metric": "on-time fulfilment",
+      "period": "this month",
+      "target_value": 534,
+      "unit": "%"
+     },
+     "source": "context_assembler",
+     "status": "available"
+    },
+    "predictive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "shared contact",
+        "name": "Warehouse M40"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse Z57"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Warehouse N55"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "end-of-month peak",
+      "trend_8w": "flat",
+      "weekly_change_pct": 11.1
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "operations",
+   "id": "ia-116",
+   "question": "Which site needs attention first and why?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "data": {
+      "past_strategies": [
+       {
+        "samples": 27,
+        "strategy": "targeted follow-up",
+        "verified_win_rate": 0.48
+       },
+       {
+        "samples": 13,
+        "strategy": "automated reminder",
+        "verified_win_rate": 0.61
+       }
+      ]
+     },
+     "source": "strategy_performance_ledger",
+     "status": "available"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 287,
+      "forecast_low": 139,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "qualified pipeline"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same owner",
+        "name": "Deal N54"
+       },
+       {
+        "linked_to": "same region",
+        "name": "Deal H48"
+       },
+       {
+        "linked_to": "same owner",
+        "name": "Deal Q68"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "pipeline",
+   "id": "ia-117",
+   "question": "Which deals should the team focus on this week?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 433,
+      "forecast_low": 274,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "renewal rate"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    }
+   },
+   "domain": "renewals",
+   "id": "ia-118",
+   "question": "Where should account managers spend time before quarter end?"
+  },
+  {
+   "capabilities": {
+    "adaptive": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "causal": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "insufficient_data"
+    },
+    "contextual": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "unavailable"
+    },
+    "predictive": {
+     "data": {
+      "forecast_high": 493,
+      "forecast_low": 387,
+      "horizon": "end of month",
+      "is_fact": false,
+      "metric": "median first response time"
+     },
+     "source": "forecasting",
+     "status": "available"
+    },
+    "relational": {
+     "data": {
+      "linked_entities": [
+       {
+        "linked_to": "same region",
+        "name": "Ticket Queue A11"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Ticket Queue T51"
+       },
+       {
+        "linked_to": "shared contact",
+        "name": "Ticket Queue U37"
+       }
+      ]
+     },
+     "source": "knowledge_graph",
+     "status": "available"
+    },
+    "sentiment": {
+     "advisory_only": true,
+     "source": "router",
+     "status": "not_supported"
+    },
+    "temporal": {
+     "data": {
+      "seasonality": "none detected",
+      "trend_8w": "flat",
+      "weekly_change_pct": 5.0
+     },
+     "source": "temporal_patterns",
+     "status": "available"
+    }
+   },
+   "domain": "support",
+   "id": "ia-119",
+   "question": "How do we bring first response time back under target?"
+  }
+ ],
+ "seed": 20261214,
+ "synthetic": true
+}
