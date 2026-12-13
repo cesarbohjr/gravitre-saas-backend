@@ -16,6 +16,7 @@ ORG, RUN, OBJ, REV, ENV = "org-1", "run-1", "obj-1", "rev-2", "env-1"
 REQUESTER, REVIEWER = "user-requester", "user-reviewer"
 WRITE, READ, OTHER_WRITE = "freshservice.tickets.update_status", "freshservice.tickets.get", "hubspot.sequences.enroll"
 STEP = "sla-approved-status-update"
+ACTIVITIES = "freshservice.tickets.activities"
 
 
 class _Query:
@@ -56,6 +57,7 @@ def _definition(steps=None, action=WRITE):
     return {
         "steps": steps or [
             {"id": "sla-ticket-context", "type": "invoke_tool", "config": {"action": READ}},
+            {"id": "sla-ticket-activities", "type": "invoke_tool", "config": {"action": ACTIVITIES}},
             {"id": "sla-rescue-analyze", "type": "agent", "config": {}},
             {"id": STEP, "type": "invoke_tool", "config": {"action": WRITE}},
         ],
@@ -108,6 +110,7 @@ def test_the_plans_only_governed_write_is_exempt_with_evidence():
     assert (got["reason"], got["nexus_review"], got["revision_id"], got["play_key"], got["action"], got["step_key"]) == (
         "single_eligible_governed_write", "not_applicable", REV, "sla-rescue", WRITE, STEP)
     assert got["approvers"] == [REVIEWER] and len(got["plan_steps_digest"]) == 64
+    assert (got["basis"], got["catalog_options"]) == ("frozen_sla_objective", [WRITE])
 
 
 def _mutate(case, run_row, tables, state):
@@ -146,6 +149,22 @@ def _mutate(case, run_row, tables, state):
         tables["workflow_runs"][0]["org_id"] = "org-other"
     elif case == "revision_not_current":
         state["current"] = False
+    elif case == "another_play":  # an unrelated one-option Objective: same single write, another Play
+        run_row["definition_snapshot"]["_core_objective_binding"]["scope"]["play_key"] = "stale-ticket-recovery"
+        for step in tables["goal_plans"][0]["proposed_steps"]:
+            if step["playKey"] == "sla-rescue":
+                step["playKey"] = "stale-ticket-recovery"
+    elif case == "edited_plan_write_only":
+        run_row["definition_snapshot"]["steps"] = [s for s in run_row["definition_snapshot"]["steps"] if s["id"] == STEP]
+    elif case == "edited_plan_extra_read":
+        run_row["definition_snapshot"]["steps"].insert(
+            0, {"id": "sla-extra", "type": "invoke_tool", "config": {"action": "freshservice.tickets.list"}})
+    elif case == "edited_plan_renamed_write":
+        for step in run_row["definition_snapshot"]["steps"]:
+            if step["id"] == STEP:
+                step["id"] = "write-1"
+    elif case == "catalog_gained_a_second_write":
+        state["catalog"] = frozenset({WRITE, "freshservice.tickets.add_note"})
     elif case == "graph_two_writes":
         steps = copy.deepcopy(run_row["definition_snapshot"]["steps"])
         steps.append({"id": "extra-write", "type": "invoke_tool", "config": {"action": OTHER_WRITE}})
@@ -158,11 +177,28 @@ def _mutate(case, run_row, tables, state):
     "plan_other_environment", "plan_missing", "binding_other_action", "binding_other_org", "binding_missing",
     "binding_version", "not_approved", "zero_required_approvals", "not_objective_run", "only_requester_approved",
     "approval_not_approved", "run_other_org", "revision_not_current", "graph_two_writes",
+    "another_play", "edited_plan_write_only", "edited_plan_extra_read", "edited_plan_renamed_write",
+    "catalog_gained_a_second_write",
 ])
-def test_each_condition_is_required(case, _current_revision):
+def test_each_condition_is_required(case, _current_revision, monkeypatch):
     run_row, tables = _world()
     _mutate(case, run_row, tables, _current_revision)
+    if "catalog" in _current_revision:
+        monkeypatch.setattr(rule, "catalog_governed_writes", lambda vendor: _current_revision["catalog"])
     assert _decide(run_row, tables) is None
+
+
+def test_the_frozen_sla_preparation_is_the_identity_the_rule_accepts():
+    """The real SLA preparation path (catalog asset, sealed graph copies) passes the frozen identity check."""
+    from app.services import objective_capability_binding as binding
+    from tests.services import test_objective_approved_run_arguments as sla
+
+    compiled = binding.compile_objective_approval_candidate(
+        scope=sla.SCOPE, prepared_plan=sla._prepared_plan(), definition=sla._stored_definition())["definition"]
+    assert rule.frozen_sla_identity(compiled, "sla-rescue", WRITE)
+    assert not rule.frozen_sla_identity(compiled, "stale-ticket-recovery", WRITE)
+    assert rule.catalog_governed_writes("freshservice") == frozenset({WRITE})
+    assert len(rule.catalog_governed_writes("hubspot")) >= 2
 
 
 @pytest.mark.parametrize("over", [{"step_key": "sla-ticket-context"}, {"action": READ}, {"action": OTHER_WRITE},

@@ -7,11 +7,17 @@ with only **one** governed write has no shortlist, so Nexus review does not appl
 no handoff can ever exist (founder decision, issue #638 comments 7662938778 and
 7663005512: "N/A (one governed write in the catalog)", never a Nexus pass).
 
-This module decides that narrow case from server-side state only. It is **not** a
-fallback for an absent or failing reviewer. A multi-option plan with no handoff
-still refuses, whatever the reviewer's state. Every condition below must hold:
+This module decides that narrow case from server-side state only. The confirmed
+exception covers the **frozen SLA Objective only** (7663005512: "do not make N/A a
+generic fallback"), so write counts are necessary, never sufficient. It is **not** a
+fallback for an absent or failing reviewer, and no other Objective or Play, one-option
+or not, is exempt. A multi-option plan with no handoff still refuses, whatever the
+reviewer's state. Every condition below must hold:
 
 * the sealed binding names this org, a scope, and exactly this write action;
+* the frozen SLA identity: the sealed scope's Play is the catalog ``sla-rescue`` Play,
+  the run's sealed tool steps are exactly that frozen catalog Play's (step ids and
+  actions), and the catalog holds no other governed write for that vendor;
 * the run is an Objective run, approved, requiring at least one approval, and holds
   an approval from someone other than its requester; its sealed revision is current;
 * the frozen plan revision (``goal_plans``) belongs to the sealed Objective and
@@ -27,10 +33,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from functools import lru_cache
 from typing import Any
 
 REASON = "single_eligible_governed_write"
 AUDIT_ACTION = "objective.nexus_review.not_applicable"
+FROZEN_PLAY_KEY = "sla-rescue"
+FROZEN_PLAY_ASSET = "msp3-play-sla-rescue"
+BASIS = "frozen_sla_objective"
 
 
 def _rows(response: Any) -> list[dict[str, Any]]:
@@ -71,6 +81,52 @@ def _graph_writes(definition: dict[str, Any]) -> list[tuple[str, str]]:
     return list(seen.items())
 
 
+def _tool_steps(definition: Any) -> set[tuple[str, str]]:
+    """Every (step id, action) of a definition's tool steps (steps and graph copies alike)."""
+    from app.services.canvas_write_gate import (
+        _invoke_action_from_step,
+        _iter_definition_steps,
+    )
+
+    found: set[tuple[str, str]] = set()
+    for step in _iter_definition_steps(definition):
+        action = _invoke_action_from_step(step)
+        if isinstance(action, str) and action:
+            found.add((str(step.get("id") or ""), action))
+    return found
+
+
+@lru_cache(maxsize=1)
+def frozen_sla_tool_steps() -> frozenset[tuple[str, str]]:
+    """(step id, action) of the frozen catalog SLA Play's tool steps."""
+    from app.marketplace.seed_catalog import catalog_assets_by_slug
+
+    asset = catalog_assets_by_slug().get(FROZEN_PLAY_ASSET)
+    steps = (getattr(asset, "config", None) or {}).get("workflow_steps") if asset is not None else None
+    found = set()
+    for step in steps if isinstance(steps, list) else []:
+        config = step.get("config") if isinstance(step, dict) and isinstance(step.get("config"), dict) else {}
+        if isinstance(step, dict) and step.get("type") == "invoke_tool" and config.get("action"):
+            found.add((str(step.get("id") or ""), str(config["action"])))
+    return frozenset(found)
+
+
+@lru_cache(maxsize=16)
+def catalog_governed_writes(vendor: str) -> frozenset[str]:
+    """Every governed write the action catalog offers for one vendor."""
+    from app.connectors.action_catalog.registry import all_catalog_action_specs
+
+    keys = {str(getattr(spec, "id", "") or "") for spec in all_catalog_action_specs()}
+    return frozenset(k for k in keys if k and k.split(".", 1)[0] == vendor and _governed(k))
+
+
+def frozen_sla_identity(definition: Any, play_key: str, action: str) -> bool:
+    """The run is the frozen SLA Objective's Play, its sealed tool steps unedited, one write in the catalog."""
+    frozen = frozen_sla_tool_steps()
+    return (play_key == FROZEN_PLAY_KEY and bool(frozen) and _tool_steps(definition) == frozen
+            and catalog_governed_writes(action.split(".", 1)[0]) == frozenset({action}))
+
+
 def single_write_exemption(client: Any, org_id: str, run_row: dict[str, Any] | None, *,
                            run_id: str, step_key: str, action: str) -> dict[str, Any] | None:
     """The evidence that this write is the plan's only governed write, or None (keep refusing)."""
@@ -90,6 +146,9 @@ def single_write_exemption(client: Any, org_id: str, run_row: dict[str, Any] | N
     objective_id, revision_id = str(scope.get("objective_id") or ""), str(scope.get("revision_id") or "")
     environment_id, play_key = str(scope.get("environment_id") or ""), str(scope.get("play_key") or "")
     if not (objective_id and revision_id and environment_id and play_key):
+        return None
+    # The confirmed exception is the frozen SLA Objective, nothing broader.
+    if not frozen_sla_identity(definition, play_key, action):
         return None
 
     # Separate human approval: approved, at least one required, from someone other than the requester.
@@ -132,7 +191,7 @@ def single_write_exemption(client: Any, org_id: str, run_row: dict[str, Any] | N
     return {"reason": REASON, "objective_id": objective_id, "revision_id": revision_id,
             "environment_id": environment_id, "play_key": play_key, "action": action,
             "step_key": step_key, "run_id": run_id, "approvers": reviewers, "plan_steps_digest": digest,
-            "nexus_review": "not_applicable"}
+            "nexus_review": "not_applicable", "basis": BASIS, "catalog_options": [action]}
 
 
 def record_single_write_exemption(client: Any, org_id: str, actor_id: str | None,
