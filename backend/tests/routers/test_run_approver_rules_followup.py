@@ -1,0 +1,331 @@
+"""Follow-ups to the shared approver rule (Nexus 7682413993 F2/F3; owner 7682337319).
+
+F2/F3: every run-creation call site records where the approver list came from, on every new run
+(pending or not), with the resolved list as the snapshot. Removing the record at any one site would
+silently turn safe-default runs back into admin/owner-only, or widen a policy run.
+
+Owner extension: on a governed Objective run the requester may consent to read-only work
+continuing, but never approves a write: at ``/runs/{id}/resume`` and per write item in
+``approval-batch/decide``. Rejecting stays allowed, and another approver is unaffected.
+"""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+
+import app.operators  # noqa: F401 - load routers.workflows before patch targets resolve
+from app.routers import workflows as wf
+from app.services import run_approver_rules as rules
+from app.services.objective_review_eligibility import OBJECTIVE_RUN_MARKER
+from app.workflows import policy
+from app.workflows.constants import RUN_STATUS_AWAITING_APPROVAL, RUN_TYPE_EXECUTE
+
+
+class _Reached(Exception):
+    pass
+
+
+# --- F2/F3: every creation call site records the source --------------------------------------------
+
+DEFINITION = {"schema_version": "v1", "steps": [{"id": "s1", "type": "noop"}]}
+
+
+@pytest.fixture
+def creation(monkeypatch):
+    """Stubs everything before ``create_execute_run``; records its keyword arguments."""
+    captured: dict = {}
+    state: dict = {}
+
+    def create(**kwargs):
+        captured.update(kwargs)
+        raise _Reached
+
+    ident = lambda value, *_a, **_k: value
+    monkeypatch.setattr(wf, "create_execute_run", create)
+    monkeypatch.setattr(wf, "get_supabase_client", lambda _s: object())
+    monkeypatch.setattr(wf, "get_plan_for_org", lambda *a, **k: "enterprise")
+    monkeypatch.setattr(wf, "require_feature", lambda *a, **k: None)
+    monkeypatch.setattr(wf, "get_workflow_def", lambda *a, **k: {"id": "wf-1"})
+    monkeypatch.setattr(wf, "get_active_workflow_version",
+                        lambda *a, **k: {"id": "ver-1", "definition": DEFINITION, "schema_version": "v1"})
+    monkeypatch.setattr(wf, "validate_definition", ident)
+    monkeypatch.setattr(wf, "validate_execute_steps", lambda *_a: None)
+    monkeypatch.setattr(wf, "validate_parameters", lambda p: dict(p or {}))
+    monkeypatch.setattr(wf, "enrich_vertical_workflow_parameters", lambda _o, _w, p, *_a, **_k: p)
+    monkeypatch.setattr(wf, "get_user_role", lambda *a, **k: "admin")
+    monkeypatch.setattr(wf, "check_concurrency", lambda *a, **k: None)
+    monkeypatch.setattr(wf, "resolve_policy", lambda *a, **k: state["resolution"])
+    monkeypatch.setattr(wf, "_evaluate_run_policy", lambda _s, **kw: SimpleNamespace(
+        allowed=True, required_approvals=kw["required_approvals"], approver_roles=list(kw["approver_roles"]),
+        approval_floor_applied=False, status_code=None, message=None))
+    from app.services import org_approval_rules
+    from app.workflows import definition_resolver
+
+    monkeypatch.setattr(definition_resolver, "resolve_executable_definition", lambda _c, _o, _w, d, _e: d)
+    monkeypatch.setattr(org_approval_rules, "required_approvals_for_definition", lambda _c, _o, _d, n: n)
+    settings = SimpleNamespace(disable_execute=False, disable_connectors=False, policy_allowed_envs="",
+                               policy_max_steps=0, policy_max_runtime_seconds=0,
+                               event_trigger_use_workflow_queue=False)
+
+    def call(site: str, resolution):
+        captured.clear()
+        state["resolution"] = resolution
+        if site == "manual":
+            body = wf.ExecuteRequest(workflow_id=uuid4(), parameters={})
+            coro = wf._execute_workflow(body, {"user_id": "user-1"}, "org-1", "production", settings)
+            with pytest.raises(_Reached):
+                asyncio.run(coro)
+        elif site == "context":
+            with pytest.raises(_Reached):
+                wf._execute_workflow_with_context(
+                    client=object(), settings=settings, org_id="org-1", environment_name="production",
+                    workflow_id="wf-1", parameters={}, actor_id="user-1", trigger_type="schedule")
+        else:
+            from app.services import event_triggered_runs
+
+            monkeypatch.setattr(event_triggered_runs, "create_execute_run", create)
+            monkeypatch.setattr(policy, "resolve_policy", lambda *a, **k: state["resolution"])
+            from app.billing import service as billing
+
+            monkeypatch.setattr(billing, "get_plan_for_org", lambda *a, **k: "enterprise")
+            with pytest.raises(_Reached):
+                asyncio.run(event_triggered_runs._start_event_triggered_run(
+                    settings, object(), org_id="org-1", workflow_id="wf-1", definition=DEFINITION,
+                    parameters={}, actor_id="user-1", trigger_type="webhook", source="test"))
+        return dict(captured)
+
+    return call
+
+
+SITES = ["manual", "context", "event"]
+
+
+@pytest.mark.parametrize("site", SITES)
+@pytest.mark.parametrize("required", [1, 0])  # a pending run, and one that opens without approval (F3)
+def test_every_creation_site_records_the_safe_default_source(creation, site, required):
+    kwargs = creation(site, policy.PolicyResolution(required, ["admin", "owner"], rules.SOURCE_SAFE_DEFAULT))
+    assert kwargs["approver_roles_source"] == rules.SOURCE_SAFE_DEFAULT
+    assert sorted(kwargs["approver_roles"]) == ["admin", "owner"]
+
+
+@pytest.mark.parametrize("site", SITES)
+@pytest.mark.parametrize("required", [1, 0])
+def test_every_creation_site_records_a_policy_list_as_written(creation, site, required):
+    kwargs = creation(site, policy.PolicyResolution(required, ["member"], rules.SOURCE_POLICY))
+    assert kwargs["approver_roles_source"] == rules.SOURCE_POLICY
+    # The resolved list is the snapshot even with no initial approval, so a later gate enforces it.
+    assert kwargs["approver_roles"] == ["member"]
+
+
+@pytest.mark.parametrize("required", [1, 0])
+def test_a_safe_default_run_opened_without_approval_lets_a_member_decide_its_gate(creation, required):
+    kwargs = creation("context", policy.PolicyResolution(required, ["admin", "owner"], rules.SOURCE_SAFE_DEFAULT))
+    run_parameters = {rules.SOURCE_KEY: kwargs["approver_roles_source"]}
+    run = {"approver_roles": kwargs["approver_roles"], "parameters": run_parameters}
+    assert rules.role_may_approve(run, "member") is True
+
+
+# --- owner extension: the requester never approves an Objective write --------------------------------
+
+WRITE_GRAPH = {"graph": {
+    "nodes": [{"id": "gate", "node_type": "approval"},
+              {"id": "write", "node_type": "connector",
+               "config": {"action": "hubspot.contacts.update"}}],
+    "edges": [{"from": "gate", "to": "write"}]}}
+READ_GRAPH = {"graph": {
+    "nodes": [{"id": "gate", "node_type": "approval"},
+              {"id": "read", "node_type": "connector",
+               "config": {"action": "hubspot.contacts.get"}}],
+    "edges": [{"from": "gate", "to": "read"}]}}
+# A write behind a second gate is that gate's decision, not this one's.
+LATER_GATE_GRAPH = {"graph": {
+    "nodes": [{"id": "gate", "node_type": "approval"},
+              {"id": "read", "node_type": "connector",
+               "config": {"action": "hubspot.contacts.get"}},
+              {"id": "gate2", "node_type": "approval"},
+              {"id": "write", "node_type": "connector",
+               "config": {"action": "hubspot.contacts.update"}}],
+    "edges": [{"from": "gate", "to": "read"}, {"from": "read", "to": "gate2"}, {"from": "gate2", "to": "write"}]}}
+
+REQUESTER = "user-1"
+
+
+def _gate_run(definition, *, objective=True, triggered_by=REQUESTER):
+    parameters = {rules.SOURCE_KEY: rules.SOURCE_SAFE_DEFAULT,
+                  "_graph_execution": {"paused_at_node": "gate", "batch_index": 0}}
+    if objective:
+        parameters[OBJECTIVE_RUN_MARKER] = "env-1"
+    return {"id": "run-1", "org_id": "org-1", "run_type": RUN_TYPE_EXECUTE, "status": RUN_STATUS_AWAITING_APPROVAL,
+            "approver_roles": ["admin", "owner"], "triggered_by": triggered_by, "parameters": parameters,
+            "definition_snapshot": definition}
+
+
+@pytest.fixture
+def gate(monkeypatch):
+    state: dict = {}
+    monkeypatch.setattr(wf, "get_supabase_client", lambda _s: object())
+    monkeypatch.setattr(wf, "require_feature", lambda *a, **k: None)
+    monkeypatch.setattr(wf, "get_plan_for_org", lambda *a, **k: "enterprise")
+    monkeypatch.setattr(wf, "get_run_with_steps", lambda *a, **k: state["run"])
+    monkeypatch.setattr(wf, "get_user_role", lambda *a, **k: "owner")
+    monkeypatch.setattr(wf, "has_capability", lambda *a, **k: True)
+
+    def reached(*_a, **kw):
+        state["applied"] = kw.get("decisions")
+        raise _Reached
+
+    from app.workflows import approval_batch_service, execution_engine
+
+    monkeypatch.setattr(execution_engine, "resume_workflow_graph", reached)
+    monkeypatch.setattr(approval_batch_service, "get_active_batch_for_run", lambda *a, **k: {"id": "batch-1"})
+    monkeypatch.setattr(approval_batch_service, "apply_batch_decisions", reached)
+    settings = SimpleNamespace(disable_execute=False, disable_connectors=False)
+
+    def call(point: str, run: dict, *, user=REQUESTER, decision="approved", decisions=None):
+        state["run"], state["applied"] = run, None
+        current = {"user_id": user}
+        if point == "resume":
+            body = wf.ResumeGraphRunRequest(decision=decision)
+            return wf.resume_graph_run(uuid4(), body, current, "org-1", "production", settings)
+        body = wf.ApprovalBatchDecideRequest(decisions=decisions or [{"itemKey": "a", "decision": decision}])
+        return wf.decide_run_approval_batch(uuid4(), body, current, "org-1", "production", settings)
+
+    call.state = state
+    return call
+
+
+def _requester_refused(exc) -> None:
+    assert exc.value.status_code == 403
+    assert exc.value.detail["code"] == "objective_reviewer_ineligible"
+    assert exc.value.detail["reason"] == "requester"
+
+
+def test_the_requester_cannot_approve_an_objective_write_at_resume(gate):
+    with pytest.raises(HTTPException) as exc:
+        gate("resume", _gate_run(WRITE_GRAPH))  # an owner, and still refused
+    _requester_refused(exc)
+
+
+def test_requester_consent_to_continue_read_only_work_is_still_accepted(gate):
+    with pytest.raises(_Reached):
+        gate("resume", _gate_run(READ_GRAPH))
+    with pytest.raises(_Reached):
+        gate("resume", _gate_run(LATER_GATE_GRAPH))
+
+
+def test_another_approver_may_approve_the_write_gate(gate):
+    with pytest.raises(_Reached):
+        gate("resume", _gate_run(WRITE_GRAPH), user="reviewer-2")
+    with pytest.raises(_Reached):
+        gate("batch", _gate_run(WRITE_GRAPH), user="reviewer-2")
+
+
+def test_the_requester_may_still_reject(gate):
+    with pytest.raises(_Reached):
+        gate("resume", _gate_run(WRITE_GRAPH), decision="rejected")
+    with pytest.raises(_Reached):
+        gate("batch", _gate_run(WRITE_GRAPH), decision="rejected")
+
+
+def test_a_batch_write_item_decided_by_the_requester_is_refused_and_never_applied(gate):
+    decisions = [{"itemKey": "a", "decision": "approved"}, {"itemKey": "b", "decision": "rejected"}]
+    with pytest.raises(HTTPException) as exc:
+        gate("batch", _gate_run(WRITE_GRAPH), decisions=decisions)
+    _requester_refused(exc)
+    assert exc.value.detail["items"] == ["a"]
+    assert gate.state["applied"] is None  # nothing recorded for any item
+
+
+def test_a_batch_of_read_only_items_decided_by_the_requester_is_allowed(gate):
+    with pytest.raises(_Reached):
+        gate("batch", _gate_run(READ_GRAPH), decisions=[{"itemKey": "a", "decision": "approved"},
+                                                         {"itemKey": "b", "decision": "approved"}])
+    assert [d["item_key"] for d in gate.state["applied"]] == ["a", "b"]
+
+
+def test_runs_that_are_not_objective_runs_are_unaffected(gate):
+    with pytest.raises(_Reached):
+        gate("resume", _gate_run(WRITE_GRAPH, objective=False))
+
+
+@pytest.mark.parametrize("parameters", [
+    {"_graph_execution": {}},                                   # no paused gate recorded
+    {"_graph_execution": {"paused_at_node": "unknown"}},        # a gate not in the approved graph
+])
+def test_an_unreadable_gate_counts_as_a_write(gate, parameters):
+    run = _gate_run(READ_GRAPH)
+    run["parameters"] = {**run["parameters"], **parameters}
+    with pytest.raises(HTTPException) as exc:
+        gate("resume", run)
+    _requester_refused(exc)
+
+
+def test_the_release_check_reads_the_approved_graph():
+    from app.workflows.execution_engine_runtime import paused_gate_releases_write
+
+    assert paused_gate_releases_write(_gate_run(WRITE_GRAPH)) is True
+    assert paused_gate_releases_write(_gate_run(READ_GRAPH)) is False
+    assert paused_gate_releases_write(_gate_run(LATER_GATE_GRAPH)) is False
+    assert paused_gate_releases_write(_gate_run({"graph": {"nodes": "bad"}})) is True
+
+
+# --- F2: the initial approval routes, for a safe-default Objective run and through the alias ---------
+
+@pytest.fixture
+def approve(monkeypatch):
+    from app.services import objective_review_eligibility as objective_review
+
+    state: dict = {}
+    monkeypatch.setattr(wf, "get_supabase_client", lambda _s: object())  # no approvals table: a run approval
+    monkeypatch.setattr(wf, "require_feature", lambda *a, **k: None)
+    monkeypatch.setattr(wf, "get_plan_for_org", lambda *a, **k: "enterprise")
+    monkeypatch.setattr(wf, "get_run_with_steps", lambda *a, **k: state["run"])
+    monkeypatch.setattr(wf, "get_user_role", lambda *a, **k: state["role"])
+    monkeypatch.setattr(wf, "has_capability", lambda *a, **k: True)
+    monkeypatch.setattr(objective_review, "_current_role", lambda *a: state["role"])
+
+    def reached(*_a, **_k):
+        raise _Reached
+
+    monkeypatch.setattr(wf, "insert_run_approval", reached)
+    settings = SimpleNamespace(disable_execute=False, disable_connectors=False)
+
+    def call(route: str, role: str, source: str, *, objective=True, user="reviewer-2"):
+        parameters = {rules.SOURCE_KEY: source}
+        if objective:
+            parameters[OBJECTIVE_RUN_MARKER] = "env-1"
+        state["role"] = role
+        state["run"] = {"id": "run-1", "org_id": "org-1", "run_type": RUN_TYPE_EXECUTE,
+                        "status": "pending_approval", "approver_roles": ["admin", "owner"],
+                        "triggered_by": REQUESTER, "parameters": parameters}
+        fn = wf.approve_run if route == "approve" else wf.approve_run_alias
+        return asyncio.run(fn(uuid4(), SimpleNamespace(comment=None), {"user_id": user}, "org-1",
+                              "production", settings))
+
+    return call
+
+
+@pytest.mark.parametrize("route", ["approve", "alias"])
+@pytest.mark.parametrize("objective", [True, False])
+def test_a_member_may_approve_a_safe_default_run(approve, route, objective):
+    with pytest.raises(_Reached):
+        approve(route, "member", rules.SOURCE_SAFE_DEFAULT, objective=objective)
+
+
+@pytest.mark.parametrize("route", ["approve", "alias"])
+@pytest.mark.parametrize("objective", [True, False])
+def test_a_member_may_not_approve_a_policy_run_listing_admin_and_owner(approve, route, objective):
+    with pytest.raises(HTTPException) as exc:
+        approve(route, "member", rules.SOURCE_POLICY, objective=objective)
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize("route", ["approve", "alias"])
+def test_the_objective_requester_is_refused_through_either_route(approve, route):
+    with pytest.raises(HTTPException) as exc:
+        approve(route, "owner", rules.SOURCE_SAFE_DEFAULT, user=REQUESTER)
+    _requester_refused(exc)

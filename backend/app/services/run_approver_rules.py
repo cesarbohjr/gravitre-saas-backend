@@ -11,10 +11,12 @@ This module adds the run's approver list:
 * **No list configured** (the snapshot carries only the safe default because no policy row applied):
   any current member whose role holds ``approve_writes`` may approve.
 * A separate-reviewer rule is never bypassed by ownership. Today only governed Objective runs carry one
-  (``objective_review_eligibility``); it is checked there before this role rule.
+  (``objective_review_eligibility``); it is checked there before this role rule. At mid-run gates
+  (``/resume`` and each approved batch item) the requester may consent to read-only work continuing
+  but never approves a gate that releases a write (owner, #638 7682337319).
 
 Where the snapshot came from is recorded when the run is opened, as ``parameters._approver_roles_source``
-(``policy`` or ``safe_default``), by ``create_execute_run`` only. A value in caller parameters is dropped.
+(``policy`` or ``safe_default``), by ``create_execute_run`` only, on every new run (Nexus F3). A value in caller parameters is dropped.
 A run without the record, or whose snapshot is not exactly the safe default, is treated as configured,
 so its list is enforced: an unknown source never widens who may approve.
 """

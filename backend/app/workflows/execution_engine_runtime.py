@@ -1224,6 +1224,49 @@ def _downstream_node_ids(graph: ExecutionGraph, node_id: str) -> set[str]:
     return seen
 
 
+def paused_gate_releases_write(run: dict[str, Any]) -> bool:
+    """Whether approving the run's paused gate lets a consequential step run before the next gate.
+
+    Walks the approved graph (``definition_snapshot``, never the checkpoint's nodes) from the
+    paused gate, stopping at each later approval gate, which is decided on its own. A batch
+    gate's items share this answer: when all are approved the gate releases its whole downstream.
+    Anything that cannot be read (no checkpoint, unknown gate, invalid graph) counts as a write,
+    so a caller using this to allow requester consent fails closed (owner, #638 7682337319).
+    """
+    from app.services.outcome_verification import step_action, step_is_consequential
+
+    params = safe_normalize_stored_dict(run, key="parameters")
+    checkpoint = params.get(_CHECKPOINT_KEY) if isinstance(params.get(_CHECKPOINT_KEY), dict) else {}
+    gate = str(checkpoint.get("paused_at_node") or params.get("paused_at_node") or "")
+    try:
+        graph, _ = _approved_graph(run)
+    except Exception:  # noqa: BLE001 - unreadable means a write
+        return True
+    if not gate or gate not in graph.nodes_by_id:
+        return True
+    edges = _graph.graph_edge_dicts(graph)
+    seen: set[str] = set()
+    pending = list(graph.successors.get(gate, []))
+    while pending:
+        node_id = pending.pop()
+        if node_id in seen:
+            continue
+        seen.add(node_id)
+        node = graph.nodes_by_id.get(node_id)
+        if node is None:
+            return True
+        if _is_approval_node(node):
+            continue
+        try:
+            step = _node_to_step(node, graph.nodes_by_id, edges)
+        except Exception:  # noqa: BLE001
+            return True
+        if step is not None and step_is_consequential(step.get("type"), step_action(step)):
+            return True
+        pending.extend(graph.successors.get(node_id, []))
+    return False
+
+
 def _node_outputs_from_completed_steps(steps: list[dict[str, Any]]) -> dict[str, Any]:
     outputs: dict[str, Any] = {}
     for step in steps:

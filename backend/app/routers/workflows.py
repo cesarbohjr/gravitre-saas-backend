@@ -2086,7 +2086,8 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 status=RUN_STATUS_RUNNING,
                 approval_status="approved",
                 required_approvals=0,
-                approver_roles=[],
+                approver_roles=approver_roles,
+                approver_roles_source=resolution_source(resolution),
                 environment_name=environment_name,
                 workflow_version_id=workflow_version_id,
             )
@@ -2532,7 +2533,8 @@ def _execute_workflow_with_context(
                 status=RUN_STATUS_RUNNING,
                 approval_status="approved",
                 required_approvals=0,
-                approver_roles=[],
+                approver_roles=approver_roles,
+                approver_roles_source=resolution_source(resolution),
                 environment_name=environment_name,
                 workflow_version_id=workflow_version_id,
                 trigger_type=trigger_type,
@@ -3372,6 +3374,8 @@ def resume_graph_run(
     if str(body.decision or "").lower() not in {"approved", "rejected"}:
         # Expiry is the system's alone (Nexus 7676939960, N2): it revokes an Objective's consent.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="decision must be approved or rejected")
+    if str(body.decision).lower() == "approved":
+        _refuse_requester_write_approval(run, current_user["user_id"])
 
     from app.workflows.execution_engine import GraphValidationError, resume_workflow_graph
 
@@ -3435,6 +3439,28 @@ def _require_graph_approval_admin(
             detail=capability_denied_detail("approve_writes"),
         )
     return role
+
+
+def _refuse_requester_write_approval(run: dict, user_id: str | None, item_keys: list[str] | None = None) -> None:
+    """The separate-reviewer rule at mid-run gates (owner, #638 7682337319).
+
+    On a governed Objective run, the requester may consent to read-only work continuing but may
+    never approve a write: approving a gate (or a batch item of a gate) that releases a
+    consequential step is refused whatever the requester's role. Rejecting stays allowed.
+    """
+    from app.services import objective_review_eligibility as objective_review
+    from app.workflows.execution_engine_runtime import paused_gate_releases_write
+
+    if not objective_review.is_objective_run(run):
+        return
+    if str(user_id or "").strip() != str(run.get("triggered_by") or "").strip():
+        return
+    if not paused_gate_releases_write(run):
+        return
+    detail = objective_review.denied_detail("requester")
+    if item_keys:
+        detail = {**detail, "items": sorted(item_keys)}
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
 
 def _refuse_unless_run_approver(run: dict, role: str | None) -> None:
@@ -3522,6 +3548,11 @@ def decide_run_approval_batch(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active approval batch for run")
     if not body.decisions:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one item decision is required")
+    approved_keys = [
+        str(d.item_key) for d in body.decisions if str(getattr(d, "decision", "") or "").lower() == "approved"]
+    if approved_keys:
+        # Refused before any decision is applied, so a write item is never approved by this batch.
+        _refuse_requester_write_approval(run, current_user["user_id"], approved_keys)
 
     try:
         updated = apply_batch_decisions(

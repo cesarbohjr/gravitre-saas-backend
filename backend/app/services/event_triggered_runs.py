@@ -282,7 +282,8 @@ async def _start_event_triggered_run(
         status="running",
         approval_status="approved",
         required_approvals=0,
-        approver_roles=[],
+        approver_roles=decision.approver_roles,
+        approver_roles_source=resolution_source(resolution),
         environment_name=environment_name,
         trigger_type=trigger_type,
     )

@@ -276,5 +276,7 @@ def test_only_the_creation_argument_records_the_source():
     # A caller cannot claim the looser source through run parameters.
     assert _create(None, {rules.SOURCE_KEY: "safe_default", "x": 1}) == {"x": 1}
     assert _create("policy", {rules.SOURCE_KEY: "safe_default"}) == {rules.SOURCE_KEY: "policy"}
-    # Runs that need no approval carry no record.
-    assert _create("safe_default", {"x": 1}, status_="running") == {"x": 1}
+    # Every new run records it, including one that needs no approval (Nexus F3, #638 7682413993),
+    # so a later mid-run gate follows the same rule.
+    assert _create("safe_default", {"x": 1}, status_="running") == {"x": 1, rules.SOURCE_KEY: "safe_default"}
+    assert _create("policy", {}, status_="running") == {rules.SOURCE_KEY: "policy"}
