@@ -201,6 +201,63 @@ def test_the_frozen_sla_preparation_is_the_identity_the_rule_accepts():
     assert len(rule.catalog_governed_writes("hubspot")) >= 2
 
 
+def _installed_sla_definition(monkeypatch):
+    """The SLA Play as install stores it: the real builder sync, where every canvas row
+    (and so every step id) gets a database UUID, as create_workflow_node does."""
+    import uuid
+
+    from app.marketplace.seed_catalog import catalog_assets_by_slug
+    from app.marketplace.workflow_contract import steps_to_rich_contract
+    from app.workflows import builder_sync
+
+    def node(_c, **kw):
+        return {"id": str(uuid.uuid4()), **{k: v for k, v in kw["payload"].items() if k != "id"}}
+
+    def edge(_c, **kw):
+        return {"id": str(uuid.uuid4()), **kw["payload"]}
+
+    class _Client:
+        def table(self, _name):
+            return self
+
+        def __getattr__(self, _name):
+            return lambda *_a, **_k: self
+
+        def execute(self):
+            return type("R", (), {"data": []})()
+
+    for name, value in (("create_workflow_node", node), ("create_workflow_edge", edge),
+                        ("delete_workflow_graph", lambda *_a, **_k: None),
+                        ("create_workflow_version", lambda *_a, **_k: {"id": "v1", "version": 1}),
+                        ("get_next_workflow_version_number", lambda *_a, **_k: 1),
+                        ("set_active_workflow_version", lambda *_a, **_k: None),
+                        ("sync_legacy_workflow_to_contract", lambda *_a, **_k: None)):
+        monkeypatch.setattr(builder_sync, name, value)
+    steps = catalog_assets_by_slug()["msp3-play-sla-rescue"].config["workflow_steps"]
+    nodes, edges = steps_to_rich_contract(steps)
+    edges = [{"from_node_id": e.get("from") or e.get("from_node_id"), "to_node_id": e.get("to") or e.get("to_node_id")}
+             for e in edges]
+    _n, _e, definition = builder_sync.sync_builder_graph(
+        _Client(), org_id=ORG, workflow_id="wf-1", environment_name="production", nodes=nodes, edges=edges,
+        created_by=REQUESTER, declared_parameters={"TICKET_ID", "TARGET_STATUS"})
+    return definition
+
+
+def test_the_installed_sla_play_with_stored_uuid_step_ids_is_the_identity(monkeypatch):
+    """Install renames every step to a row UUID; the identity must not depend on catalog step ids."""
+    from app.services import objective_capability_binding as binding
+    from tests.services import test_objective_approved_run_arguments as sla
+
+    stored = _installed_sla_definition(monkeypatch)
+    ids = {str(s.get("id")) for s in stored["steps"]}
+    assert not ids & {"sla-ticket-context", "sla-ticket-activities", "sla-approved-status-update"}
+    compiled = binding.compile_objective_approval_candidate(
+        scope=sla.SCOPE, prepared_plan=sla._prepared_plan(), definition=stored)["definition"]
+    assert rule.frozen_sla_identity(compiled, "sla-rescue", WRITE)
+    write_ids = [k for k, a in rule._graph_writes(compiled) if a == WRITE]
+    assert len(write_ids) == 1 and write_ids[0] not in {"sla-approved-status-update"}
+
+
 @pytest.mark.parametrize("over", [{"step_key": "sla-ticket-context"}, {"action": READ}, {"action": OTHER_WRITE},
                                   {"run_id": ""}, {"step_key": ""}])
 def test_only_the_bound_write_step_itself(over):

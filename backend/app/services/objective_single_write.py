@@ -81,34 +81,45 @@ def _graph_writes(definition: dict[str, Any]) -> list[tuple[str, str]]:
     return list(seen.items())
 
 
-def _tool_steps(definition: Any) -> set[tuple[str, str]]:
-    """Every (step id, action) of a definition's tool steps (steps and graph copies alike)."""
+def _tool_steps(definition: Any) -> list[str]:
+    """The action of every tool step in a definition, steps and graph copies alike, sorted.
+
+    Actions only: storage renames step ids (canvas rows get UUIDs) and preparation
+    replaces bindings with the sealed arguments, so neither is stable between the
+    catalog and a prepared run.
+    """
     from app.services.canvas_write_gate import (
         _invoke_action_from_step,
         _iter_definition_steps,
     )
 
-    found: set[tuple[str, str]] = set()
+    found = []
     for step in _iter_definition_steps(definition):
         action = _invoke_action_from_step(step)
         if isinstance(action, str) and action:
-            found.add((str(step.get("id") or ""), action))
-    return found
+            found.append(action)
+    return sorted(found)
+
+
+def _top_level_tool_steps(definition: Any) -> list[str]:
+    """The same for the executable steps only (no graph copies)."""
+    steps = definition.get("steps") if isinstance(definition, dict) else None
+    return _tool_steps({"steps": steps if isinstance(steps, list) else []})
 
 
 @lru_cache(maxsize=1)
-def frozen_sla_tool_steps() -> frozenset[tuple[str, str]]:
-    """(step id, action) of the frozen catalog SLA Play's tool steps."""
+def frozen_sla_tool_steps() -> tuple[str, ...]:
+    """The actions of the frozen catalog SLA Play's tool steps, sorted."""
     from app.marketplace.seed_catalog import catalog_assets_by_slug
 
     asset = catalog_assets_by_slug().get(FROZEN_PLAY_ASSET)
     steps = (getattr(asset, "config", None) or {}).get("workflow_steps") if asset is not None else None
-    found = set()
+    found = []
     for step in steps if isinstance(steps, list) else []:
         config = step.get("config") if isinstance(step, dict) and isinstance(step.get("config"), dict) else {}
         if isinstance(step, dict) and step.get("type") == "invoke_tool" and config.get("action"):
-            found.add((str(step.get("id") or ""), str(config["action"])))
-    return frozenset(found)
+            found.append(str(config["action"]))
+    return tuple(sorted(found))
 
 
 @lru_cache(maxsize=16)
@@ -122,9 +133,13 @@ def catalog_governed_writes(vendor: str) -> frozenset[str]:
 
 def frozen_sla_identity(definition: Any, play_key: str, action: str) -> bool:
     """The run is the frozen SLA Objective's Play, its sealed tool steps unedited, one write in the catalog."""
-    frozen = frozen_sla_tool_steps()
-    return (play_key == FROZEN_PLAY_KEY and bool(frozen) and _tool_steps(definition) == frozen
-            and catalog_governed_writes(action.split(".", 1)[0]) == frozenset({action}))
+    frozen = list(frozen_sla_tool_steps())
+    if play_key != FROZEN_PLAY_KEY or not frozen or _top_level_tool_steps(definition) != frozen:
+        return False
+    # Graph copies may repeat a step, never add or change one.
+    if set(_tool_steps(definition)) != set(frozen):
+        return False
+    return catalog_governed_writes(action.split(".", 1)[0]) == frozenset({action})
 
 
 def single_write_exemption(client: Any, org_id: str, run_row: dict[str, Any] | None, *,
