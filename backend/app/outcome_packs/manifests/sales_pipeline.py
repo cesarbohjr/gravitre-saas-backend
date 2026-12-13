@@ -238,6 +238,7 @@ PLAYS: list[dict[str, Any]] = [
             tool_step("read-late-stage", "Read late-stage deals", "capability.crm.pipeline.read", param_sources={"max_records": 2000}),
         ],
         action_steps_after=[
+            approval_step("approve-risk-task", "Approve risk follow-up task", "Creates a CRM task"),
             tool_step("risk-task", "Create risk follow-up task", "capability.crm.task.create",
                       param_sources={"deal_id": "$DEAL_ID", "body": "$RISK_NOTE"}),
         ],
@@ -307,6 +308,7 @@ PLAYS: list[dict[str, Any]] = [
             tool_step("read-meeting", "Read the meeting", "capability.crm.meeting.read", param_sources={"deal_id": "$DEAL_ID"}),
         ],
         action_steps_after=[
+            approval_step("approve-next-step-task", "Approve the next-step task", "Creates a CRM task"),
             tool_step("log-next-step", "Log the next step", "capability.crm.task.create",
                       param_sources={"deal_id": "$DEAL_ID", "body": "$NEXT_STEP_NOTE"}),
         ],
