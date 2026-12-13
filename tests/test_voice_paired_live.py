@@ -307,4 +307,6 @@ class AnswerPointsAtTextTests(unittest.TestCase):
         row = voice_log_summary.summarize_trial(
             {'synthetic_output_transcript': "Already done, the warmer version is in my previous message."})
         self.assertIs(row['answer_points_at_text'], True)
+        self.assertEqual(row['answer_pointer_kinds'], ['already_done', 'previous_message'])
+        self.assertEqual(row['answer_words'], 10)
         self.assertNotIn('warmer', repr(row))

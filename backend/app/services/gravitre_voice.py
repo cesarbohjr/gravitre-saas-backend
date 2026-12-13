@@ -45,7 +45,9 @@ __all__ = (
     "VOICE_SECTION_HEADER",
     "OutcomeDigestItem",
     "anti_repeat_prompt_section",
+    "is_repeated_request",
     "repeated_request_prompt_section",
+    "same_spoken_request",
     "apply_voice",
     "bind_voice_expression_state",
     "chev_term",
@@ -185,31 +187,40 @@ def anti_repeat_prompt_section(recent_assistant: list[str] | None) -> str:
     )
 
 
-def repeated_request_prompt_section(user_text: str | None, history: list[dict] | None) -> str:
-    """Clarify a fresh repeated turn without copying history into policy text."""
-    def normalized(value: str) -> str:
-        # STT changes punctuation/case between otherwise identical requests.
-        return " ".join(re.sub(r"[^\w\s]", " ", value.casefold()).split())
+def _normalized_request(value: str) -> str:
+    # STT changes punctuation/case between otherwise identical requests.
+    return " ".join(re.sub(r"[^\w\s]", " ", value.casefold()).split())
 
-    def same_request(earlier: str, now: str) -> bool:
-        # The same request heard twice rarely transcribes identically (a
-        # dropped word, "Alex"/"Alec"): close enough counts as a repeat.
-        if earlier == now:
-            return True
-        a, b = earlier.split(), now.split()
-        if min(len(a), len(b)) < 4:
-            return False
-        overlap = len(set(a) & set(b)) / len(set(a) | set(b))
-        return overlap >= 0.75 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
 
-    current = normalized(user_text or "")
-    if not current or not any(
+def same_spoken_request(earlier: str, now: str) -> bool:
+    """The same request heard twice rarely transcribes identically (a dropped
+    word, "Alex"/"Alec"): close enough counts as a repeat."""
+    a_text, b_text = _normalized_request(earlier), _normalized_request(now)
+    if not a_text or not b_text:
+        return False
+    if a_text == b_text:
+        return True
+    a, b = a_text.split(), b_text.split()
+    if min(len(a), len(b)) < 4:
+        return False
+    overlap = len(set(a) & set(b)) / len(set(a) | set(b))
+    return overlap >= 0.75 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
+
+
+def is_repeated_request(user_text: str | None, history: list[dict] | None) -> bool:
+    """The latest user message repeats an earlier user request in history."""
+    return bool(user_text) and any(
         isinstance(message, dict)
         and message.get("role") == "user"
         and isinstance(message.get("content"), str)
-        and same_request(normalized(message["content"]), current)
+        and same_spoken_request(message["content"], user_text or "")
         for message in (history or [])
-    ):
+    )
+
+
+def repeated_request_prompt_section(user_text: str | None, history: list[dict] | None) -> str:
+    """Clarify a fresh repeated turn without copying history into policy text."""
+    if not is_repeated_request(user_text, history):
         return ""
     return (
         "## Current repeated request\n"

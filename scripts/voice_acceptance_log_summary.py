@@ -30,6 +30,17 @@ _POINTS_AT_TEXT = re.compile(
     re.IGNORECASE,
 )
 
+_POINTER_KINDS = tuple(
+    (label, re.compile(pattern, re.IGNORECASE))
+    for label, pattern in (
+        ("previous_message", r"previous message|my last message|last reply|earlier message"),
+        ("above", r"\babove\b|scroll up|see up"),
+        ("as_i_said", r"as i (?:said|wrote|mentioned)"),
+        ("already_done", r"already (?:sent|gave|wrote|done|did)"),
+        ("offer_redo", r"(?:want|like) me to (?:redo|repeat|go over|say it again)"),
+    )
+)
+
 
 def _num(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -86,6 +97,11 @@ def summarize_trial(trial: dict[str, Any]) -> dict[str, Any]:
         ),
         "answer_content_valid": trial.get("answer_content_valid") if isinstance(trial.get("answer_content_valid"), bool) else None,
         "answer_points_at_text": bool(_POINTS_AT_TEXT.search(spoken)) if isinstance(spoken, str) else None,
+        # Which kind of pointer (a fixed label) and how long the answer was.
+        "answer_pointer_kinds": sorted({
+            label for label, pattern in _POINTER_KINDS if isinstance(spoken, str) and pattern.search(spoken)
+        }),
+        "answer_words": len(spoken.split()) if isinstance(spoken, str) else None,
         "turn_latency": _turn_latency(audit.get("turn_latency")),
     }
 

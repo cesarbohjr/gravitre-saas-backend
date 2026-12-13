@@ -5598,6 +5598,12 @@ class AgentIntelligence:
             ).section,
         )
         _mark("system_prompt_built")
+        if spoken_mode:
+            from app.services.gravitre_voice import repeated_request_prompt_section
+
+            if repeated_request_prompt_section(query, conversation_history or None):
+                # Diagnostic only: the turn trace shows whether the repeat rule fired.
+                _mark("repeated_request_detected")
         from app.services.intelligence_router import intelligence_context_block
 
         _intelligence_block = intelligence_context_block(router_enrichments)

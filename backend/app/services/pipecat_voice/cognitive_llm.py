@@ -64,6 +64,10 @@ from app.services.pipecat_voice.voice_reply_playback import (
     PROGRESS,
     strip_non_answer_speech,
 )
+from app.services.pipecat_voice.spoken_repeat import (
+    is_spoken_repeat,
+    without_answers_to_repeat,
+)
 from app.services.pipecat_voice.voice_silence_guard import (
     ACK_DUE,
     SILENCE_TICK,
@@ -1592,6 +1596,18 @@ class GravitreCognitiveLLMService(LLMService):
         # mismatch (or no coordinator/run at all) falls back to the exact
         # same fresh call as before — zero regression risk on the default
         # path.
+        if is_spoken_repeat(user_text, history):
+            # Asked again (often after a reconnect): answer it again in full.
+            # The model does not see its earlier answers to this request, and
+            # a run speculated on the full history is never adopted.
+            history = without_answers_to_repeat(user_text, history)
+            logger.info("pipecat_voice_repeated_request org_id=%s", self._org_id)
+            if self._speculative_coordinator is not None:
+                with contextlib.suppress(Exception):
+                    self._speculative_coordinator.cancel()
+            spoken_repeat = True
+        else:
+            spoken_repeat = False
         if intent is InterruptIntent.EXPLAIN and self._speculative_coordinator is not None:
             # A run speculated on the raw words had neither the explain note
             # nor the fast mode; never adopt it for an explanation.
@@ -1624,7 +1640,7 @@ class GravitreCognitiveLLMService(LLMService):
                 strict=revisions_v1,
                 versions=confirmed_versions,
             )
-            if coordinator and intent is not InterruptIntent.EXPLAIN
+            if coordinator and intent is not InterruptIntent.EXPLAIN and not spoken_repeat
             else None
         )
         speculative_outcome = "adopted" if speculative_run is not None else "fresh"
