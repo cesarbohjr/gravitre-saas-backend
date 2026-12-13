@@ -14,6 +14,7 @@ import pytest
 from app.marketplace.pack_prewiring import definition_with_sequential_graph
 from app.outcome_packs.manifests import growth_pipeline, sales_pipeline
 from app.workflows.constants import RUN_STATUS_AWAITING_APPROVAL
+from app.workflows.definition_resolver import _overlay_step_bindings_onto_graph_nodes
 from app.workflows.execution_engine import execute_workflow_graph
 
 _RUNTIME = "app.workflows.execution_engine_runtime"
@@ -78,8 +79,9 @@ def test_the_engine_halts_at_the_approval_and_never_runs_the_write(key, monkeypa
     monkeypatch.setattr("app.services.execution_outcome.finalize_execution_outcome", lambda *a, **k: None)
 
     graph = definition["graph"]
+    nodes = _overlay_step_bindings_onto_graph_nodes(graph["nodes"], definition["steps"])  # as execute.py runs it
     status, _, errors, _ = execute_workflow_graph(
-        MagicMock(), "org-1", "user-1", "run-1", graph["nodes"], graph["edges"], {}, MagicMock(),
+        MagicMock(), "org-1", "user-1", "run-1", nodes, graph["edges"], {}, MagicMock(),
     )
 
     steps = _PLAYS[key]["workflow_steps"]

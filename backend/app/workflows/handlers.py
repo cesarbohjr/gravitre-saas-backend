@@ -247,6 +247,27 @@ def _attach_step_verification(
     return out
 
 
+WRITE_INPUT_UNRESOLVED = "WRITE_INPUT_UNRESOLVED"
+
+
+def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invoke_params: dict[str, Any]) -> None:
+    """A write whose bound input (a ``$NAME`` alias or a ``from_step`` source) resolved to nothing
+    stops here, before any provider call: the run never writes with an input it could not
+    establish (owner decision 2, #638). Literal params and reads are unaffected."""
+    from app.services.catalog_write_authority import invoke_action_requires_write_approval
+
+    sources = cfg.get("param_sources") if isinstance(cfg.get("param_sources"), dict) else {}
+    bound = [key for key, spec in sources.items()
+             if (isinstance(spec, str) and spec.startswith("$") and len(spec) > 1)
+             or (isinstance(spec, dict) and spec.get("from_step"))]
+    missing = sorted(key for key in bound if invoke_params.get(key) in (None, "", [], {}))
+    if missing and invoke_action_requires_write_approval(action):
+        raise ToolStepFailedError(
+            f"{action} not run: input not resolved in this run ({', '.join(missing)})",
+            action=action, reason_code=WRITE_INPUT_UNRESOLVED,
+        )
+
+
 class InvokeToolHandler(StepHandler):
     """STA-39: run a registered connector tool action from workflow config."""
 
@@ -297,6 +318,7 @@ class InvokeToolHandler(StepHandler):
             context.parameters,
             step_outputs=context.step_outputs,
         )
+        _refuse_write_with_unresolved_inputs(str(action), cfg, invoke_params)
         # Part 5 — shared call-time resolve + schema gate (with chat write staging).
         from app.services.action_selection_gate import gate_workflow_invoke
 
