@@ -378,7 +378,9 @@ The event and measurement contract for Front is posted on #638 (7677663023), pin
 
 The held stack (`e1b0559e`) is merged with development (`37bf9860`) in the landing candidate. It touches no `apps/web` file, no migration, no flag default and no provider selection.
 
-- The full backend suite on the landing candidate matches development's own baseline. The one failure, `tests/connectors/test_managed_health.py::test_frontend_catalog_matches_canonical_registry`, also fails on plain development and is outside Voice.
+- Full backend suite, 4 workers, on both trees. Development (`37bf9860`): 17 failed, 9 errors, 17416 passed. Landing candidate: the same 17 failures and 9 errors, plus one lint failure.
+- The extra failure was Voice's: `test_no_unguarded_dict_coercion` flagged `voice_qualification_profile.py` reading `effective_flags` without the guarded helper. It is fixed in held `a9184d67` (same result for a dict, `{}` for a malformed value). Lint and Voice tests on the final tree: 1948 passed, 1 skipped.
+- The shared failures are outside Voice. They are in the Redis queue integration tests (no Redis here), Nexus portable goal, MSP owner create, connector catalog and output contract, the email and pending-write scenarios (text and voice modes alike), and platform-execution outcome bias.
 
 ## Closure (Voice, Track A)
 
