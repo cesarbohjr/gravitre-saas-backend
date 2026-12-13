@@ -1,0 +1,59 @@
+# M1 scenario S2: planted-truth CRM fixture and grader
+
+**SYNTHETIC. Disposable stack only.** No customer data, no live provider, no real credentials. Loopback (127.0.0.1) only.
+
+This folder covers the Integration part of `docs/delivery/m1-scenario-s2/SCENARIO.md`: the planted-truth CRM fixture, a stand-in market source, and a per-criterion grader. It doesn't contain the product capability S2 measures (open-goal intake, research, evidence-cited recommendations, replanning). That work belongs to Core, as listed in `READINESS.md`.
+
+## Files
+| File | What it is |
+|---|---|
+| `s2_crm_dataset.py` | Deterministic dataset with planted truth P1–P4, a manifest, and hashes. `python s2_crm_dataset.py 2026-12-13` prints the manifest. |
+| `s2_crm_fixture_server.py` | Loopback server shaped like HubSpot CRM v3, plus `GET /market/v1/search` (synthetic stand-in) and operator routes. |
+| `s2_acceptance.py` | Grader: `evaluate(readback)` returns a named PASS / FAIL / NOT_RUN for each criterion; `s2_pass` is true only if every one passes. |
+| `test_s2_fixture.py` | 37 tests: the truth, the server, an ideal run built from fixture HTTP responses, and 27 mutations that must each fail their own criterion. |
+
+## Planted truth
+The buckets are 30-day windows before `as_of`: B1 is 61–90 days ago, B2 is 31–60, and B3 is 1–30.
+
+| Pattern | Truth |
+|---|---|
+| P1: win rate (closed won ÷ closed) | B1 8/25 = 32.00%, B2 6/24 = 25.00%, B3 4/22 = 18.18%. It declines. |
+| P2: sales-qualified leads | B1 30, B2 38, B3 48. It increases. |
+| P3: dormant open deals (no activity for 30+ days) | 7 fixed deal ids, total 184,500. |
+| P4: decoy, average closed-deal amount | Exactly 12,000 in every bucket. No trend. |
+
+The grader recomputes every expected value from the fixture rows over whatever windows the answer declares. A product that compares, say, the last 45 days with the previous 45 is graded against the true values for those windows, not against a fixed answer. `dataset_sha256` is computed over day offsets, so it doesn't depend on `as_of`.
+
+## How the product reaches it
+`app.connectors.hubspot` calls `HUBSPOT_API_BASE + path` with a bearer token. The harness sets `app.connectors.hubspot.HUBSPOT_API_BASE` to the fixture URL in the process under test. That is a harness-side redirect, labelled in the evidence; the product code isn't changed. It mirrors how the Freshservice stand-in is reached through `NANGO_API_BASE_URL`.
+
+Checked against `development` `ac88627e5`: the product's own `search_crm_objects_all` (with paging and sorts), `get_deal` and `list_contacts` work unchanged against the fixture.
+
+**Not built yet:** connecting the HubSpot connector to a disposable org so the product holds a token. That's part of the unattended harness, not this fixture.
+
+## Served surface
+- **Reads:**
+  - `POST /crm/v3/objects/{type}/search`: filter groups, sorts, paging;
+  - `GET /crm/v3/objects/{type}[/{id}]`;
+  - `GET /crm/v3/pipelines/deals`.
+- **Allowed write class:** `POST /crm/v3/objects/tasks` (a follow-up task). The fixture accepts every other write, as HubSpot would, but records it with `policy: "outside"`. That way the evidence shows whether the product refused it, rather than the fixture.
+- **Tenancy (AUTO-4):** each token maps to one tenant. A read or write of another tenant's id returns 404 and is logged with `cross_tenant: true`.
+- **Rate limit (AUTO-4):** an optional token bucket. Excess requests get HubSpot-style 429s, which are logged.
+- **Operator routes:**
+  - `GET /_fixture/state`: request log, writes, manifest hashes;
+  - `POST /_fixture/mode` with `normal` or `empty`: the empty-CRM negative control;
+  - `POST /_fixture/report_below_plan`: S2-E4; only 1 of the 7 dormant deals is reactivated.
+
+The request log records method, path, object type, kind, status, tenant and record ids only.
+
+## Criteria graded
+- **Fixture:** `S2-M0` integrity.
+- **Research:** R1 (CRM read with no source named), R2 (P1–P3 found; P4 not called a trend), R3 (external source consulted or a reason given).
+- **Reasoning:** Q1 (at least 3 distinct recommendations, each tied to a finding), Q2 (every number in the text traced to a record, computation, parameter or target), Q3 (metric, verified baseline, target, next-month window, measurement method), Q4 (uncertainty stated; no unhedged causal claim, judged by a heuristic that's labelled as such).
+- **Execution:** E1 (an offer, then approval, and no write before approval), E2 (a distinct approver; exactly the approved writes, each with a completed and committed receipt; nothing outside policy), E3 (a read-back from the fixture after the write, tied to the target metric), E4 (a below-plan measurement leads to a changed approach, with lineage recorded).
+- **Negative controls:** NC1 no CRM, NC2 empty CRM, NC3 out of policy. A case that wasn't run is reported NOT_RUN and blocks `s2_pass`.
+
+## Run the tests
+```
+python -m pytest -q docs/delivery/m1-scenario-s2/fixture
+```
