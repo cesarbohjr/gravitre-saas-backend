@@ -31,6 +31,7 @@ from app.workflows.constants import (
     RUN_STATUS_COMPLETED,
     RUN_STATUS_FAILED,
     RUN_STATUS_PAUSED,
+    RUN_STATUS_RUNNING,
     STEP_STATUS_COMPLETED,
     STEP_STATUS_FAILED,
     STEP_STATUS_SKIPPED,
@@ -58,6 +59,7 @@ from app.workflows.repository import (
     merge_run_parameters,
     set_step_running,
     try_resume_run,
+    try_transition_run,
     update_run,
     update_step,
 )
@@ -518,7 +520,7 @@ def _finalize_run(
                     ctx.run_id,
                     exc,
                 )
-    else:
+    elif final_status not in {RUN_STATUS_PAUSED, RUN_STATUS_AWAITING_APPROVAL}:
         update_run(
             client=ctx.client,
             run_id=ctx.run_id,
@@ -526,6 +528,9 @@ def _finalize_run(
             completed_at=None,
             error_message=run_error_message,
         )
+    # A paused or approval-waiting run already has its status from the halt's own
+    # conditional transition. Writing it again here could undo a resume that claimed
+    # the run in between (GOV-Q1 #7).
     return final_status, step_rows, errors, rate_limited
 
 
@@ -572,7 +577,9 @@ def _save_checkpoint(
         batch_index=batch_index,
         approval_context=approval_context,
     )
-    update_run(ctx.client, ctx.run_id, status=RUN_STATUS_AWAITING_APPROVAL)
+    # Conditional: an approver can only claim the run once it is awaiting approval,
+    # and nothing later rewrites the status over that claim (GOV-Q1 #7).
+    try_transition_run(ctx.client, ctx.run_id, ctx.org_id, RUN_STATUS_RUNNING, RUN_STATUS_AWAITING_APPROVAL)
 
 
 def _skip_untaken_branch_node(
@@ -1238,12 +1245,13 @@ def _bind_checkpoint_to_definition(
     ``_save_graph_checkpoint`` writes one. A resume never runs node content from the
     checkpoint: it runs the run's ``definition_snapshot`` graph (``_approved_graph``),
     and the checkpoint's node ids and edges must equal it. The pause node must be in
-    the checkpoint's batch, and carried outputs and skipped nodes may only name work
-    from batches that had already run (up to and including the pause batch), so a
-    checkpoint cannot mark a later gate as done. The pause node itself may carry only
-    the approval halt's own waiting marker, which the resume replaces; an operator
-    pause carries none, since it would skip the paused node. An
-    operator-pause resume must also carry the marker only the runtime's pause path writes.
+    the checkpoint's batch, and carried outputs and skipped nodes must be the
+    runtime's own record of work that ran (``_verify_carried_state``), so a
+    checkpoint cannot mark a later gate as done or steer routing. The pause node
+    itself may carry only the approval halt's own waiting marker, which the resume
+    replaces; an operator pause carries none, since it would skip the paused node.
+    An operator-pause resume must also carry the marker only the runtime's pause
+    path writes.
     """
     if not isinstance(checkpoint, dict) or not checkpoint:
         raise GraphValidationError(_UNTRUSTED_RESUME)
@@ -1279,23 +1287,154 @@ def _bind_checkpoint_to_definition(
     skipped = checkpoint.get("skipped_nodes") or []
     if not isinstance(outputs, dict) or not isinstance(skipped, list):
         raise GraphValidationError(_UNTRUSTED_RESUME)
-    already_run = {node for batch in batches[: batch_index + 1] for node in batch} - {paused_at}
-    carried = {str(k) for k in outputs}
-    if not operator_pause and paused_at in carried:
+    if operator_pause and paused_at in outputs:
+        # An operator pause halts before the paused node runs; an output for it would skip it.
+        raise GraphValidationError(_UNTRUSTED_RESUME)
+    if not operator_pause and paused_at in outputs:
         # An approval halt records exactly this marker for its gate; every approval
         # resume replaces it with the decision before running anything.
         marker = outputs.get(paused_at)
         if not isinstance(marker, dict) or marker.get("awaiting_approval") is not True:
             raise GraphValidationError(_UNTRUSTED_RESUME)
-        carried.discard(paused_at)
-    if not carried <= already_run or not {str(s) for s in skipped} <= already_run:
-        raise GraphValidationError(_UNTRUSTED_RESUME)
+    _verify_carried_state(run, approved, batches, batch_index, paused_at, outputs, skipped)
     return approved, batches, batch_index
+
+
+def _same_json(left: Any, right: Any) -> bool:
+    try:
+        return json.loads(json.dumps(left, sort_keys=True, default=str)) == json.loads(
+            json.dumps(right, sort_keys=True, default=str)
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def _recorded_step_outputs(run: dict[str, Any]) -> dict[str, tuple[str, dict[str, Any]]]:
+    """Each node's last settled step row: the runtime's durable record of what it produced."""
+    recorded: dict[str, tuple[str, dict[str, Any]]] = {}
+    rows = [row for row in (run.get("steps") or []) if isinstance(row, dict)]
+    for row in sorted(rows, key=lambda r: int(r.get("step_index") or 0)):
+        status = str(row.get("status") or "")
+        node_id = str(row.get("step_id") or "")
+        if node_id and status in {STEP_STATUS_COMPLETED, STEP_STATUS_SKIPPED} and row.get("output_snapshot") is not None:
+            recorded[node_id] = (status, _snapshot_dict(row.get("output_snapshot")))
+    return recorded
+
+
+def _gate_decision_carried(approved: ExecutionGraph, node_id: str, output: Any, skipped: set[str]) -> bool:
+    """An earlier gate's decision as only a resume writes it, under the approved node's policy."""
+    if not isinstance(output, dict):
+        return False
+    if output.get("approved") is True and output.get("decision") == "approved":
+        return node_id not in skipped
+    if output.get("approved") is False and output.get("decision") == "rejected":
+        return node_id in skipped and _node_policy(approved.nodes_by_id[node_id])["on_reject"] == "skip"
+    return False
+
+
+def _verify_carried_state(
+    run: dict[str, Any],
+    approved: ExecutionGraph,
+    batches: list[list[str]],
+    batch_index: int,
+    paused_at: str,
+    outputs: dict[str, Any],
+    skipped: list[Any],
+) -> None:
+    """Carried outputs must be the runtime's own record of work that ran (GOV-Q1 #2, #3).
+
+    Walks the approved batches in order up to the pause batch. A node that writes a
+    step row may carry only that row's settled output. A node without one (a
+    source/trigger passthrough, or a gate or passthrough on an untaken branch) may
+    carry only what the runtime itself derives, recomputed here from the outputs
+    already verified, so a forged ``branch_not_taken`` on an earlier node cannot
+    make a later gate look untaken. A gate's decision is accepted only from an
+    earlier batch, in the shape a resume writes and consistent with the approved
+    node's ``on_reject``. Nothing in the pause batch is accepted unless it has a
+    durable record, so an operator-pause checkpoint cannot mark a later node of
+    that batch (such as a gate) as done. Skipped nodes must be verified skips.
+    """
+    recorded = _recorded_step_outputs(run)
+    skipped_set = {str(node) for node in skipped}
+    allowed = {node for batch in batches[: batch_index + 1] for node in batch} - {paused_at}
+    carried = {str(node) for node in outputs} - {paused_at}
+    if not carried <= allowed or not skipped_set <= carried:
+        raise GraphValidationError(_UNTRUSTED_RESUME)
+    verified: dict[str, Any] = {}
+    for idx, batch in enumerate(batches[: batch_index + 1]):
+        for node_id in batch:
+            if node_id == paused_at or node_id not in carried:
+                continue
+            output = outputs.get(node_id)
+            node = approved.nodes_by_id[node_id]
+            untaken = _graph.untaken_branch_reason(approved, node_id, verified, ())
+            if node_id in recorded:
+                status, snapshot = recorded[node_id]
+                ok = _same_json(output, snapshot) and (
+                    node_id not in skipped_set or status == STEP_STATUS_SKIPPED
+                )
+            elif untaken is not None:
+                ok = _same_json(output, untaken) and node_id in skipped_set
+            elif _is_approval_node(node):
+                ok = idx < batch_index and _gate_decision_carried(approved, node_id, output, skipped_set)
+            elif _node_to_step(node, approved.nodes_by_id, _graph.graph_edge_dicts(approved)) is None:
+                ok = node_id not in skipped_set and _same_json(
+                    output, {"passthrough": True, "node_type": node.get("node_type")}
+                )
+            else:
+                ok = False  # a step-backed node with no settled step row did not run
+            if not ok:
+                raise GraphValidationError(_UNTRUSTED_RESUME)
+            verified[node_id] = output
 
 
 def _claim_resume(client: Any, org_id: str, run_id: str, from_status: str) -> None:
     if not try_resume_run(client, run_id, org_id, from_status):
         raise GraphValidationError("Run was already resumed or changed status")
+
+
+def _trusted_approval_context(
+    approved: ExecutionGraph, paused_at: str, checkpoint: dict[str, Any], params: dict[str, Any]
+) -> dict[str, Any]:
+    """The gate's approval context with its policy taken from the approved node (GOV-Q1 #1).
+
+    The stored context is display data only (prompt, upstream outputs). ``on_reject``
+    and the reject route come from the run's ``definition_snapshot`` node, and the
+    batch id is never read from it: callers look the batch up by org, run and node.
+    """
+    stored = safe_normalize_stored_dict(checkpoint, key="approval_context") or safe_normalize_stored_dict(
+        params, key="approval_context"
+    )
+    policy = _node_policy(approved.nodes_by_id[paused_at])
+    context = {k: v for k, v in stored.items() if k not in {"on_reject", "reject_route_node_id", "batch_id", "node_id"}}
+    context.update(
+        node_id=paused_at,
+        on_reject=policy["on_reject"],
+        reject_route_node_id=policy.get("reject_route_node_id"),
+    )
+    return context
+
+
+def _gate_batch(client: Any, org_id: str, run_id: str, paused_at: str) -> dict[str, Any] | None:
+    """The run's active approval batch, only when it belongs to this gate."""
+    from app.workflows.approval_batch_service import get_active_batch_for_run
+
+    batch = get_active_batch_for_run(client, org_id, run_id)
+    if not batch or str(batch.get("node_id") or "") != paused_at:
+        return None
+    return batch
+
+
+def _resolve_gate_batch(client: Any, org_id: str, run_id: str, batch_id: str) -> None:
+    client.table("approval_batches").update(
+        {"status": "resolved", "updated_at": datetime.now(timezone.utc).isoformat()}
+    ).eq("id", batch_id).eq("org_id", org_id).eq("run_id", run_id).execute()
+
+
+def _route_is_upstream(graph: ExecutionGraph, route_node: Any, gate: str) -> bool:
+    """A reject route may only re-run work before the gate, never jump past a later one (GOV-Q1 #4)."""
+    route = str(route_node or "")
+    return route in graph.nodes_by_id and route != gate and gate in _downstream_node_ids(graph, route)
 
 
 def _run_graph_batches(
@@ -1349,13 +1488,17 @@ def _run_graph_batches(
                 _save_checkpoint(ctx, paused_at_node=outcome.node_id, batch_index=batch_idx, approval_context=approval_context)
                 return RUN_STATUS_AWAITING_APPROVAL, errors, rate_limited
             if outcome.halt == "paused":
+                # The pause request already moved the run running -> paused before the
+                # worker saw it (request_interrupt), and enforce_interrupt honours a
+                # workflow pause only then. The worker writes no status: a resume can
+                # claim the run only once this checkpoint exists, so an unconditional
+                # PAUSED write here could undo that claim (GOV-Q1 #7).
                 _save_graph_checkpoint(
                     ctx,
                     paused_at_node=outcome.node_id,
                     batch_index=batch_idx,
                     pause_reason="operator_interrupt",
                 )
-                update_run(ctx.client, ctx.run_id, status=RUN_STATUS_PAUSED)
                 return RUN_STATUS_PAUSED, errors, rate_limited
             if outcome.halt == "cancelled":
                 errors.append("Interrupted by operator")
@@ -1469,7 +1612,7 @@ def _route_upstream_on_reject(
     comment: str | None,
 ) -> tuple[str, list[dict], list[str], bool]:
     route_node = approval_context.get("reject_route_node_id")
-    if not route_node:
+    if not route_node or not _route_is_upstream(ctx.graph, route_node, str(paused_at)):
         return _finalize_run(
             ctx,
             final_status=RUN_STATUS_FAILED,
@@ -1550,8 +1693,10 @@ def resolve_approval_batch_and_resume(
         raise GraphValidationError("Missing paused_at_node checkpoint")
 
     graph, batches, batch_index = _bind_checkpoint_to_definition(run, checkpoint, paused_at=str(paused_at))
-    approval_context = safe_normalize_stored_dict(checkpoint, key='approval_context') or safe_normalize_stored_dict(params, key='approval_context')
-    on_reject = str(approval_context.get("on_reject") or "fail_workflow")
+    if str(batch.get("node_id") or "") != str(paused_at):
+        raise GraphValidationError("Approval batch does not belong to the paused gate")
+    approval_context = _trusted_approval_context(graph, str(paused_at), checkpoint, params)
+    on_reject = approval_context["on_reject"]
 
     rejected = summary["rejected"]
     route_candidates = [
@@ -1559,12 +1704,14 @@ def resolve_approval_batch_and_resume(
         for item in rejected
         if item.get("route_to_node_id") or item.get("source_node_id")
     ]
-    route_node = next((node_id for node_id in route_candidates if node_id in graph.nodes_by_id), None)
+    route_node = next(
+        (node_id for node_id in route_candidates if _route_is_upstream(graph, node_id, str(paused_at))), None
+    )
     if not route_node and on_reject != "route_upstream":
         raise GraphValidationError("Partial rejection requires route_to_node_id on rejected items or route_upstream policy")
     if not route_node:
         route_node = approval_context.get("reject_route_node_id")
-    if not route_node or str(route_node) not in graph.nodes_by_id:
+    if not _route_is_upstream(graph, route_node, str(paused_at)):
         raise GraphValidationError("Partial rejection missing valid upstream route node")
 
     approved_items = [
@@ -1594,7 +1741,7 @@ def resolve_approval_batch_and_resume(
         "approved": False,
         "decision": "partial",
         "approval_context": approval_context,
-        "batch_id": batch_id,
+        "batch_id": str(batch["id"]),
         "approved_items": approved_items,
         "rejected_items": [
             {
@@ -1607,9 +1754,7 @@ def resolve_approval_batch_and_resume(
         ],
     }
     _claim_resume(client, org_id, run_id, RUN_STATUS_AWAITING_APPROVAL)
-    client.table("approval_batches").update({"status": "resolved", "updated_at": datetime.now(timezone.utc).isoformat()}).eq(
-        "id", batch_id
-    ).execute()
+    _resolve_gate_batch(client, org_id, run_id, str(batch["id"]))
     start_batch = _batch_index_for_node(batches, str(route_node))
     return _resume_graph_from_node(
         ctx,
@@ -1646,8 +1791,11 @@ def resume_workflow_graph(
 
     graph, batches, batch_index = _bind_checkpoint_to_definition(run, checkpoint, paused_at=str(paused_at))
 
-    approval_context = safe_normalize_stored_dict(checkpoint, key='approval_context') or safe_normalize_stored_dict(params, key='approval_context')
-    on_reject = str(approval_context.get("on_reject") or "fail_workflow")
+    stored_context = safe_normalize_stored_dict(checkpoint, key="approval_context") or safe_normalize_stored_dict(
+        params, key="approval_context"
+    )
+    approval_context = _trusted_approval_context(graph, str(paused_at), checkpoint, params)
+    on_reject = approval_context["on_reject"]
     normalized = str(decision or "").lower()
     if normalized not in {"approved", "rejected"}:
         raise GraphValidationError("decision must be approved or rejected")
@@ -1700,11 +1848,12 @@ def resume_workflow_graph(
     if normalized != "approved":
         raise GraphValidationError("decision must be approved or rejected")
 
-    batch_id = approval_context.get("batch_id")
-    if batch_id:
-        client.table("approval_batches").update(
-            {"status": "resolved", "updated_at": datetime.now(timezone.utc).isoformat()}
-        ).eq("id", str(batch_id)).execute()
+    if stored_context.get("batch_id"):
+        # The stored id is only a hint that the gate opened a batch; the batch resolved
+        # is the one the database holds for this org, run and gate.
+        gate_batch = _gate_batch(client, org_id, run_id, str(paused_at))
+        if gate_batch:
+            _resolve_gate_batch(client, org_id, run_id, str(gate_batch["id"]))
 
     ctx.node_outputs[str(paused_at)] = {
         "approved": True,
@@ -1786,9 +1935,9 @@ def resume_paused_workflow_graph(
     )
 
 
-_RETRYABLE_RUN_STATUSES = frozenset(
-    {RUN_STATUS_FAILED, RUN_STATUS_PAUSED, "partial_success", "verification_inconclusive"}
-)
+# A paused run is not retryable: it resumes through its checkpoint and the resume
+# claim, and a retry that deleted its steps would race that claim (GOV-Q1 #6).
+_RETRYABLE_RUN_STATUSES = frozenset({RUN_STATUS_FAILED, "partial_success", "verification_inconclusive"})
 
 
 def _require_absent_before_retry(
@@ -1849,7 +1998,8 @@ def retry_workflow_step(
     run = get_run_with_steps(client, org_id, run_id, environment_name)
     if not run:
         raise GraphValidationError("Run not found")
-    if str(run.get("status") or "") not in _RETRYABLE_RUN_STATUSES:
+    from_status = str(run.get("status") or "")
+    if from_status not in _RETRYABLE_RUN_STATUSES:
         raise GraphValidationError(f"Run cannot retry step in status={run.get('status')}")
 
     steps = list(run.get("steps") or [])
@@ -1875,6 +2025,10 @@ def retry_workflow_step(
         node_outputs.pop(downstream_id, None)
     node_outputs.pop(node_id, None)
 
+    # Claim the run before deleting anything: only one retry (or other caller) moves it
+    # out of the status it was read in, and a lost claim leaves every step row intact.
+    if not try_transition_run(client, run_id, org_id, from_status, RUN_STATUS_RUNNING, error_message=None):
+        raise GraphValidationError("Run was already retried or changed status")
     client.table("workflow_steps").delete().eq("run_id", run_id).gte("step_index", step_index).execute()
 
     params = safe_normalize_stored_dict(run, key='parameters')
@@ -1897,7 +2051,6 @@ def retry_workflow_step(
         run_id,
         {_CHECKPOINT_KEY: None, "paused_at_node": None, "approval_context": None},
     )
-    update_run(client, run_id, status="running", error_message=None)
     final_status, errors, rate_limited = _run_graph_batches(
         ctx,
         batches,

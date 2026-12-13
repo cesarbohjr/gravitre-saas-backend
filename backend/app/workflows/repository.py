@@ -391,6 +391,27 @@ def try_resume_run(client: Client, run_id: str, org_id: str, from_status: str) -
     return bool(r.data)
 
 
+def try_transition_run(
+    client: Client, run_id: str, org_id: str, from_status: str, to_status: str, **fields: Any
+) -> bool:
+    """Move a run from exactly ``from_status`` to ``to_status``; True only for the caller that won.
+
+    A runtime status write that is not conditional can undo another caller's claim
+    (a resume, a retry), so halts and retries go through this (GOV-Q1).
+    """
+    r = (
+        client.table("workflow_runs")
+        .update({**fields, "status": to_status})
+        .eq("id", run_id)
+        .eq("org_id", org_id)
+        .eq("status", from_status)
+        .execute()
+    )
+    if r.data:
+        mirror_legacy_run_to_contract(client, run_id)
+    return bool(r.data)
+
+
 def try_mark_run_running(client: Client, run_id: str, org_id: str) -> bool:
     """Transition pending_approval -> running; returns True if claimed."""
     r = (

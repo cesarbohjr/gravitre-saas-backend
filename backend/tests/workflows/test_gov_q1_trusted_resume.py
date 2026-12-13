@@ -57,6 +57,14 @@ DEFINITION = {
 }
 
 
+APPROVED_GATE = {"approved": True, "decision": "approved", "comment": None, "approval_context": {}}
+
+
+def _runtime_output(graph, node_id: str) -> dict:
+    """What the runtime holds for a node that ran: its step output, or a gate's decision."""
+    return dict(APPROVED_GATE) if rt._is_approval_node(graph.nodes_by_id[node_id]) else {"ok": True}
+
+
 def _runtime_checkpoint(paused_at: str, *, pause_reason: str | None = None) -> dict:
     """The checkpoint exactly as ``_save_graph_checkpoint`` writes it for DEFINITION."""
     graph, batches = rt._graph_from_run({"definition_snapshot": DEFINITION})
@@ -66,7 +74,7 @@ def _runtime_checkpoint(paused_at: str, *, pause_reason: str | None = None) -> d
         "paused_at_node": paused_at,
         "batch_index": batch_index,
         "step_index": len(done),
-        "node_outputs": {nid: {"ok": True} for nid in done},
+        "node_outputs": {nid: _runtime_output(graph, nid) for nid in done},
         "skipped_nodes": [],
         "approval_context": {},
         "nodes": copy.deepcopy(list(graph.nodes_by_id.values())),
@@ -77,16 +85,34 @@ def _runtime_checkpoint(paused_at: str, *, pause_reason: str | None = None) -> d
     return checkpoint
 
 
-def _run(status: str, checkpoint: dict | None, definition: dict | None = None) -> dict:
+def _honest_steps(definition: dict, paused_at: object) -> list[dict]:
+    """The step rows the runtime wrote for every node that ran before ``paused_at``."""
+    graph, batches = rt._graph_from_run({"definition_snapshot": definition})
+    if paused_at not in graph.nodes_by_id:
+        return []
+    done = [nid for batch in batches[: rt._batch_index_for_node(batches, paused_at)] for nid in batch]
+    return [
+        {"step_id": nid, "step_index": i, "status": "completed", "output_snapshot": {"ok": True}}
+        for i, nid in enumerate(done)
+        if not rt._is_approval_node(graph.nodes_by_id[nid])
+    ]
+
+
+def _run(status: str, checkpoint: dict | None, definition: dict | None = None,
+         steps: list[dict] | None = None) -> dict:
     params: dict = {"ticket_id": 42}
     if checkpoint is not None:
         params["_graph_execution"] = checkpoint
         params["paused_at_node"] = checkpoint.get("paused_at_node")
+    definition = definition or DEFINITION
+    if steps is None:
+        steps = _honest_steps(definition, (checkpoint or {}).get("paused_at_node"))
     return {
         "id": "run-1",
         "status": status,
         "parameters": params,
-        "definition_snapshot": definition or DEFINITION,
+        "definition_snapshot": definition,
+        "steps": steps,
     }
 
 
@@ -397,7 +423,7 @@ def test_other_interrupts_keep_their_existing_authority(body):
 
 def test_operator_pause_resume_from_the_runtime_checkpoint_still_works():
     seen = _resume_paused(_run("paused", _runtime_checkpoint("write", pause_reason="operator_interrupt")))
-    assert seen["outputs"] == {"read": {"ok": True}, "gate": {"ok": True}}
+    assert seen["outputs"] == {"read": {"ok": True}, "gate": APPROVED_GATE}
     assert seen["kw"]["start_batch"] == 2
 
 
@@ -516,7 +542,9 @@ def test_branch_edges_survive_the_checkpoint_round_trip():
         "edges": gm.graph_edge_dicts(graph),
     }
     approved, _batches, index = rt._bind_checkpoint_to_definition(
-        {"definition_snapshot": definition}, checkpoint, paused_at="gate",
+        {"definition_snapshot": definition, "steps": [
+            {"step_id": "read", "step_index": 0, "status": "completed", "output_snapshot": {}},
+        ]}, checkpoint, paused_at="gate",
     )
     assert index == checkpoint["batch_index"] and set(approved.node_ids) == {"read", "gate", "write"}
 
@@ -664,7 +692,7 @@ def test_partial_batch_resume_requires_awaiting_approval_and_claims_before_resol
 
     checkpoint = _runtime_checkpoint("gate")
     checkpoint["approval_context"] = {"on_reject": "route_upstream", "reject_route_node_id": "read"}
-    batch = {"id": "b-1", "items": []}
+    batch = {"id": "b-1", "node_id": "gate", "items": []}
     summary = {"pending": [], "all_approved": False, "all_rejected": False,
                "approved": [{"item_key": "a", "label": "A"}],
                "rejected": [{"item_key": "b", "label": "B", "route_to_node_id": "read"}]}

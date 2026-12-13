@@ -244,6 +244,20 @@ def acknowledge_interrupt(client: Any, interrupt_id: str) -> None:
     ).eq("id", interrupt_id).execute()
 
 
+def _run_already_paused(client: Any, org_id: str, run_id: str) -> bool:
+    rows = (
+        client.table("workflow_runs")
+        .select("status")
+        .eq("id", run_id)
+        .eq("org_id", org_id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    return bool(rows) and str(rows[0].get("status") or "") == "paused"
+
+
 def enforce_interrupt(
     client: Any,
     org_id: str,
@@ -257,6 +271,15 @@ def enforce_interrupt(
     if not row:
         return
     signal = str(row.get("signal") or "cancel")
+    if target_type == "workflow_run" and signal == "pause" and not _run_already_paused(client, org_id, target_id):
+        # request_interrupt moves the run running -> paused only after the admin
+        # check. A pending pause row whose run was never moved there did not come
+        # through it (for example a row written directly), so it pauses nothing
+        # (GOV-Q1 #5).
+        client.table("agent_execution_interrupts").update(
+            {"status": "expired", "acknowledged_at": _now()}
+        ).eq("id", row["id"]).eq("org_id", org_id).eq("status", "pending").execute()
+        return
     acknowledge_interrupt(client, str(row["id"]))
     write_audit_event(
         client,
@@ -267,31 +290,27 @@ def enforce_interrupt(
         resource_id=target_id,
         metadata={"signal": signal, "interruptId": str(row["id"])},
     )
-    if target_type == "workflow_run":
-        if signal == "pause":
-            # Non-terminal: only a running run moves to paused (mirrors to contract runs).
-            from app.workflows.repository import try_mark_run_paused
+    # A workflow pause was already applied by request_interrupt's conditional claim;
+    # the worker writes no status for it (GOV-Q1 #7).
+    if target_type == "workflow_run" and signal != "pause":
+        from app.services.execution_outcome import VerifiedOutputRef, finalize_execution_outcome
 
-            try_mark_run_paused(client, target_id, org_id)
-        else:
-            from app.services.execution_outcome import VerifiedOutputRef, finalize_execution_outcome
-
-            finalize_execution_outcome(
-                client,
-                org_id=org_id,
-                status="cancelled",
-                source="api",
-                actor_id=actor_id,
-                run_id=target_id,
-                error_summary="Interrupted by operator",
-                verified_output=VerifiedOutputRef(
-                    summary="Interrupted by operator",
-                    result_url=f"/runs/{target_id}",
-                    entity_type="workflow_run",
-                    entity_id=target_id,
-                ),
-                metadata={"path": "agent_interrupt", "signal": signal},
-            )
+        finalize_execution_outcome(
+            client,
+            org_id=org_id,
+            status="cancelled",
+            source="api",
+            actor_id=actor_id,
+            run_id=target_id,
+            error_summary="Interrupted by operator",
+            verified_output=VerifiedOutputRef(
+                summary="Interrupted by operator",
+                result_url=f"/runs/{target_id}",
+                entity_type="workflow_run",
+                entity_id=target_id,
+            ),
+            metadata={"path": "agent_interrupt", "signal": signal},
+        )
     raise AgentExecutionInterrupted(signal, target_type, target_id)  # type: ignore[arg-type]
 
 
