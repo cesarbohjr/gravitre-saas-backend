@@ -208,6 +208,9 @@ class Capture:
         self.backchannel_original_token = None
         self.backchannel_cancelled_at_completion = None
         self.voice_session = None
+        # session.ready metadata of the Pipecat websocket session (None for
+        # the native arm, which does not build that session here).
+        self.session_meta = None
         self.probe = None
         self.probe_result = None
 
@@ -415,8 +418,9 @@ async def websocket_trial(settings, org, actor, cid, pcm, capture, cancel_pcm=No
             return
         await ws.accept()
         try:
-            task, _ = build_pipecat_voice_task(websocket=ws, settings=settings,
+            task, session_meta = build_pipecat_voice_task(websocket=ws, settings=settings,
                 org_id=org, user_id=actor, conversation_id=cid)
+            capture.session_meta = session_meta
             tasks.append(task)
             capture.bind_voice_session(task.gravitre_voice_session)
             ready.set()
@@ -715,6 +719,12 @@ async def main():
                         row["answer_content_valid"] = valid
                         if not valid:
                             row.update(status="FAIL", error_type="GeneratedAnswerContentMismatch")
+            # VS01/VS02: the profile this trial was served, read off its own
+            # session.ready metadata. Recorded only; it changes no verdict.
+            from app.services.pipecat_voice.voice_qualification_profile import assess_session_profile
+            row["served_profile"] = (
+                assess_session_profile(capture.session_meta) if capture.session_meta is not None
+                else {"matches": None, "reason": "no_pipecat_websocket_session"})
             row["events"] = capture.events
             row["event_timeline"] = capture.event_timeline
             row['interruption_timeline'] = capture.interruption_timeline
