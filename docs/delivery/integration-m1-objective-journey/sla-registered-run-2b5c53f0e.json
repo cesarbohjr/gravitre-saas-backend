@@ -1,0 +1,29 @@
+{
+  "label": "Registered SLA M1 journey (clean + interrupted/reinstall) on current development. Verdict HOLD. Not an M1 pass.",
+  "directives": ["7663266717", "7663332025", "7663005512", "7662938778"],
+  "landedTree": {"development": "2b5c53f0e2aa53ab9af5df975e3e7b7f2c02096f", "tree": "0a0daffc1baba0d88d944c6854bafb1f1480b11a"},
+  "candidateTree": {"sha": "993250a9ba2d7b79ca0baeb96fb32222de74f47e", "tree": "3cb67b214c1f8df584f3a334b029404a3b280037",
+                    "parts": "development 2b5c53f0e + cherry-pick -x 1562cc778 (Integration: never install a Play's workflow with the zero-approval demo policy; on claude/sleepy-euler-bwxrqq only, never landed)"},
+  "stack": "disposable MSP stack (MSP_BOOTSTRAP_ONLY=1), real GoTrue identities, real routers, Core's provider-free Nango/Freshservice stand-in; ledger 333/333 (20261212110000 applied to this disposable database only)",
+  "switches": "JOURNEY_CONNECTORS=on (+ REINSTALL_CASE=1 for the reinstall case). No JOURNEY_SELFTEST_* switches, no diagnostic patches. M1 write spine flags as Core's restart fixture: WRITE_AUTHORITY_MODE=enforce, WRITE_INVOKE_IDEMPOTENCY_ENABLED, NEXUS_DURABLE_CORE_HANDOFF_ENABLED. Nexus reviewer not configured.",
+  "egress": "deny proxy: 0 outbound attempts in the candidate runs (one line in the first run was Integration's own port probe)",
+  "runs": {
+    "landed_clean": {"firstBreak": "6c execute with the prepared revision -> 200 started=[]; sla-rescue not_started: 'Linked workflow ... must require approval before this Play can run in Act with approval mode'",
+                     "cause": "Marketplace Play install calls ensure_active_workflow_version -> ensure_demo_execute_policy, which upserts required_approvals=0 for the Play's workflow; plays.py refuses Act-with-approval when required_approvals < 1",
+                     "owner": "Integration (fix 1562cc778 exists, not landed)"},
+    "candidate_clean": {"runId": "4ec28b0a-b475-4b41-8cfa-6abf3994748e",
+                        "reached": "source binding (Connect via stand-in), install, ACT WITH APPROVAL, stale-revision refusals, prepared execute started sla-rescue, no provider write before approval, requester self-approval 403, distinct reviewer approval 200, replay approval 400; steps 1-3 completed",
+                        "firstBreak": "8: approved run ended ('failed','approved'), 0 receipts, 0 stand-in writes",
+                        "refusal": "sla-approved-status-update: WriteIdempotencyUnavailable 'Prepared Objective has no observed step lineage' (tool_service: stage_durable_core_handoff verdict 'absent')",
+                        "ledger": {"write_invoke_idempotency": 0, "core_planner_step_handoffs": 0}},
+    "candidate_interrupted_reinstall": {"runId": "2cc8bbc3-18a3-4e77-b60a-5b398391ce13",
+                        "installChecks": "R1-R5 PASS (one workflow reused, effective required_approvals 1 after interrupt and retry, Play link readable, other policies unchanged, no policy row written)",
+                        "firstBreak": "8: same refusal, 0 receipts, 0 writes, 0 handoffs"}
+  },
+  "blockers": [
+    {"order": 1, "owner": "Integration", "what": "Land 1562cc778 (Play installs keep the approval requirement). Needs explicit user approval to push to development."},
+    {"order": 2, "owner": "Core (+ scope decision: Algo/Nexus under Option A)", "what": "Any write from a prepared Objective (_core_objective_binding) requires a planner handoff row, and only register_nexus_observed_handoff (Nexus attestation) writes one. Under Option A the SLA reviewer is N/A, so no registered SLA run can ever dispatch its approved write. Needs a narrow, server-verified rule for the one-eligible-write case that is not a generic reviewer-absent fallback (7663005512)."}
+  ],
+  "notReached": ["governed provider effect", "durable receipt", "independent measurement", "A9 source match", "replay/restart no-duplicate", "worker kill/restart case"],
+  "nexusSla": "N/A - reviewer not configured in this run; no observed one-option refusal claimed. 0 handoffs, 0 attestations, 0 model calls."
+}
