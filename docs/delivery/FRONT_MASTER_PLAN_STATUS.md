@@ -220,7 +220,7 @@ Correction to the #638 report of `bae3fcbbf`: those approvals checks used a user
 | Approve, run now in another environment | 404 "Run not found" | PASS: refusal shown, not held as unconfirmed, sent once |
 | Approve, revoked, cache expired | 403 "Not a member…" | PASS: refusal shown, not held, sent once |
 | Approve, revoked inside the 20 s cache window | 500 "Role validation failed" | PASS: held as unconfirmed, decisions disabled, never retried |
-| Voice connect refused | `error` frame `error_class: auth`, close 1008 | **FAIL (Front defect):** no reconnect, but the session stays active and the microphone and AudioContext are not released. Marked `test.fail` and reported on #638. A 6-line fix was verified locally and is not pushed, pending the owner's go-ahead. |
+| Voice connect refused | `error` frame `error_class: auth`, close 1008 | PASS after the fix (owner go-ahead): no reconnect, session inactive, microphone and audio released. The terminal-refusal branch in `use-voice-duplex-session.ts` now releases them for every terminal refusal (auth, forbidden, billing). Before the fix: FAIL, session stayed active with the microphone open (#638 7681531061). |
 
 ### Signed-in S2 UI check: prepared, NOT RUN
 

@@ -1876,6 +1876,13 @@ export function useVoiceDuplexSession(options: Options) {
           if (isTerminalServerErrorClass(msg.error_class)) {
             sessionWantedRef.current = false
             cancelReconnect()
+            // The session is over, so release the microphone and audio now. The
+            // close that follows is ignored as "session ended", so nothing else
+            // would, and the mic would stay open after Core refused the session.
+            activeRef.current = false
+            setIsActive(false)
+            stopPlaybackRef.current()
+            teardownMicRef.current?.()
           } else {
             // Retryable, so a close is coming and the ladder will run. Keep the
             // reason so the final toast repeats it rather than degrading to

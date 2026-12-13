@@ -83,12 +83,8 @@ test.describe("After a refresh: the run belongs to another workspace, or access 
 test.describe("Voice: connect refused for the workspace", () => {
   test.skip(({ browserName }) => browserName !== "chromium", "fake microphone flags are Chromium-only")
 
-  // KNOWN FRONT DEFECT, reported on #638 and not fixed here (directive 7681400014: prep and fixtures
-  // only). On a terminal refusal the hook marks the session unwanted, so the close that follows is
-  // ignored as "session ended" and nothing releases the microphone or AudioContext: the harness stays
-  // data-active="true" with capture running after Core refused. test.fail keeps this visible; it
-  // turns into an error the moment the defect is fixed, so the marker cannot outlive the fix.
-  test.fail()
+  // Was a Front defect (reported on #638 7681531061): on a terminal refusal the microphone and
+  // AudioContext stayed open because the following close is ignored as "session ended".
   test("auth error then close 1008: the session ends, the microphone is released, and it does not reconnect", async ({ page }) => {
     const sockets: WebSocketRoute[] = []
     await page.routeWebSocket(/\/api\/voice\/pipecat\/ws/, (route) => { sockets.push(route) })
