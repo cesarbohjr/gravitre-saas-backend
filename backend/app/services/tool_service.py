@@ -5527,15 +5527,26 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 if prepared_binding is not None:
                     # A sealed Objective write is re-verified against the provider
                     # before dispatch commits: a refusal here sends nothing.
-                    from app.services.managed_service_desk_tools import (
-                        FRESHSERVICE_STATUS_WRITE,
-                        verify_freshservice_write_binding,
-                    )
-
-                    if action != FRESHSERVICE_STATUS_WRITE or prepared_binding.get("action") != action:
+                    if prepared_binding.get("action") != action:
                         raise ToolValidationError("This write is not the sealed Objective write",
                                                   code="prepared_binding_action_mismatch")
-                    verify_freshservice_write_binding(ctx, params, prepared_binding)
+                    if prepared_binding.get("version") == 2:
+                        # Connector-neutral binding (D08): checked through its capability contract.
+                        from app.services.objective_capability_binding import (
+                            verify_governed_write_before_dispatch,
+                        )
+
+                        verify_governed_write_before_dispatch(ctx, params, prepared_binding)
+                    else:
+                        from app.services.managed_service_desk_tools import (
+                            FRESHSERVICE_STATUS_WRITE,
+                            verify_freshservice_write_binding,
+                        )
+
+                        if action != FRESHSERVICE_STATUS_WRITE:
+                            raise ToolValidationError("This write is not the sealed Objective write",
+                                                      code="prepared_binding_action_mismatch")
+                        verify_freshservice_write_binding(ctx, params, prepared_binding)
                 # The local connector token is admission, not delivery: take it
                 # before the commit so a decline cannot strand a never-sent write
                 # as uncertain behind the committed-dispatch fence.

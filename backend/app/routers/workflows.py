@@ -1793,7 +1793,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
     if prepared_objective_scope is not None or prepared_objective_digest is not None:
         from app.services.objective_capability_binding import (
             BindingScope, CapabilityBindingRequired, compile_objective_approval_candidate,
-            _scope_for_freshservice, _stamp,
+            recheck_prepared_connector,
         )
         from app.services.objective_capability_composer import load_objective
 
@@ -1811,11 +1811,8 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             candidate = compile_objective_approval_candidate(
                 scope=scope, prepared_plan=current.get("plan") or {}, definition=definition)
             marker = candidate["definition"]["_core_objective_binding"]
-            connector = _scope_for_freshservice(client, scope, marker["arguments"]["connector_id"])
-            if ((connector.revision, connector.workspace_id, connector.client_id)
-                    != (_stamp(marker["connectorRevision"]).isoformat(),
-                        marker["providerWorkspaceId"], marker["providerClientId"])
-                    or candidate["approval_scope"]["definition_digest"] != prepared_objective_digest):
+            recheck_prepared_connector(client, scope, marker)
+            if candidate["approval_scope"]["definition_digest"] != prepared_objective_digest:
                 raise CapabilityBindingRequired("Prepared Objective approval snapshot changed")
         except CapabilityBindingRequired as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

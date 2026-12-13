@@ -425,8 +425,11 @@ def promote_goal_objective(
 class ObjectiveInputConfirmRequest(BaseModel):
     revision_id: str | None = Field(default=None, alias="revisionId", max_length=36)
     play_key: str | None = Field(default=None, alias="playKey", max_length=120)
-    action: Literal["freshservice.tickets.update_status"] | None = None
+    # Any catalog write; eligibility comes from its capability contract, not its name.
+    action: str | None = Field(default=None, max_length=200, pattern=r"^[a-z0-9_]+\.[A-Za-z0-9_.]+$")
     connector_id: str | None = Field(default=None, alias="connectorId", max_length=36)
+    # Version 2 (D08): the write's own arguments, validated against its catalog input schema.
+    arguments: dict[str, Any] | None = None
     ticket_id: int | None = Field(default=None, alias="ticketId", strict=True, gt=0, le=2**63 - 1)
     target_status: int | None = Field(default=None, alias="targetStatus", strict=True)
     confirmed: Literal[True]
@@ -464,12 +467,21 @@ def confirm_objective_inputs(
         raise HTTPException(status_code=404, detail="Objective not found")
     if isinstance((objective.get("success_metrics") or {}).get("promotion"), dict):
         raise HTTPException(status_code=409, detail="Promoted Objective input preparation is unavailable")
+    response = {"objectiveId": objective_id, "status": "clarification_required", "dispatchable": False}
+    if body.arguments is not None:
+        # Version 2 is chosen by the request's shape, never by the provider it names.
+        if body.ticket_id is not None or body.target_status is not None:
+            return {**response, "reason": "Send either the write's arguments or the ticket fields, not both"}
+        return _confirm_governed_write(client, settings, body, response, scope_parts=(
+            org, environment_name, environment_id, user["user_id"], objective_id), objective=objective)
     fields = {"revisionId": body.revision_id, "playKey": body.play_key, "action": body.action,
               "connectorId": body.connector_id, "ticketId": body.ticket_id, "targetStatus": body.target_status}
     missing = [key for key, value in fields.items() if value is None or value == ""]
-    response = {"objectiveId": objective_id, "status": "clarification_required", "dispatchable": False}
     if missing:
         return {**response, "missingInputs": missing}
+    if body.action != "freshservice.tickets.update_status":
+        # The legacy ticket form is the typed version 1 binding; other writes send arguments.
+        return {**response, "missingInputs": ["arguments"]}
     try:
         assert body.revision_id and body.play_key and body.connector_id
         assert body.ticket_id is not None and body.target_status is not None
@@ -489,6 +501,48 @@ def confirm_objective_inputs(
         except CapabilityBindingRequired as exc:
             return {**response, "reason": str(exc)}
     result = persist_confirmed_binding(client, scope=scope, selected=selected, binding=binding)
+    if result is None:
+        return {**response, "reason": "The selected plan or connector changed. Verify the inputs again."}
+    return {**response, **result}
+
+
+def _confirm_governed_write(
+    client: Any, settings: Any, body: ObjectiveInputConfirmRequest, response: dict[str, Any], *,
+    scope_parts: tuple[str, str, str, str, str], objective: dict[str, Any],
+) -> dict[str, Any]:
+    """Version 2 confirmation: any governed write with a capability contract (D08)."""
+    from uuid import UUID
+
+    from app.services.objective_capability_binding import (
+        BindingScope, CapabilityBindingRequired, GovernedWriteInput, bind_governed_write_input,
+        persist_confirmed_governed_write,
+    )
+
+    fields = {"revisionId": body.revision_id, "playKey": body.play_key, "action": body.action,
+              "connectorId": body.connector_id, "arguments": body.arguments}
+    missing = [key for key, value in fields.items() if value is None or value == "" or value == {}]
+    if missing:
+        return {**response, "missingInputs": missing}
+    try:
+        assert body.revision_id and body.play_key and body.connector_id and body.action
+        for value in (body.revision_id, body.connector_id):
+            if str(UUID(value)) != value:
+                raise ValueError
+    except ValueError:
+        return {**response, "reason": "Select valid revision and connector identifiers"}
+    org, environment_name, environment_id, actor_id, objective_id = scope_parts
+    scope = BindingScope(org, environment_name, environment_id, actor_id, objective_id, body.revision_id, body.play_key)
+    selected = GovernedWriteInput(body.connector_id, body.action, dict(body.arguments or {}))
+    binding = None
+    if objective["plan"]["id"] == body.revision_id:
+        try:
+            binding = bind_governed_write_input(client, settings, scope=scope, selected=selected)
+        except CapabilityBindingRequired as exc:
+            return {**response, "reason": str(exc)}
+    try:
+        result = persist_confirmed_governed_write(client, scope=scope, selected=selected, binding=binding)
+    except CapabilityBindingRequired as exc:
+        return {**response, "reason": str(exc)}
     if result is None:
         return {**response, "reason": "The selected plan or connector changed. Verify the inputs again."}
     return {**response, **result}

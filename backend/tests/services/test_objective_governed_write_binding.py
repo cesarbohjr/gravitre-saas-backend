@@ -1,0 +1,484 @@
+"""D08 / C06: an Objective binds any governed write through its capability contract.
+
+Version 2 of the Objective input binding never names a provider. The catalog input
+schema types the arguments, the outcome-pack verification recipe names the record and
+the read that re-reads it, and the same Core fences as version 1 apply: admin scope,
+plan-step authority, connector revision, approval digest, pre-dispatch re-check.
+Version 1 (typed Freshservice ticket, frozen SLA) is unchanged, and the single-write
+exemption stays SLA-only.
+"""
+from __future__ import annotations
+
+import copy
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from app.services import objective_capability_binding as binding
+from app.services.objective_write_contract import (
+    WriteContractUnavailable,
+    record_id,
+    resolve_write_contract,
+    validate_arguments,
+)
+from app.services.tool_types import ToolValidationError
+
+ORG = "00000000-0000-0000-0000-0000000000aa"
+ENV = "00000000-0000-0000-0000-0000000000e1"
+ACTOR = "00000000-0000-0000-0000-0000000000a1"
+GOAL = "00000000-0000-0000-0000-0000000000b1"
+PLAN = "00000000-0000-0000-0000-0000000000c1"
+CONNECTOR = "00000000-0000-0000-0000-0000000000d1"
+OTHER = "00000000-0000-0000-0000-0000000000d2"
+REVISION = "2026-12-03T00:00:00+00:00"
+UPDATE = "freshservice.tickets.update_status"
+CREATE = "hubspot.contacts.create"
+
+SCOPE = binding.BindingScope(ORG, "synthetic", ENV, ACTOR, GOAL, PLAN, "play-1")
+
+
+# --------------------------------------------------------------- capability contract
+
+
+def test_contract_comes_from_the_catalog_and_the_verification_recipe():
+    update = resolve_write_contract(UPDATE)
+    assert (update.vendor, update.record_param, update.read_action, update.read_record_param) == (
+        "freshservice", "ticket_id", "freshservice.tickets.get", "ticket_id")
+    create = resolve_write_contract(CREATE)
+    assert (create.vendor, create.record_param, create.read_action) == ("hubspot", None, None)
+
+
+@pytest.mark.parametrize(("action", "reason"), [
+    ("freshservice.tickets.get", "not a governed write"),
+    ("nope.x", "not in the catalog"),
+    ("hubspot.deals.update", "no typed input contract"),
+    ("no-dot", "catalog action"),
+    (None, "catalog action"),
+])
+def test_ineligible_actions_have_no_contract(action, reason):
+    with pytest.raises(WriteContractUnavailable, match=reason):
+        resolve_write_contract(action)
+
+
+def test_arguments_are_typed_closed_literal_and_bound_to_the_selected_connector():
+    contract = resolve_write_contract(UPDATE)
+    ok = validate_arguments(contract, {"ticket_id": 42, "status": 4}, connector_id=CONNECTOR)
+    assert ok == {"ticket_id": 42, "status": 4, "connector_id": CONNECTOR}
+    assert record_id(contract, ok) == "42"
+    for bad in (
+        {"ticket_id": 42},                                   # missing required status
+        {"status": 4},                                       # missing the record the write changes
+        {"ticket_id": 42, "status": [4]},                    # wrong type (schema: string or integer)
+        {"ticket_id": 42.5, "status": 4},                    # a float is neither
+        {"ticket_id": True, "status": 4},                    # bool is not an integer
+        {"ticket_id": 42, "status": 4, "priority": 1},       # closed schema
+        {"ticket_id": "$TICKET_ID", "status": 4},            # unresolved placeholder
+        {"ticket_id": 42, "status": 4, "connector_id": OTHER},
+        {},
+        "not-a-dict",
+    ):
+        with pytest.raises(WriteContractUnavailable):
+            validate_arguments(contract, bad, connector_id=CONNECTOR)
+
+
+def test_arguments_have_a_size_cap():
+    contract = resolve_write_contract(CREATE)
+    with pytest.raises(WriteContractUnavailable, match="too large"):
+        validate_arguments(contract, {"email": "a@example.test", "firstname": "x" * 20_000}, connector_id=CONNECTOR)
+
+
+# --------------------------------------------------------------- binding
+
+
+def _chain(rows):
+    m = MagicMock()
+    for name in ("select", "eq", "limit", "order", "in_", "is_"):
+        getattr(m, name).return_value = m
+    m.execute.return_value = SimpleNamespace(data=rows)
+    return m
+
+
+def _world(*, role="admin", vendor="freshservice", action=UPDATE, status="active", updated=REVISION, auth="managed"):
+    tables = {
+        "organization_members": [{"org_id": ORG, "user_id": ACTOR, "role": role}],
+        "environments": [{"id": ENV, "org_id": ORG, "name": "synthetic", "created_at": "2026-12-01T00:00:00+00:00"}],
+    }
+    client = MagicMock()
+    client.table.side_effect = lambda name: _chain(tables.get(name, []))
+    objective = {"id": GOAL, "org_id": ORG, "plan": {"id": PLAN, "proposed_steps": [
+        {"playKey": "play-1", "capabilityActions": {"w": action}, "capabilityVendors": {"w": action.split(".")[0]}},
+    ]}}
+    connector = {"id": CONNECTOR, "org_id": ORG, "environment": "synthetic", "vendor": vendor, "status": status,
+                 "created_at": "2026-12-02T00:00:00+00:00", "updated_at": updated, "config": {"auth_provider": auth}}
+    patches = [
+        patch.object(binding, "load_objective", return_value=objective),
+        patch.object(binding, "objective_environment_id", return_value=ENV),
+        patch.object(binding, "get_connector", side_effect=lambda *a, **k: dict(connector)),
+    ]
+    return client, patches, connector
+
+
+def _read(result):
+    return patch("app.services.sealed_read_execution.invoke_compiled_read", side_effect=result)
+
+
+def _bind(selected, *, world=None, read=None):
+    client, patches, _ = world or _world()
+    read = read or (lambda ctx, action, params: SimpleNamespace(
+        success=True, connector_id=CONNECTOR, data={"ticket": {"id": 42, "subject": "RECORD-CONTENT-SENTINEL"}}))
+    with patches[0], patches[1], patches[2], _read(read) as reader:
+        out = binding.bind_governed_write_input(client, SimpleNamespace(), scope=SCOPE, selected=selected)
+    return out, reader
+
+
+def test_bind_reads_the_record_through_the_governed_catalog_read():
+    out, reader = _bind(binding.GovernedWriteInput(CONNECTOR, UPDATE, {"ticket_id": 42, "status": 4}))
+    ctx, action, params = reader.call_args.args
+    assert action == "freshservice.tickets.get" and params == {"connector_id": CONNECTOR, "ticket_id": "42"}
+    assert (ctx.org_id, ctx.environment_name, ctx.connector_id) == (ORG, "synthetic", CONNECTOR)
+    assert out.arguments == {"ticket_id": 42, "status": 4, "connector_id": CONNECTOR}
+    assert (out.record_id, out.read_action, out.connector_revision) == ("42", "freshservice.tickets.get", REVISION)
+    assert len(out.observed_digest) == 64
+    sealed = out.seal()
+    assert sealed["version"] == 2 and "RECORD-CONTENT-SENTINEL" not in str(sealed)  # only a digest of the read
+
+
+def test_bind_a_create_needs_no_record_read():
+    world = _world(vendor="hubspot", action=CREATE)
+    out, reader = _bind(binding.GovernedWriteInput(CONNECTOR, CREATE, {"email": "a@example.test"}), world=world)
+    reader.assert_not_called()
+    assert (out.record_id, out.read_action, out.observed_digest) == (None, None, None)
+
+
+@pytest.mark.parametrize("read", [
+    lambda *a: SimpleNamespace(success=False, connector_id=CONNECTOR, data={"x": 1}),
+    lambda *a: SimpleNamespace(success=True, connector_id=OTHER, data={"x": 1}),
+    lambda *a: SimpleNamespace(success=True, connector_id=CONNECTOR, data={}),
+    lambda *a: SimpleNamespace(success=True, connector_id=CONNECTOR, data=None),
+], ids=["failed", "other-connector", "empty", "no-data"])
+def test_bind_withholds_when_the_record_is_not_confirmed(read):
+    with pytest.raises(binding.CapabilityBindingRequired):
+        _bind(binding.GovernedWriteInput(CONNECTOR, UPDATE, {"ticket_id": 42, "status": 4}), read=read)
+
+
+@pytest.mark.parametrize("world_kw", [
+    {"role": "member"},
+    {"vendor": "hubspot"},          # connector for another system than the action's
+    {"status": "disconnected"},
+    {"auth": "api_key"},
+], ids=["member", "foreign-vendor", "inactive", "unmanaged"])
+def test_bind_refuses_outside_core_authority(world_kw):
+    with pytest.raises(binding.CapabilityBindingRequired):
+        _bind(binding.GovernedWriteInput(CONNECTOR, UPDATE, {"ticket_id": 42, "status": 4}), world=_world(**world_kw))
+
+
+def test_bind_refuses_a_write_the_plan_step_does_not_propose():
+    world = _world(action="freshservice.tickets.update_status")
+    world[1][0] = patch.object(binding, "load_objective", return_value={"id": GOAL, "org_id": ORG, "plan": {
+        "id": PLAN, "proposed_steps": [{"playKey": "play-1", "capabilityActions": {"w": CREATE},
+                                        "capabilityVendors": {"w": "hubspot"}}]}})
+    with pytest.raises(binding.CapabilityBindingRequired, match="plan revision proposes"):
+        _bind(binding.GovernedWriteInput(CONNECTOR, UPDATE, {"ticket_id": 42, "status": 4}), world=world)
+
+
+def test_bind_refuses_when_the_connector_changes_during_the_read():
+    client, patches, connector = _world()
+
+    def read(*_a):
+        connector["updated_at"] = "2026-12-04T00:00:00+00:00"
+        return SimpleNamespace(success=True, connector_id=CONNECTOR, data={"ticket": {"id": 42}})
+
+    with pytest.raises(binding.CapabilityBindingRequired, match="changed during verification"):
+        _bind(binding.GovernedWriteInput(CONNECTOR, UPDATE, {"ticket_id": 42, "status": 4}),
+              world=(client, patches, connector), read=read)
+
+
+def test_persist_calls_the_v2_rpc_with_a_v2_selection_digest():
+    out, _ = _bind(binding.GovernedWriteInput(CONNECTOR, UPDATE, {"ticket_id": 42, "status": 4}))
+    client = MagicMock()
+    client.rpc.return_value.execute.return_value = SimpleNamespace(data={"status": "prepared", "revisionId": PLAN})
+    selected = binding.GovernedWriteInput(CONNECTOR, UPDATE, {"ticket_id": 42, "status": 4})
+    result = binding.persist_confirmed_governed_write(client, scope=SCOPE, selected=selected, binding=out)
+    name, args = client.rpc.call_args.args
+    assert name == "confirm_objective_governed_write_binding" and args["p_binding"]["version"] == 2
+    v1_selection = binding.digest_plan_args({"version": 1, "scope": binding.asdict(SCOPE), "selected": {}})
+    assert args["p_selection"] != v1_selection and result == {"status": "prepared", "revisionId": PLAN}
+    with pytest.raises(binding.CapabilityBindingRequired):
+        binding.persist_confirmed_governed_write(
+            client, scope=SCOPE, selected=binding.GovernedWriteInput(CONNECTOR, CREATE, {}), binding=out)
+
+
+# --------------------------------------------------------------- compile (approval candidate)
+
+
+def _prepared(sealed: dict) -> dict:
+    return {"id": PLAN, "org_id": ORG, "goal_id": GOAL, "estimated_impact": {
+        "environmentId": ENV, "bindingDispatchable": False, "bindingParentId": sealed["scope"]["revision_id"],
+        "capabilityInputBinding": sealed,
+    }}
+
+
+def _sealed_update():
+    parent = "00000000-0000-0000-0000-0000000000c0"
+    scope = {**binding.asdict(SCOPE), "revision_id": parent}
+    return {"version": 2, "action": UPDATE, "connector_id": CONNECTOR, "connector_revision": REVISION,
+            "arguments": {"ticket_id": 42, "status": 4, "connector_id": CONNECTOR}, "record_id": "42",
+            "read_action": "freshservice.tickets.get", "observed_digest": "a" * 64, "scope": scope}
+
+
+TEMPLATE = {"steps": [
+    {"id": "read", "type": "invoke_tool", "config": {"action": "freshservice.tickets.get",
+                                                     "param_sources": {"ticket_id": "$RECORD"}}},
+    {"id": "write", "type": "invoke_tool", "config": {"action": UPDATE,
+                                                      "param_sources": {"ticket_id": "$RECORD", "status": "$TARGET"}}},
+]}
+
+
+def test_compile_seals_the_confirmed_arguments_and_binds_the_record_read():
+    candidate = binding.compile_objective_approval_candidate(
+        scope=SCOPE, prepared_plan=_prepared(_sealed_update()), definition=copy.deepcopy(TEMPLATE))
+    compiled = candidate["definition"]
+    read, write = compiled["steps"]
+    assert write["config"]["params"] == {"ticket_id": 42, "status": 4, "connector_id": CONNECTOR}
+    assert read["config"]["params"] == {"connector_id": CONNECTOR, "ticket_id": 42}
+    assert "param_sources" not in write["config"] and "param_sources" not in read["config"]
+    marker = compiled["_core_objective_binding"]
+    assert marker["version"] == 2 and marker["recordId"] == "42" and marker["readAction"] == "freshservice.tickets.get"
+    assert marker["arguments"] == write["config"]["params"] and marker["scope"] == binding.asdict(SCOPE)
+    from app.services.workflow_approval_scope import definition_digest_matches
+
+    assert definition_digest_matches(candidate["approval_scope"], compiled)
+    marker["arguments"]["status"] = 5
+    assert not definition_digest_matches(candidate["approval_scope"], compiled)
+
+
+def _mutations():
+    def extra_source(d):
+        d["steps"][1]["config"]["param_sources"]["priority"] = "$P"
+
+    def literal_source(d):
+        d["steps"][1]["config"]["param_sources"]["status"] = 4
+
+    def shared_placeholder(d):
+        d["steps"][1]["config"]["param_sources"]["status"] = "$RECORD"
+
+    def preset_params(d):
+        d["steps"][1]["config"]["params"] = {"status": 9}
+
+    def foreign_connector(d):
+        d["steps"][1]["config"]["connector_id"] = OTHER
+
+    def read_other_record(d):
+        d["steps"][0]["config"]["param_sources"] = {"ticket_id": "$TARGET"}
+
+    def other_step_uses_input(d):
+        # A read the contract does not bind, consuming a confirmed input.
+        d["steps"].append({"id": "history", "type": "invoke_tool", "config": {
+            "action": "freshservice.tickets.activities", "param_sources": {"ticket_id": "$RECORD"}}})
+
+    def second_write(d):
+        d["steps"].append(copy.deepcopy(d["steps"][1]) | {"id": "write2"})
+
+    return [extra_source, literal_source, shared_placeholder, preset_params, foreign_connector,
+            read_other_record, other_step_uses_input, second_write]
+
+
+@pytest.mark.parametrize("mutate", _mutations(), ids=lambda f: f.__name__)
+def test_compile_refuses_a_workflow_it_cannot_bind_exactly(mutate):
+    definition = copy.deepcopy(TEMPLATE)
+    mutate(definition)
+    with pytest.raises(binding.CapabilityBindingRequired):
+        binding.compile_objective_approval_candidate(
+            scope=SCOPE, prepared_plan=_prepared(_sealed_update()), definition=definition)
+
+
+@pytest.mark.parametrize("tamper", [
+    lambda b: b["arguments"].update(status=[4]),
+    lambda b: b["arguments"].update(connector_id=OTHER),
+    lambda b: b.update(record_id="43"),
+    lambda b: b.update(read_action="freshservice.tickets.activities"),
+    lambda b: b.update(observed_digest=None),
+    lambda b: b.update(action="hubspot.deals.update"),
+    lambda b: b["scope"].update(environment_id=GOAL),
+], ids=["type", "connector", "record", "read", "digest", "ineligible", "scope"])
+def test_compile_rechecks_the_stored_binding(tamper):
+    sealed = _sealed_update()
+    tamper(sealed)
+    with pytest.raises(binding.CapabilityBindingRequired):
+        binding.compile_objective_approval_candidate(
+            scope=SCOPE, prepared_plan=_prepared(sealed), definition=copy.deepcopy(TEMPLATE))
+
+
+def test_compile_a_create_binds_no_read():
+    parent = "00000000-0000-0000-0000-0000000000c0"
+    sealed = {"version": 2, "action": CREATE, "connector_id": CONNECTOR, "connector_revision": REVISION,
+              "arguments": {"email": "a@example.test", "connector_id": CONNECTOR}, "record_id": None,
+              "read_action": None, "observed_digest": None, "scope": {**binding.asdict(SCOPE), "revision_id": parent}}
+    definition = {"steps": [{"id": "c", "type": "invoke_tool", "config": {
+        "action": CREATE, "param_sources": {"email": "$EMAIL"}}}]}
+    compiled = binding.compile_objective_approval_candidate(
+        scope=SCOPE, prepared_plan=_prepared(sealed), definition=definition)["definition"]
+    assert compiled["steps"][0]["config"]["params"] == {"email": "a@example.test", "connector_id": CONNECTOR}
+    assert compiled["_core_objective_binding"]["recordId"] is None
+
+
+# --------------------------------------------------------------- execute and dispatch re-checks
+
+
+def _marker():
+    compiled = binding.compile_objective_approval_candidate(
+        scope=SCOPE, prepared_plan=_prepared(_sealed_update()), definition=copy.deepcopy(TEMPLATE))["definition"]
+    return compiled["_core_objective_binding"]
+
+
+def test_execute_recheck_refuses_a_changed_connector_revision():
+    client, patches, connector = _world()
+    with patches[0], patches[1], patches[2]:
+        binding.recheck_prepared_connector(client, SCOPE, _marker())
+        connector["updated_at"] = "2026-12-05T00:00:00+00:00"
+        with pytest.raises(binding.CapabilityBindingRequired):
+            binding.recheck_prepared_connector(client, SCOPE, _marker())
+
+
+def _verify(params, *, connector_kw=None, read=None, ctx_kw=None):
+    connector = {"id": CONNECTOR, "org_id": ORG, "environment": "synthetic", "vendor": "freshservice",
+                 "status": "active", "updated_at": REVISION, "config": {"auth_provider": "managed"},
+                 **(connector_kw or {})}
+    ctx = SimpleNamespace(client=MagicMock(), org_id=ORG, environment_name="synthetic", **(ctx_kw or {}))
+    read = read or (lambda *a: SimpleNamespace(success=True, connector_id=CONNECTOR, data={"ticket": {"id": 42}}))
+    with patch.object(binding, "get_connector", return_value=connector), _read(read) as reader:
+        binding.verify_governed_write_before_dispatch(ctx, params, _marker())
+    return reader
+
+
+SENT = {"ticket_id": 42, "status": 4, "connector_id": CONNECTOR}
+
+
+def test_dispatch_verify_passes_for_the_sealed_write_and_rereads_the_record():
+    reader = _verify(dict(SENT))
+    assert reader.call_args.args[1:] == ("freshservice.tickets.get", {"connector_id": CONNECTOR, "ticket_id": "42"})
+
+
+@pytest.mark.parametrize(("kw", "code"), [
+    ({"params": {**SENT, "status": 5}}, "arguments"),
+    ({"params": {**SENT, "priority": 1}}, "arguments"),
+    ({"params": {**SENT, "connector_id": OTHER}}, "tenant"),
+    ({"ctx_kw": {"org_id": "00000000-0000-0000-0000-0000000000ff"}}, "tenant"),
+    ({"ctx_kw": {"environment_name": "production"}}, "tenant"),
+    ({"connector_kw": {"updated_at": "2026-12-05T00:00:00+00:00"}}, "connector"),
+    ({"connector_kw": {"vendor": "hubspot"}}, "connector"),
+    ({"connector_kw": {"status": "disconnected"}}, "connector"),
+    ({"connector_kw": {"config": {"auth_provider": "api_key"}}}, "connector"),
+    ({"read": lambda *a: SimpleNamespace(success=False, connector_id=CONNECTOR, data={})}, "record"),
+    ({"read": lambda *a: SimpleNamespace(success=True, connector_id=OTHER, data={"x": 1})}, "record"),
+])
+def test_dispatch_verify_refuses_before_anything_is_sent(kw, code):
+    params = kw.pop("params", dict(SENT))
+    if "ctx_kw" in kw:
+        kw["ctx_kw"] = {k: v for k, v in kw["ctx_kw"].items()}
+    with pytest.raises(ToolValidationError) as exc:
+        if "ctx_kw" in kw:
+            connector = {"id": CONNECTOR, "org_id": ORG, "environment": "synthetic", "vendor": "freshservice",
+                         "status": "active", "updated_at": REVISION, "config": {"auth_provider": "managed"}}
+            ctx = SimpleNamespace(client=MagicMock(), **{"org_id": ORG, "environment_name": "synthetic", **kw["ctx_kw"]})
+            with patch.object(binding, "get_connector", return_value=connector), _read(lambda *a: None):
+                binding.verify_governed_write_before_dispatch(ctx, params, _marker())
+        else:
+            _verify(params, **kw)
+    assert exc.value.code == f"governed_binding_{code}"
+
+
+def test_tool_service_routes_a_v2_marker_to_the_generic_check_only():
+    import inspect
+
+    from app.services import tool_service
+
+    source = inspect.getsource(tool_service)
+    branch = source[source.index('if prepared_binding.get("version") == 2:'):]
+    branch = branch[:branch.index("admit_write_before_dispatch(ctx, action, params, executor)")]
+    assert "verify_governed_write_before_dispatch(ctx, params, prepared_binding)" in branch
+    assert branch.index("verify_governed_write_before_dispatch") < branch.index("verify_freshservice_write_binding")
+
+
+def test_single_write_exemption_stays_with_the_frozen_sla_binding():
+    from app.services.objective_single_write import single_write_exemption
+
+    run = {"definition_snapshot": {"_core_objective_binding": _marker()}, "approval_status": "approved",
+           "required_approvals": 1, "parameters": {}}
+    assert single_write_exemption(MagicMock(), ORG, run, run_id="r", step_key="write", action=UPDATE) is None
+
+
+def test_receipt_record_ids_come_from_the_v2_record():
+    from app.services.objective_outcome_receipts import bound_record_ids
+
+    assert bound_record_ids({"_core_objective_binding": _marker()}, UPDATE) == {"42"}
+    create = {"version": 2, "action": CREATE, "recordId": None, "arguments": {"email": "a@example.test"}}
+    assert bound_record_ids({"_core_objective_binding": create}, CREATE) == set()
+
+
+# --------------------------------------------------------------- endpoint
+
+
+def _app():
+    from fastapi import FastAPI
+
+    from app.routers import goals
+
+    app = FastAPI()
+    app.include_router(goals.router)
+    app.dependency_overrides.update({
+        goals.require_org_member: lambda: ({"user_id": ACTOR}, ORG, "admin"),
+        goals.get_environment_context: lambda: "synthetic",
+        goals.get_settings: lambda: SimpleNamespace(),
+    })
+    return app, goals
+
+
+def _post(body):
+    from fastapi.testclient import TestClient
+
+    app, goals = _app()
+    objective = {"id": GOAL, "org_id": ORG, "plan": {"id": PLAN}, "success_metrics": {}}
+    with patch.object(goals, "shared_service_client", return_value=MagicMock()), \
+         patch("app.services.objective_capability_composer.load_objective", return_value=objective), \
+         patch("app.services.objective_execution_scope.objective_environment_id", return_value=ENV), \
+         patch.object(binding, "bind_governed_write_input", return_value="BOUND") as bind, \
+         patch.object(binding, "persist_confirmed_governed_write",
+                      return_value={"status": "prepared", "revisionId": PLAN}) as persist, \
+         patch.object(binding, "bind_freshservice_ticket_input") as v1:
+        response = TestClient(app).post(f"/api/goals/objectives/{GOAL}/inputs/confirm", json=body)
+    return response, bind, persist, v1
+
+
+BASE = {"revisionId": PLAN, "playKey": "play-1", "connectorId": CONNECTOR, "confirmed": True}
+
+
+def test_endpoint_accepts_any_catalog_write_with_arguments():
+    response, bind, persist, v1 = _post({**BASE, "action": CREATE, "arguments": {"email": "a@example.test"}})
+    assert response.status_code == 200 and response.json()["status"] == "prepared"
+    selected = bind.call_args.kwargs["selected"]
+    assert (selected.action, selected.arguments) == (CREATE, {"email": "a@example.test"})
+    assert persist.call_args.kwargs["binding"] == "BOUND"
+    v1.assert_not_called()
+
+
+def test_endpoint_legacy_ticket_shape_still_needs_the_typed_v1_action():
+    response, bind, _, _ = _post({**BASE, "action": CREATE, "ticketId": 42, "targetStatus": 4})
+    assert response.json()["missingInputs"] == ["arguments"]
+    bind.assert_not_called()
+
+
+def test_endpoint_refuses_mixed_shapes_and_missing_arguments():
+    mixed, bind, _, _ = _post({**BASE, "action": UPDATE, "arguments": {"status": 4}, "ticketId": 42})
+    assert "not both" in mixed.json()["reason"]
+    empty, bind2, _, _ = _post({**BASE, "action": UPDATE, "arguments": {}})
+    assert empty.json()["missingInputs"] == ["arguments"]
+    bind.assert_not_called()
+    bind2.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["UPPER.case", "no_dot", "a.b c", "x" * 201])
+def test_endpoint_rejects_malformed_action_names(action):
+    response, *_ = _post({**BASE, "action": action, "arguments": {"a": 1}})
+    assert response.status_code == 422
