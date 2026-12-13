@@ -198,6 +198,8 @@ export function useAgentVoicePlayback(): AgentVoicePlayback {
         }
       }
 
+      // Stopped or replaced while WebAudio was decoding (the fallback starts after a failed decode).
+      if (superseded()) return
       const url = URL.createObjectURL(result.blob)
       objectUrlRef.current = url
       const audio = new Audio(url)

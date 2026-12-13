@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useState, type ReactNode } from "react"
+import { INTERRUPTED_REPLY_NOTE, isInterruptedReply } from "@/lib/interrupted-reply"
 import { AssistantMarkdown } from "@/components/gravitre/assistant/assistant-markdown"
 import { motion } from "framer-motion"
 import {
@@ -367,6 +368,11 @@ export function ChatTranscript({
                         ) : (
                           <AssistantMarkdown>{displayText}</AssistantMarkdown>
                         )
+                      ) : null}
+                      {isInterruptedReply(message) && displayText.trim() ? (
+                        <p className="mt-1 text-xs text-muted-foreground" data-interrupted-reply>
+                          {INTERRUPTED_REPLY_NOTE}
+                        </p>
                       ) : null}
                       <AssistantSourceLinks
                         invocations={toolInvocations}
