@@ -723,6 +723,11 @@ def _receipt_rows(run_id):
 
 
 SWEEP_THRESHOLD_MIN = 5  # Core floors the threshold at 5 minutes (recover_stale_runs: max(5, threshold_minutes))
+# How the sweep continues the run (Nexus 7682749880 asks for this reported separately): "inline" (no queue
+# configured: the sweep runs the queue job's handler in its own process) or "queue" (REDIS_URL points at a
+# disposable local Redis: the sweep enqueues and a separate worker process runs one real worker-loop iteration).
+CONTINUATION = os.environ.get("S2_CONTINUATION", "inline")
+QUEUE_ENV = ("REDIS_URL=" + os.environ.get("S2_QUEUE_REDIS_URL", "redis://127.0.0.1:6379/0"),) if CONTINUATION == "queue" else ()
 
 
 def _kill_mid_write_then_sweep(run_id):
@@ -749,6 +754,7 @@ def _kill_mid_write_then_sweep(run_id):
                                      for r in _receipt_rows(run_id)]
     RESTART["steps_after_kill"] = {(st.get("nodeId") or st.get("name") or st.get("step_id")): st.get("status") for st in (_run_detail(run_id).get("steps") or [])
                                    if isinstance(st, dict)}
+    RESTART["continuation_path"] = CONTINUATION
     RESTART["restart_path"] = {"mechanism": "Core stale_run_recovery, one scheduler tick in a fresh process",
                                "settings": {"STALE_RUN_RECOVERY_ENABLED": "true",
                                             "STALE_RUN_RECOVERY_THRESHOLD_MINUTES": str(SWEEP_THRESHOLD_MIN)},
@@ -757,8 +763,17 @@ def _kill_mid_write_then_sweep(run_id):
     time.sleep(RESTART["waited_s"])
     reads_before_sweep = len(state.snapshot()["requests"])
     w = _child("sweep", "--env", "STALE_RUN_RECOVERY_ENABLED=true",
-               f"STALE_RUN_RECOVERY_THRESHOLD_MINUTES={SWEEP_THRESHOLD_MIN}")
+               f"STALE_RUN_RECOVERY_THRESHOLD_MINUTES={SWEEP_THRESHOLD_MIN}", *QUEUE_ENV)
     w.wait(600)
+    if CONTINUATION == "queue":
+        q = _child("worker", "60", "--env", *QUEUE_ENV)
+        q.wait(600)
+        qout = Path(q.logfile).read_text(errors="replace")
+        qline = next((x for x in qout.splitlines() if x.startswith("CHILD_WORKER ")), "")
+        try:
+            RESTART["queue_worker"] = json.loads(qline[len("CHILD_WORKER "):]) if qline else {"tail": qout[-600:]}
+        except ValueError:
+            RESTART["queue_worker"] = {"tail": qout[-600:]}
     out = Path(w.logfile).read_text(errors="replace")
     line = next((x for x in out.splitlines() if x.startswith("CHILD_SWEEP ")), "")
     try:

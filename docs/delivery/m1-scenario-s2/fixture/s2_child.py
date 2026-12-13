@@ -6,6 +6,8 @@ Runs one product entry point in its own OS process so the driver can SIGKILL it 
                                            workflows router (approval batch when offered, else resume)
   sweep                                    one tick of Core's stale-run recovery, called exactly as its scheduler
                                            calls it (app.schedulers.stale_run_recovery_scheduler._loop), in a fresh process
+  worker                                   one iteration of the real queue worker loop
+                                           (app.workers.workflow_worker._worker_loop): dequeue, claim, process, ack
 
 Settings come from the inherited environment exactly as the driver set them. The HubSpot redirect to the loopback
 fixture is installed by this folder's sitecustomize (S2_HUBSPOT_FIXTURE). No self-test switch exists here.
@@ -53,9 +55,39 @@ def sweep() -> None:
         threshold_minutes=int(settings.stale_run_recovery_threshold_minutes or 60),
         verifying_threshold_minutes=int(settings.stale_run_recovery_verifying_threshold_minutes or 1440),
         dry_run=False,
+        settings=settings,
     )
     print("CHILD_SWEEP", json.dumps(result, default=str), flush=True)
 
 
+def worker(timeout_seconds: str = "20") -> None:
+    import asyncio
+
+    from app.config import get_settings
+    from app.workers.workflow_queue import (
+        acknowledge_workflow_run,
+        dequeue_workflow_run,
+        parse_workflow_run_job,
+        requeue_workflow_run,
+        workflow_run_claim,
+    )
+    from app.workers.workflow_worker import process_workflow_run_job
+
+    settings = get_settings()
+
+    async def once() -> dict:
+        raw = await dequeue_workflow_run(timeout_seconds=int(timeout_seconds))
+        if not raw:
+            return {"dequeued": False}
+        job = parse_workflow_run_job(raw)
+        with workflow_run_claim(raw):
+            ok = await asyncio.to_thread(process_workflow_run_job, settings, raw)
+        await (acknowledge_workflow_run(raw) if ok else requeue_workflow_run(raw))
+        return {"dequeued": True, "ok": ok, "run_id": getattr(job, "run_id", None),
+                "idempotency_key": getattr(job, "idempotency_key", None)}
+
+    print("CHILD_WORKER", json.dumps(asyncio.run(once()), default=str), flush=True)
+
+
 if __name__ == "__main__":
-    {"decide": decide, "sweep": sweep}[sys.argv[1]](*sys.argv[2:])
+    {"decide": decide, "sweep": sweep, "worker": worker}[sys.argv[1]](*sys.argv[2:])
