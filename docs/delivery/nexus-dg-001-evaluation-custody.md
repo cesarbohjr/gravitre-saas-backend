@@ -13,9 +13,9 @@ never evidence of lift.
 | Role | Holder | Holds |
 |---|---|---|
 | Custodian | Nexus | This preregistration, the cohort manifest (ids and hashes only), the evaluation harness, the evidence manifest |
-| Label holder | **Not Nexus.** To be designated by the project owner (a person, or a lane that builds no model, e.g. Platform Integration) | The sealed holdout labels and their hash commitment |
+| Label holder | **Platform Integration** (designated by the project owner; builds no model) | The sealed holdout labels and their hash commitment |
 | Consent authority | Each customer org's admin, via the existing `training_consent` disclosure | Per-org, per-model consent with `scope_digest` and policy version |
-| Promotion authority | Project owner | Any decision to use a learned model live (see §6) |
+| Promotion | User governance: the org's consent under `training_consent` | No separate promotion approval (owner decision, see §6) |
 
 Nexus never sees holdout labels before a run's predictions are frozen and
 hashed. The label holder never edits predictions.
@@ -74,14 +74,21 @@ Deal-loss stays abstention-only.
 
 ## 6. Promotion
 
-No learned model is used live because it passed: a passing run produces a
-promotion request. The current registry auto-deploys a first passing version;
-until the project owner decides that rule, keep consent for `agentic_planning`
-and `world_model` unapproved (#638, 7663353998).
+Owner decision (#638): no separate promotion approval. User governance is the
+security framework. An org's current consent under `training_consent` authorises
+training, and the registry's champion/challenger gate (held-out metric, AUC > 0.5
+for a first version; at least as good as the champion afterwards) decides
+deployment. This is an owner-approved scope change to the Master Plan's
+explicit-promotion requirement.
+
+What still applies: revocation or pause stops training and use (including
+persisted outputs, e.g. the `query_clusterer` fix held on #638), and the
+verified-outcome admission rule in §2 is still not enforced by the trainer.
+Until it is, consent for `agentic_planning` and `world_model` would train on
+unverified outcomes.
 
 ## 7. What is still missing
 
-- Designation of the label holder (§1).
 - Real consented, verified outcomes: none qualify today, because the verified
   join has no durable credit record and A9 source binding is open.
 - Customer orgs willing to consent to evaluation use.

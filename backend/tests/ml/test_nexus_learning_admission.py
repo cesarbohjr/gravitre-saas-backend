@@ -7,8 +7,8 @@ for the outcome-trained decision ranker. Only the data source
 (``_measured_revenue``) and the model registry are scripted, on a synthetic
 cohort. No customer data, approval, provider or production learning.
 
-The strict xfails state the Master Plan's admission rules that the current
-gate does not enforce. Synthetic input proves nothing about lift.
+The strict xfail states the admission rule the current gate does not enforce.
+Promotion follows the owner's decision: consent governs, no separate approval. Synthetic input proves nothing about lift.
 """
 from __future__ import annotations
 
@@ -99,7 +99,12 @@ def test_a_single_outcome_class_in_the_temporal_holdout_is_refused(monkeypatch):
 
 
 def test_observed_today_unbound_outcomes_train_and_the_first_version_deploys(monkeypatch):
-    """What the gate does now: any measured row is admitted, and a first passing version goes live."""
+    """Any measured row is admitted, and a first passing version goes live.
+
+    Automatic deployment after consent and a held-out pass is the owner-approved
+    promotion rule (#638): the org's consent is the governance control, with no
+    separate promotion approval. The unbound-evidence admission is still a gap.
+    """
     result, _, registry = _run(monkeypatch, consent=True, rows=_cohort())
     assert len(registry.added) == 1
     assert registry.deployed == [("m-1", 1)] and result["deployed"] is True
@@ -112,12 +117,3 @@ def test_observed_today_unbound_outcomes_train_and_the_first_version_deploys(mon
 def test_outcomes_not_bound_to_a_verified_receipt_are_refused(monkeypatch):
     result, _, registry = _run(monkeypatch, consent=True, rows=_cohort())
     assert result["trained"] is False and registry.added == []
-
-
-@pytest.mark.xfail(strict=True, reason=(
-    "Promotion gap: with consent and held-out AUC > 0.5 the first version is deployed "
-    "automatically. The Master Plan requires offline/shadow evaluation and explicit promotion "
-    "approval before a learned model is used."))
-def test_an_admitted_candidate_stops_at_offline_evaluation(monkeypatch):
-    result, _, registry = _run(monkeypatch, consent=True, rows=_cohort())
-    assert len(registry.added) == 1 and registry.deployed == [] and result["deployed"] is False
