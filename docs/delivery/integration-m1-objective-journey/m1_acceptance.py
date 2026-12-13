@@ -133,6 +133,15 @@ RECOVERY_SCENARIOS = {
 }
 
 
+def _original_dispatch_fence(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    committed = before.get("dispatch_committed_at")
+    generations = [row.get(key) for row in (before, after)
+                   for key in ("claim_generation", "dispatch_claim_generation")]
+    return (isinstance(committed, str) and bool(committed) and committed == after.get("dispatch_committed_at")
+            and all(type(generation) is int and generation > 0 for generation in generations)
+            and len(set(generations)) == 1)
+
+
 def _recovery_checks(readback: dict[str, Any], run_id: str) -> dict[str, bool]:
     recovery = readback.get("recovery") or {}
     scenario = recovery.get("scenario")
@@ -171,8 +180,11 @@ def _recovery_checks(readback: dict[str, Any], run_id: str) -> dict[str, bool]:
                 and before["runs"][0].get("id") == after["runs"][0].get("id") == run_id
                 and before["runs"][0].get("status") != "completed"
                 and after["runs"][0].get("status") == "completed"
-                and earlier[0].get("status") == "in_progress" and not earlier[0].get("dispatch_committed_at")
-                and later[0].get("status") == "completed" and bool(later[0].get("dispatch_committed_at"))
+                and earlier[0].get("status") == "in_progress"
+                and later[0].get("status") == "completed"
+                # The stand-in already applied the write when the worker was killed.
+                # Require the original pre-dispatch timestamp and generation throughout.
+                and _original_dispatch_fence(earlier[0], later[0])
                 and later == baseline["receipts"]
                 and all(earlier[0].get(k) and earlier[0][k] == later[0].get(k) for k in identity)
                 and not before["ledger"]

@@ -488,7 +488,7 @@ def _recovery_fixture():
     rb["replay"] = copy.deepcopy(base)
     pre_restart = copy.deepcopy(base)
     pre_restart["runs"][0]["status"] = "running"
-    pre_restart["receipts"][0].update(status="in_progress", dispatch_committed_at=None)
+    pre_restart["receipts"][0].update(status="in_progress")
     pre_restart["ledger"] = []
     post_restart = copy.deepcopy(base)
     post_restart["ledger"] = [_actioned()]
@@ -550,6 +550,19 @@ def test_recovery_rejects_changed_or_added_state(name, key, change):
 def test_restart_snapshot_already_completed_is_not_recovery_evidence():
     rb = _recovery_fixture()
     rb["recovery"]["restart"]["before"]["receipts"][0].update(status="completed")
+    assert "A8_restart_evidence" in _failed(rb)
+
+
+@pytest.mark.parametrize("side,change", [
+    ("before", {"dispatch_committed_at": None}),
+    ("before", {"dispatch_claim_generation": None}),
+    ("before", {"dispatch_claim_generation": True}),
+    ("before", {"claim_generation": 2, "dispatch_claim_generation": 2}),
+    ("after", {"dispatch_committed_at": "2026-12-12T21:57:00+00:00"}),
+])
+def test_restart_requires_the_original_durable_dispatch_fence(side, change):
+    rb = _recovery_fixture()
+    rb["recovery"]["restart"][side]["receipts"][0].update(change)
     assert "A8_restart_evidence" in _failed(rb)
 
 
