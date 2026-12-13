@@ -37,7 +37,7 @@ The implementation, qualification and evidence lists below are kept separate. Th
 
 | ID | Gap | Status | Evidence / step |
 |---|---|---|---|
-| Q01 | S2 and AUTO not in the controlling M1 section | BLOCKED | The umbrella is on PR #611, and Nexus has no authorized write route there. The checklist is at `docs/delivery/M1_ACCEPTANCE_CHECKLIST.md` on this branch. Smallest action: the owner, or the umbrella's maintainer, links it from the M1 section. |
+| Q01 | S2 and AUTO not in the controlling M1 section | PATCH READY (Core to apply) | `docs/delivery/master-plan-patches/0001-m1-s2-auto-ownership.patch` (sha256 `fe52aeed…`) applies to the umbrella `docs/delivery/GRAVITRE_MASTER_PLAN.md` on #611 @ `ea58b364`. It adds "M1 acceptance scenarios and delivery ownership": S1/S2 as one engine, AUTO-1–6 mandatory, learning not deferred, Nexus delivery ownership and the live ledger. Sent to Core, the #611 lane, to `git am`. Ownership is also recorded on #638 (the engineering handoff, which serves as the Command Centre). |
 | Q02 | Hosted harness doesn't cover S2 or AUTO | OPEN | The S2 case must be registered on the hosted lane (writer below) |
 | Q03 | Restart evidence lacks named failures | FIXED (patch) | `docs/delivery/m1-a8/0001-name-restart-invariants.patch` is against harness `19baf5cc8`. 16 named restart invariants: the gate equals `all()` of them, with 0 of 4000 randomized mismatches. Harness tests: 144 passed. It needs a writer on `qualification/m1-registered-evidence-20261213`. |
 
