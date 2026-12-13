@@ -1,0 +1,13 @@
+{
+  "label": "Disposable local stack only (Docker Supabase, Freshservice stand-in, deny-all egress = 0 attempts). No JOURNEY_SELFTEST_*. Names and status only. Not hosted, not M1 certification.",
+  "registration": {"commit": "cbe5a3101dc35a1514cbeadc6741ed6c60e4d86a", "tree": "d188fcc45061b785b13134b112721959c7ffb845"},
+  "candidate": {"commit": "99dca63dbf594f40d17a91750e012bacbd44e89b", "tree": "08df47b1e72198bafd1f52bc086b85e591b07c6f", "checks": "backend and driver identical to the registration; objective_single_write.py byte-identical to ac88627e5 (waiver dedupe); has app.services.approved_measurement_source"},
+  "scenario": "restart_reinstall (INTERRUPT_CASE=kill REINSTALL_CASE=1), one run; the same readback scored by both evaluators",
+  "driver_terminal": "SCENARIO PASS (restart_reinstall, worker_restart_reconciliation); Nexus N/A (one option; reviewer not configured); not M1 certification",
+  "evaluator_pinned": {"harness_tests": "137 passed", "assertions_pass": true, "failed": [], "A8_restart_failed_subchecks": null},
+  "evaluator_with_0003": {"patch": "b7eb3c9a0 docs/delivery/m1-a8/0003-name-restart-invariants-on-cbe5a3101.patch sha256 50a5b3f6...470d6d", "result_tree": "a4c91e83f3c3bd0fac064022188a02028d3ccab5", "harness_tests": "153 passed", "assertions_pass": true, "failed": [], "A8_restart_failed_subchecks": null},
+  "assertions_pass_both": ["A0_frozen_sla_scope", "A1_one_run_separately_approved", "A2_one_confirmed_effect", "A3_one_durable_receipt", "A4_actioned_bound_to_receipt_action", "A4_frozen_sla_no_nexus", "A5_independent_measurement_bound", "A6_no_duplicate_credit", "A7_no_unbound_credit", "A8_install_retry_evidence", "A8_recovery_scenario", "A8_reinstall_evidence", "A8_replay_evidence", "A8_replay_identical", "A8_restart_evidence", "A9_measurement_source_matches_write"],
+  "A10_A11": "Not defined by this evaluator; NOT RUN.",
+  "waiver_rows_for_run": 1,
+  "egress_attempts": 0
+}
