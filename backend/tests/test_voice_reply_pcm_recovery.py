@@ -49,3 +49,11 @@ def test_recovery_retires_original_contexts():
     s.audio_context_replies["original"] = rid
     assert s.reserve_reply_recovery(rid, s.connection_token)
     assert "original" in s.recovery_retired_contexts
+
+
+def test_recovery_keeps_contexts_already_retired():
+    s, rid = eligible()
+    s.recovery_retired_contexts.add("retired-earlier")
+    s.audio_context_replies["original"] = rid
+    assert s.reserve_reply_recovery(rid, s.connection_token)
+    assert {"retired-earlier", "original"} <= s.recovery_retired_contexts

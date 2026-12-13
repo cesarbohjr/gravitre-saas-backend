@@ -149,7 +149,8 @@ class VoicePipelineSession:
             return None
         self.recovery_attempted = True
         self.recovery_record = None
-        self.recovery_retired_contexts = {
+        # Add, never replace: a context retired earlier must stay retired.
+        self.recovery_retired_contexts |= {
             key for key, value in self.audio_context_replies.items() if value == reply_id
         }
         return record.text
