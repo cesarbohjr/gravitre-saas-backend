@@ -312,7 +312,7 @@ Evidence:
 Not covered (owed):
 - **Reconnect lands on Flux again.** The next socket starts on Flux. Whether a reconnect after `stt_unavailable` should start on the fallback provider is a design decision for the coordinator. Making it so needs a client-visible hint or a server-side memory.
 - **TTS failure.** A dead TTS is not covered. It leaves a session that hears but cannot speak.
-- **Client display.** The browser still shows Pipecat's RTVI error alongside the classed one. That is client code, owned by Front.
+- **Client display.** Front shipped `8c9628d08` on development: the client now reads `data.error` from RTVI errors, so the reason is shown rather than "Voice session failed". Non-fatal RTVI errors stay visible, deliberately: until slice C lands, they are the only sign that the STT died. Front ran local tests only; Voice did not review it.
 - **Not verified live.** A real Deepgram drop and real Flux reconnect behaviour need live use, which needs approval.
 
 ## What remains untested or owed
