@@ -4,8 +4,8 @@ Runs one product entry point in its own OS process so the driver can SIGKILL it 
 
   decide <run_id> <bearer> <org_id>        the approver decides the run's in-run gate through the registered
                                            workflows router (approval batch when offered, else resume)
-  worker <run_id> <org_id> <workflow_id> <attempt>
-                                           one redelivered job through app.workers.workflow_worker.process_workflow_run_job
+  sweep                                    one tick of Core's stale-run recovery, called exactly as its scheduler
+                                           calls it (app.schedulers.stale_run_recovery_scheduler._loop), in a fresh process
 
 Settings come from the inherited environment exactly as the driver set them. The HubSpot redirect to the loopback
 fixture is installed by this folder's sitecustomize (S2_HUBSPOT_FIXTURE). No self-test switch exists here.
@@ -38,15 +38,24 @@ def decide(run_id: str, bearer: str, org_id: str) -> None:
     print("CHILD_DECIDE", r.status_code, r.text[:400], flush=True)
 
 
-def worker(run_id: str, org_id: str, workflow_id: str, attempt: str) -> None:
+def sweep() -> None:
     from app.config import get_settings
-    from app.workers.workflow_queue import WorkflowRunJob
-    from app.workers.workflow_worker import process_workflow_run_job
+    from app.core.db import shared_service_client
+    from app.services.stale_run_recovery import recover_stale_runs
+    from supabase import create_client
 
-    job = WorkflowRunJob(run_id=run_id, org_id=org_id, workflow_id=workflow_id, delivery_attempt=int(attempt))
-    processed = process_workflow_run_job(get_settings(), json.dumps(job.__dict__))
-    print("CHILD_WORKER", json.dumps({"processed": processed, "attempt": int(attempt)}), flush=True)
+    settings = get_settings()
+    if not settings.stale_run_recovery_enabled:
+        print("CHILD_SWEEP", json.dumps({"enabled": False}), flush=True)
+        return
+    result = recover_stale_runs(
+        shared_service_client(settings, create_client),
+        threshold_minutes=int(settings.stale_run_recovery_threshold_minutes or 60),
+        verifying_threshold_minutes=int(settings.stale_run_recovery_verifying_threshold_minutes or 1440),
+        dry_run=False,
+    )
+    print("CHILD_SWEEP", json.dumps(result, default=str), flush=True)
 
 
 if __name__ == "__main__":
-    {"decide": decide, "worker": worker}[sys.argv[1]](*sys.argv[2:])
+    {"decide": decide, "sweep": sweep}[sys.argv[1]](*sys.argv[2:])

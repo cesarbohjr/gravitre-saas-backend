@@ -323,3 +323,16 @@ Mechanics only; model judgement NOT RUN. Not certification evidence until Nexus 
   `arguments.deal_id` was changed from `9001000` to `999999999` before dispatch. Result: `WRITE_NOT_AS_APPROVED`,
   0 provider writes, run `failed`. The main run's write was untouched.
 - **OBSERVE** (`evidence/s2-unattended-102409022-observe-control.json`): negative control PASS.
+
+### DIAGNOSTIC: kill + stale-sweep restart at Core 102409022 (driver check, not graded)
+
+Restart path changed to Nexus option (c): after the forced kill mid-write, the driver waits past the 5-minute floor and runs
+one tick of Core's `recover_stale_runs` (`STALE_RUN_RECOVERY_ENABLED=true`, threshold 5, disposable stack only). Worker
+redelivery is gone. Evidence: `evidence/s2-unattended-DIAGNOSTIC-102409022-kill-sweep.json` (run 3e8e6a6e).
+
+- G3-4: kill landed after 1 provider write, before any response (child exit -9). Receipt `in_progress`, dispatch committed.
+- G3-5 FAIL (expected until Core's recovery change): the sweep moved the run `running` → `failed`, marked fix-deal
+  `interrupted`, and reported `write_in_flight: false` / "No external change was in progress" although the receipt was
+  `in_progress` with dispatch committed. No readback of the sealed record (0 provider requests during the sweep), receipt
+  left `in_progress` with no settlement. Exactly 1 provider write; no completed step re-executed (0 duplicate audit or
+  credit rows).

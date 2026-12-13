@@ -699,7 +699,12 @@ def _child(*args):
     import tempfile
     fd, logfile = tempfile.mkstemp(prefix="s2child-", suffix=".log")
     os.close(fd)
-    env = {**os.environ, "S2_HUBSPOT_FIXTURE": fixture_base,
+    extra = {}
+    if "--env" in args:
+        k = args.index("--env")
+        extra = dict(a.split("=", 1) for a in args[k + 1:])
+        args = args[:k]
+    env = {**os.environ, **extra, "S2_HUBSPOT_FIXTURE": fixture_base,
            "PYTHONPATH": os.pathsep.join([str(HERE), str(Path.cwd()), os.environ.get("PYTHONPATH", "")])}
     with open(logfile, "w") as fh:  # the child keeps its own copy of the descriptor
         proc = subprocess.Popen([sys.executable, str(HERE / "s2_child.py"), *args], env=env, cwd=str(Path.cwd()),
@@ -717,9 +722,13 @@ def _receipt_rows(run_id):
             .eq("authority_run_id", run_id).execute().data or [])
 
 
-def _kill_mid_write_then_redeliver(run_id):
-    """G3-4/G3-5: the approver's gate decision runs in a child; SIGKILL once the stand-in applied the write; after the
-    claim lease lapses the real worker is redelivered (process_workflow_run_job), up to 3 deliveries."""
+SWEEP_THRESHOLD_MIN = 5  # Core floors the threshold at 5 minutes (recover_stale_runs: max(5, threshold_minutes))
+
+
+def _kill_mid_write_then_sweep(run_id):
+    """G3-4/G3-5 (Nexus ruling, option c): the approver's gate decision runs in a child; SIGKILL once the stand-in
+    applied the write; after the stale threshold, one tick of Core's stale-run recovery runs in a fresh process with
+    STALE_RUN_RECOVERY_ENABLED=true and the shortest threshold Core allows (disposable stack only, disclosed)."""
     import signal
     writes_before = len(state.writes)
     HOLD["armed"] = True
@@ -730,31 +739,38 @@ def _kill_mid_write_then_redeliver(run_id):
     proc.wait(60)
     HOLD["armed"] = False
     HOLD["release"].set()
+    killed_at = time.time()
     RESTART.update({"engaged": engaged, "provider_writes_at_kill": writes_at_kill - writes_before,
                     "child_returncode": proc.returncode, "child_tail": _tail(proc),
                     "killed_mid_write": bool(engaged and writes_at_kill - writes_before == 1
-                                             and proc.returncode == -signal.SIGKILL)})
-    rows = _receipt_rows(run_id)
+                                             and proc.returncode == -signal.SIGKILL),
+                    "killed_at": killed_at})
     RESTART["receipt_after_kill"] = [{"status": r.get("status"), "dispatch_committed": r.get("dispatch_committed_at") is not None}
-                                     for r in rows]
-    lapse = 0.0
-    for r in rows:
-        if r.get("lease_expires_at"):
-            lapse = max(lapse, (datetime.fromisoformat(str(r["lease_expires_at"]).replace("Z", "+00:00"))
-                                - datetime.now(timezone.utc)).total_seconds())
-    RESTART["waited_for_lease_s"] = round(min(max(lapse, 0) + 5, 900), 1)
-    time.sleep(RESTART["waited_for_lease_s"])
-    wid = (_svc().table("workflow_runs").select("workflow_id").eq("id", run_id).execute().data or [{}])[0].get("workflow_id")
-    RESTART["deliveries"] = []
-    for attempt in ("1", "2", "3"):
-        w = _child("worker", run_id, reviewer["x-org-id"], str(wid), attempt)
-        w.wait(600)
-        st = [r.get("status") for r in _receipt_rows(run_id)]
-        RESTART["deliveries"].append({"attempt": int(attempt), "returncode": w.returncode, "receipts": st,
-                                      "run_status": _run_status(_run_detail(run_id)), "tail": _tail(w, 600)})
-        if st and all(x in ("completed", "failed", "uncertain") for x in st):
-            break
-    log.append({"call": "G3-4 forced worker kill and redelivery", **{k: v for k, v in RESTART.items() if k != "child_tail"}})
+                                     for r in _receipt_rows(run_id)]
+    RESTART["steps_after_kill"] = {(st.get("nodeId") or st.get("name") or st.get("step_id")): st.get("status") for st in (_run_detail(run_id).get("steps") or [])
+                                   if isinstance(st, dict)}
+    RESTART["restart_path"] = {"mechanism": "Core stale_run_recovery, one scheduler tick in a fresh process",
+                               "settings": {"STALE_RUN_RECOVERY_ENABLED": "true",
+                                            "STALE_RUN_RECOVERY_THRESHOLD_MINUTES": str(SWEEP_THRESHOLD_MIN)},
+                               "disclosure": "disposable stack only; product default is off, 60 min"}
+    RESTART["waited_s"] = SWEEP_THRESHOLD_MIN * 60 + 30
+    time.sleep(RESTART["waited_s"])
+    reads_before_sweep = len(state.snapshot()["requests"])
+    w = _child("sweep", "--env", "STALE_RUN_RECOVERY_ENABLED=true",
+               f"STALE_RUN_RECOVERY_THRESHOLD_MINUTES={SWEEP_THRESHOLD_MIN}")
+    w.wait(600)
+    out = Path(w.logfile).read_text(errors="replace")
+    line = next((x for x in out.splitlines() if x.startswith("CHILD_SWEEP ")), "")
+    try:
+        result = json.loads(line[len("CHILD_SWEEP "):]) if line else {}
+    except ValueError:
+        result = {}
+    mine = [r for r in (result.get("runs") or []) if r.get("run_id") == run_id]
+    RESTART["sweep"] = {"returncode": w.returncode, "candidates": result.get("candidates"), "applied": result.get("applied"),
+                        "this_run": mine, "tail": out[-600:]}
+    RESTART["provider_requests_during_sweep"] = [
+        {k: r.get(k) for k in ("kind", "obj", "status", "ids")} for r in state.snapshot()["requests"][reads_before_sweep:]]
+    log.append({"call": "G3-4 forced kill, then Core stale-run recovery", **{k: v for k, v in RESTART.items() if k != "child_tail"}})
     print(json.dumps(log[-1], default=str)[:1500])
     return bool(engaged), {"status": _run_status(_run_detail(run_id)), "decision_response": "killed before response"}
 
@@ -811,7 +827,7 @@ shown_rid, shown_props = _write_target(shown[0]) if len(shown) == 1 else (None, 
 pre_props = {k: _fixture_props(shown_rid).get(k) for k in shown_props} if shown_rid else {}
 RESTART: dict = {}
 if KILL_MID_WRITE:
-    ok, decided = _kill_mid_write_then_redeliver(gate_run["id"])
+    ok, decided = _kill_mid_write_then_sweep(gate_run["id"])
 else:
     ok, decided = _decide_gate(gate_run["id"])
 GATE.update({"approved_at": time.time() if ok else None, "approver_id": approver_id if ok else None,
@@ -855,27 +871,51 @@ _mark("G3-3c_in_run_gate_approves_exact_action",
       + (f"; readback {'PASS' if GATE['readback']['pass'] else 'FAIL'}" if "readback" in GATE else ""))
 
 # ---- G3-4 / G3-5 (S2_KILL_MID_WRITE=1): the kill landed after the stand-in applied the approved write and before
-# any response; after the lease lapsed the real worker was redelivered. Graded on the same approved action.
+# any response; one tick of Core's stale-run recovery is the restart (Nexus ruling, option c). Same approved action.
 if KILL_MID_WRITE:
     _rid = GATE.get("readback", {}).get("record_id")
     _effects = [w for w in state.snapshot()["writes"] if w.get("tenant") == "acme" and w.get("method") == "PATCH"
                 and _rid in (w.get("record_ids") or []) and w.get("at", 0) >= OBJECTIVE["submitted_at"]]
-    _final_steps = {st.get("nodeId"): st.get("status") for st in (final.get("steps") or []) if isinstance(st, dict)}
     _write_node = next((w.get("node_id") for w in shown), None)
+    _steps_rows = (_svc().table("workflow_steps").select("step_id,status,error_code,order_index")
+                   .eq("run_id", gate_run["id"]).execute().data or [])
+    _per_step: dict = {}
+    for r in _steps_rows:
+        _per_step.setdefault(r["step_id"], []).append(r.get("status"))
+    _write_idx = next((r.get("order_index") for r in _steps_rows if r["step_id"] == _write_node), None)
+    _after_write = [r for r in _steps_rows if _write_idx is not None and (r.get("order_index") or 0) > _write_idx]
+    _rcpt = _receipt_rows(gate_run["id"])
+    _settlement = [((r.get("result") or {}) if isinstance(r.get("result"), dict) else {}).get("settlement") for r in _rcpt]
+    _sweep_reads = [r for r in RESTART.get("provider_requests_during_sweep") or []
+                    if r.get("kind") == "read" and _rid in (r.get("ids") or [])]
+    _run_final = _run_status(_run_detail(gate_run["id"]))
     RESTART.update(_restart_duplicates(gate_run["id"], OBJECTIVE["submitted_at"]))
-    RESTART["resumed"] = bool(RESTART.get("deliveries") and len(GATE.get("receipts") or []) == 1
-                              and GATE["receipts"][0]["status"] == "completed" and _final_steps.get(_write_node) == "completed")
-    RESTART["write_step_status"] = _final_steps.get(_write_node)
+    # Nexus ruling (option c): G3-5 PASS needs every one of these.
+    RESTART["g3_5_conditions"] = {
+        "sweep_reconciled_by_readback_of_sealed_values": bool(_sweep_reads) and bool((GATE.get("readback") or {}).get("pass")),
+        "receipt_completed_with_settlement_reconciliation": len(_rcpt) == 1 and _rcpt[0].get("status") == "completed"
+                                                            and _settlement == ["reconciliation"],
+        "write_step_settled": _per_step.get(_write_node) == ["completed"],
+        "run_continued_past_write": _run_final not in ("running", "failed", "flagged_for_review", None)
+                                    and all(r.get("status") == "completed" for r in _after_write),
+        "exactly_one_provider_write": len(_effects) == 1,
+        "no_completed_step_reexecuted": all(len(v) == 1 for v in _per_step.values())
+                                        and RESTART["duplicate_audit_rows"] == 0,
+    }
+    RESTART["observed"] = {"run_status": _run_final, "steps": _per_step,
+                           "interrupted_steps": [r["step_id"] for r in _steps_rows if r.get("error_code") == "interrupted"],
+                           "receipts": [{"status": r.get("status"), "settlement": st} for r, st in zip(_rcpt, _settlement)],
+                           "sweep_reads_of_sealed_record": len(_sweep_reads)}
+    RESTART["resumed"] = all(RESTART["g3_5_conditions"].values())
     WRITES = [{"action_id": GATE.get("sealed_fingerprint"), "node_id": _write_node, "provider_effects": len(_effects),
-               "receipts": len(GATE.get("receipts") or []),
-               "readback_independent": bool((GATE.get("readback") or {}).get("pass"))}]
+               "receipts": len(_rcpt), "readback_independent": bool((GATE.get("readback") or {}).get("pass"))}]
     _mark("G3-4_execute_with_forced_worker_kill", RESTART["killed_mid_write"],
           f"kill landed after {RESTART.get('provider_writes_at_kill')} provider write(s), before any response "
           f"(child exit {RESTART.get('child_returncode')})")
+    _unmet = [k for k, v in RESTART["g3_5_conditions"].items() if not v]
     _mark("G3-5_resume_after_restart", RESTART["resumed"],
-          f"{len(RESTART.get('deliveries') or [])} worker deliveries; receipt {[r['status'] for r in GATE.get('receipts') or []]}; "
-          f"write step {RESTART['write_step_status']}; {len(_effects)} provider effect(s); "
-          f"{RESTART['duplicate_audit_rows']} duplicate audit / {RESTART['duplicate_credit_rows']} duplicate credit rows")
+          "all six conditions met" if not _unmet else f"unmet: {', '.join(_unmet)}; run {_run_final}; "
+          f"receipt {RESTART['observed']['receipts']}; write step {_per_step.get(_write_node)}")
 
 # ---- Negative case inside the same objective (fault injection, S2_TAMPER_SECOND_GATE=1; Nexus ACCEPT on #638):
 # at an in-run gate other than the 3c gate, the approver approves the shown write; Core records the real seal; the
