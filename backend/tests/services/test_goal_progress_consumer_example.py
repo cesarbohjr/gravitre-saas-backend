@@ -18,7 +18,9 @@ from app.services.objective_outcome_receipts import credit_objective_results
 from app.services.play_outcome_measurement import claim_key
 
 GOAL, RUN, ACTION = "goal-1", "run-1", "freshservice.tickets.update_status"
-RECEIPT = {"receiptId": "receipt-1", "runId": RUN, "action": ACTION}
+# The approved original source bound on the receipt; a credited decision measured exactly this source.
+SOURCE = {"connector_id": "qa-freshservice", "environment": "production", "account": "fixture-msp", "record_id": "42"}
+RECEIPT = {"receiptId": "receipt-1", "runId": RUN, "action": ACTION, "source": SOURCE}
 (_PACK, RECIPE), = recipes_for_action(ACTION)
 CANDIDATE = {"recipe_key": RECIPE.key, "system": "freshservice", "record_type": "ticket", "record_id": "42"}
 VALUES = {"tickets_resolved": 1, "tickets_resolved_within_sla": 1, "tickets_rescued": 1, "mttr": 240, "mtta": 15}
@@ -38,7 +40,8 @@ def _decision(metric: str, state: str = "VERIFIED SUCCESS") -> dict[str, Any]:
     meta = {"verification_state": state, "verified_from_actioned_outcome_id": "act-1", "decision_key": f"act-1|{ck}",
             "claim_key": ck, "metric_key": metric, "objective_id": GOAL}
     if state == "VERIFIED SUCCESS":
-        meta.update(counted_in_total=True, delta_value=VALUES[metric], governed_receipt=RECEIPT)
+        meta.update(counted_in_total=True, delta_value=VALUES[metric], governed_receipt=RECEIPT,
+                    measurement_source=SOURCE)
     return {"id": f"d-{metric}", "workflow_run_id": RUN, "metadata": meta}
 
 
@@ -78,6 +81,27 @@ def test_example_after_values(case):
     decisions, expected = CASES[case]
     credit = credit_objective_results([_action(), *decisions], GOAL)
     assert {k: credit[k] for k in STATE_FIELDS} == expected
+
+
+@pytest.mark.parametrize("evidence", ["receipt_without_source", "other_measured_account", "no_measured_source"])
+def test_example_credit_requires_the_approved_source(evidence):
+    """The fully credited example earns nothing when the source evidence is missing or does not match."""
+    decisions, _expected = CASES["fully_credited"]
+    action = _action()
+    if evidence == "receipt_without_source":
+        bare = {k: v for k, v in RECEIPT.items() if k != "source"}
+        action["metadata"]["governed_receipt"] = bare
+        decisions = [{**d, "metadata": {**d["metadata"], "governed_receipt": bare}} for d in decisions]
+    elif evidence == "other_measured_account":
+        decisions = [{**d, "metadata": {**d["metadata"], "measurement_source": {**SOURCE, "account": "other-msp"}}}
+                     for d in decisions]
+    else:
+        decisions = [{**d, "metadata": {k: v for k, v in d["metadata"].items() if k != "measurement_source"}}
+                     for d in decisions]
+    credit = credit_objective_results([action, *decisions], GOAL)
+    assert {k: credit[k] for k in STATE_FIELDS} == {
+        "attributedToObjective": {}, "actionsAwaitingVerification": 0, "measurementsAwaitingVerification": 0,
+        "measurementsClosedWithoutCredit": 0, "verifiedWithoutReceipt": len(VALUES)}
 
 
 @pytest.mark.parametrize("case", CASES)

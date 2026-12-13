@@ -87,7 +87,7 @@ def provider(monkeypatch):
 
 def _ctx(org="org-1", env="acceptance"):
     return SimpleNamespace(client=object(), org_id=org, environment_name=env, connector_id=None,
-                           settings=SimpleNamespace(nango_secret_key="synthetic"))
+                           expected_measurement_source=None, settings=SimpleNamespace(nango_secret_key="synthetic"))
 
 
 def _params(**over):
@@ -194,6 +194,52 @@ def test_shared_executor_refuses_a_connection_moved_to_another_account(provider)
     with pytest.raises(ToolValidationError):
         desk._freshservice_tickets_get(_ctx(), {"connector_id": CONNECTOR, "ticket_id": 4242})
     assert provider.calls == []
+
+
+def _source(**over):
+    """The approved measurement source a receipt-bound read is constrained to."""
+    return {"connector_id": CONNECTOR, "environment": "acceptance", "account": "acme-msp", "record_id": "4242", **over}
+
+
+def _measure_ctx(expected, env="acceptance"):
+    return SimpleNamespace(**{**vars(_ctx(env=env)), "connector_id": CONNECTOR, "expected_measurement_source": expected})
+
+
+def test_receipt_bound_read_reports_the_original_source_it_measured(provider):
+    read = desk._freshservice_tickets_get(_measure_ctx(_source()), {"connector_id": CONNECTOR, "ticket_id": 4242})
+    assert read.success and read.connector_id == CONNECTOR
+    assert read.measurement_source == _source()
+    assert provider.calls == [("GET", "/api/v2/tickets/4242")]
+    # An unconstrained read never claims a measurement source.
+    plain = desk._freshservice_tickets_get(_ctx(), {"connector_id": CONNECTOR, "ticket_id": 4242})
+    assert plain.success and plain.measurement_source is None
+
+
+@pytest.mark.parametrize("change", [
+    "other_requested_ticket", "other_connector_param", "other_context_environment", "expected_other_account",
+    "expected_malformed", "nango_reports_other_account", "provider_returns_other_ticket",
+    "provider_returns_unidentified_ticket"])
+def test_receipt_bound_read_refuses_any_other_or_unproven_source(provider, change):
+    expected, params, env = _source(), {"connector_id": CONNECTOR, "ticket_id": 4242}, "acceptance"
+    if change == "other_requested_ticket":
+        params["ticket_id"] = 4243
+    elif change == "other_connector_param":
+        params["connector_id"] = "22222222-2222-4222-8222-222222222222"
+    elif change == "other_context_environment":
+        env = "production"
+    elif change == "expected_other_account":
+        expected = _source(account="other-msp")
+    elif change == "expected_malformed":
+        expected = {**_source(), "record_id": "04242"}
+    elif change == "nango_reports_other_account":
+        provider.connection["connection_config"]["subdomain"] = "other-msp"
+    elif change == "provider_returns_other_ticket":
+        provider.ticket["ticket"]["id"] = 4243
+    elif change == "provider_returns_unidentified_ticket":
+        provider.ticket["ticket"].pop("id")
+    with pytest.raises(ToolValidationError):
+        desk._freshservice_tickets_get(_measure_ctx(expected, env=env), params)
+    assert ("PUT", "/api/v2/tickets/4242") not in provider.calls
 
 
 def test_unpinned_connectors_keep_their_existing_behaviour(provider):

@@ -31,7 +31,8 @@ from app.services.tool_registry import ToolRegistry
 from app.services.tool_types import ToolContext
 from tests.db.pg_harness import pg_cluster, requires_pg
 from tests.db.test_goal_environment_handoff_pg import ACTOR, DDL, ENV, GOAL, ORG, PLAN, WF
-from tests.db.test_objective_receipt_outcome_pg import ACTION, RECEIPT, RUN, TICKET, _ledger_sql, _resolved_ticket
+from tests.db.test_objective_receipt_outcome_pg import (
+    ACTION, CONNECTOR, RECEIPT, RUN, TICKET, _ledger_sql, approved_source, observing)
 from tests.db.test_objective_receipt_outcome_pg import Client as _LedgerClient, _Query
 
 OUTSIDER, OTHER_ORG, CONV, OTHER_CONV = (str(UUID(int=i)) for i in (301, 302, 303, 304))
@@ -75,16 +76,21 @@ def _seeded(monkeypatch, *, promoted=False):
                    (PLAN, ORG, GOAL, Jsonb(impact)))
         definition = {"steps": [{"id": "write-1", "type": "invoke_tool", "config": {"action": ACTION}}],
                       "_core_objective_binding": {"version": 1, "action": ACTION,
-                                                  "arguments": {"ticket_id": TICKET, "status": 4}}}
+                                                  "scope": {"org_id": ORG, "environment_name": "synthetic"},
+                                                  "arguments": {"ticket_id": TICKET, "status": 4,
+                                                                "connector_id": CONNECTOR}}}
         db.execute("""INSERT INTO workflow_runs(id,org_id,workflow_id,run_type,status,approval_status,definition_snapshot,parameters,environment)
                       VALUES (%s,%s,%s,'execute','completed','approved',%s,%s,'synthetic')""",
                    (RUN, ORG, WF, Jsonb(definition), Jsonb({
                        "_core_objective_environment": ENV,
                        "play": {"key": "sla-rescue", "version": "1", "objective_id": GOAL}})))
+        # The receipt as the governed dispatch leaves it: the approved source bound before the send.
+        args = {"ticket_id": TICKET, "status": 4, "connector_id": CONNECTOR,
+                "_approved_measurement_source": approved_source("synthetic")}
         db.execute("""INSERT INTO write_invoke_idempotency(id,org_id,idempotency_key,invoke_action,status,claim_generation,
-                          authority_run_id,dispatch_claim_generation,dispatch_committed_at)
-                      VALUES (%s,%s,'invoke:fixture',%s,'completed',1,%s,1,'2026-12-08T10:00:00Z')""",
-                   (RECEIPT, ORG, ACTION, RUN))
+                          authority_run_id,dispatch_claim_generation,dispatch_committed_at,connector_id,original_args)
+                      VALUES (%s,%s,'invoke:fixture',%s,'completed',1,%s,1,'2026-12-08T10:00:00Z',%s,%s)""",
+                   (RECEIPT, ORG, ACTION, RUN, CONNECTOR, Jsonb(args)))
         monkeypatch.setattr("app.services.cognitive_metrics.get_org_metric_semantics", lambda *_: {})
         monkeypatch.setattr("app.services.business_metrics_service.compute_business_metrics",
                             lambda *_a, **_k: {"metrics": []})
@@ -147,7 +153,13 @@ def test_governed_goal_read_keeps_states_apart_and_matches_the_route(monkeypatch
         actioned = db.execute("""SELECT to_jsonb(e.*) FROM intelligence_outcome_events e
                                  WHERE metadata->>'verification_state'='ACTIONED'""").fetchone()[0]
         actioned["created_at"] = (now - timedelta(hours=12)).isoformat()
-        assert measurement.measure_actioned_row(client, ORG, actioned, reader=_resolved_ticket, now=now).verified >= 1
+        # A re-read from another account is not the approved source: nothing decided, still pending.
+        other = observing(approved_source("synthetic", "other-msp"))
+        assert measurement.measure_actioned_row(client, ORG, actioned, reader=other, now=now).verified == 0
+        assert {k: v for k, v in read_and_compare().items() if k != "scope"} == \
+            {k: v for k, v in pending.items() if k != "scope"}
+        reader = observing(approved_source("synthetic"))
+        assert measurement.measure_actioned_row(client, ORG, actioned, reader=reader, now=now).verified >= 1
 
         # Same turn, no cache: the next read sees the verified result.
         credited = read_and_compare()
