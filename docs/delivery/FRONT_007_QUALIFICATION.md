@@ -75,7 +75,15 @@ Checked from fresh sparse scratch checkouts of baseline `aa9141cbf`, debug arm64
 
 **Cache guard (working as designed).** On every identity switch with a shared Rust cache, including the first build in a new checkout, Gradle stopped with Front's guard: "Tauri's generated Kotlin for <identifier> is missing (the Rust build was cached for the other identity). Run `cargo clean -p tauri -p wry --target <rust target>`". After that clean, each build passed. This happened in all four builds. It fails closed; it does not mix identities.
 
-**Containment, decided by Front (founder: "the QA build manifest is yours", 2026-12-13).** Options 1 and 2 are applied. Option 3 is not, because of disk cost. The check is `apps/mobile/src/__tests__/android-manifest.test.ts`, part of the phone suite. It fails if the tracked manifest's deep-link block names anything other than `gravitre`, if the plugin markers are missing, or if a scheme appears outside the block. Three mutations were all caught. The original proposal follows.
+**Containment, decided by Front (founder: "the QA build manifest is yours", 2026-12-13).** Options 1 and 2 are applied. Option 3 is not, because of disk cost. The check is `apps/mobile/src/__tests__/android-manifest.test.ts`, part of the phone suite. It fails if the tracked manifest's deep-link block names anything other than `gravitre`, if the plugin markers are missing, or if a scheme appears outside the block. Three mutations were all caught.
+
+**CI placement (directive 7663727214).**
+- **Gap:** no workflow runs the phone suite (`apps/mobile` vitest). This is reported here rather than wired; no workflow was added or activated.
+- **Where the guard runs in CI:** the same guard is also in the web suite, `apps/web/__tests__/meta/android-manifest-canonical.test.ts`, which `ci.yml` runs (`pnpm test`, on pushes and PRs to `main`). It checks the real tracked manifest and fixtures for production-only (passes), QA, mixed in either order, missing markers, and a scheme outside the block (all rejected).
+- **Mutations:** a QA-only and a mixed tracked manifest each fail it. Web `tsc` and eslint are clean.
+- **Unchanged:** scratch-only QA procedure, the Rust cache and build flags.
+
+The original proposal follows.
 1. **Process (no code change):**
    - Build QA only in a scratch checkout or worktree, never in the checkout that commits.
    - If a QA build runs in a working checkout, run `git checkout -- apps/mobile/src-tauri/gen/android/app/src/main/AndroidManifest.xml` before committing. A production build also restores the line.
