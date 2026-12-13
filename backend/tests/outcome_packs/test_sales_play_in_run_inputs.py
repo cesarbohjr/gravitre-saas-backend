@@ -20,7 +20,7 @@ import pytest
 from app.capability_ontology.registry import CAPABILITY_REGISTRY
 from app.marketplace.pack_prewiring import definition_with_sequential_graph
 from app.outcome_packs.manifests import growth_pipeline, sales_pipeline
-from app.services.gate_write_seal import GATE_SEALS_KEY
+from app.services.gate_write_seal import GATE_SEALS_KEY, SEAL_SPENT_KEY
 from app.services.tool_service import _gate_seal_backed
 from app.services.tool_types import ToolValidationError
 from app.services.workflow_approval_scope import (
@@ -33,10 +33,14 @@ from app.workflows.constants import (
     RUN_STATUS_AWAITING_APPROVAL,
     RUN_STATUS_COMPLETED,
     RUN_STATUS_FAILED,
+    RUN_STATUS_PAUSED,
 )
 from app.workflows.definition_resolver import _overlay_step_bindings_onto_graph_nodes
 from app.workflows.execution_engine import execute_workflow_graph, resume_workflow_graph
-from app.workflows.execution_engine_runtime import expire_approval_gate
+from app.workflows.execution_engine_runtime import (
+    expire_approval_gate,
+    resume_paused_workflow_graph,
+)
 
 _RUNTIME = "app.workflows.execution_engine_runtime"
 _PLAYS = {p["key"]: p for p in [*sales_pipeline.PLAYS, *growth_pipeline.PLAYS]}
@@ -164,7 +168,8 @@ def run(monkeypatch):
     monkeypatch.setattr("app.services.execution_outcome.finalize_execution_outcome", lambda *a, **k: None)
     monkeypatch.setattr("app.workflows.repository.merge_run_parameters", merge)  # the gate seal's write
 
-    def go(key: str, answer: str, parameters: dict | None = None, tamper=None, decision: str = "approved"):
+    def go(key: str, answer: str, parameters: dict | None = None, tamper=None, decision: str = "approved",
+           tail: list | None = None, then: str | None = None):
         tasks: list[str] = []
 
         async def agent(_settings, *, step_def, **_k):
@@ -172,7 +177,7 @@ def run(monkeypatch):
             return {"source_output": {"answer": answer, "summary": "analysis"}, "summary": "analysis"}
 
         monkeypatch.setattr(handlers, "execute_agent_step_with_handoff", agent)
-        definition.update(definition_with_sequential_graph(_PLAYS[key]["workflow_steps"]))
+        definition.update(definition_with_sequential_graph(_PLAYS[key]["workflow_steps"] + (tail or [])))
         nodes = _overlay_step_bindings_onto_graph_nodes(definition["graph"]["nodes"], definition["steps"])
         state["params"].update(parameters or {})
         state["params"][APPROVAL_SCOPE_KEY] = seal_approval_scope(definition)  # as at run creation
@@ -192,12 +197,23 @@ def run(monkeypatch):
             status, _, errors, _ = resume_workflow_graph(
                 MagicMock(), "org-1", "user-1", "run-1", decision=decision, client=MagicMock(),
             )
+        if then is not None:  # a second gate after the sealed write
+            assert status == RUN_STATUS_AWAITING_APPROVAL, errors
+            state["status"] = RUN_STATUS_AWAITING_APPROVAL
+            status, _, errors, _ = resume_workflow_graph(
+                MagicMock(), "org-1", "user-1", "run-1", decision=then, client=MagicMock(),
+            )
+        if status == RUN_STATUS_PAUSED:  # an operator paused the run; the operator resumes it
+            state["status"] = RUN_STATUS_PAUSED
+            status, _, errors, _ = resume_paused_workflow_graph(
+                MagicMock(), "org-1", "user-1", "run-1", client=MagicMock())
         writes = [(a, p) for a, p in provider if not a.endswith(".read")]
         go.refused = refused
         go.rows = rows
         go.params = state["params"]
         return status, errors, writes, tasks
 
+    go.rows = rows  # live: a test's own stubs can read the run's step rows mid-run
     return go
 
 
@@ -398,6 +414,44 @@ def test_a_seal_is_spent_once_its_write_step_completed(run, monkeypatch):
     seal = run.params[APPROVAL_SCOPE_KEY][GATE_SEALS_KEY][0]
     assert real(_StepRows(run.rows), "org-1", "run-1", seal) is False
 
+
+
+_SECOND_GATE = [
+    {"id": "approve-follow-up", "name": "Approve follow-up", "type": "approval",
+     "config": {"reason": "Confirms the follow-up", "required_approvals": 1}},
+    {"id": "summarize", "name": "Summarize", "type": "agent", "metadata": {"task": "Summarize the change."}},
+]
+
+
+@pytest.mark.parametrize(("then", "expected"), [("approved", _FINISHED), ("rejected", {RUN_STATUS_FAILED})])
+def test_a_second_gate_after_the_sealed_write_resumes(run, then, expected):
+    """Nexus 7677396862: the seal's spend binding on the first gate's decision row must not make
+    the carried-state check refuse a later resume (approve or reject at the second gate)."""
+    status, errors, writes, _ = run("pipeline-progression", _answer(**_FIELDS), tail=_SECOND_GATE, then=then)
+    assert status in expected, errors
+    assert "Resume checkpoint does not match the run's approved definition" not in errors
+    assert len(writes) == 1  # the sealed write ran once, before the second gate
+    gate = next(r for r in run.rows.values() if r["step_id"] == "approve-stage-change")
+    assert gate["output_snapshot"][SEAL_SPENT_KEY]  # the approval stayed bound to its one attempt
+
+
+def test_an_operator_pause_after_the_sealed_write_resumes(run, monkeypatch):
+    """Nexus 7677396862: an operator pause and resume after the sealed write is not refused."""
+    from app.services.agent_interrupt_service import AgentExecutionInterrupted
+
+    paused: list[bool] = []
+
+    def interrupt(*_a, **_k):
+        written = any(r["step_id"] == "advance-deal" and r["status"] == "completed" for r in run.rows.values())
+        if written and not paused:
+            paused.append(True)
+            raise AgentExecutionInterrupted("pause", "workflow_run", "run-1")
+
+    monkeypatch.setattr(f"{_RUNTIME}.enforce_interrupt", interrupt)
+    status, errors, writes, _ = run("pipeline-progression", _answer(**_FIELDS), tail=_SECOND_GATE[1:])
+    assert paused == [True]
+    assert status in _FINISHED, errors
+    assert len(writes) == 1
 
 
 def test_a_static_dollar_alias_is_ambient_and_never_sealable(run, monkeypatch):

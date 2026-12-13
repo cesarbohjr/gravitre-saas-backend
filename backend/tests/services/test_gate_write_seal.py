@@ -290,3 +290,15 @@ def test_run_creation_scope_carries_no_gate_seals():
     from app.services.workflow_approval_scope import seal_approval_scope
 
     assert GATE_SEALS_KEY not in seal_approval_scope({"steps": [], GATE_SEALS_KEY: [_SEAL]})
+
+
+def test_the_carried_state_check_sets_aside_only_the_spend_binding():
+    """Nexus 7677396862: the binding is the seal's bookkeeping; every other part of the decision still counts."""
+    from app.workflows.execution_engine_runtime import _same_json, _without_seal_binding
+
+    decision = {"approved": True, "decision": "approved", "comment": None}
+    bound = {**decision, SEAL_SPENT_KEY: "write-3"}
+    assert _same_json(_without_seal_binding(decision), _without_seal_binding(bound))
+    assert not _same_json(_without_seal_binding({**decision, "approved": False}), _without_seal_binding(bound))
+    assert not _same_json(_without_seal_binding({**decision, "extra": 1}), _without_seal_binding(bound))
+    assert _without_seal_binding("not a decision") == "not a decision"

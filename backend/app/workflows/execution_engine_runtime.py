@@ -1435,6 +1435,20 @@ def _gate_decision_carried(approved: ExecutionGraph, node_id: str, output: Any, 
     return False
 
 
+def _without_seal_binding(value: Any) -> Any:
+    """A gate decision without the seal's spend binding (Nexus 7677396862).
+
+    ``gate_write_seal`` binds an approval to its one write attempt on the gate's decision row
+    after the decision is carried, so the binding is the seal's bookkeeping, not part of the
+    decision. Only that one key is set aside; every other part must still match exactly.
+    """
+    from app.services.gate_write_seal import SEAL_SPENT_KEY
+
+    if isinstance(value, dict) and SEAL_SPENT_KEY in value:
+        return {k: v for k, v in value.items() if k != SEAL_SPENT_KEY}
+    return value
+
+
 def _verify_carried_state(
     run: dict[str, Any],
     approved: ExecutionGraph,
@@ -1478,9 +1492,11 @@ def _verify_carried_state(
                 # A decided gate carries only the decision its resume recorded as a step row.
                 status, snapshot = recorded.get(node_id, ("", None))
                 expected = STEP_STATUS_SKIPPED if node_id in skipped_set else STEP_STATUS_COMPLETED
-                ok = (idx < batch_index and status == expected and _same_json(output, snapshot)
+                decision = _without_seal_binding(output)
+                ok = (idx < batch_index and status == expected
+                      and _same_json(decision, _without_seal_binding(snapshot))
                       and _gate_row_is_current(approved, node_id, run)
-                      and _gate_decision_carried(approved, node_id, output, skipped_set))
+                      and _gate_decision_carried(approved, node_id, decision, skipped_set))
             elif node_id in recorded:
                 status, snapshot = recorded[node_id]
                 ok = _same_json(output, snapshot) and (
