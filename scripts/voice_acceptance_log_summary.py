@@ -14,7 +14,21 @@ from pathlib import Path
 from typing import Any
 
 _CODE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+# Stage keys may carry one namespace dot ("brain.route_ready").
+_STAGE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,40}(?:\.[A-Za-z0-9_]{1,63})?$")
 _ERROR_KEYS = ("error_type", "logical_cancel_error")
+_CANCEL_NUMBERS = (
+    "interruption_input_start_ms",
+    "received_original_reply_cutoff_ms",
+    "original_token_cancel_observed_ms",
+    "cutoff_limit_ms",
+)
+# Whether the spoken answer points at text the listener cannot see. Only the
+# yes/no result is printed, never the words.
+_POINTS_AT_TEXT = re.compile(
+    r"previous message|my last message|(?:see|scroll) (?:up|above)|\babove\b|as i (?:said|wrote|mentioned)|already (?:sent|gave|wrote|done)",
+    re.IGNORECASE,
+)
 
 
 def _num(value: Any) -> float | None:
@@ -36,7 +50,7 @@ def _turn_latency(rows: Any) -> list[dict[str, Any]]:
         kept = {
             k: _num(v)
             for k, v in (stages.items() if isinstance(stages, dict) else [])
-            if _code(k) and _num(v) is not None
+            if isinstance(k, str) and _STAGE.match(k) and _num(v) is not None
         }
         for key in ("tier", "first_audio_kind", "speculative_outcome"):
             if _code(row.get(key)):
@@ -53,13 +67,25 @@ def summarize_trial(trial: dict[str, Any]) -> dict[str, Any]:
         if isinstance(e, dict) and isinstance(e.get("stage"), str) and len(e["stage"]) <= 80
     ]
     audit = trial.get("independent_audit") if isinstance(trial.get("independent_audit"), dict) else {}
+    cancel = {k: _num(trial.get(k)) for k in _CANCEL_NUMBERS if _num(trial.get(k)) is not None}
+    start = cancel.get("interruption_input_start_ms")
+    spoken = trial.get("synthetic_output_transcript")
     return {
         "engine": _code(trial.get("engine")),
         "scenario": _code(trial.get("scenario")),
         "status": _code(trial.get("status")),
         "errors": [c for c in (_code(trial.get(k)) for k in _ERROR_KEYS) if c],
         "first_speech_from_input_end_ms": _num(trial.get("first_speech_from_input_end_ms")),
-        "interruption_timeline": timeline[:12],
+        "interruption_timeline": timeline[:16],
+        "cancel": cancel,
+        # The same stages, measured from when the cancel input started.
+        "from_cancel_start": (
+            [{"stage": e["stage"], "ms": round(e["ms"] - start, 1)} for e in timeline if e["ms"] is not None and e["ms"] >= start]
+            if start is not None
+            else []
+        ),
+        "answer_content_valid": trial.get("answer_content_valid") if isinstance(trial.get("answer_content_valid"), bool) else None,
+        "answer_points_at_text": bool(_POINTS_AT_TEXT.search(spoken)) if isinstance(spoken, str) else None,
         "turn_latency": _turn_latency(audit.get("turn_latency")),
     }
 

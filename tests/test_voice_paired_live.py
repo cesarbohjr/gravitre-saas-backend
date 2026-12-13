@@ -256,12 +256,17 @@ class LogSummaryTests(unittest.TestCase):
             'conversation_id': 'c-1', 'output_pcm_sha256': 'ab' * 32,
             'interruption_timeline': [{'stage': 'pipeline.InterruptionFrame', 'from_input_start_ms': 754.23, 'characters': 9}],
             'independent_audit': {'row_ids': ['r1'], 'turn_latency': [
-                {'stage_durations_ms': {'model_ttft_ms': 812.4, 'note': 'x'}, 'tier': 'deep', 'first_audio_kind': 'has spaces'}]},
+                {'stage_durations_ms': {'model_ttft_ms': 812.4, 'brain.route_ready': 40, 'bad key!': 1, 'note': 'x'},
+                 'tier': 'deep', 'first_audio_kind': 'has spaces'}]},
+            'interruption_input_start_ms': 700.0, 'received_original_reply_cutoff_ms': 610.5,
         }
         row = voice_log_summary.summarize_trial(trial)
         self.assertEqual(row['errors'], ['OriginalReplyCutoffExceeded', 'OriginalWorkCancellationDeadlineExceeded'])
         self.assertEqual(row['interruption_timeline'], [{'stage': 'pipeline.InterruptionFrame', 'ms': 754.2}])
-        self.assertEqual(row['turn_latency'], [{'model_ttft_ms': 812.4, 'tier': 'deep'}])
+        self.assertEqual(row['turn_latency'], [{'model_ttft_ms': 812.4, 'brain.route_ready': 40.0, 'tier': 'deep'}])
+        self.assertEqual(row['cancel'], {'interruption_input_start_ms': 700.0, 'received_original_reply_cutoff_ms': 610.5})
+        self.assertEqual(row['from_cancel_start'], [{'stage': 'pipeline.InterruptionFrame', 'ms': 54.2}])
+        self.assertIs(row['answer_points_at_text'], False)
         text = repr(row)
         for private in ('private words', 'c-1', 'ab' * 32, 'r1', 'characters', 'has spaces'):
             self.assertNotIn(private, text)
@@ -295,3 +300,11 @@ class IndependentAuditQueryTests(unittest.TestCase):
         result = paired.independent_audit(client, 'org-1', 'c-1', '2026-01-01T00:00:00Z')
         self.assertIn(('eq', ('resource_id', 'c-1')), calls)
         self.assertEqual(result['row_ids'], ['a1'])
+
+
+class AnswerPointsAtTextTests(unittest.TestCase):
+    def test_only_a_flag_is_kept_for_answers_that_point_at_text(self):
+        row = voice_log_summary.summarize_trial(
+            {'synthetic_output_transcript': "Already done, the warmer version is in my previous message."})
+        self.assertIs(row['answer_points_at_text'], True)
+        self.assertNotIn('warmer', repr(row))
