@@ -106,3 +106,53 @@ def test_healthy_stt_keeps_the_session_open(harness: int) -> None:
     assert code is None
     state = _state(port)
     assert [e["query"] for e in state["llm_query_events"]] == ["which account is our priority this quarter"]
+
+
+FULL_REPLY = "Acme is the priority account this quarter. Northwind comes next."
+SEEDED = {"Noted, Acme is the priority."}
+
+
+def _assistant_rows(state: dict) -> list[str]:
+    return [
+        r["content"] for r in state["conversation_messages"]
+        if r["conversation_id"] == state["seeded_conversation_id"] and r["role"] == "assistant"
+        and r["content"] not in SEEDED
+    ]
+
+
+def test_unusable_tts_ends_the_session_with_a_retryable_error(harness: int) -> None:
+    # The user's turn is heard and answered, then voice output fails for good.
+    port = harness
+    _post(port, "/harness/turn-script", {"mode": "tts_unusable", "playback_grounded": False})
+    messages, code = asyncio.run(_session(port, seconds=8.0))
+
+    errors = [m for m in messages if m.get("type") == "error" and m.get("error_class")]
+    assert [e["error_class"] for e in errors] == ["tts_unavailable"]
+    assert errors[0]["error"]
+    assert code is not None
+    state = _state(port)
+    assert state["runner_outcome"] == "returned"
+    assert [e["query"] for e in state["llm_query_events"]] == ["which account is our priority this quarter"]
+    assert state.get("external_egress", []) == []
+
+
+def test_unusable_tts_with_heard_history_never_stores_the_unspoken_reply(harness: int) -> None:
+    # With heard history on, a reply no audio was produced for must not be
+    # stored as if the user heard it, even though the server ended the session.
+    port = harness
+    _post(port, "/harness/turn-script", {"mode": "tts_unusable", "playback_grounded": True})
+    messages, code = asyncio.run(_session(port, seconds=8.0))
+
+    assert [m["error_class"] for m in messages if m.get("type") == "error" and m.get("error_class")] == ["tts_unavailable"]
+    assert code is not None
+    deadline = time.monotonic() + 10
+    while True:
+        state = _state(port)
+        rows = _assistant_rows(state)
+        if rows and FULL_REPLY not in rows or time.monotonic() > deadline:
+            break
+        time.sleep(0.25)
+    assert len(state["disconnect_reconcile"]) == 1
+    assert FULL_REPLY not in rows
+    # Stored, if at all, only as a marked stub: nothing of the answer was heard.
+    assert all(row.startswith("[interrupted:") for row in rows)

@@ -169,11 +169,9 @@ def validate_turn_script(body: Any) -> dict[str, Any]:
         if pause not in TURN_SCRIPT_PAUSES_MS:
             raise ValueError(f"pause_ms must be one of {TURN_SCRIPT_PAUSES_MS}")
         return {"mode": "pause", "pause_ms": int(pause)}
-    if mode == "stt_unusable":
-        return {"mode": mode}
     if mode in {"correction", "overlap", "backchannel", "duplicate_final"}:
         return {"mode": mode}
-    if mode in {"drop", "resume"}:
+    if mode in {"drop", "resume", "stt_unusable", "tts_unusable"}:
         # Reconnect control. The heard-history flag is set per socket so the
         # negative control (flag off) runs on the same harness process.
         grounded = body.get("playback_grounded", True)
@@ -187,7 +185,7 @@ def validate_turn_script(body: Any) -> dict[str, Any]:
                 raise ValueError("resume needs the conversation_id of a conversation this harness seeded")
             script["conversation_id"] = conversation_id
         return script
-    raise ValueError("mode must be pause, correction, overlap, backchannel, duplicate_final, drop, resume or stt_unusable")
+    raise ValueError("mode must be pause, correction, overlap, backchannel, duplicate_final, drop, resume, stt_unusable or tts_unusable")
 
 
 class ScriptedFluxSTT(FrameProcessor):
@@ -326,6 +324,8 @@ class ToneTTS(TTSService):
         # recovery synthesis inject provider-late frames under the original and
         # (after cancellation) the recovery context. None may reach the socket.
         self.recovery_fault = recovery_fault
+        # Test-only: report a permanent provider failure at the first synthesis.
+        self.unusable = False
         self.recovery_context: str | None = None
         self.original_contexts: set[str] = set()
         self.session: Any = None
@@ -342,6 +342,12 @@ class ToneTTS(TTSService):
         )
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
+        if self.unusable:
+            STATE.setdefault("tts_unusable_texts", []).append(text)
+            if "tts_unusable_at_ms" not in STATE:
+                STATE["tts_unusable_at_ms"] = _now_ms()
+                await self.push_error("harness: TTS connection lost", force_treat_as_permanent=True)
+            return
         if self.recovery_fault:
             if not self.session.recovery_attempted:
                 self.original_contexts.add(context_id)
@@ -770,6 +776,10 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             STATE.update(recovery_original_calls=0, recovery_synthesis_calls=0, recovery_late_frames=0,
                          recovery_cancelled_reply=None, recovery_post_cancel_injected=0)
         tts = ToneTTS(sample_rate=24000, recovery_fault=recovery_fault, distinct_reply_tones=scripted_render_smoke)
+        if script is not None and script["mode"] == "tts_unusable":
+            STATE.pop("tts_unusable_at_ms", None)
+            STATE["tts_unusable_texts"] = []
+            tts.unusable = True
 
         def record_dispatch(stage: str, meta: dict[str, Any]) -> None:
             STATE["dispatch_events"].append({"stage": stage, **meta})

@@ -462,37 +462,47 @@ def build_pipecat_voice_task(
         observers=[latency_observer],
     )
 
-    # STT liveness. A provider STT that can no longer transcribe (its socket
-    # dropped and it will not reconnect) reports itself unusable, and Pipecat's
-    # default policy keeps running the pipeline around it: the socket stays
-    # open, audio keeps arriving, nothing is heard, the router never reaches
-    # its fallback and the browser never reconnects. End the session with a
+    # Provider liveness. A provider STT or TTS that can no longer work (its
+    # socket dropped and it will not reconnect) reports itself unusable, and
+    # Pipecat's default policy keeps running the pipeline around it: the socket
+    # stays open, deaf (STT) or mute (TTS), the router never reaches its
+    # fallback and the browser never reconnects. End the session with a
     # retryable error instead, so the browser's reconnect ladder runs.
-    stt_unusable: dict[str, str] = {}
+    provider_unusable: dict[str, str] = {}
+    unusable_notice = {
+        "stt": ("stt_unavailable", "Speech recognition stopped working. Reconnecting."),
+        "tts": ("tts_unavailable", "Voice output stopped working. Reconnecting."),
+    }
 
     @task.event_handler("on_pipeline_error")
     async def _on_pipeline_error(_task, frame) -> None:
-        if stt_unusable or getattr(frame, "processor", None) is not stt or getattr(stt, "is_usable", True):
+        processor = getattr(frame, "processor", None)
+        role = "stt" if processor is stt else "tts" if processor is tts else None
+        if role is None or provider_unusable or getattr(processor, "is_usable", True):
             return
-        stt_unusable["reason"] = str(getattr(frame, "error", "") or "stt unusable")[:200]
-        task.gravitre_stt_unusable = stt_unusable["reason"]
+        reason = str(getattr(frame, "error", "") or f"{role} unusable")[:200]
+        provider_unusable.update(role=role, reason=reason)
+        task.gravitre_provider_unusable = dict(provider_unusable)
         logger.warning(
-            "pipecat_voice_stt_unusable provider=%s reason=%s",
-            stt_info.get("stt_provider_key"), stt_unusable["reason"],
+            "pipecat_voice_provider_unusable role=%s provider=%s reason=%s",
+            role, stt_info.get("stt_provider_key") if role == "stt" else type(tts).__name__, reason,
         )
+        if playback_grounded:
+            # A session the server ends never sees on_client_disconnected, so
+            # cut the reply in flight to what was heard here, as a drop does.
+            try:
+                await interrupt_reporter.reconcile_on_disconnect()
+            except Exception:
+                # The session ends either way.
+                logger.warning("pipecat_provider_unusable_heard_reconcile_failed", exc_info=True)
+        error_class, message = unusable_notice[role]
         try:
-            await websocket.send_json(
-                {
-                    "type": "error",
-                    "error": "Speech recognition stopped working. Reconnecting.",
-                    "error_class": "stt_unavailable",
-                }
-            )
+            await websocket.send_json({"type": "error", "error": message, "error_class": error_class})
         except Exception as exc:  # noqa: BLE001 - the session ends either way
-            logger.warning("pipecat_voice_stt_unusable_notice_failed error=%s", exc)
-        await task.cancel(reason="stt unusable")
+            logger.warning("pipecat_voice_provider_unusable_notice_failed error=%s", exc)
+        await task.cancel(reason=f"{role} unusable")
 
-    task.gravitre_stt_unusable = None
+    task.gravitre_provider_unusable = None
 
     # on_latency_measured always fires (same synchronous handler call) just
     # before on_latency_breakdown for the same cycle — see
