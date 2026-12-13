@@ -680,6 +680,11 @@ def measurement_tick(minutes):
     log.append({f"measurement_tick_+{minutes}m": {k: v for k, v in summary.items() if k != "exceptions"},
                 "exceptions": summary.get("exceptions")})
     print("MEASURE", minutes, {k: v for k, v in summary.items() if k != "exceptions"}, summary.get("exceptions"))
+    return summary
+
+
+for tick in ticks:
+    measurement_tick(tick)
 after = _ledger()
 decisions = [x for x in after if x["from"] == actioned[0]["id"]]
 p9b = step("9b progress after independent measurement", http.get(f"/api/goals/objectives/{oid}/progress", headers=client_auth))
