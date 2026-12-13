@@ -5555,6 +5555,11 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 from app.services.managed_service_desk_tools import admit_write_before_dispatch
                 from app.services.write_invoke_idempotency import commit_run_write_dispatch
 
+                # A connector known to be disconnected is an ordinary refusal here, before the
+                # commit; after it, the credential fetch would fence the claim uncertain (N4 gap 9).
+                from app.services.write_connector_readiness import assert_write_connector_ready
+
+                assert_write_connector_ready(ctx, action, params)
                 admit_write_before_dispatch(ctx, action, params, executor)
                 # Current policy and approve-capable roles, re-checked by the commit under the
                 # run lock with membership, approvals and run status (Nexus N4 gaps 1-3).
