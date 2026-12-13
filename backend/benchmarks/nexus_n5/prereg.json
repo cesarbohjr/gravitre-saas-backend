@@ -1,0 +1,38 @@
+{
+  "id": "NEXUS-N5/outbox-claim-fairness/local-pg/v1",
+  "registered_at": "2026-12-13",
+  "decision": "Whether the review-only migration 20261213140100_nexus_n5_fair_outbox_claim.sql (round-robin claim across tenants) may be put to the owner for approval: it must remove tenant starvation without a material throughput or latency cost and without duplicate or missing effects.",
+  "variants": {
+    "current": "claim_domain_events from 20261012024141 + 20261013020000 (applied today)",
+    "fair": "the same plus 20261213140100_nexus_n5_fair_outbox_claim.sql (review-only, never applied to a managed database)"
+  },
+  "environment": "Throwaway local PostgreSQL 16 cluster from tests/db/pg_harness.py (unix socket, fsync=off), 4 vCPU container. Absolute numbers are not production numbers; only the matched current-vs-fair comparison is evaluated.",
+  "relay_model": "4 concurrent worker threads, each with its own connection: claim(limit=50, lease=60s) then complete_domain_event for every claimed id in one transaction, until the queue is empty. All events are inserted before the clock starts; an event's latency is delivered_at minus the start time.",
+  "scenarios": {
+    "burst": "Tenant A inserts 6000 events first; 9 small tenants then insert 40 events each (6360 total).",
+    "steady": "20 tenants, 300 events each, inserted interleaved (6000 total).",
+    "crash": "The burst workload; one worker claims its first batch and dies without completing. After the other workers drain, that batch's lease is expired (lease_expires_at moved into the past, simulating time passing) and the survivors reclaim and deliver it."
+  },
+  "trials": 5,
+  "metrics": [
+    "throughput (delivered events / wall seconds)",
+    "P50/P95/P99 delivery latency, all events",
+    "small-tenant P99 delivery latency (burst, crash)",
+    "duplicate effects (complete_domain_event returning true more than once for an id)",
+    "missing effects (events not delivered at the end)",
+    "rejected completions (stale lease owner)"
+  ],
+  "thresholds": {
+    "zero_missing_and_duplicate_effects": "every trial of both variants: 0 missing, 0 duplicates",
+    "starvation_removed": "burst and crash: fair small-tenant P99 <= 0.25 x current small-tenant P99 (median over trials)",
+    "throughput_cost": "every scenario: fair median throughput >= 0.80 x current median throughput",
+    "tail_latency_cost": "steady: fair median overall P99 <= 1.25 x current median overall P99"
+  },
+  "verdict_rule": "PASS only if every threshold holds. Any failure: FAIL, and the migration is not put forward. Results are reported in full either way.",
+  "not_measured": {
+    "kafka_reference": "No tuned Kafka reference is available in this environment; the architecture's comparative Kafka benchmark stays NOT RUN.",
+    "replication_and_network": "Single node, unix socket, fsync off: no replication, network or disk durability cost.",
+    "production_volumes": "Synthetic tenants and payloads; no customer data."
+  },
+  "gateClosure": false
+}
