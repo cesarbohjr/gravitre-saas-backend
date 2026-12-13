@@ -184,3 +184,22 @@ FRONT-002 mobile rows:
    - Core tells the founder about each new request (Core picks how). Fulfillment is manual by the founder; the account is not deleted by this call.
    - Errors: 401 when signed out. A refusal means no request was recorded.
    - Front, once published: "Delete account" in the phone account sheet, the desktop account menu and on the signed-in web page opens a confirmation, sends the POST, and shows "Request received". If `sole_admin_workspaces` isn't empty, it shows "Make someone else an admin of these workspaces first, or they'll be deleted with your account." An unconfirmed POST is held under the existing uncertain-execution rule: no automatic retry, checked with GET. The public page keeps the email route for people who can't sign in. Until then, the current entry point (`c2a44f9c6`) stays as it is.
+
+## Web AI-workspace and Voice audit: dispositions (2026-12-13)
+
+These are the findings of the earlier read-only audit of `/ai` and web Voice, rechecked against `development`.
+
+| Finding | Disposition | Where |
+|---|---|---|
+| 1. Approve ignores write-outcome rules (timeout or 5xx shown as unavailable; "Task completed" on `success`) | Fixed | `describeApproveFailure`, `approveResultWithLifecycle`; the notification is gated on the derived state (`ed8e2b8dc`) |
+| 2. Approve result lands in whichever conversation is open | Fixed | `stillActive` check in `handleConfirmExecution` |
+| 3. Presence says "Complete" for any result | Fixed | Presence reads `deriveAiRuntimeState`; F-01 tests |
+| 4. Voice turns never refresh task state | Fixed | `onTurnComplete` revalidates conversation state. A thin `{ success, message }` result now reaches the screen (`c8c662b37`) |
+| 5. Barge-in doesn't stop HTTP TTS recovery audio | Fixed | `onSpeechInterrupted` / `onSpeechStopped` call `stopAgentVoice` |
+| 6. Audio can play after Stop | Fixed | Stop fence after each await. The last gap, Stop during decode followed by a failed decode, is fixed in `3ab540257` |
+| 7. Live voice session after a conversation switch | Mitigated | Replies go to their own conversation (`voiceTurnBelongsToActiveConversation`). The session itself keeps running until Talk is closed |
+| 8. Cancelled or partial voice replies stored as ordinary replies | Fixed | "Interrupted" note in the transcript (`3ab540257`). The HTTP stream marks a cut-off reply as truncated (`d7fa3cc8e`). The Pipecat socket-close fallback still commits as not cancelled: owner Algo (transport) |
+| HTTP voice turn: no handling of body errors | Fixed | `d7fa3cc8e` |
+| Execution card shows success when the lifecycle disagrees | Fixed | `3ab540257` |
+| Voice orb can show a stale text-mode label | **Open** | `chat-agent-status.ts` guard only covers text streaming |
+| Environment switch without reload: voice socket and approve POST carry no scope | **Open** | Needs a scoped-request decision with Core. Org switches reload the page |
