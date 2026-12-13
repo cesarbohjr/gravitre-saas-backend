@@ -1,0 +1,52 @@
+"""Scratch, not committed: provider-free Gravitre decision time for spoken cancellation."""
+from __future__ import annotations
+import asyncio, json, os, time
+from types import SimpleNamespace
+import pytest
+from pipecat.frames.frames import BotStartedSpeakingFrame, ProposedUserStartedSpeakingFrame
+from pipecat.utils.asyncio.task_manager import TaskManager
+from pipecat.utils.base_object import BaseObject
+from app.services.pipecat_voice.backchannel_turn_strategy import BackchannelAwareUserTurnStartStrategy
+from app.services.pipecat_voice.voice_audio_origin import VoicePipelineSession
+from tests.services.pipecat_voice.test_interrupt_intents import _isolated, _Recorder, _interim, _final  # noqa: F401
+
+OUT = os.environ.get("PROBE_OUT", "/tmp/probe.jsonl")
+CASES = {
+    "unambiguous_cancel_word": ["cancel"],
+    "bare_stop": ["stop"],
+    "spoken_continuation_stop_talking": ["stop", "stop talking"],
+    "wordless_control": [],
+}
+
+async def run(case, words, intents_on):
+    s = BackchannelAwareUserTurnStartStrategy(  # pipeline defaults for grace / wordless wait
+        enable_interruptions=True,
+        gravitre_settings=SimpleNamespace(voice_interrupt_intents_v1=intents_on),
+        voice_session=VoicePipelineSession())
+    await BaseObject.setup(s, TaskManager())
+    rec = _Recorder()
+    for n in ("on_user_turn_started", "on_reset_aggregation", "on_push_frame", "on_broadcast_frame"):
+        s.add_event_handler(n, getattr(rec, n))
+    await s.process_frame(BotStartedSpeakingFrame())
+    t0 = time.perf_counter()
+    await s.process_frame(ProposedUserStartedSpeakingFrame())
+    for i, w in enumerate(words):
+        if i:  # continuation interim 120 ms later
+            await asyncio.sleep(0.12)
+        await s.process_frame(_interim(w))
+    hit = None
+    while time.perf_counter() - t0 < 3.0:
+        if any(getattr(x, "enable_interruptions", False) for x in rec.started):
+            hit = (time.perf_counter() - t0) * 1000
+            break
+        await asyncio.sleep(0.001)
+    await s.cleanup()
+    return hit
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("intents_on", [False, True], ids=["intents_off", "intents_on"])
+@pytest.mark.parametrize("case", list(CASES))
+async def test_probe(case, intents_on):
+    vals = [await run(case, CASES[case], intents_on) for _ in range(10)]
+    with open(OUT, "a") as f:
+        f.write(json.dumps({"case": case, "intents_on": intents_on, "ms_from_start_to_interrupt": vals}) + "\n")
