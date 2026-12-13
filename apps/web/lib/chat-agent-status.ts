@@ -116,3 +116,17 @@ export function shouldHideProgressPanel(
   const named = deriveNamedProgressSteps(progressSteps, pendingTask)
   return named.length < 2
 }
+
+/**
+ * The status label shown while Voice is replying or thinking. The label passed in is derived from text
+ * chat state, which a voice turn doesn't update, so a completion ("Done…") or a leftover action phrase
+ * from an earlier text turn would describe the wrong turn. Those are dropped; a live label is kept.
+ */
+export function voiceActivityLabel(label: string | null | undefined): string | null {
+  const text = label?.trim()
+  if (!text) return null
+  const bare = text.replace(/[.…]+$/, "").trim()
+  if (/^(done|completed?|finished|task completed|all set)$/i.test(bare)) return null
+  if (/^running the requested action$/i.test(bare)) return null
+  return text
+}

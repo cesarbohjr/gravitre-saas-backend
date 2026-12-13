@@ -42,7 +42,7 @@ import {
 import { resolveOperatorActiveContext } from "@/lib/operator-context"
 import { aiSendFailureFrom, setAiSendFailure } from "@/lib/ai-send-failure"
 import { approveResultWithLifecycle, describeApproveAnswer, describeApproveFailure } from "@/lib/assistant-approve-outcome"
-import { deriveAiRuntimeState, withLifecycleEvidence } from "@/lib/gravitre-ai-runtime-state"
+import { deriveAiRuntimeState, isDisplayableStoredResult, withLifecycleEvidence } from "@/lib/gravitre-ai-runtime-state"
 import { voiceTurnBelongsToActiveConversation } from "@/lib/voice-turn-routing"
 import { lifecycleStatusLabel, mergeTaskStateMonotonic } from "@/lib/lifecycle-envelope"
 import { isUserChatAbort, recoverCompletedChatTurn, writeLastEventId } from "@/lib/chat-replay"
@@ -853,7 +853,7 @@ export function AiWorkspace({
           )
         }
         const stored = data?.execution_result as ChatExecutionResult | null | undefined
-        if (stored && (stored.artifacts?.length || stored.body || stored.title)) {
+        if (isDisplayableStoredResult(stored)) {
           setExecutionResult(withLifecycleEvidence(stored, data?.task_state as Record<string, unknown> | undefined))
         } else if (stored === null) {
           setExecutionResult(null)

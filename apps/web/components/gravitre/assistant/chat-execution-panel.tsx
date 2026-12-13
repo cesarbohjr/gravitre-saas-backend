@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { lifecycleStatusLabel, parseLifecycleEnvelope } from "@/lib/lifecycle-envelope"
+import { AI_RUNTIME_STATE_COPY, deriveAiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
 import { cn } from "@/lib/utils"
 import { HIGHLIGHT } from "@/lib/design-system"
 import { PlanApprovalChrome } from "@/components/gravitre/agent-ui/plan-approval-chrome"
@@ -620,7 +621,14 @@ export function ChatExecutionPanel({
   className,
 }: ChatExecutionPanelProps) {
   const lifecycle = parseLifecycleEnvelope({ lifecycle_envelope: executionResult?.lifecycle_envelope })
-  if (lifecycle && (lifecycle.customerStage === "uncertain" || lifecycle.customerStage === "verifying")) {
+  // Core's lifecycle outranks `success`: any stage Core hasn't verified gets its status line, never the
+  // "Task completed" card (F-01). A plain failure keeps its detailed card below.
+  const lifecycleVerified = lifecycle?.customerStage === "verified" && lifecycle.executionVerified
+  const lifecycleHolds =
+    lifecycle &&
+    !lifecycleVerified &&
+    (lifecycle.customerStage === "uncertain" || lifecycle.customerStage === "verifying" || executionResult?.success !== false)
+  if (lifecycleHolds) {
     const label = lifecycleStatusLabel({ lifecycle_envelope: executionResult?.lifecycle_envelope })
     return (
       <div role="status" className={cn("mt-3 text-sm text-muted-foreground", className)}>
@@ -706,6 +714,15 @@ export function ChatExecutionPanel({
     const businessOutcome = resolveBusinessOutcome(executionResult)
     if (businessOutcome) {
       return <BusinessOutcomeView outcome={businessOutcome} density="chat" className={className} />
+    }
+    // A governed write that Core hasn't proved (no envelope, no attributed verification).
+    if (!lifecycle && deriveAiRuntimeState({ status: "ready", executionResult }) === "verifying") {
+      return (
+        <div role="status" className={cn("mt-3 text-sm text-muted-foreground", className)}>
+          <p>{AI_RUNTIME_STATE_COPY.verifying.label}</p>
+          {executionResult.result_url ? <Link href={executionResult.result_url} className="underline">Review execution evidence</Link> : null}
+        </div>
+      )
     }
     const resultUrl = executionResult.result_url
     const artifacts = (executionResult.artifacts || []).filter(

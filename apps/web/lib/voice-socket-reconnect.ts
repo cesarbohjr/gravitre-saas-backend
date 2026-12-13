@@ -123,3 +123,15 @@ export function isTerminalServerErrorClass(errorClass: unknown): boolean {
     )
   )
 }
+
+/**
+ * The reason to show for a server `error` message. Voice's own errors carry it at the top level;
+ * Pipecat's RTVI errors (`label: "rtvi-ai"`) carry it under `data.error`.
+ */
+export function serverErrorMessage(msg: Record<string, unknown>): string {
+  const top = typeof msg.error === "string" ? msg.error.trim() : ""
+  if (top) return top
+  const data = msg.data && typeof msg.data === "object" ? (msg.data as Record<string, unknown>) : null
+  const nested = typeof data?.error === "string" ? data.error.trim() : ""
+  return nested || "Voice session failed"
+}
