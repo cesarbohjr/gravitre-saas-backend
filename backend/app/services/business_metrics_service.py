@@ -80,13 +80,21 @@ def business_metric_catalog(client: Any, org_id: str) -> dict[str, Any]:
     }
 
 
-def _verified_rows(client: Any, org_id: str, range_key: str | None) -> list[dict[str, Any]]:
-    rows = list_play_business_results(client, org_id, limit=5000, since=range_since(range_key), max_limit=5000)
+def _verified_rows(
+    client: Any, org_id: str, range_key: str | None, window: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Verified rows in the trailing range, or inside a dated window [start, end] (UTC days) when given."""
+    since = f"{window['start']}T00:00:00+00:00" if window else range_since(range_key)
+    until = str(window["end"]) if window else None
+    rows = list_play_business_results(client, org_id, limit=5000, since=since, max_limit=5000)
     out = []
     for row in rows:
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-        if str(meta.get("verification_state") or "").upper() == "VERIFIED SUCCESS":
-            out.append(row)
+        if str(meta.get("verification_state") or "").upper() != "VERIFIED SUCCESS":
+            continue
+        if until is not None and str(row.get("measured_at") or row.get("created_at") or "")[:10] > until:
+            continue
+        out.append(row)
     return out
 
 
@@ -126,9 +134,11 @@ def compute_business_metrics(
     *,
     range_key: str | None = "30d",
     metric_keys: list[str] | None = None,
+    window: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     defs = _definitions(client, org_id)
-    rows = _verified_rows(client, org_id, range_key)
+    dated = window if isinstance(window, dict) and window.get("start") and window.get("end") else None
+    rows = _verified_rows(client, org_id, range_key, dated)
     by_metric: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         key = str((row.get("metadata") or {}).get("metric_key") or "").lower()

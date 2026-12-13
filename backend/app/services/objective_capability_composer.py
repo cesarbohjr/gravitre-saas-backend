@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from app.core.logging import get_logger
@@ -138,6 +138,180 @@ _NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k|m|%|per
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+# --------------------------------------------------------------------------- dated target (D05)
+
+_CALENDAR_UNITS = ("week", "month", "quarter", "year")
+_NEXT_PERIOD = re.compile(r"\bnext\s+(week|month|quarter|year)\b")
+_THIS_PERIOD = re.compile(r"\b(?:this|current|the\s+end\s+of\s+the|end\s+of\s+the|end\s+of)\s+(week|month|quarter|year)\b")
+_RECURRING_PERIOD = re.compile(
+    r"\b(?:per|a|each|every)\s+(week|month|quarter|year)\b|\b(weekly|monthly|quarterly|yearly|annually)\b"
+)
+_QUARTER_NAME = re.compile(r"\bq([1-4])(?:\s+(\d{4}))?\b")
+_ADVERB_UNIT = {"weekly": "week", "monthly": "month", "quarterly": "quarter", "yearly": "year", "annually": "year"}
+
+
+def _month_names() -> dict[str, int]:
+    import calendar
+
+    names = {calendar.month_name[i].lower(): i for i in range(1, 13)}
+    names.update({calendar.month_abbr[i].lower(): i for i in range(1, 13)})
+    return names
+
+
+def _calendar_bounds(unit: str, anchor: date) -> tuple[date, date]:
+    """First and last day (inclusive) of the calendar period containing ``anchor``."""
+    import calendar
+
+    if unit == "week":
+        start = anchor - timedelta(days=anchor.weekday())
+        return start, start + timedelta(days=6)
+    if unit == "month":
+        return anchor.replace(day=1), anchor.replace(day=calendar.monthrange(anchor.year, anchor.month)[1])
+    if unit == "quarter":
+        first_month = 3 * ((anchor.month - 1) // 3) + 1
+        start = date(anchor.year, first_month, 1)
+        last_month = first_month + 2
+        return start, date(anchor.year, last_month, calendar.monthrange(anchor.year, last_month)[1])
+    return date(anchor.year, 1, 1), date(anchor.year, 12, 31)
+
+
+def _window(kind: str, start: date, end: date, *, source: str, phrase: str | None, recurs: str | None = None) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "days": (end - start).days + 1,
+        "recurs": recurs,
+        "source": source,
+        "phrase": phrase,
+        "timezone": "UTC",
+    }
+
+
+def target_window(text: str, period: str | None, *, now: datetime | None = None) -> dict[str, Any]:
+    """Dated window for an objective, from what the statement says about time.
+
+    "next month" is the next calendar month; "this quarter" runs from today to the
+    quarter's last day; "per week" is a recurring window starting today; "by March
+    31" ends on that date. With nothing stated, the window is the period rolling
+    from today and is marked as a default, not something the user asked for.
+    """
+    today = (now or _now()).date()
+    lowered = str(text or "").lower()
+    match = _NEXT_PERIOD.search(lowered)
+    if match:
+        unit = match.group(1)
+        _, current_end = _calendar_bounds(unit, today)
+        start, end = _calendar_bounds(unit, current_end + timedelta(days=1))
+        return _window("dated", start, end, source="stated", phrase=match.group(0))
+    match = _QUARTER_NAME.search(lowered)
+    if match:
+        quarter, year = int(match.group(1)), int(match.group(2) or today.year)
+        start, end = _calendar_bounds("quarter", date(year, 3 * quarter - 2, 1))
+        if match.group(2) is None and end < today:
+            start, end = _calendar_bounds("quarter", date(year + 1, 3 * quarter - 2, 1))
+        return _window("dated", max(start, today), end, source="stated", phrase=match.group(0))
+    by = re.search(r"\bby\s+(?:the\s+)?([a-z]{3,9})\.?\s*(\d{1,2})?(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?\b", lowered)
+    months = _month_names()
+    if by and by.group(1) in months:
+        import calendar
+
+        month = months[by.group(1)]
+        year = int(by.group(3) or today.year)
+        day = int(by.group(2)) if by.group(2) else calendar.monthrange(year, month)[1]
+        try:
+            end = date(year, month, min(day, calendar.monthrange(year, month)[1]))
+        except ValueError:
+            end = None
+        if end is not None and by.group(3) is None and end < today:
+            end = end.replace(year=year + 1)
+        if end is not None and end >= today:
+            return _window("dated", today, end, source="stated", phrase=by.group(0))
+    match = _THIS_PERIOD.search(lowered)
+    if match:
+        _, end = _calendar_bounds(match.group(1), today)
+        return _window("dated", today, end, source="stated", phrase=match.group(0))
+    match = _RECURRING_PERIOD.search(lowered)
+    if match:
+        unit = match.group(1) or _ADVERB_UNIT[match.group(2)]
+        return _window("recurring", today, today + timedelta(days=PERIOD_DAYS[unit] - 1), source="stated",
+                       phrase=match.group(0), recurs=unit)
+    unit = period if period in PERIOD_DAYS else "month"
+    return _window("rolling", today, today + timedelta(days=PERIOD_DAYS[unit] - 1), source="default", phrase=None)
+
+
+_AVERAGE_UNITS = {"minutes", "hours", "days", "position", "percent", "score", "ratio"}
+
+
+def target_pace(target: dict[str, Any], current: Any, *, unit: str | None, direction: str,
+                now: datetime | None = None) -> dict[str, Any]:
+    """Measured value against the dated target: met, on pace, behind, missed, not started or unknown.
+
+    Totals (counts, sums) are compared with the share of the window that has
+    passed; averages and rates are compared with the target itself. A missing
+    measurement is ``unknown``, never zero.
+    """
+    window = target.get("window") or {}
+    goal = target.get("value")
+    if not window.get("start") or not window.get("end"):
+        return {"status": "unknown", "reason": "The objective has no dated window."}
+    today = (now or _now()).date()
+    start, end = date.fromisoformat(window["start"]), date.fromisoformat(window["end"])
+    days = (end - start).days + 1
+    elapsed_days = min(max((today - start).days + 1, 0), days)
+    base = {
+        "windowStart": window["start"],
+        "windowEnd": window["end"],
+        "elapsedDays": elapsed_days,
+        "remainingDays": max((end - today).days, 0) if today <= end else 0,
+        "elapsedShare": round(elapsed_days / days, 3) if days else None,
+        "target": goal,
+        "current": current,
+    }
+    if today < start:
+        return {**base, "status": "not_started", "expected": None, "reason": "The window has not started."}
+    if not isinstance(goal, (int, float)):
+        return {**base, "status": "unknown", "expected": None, "reason": "The target has no number yet."}
+    if not isinstance(current, (int, float)):
+        return {**base, "status": "unknown", "expected": None, "reason": "Nothing has been verified in the window yet."}
+    lower_is_better = direction == "decrease"
+    met = current <= goal if lower_is_better else current >= goal
+    if unit in _AVERAGE_UNITS:
+        expected = goal
+        on_pace = met
+    else:
+        expected = round(goal * elapsed_days / days, 4) if days else goal
+        on_pace = current <= expected if lower_is_better else current >= expected
+    if met and not lower_is_better:
+        status = "met"
+    elif today > end:
+        status = "met" if met else "missed"
+    else:
+        status = "on_pace" if on_pace else "behind"
+    return {**base, "status": status, "expected": expected,
+            "reason": "Totals are compared with the share of the window that has passed."
+            if unit not in _AVERAGE_UNITS else "Averages are compared with the target itself."}
+
+
+def measurement_method(definition: dict[str, Any]) -> dict[str, Any]:
+    """How the target is measured: the metric's recipe, source and counting rule."""
+    from app.outcome_packs.registry import get_recipe
+
+    recipe_key = definition.get("verification_recipe")
+    found = get_recipe(str(recipe_key)) if recipe_key else None
+    recipe = found[1] if found else None
+    return {
+        "recipe": recipe_key,
+        "verificationMethod": getattr(recipe, "verification_method", None),
+        "sourceSystem": getattr(recipe, "source_system", None) or definition.get("source_system"),
+        "recordType": getattr(recipe, "record_type", None) or definition.get("source_record_type"),
+        "aggregation": definition.get("aggregation"),
+        "rule": definition.get("evidence_strategy") or definition.get("formula") or definition.get("description"),
+        "measureAfterHours": getattr(recipe, "measure_after_hours", None),
+        "counts": "Only results re-read from the source system with a governed receipt, inside the window, count.",
+    }
 
 
 # --------------------------------------------------------------------------- understand
@@ -457,6 +631,7 @@ def build_objective_contract(
     target: float | None = None,
     period: str | None = None,
     constraints: dict[str, Any] | None = None,
+    window: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     parsed = parse_objective(statement)
     key = (metric_key or (parsed["candidates"][0]["metricKey"] if parsed["candidates"] else "")).strip().lower()
@@ -522,6 +697,9 @@ def build_objective_contract(
             "requested": target_value,
             "relative": parsed["relative"],
             "period": period,
+            # A replan keeps the window first agreed; it is never re-read from "next month".
+            "window": window if isinstance(window, dict) and window.get("start") else target_window(parsed["statement"], period),
+            "measurement": measurement_method(definition),
         },
         "baseline": baseline,
         "gap": gap,
@@ -1011,11 +1189,13 @@ def plan_objective(
     constraints: dict[str, Any] | None = None,
     list_reader: Any = None,
     record_reader: Any = None,
+    window: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from app.services.objective_source_evidence import evidence_lines, source_evidence
 
     contract = build_objective_contract(
-        client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints
+        client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints,
+        window=window,
     )
     if contract.get("status") == "needs_metric":
         return {"contract": contract, "resources": [], "feasibility": None, "plan": None, "summary": contract["question"]}
@@ -1273,6 +1453,14 @@ def summarize(contract: dict[str, Any], feasibility: dict[str, Any], plan: dict[
         lines = [f"Goal: a {better} {label}, measured over each {period}."]
     else:
         lines = [f"Goal: {more} {label} per {period}."]
+    window = tgt.get("window") or {}
+    if window.get("start") and window.get("end"):
+        if window.get("kind") == "recurring":
+            lines.append(f"When: each {window.get('recurs')}, first window {window['start']} to {window['end']}.")
+        elif window.get("source") == "default":
+            lines.append(f"When: {window['start']} to {window['end']} (no date was given, so this is the next {period}).")
+        else:
+            lines.append(f"When: {window['start']} to {window['end']}.")
     who = describe_constraints(contract.get("constraints"))
     if who:
         lines.append(f"Who: {who}.")
@@ -1411,7 +1599,10 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     contract = ((goal.get("success_metrics") or {}).get("contract")) or {}
     period = (contract.get("target") or {}).get("period") or "month"
     keys = list(contract.get("successMetrics") or [contract.get("metricKey")])
-    metrics = compute_business_metrics(client, org_id, range_key=PERIOD_RANGE.get(period, "30d"), metric_keys=keys)["metrics"]
+    window = (contract.get("target") or {}).get("window")
+    metrics = compute_business_metrics(
+        client, org_id, range_key=PERIOD_RANGE.get(period, "30d"), metric_keys=keys, window=window
+    )["metrics"]
     credit = credit_objective_results(
         list_play_business_results(client, org_id, limit=5000, since=goal.get("created_at"), max_limit=5000),
         objective_id,
@@ -1431,6 +1622,10 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         "remaining": (max(float(target) - float(value), 0.0) if contract.get("direction") != "decrease" else max(float(value) - float(target), 0.0))
         if isinstance(target, (int, float)) and isinstance(value, (int, float))
         else None,
+        "window": window,
+        "measuredOver": "window" if isinstance(window, dict) and window.get("start") else f"trailing {PERIOD_RANGE.get(period, '30d')}",
+        "pace": target_pace(contract.get("target") or {}, value, unit=contract.get("unit"),
+                            direction=str(contract.get("direction") or "increase")),
         "metrics": metrics,
         "attributedToObjective": credit["attributedToObjective"],
         "actionsAwaitingVerification": credit["actionsAwaitingVerification"],
@@ -1485,6 +1680,7 @@ def replan_objective(
         environment_name=environment_name,
         settings=settings,
         constraints=contract.get("constraints"),
+        window=target.get("window"),
     )
     if bound_environment:
         # Recheck after resolving dynamic connectors; never label a replaced
