@@ -22,6 +22,19 @@ class PendingGoalStep:
     action_key: str
 
 
+_PROCESS_REVIEWER = None
+
+
+def install_process_reviewer(reviewer) -> None:
+    """The reviewer used where no request exists (unattended continuation, event and schedule alike)."""
+    global _PROCESS_REVIEWER
+    _PROCESS_REVIEWER = reviewer
+
+
+def process_reviewer():
+    return _PROCESS_REVIEWER
+
+
 def goal_recommendation_reviewer(request: Request):
     return getattr(request.app.state, "goal_recommendation_reviewer", None)
 

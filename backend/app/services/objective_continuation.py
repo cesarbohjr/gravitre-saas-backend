@@ -32,62 +32,115 @@ EXECUTING_ROLES = ORG_MEMBER_ROLES - {"viewer"}
 Trigger = Literal["event", "schedule"]
 
 
-def consent_record(actor_id: str, environment_id: str, *, now: datetime | None = None) -> dict[str, str]:
-    """What the confirming member agreed to, stored with the objective."""
+CONSENT_AUDIT_ACTION = "objective.continuation_consented"
+CONTINUATION_UNIQUE_INDEX = "goals_one_active_continuation_uidx"
+CONFIRMED_BY_AUTO = "auto"
+CONFIRMED_BY_MEMBER = "member"
+
+
+def consent_record(actor_id: str, environment_id: str, *, definition_confirmed_by: str = CONFIRMED_BY_MEMBER,
+                   now: datetime | None = None) -> dict[str, str]:
+    """What the consenting member agreed to, stored with the objective.
+
+    The member is the consenting actor. ``definitionConfirmedBy`` says who confirmed
+    the definition: ``auto`` when Core did, never the member in that case.
+    """
     return {
         "mode": CONTINUATION_MODE,
         "actorId": actor_id,
         "environmentId": environment_id,
+        "definitionConfirmedBy": definition_confirmed_by,
         "consentedAt": (now or datetime.now(UTC)).isoformat(),
     }
 
 
-def auto_confirm_blockers(
-    client: Any, org_id: str, environment_id: str, brief: dict[str, Any], *,
-    statement: str, period: str | None, metric_key: str | None,
-) -> list[str]:
-    """Why intake's own resolution does not allow confirming without the member; [] when it does.
+def continuation_blockers(client: Any, org_id: str, environment_id: str, brief: dict[str, Any]) -> list[str]:
+    """Why unattended consent must not be stored, whoever confirmed the definition; [] when it may.
 
-    Core confirms only when every condition holds; otherwise the objective stays a
-    draft and the member is asked, as today:
-    - intake resolved exactly one metric without a clarifying question;
-    - the period came from the statement or the request, not intake's default;
-    - the metric's source system is connected and not blocked;
-    - no active objective in this workspace already targets that metric and period;
-    - a plan step is runnable, i.e. its Play is in an act mode (OBSERVE runs nothing).
+    - a plan step is runnable, i.e. its Play is in an act mode (OBSERVE runs nothing);
+    - every runnable step's Play has a linked workflow, so it can start;
+    - no active objective in this workspace already targets the same metric and period.
+    The conflict is filtered in the query and needs one row; the proposed partial
+    unique index makes it atomic between concurrent consenting creates.
     """
+    from app.plays.workflow_bindings import list_play_workflow_bindings
     from app.services.objective_capability_composer import (
         GOAL_CATEGORY,
         execution_requests,
-        parse_objective,
     )
 
     contract = brief.get("contract") if isinstance(brief.get("contract"), dict) else {}
     context = brief.get("_context") if isinstance(brief.get("_context"), dict) else {}
     plan = brief.get("plan") if isinstance(brief.get("plan"), dict) else {}
     blockers: list[str] = []
+    requests = execution_requests(plan.get("steps") or [], context.get("playInstallations") or {}, "pending")
+    runnable = [r for r in requests if r.get("state") == "runnable"]
+    if not runnable:
+        blockers.append("no_play_in_act_mode")
+    elif any(not list_play_workflow_bindings(client, org_id, str(r.get("playKey") or "")) for r in runnable):
+        # Runnable is not startable: a Play run needs a linked workflow, and
+        # Execute stops at the first step that cannot start.
+        blockers.append("play_has_no_linked_workflow")
     key = str(contract.get("metricKey") or "")
-    if contract.get("status") != "proposed" or not key or (metric_key is None and contract.get("alternatives")):
+    period = str((contract.get("target") or {}).get("period") or "")
+    conflict = (client.table("goals").select("id").eq("org_id", org_id).eq("category", GOAL_CATEGORY)
+                .eq("status", "active").eq("success_metrics->contract->>environmentId", environment_id)
+                .eq("success_metrics->contract->>metricKey", key)
+                .eq("success_metrics->contract->target->>period", period).limit(1).execute().data or [])
+    if conflict:
+        blockers.append("conflicting_active_objective")
+    return blockers
+
+
+def _source_readable(context: dict[str, Any], source: str) -> bool:
+    """Connected in this workspace, and no active block on the vendor or on any action
+    that is not classified as a write (unknown actions count as reads: fail closed)."""
+    from app.connectors.action_catalog.registry import get_action_spec
+
+    if not source or source not in set(context.get("connected") or []):
+        return False
+    for block in context.get("blocks") or []:
+        if getattr(block, "vendor", None) != source:
+            continue
+        action = str(getattr(block, "action", "") or "")
+        if action == "*":
+            return False
+        spec = get_action_spec(action)
+        if spec is None or spec.kind != "write":
+            return False
+    return True
+
+
+def auto_confirm_blockers(
+    client: Any, org_id: str, environment_id: str, brief: dict[str, Any], *,
+    statement: str, period: str | None, metric_key: str | None = None,
+) -> list[str]:
+    """Why intake's own resolution does not allow confirming without the member; [] when it does.
+
+    Core confirms only when every condition holds; otherwise the objective stays a
+    draft and the member is asked, as today:
+    - intake resolved exactly one metric with no alternatives (a client-named metric too);
+    - the period came from the statement or the request, not intake's default;
+    - the metric's source is readable in this workspace (see ``_source_readable``);
+    - the baseline was read (``insufficient_data`` blocks);
+    - and every ``continuation_blockers`` condition.
+    """
+    from app.services.objective_capability_composer import parse_objective
+
+    del metric_key  # a named metric still has to be the only candidate
+    contract = brief.get("contract") if isinstance(brief.get("contract"), dict) else {}
+    context = brief.get("_context") if isinstance(brief.get("_context"), dict) else {}
+    blockers: list[str] = []
+    if contract.get("status") != "proposed" or not contract.get("metricKey") or contract.get("alternatives"):
         blockers.append("metric_not_uniquely_resolved")
     if period is None and parse_objective(statement).get("period") is None:
         blockers.append("period_not_resolved")
-    source = str(contract.get("sourceSystem") or "")
-    blocked = {getattr(b, "vendor", None) for b in context.get("blocks") or [] if getattr(b, "action", None) == "*"}
-    if not source or source not in set(context.get("connected") or []) or source in blocked:
+    if not _source_readable(context, str(contract.get("sourceSystem") or "")):
         blockers.append("metric_source_not_readable")
-    resolved_period = str((contract.get("target") or {}).get("period") or "")
-    active = (client.table("goals").select("id,success_metrics").eq("org_id", org_id)
-              .eq("category", GOAL_CATEGORY).eq("status", "active").limit(200).execute().data or [])
-    for goal in active:
-        other = ((goal.get("success_metrics") or {}).get("contract") or {})
-        if (other.get("environmentId") == environment_id and other.get("metricKey") == key
-                and str((other.get("target") or {}).get("period") or "") == resolved_period):
-            blockers.append("conflicting_active_objective")
-            break
-    requests = execution_requests(plan.get("steps") or [], context.get("playInstallations") or {}, "pending")
-    if not any(r.get("state") == "runnable" for r in requests):
-        blockers.append("no_play_in_act_mode")
-    return blockers
+    baseline = contract.get("baseline") if isinstance(contract.get("baseline"), dict) else {}
+    if baseline.get("status") == "insufficient_data" or baseline.get("value") is None:
+        blockers.append("metric_baseline_unavailable")
+    return blockers + continuation_blockers(client, org_id, environment_id, brief)
 
 
 def member_role(client: Any, org_id: str, user_id: str) -> str | None:
@@ -118,6 +171,15 @@ def _consent(goal: dict[str, Any]) -> dict[str, Any] | None:
     return consent
 
 
+def consent_audit(client: Any, org_id: str, actor_id: str, objective_id: str, consent: dict[str, Any]) -> None:
+    """The member consented; ``definitionConfirmedBy`` records whether Core or the member confirmed."""
+    from app.workflows.audit import write_audit_event
+
+    write_audit_event(client, org_id, actor_id, CONSENT_AUDIT_ACTION, "goal", objective_id, {
+        "mode": consent["mode"], "environmentId": consent["environmentId"],
+        "definitionConfirmedBy": consent["definitionConfirmedBy"]})
+
+
 def _record(client: Any, org_id: str, actor_id: str, objective_id: str, outcome: dict[str, Any]) -> None:
     from app.workflows.audit import write_audit_event
 
@@ -125,14 +187,19 @@ def _record(client: Any, org_id: str, actor_id: str, objective_id: str, outcome:
 
 
 async def continue_objective(
-    client: Any, settings: Any, org_id: str, objective_id: str, *, trigger: Trigger, reviewer: Any = None,
+    client: Any, settings: Any, org_id: str, objective_id: str, *, trigger: Trigger,
 ) -> dict[str, Any]:
-    """Run one continuation for one objective and record its outcome. Never raises."""
+    """Run one continuation for one objective and record its outcome. Never raises.
+
+    The event and the schedule use the same process reviewer, so a continuation is
+    reviewed the same way whichever trigger fires it.
+    """
     from fastapi import HTTPException
 
     from app.routers.goals import execute_objective
     from app.services.objective_capability_composer import load_objective
     from app.services.objective_execution_scope import active_environment_id
+    from app.services.pending_goal_recommendation import process_reviewer
 
     outcome: dict[str, Any] = {"trigger": trigger, "objectiveId": objective_id}
     goal = load_objective(client, org_id, objective_id)
@@ -140,6 +207,7 @@ async def continue_objective(
     if goal is None or consent is None:
         return {**outcome, "outcome": "no_consent"}
     actor_id = str(consent["actorId"])
+    outcome["definitionConfirmedBy"] = consent.get("definitionConfirmedBy") or CONFIRMED_BY_MEMBER
     plan = goal.get("plan") if isinstance(goal.get("plan"), dict) else {}
     outcome["revisionId"] = plan.get("id")
     try:
@@ -155,16 +223,21 @@ async def continue_objective(
         else:
             result = await execute_objective(
                 objective_id, member=({"user_id": actor_id}, org_id, role), environment_name=environment_name,
-                settings=settings, idempotency_key=None, reviewer=reviewer, body=None,
+                settings=settings, idempotency_key=None, reviewer=process_reviewer(), body=None,
             )
             steps = result.get("steps") or []
             outcome["started"] = list(result.get("started") or [])
             outcome["steps"] = [{"playKey": s.get("playKey"), "state": s.get("state"),
-                                 **({"runStatus": s["runStatus"]} if s.get("runStatus") else {})} for s in steps]
+                                 **({"runStatus": s["runStatus"]} if s.get("runStatus") else {}),
+                                 **({"reason": s["reason"]} if s.get("reason") else {})} for s in steps]
+            refused = next((s for s in steps if s.get("reason") and s.get("state") != "started"), None)
             if any(s.get("state") == "existing_execution" for s in steps):
                 outcome["outcome"] = "already_continued"
             elif outcome["started"]:
                 outcome["outcome"] = "started"
+            elif refused is not None:
+                outcome["outcome"] = "not_started"
+                outcome["reason"] = refused["reason"]
             else:
                 outcome["outcome"] = "nothing_runnable"
     except HTTPException as exc:

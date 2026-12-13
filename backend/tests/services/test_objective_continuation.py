@@ -14,6 +14,14 @@ from app.services import objective_continuation as continuation
 ORG, ENV, ACTOR, GOAL = (str(UUID(int=i)) for i in (1, 2, 3, 4))
 
 
+def _path(row, col):
+    """PostgREST-style column: ``a->b->>c`` reads row["a"]["b"]["c"]."""
+    node = row
+    for part in col.replace("->>", "->").split("->"):
+        node = node.get(part) if isinstance(node, dict) else None
+    return node
+
+
 class _Rows:
     def __init__(self, rows): self.rows, self.filters = rows, {}
     def select(self, *_): return self
@@ -22,7 +30,10 @@ class _Rows:
         self.filters[col] = val
         return self
     def execute(self):
-        return SimpleNamespace(data=[r for r in self.rows if all(r.get(k) == v for k, v in self.filters.items())])
+        return SimpleNamespace(data=[r for r in self.rows if all(_path(r, k) == v for k, v in self.filters.items())])
+
+
+_APP_AUDITS: list = []
 
 
 def _app(monkeypatch, role, saved, scheduled, blockers=(), brief=None):
@@ -34,15 +45,20 @@ def _app(monkeypatch, role, saved, scheduled, blockers=(), brief=None):
     monkeypatch.setattr("app.services.objective_execution_scope.active_environment_id", lambda *_: ENV)
 
     def save(_client, org, brief, *, status, continuation=None):
-        saved.append({"org": org, "status": status, "continuation": continuation, "contract": brief["contract"]})
+        saved.append({"org": org, "status": status, "continuation": continuation, "contract": dict(brief["contract"])})
         return {"objectiveId": GOAL}
     monkeypatch.setattr(composer, "save_objective", save)
 
     async def continue_objective(*args, **kwargs):
         scheduled.append((args, kwargs))
     monkeypatch.setattr(continuation, "continue_objective", continue_objective)
+    _APP_AUDITS[:] = []
+    monkeypatch.setattr(continuation, "consent_audit", lambda *a: _APP_AUDITS.append(a))
     if brief is None:
         monkeypatch.setattr(continuation, "auto_confirm_blockers", lambda *_a, **_k: list(blockers))
+        monkeypatch.setattr(continuation, "continuation_blockers", lambda *_a, **_k: list(blockers))
+    else:
+        monkeypatch.setattr("app.plays.workflow_bindings.list_play_workflow_bindings", lambda *_: [{"workflowId": "w"}])
     app = FastAPI()
     app.include_router(goals.router)
     app.dependency_overrides.update({
@@ -180,7 +196,7 @@ class _Blocks:
 def _brief(**over):
     brief = {
         "contract": {"status": "proposed", "metricKey": "won_revenue", "alternatives": [], "sourceSystem": "hubspot",
-                     "target": {"period": "month"}},
+                     "target": {"period": "month"}, "baseline": {"value": 1200.0, "status": "ok"}},
         "_context": {"connected": ["hubspot"], "blocks": [],
                      "playInstallations": {"pipeline-progression": {"id": "i1", "operating_mode": "ACT WITH APPROVAL"}}},
         "plan": {"steps": [{"playKey": "pipeline-progression", "name": "Pipeline", "status": "ready"}]},
@@ -194,10 +210,20 @@ def _brief(**over):
     return brief
 
 
+@pytest.fixture(autouse=True)
+def _linked(monkeypatch):
+    monkeypatch.setattr("app.plays.workflow_bindings.list_play_workflow_bindings", lambda *_: [{"workflowId": "w"}])
+
+
 def _blockers(brief, statement="Increase sales next month", period=None, metric_key=None, active=()):
     client = SimpleNamespace(table=lambda _t: _Rows(list(active)))
     return continuation.auto_confirm_blockers(client, ORG, ENV, brief, statement=statement,
                                               period=period, metric_key=metric_key)
+
+
+def _active(env=ENV, metric="won_revenue", period="month"):
+    return {"org_id": ORG, "category": composer.GOAL_CATEGORY, "status": "active", "success_metrics": {
+        "contract": {"environmentId": env, "metricKey": metric, "target": {"period": period}}}}
 
 
 def test_all_conditions_met_confirms():
@@ -207,10 +233,16 @@ def test_all_conditions_met_confirms():
 @pytest.mark.parametrize(("over", "kwargs", "reason"), [
     ({"contract.status": "needs_metric"}, {}, "metric_not_uniquely_resolved"),
     ({"contract.alternatives": [{"metricKey": "qualified_pipeline_value"}]}, {}, "metric_not_uniquely_resolved"),
+    # Finding 6: a client-named metric still has to be the only candidate.
+    ({"contract.alternatives": [{"metricKey": "x"}]}, {"metric_key": "won_revenue"}, "metric_not_uniquely_resolved"),
     ({}, {"statement": "Increase sales"}, "period_not_resolved"),
     ({"_context.connected": []}, {}, "metric_source_not_readable"),
     ({"_context.blocks": [_Blocks("hubspot")]}, {}, "metric_source_not_readable"),
+    # Finding 3: a per-action block on a read, or on an unclassified action, makes the source unreadable.
+    ({"_context.blocks": [_Blocks("hubspot", "hubspot.deals.list")]}, {}, "metric_source_not_readable"),
+    ({"_context.blocks": [_Blocks("hubspot", "hubspot.unknown.thing")]}, {}, "metric_source_not_readable"),
     ({"contract.sourceSystem": None}, {}, "metric_source_not_readable"),
+    ({"contract.baseline": {"value": None, "status": "insufficient_data"}}, {}, "metric_baseline_unavailable"),
     ({"_context.playInstallations": {"pipeline-progression": {"id": "i1", "operating_mode": "OBSERVE"}}}, {},
      "no_play_in_act_mode"),
     ({"_context.playInstallations": {}}, {}, "no_play_in_act_mode"),
@@ -219,40 +251,170 @@ def test_each_unmet_condition_keeps_the_draft(over, kwargs, reason):
     assert reason in _blockers(_brief(**over), **kwargs)
 
 
-def test_explicit_period_or_metric_counts_as_resolved():
+def test_a_block_on_a_write_action_leaves_the_source_readable():
+    assert _blockers(_brief(**{"_context.blocks": [_Blocks("hubspot", "hubspot.deals.update")]})) == []
+    assert _blockers(_brief(**{"_context.blocks": [_Blocks("salesforce")]})) == []
+
+
+def test_explicit_period_counts_as_resolved():
     assert _blockers(_brief(), statement="Increase sales", period="month") == []
-    assert _blockers(_brief(**{"contract.alternatives": [{"metricKey": "x"}]}), metric_key="won_revenue") == []
 
 
-def test_conflicting_active_objective_on_same_metric_period_and_workspace():
-    same = {"org_id": ORG, "category": composer.GOAL_CATEGORY, "status": "active", "success_metrics": {
-        "contract": {"environmentId": ENV, "metricKey": "won_revenue", "target": {"period": "month"}}}}
-    assert "conflicting_active_objective" in _blockers(_brief(), active=[same])
-    other_period = {**same, "success_metrics": {"contract": {**same["success_metrics"]["contract"],
-                                                             "target": {"period": "quarter"}}}}
-    other_env = {**same, "success_metrics": {"contract": {**same["success_metrics"]["contract"],
-                                                          "environmentId": str(UUID(int=99))}}}
-    assert _blockers(_brief(), active=[other_period, other_env]) == []
+def test_runnable_play_without_a_linked_workflow_is_not_startable(monkeypatch):
+    # Integration G3-2 diagnostic: act mode alone is not startable.
+    monkeypatch.setattr("app.plays.workflow_bindings.list_play_workflow_bindings", lambda *_: [])
+    assert "play_has_no_linked_workflow" in _blockers(_brief())
+
+
+def test_conflict_is_filtered_by_workspace_metric_and_period_in_the_query():
+    assert "conflicting_active_objective" in _blockers(_brief(), active=[_active()])
+    assert _blockers(_brief(), active=[_active(period="quarter"), _active(env=str(UUID(int=99))),
+                                       _active(metric="qualified_pipeline_value")]) == []
+
+
+def test_conflict_query_needs_no_scan_of_the_org():
+    # Finding 2: the filters carry workspace, metric and period, and one row decides.
+    seen = []
+
+    class Recording(_Rows):
+        def limit(self, n):
+            seen.append(n)
+            return self
+    client = SimpleNamespace(table=lambda _t: Recording([_active()]))
+    assert "conflicting_active_objective" in continuation.continuation_blockers(client, ORG, ENV, _brief())
+    assert seen == [1]
+
+
+# --- the route: every consent passes the continuation blockers (finding 1) -------
+
+def _post(monkeypatch, brief, **body):
+    saved, scheduled = [], []
+    response = _app(monkeypatch, "member", saved, scheduled, brief=brief).post(
+        "/api/goals/objectives", json={"statement": "Increase sales next month", "continuation": "unattended", **body})
+    assert response.status_code == 200, response.text
+    return response.json(), saved, scheduled
+
+
+def _observe():
+    return _brief(**{"_context.playInstallations": {
+        "pipeline-progression": {"id": "i1", "operating_mode": "OBSERVE"}}})
 
 
 def test_observe_mode_stays_exactly_as_today_through_the_route(monkeypatch):
-    # Real auto-confirm: an otherwise unambiguous objective whose Play is still in
-    # OBSERVE stays a draft, stores no consent and schedules nothing.
-    observe = _brief(**{"_context.playInstallations": {
-        "pipeline-progression": {"id": "i1", "operating_mode": "OBSERVE"}}})
-    saved, scheduled = [], []
-    response = _app(monkeypatch, "member", saved, scheduled, brief=observe).post("/api/goals/objectives", json={
-        "statement": "Increase sales next month", "continuation": "unattended"})
-    assert response.status_code == 200, response.text
+    body, saved, scheduled = _post(monkeypatch, _observe())
     assert saved[0]["status"] == "draft" and saved[0]["continuation"] is None and scheduled == []
-    assert "definitionConfirmed" not in saved[0]["contract"]
-    assert response.json()["continuation"] == {"state": "needs_confirmation", "reasons": ["no_play_in_act_mode"]}
+    assert "definitionConfirmed" not in saved[0]["contract"] and _APP_AUDITS == []
+    assert body["continuation"] == {"state": "needs_confirmation", "reasons": ["no_play_in_act_mode"]}
 
 
-def test_act_mode_confirms_through_the_route(monkeypatch):
+def test_a_persons_confirmation_does_not_store_consent_in_observe(monkeypatch):
+    body, saved, scheduled = _post(monkeypatch, _observe(), definitionConfirmed=True)
+    assert saved[0]["status"] == "active" and saved[0]["continuation"] is None and scheduled == []
+    assert body["continuation"] == {"state": "not_continuing", "reasons": ["no_play_in_act_mode"]}
+
+
+def test_a_persons_confirmation_does_not_store_consent_over_a_conflict(monkeypatch):
     saved, scheduled = [], []
-    response = _app(monkeypatch, "member", saved, scheduled, brief=_brief()).post("/api/goals/objectives", json={
-        "statement": "Increase sales next month", "continuation": "unattended"})
-    assert response.status_code == 200, response.text
-    assert saved[0]["status"] == "active" and saved[0]["contract"]["definitionConfirmed"] is True
-    assert len(scheduled) == 1
+    app = _app(monkeypatch, "member", saved, scheduled, brief=_brief())
+    monkeypatch.setattr(goals, "shared_service_client", lambda *_: SimpleNamespace(table=lambda t: _Rows(
+        [{"org_id": ORG, "user_id": ACTOR, "role": "member"}] if t == "organization_members" else [_active()])))
+    response = app.post("/api/goals/objectives", json={
+        "statement": "Increase sales next month", "continuation": "unattended", "definitionConfirmed": True})
+    assert response.json()["continuation"] == {"state": "not_continuing", "reasons": ["conflicting_active_objective"]}
+    assert saved[0]["continuation"] is None and scheduled == []
+
+
+def test_act_mode_confirms_through_the_route_and_records_core_as_confirmer(monkeypatch):
+    # Finding 4: Core is the definition confirmer; the member stays the consenting actor.
+    body, saved, scheduled = _post(monkeypatch, _brief())
+    record = saved[0]
+    assert record["status"] == "active" and record["contract"]["definitionConfirmed"] is True
+    assert record["contract"]["confirmedBy"] == continuation.CONFIRMED_BY_AUTO
+    assert record["continuation"]["actorId"] == ACTOR
+    assert record["continuation"]["definitionConfirmedBy"] == continuation.CONFIRMED_BY_AUTO
+    (_c, org, actor, objective, consent), = _APP_AUDITS
+    assert (org, actor, objective, consent["definitionConfirmedBy"]) == (ORG, ACTOR, GOAL, "auto")
+    assert body["continuation"]["definitionConfirmedBy"] == "auto" and len(scheduled) == 1
+
+
+def test_a_persons_confirmation_is_recorded_as_the_members(monkeypatch):
+    _body, saved, _scheduled = _post(monkeypatch, _brief(), definitionConfirmed=True)
+    assert saved[0]["contract"]["confirmedBy"] == continuation.CONFIRMED_BY_MEMBER
+    assert saved[0]["continuation"]["definitionConfirmedBy"] == continuation.CONFIRMED_BY_MEMBER
+
+
+def test_concurrent_consent_losing_the_unique_index_becomes_a_draft(monkeypatch):
+    from postgrest.exceptions import APIError
+
+    saved, scheduled = [], []
+    app = _app(monkeypatch, "member", saved, scheduled, brief=_brief())
+    calls = []
+
+    def save(_client, org, brief, *, status, continuation=None):
+        calls.append((status, continuation, dict(brief["contract"])))
+        if continuation is not None:
+            raise APIError({"code": "23505", "message":
+                            f'duplicate key value violates unique constraint "{continuation_mod.CONTINUATION_UNIQUE_INDEX}"'})
+        return {"objectiveId": GOAL}
+    continuation_mod = continuation
+    monkeypatch.setattr(composer, "save_objective", save)
+    response = app.post("/api/goals/objectives", json={"statement": "Increase sales next month",
+                                                       "continuation": "unattended"})
+    assert response.json()["continuation"] == {"state": "needs_confirmation", "reasons": ["conflicting_active_objective"]}
+    assert [c[:2] for c in calls][1] == ("draft", None) and "confirmedBy" not in calls[1][2]
+    assert scheduled == [] and _APP_AUDITS == []
+
+
+def test_an_unrelated_unique_violation_is_not_swallowed(monkeypatch):
+    from postgrest.exceptions import APIError
+
+    app = _app(monkeypatch, "member", [], [], brief=_brief())
+
+    def save(*_a, **_k):
+        raise APIError({"code": "23505", "message": "duplicate key value violates unique constraint goals_pkey"})
+    monkeypatch.setattr(composer, "save_objective", save)
+    with pytest.raises(APIError):
+        app.post("/api/goals/objectives", json={"statement": "Increase sales next month", "continuation": "unattended"})
+
+
+# --- continuation: one reviewer, visible refusals ---------------------------------
+
+def _continue_with(monkeypatch, execute):
+    goal = {"status": "active", "plan": {"id": "p"}, **_goal()}
+    monkeypatch.setattr(composer, "load_objective", lambda *_: goal)
+    monkeypatch.setattr(continuation, "member_role", lambda *_: "member")
+    monkeypatch.setattr(continuation, "_environment_name", lambda *_: "synthetic")
+    monkeypatch.setattr("app.services.objective_execution_scope.active_environment_id", lambda *_: ENV)
+    monkeypatch.setattr(goals, "execute_objective", execute)
+    monkeypatch.setattr(continuation, "_record", lambda *_a: None)
+
+
+def test_event_and_schedule_use_the_same_reviewer(monkeypatch):
+    # Finding 7.
+    from app.services import pending_goal_recommendation as pending
+
+    reviewers = []
+
+    async def execute(_objective_id, **kwargs):
+        reviewers.append(kwargs["reviewer"])
+        return {"started": [], "steps": []}
+    _continue_with(monkeypatch, execute)
+    sentinel = object()
+    monkeypatch.setattr(pending, "_PROCESS_REVIEWER", sentinel)
+    asyncio.run(continuation.continue_objective(None, None, ORG, GOAL, trigger="event"))
+    client = SimpleNamespace(table=lambda _t: _Rows([{"id": GOAL, "org_id": ORG, "category": composer.GOAL_CATEGORY,
+                                                      "status": "active", **_goal()}]))
+    asyncio.run(continuation.continue_due_objectives(client, None, ORG))
+    assert reviewers == [sentinel, sentinel]
+
+
+def test_a_refused_play_run_is_recorded_with_its_reason(monkeypatch):
+    async def execute(_objective_id, **_kwargs):
+        return {"started": [], "steps": [
+            {"playKey": "pipeline-progression", "state": "not_started", "reason": "No workflows are linked to this Play"},
+            {"playKey": "next", "state": "not_started"}]}
+    _continue_with(monkeypatch, execute)
+    result = asyncio.run(continuation.continue_objective(None, None, ORG, GOAL, trigger="event"))
+    assert result["outcome"] == "not_started" and result["reason"] == "No workflows are linked to this Play"
+    assert result["steps"][0]["reason"] == "No workflows are linked to this Play"
+    assert result["definitionConfirmedBy"] == continuation.CONFIRMED_BY_MEMBER

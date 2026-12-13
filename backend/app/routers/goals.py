@@ -280,13 +280,18 @@ def create_objective(
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
     background: BackgroundTasks,
-    reviewer: Annotated[Any, Depends(goal_recommendation_reviewer)] = None,
 ) -> dict[str, Any]:
+    from postgrest.exceptions import APIError
+
     from app.services.objective_capability_composer import save_objective
     from app.services.objective_continuation import (
+        CONFIRMED_BY_AUTO,
+        CONFIRMED_BY_MEMBER,
+        CONTINUATION_UNIQUE_INDEX,
         EXECUTING_ROLES,
         auto_confirm_blockers,
         consent_record,
+        continuation_blockers,
         member_role,
     )
     from app.services.objective_execution_scope import active_environment_id
@@ -308,27 +313,53 @@ def create_objective(
         raise HTTPException(status_code=409, detail="Objective workspace changed during planning")
     brief["contract"]["environmentId"] = environment_id
     confirmed = body.definition_confirmed
+    if confirmed:
+        brief["contract"]["confirmedBy"] = CONFIRMED_BY_MEMBER
     blockers: list[str] = []
-    if body.continuation is not None and not confirmed:
-        # Core confirms on the member's behalf only when intake's own resolution
-        # is unambiguous and a Play may act; otherwise it is a draft, as today.
-        blockers = auto_confirm_blockers(client, org, environment_id, brief, statement=body.statement,
-                                         period=body.period, metric_key=body.metric_key)
-        if not blockers:
-            confirmed = True
-            brief["contract"]["definitionConfirmed"] = True
-    consent = consent_record(actor_id, environment_id) if body.continuation is not None and confirmed else None
-    saved = save_objective(client, org, brief, status="active" if confirmed else "draft", continuation=consent)
+    if body.continuation is not None:
+        # Consent to unattended continuation is stored only when a Play may act and
+        # no active objective already targets this metric and period, whoever
+        # confirmed the definition. Without a person's confirmation, Core confirms
+        # only when intake's own resolution is unambiguous; else a draft, as today.
+        if confirmed:
+            blockers = continuation_blockers(client, org, environment_id, brief)
+        else:
+            blockers = auto_confirm_blockers(client, org, environment_id, brief, statement=body.statement,
+                                             period=body.period, metric_key=body.metric_key)
+            if not blockers:
+                confirmed = True
+                brief["contract"].update(definitionConfirmed=True, confirmedBy=CONFIRMED_BY_AUTO)
+    consent = None
+    if body.continuation is not None and confirmed and not blockers:
+        consent = consent_record(actor_id, environment_id, definition_confirmed_by=brief["contract"]["confirmedBy"])
+    try:
+        saved = save_objective(client, org, brief, status="active" if confirmed else "draft", continuation=consent)
+    except APIError as exc:
+        # The partial unique index (proposal) settles two concurrent consenting creates.
+        if consent is None or exc.code != "23505" or CONTINUATION_UNIQUE_INDEX not in str(exc.message or ""):
+            raise
+        blockers = ["conflicting_active_objective"]
+        if brief["contract"].get("confirmedBy") == CONFIRMED_BY_AUTO:
+            confirmed = False
+            for k in ("definitionConfirmed", "confirmedBy"):
+                brief["contract"].pop(k, None)
+        consent = None
+        saved = save_objective(client, org, brief, status="active" if confirmed else "draft", continuation=None)
     if blockers:
-        saved["continuation"] = {"state": "needs_confirmation", "reasons": blockers}
+        saved["continuation"] = {"state": "not_continuing" if confirmed else "needs_confirmation",
+                                 "reasons": blockers}
     if consent is not None:
-        from app.services.objective_continuation import continue_objective
+        from app.services.objective_continuation import (
+            consent_audit,
+            continue_objective,
+        )
 
-        saved["continuation"] = {"state": "continuing", "mode": consent["mode"], "consentedAt": consent["consentedAt"]}
+        saved["continuation"] = {"state": "continuing", "mode": consent["mode"], "consentedAt": consent["consentedAt"],
+                                 "definitionConfirmedBy": consent["definitionConfirmedBy"]}
         if saved.get("objectiveId"):
+            consent_audit(client, org, actor_id, saved["objectiveId"], consent)
             # Event-driven first continuation; the measurement tick continues later revisions.
-            background.add_task(continue_objective, client, settings, org, saved["objectiveId"],
-                                trigger="event", reviewer=reviewer)
+            background.add_task(continue_objective, client, settings, org, saved["objectiveId"], trigger="event")
     return saved
 
 
@@ -679,6 +710,11 @@ async def execute_objective(
         raise HTTPException(status_code=409, detail="Prepared Objective revision changed")
     decision_id = body.decision_id if body else None
     if prepared and selected is None:
+        if decision_id is not None:
+            # A named decision must resolve before any answer, early ones included.
+            from app.services.objective_decision_lineage import UNRESOLVED_DETAIL
+
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
         return {"objectiveId": objective_id, "started": [], "steps": [{
             "state": "clarification_required",
             "reason": {

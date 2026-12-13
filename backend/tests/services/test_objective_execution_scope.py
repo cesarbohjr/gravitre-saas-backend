@@ -88,8 +88,40 @@ def test_play_primary_key_arbitrates_concurrent_claim_and_restart():
         with pytest.raises(scope.ObjectiveClaimConflict):
             reserve("same-tab-key", plan={"id": PLAY})
         assert reserve("new-revision-key", plan={"id": PLAY}) is None
-        assert reserve("same-tab-key", actor_id=PLAY) is None
+        # One slot per revision across members: another member's implicit
+        # request replays the run; their explicit key cannot alias it.
+        assert reserve(None, actor_id=PLAY)["id"] == winning_id
+        with pytest.raises(scope.ObjectiveClaimConflict):
+            reserve("same-tab-key", actor_id=PLAY)
         assert reserve("same-tab-key", environment_id=PLAY) is None
         changed = claims("same-tab-key", requests=[{"playKey": "changed"}])[0]
         with pytest.raises(scope.ObjectiveClaimConflict):
             scope.existing_objective_claim(SimpleNamespace(table=lambda _: Query()), changed, play_key="safe")
+
+
+def test_run_slot_is_per_revision_and_legacy_slot_is_replayed():
+    first, = claims()
+    other, = claims(actor_id=PLAY)
+    assert first.run_id == other.run_id and first.legacy_run_id != other.legacy_run_id
+    assert first.run_id != claims(plan={"id": PLAY, "proposed_steps": []})[0].run_id
+
+    legacy_row = {"id": first.legacy_run_id, "org_id": ORG, "created_by": ACTOR, "play_key": "safe",
+                  "status": "awaiting_approval",
+                  "metadata": {"objective_id": OBJECTIVE, "objective_execution": first.marker()}}
+
+    class ById(Rows):
+        def __init__(self):
+            super().__init__([])
+            self.id = None
+
+        def eq(self, key, value):
+            if key == "id":
+                self.id = value
+            return self
+
+        def execute(self):
+            return SimpleNamespace(data=[legacy_row] if self.id == legacy_row["id"] else [])
+
+    client = SimpleNamespace(table=lambda _: ById())
+    # A run started under the per-actor slot before v2 is replayed, not repeated.
+    assert scope.existing_objective_claim(client, first, play_key="safe")["id"] == first.legacy_run_id

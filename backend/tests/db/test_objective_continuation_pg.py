@@ -26,6 +26,7 @@ from tests.db.test_goal_environment_handoff_pg import (
     registration_dependencies,
 )
 
+SECOND = "00000000-0000-0000-0000-00000000005e"
 MEMBERS = "CREATE TABLE organization_members(org_id uuid, user_id uuid, role text);"
 
 
@@ -79,7 +80,7 @@ def _patch_execute_path(monkeypatch, client, audits):
 
 @requires_pg
 @pytest.mark.parametrize("change", ["none", "member_removed", "now_viewer", "workspace_changed",
-                                    "consent_other_workspace", "no_consent", "draft"])
+                                    "consent_other_workspace", "no_consent", "draft", "manual_by_other"])
 def test_continuation_runs_once_on_valid_consent(monkeypatch, change):
     with pg_cluster(DDL, MEMBERS, *registration_dependencies(),
                     (MIGRATIONS / "20261210004000_observed_pending_step_registration.sql").read_text(),
@@ -107,12 +108,24 @@ def test_continuation_runs_once_on_valid_consent(monkeypatch, change):
         audits = []
         _patch_execute_path(monkeypatch, client, audits)
 
+        if change == "manual_by_other":
+            # Another member presses Execute first; the revision slot is shared.
+            db.execute("INSERT INTO organization_members VALUES (%s,%s,'member')", (ORG, SECOND))
+            manual = asyncio.run(goals.execute_objective(
+                GOAL, member=({"user_id": SECOND}, ORG, "member"), environment_name="synthetic",
+                settings=settings, idempotency_key=None, reviewer=None, body=None))
+            assert manual["started"] == ["sla-rescue"], manual
         first = asyncio.run(continuation.continue_objective(client, settings, ORG, GOAL, trigger="event"))
         second = asyncio.run(continuation.continue_due_objectives(client, settings, ORG))
         runs = db.execute("SELECT status, approval_status, environment_id::text, triggered_by::text, "
                           "parameters->'play'->>'plan_revision_id', parameters->'play'->>'decision_id' FROM workflow_runs").fetchall()
         recorded = [a for a in audits if a[2] == continuation.AUDIT_ACTION]
-        if change == "none":
+        if change == "manual_by_other":
+            assert first["outcome"] == "already_continued", first
+            assert second == {"scanned": 1, "started": 0}
+            assert len(runs) == 1 and runs[0][3] == SECOND
+            assert db.execute("SELECT count(*), min(created_by::text) FROM play_runs").fetchone() == (1, SECOND)
+        elif change == "none":
             assert first["outcome"] == "started", first
             assert first["started"] == ["sla-rescue"] and first["revisionId"] == PLAN
             # The second continuation (schedule) finds the revision's execution and starts nothing.

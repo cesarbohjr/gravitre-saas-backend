@@ -144,3 +144,26 @@ def test_non_objective_run_gets_no_receipt_or_lineage(monkeypatch):
     meta = receipts.objective_receipt_metadata(
         None, "o", RECEIPT["runId"], "x.y", [], {}, {"play": {"objective_id": OBJECTIVE, "decision_id": DECISION}})
     assert meta["governed_receipt"] is None
+
+
+def test_prepared_revision_without_revision_id_checks_the_decision_before_answering(monkeypatch):
+    # Nexus finding 8: the early "awaits approval integration" answer comes after the decision check.
+    import asyncio
+
+    from app.routers import goals
+    from app.services import objective_capability_composer as composer
+    from app.services import objective_execution_scope as scope
+
+    goal = {"success_metrics": {"contract": {"environmentId": str(UUID(int=11))}},
+            "plan": {"id": REVISION, "estimated_impact": {"bindingDispatchable": False}}}
+    monkeypatch.setattr(goals, "shared_service_client", lambda *_: None)
+    monkeypatch.setattr(composer, "load_objective", lambda *_: goal)
+    monkeypatch.setattr(scope, "objective_environment_id", lambda *_: str(UUID(int=11)))
+
+    def run(body):
+        return asyncio.run(goals.execute_objective(OBJECTIVE, member=({"user_id": "u"}, ORG, "member"),
+                                                   environment_name="e", settings=None, body=body))
+    with pytest.raises(HTTPException) as exc:
+        run(ObjectiveExecuteRequest(decisionId=DECISION))
+    assert exc.value.status_code == 422 and exc.value.detail == lineage_mod.UNRESOLVED_DETAIL
+    assert run(ObjectiveExecuteRequest())["steps"][0]["state"] == "clarification_required"
