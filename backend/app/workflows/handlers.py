@@ -207,13 +207,16 @@ def _invoke_canvas_registered_tool(
         return invoke_tool(tool_ctx, action, bound)
 
 
+_CAPABILITY_ROUTING_MARKERS = ("_capability_resolved_from", "_capability_resolved_vendor")
+
+
 def _compiled_provider_invoke(intent_text: str, task_state: dict[str, Any] | None):
     """invoke_tool for one provider action of a capability step, compiling an F1 read first."""
     from app.services.sealed_read_execution import bind_read_preflight
 
     def run(ctx: Any, concrete: str, params: dict[str, Any]):
-        # Compiled parameters carry no "_" routing markers (the resolved capability and vendor).
-        markers = {k: v for k, v in params.items() if str(k).startswith("_")}
+        # Compiled parameters drop the capability loop's two routing markers; carry only those.
+        markers = {k: params[k] for k in _CAPABILITY_ROUTING_MARKERS if k in params}
         ctx, compiled, blocked = bind_read_preflight(
             ctx, concrete, params, user_message=intent_text, task_state=task_state
         )
