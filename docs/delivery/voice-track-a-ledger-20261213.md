@@ -69,10 +69,35 @@ Neither is introduced or fixed by this candidate. Both stay visible.
 - **Accepted:** Core ACCEPT ([7665377902](https://github.com/cesarbohjr/gravitre-saas-backend/issues/638#issuecomment-7665377902)) on `a04709e89ba8e0de94ab61b6dc27c45f2074600f`, tree `db730f04`, parent `f2a9e96f`, branch `claude/voice-aside-holds-h1h2`. Scope: the aside-resume slice (R), H1/H2 pins and negative controls. N1 is restored but unpinned (non-blocking).
 - **Baseline it was judged on:** the isolated candidate lineage `f2a9e96f`, not development `44cff619`. It is not merged, not staged and not physically accepted.
 
+## Browser-tier turn controls (V1–V2, provider-free)
+
+New spec `e2e/voice-turn-controls.spec.ts`, run under the voice guard config. The harness gets an armed turn script (`POST /harness/turn-script`, refused under render smoke). The scripted Flux STT then emits StartOfTurn, interim, EagerEndOfTurn, TurnResumed and EndOfTurn, keyed on the microphone PCM the real browser sends. The default harness path is unchanged.
+
+| Control | Asserts |
+|---|---|
+| Pause 400 / 800 / 1200 ms | one final carrying the full utterance; one eager; no TTS before the final; the fragment reply is never synthesized; the transcript holds one user row and one assistant row; stale audio frames 0; no external egress |
+| Mid-turn correction | the reply follows the corrected request; the first-half reply is never synthesized; the same transcript and egress checks |
+| Overlap (barge-in during the reply) | the second StartOfTurn arrives after the first TTS; the second reply is synthesized; stale frames 0; the user rows are the two utterances in order |
+
+Results on this candidate:
+
+- 5/5 passed, then 15/15 with `--repeat-each 3`.
+- First TTS after the final, in ms:
+  - pause 400: [141, 17, 18]
+  - pause 800: [16, 14, 16]
+  - pause 1200: [18, 16, 18]
+  - correction: [18, 17, 16]
+  - overlap: [24, 24, 24]
+- One speculative model run per pause was prepared and never heard.
+- Negative control: the harness was changed to emit a final instead of an eager for the fragment, and 4 tests failed as intended. The harness was then restored.
+- Full guard config with both specs: 8 passed and 6 skipped. The 2 known failures are the held-candidate items above.
+
+This is fixture evidence of turn arbitration only. It is not acoustic or human evidence, and it certifies nothing.
+
 ## What remains untested or owed
 
 - V0: hosted effective configuration (only a live session's `session.ready` can say), and an independent review of this ledger.
-- V1–V2: the joined 400/800/1200 ms pause controls, mid-turn correction, EagerEndOfTurn/TurnResumed and overlap on the exact candidate in the browser tier. The browser tier is still red on the two held-candidate failures.
+- V1–V2: the browser-tier turn controls above are green on fixtures. Still owed: an independent review, and the same controls with real Flux timing (needs live-use approval). The browser guard is still red on the two held-candidate failures.
 - V3: signed-in browser/PCM → Core on the combined build (Core/Nexus joined gate).
 - V4–V5: the matched PCM/WebRTC render witness with reply attribution on one tree. Blind human scores.
 - V6: fit into #611 QA30.

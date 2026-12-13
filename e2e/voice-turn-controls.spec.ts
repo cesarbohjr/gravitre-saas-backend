@@ -1,0 +1,146 @@
+import { appendFile } from "node:fs/promises"
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test"
+
+// V2 turn-arbitration controls in the browser tier (provider-free).
+// The harness replays Deepgram Flux turn frames on the clock of the mic PCM it
+// actually receives from this browser; STT stays scripted. Each control must
+// end with one committed turn, no speech before that commitment, nothing
+// unheard credited, and no external egress. Not a physical or live result.
+
+const WS_BASE = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
+const OUT = process.env.VOICE_TURN_CONTROL_OUT
+
+const FULL_PAUSE = "which account is our priority this quarter"
+const FRAGMENT = "which account is our"
+const REPLY = "Acme is the priority account this quarter. Northwind comes next."
+const CLARIFY = "Sure, what would you like me to check?"
+const CORRECTION_FULL = "show me last week no last month"
+const CORRECTION_REPLY = "Here is last month."
+const OVERLAP_UTTERANCE = "wait which one is second"
+const OVERLAP_SECOND_REPLY = "Northwind is second."
+
+type SttEvent = { event: string; t_ms: number; audio_ms: number | null; text: string }
+type TtsEvent = { t_ms: number; text: string }
+type HarnessState = {
+  stt_events: SttEvent[]
+  tts_events: TtsEvent[]
+  llm_query_events: { t_ms: number; query: string }[]
+  seeded_conversation_id: string
+  conversation_messages: { conversation_id: string; role: string; content: string }[]
+  external_egress?: string[]
+}
+
+async function state(request: APIRequestContext): Promise<HarnessState> {
+  return (await request.get(`${WS_BASE}/harness/state`)).json()
+}
+
+async function arm(request: APIRequestContext, script: Record<string, unknown>) {
+  const res = await request.post(`${WS_BASE}/harness/turn-script`, { data: script })
+  expect(res.status(), await res.text()).toBe(200)
+}
+
+async function openSession(page: Page) {
+  await page.goto(`/e2e/voice-duplex?transport=pipecat&ws=${encodeURIComponent(WS_BASE)}`)
+  const harness = page.getByTestId("voice-duplex-harness")
+  await expect.poll(async () => harness.getAttribute("data-ready"), { timeout: 10_000 }).toBe("true")
+  await page.getByTestId("voice-duplex-start").click()
+  await expect.poll(async () => harness.getAttribute("data-session-ready"), { timeout: 20_000 }).toBe("true")
+  await expect.poll(async () => Number(await harness.getAttribute("data-pcm-bytes")), { timeout: 15_000 }).toBeGreaterThan(0)
+  return harness
+}
+
+// Each socket resumes a conversation the harness seeded with one prior exchange.
+const SEEDED = new Set(["Remember that Acme is the priority account.", "Noted, Acme is the priority."])
+
+function rows(s: HarnessState, role: string) {
+  return s.conversation_messages
+    .filter((r) => r.conversation_id === s.seeded_conversation_id && r.role === role && !SEEDED.has(r.content))
+    .map((r) => r.content)
+}
+
+async function record(name: string, s: HarnessState, extra: Record<string, unknown>) {
+  if (!OUT) return
+  const finals = s.stt_events.filter((e) => e.event === "final")
+  const summary = {
+    control: name,
+    stt: s.stt_events.map((e) => ({ event: e.event, audio_ms: e.audio_ms, chars: e.text.length })),
+    first_tts_after_final_ms: finals.length && s.tts_events.length ? Math.round(s.tts_events[0].t_ms - finals[0].t_ms) : null,
+    tts_lines: s.tts_events.length,
+    model_runs: s.llm_query_events.length,
+    ...extra,
+  }
+  await appendFile(OUT, JSON.stringify(summary) + "\n")
+}
+
+test.describe("V2 browser turn controls", () => {
+  test.use({ bypassCSP: true })
+
+  for (const pause of [400, 800, 1200]) {
+    test(`thinking pause ${pause} ms: one committed turn, no speech in the pause`, async ({ page, context, request }) => {
+      await context.grantPermissions(["microphone"])
+      await arm(request, { mode: "pause", pause_ms: pause })
+      const harness = await openSession(page)
+      await expect.poll(async () => harness.getAttribute("data-assistant-text"), { timeout: 30_000 }).toBe(REPLY)
+      await expect(harness).toHaveAttribute("data-user-text", FULL_PAUSE)
+
+      const s = await state(request)
+      const finals = s.stt_events.filter((e) => e.event === "final")
+      expect(finals.map((e) => e.text)).toEqual([FULL_PAUSE])
+      const eager = s.stt_events.filter((e) => e.event === "eager")
+      expect(eager.length).toBe(pause > 200 ? 1 : 0)
+      // Nothing was synthesized before the authoritative final.
+      expect(s.tts_events.filter((t) => t.t_ms < finals[0].t_ms)).toEqual([])
+      // A speculative run on the fragment may be prepared but is never heard.
+      expect(s.tts_events.some((t) => t.text.includes(CLARIFY))).toBe(false)
+      expect(rows(s, "user")).toEqual([FULL_PAUSE])
+      expect(rows(s, "assistant")).toEqual([REPLY])
+      expect(Number(await harness.getAttribute("data-stale-audio-frames"))).toBe(0)
+      expect(s.external_egress ?? []).toEqual([])
+      await record(`pause_${pause}`, s, {
+        fragment_model_runs: s.llm_query_events.filter((q) => q.query === FRAGMENT).length,
+      })
+    })
+  }
+
+  test("mid-sentence correction: the corrected request is the one committed turn", async ({ page, context, request }) => {
+    await context.grantPermissions(["microphone"])
+    await arm(request, { mode: "correction" })
+    const harness = await openSession(page)
+    await expect.poll(async () => harness.getAttribute("data-assistant-text"), { timeout: 30_000 }).toBe(CORRECTION_REPLY)
+    await expect(harness).toHaveAttribute("data-user-text", CORRECTION_FULL)
+
+    const s = await state(request)
+    const finals = s.stt_events.filter((e) => e.event === "final")
+    expect(finals.map((e) => e.text)).toEqual([CORRECTION_FULL])
+    expect(s.tts_events.filter((t) => t.t_ms < finals[0].t_ms)).toEqual([])
+    expect(s.tts_events.some((t) => t.text.includes(CLARIFY))).toBe(false)
+    expect(rows(s, "user")).toEqual([CORRECTION_FULL])
+    expect(rows(s, "assistant")).toEqual([CORRECTION_REPLY])
+    expect(Number(await harness.getAttribute("data-stale-audio-frames"))).toBe(0)
+    expect(s.external_egress ?? []).toEqual([])
+    await record("correction", s, {})
+  })
+
+  test("overlap: speech over the reply cuts it and becomes the next turn", async ({ page, context, request }) => {
+    await context.grantPermissions(["microphone"])
+    await arm(request, { mode: "overlap" })
+    const harness = await openSession(page)
+    await expect.poll(async () => harness.getAttribute("data-assistant-text"), { timeout: 30_000 }).toBe(OVERLAP_SECOND_REPLY)
+    await expect(harness).toHaveAttribute("data-user-text", OVERLAP_UTTERANCE)
+
+    const s = await state(request)
+    const starts = s.stt_events.filter((e) => e.event === "start")
+    expect(starts).toHaveLength(2)
+    // The first reply was being synthesized before the user spoke over it.
+    expect(s.tts_events[0].t_ms).toBeLessThan(starts[1].t_ms)
+    expect(s.tts_events.some((t) => t.text.includes(OVERLAP_SECOND_REPLY))).toBe(true)
+    // The browser was told the first reply was cut, and no audio of it played after.
+    expect(Number(await harness.getAttribute("data-interrupted-reply"))).toBeGreaterThanOrEqual(0)
+    expect(Number(await harness.getAttribute("data-stale-audio-frames"))).toBe(0)
+    expect(rows(s, "user")).toEqual(["which account is our priority this quarter", OVERLAP_UTTERANCE])
+    const assistant = rows(s, "assistant")
+    expect(assistant.at(-1)).toBe(OVERLAP_SECOND_REPLY)
+    expect(s.external_egress ?? []).toEqual([])
+    await record("overlap", s, { assistant_rows: assistant.length })
+  })
+})

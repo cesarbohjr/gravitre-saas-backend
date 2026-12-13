@@ -25,6 +25,7 @@ on:
       - "backend/tests/e2e/pipecat_voice_harness_server.py"
       - "backend/tests/support/fake_supabase.py"
       - "e2e/voice-duplex-browser.spec.ts"
+      - "e2e/voice-turn-controls.spec.ts"
       - "playwright.voice.config.ts"
       - ".github/workflows/voice-duplex-guard.yml"
   schedule:

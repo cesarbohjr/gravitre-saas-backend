@@ -30,6 +30,7 @@ import os
 import re
 import struct
 import sys
+import time
 import uuid
 import zlib
 from typing import Any, AsyncGenerator
@@ -62,6 +63,8 @@ for _key, _value in {
 from fastapi import FastAPI, WebSocket  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from pipecat.frames.frames import (  # noqa: E402
+    EagerEndOfTurnCancelFrame,
+    EagerTranscriptionFrame,
     Frame,
     InputAudioRawFrame,
     InterimTranscriptionFrame,
@@ -88,25 +91,143 @@ FINAL_AFTER_BYTES = 24_000
 DB = FakeSupabase()
 STATE: dict[str, Any] = {"pcm_bytes_in": 0, "llm_queries": [], "durable_history_seen": []}
 
+# --- Turn-control scripts (V2 browser tier) ---------------------------------
+# Armed over HTTP (POST /harness/turn-script) before the browser connects, so
+# the e2e page needs no change. Each script replays Deepgram Flux's frame
+# vocabulary on the clock of the mic PCM the server actually received from the
+# browser (16 kHz int16: 32 bytes per ms). STT stays scripted; these controls
+# test turn arbitration and playback, not recognition. Timing follows the
+# scenario suite defaults: EagerEndOfTurn 200 ms into a pause, EndOfTurn
+# 450 ms after speech ends, about 300 ms of audio per spoken segment.
+PAUSE_FRAGMENT = "which account is our"
+PAUSE_REST = "priority this quarter"
+CLARIFY_REPLY = "Sure, what would you like me to check?"
+CORRECTION_FIRST = "show me last week"
+CORRECTION_FULL = "show me last week no last month"
+CORRECTION_REPLY = "Here is last month."
+OVERLAP_REPLY = (
+    "Acme is the priority account this quarter because its renewal is due and its usage doubled, "
+    "and the team has three open expansion threads with them that need attention before the board review."
+)
+OVERLAP_UTTERANCE = "wait which one is second"
+OVERLAP_SECOND_REPLY = "Northwind is second."
+EAGER_DELAY_MS = 200
+EOT_DELAY_MS = 450
+SEGMENT_MS = 300
+TURN_SCRIPT_PAUSES_MS = (400, 800, 1200)
+
+
+def _now_ms() -> float:
+    return round(time.monotonic() * 1000.0, 1)
+
+
+def _note_stt(event: str, text: str = "", audio_ms: float | None = None) -> None:
+    STATE.setdefault("stt_events", []).append(
+        {"event": event, "t_ms": _now_ms(), "audio_ms": audio_ms, "text": text}
+    )
+
+
+def validate_turn_script(body: Any) -> dict[str, Any]:
+    if not isinstance(body, dict):
+        raise TypeError("script must be an object")
+    mode = body.get("mode")
+    if mode == "pause":
+        pause = body.get("pause_ms")
+        if pause not in TURN_SCRIPT_PAUSES_MS:
+            raise ValueError(f"pause_ms must be one of {TURN_SCRIPT_PAUSES_MS}")
+        return {"mode": "pause", "pause_ms": int(pause)}
+    if mode in {"correction", "overlap"}:
+        return {"mode": mode}
+    raise ValueError("mode must be pause, correction or overlap")
+
 
 class ScriptedFluxSTT(FrameProcessor):
     """Emits Deepgram Flux's turn frames once enough real browser PCM has arrived."""
 
-    def __init__(self, *, explicit_transcript: bool = False, **kwargs: Any) -> None:
+    def __init__(self, *, explicit_transcript: bool = False, script: dict[str, Any] | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         # Render smoke: the turn comes from submitFinal() text, never from PCM.
         self.explicit_transcript = explicit_transcript
         self._bytes = 0
         self._phase = "idle"
+        self._script = script
+        self._steps: list[tuple[float, str, str]] = []
+        self._eager_pending = False
+        self._overlap_fired = False
+        if script is not None:
+            self._steps = self._plan(script)
+
+    @staticmethod
+    def _plan(script: dict[str, Any]) -> list[tuple[float, str, str]]:
+        """(audio ms after the turn opens, event, text) for one scripted turn."""
+        if script["mode"] == "pause":
+            first, full, pause = PAUSE_FRAGMENT, f"{PAUSE_FRAGMENT} {PAUSE_REST}", script["pause_ms"]
+        elif script["mode"] == "correction":
+            first, full, pause = CORRECTION_FIRST, CORRECTION_FULL, 350
+        else:
+            return [(0.0, "start", ""), (0.0, "interim", USER_UTTERANCE), (SEGMENT_MS + EOT_DELAY_MS, "final", USER_UTTERANCE)]
+        pause_start = float(SEGMENT_MS)
+        steps = [(0.0, "start", ""), (0.0, "interim", first)]
+        if pause > EAGER_DELAY_MS:
+            steps.append((pause_start + EAGER_DELAY_MS, "eager", first))
+        resume = pause_start + pause
+        steps += [
+            (resume, "resumed", ""),
+            (resume + SEGMENT_MS, "interim", full),
+            (resume + SEGMENT_MS + EOT_DELAY_MS, "final", full),
+        ]
+        return steps
+
+    async def _emit(self, event: str, text: str, audio_ms: float) -> None:
+        _note_stt(event, text, audio_ms)
+        if event == "start":
+            await self.broadcast_frame(ProposedUserStartedSpeakingFrame)
+        elif event == "interim":
+            await self.push_frame(InterimTranscriptionFrame(text=text, user_id=USER_ID, timestamp=time_now_iso8601()))
+        elif event == "eager":
+            self._eager_pending = True
+            await self.push_frame(EagerTranscriptionFrame(text, USER_ID, time_now_iso8601()))
+        elif event == "resumed":
+            if self._eager_pending:
+                self._eager_pending = False
+                await self.push_frame(EagerEndOfTurnCancelFrame())
+        elif event == "final":
+            self._eager_pending = False
+            await self.push_frame(TranscriptionFrame(text, USER_ID, time_now_iso8601(), finalized=True))
+            await self.broadcast_frame(ProposedUserStoppedSpeakingFrame)
+
+    async def _run_script(self) -> None:
+        if self._bytes < START_AFTER_BYTES:
+            return
+        audio_ms = (self._bytes - START_AFTER_BYTES) / 32.0
+        while self._steps and self._steps[0][0] <= audio_ms:
+            at, event, text = self._steps.pop(0)
+            await self._emit(event, text, at)
+        if self._script and self._script["mode"] == "overlap" and not self._steps and not self._overlap_fired:
+            # The user speaks over the reply 400 ms after its first audio was generated.
+            tts = STATE.get("tts_events") or []
+            if tts and _now_ms() - tts[0]["t_ms"] >= 400:
+                self._overlap_fired = True
+                base = audio_ms
+                self._steps = [
+                    (base, "start", ""),
+                    (base, "interim", OVERLAP_UTTERANCE),
+                    (base + SEGMENT_MS + EOT_DELAY_MS, "final", OVERLAP_UTTERANCE),
+                ]
+                at, event, text = self._steps.pop(0)
+                await self._emit(event, text, at)
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         await self.push_frame(frame, direction)
-        if not isinstance(frame, InputAudioRawFrame) or self._phase == "done":
+        if not isinstance(frame, InputAudioRawFrame) or (self._phase == "done" and self._script is None):
             return
         self._bytes += len(frame.audio)
         STATE["pcm_bytes_in"] = self._bytes
         if self.explicit_transcript:
+            return
+        if self._script is not None:
+            await self._run_script()
             return
         if self._phase == "idle" and self._bytes >= START_AFTER_BYTES:
             self._phase = "speaking"
@@ -139,6 +260,7 @@ class ToneTTS(TTSService):
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
         rate = self.sample_rate or 24000
+        STATE.setdefault("tts_events", []).append({"t_ms": _now_ms(), "text": text})
         samples = max(1, len(text.split())) * rate // 25
         pcm = b"".join(
             struct.pack("<h", int(6000 * math.sin(2 * math.pi * 330 * i / rate))) for i in range(samples)
@@ -153,14 +275,26 @@ class ScriptedIntelligence:
     """Stands in for the reasoning model; records what the voice path sent it."""
 
     async def execute_task_streaming(self, **kwargs: Any):
-        STATE["llm_queries"].append(kwargs.get("query"))
+        query = kwargs.get("query")
+        STATE["llm_queries"].append(query)
+        STATE.setdefault("llm_query_events", []).append({"t_ms": _now_ms(), "query": query})
         STATE["durable_history_seen"].append(
             [m.get("content") for m in (kwargs.get("conversation_history") or [])]
         )
-        for word in ASSISTANT_REPLY.split(" "):
+        reply = ASSISTANT_REPLY
+        script = STATE.get("active_turn_script")
+        if script is not None:
+            q = str(query or "").strip().lower()
+            if script["mode"] == "pause" and q == PAUSE_FRAGMENT:
+                reply = CLARIFY_REPLY
+            elif script["mode"] == "correction":
+                reply = CORRECTION_REPLY if q == CORRECTION_FULL else CLARIFY_REPLY
+            elif script["mode"] == "overlap":
+                reply = OVERLAP_SECOND_REPLY if q == OVERLAP_UTTERANCE else OVERLAP_REPLY
+        for word in reply.split(" "):
             yield AssistantStreamEvent(sse_type="text-delta", payload={"delta": word + " "})
         yield AssistantStreamComplete(
-            full_content=ASSISTANT_REPLY,
+            full_content=reply,
             tool_results=[],
             react_result=None,
             model="harness",
@@ -392,6 +526,19 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             ],
         }
 
+    @app.post("/harness/turn-script")
+    async def arm_turn_script(body: dict[str, Any]) -> dict[str, Any]:
+        from fastapi import HTTPException
+
+        if scripted_render_smoke:
+            raise HTTPException(status_code=409, detail="render smoke harness takes text turns only")
+        try:
+            script = validate_turn_script(body)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        STATE["armed_turn_script"] = script
+        return {"armed": script}
+
     @app.websocket("/api/voice/pipecat/ws")
     async def pipecat_ws(websocket: WebSocket) -> None:
         from pipecat.pipeline.runner import PipelineRunner
@@ -411,6 +558,14 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             return
         # Each socket resumes its own freshly seeded conversation, so durable
         # history and persistence can be asserted per session.
+        # A script armed for this socket applies to it only; the next socket
+        # gets the default turn unless armed again.
+        script = None if scripted_render_smoke else STATE.pop("armed_turn_script", None)
+        STATE["active_turn_script"] = script
+        if script is not None:
+            STATE["stt_events"] = []
+            STATE["tts_events"] = []
+            STATE["llm_query_events"] = []
         conversation_id = websocket.query_params.get("conversation_id") or _seed()
         STATE["seeded_conversation_id"] = conversation_id
         native_peer = None
@@ -423,7 +578,7 @@ def build_app(*, scripted_render_smoke: bool = False) -> FastAPI:
             org_id=ORG_ID,
             user_id=USER_ID,
             conversation_id=conversation_id,
-            stt_service=ScriptedFluxSTT(explicit_transcript=scripted_render_smoke),
+            stt_service=ScriptedFluxSTT(explicit_transcript=scripted_render_smoke, script=script),
             stt_service_info={"stt_provider_key": STT_FLUX, "stt_provider": "harness_scripted_flux"},
             tts_service=ToneTTS(sample_rate=24000),
         )
