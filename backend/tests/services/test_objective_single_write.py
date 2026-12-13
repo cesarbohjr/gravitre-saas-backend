@@ -277,6 +277,44 @@ def test_the_sla_play_after_a_builder_save_with_uuid_step_ids_is_the_identity(mo
     assert len(write_ids) == 1 and write_ids[0] not in {"sla-approved-status-update"}
 
 
+def _prepared(monkeypatch, path):
+    from app.services import objective_capability_binding as binding
+    from tests.services import test_objective_approved_run_arguments as sla
+
+    stored = sla._stored_definition() if path == "catalog_ids" else _installed_sla_definition(monkeypatch)
+    return binding.compile_objective_approval_candidate(
+        scope=sla.SCOPE, prepared_plan=sla._prepared_plan(), definition=stored)["definition"]
+
+
+def _graph_node(definition, action):
+    nodes = [n for n in definition["graph"]["nodes"] if (n.get("config") or {}).get("action") == action]
+    assert len(nodes) == 1, nodes
+    return nodes[0]
+
+
+@pytest.mark.parametrize("path", ["catalog_ids", "builder_saved_uuid_ids"])
+@pytest.mark.parametrize("edit", ["none", "read_other_ticket", "literal_changed", "write_status", "write_ticket",
+                                  "read_param_added", "graph_tool_action_swapped"])
+def test_the_executed_graph_copy_is_held_to_the_same_parameters(monkeypatch, path, edit):
+    """The runtime executes graph.nodes; editing only that copy (steps untouched) must refuse."""
+    compiled = _prepared(monkeypatch, path)
+    assert compiled["graph"]["nodes"], "prepared SLA definitions carry the executed graph"
+    if edit == "read_other_ticket":
+        _graph_node(compiled, ACTIVITIES)["config"]["params"]["ticket_id"] = 43
+    elif edit == "literal_changed":
+        _graph_node(compiled, READ)["config"]["params"]["include"] = "all"
+    elif edit == "write_status":
+        _graph_node(compiled, WRITE)["config"]["params"]["status"] = 5
+    elif edit == "write_ticket":
+        _graph_node(compiled, WRITE)["config"]["params"]["ticket_id"] = 43
+    elif edit == "read_param_added":
+        _graph_node(compiled, ACTIVITIES)["config"]["params"]["filter"] = "all"
+    elif edit == "graph_tool_action_swapped":
+        node = _graph_node(compiled, ACTIVITIES)
+        node["config"]["action"] = node["config"]["tool_action"] = "freshservice.tickets.list"
+    assert rule.frozen_sla_identity(compiled, "sla-rescue", WRITE) is (edit == "none")
+
+
 @pytest.mark.parametrize("over", [{"step_key": "sla-ticket-context"}, {"action": READ}, {"action": OTHER_WRITE},
                                   {"run_id": ""}, {"step_key": ""}])
 def test_only_the_bound_write_step_itself(over):

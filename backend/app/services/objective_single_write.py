@@ -82,7 +82,9 @@ def _graph_writes(definition: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _tool_steps(definition: Any) -> list[str]:
-    """The action of every tool step in a definition, steps and graph copies alike, sorted.
+    """The action of every tool step (``invoke_tool``) in a definition, sorted. Graph
+    nodes are ``connector`` nodes this does not recognise; the identity checks the
+    executed graph through the runtime's own ``_node_to_step`` instead.
 
     Actions only: storage renames step ids (canvas rows get UUIDs) and preparation
     replaces bindings with the sealed arguments, so neither is stable between the
@@ -128,7 +130,7 @@ def frozen_sla_tool_steps() -> tuple[str, ...]:
     return tuple(action for action, _sources in _frozen_catalog_bindings())
 
 
-def _sealed_params_match_catalog(definition: Any, arguments: Any) -> bool:
+def _sealed_params_match_catalog(steps: Any, arguments: Any) -> bool:
     """Each sealed tool step carries exactly its catalog parameters.
 
     A catalog literal (``include: stats``) is unchanged; a ``$NAME`` input is
@@ -138,7 +140,6 @@ def _sealed_params_match_catalog(definition: Any, arguments: Any) -> bool:
     catalog = dict(_frozen_catalog_bindings())
     if len(catalog) != len(_frozen_catalog_bindings()):
         return False  # catalog actions must identify their steps
-    steps = definition.get("steps") if isinstance(definition, dict) else None
     from app.services.canvas_write_gate import _invoke_action_from_step
 
     inputs: dict[str, Any] = {}
@@ -172,19 +173,74 @@ def catalog_governed_writes(vendor: str) -> frozenset[str]:
     return frozenset(k for k in keys if k and k.split(".", 1)[0] == vendor and _governed(k))
 
 
+def _executed_steps(definition: Any) -> list[dict[str, Any]] | None:
+    """The steps the runtime actually executes, through its own functions.
+
+    The runtime runs ``graph.nodes`` when present (``_graph_from_run``), turning
+    each node into a step with ``_node_to_step``; otherwise it runs ``steps``.
+    None when the graph cannot be read (the identity then refuses).
+    """
+    if not isinstance(definition, dict):
+        return None
+    graph = definition.get("graph") if isinstance(definition.get("graph"), dict) else {}
+    if not graph.get("nodes"):
+        steps = definition.get("steps")
+        return [s for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
+    try:
+        from app.workflows.execution_engine_runtime import (
+            _graph_from_run,
+            _node_to_step,
+        )
+
+        runtime_graph, _batches = _graph_from_run({"definition_snapshot": definition})
+        edges = [{"from_node_id": a, "to_node_id": b} for a, b in runtime_graph.edges]
+        out = []
+        for node_id in runtime_graph.node_ids:
+            step = _node_to_step(runtime_graph.nodes_by_id[node_id], runtime_graph.nodes_by_id, edges)
+            if isinstance(step, dict):
+                out.append(step)
+        return out
+    except Exception:  # noqa: BLE001 - an unreadable executed graph is never the frozen plan
+        return None
+
+
+def _tool_params_by_action(steps: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """action -> sealed params for tool steps; None if an action repeats with different params."""
+    from app.services.canvas_write_gate import _invoke_action_from_step
+
+    found: dict[str, Any] = {}
+    for step in steps:
+        action = _invoke_action_from_step(step)
+        if not (isinstance(action, str) and action):
+            continue
+        config = step.get("config") if isinstance(step.get("config"), dict) else {}
+        params = config.get("params")
+        if action in found and found[action] != params:
+            return None
+        found[action] = params
+    return found
+
+
 def frozen_sla_identity(definition: Any, play_key: str, action: str) -> bool:
     """The run is the frozen SLA Objective's Play, its sealed tool steps unedited, one write in the catalog."""
     frozen = list(frozen_sla_tool_steps())
     if play_key != FROZEN_PLAY_KEY or not frozen or _top_level_tool_steps(definition) != frozen:
         return False
-    # Graph copies may repeat a step, never add or change one.
-    if set(_tool_steps(definition)) != set(frozen):
-        return False
     # Step ids are renamed by storage, so names alone are not the proof: the
-    # approved, digest-sealed parameters must be the catalog Play's own.
+    # approved, digest-sealed parameters must be the catalog Play's own, on the
+    # sealed steps and on the copy the runtime executes (graph nodes when present).
     marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
     arguments = marker.get("arguments") if isinstance(marker, dict) else None
-    if not isinstance(arguments, dict) or not _sealed_params_match_catalog(definition, arguments):
+    steps = definition.get("steps") if isinstance(definition.get("steps"), list) else []
+    executed = _executed_steps(definition)
+    if not isinstance(arguments, dict) or executed is None:
+        return False
+    if _tool_steps({"steps": executed}) != frozen:
+        return False
+    if not (_sealed_params_match_catalog(steps, arguments) and _sealed_params_match_catalog(executed, arguments)):
+        return False
+    sealed, run = _tool_params_by_action(steps), _tool_params_by_action(executed)
+    if sealed is None or run is None or sealed != run:
         return False
     return catalog_governed_writes(action.split(".", 1)[0]) == frozenset({action})
 
