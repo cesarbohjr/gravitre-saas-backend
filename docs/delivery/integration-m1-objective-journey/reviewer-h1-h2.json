@@ -1,0 +1,45 @@
+{
+  "label": "Nexus reviewer H1/H2 hardening candidate (disposable stack and unit evidence; not M1 acceptance, not landed)",
+  "hold": "Nexus HOLD 7662355846; directive 7662364789",
+  "base_development": "ae2f20de0c7a468b326bf6cdfc2607f4347c36ab",
+  "candidate_head": "8136500a150dd40836f68a58bc0d75681e02d936",
+  "candidate_tree": "47b994e7437694f2adba5d8fab4bd33565030d1c",
+  "backend_tree": "5ee698eab0b5e47128d6bce7c99a00811c48ae62",
+  "reproduce": "git checkout ae2f20de0 && git am --3way docs/delivery/integration-m1-objective-journey/patches/reviewer-h1-h2/*.patch && git rev-parse HEAD^{tree}  # expect 47b994e7...",
+  "commits": [
+    "dce0c490d feat(nexus): production factory for the Objective pending-step reviewer, default off (cherry-pick of 7740ff409)",
+    "bb3e4565d H1 claim binding + H2 least-privilege attestor install",
+    "8136500a1 H1 tests: plan-edit probe really edits; each refusal asserts its logged reason"
+  ],
+  "migrations": 0,
+  "h1": {
+    "change": "PendingGoalStep carries claim_request_digest (the execute claim's request digest) and claim_plan_digest (plan_steps_digest(revision, proposed_steps), in memory only, not in the stored marker). Before any model work review() refuses claim_binding_missing, claim_marker_mismatch (play_runs metadata objective_id / marker revision / environment_id / request_digest) or plan_revision_changed.",
+    "probe": "test_factory_reviews_only_a_genuine_shortlist[plan_edited_after_claim]: after the claim, the SLA plan row is edited in place to add a governed write that alone would yield a 2-option shortlist; the test asserts the edit happened, and that no provider call, model call, attestation or handoff follows."
+  },
+  "h2": {
+    "change": "install_goal_recommendation_reviewer verifies the attestor key first: non-empty; not equal to the service-role or anon key; a JWT whose role claim is gravitre_model_attestor (opaque keys refused as unverifiable); and a read of organizations must be refused with SQLSTATE 42501. Otherwise the reviewer is not installed and nexus_goal_reviewer_not_installed reason=... is logged.",
+    "probe": "test_reviewer_installs_only_with_a_verified_least_privilege_attestor: attestor_role installs; service_role_jwt, anon_jwt, configured_service_key, opaque_key and attestor_role_widened (GRANT SELECT ON organizations) do not."
+  },
+  "results": {
+    "tests/services/test_nexus_goal_reviewer.py": "38 passed",
+    "tests/db/test_nexus_goal_reviewer_factory_pg.py": "12 passed",
+    "tests/db (full, disposable PostgreSQL + PostgREST)": "475 passed, 10 skipped, 0 failed",
+    "objective/goal/workflow/nexus/pending unit suites": "234 passed, 0 failed",
+    "lint": "no new findings vs development in the 6 changed files"
+  },
+  "negative_controls": {
+    "remove plan digest check": "3 failed (pg plan_edited_after_claim; unit plan_edited, plan_reordered)",
+    "remove organizations probe": "5 failed (pg attestor_role, attestor_role_widened; 3 unit probe cases)",
+    "remove key-equality check": "2 failed (unit SERVICE, ANON)",
+    "remove request digest match": "1 failed (unit marker_other_digest)",
+    "remove marker revision/environment match": "2 failed (unit marker_other_revision, marker_other_environment)",
+    "remove binding-missing check": "2 failed (unit no_request_digest, no_plan_digest)"
+  },
+  "test_defect_found_and_fixed": "The first version of the plan_edited_after_claim probe composed its extra step after the composer was patched; it raised KeyError inside the reviewer wrapper, the route treated it as advisory, and the plan was never edited, so the mode passed vacuously. Fixed in 8136500a1 and guarded by an assertion that the edit happened.",
+  "not_done": [
+    "Not pushed to development (no approval for the reviewer).",
+    "No real credential, live provider, managed migration, merge, deploy or PR.",
+    "Provisioning still needed before any enablement: managed role gravitre_model_attestor with only its RPC grants, a JWT key minted for that role (opaque keys are refused), a policy version, and organizations must stay unreadable to it (42501).",
+    "SLA one-option disposition (Option A, 7662938778) is separate; the reviewer declines SLA with no_qualifying_shortlist."
+  ]
+}
