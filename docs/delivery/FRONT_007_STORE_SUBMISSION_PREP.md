@@ -1,0 +1,93 @@
+# FRONT-007.D9 · Store submission prep (App Store and Google Play)
+
+Prepared 2026-12-13 by Front as release owner (founder assignment, `78c685c0f`), from the code on `development` `2b5c53f0e`.
+
+This is preparation only. No App Store Connect, Play Console, TestFlight, signing or Apple entitlement action has been taken, and none is authorized. The accounts must be created by the founder. Every fact below is read from the code and cited. Server-side facts that Front can't see are marked **Core to confirm**. Nothing here is a store-review result.
+
+## 1. App identity
+
+| Field | Value | Source |
+|---|---|---|
+| Name | Gravitre (QA build: Gravitre QA, never submitted) | `src-tauri/tauri.conf.json`, `tauri.qa.conf.json` |
+| Bundle / application ID | `app.gravitre.mobile` (QA `app.gravitre.mobile.qa`) | same |
+| Version | `0.1.0`; Android `versionCode` 1000. No build-number scheme yet: needed before the first upload | `tauri.conf.json`; aapt2 on the debug APK |
+| Minimum OS | iOS 15.0; Android 8.0 (API 26) | `bundle.iOS.minimumSystemVersion`, `bundle.android.minSdkVersion` |
+| Android target / compile SDK | 37 | `gen/android/app/build.gradle.kts` |
+| Sign-in link scheme | `gravitre://` (QA `gravitre-qa://`), guarded in CI | `android-manifest-canonical.test.ts` |
+
+## 2. Permissions and their justifications
+
+| Permission | Platform | Why the app needs it | Current wording or note |
+|---|---|---|---|
+| Microphone (`NSMicrophoneUsageDescription`, `RECORD_AUDIO`) | iOS, Android | Talk records a question only after the user taps. Driving mode (off by default, behind consent) streams the microphone only during an active drive | iOS: "Gravitre uses the microphone when you talk to your agents." Runtime prompt on a device: NOT RUN |
+| Face ID (`NSFaceIDUsageDescription`), `USE_BIOMETRIC` / `USE_FINGERPRINT` | iOS, Android | Optional lock before sending an approval | iOS: "Gravitre asks for Face ID before it sends an approval, so only you can approve from this iPhone." |
+| `MODIFY_AUDIO_SETTINGS`, `BLUETOOTH` (API ≤ 30) | Android | Driving mode routes audio to the car, a headset or the speaker | Added by the audio-session plugin |
+| `INTERNET` | Android | All app data comes from Gravitre's backend | — |
+| `ACCESS_LOCAL_NETWORK` | Android | Not used by Gravitre's code. Added by Tauri 2.13.0's Android library | **Open (Front):** decide whether to strip it with a manifest `tools:node="remove"`, after checking it isn't needed in release builds (Tauri may use it for dev only) |
+| Background audio (iOS `UIBackgroundModes: audio`) | iOS | Not requested. Driving on a locked phone needs it | Waits on decision D6 (founder and security) |
+
+## 3. Data inventory, from the code
+
+**Kept on the device**
+- **Session tokens:** in the iOS Keychain or under an Android Keystore key, never in page storage (`lib/secure-store.ts`, `src-tauri/src/lib.rs`).
+- **Local preferences** in the web view's storage: theme (`gravitre.theme`), the approval-lock switch (`lib/approval-lock.ts`), and the Driving consent record (`gravitre.driving.consent`). No account content.
+
+**Sent to Gravitre's backend.** Only the build profile's approved origins are allowed, over HTTPS/WSS, enforced by the CSP and the sign-in hardening.
+- Sign-in identity, through the web hand-off.
+- Workspace content shown in the app: approvals and decisions, assignments, activity, conversations and messages.
+- **Talk:** the recorded audio clip, sent for transcription (`api.transcribe`). Text questions and answers go to the conversation. Spoken answers come back as audio (`api.speak`).
+- **Driving (off):** a live 16 kHz microphone stream to `/api/voice/pipecat/ws` while a drive is active.
+
+**Not in the app**
+- No analytics, advertising, crash-reporting or tracking SDK. Runtime dependencies are React, `@tauri-apps/api`, and the biometric, deep-link and opener plugins (`apps/mobile/package.json`).
+- No location, contacts, photos, health or payment data.
+
+**Core to confirm (needed for both privacy forms)**
+1. Whether raw audio is kept after transcription, for how long, and whether a third-party speech provider processes it. This is FRONT-007.D2's open "no raw audio kept" item.
+2. Retention of transcripts and conversations.
+3. Whether any of this data is used to train models.
+4. How an account and its data are deleted, and how long that takes.
+
+## 4. Draft privacy answers (to finalize once section 3's Core items are answered)
+
+**Apple App Privacy ("nutrition label")**
+- **Tracking:** No.
+- **Data linked to the user, used for App Functionality:**
+  - Contact Info: email, if the account identity is shown or used.
+  - User Content: audio data (Talk recordings) and other user content (messages, approvals).
+  - Identifiers: user ID.
+- **Not collected:** Location, Contacts, Health, Financial, Browsing History, Purchases, Usage Data and Diagnostics. No SDK in the app collects these. **Core to confirm** whether server logs count as diagnostics linked to the user.
+
+**Google Play Data safety**
+- **Data shared with third parties:** None from the app. **Core to confirm** for the speech provider: processing on Gravitre's behalf as a service provider is not "sharing" under Play's definition, but this must be stated accurately.
+- **Data collected:** personal info (email, user ID); audio (voice or sound recordings); messages (in-app messages). The purpose is App functionality, and collection is required for the account.
+- **Encrypted in transit:** Yes (HTTPS/WSS only, enforced in the app).
+- **Users can request deletion:** today only by email (`privacy@gravitre.app`, per `gravitre.app/privacy`). See open item O2.
+
+## 5. App review notes (draft)
+
+- **Sign-in:** the app signs in through the Gravitre website (a secure hand-off back to the app). Reviewers need a synthetic **demo account** with sample approvals and assignments. This is the role test-account item.
+- **Microphone:** used only after the user taps Talk. Driving mode is off by default and needs explicit consent.
+- **Face ID:** optional; Approve is gated, Reject and Pause never are.
+- **Account creation:** happens on the website, not in the app.
+
+## 6. CarPlay entitlement request (draft text for the founder to submit)
+
+> **Entitlement:** CarPlay voice-based conversation (`com.apple.developer.carplay-voice-based-conversation`).
+> **App:** Gravitre (`app.gravitre.mobile`).
+> **Use:** Gravitre lets a business owner talk to their AI agents hands-free while driving: ask what needs attention, hear short spoken answers, and pause or continue. CarPlay shows only the templates Apple allows for this category. No message bodies, lists of records or other on-screen content are shown while driving, and approvals are only counted while driving: none can be decided from the car, and they are saved for when the driver is parked.
+> **Status:** the native CarPlay scene is not built yet (phase 3). It follows the phone's Driving mode, which is behind a consent gate and off by default.
+
+(Copy stays within the founder's approved car designs. The two copy lines the founder flagged in `FRONT_007_DRIVING_AND_AUTOMOTIVE.md` are still open.)
+
+## 7. Open items before any submission
+
+| # | Item | Owner |
+|---|---|---|
+| O1 | Section 3's Core items: raw audio retention, speech provider, transcript retention, training use | Core |
+| O2 | **Account deletion.** App Store guideline 5.1.1(v) expects an account deletion path for apps with accounts. Today deletion is by email only and isn't reachable from the app. Decide between an in-app link to a deletion page and an in-app request | Founder / product, then Front (UI) and Core (API) |
+| O3 | **Privacy policy doesn't mention the microphone or voice recordings.** Stores check that the policy covers the data declared | Founder / legal |
+| O4 | `ACCESS_LOCAL_NETWORK` from Tauri: strip it or justify it | Front |
+| O5 | A build-number scheme for uploads | Front (release owner) |
+| O6 | Accounts, signing, TestFlight / Play internal testing, demo account | Founder (manual), then Front |
+| O7 | D6 locked-phone decision, before Driving can claim background audio | Founder and security |
