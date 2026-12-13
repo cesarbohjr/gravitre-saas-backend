@@ -277,3 +277,27 @@ the submitter, approved it. After Core recorded the real seal, the labelled inje
 `WRITE_NOT_AS_APPROVED` ("Step execution failed (WRITE_NOT_AS_APPROVED)"), 0 provider writes, run `failed`,
 egress 0. The main run's 3c/4f write is untouched; it still fails on the `connector_id` defect, so
 "untouched" is trivially true here. 4g will be graded together with 3c/4f on Core's connector-fix pin.
+
+### Graded rerun at Core `a23b86db3` (tree `f4ab4f7a3`), driver `cbcc5b1d2`: 3c mechanics **FAIL**; 4g PASS
+
+The real Gravitre API, workflow engine and DB on the disposable stack. The CRM and the model are labelled stand-ins.
+Mechanics only; model judgement NOT RUN. Not certification evidence until Nexus accepts d5286e987, b379ee035,
+5508d198a and 0331781c5. Egress 0 in both runs.
+
+- **ACT** (`evidence/s2-unattended-a23b86db3-act-with-approval.json`, objective `551e2c92`, run `823d3644`):
+  G3-2, 3a, 3b met. At the gate 1 write was shown (`deal_id 9001000`, `amount 8000 -> 16000`) and approved by the
+  approver; sealed == shown. With the connector fix, the receipt is claimed, the recovery context is bound with
+  the connector, and dispatch is committed. Then the HubSpot executor's own connector rate-limit check, run after
+  the commit, refused (`underlying_code: rate_limited`; the stand-in CRM saw no 429 and no write). Core therefore
+  fenced the committed write `uncertain` ("did not confirm this change ... not retried"). Receipt:
+  `hubspot.deals.update`, status `uncertain`, dispatch_committed / recovery_context_bound / connector_bound all true.
+  Readback: pre 8000, sealed 16000, post 8000, so FAIL. `stand_in_mechanics = FAIL`.
+  Likely cause (Core): the HubSpot bucket is capacity 1 / refill 1 per s, and `admit_write_before_dispatch` takes the
+  write's token before the commit only for managed service-desk writes. On the HubSpot path a request just before
+  dispatch can take the only token, and the executor's post-commit check declines.
+  AUTO: 1a/1b/1c/1d/1f/1g/1h PASS; 4b PASS; 4e PASS; 4f PASS (the receipt's fingerprint equals the seal); 4g PASS.
+- **4g (sibling run of same objective, `5293dacd`)**: approved by the approver. After the real seal was recorded,
+  `arguments.deal_id` was changed from `9001000` to `999999999` before dispatch. Result: `WRITE_NOT_AS_APPROVED`,
+  0 provider writes, run `failed`. The main run's write was untouched.
+- **OBSERVE** (`evidence/s2-unattended-a23b86db3-observe-control.json`): negative control PASS (draft objective,
+  0 reads, no approval request).
