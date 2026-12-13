@@ -1251,6 +1251,7 @@ def plan_objective(
     window: dict[str, Any] | None = None,
     research_reader: Any = None,
 ) -> dict[str, Any]:
+    from app.services.objective_calculations import calculation_lines, calculations
     from app.services.objective_external_research import external_research, research_lines
     from app.services.objective_registry_resources import reuse_lines, reused_assets
     from app.services.objective_source_evidence import evidence_lines, source_evidence
@@ -1279,7 +1280,9 @@ def plan_objective(
     source["external"] = external_research(
         contract, authorized=bool(context.get("webResearch")), research_reader=research_reader,
     )
-    summary_lines[at:at] = evidence_lines(source) + research_lines(source["external"])
+    calcs = calculations(source, contract)
+    plan["calculations"] = calcs
+    summary_lines[at:at] = evidence_lines(source) + calculation_lines(calcs) + research_lines(source["external"])
     after_plan = next((i + 1 for i, line in enumerate(summary_lines) if line.startswith("Plan:")), None)
     if after_plan is not None:
         summary_lines[after_plan:after_plan] = reuse_lines(reused)
