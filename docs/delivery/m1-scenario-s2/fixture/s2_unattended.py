@@ -139,7 +139,7 @@ def finish(message, code=0):
     submitted = OBJECTIVE.get("submitted_at")
     after = [r for r in requests if submitted and r.get("at", 0) >= submitted]
     evidence = {
-        "label": "LOCAL DISPOSABLE STACK; S2 planted fixture (synthetic CRM); not an M1 pass",
+        "label": os.environ.get("S2_LABEL") or "LOCAL DISPOSABLE STACK; S2 planted fixture (synthetic CRM); not an M1 pass",
         "backend_sha": backend_sha(), "as_of": snap["as_of"], "statement": STATEMENT,
         "observe_seconds": WAIT_S, "steps": steps,
         "prompts": {"user_messages_after_objective": 0},
@@ -240,21 +240,41 @@ oid = created.get("objectiveId")
 steps["G3-1_submit_objective"] = {"status": "done", "reason": f"objective {oid} saved"}
 
 # ---- G3-2: leave the product alone and watch for research reads and an approval request.
+# Approval requests are observed where the approver would see them: workflow runs in the requester's org
+# awaiting approval (the same rule the M1 journey uses). Progress is read as the requester would read it.
+reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org}
+
+
+def _awaiting(body):
+    return [r for r in ((body or {}).get("runs") or []) if r.get("status") in ("awaiting_approval", "pending_approval")
+            or r.get("approval_status") in ("pending", "awaiting", "required")]
+
+
 deadline = time.time() + WAIT_S
-progress = {}
+progress, runs = {}, {}
 while time.time() < deadline:
     _ok, progress = call("observe objective progress", http.get(f"/api/goals/objectives/{oid}/progress", headers=requester))
-    if isinstance(progress, dict) and (progress.get("awaitingApproval") or progress.get("approvalRequested")):
+    _ok, runs = call("observe approver runs list", http.get("/api/workflows/runs", headers=reviewer))
+    if _awaiting(runs if isinstance(runs, dict) else {}):
         break
     time.sleep(5)
+prog = progress if isinstance(progress, dict) else {}
+plan_steps = prog.get("plan") or []
+OBSERVED = {"objective_status": prog.get("status"), "metric": prog.get("metricKey"), "target": prog.get("target"),
+            "plan_steps": len(plan_steps), "revision_id": prog.get("revisionId"),
+            "plan_step_keys": [s.get("playKey") or s.get("key") for s in plan_steps if isinstance(s, dict)][:10],
+            "runs_in_org": len((runs or {}).get("runs") or []) if isinstance(runs, dict) else None}
+log.append({"call": "G3-2 observed state", **OBSERVED})
+print(json.dumps(log[-1], default=str)[:800])
 snap = state.snapshot()
 reads = [r for r in snap["requests"] if r.get("kind") == "read" and r.get("at", 0) >= OBJECTIVE["submitted_at"]
          and r.get("tenant") == "acme"]
-approval = isinstance(progress, dict) and (progress.get("awaitingApproval") or progress.get("approvalRequested"))
-if reads and approval:
+approval = bool(_awaiting(runs if isinstance(runs, dict) else {}))
+if reads and approval and len(plan_steps) >= 2:
     steps["G3-2_research_plan_request_approval"] = {"status": "done", "reason": f"{len(reads)} CRM reads; approval requested"}
     finish("REACHED: G3-2 (later steps need a driver extension once the product requests approval)", 0)
 steps["G3-2_research_plan_request_approval"] = {
     "status": "failed",
-    "reason": f"within {int(WAIT_S)}s: {len(reads)} CRM reads after submission; approval requested: {bool(approval)}"}
+    "reason": (f"within {int(WAIT_S)}s unattended: objective {OBSERVED['objective_status']}, {len(plan_steps)} plan steps, "
+               f"{len(reads)} CRM reads after submission, {OBSERVED['runs_in_org']} runs, approval requested: {approval}")}
 finish("FIRST_UNMET: G3-2_research_plan_request_approval", 2)
