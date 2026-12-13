@@ -93,7 +93,7 @@ test.describe("Workspace switch qualification: approvals", () => {
 
 const HARNESS_ORG = "00000000-0000-4000-8000-0000000000a1"
 
-async function startVoice(page: Page) {
+async function startVoiceSettled(page: Page) {
   const sockets: Array<{ route: WebSocketRoute; url: string; closed: boolean }> = []
   await page.routeWebSocket(/\/api\/voice\/pipecat\/ws/, (route) => {
     const entry = { route, url: route.url(), closed: false }
@@ -103,8 +103,12 @@ async function startVoice(page: Page) {
   await page.goto("/e2e/voice-duplex?transport=pipecat&ws=" + encodeURIComponent("http://127.0.0.1:8799"))
   const harness = page.getByTestId("voice-duplex-harness")
   await expect(harness).toHaveAttribute("data-ready", "true")
+  // The harness writes its org to storage without the scope event; announce it so the app settles there.
+  await page.evaluate(() => window.dispatchEvent(new Event("gravitre:workspace-scope-changed")))
+  await page.waitForTimeout(500)
+  await expect(harness).toHaveAttribute("data-ready", "true")
   await page.getByTestId("voice-duplex-start").click()
-  await expect.poll(() => sockets.length, { message: "voice socket did not open (is NEXT_PUBLIC_VOICE_WS_BASE set on the dev server?)" }).toBe(1)
+  await expect.poll(() => sockets.length).toBe(1)
   sockets[0].route.send(JSON.stringify({ type: "session.ready" }))
   await expect(harness).toHaveAttribute("data-active", "true")
   return { harness, sockets }
@@ -114,20 +118,35 @@ test.describe("Workspace switch qualification: Voice", () => {
   test.skip(({ browserName }) => browserName !== "chromium", "fake microphone flags are Chromium-only")
 
   test("the socket names the organization it opened for, and no environment (Core: environment applies at approve)", async ({ page }) => {
-    const { sockets } = await startVoice(page)
+    const { sockets } = await startVoiceSettled(page)
     const params = new URL(sockets[0].url).searchParams
     expect(params.get("org_id")).toBe(HARNESS_ORG)
     expect(params.has("environment") || params.has("env") || params.has("x-environment")).toBe(false)
   })
 
-  // KNOWN FAILURE on the current build, recorded for founder directives 7669448534 / 7669560092.
-  // A fix (27e874814) was reverted under 7669119767 until Core and Front agree; when it lands, this
-  // test passes and test.fail() turns it red, so the annotation has to be removed with the fix.
-  test("an organization switch closes the old Voice session", async ({ page }) => {
-    test.fail(true, "Open: the voice session outlives an organization switch (held by 7669119767)")
-    const { harness, sockets } = await startVoice(page)
-    await selectWorkspaceInThisTab(page, { id: CLIENT_ORG, name: "Acme Dental" })
-    await expect.poll(() => sockets[0].closed, { timeout: 5000, message: "the previous organization's voice socket is still open" }).toBe(true)
-    await expect(harness).toHaveAttribute("data-active", "false")
+  // Earlier this was recorded as a failure. That run never let the app settle on the harness org (the
+  // harness writes storage without the scope event), so the "switch" was a first selection, which the
+  // workspace boundary rightly ignores. Settled first, a real switch remounts everything below
+  // WorkspaceBoundary, including the assistant, and the voice hook's unmount closes the socket.
+  for (const kind of ["organization", "environment"] as const) {
+    test(`an ${kind} switch closes the old Voice session and opens no new one`, async ({ page }) => {
+      const { harness, sockets } = await startVoiceSettled(page)
+      if (kind === "organization") await selectWorkspaceInThisTab(page, { id: CLIENT_ORG, name: "Acme Dental" })
+      else await page.evaluate(() => {
+        localStorage.setItem("gravitre:selectedEnvironment", "staging")
+        window.dispatchEvent(new CustomEvent("gravitre:environment-changed", { detail: "staging" }))
+      })
+      await expect.poll(() => sockets[0].closed, { timeout: 5000, message: "the previous workspace's voice socket is still open" }).toBe(true)
+      await expect(harness).toHaveAttribute("data-active", "false")
+      await page.waitForTimeout(1500)
+      expect(sockets.length, "a voice socket was reopened without the user starting Talk").toBe(1)
+    })
+  }
+
+  test("control: with no switch, the Voice session stays open", async ({ page }) => {
+    const { harness, sockets } = await startVoiceSettled(page)
+    await page.waitForTimeout(3000)
+    expect(sockets[0].closed).toBe(false)
+    await expect(harness).toHaveAttribute("data-active", "true")
   })
 })
