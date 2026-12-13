@@ -23,7 +23,7 @@ This is preparation only. No App Store Connect, Play Console, TestFlight, signin
 | Face ID (`NSFaceIDUsageDescription`), `USE_BIOMETRIC` / `USE_FINGERPRINT` | iOS, Android | Optional lock before sending an approval | iOS: "Gravitre asks for Face ID before it sends an approval, so only you can approve from this iPhone." |
 | `MODIFY_AUDIO_SETTINGS`, `BLUETOOTH` (API ≤ 30) | Android | Driving mode routes audio to the car, a headset or the speaker | Added by the audio-session plugin |
 | `INTERNET` | Android | All app data comes from Gravitre's backend | — |
-| `ACCESS_LOCAL_NETWORK` | Android, debug builds only | Not used by Gravitre's code. Tauri 2.13.0 declares it only in its Android library's debug source set (`mobile/android/src/debug/AndroidManifest.xml`), so `tauri android dev` can load the frontend from the dev server on the local network under Android 17 (API 37). Its main manifest is empty, so release builds do not inherit it | **Decided (Front):** keep it, no `tools:node="remove"`. Not declared to the stores. Still to confirm on the first release build: aapt2 shows no `ACCESS_LOCAL_NETWORK` (needs the release build, which waits on signing approval) |
+| `ACCESS_LOCAL_NETWORK` | Android, debug builds only | Not used by Gravitre's code. Tauri 2.13.0 declares it only in its Android library's debug source set (`mobile/android/src/debug/AndroidManifest.xml`), so `tauri android dev` can load the frontend from the dev server on the local network under Android 17 (API 37). Its main manifest is empty, so release builds do not inherit it | **Decided (Front), source review only:** keep it, no `tools:node="remove"`. Not declared to the stores. This is not package acceptance: attach the permission inventory (`aapt2 dump permissions`) from the first authorized release APK/AAB. No debug permission is removed, and no signing or submission starts for this check |
 | Background audio (iOS `UIBackgroundModes: audio`) | iOS | Not requested. Driving on a locked phone needs it | Waits on decision D6 (founder and security) |
 
 ## 3. Data inventory, from the code
@@ -49,6 +49,8 @@ This is preparation only. No App Store Connect, Play Console, TestFlight, signin
 4. How an account and its data are deleted, and how long that takes.
 
 ## 4. Draft privacy answers (to finalize once section 3's Core items are answered)
+
+Answers that depend on O1 (retention and provider practices), O2 (account deletion) or O3 (public disclosure) are **unverified dependencies, not final store answers** (directive 7664610790).
 
 **Apple App Privacy ("nutrition label")**
 - **Tracking:** No.
@@ -84,10 +86,10 @@ This is preparation only. No App Store Connect, Play Console, TestFlight, signin
 
 | # | Item | Owner |
 |---|---|---|
-| O1 | Section 3's Core items: raw audio retention, speech provider, transcript retention, training use | Core |
-| O2 | **Account deletion.** App Store guideline 5.1.1(v) expects an account deletion path for apps with accounts. Today deletion is by email only and isn't reachable from the app. Decide between an in-app link to a deletion page and an in-app request | Founder / product, then Front (UI) and Core (API) |
-| O3 | **Privacy policy doesn't mention the microphone or voice recordings.** Stores check that the policy covers the data declared | Founder / legal |
-| O4 | `ACCESS_LOCAL_NETWORK` from Tauri: strip it or justify it | Front. Decided 2026-12-13: debug-only (Tauri's debug source set), nothing to strip; confirm with aapt2 on the first release build |
+| O1 | Section 3's Core items: raw audio retention, speech provider, transcript retention, training use. **Unverified dependency, not a final store answer.** No Core answer recorded; queued with Core behind the M1 patch | Core |
+| O2 | **Account deletion.** App Store guideline 5.1.1(v) expects an account deletion path for apps with accounts. Today deletion is by email only and isn't reachable from the app. Decide between an in-app link to a deletion page and an in-app request. **Unverified dependency, not a final store answer.** Evidence as it stands at `e3bb18ad8`: `apps/web/app/(marketing)/privacy/page.tsx`, "Data Retention": "You may request deletion of your account and associated data at any time by contacting us at privacy@gravitre.app." Neither `apps/mobile/src` nor `apps/desktop/src` links to the privacy page or a deletion path. No account-deletion endpoint found under `backend/app/api`. Routes and copy unchanged | Founder / product, then Front (UI) and Core (API) |
+| O3 | **Privacy policy doesn't mention the microphone or voice recordings.** Stores check that the policy covers the data declared. **Unverified dependency, not a final store answer.** Evidence: `apps/web/app/(marketing)/privacy/page.tsx` ("Last updated: April 1, 2026") has no microphone, voice, audio or recording wording. Copy unchanged; no policy or public copy change by Front | Founder / legal |
+| O4 | `ACCESS_LOCAL_NETWORK` from Tauri: strip it or justify it | Front. Source review 2026-12-13: debug-only (Tauri's debug source set), nothing to strip. Package acceptance is separate and open: the permission inventory from the first authorized release APK/AAB |
 | O5 | **Decided (Front, 2026-12-13):** build numbers follow the app version, with no separate counter. Tauri derives Android `versionCode` = major × 1,000,000 + minor × 1,000 + patch (`tauri-utils` `AndroidConfig.version_code` default), and iOS uses the version. Every store upload bumps at least the patch in `src-tauri/tauri.conf.json`, which keeps both stores' numbers rising. Tauri's `autoIncrementVersionCode` is not used: it needs `tauri.properties` committed and changed on every build. Hard limit: `versionCode` ≤ 2,100,000,000, so major ≤ 2099. No config change | Front (release owner): done |
 | O6 | Accounts, signing, TestFlight / Play internal testing, demo account | Founder (manual), then Front |
 | O7 | D6 locked-phone decision, before Driving can claim background audio | Founder and security |
