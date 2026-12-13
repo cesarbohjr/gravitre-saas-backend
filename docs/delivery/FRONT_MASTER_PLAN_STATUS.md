@@ -201,5 +201,5 @@ These are the findings of the earlier read-only audit of `/ai` and web Voice, re
 | 8. Cancelled or partial voice replies stored as ordinary replies | Fixed | "Interrupted" note in the transcript (`3ab540257`). The HTTP stream marks a cut-off reply as truncated (`d7fa3cc8e`). The Pipecat socket-close fallback still commits as not cancelled: owner Algo (transport) |
 | HTTP voice turn: no handling of body errors | Fixed | `d7fa3cc8e` |
 | Execution card shows success when the lifecycle disagrees | Fixed | `3ab540257` |
-| Voice orb can show a stale text-mode label | **Open** | `chat-agent-status.ts` guard only covers text streaming |
+| Voice orb can show a stale text-mode label | **Fixed** | `voiceActivityLabel()` in `chat-agent-status.ts` drops leftover text-turn labels ("Done…", "Running the requested action…"); the orb falls back to "<agent> is replying" and presence to "Working on it…". `voice-activity-label.test.ts` 6 tests, 6 failed before the fix |
 | Environment switch without reload: voice socket and approve POST carry no scope | **Open** | Needs a scoped-request decision with Core. Org switches reload the page |

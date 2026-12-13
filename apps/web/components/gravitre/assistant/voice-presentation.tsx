@@ -29,6 +29,7 @@
  */
 
 import { useEffect, useRef, useState } from "react"
+import { voiceActivityLabel } from "@/lib/chat-agent-status"
 import { Mic, MicOff, Minimize2, Volume2, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { VoicePresenceState } from "@/components/gravitre/assistant/voice-session-presence"
@@ -362,7 +363,7 @@ export function resolveVoiceOrbCopy({
         subtitle: `${agentLabel} can't hear you — tap the mic to unmute`,
       }
     case "replying": {
-      const status = activityLabel?.trim() || `${agentLabel} is replying`
+      const status = voiceActivityLabel(activityLabel) || `${agentLabel} is replying`
       return { phase, label: status, subtitle: status }
     }
     case "listening":

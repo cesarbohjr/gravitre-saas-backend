@@ -25,6 +25,7 @@
  */
 
 import { motion, useReducedMotion } from "framer-motion"
+import { voiceActivityLabel } from "@/lib/chat-agent-status"
 import { AlertCircle, CreditCard, Maximize2, Mic } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
@@ -116,7 +117,7 @@ export function VoiceSessionPresence({
       : isUnderstanding
         ? "Understanding…"
         : isThinking
-          ? activityLabel || "Working on it…"
+          ? voiceActivityLabel(activityLabel) || "Working on it…"
           : isSpeaking
             ? agentLabel
             : "Voice mode on"
