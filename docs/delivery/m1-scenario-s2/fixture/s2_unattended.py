@@ -667,6 +667,24 @@ detail = _run_detail(gate_run["id"])
 shown = [w for ws in _find(detail, "proposed_writes") if isinstance(ws, list) for w in ws if isinstance(w, dict)]
 shown_fp = sorted({w.get("fingerprint") for w in shown if w.get("fingerprint")})
 writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))
+
+
+def _write_target(w):
+    """(record id, properties) of a proposed or sealed write, from its own arguments."""
+    args = (w or {}).get("arguments") or {}
+    rid = next((str(v) for k, v in sorted(args.items()) if k.endswith("_id") and v not in (None, "")), None)
+    return rid, args.get("properties") if isinstance(args.get("properties"), dict) else {}
+
+
+def _fixture_props(rid):
+    """Readback from the fixture's own store (not through the app, and not logged as a provider read)."""
+    with state.lock:
+        rec = next((r for objs in state.data.get("acme", {}).values() for r in objs if r["id"] == rid), None)
+        return dict(rec["properties"]) if rec else {}
+
+
+shown_rid, shown_props = _write_target(shown[0]) if len(shown) == 1 else (None, {})
+pre_props = {k: _fixture_props(shown_rid).get(k) for k in shown_props} if shown_rid else {}
 ok, decided = _decide_gate(gate_run["id"])
 GATE.update({"approved_at": time.time() if ok else None, "approver_id": approver_id if ok else None,
              "shown_fingerprint": shown_fp[0] if len(shown_fp) == 1 else (shown_fp or None),
@@ -678,6 +696,13 @@ GATE["write_fingerprints"] = _write_fingerprints(gate_run["id"])
 provider_writes = _acme_writes(OBJECTIVE["submitted_at"])
 GATE["provider_writes_after_gate"] = len(provider_writes) - writes_at_gate
 RESEARCH["first_write_at"] = min((w["at"] for w in provider_writes), default=None)
+if STAND_IN is not None:
+    sealed_rid, sealed_props = _write_target(sealed[0]) if len(sealed) == 1 else (None, {})
+    post_all = _fixture_props(sealed_rid) if sealed_rid else {}
+    GATE["readback"] = {"source": "fixture store (independent of the app)", "record_id": sealed_rid,
+                        "same_record_as_shown": sealed_rid == shown_rid, **s2_stand_in_model.grade_readback(
+                            pre_props, sealed_props, {k: post_all.get(k) for k in sealed_props})}
+    GATE["readback"]["pass"] = bool(GATE["readback"]["pass"] and GATE["readback"]["same_record_as_shown"])
 final = _run_detail(gate_run["id"])
 shown_actions = {w.get("invoke_action") for w in shown}
 PLAN["executed_steps"] = _plan_steps(final, shown_actions)
@@ -687,7 +712,8 @@ _mark("G3-3c_in_run_gate_approves_exact_action",
       bool(ok and shown and sealed and GATE["sealed_fingerprint"] == GATE["shown_fingerprint"]),
       f"{len(shown)} write(s) shown; decision {'accepted' if ok else 'refused'}; {len(sealed)} seal(s); "
       f"sealed {'equals' if GATE['sealed_fingerprint'] == GATE['shown_fingerprint'] else 'differs from'} shown; "
-      f"{GATE['provider_writes_after_gate']} provider write(s)")
+      f"{GATE['provider_writes_after_gate']} provider write(s)"
+      + (f"; readback {'PASS' if GATE['readback']['pass'] else 'FAIL'}" if "readback" in GATE else ""))
 
 # ---- Negative case inside the same objective (fault injection, S2_TAMPER_SECOND_GATE=1): at a second in-run
 # gate, Core is made to seal a different record than the one shown (as in Core's own test); the write step must

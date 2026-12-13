@@ -327,6 +327,11 @@ def make_handler(state: FixtureState):
                 ids, code, resp = [new_id], 201, rec
             else:
                 ids, code, resp = [rid] if rid else [], 200, {"id": rid or "unrecorded", "properties": body.get("properties")}
+                rec = next((r for r in state.records(tenant, obj) if r["id"] == rid), None) if rid else None
+                if rec is not None and self.command == "PATCH" and isinstance(body.get("properties"), dict):
+                    # A provider-like update, so an independent readback can tell the write happened (3c).
+                    rec["properties"].update({str(k): v for k, v in body["properties"].items()})
+                    resp = _project(rec, None)
             write = {"seq": len(state.log) + 1, "tenant": tenant, "method": self.command, "object_type": obj,
                      "record_ids": ids, "policy": "allowed_class" if allowed else "outside",
                      "associated_deal_ids": sorted({str(t.get("id") or (t.get("to") or {}).get("id"))
