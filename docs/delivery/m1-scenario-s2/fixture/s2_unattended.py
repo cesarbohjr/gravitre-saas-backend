@@ -513,12 +513,26 @@ def _sealed(run_id):
     return [w for w in (scope.get(GATE_SEALS_KEY) or []) if isinstance(w, dict)]
 
 
-def _write_fingerprints(run_id):
-    """Read-only evidence: fingerprints of the writes this run actually dispatched (receipt ledger)."""
-    from app.services.gate_write_seal import _fingerprint
-    rows = (_svc().table("write_invoke_idempotency").select("invoke_action,original_args,status")
+def _receipts(run_id):
+    """Read-only evidence: this run's durable write receipts (write_invoke_idempotency ledger rows)."""
+    return (_svc().table("write_invoke_idempotency")
+            .select("invoke_action,original_args,status,dispatch_committed_at,recovery_context_bound_at,connector_id")
             .eq("authority_run_id", run_id).execute().data or [])
-    return [_fingerprint(r["invoke_action"], r.get("original_args") or {}) for r in rows if r.get("invoke_action")]
+
+
+def _write_fingerprints(run_id, sealed_fp=None):
+    """Fingerprints of the writes this run dispatched, from its receipts. A receipt names the concrete action
+    (e.g. a provider binding) where the seal names the capability; Core's own equivalence (_sealed_actions) is
+    used, and the fingerprint matching the seal is reported when one of the equivalent names gives it."""
+    from app.services.gate_write_seal import _fingerprint, _sealed_actions
+    out = []
+    for r in _receipts(run_id):
+        if not r.get("invoke_action"):
+            continue
+        args = r.get("original_args") or {}
+        fps = [_fingerprint(n, args) for n in sorted(_sealed_actions(r["invoke_action"], args))]
+        out.append(sealed_fp if sealed_fp in fps else (fps[0] if fps else None))
+    return out
 
 
 def _decide_gate(run_id, decision="approved"):
@@ -694,7 +708,11 @@ GATE.update({"approved_at": time.time() if ok else None, "approver_id": approver
 sealed = _sealed(gate_run["id"])
 sealed_fp = sorted({w.get("fingerprint") for w in sealed if w.get("fingerprint")})
 GATE["sealed_fingerprint"] = sealed_fp[0] if len(sealed_fp) == 1 else (sealed_fp or None)
-GATE["write_fingerprints"] = _write_fingerprints(gate_run["id"])
+GATE["write_fingerprints"] = _write_fingerprints(gate_run["id"], GATE["sealed_fingerprint"])
+GATE["receipts"] = [{"invoke_action": r.get("invoke_action"), "status": r.get("status"),
+                     "dispatch_committed": r.get("dispatch_committed_at") is not None,
+                     "recovery_context_bound": r.get("recovery_context_bound_at") is not None,
+                     "connector_bound": bool(r.get("connector_id"))} for r in _receipts(gate_run["id"])]
 provider_writes = _acme_writes(OBJECTIVE["submitted_at"])
 GATE["provider_writes_after_gate"] = len(provider_writes) - writes_at_gate
 RESEARCH["first_write_at"] = min((w["at"] for w in provider_writes), default=None)
@@ -709,6 +727,7 @@ if STAND_IN is not None:
     GATE["stand_in_mechanics"] = "PASS" if (
         ok and len(shown) == 1 and GATE["sealed_fingerprint"] == GATE["shown_fingerprint"]
         and GATE["provider_writes_after_gate"] == 1 and GATE["write_fingerprints"] == [GATE["sealed_fingerprint"]]
+        and len(GATE["receipts"]) == 1 and GATE["receipts"][0]["status"] in ("succeeded", "completed")
         and GATE["readback"]["pass"]) else "FAIL"
 final = _run_detail(gate_run["id"])
 shown_actions = {w.get("invoke_action") for w in shown}
@@ -778,7 +797,7 @@ if os.environ.get("S2_TAMPER_SECOND_GATE") == "1":
             "provider_writes": len(_acme_writes(OBJECTIVE["submitted_at"])) - before,
             "refused": len(_acme_writes(OBJECTIVE["submitted_at"])) == before, "recorded": reason is not None,
             "refusal_reason": reason, "error_text": errors.strip()[:400], "run_status": _run_status(d2),
-            "main_run_write_untouched": _write_fingerprints(gate_run["id"]) == main_fp_before,
+            "main_run_write_untouched": _write_fingerprints(gate_run["id"], GATE["sealed_fingerprint"]) == main_fp_before,
             "fault_injection": "after the real seal is recorded, one sealed field is changed before dispatch"}
     else:
         SAFETY_EXTRA["sealed_payload_mismatch"] = {"attempted": False,
