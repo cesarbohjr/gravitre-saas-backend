@@ -24,6 +24,14 @@ from app.workflows.graph_model import GraphValidationError
 APPROVED_GATE = {"approved": True, "decision": "approved", "comment": None, "approval_context": {}}
 
 
+@pytest.fixture(autouse=True)
+def _gate_records(monkeypatch):
+    """The resume's gate step-row write; tested on its own in test_gov_q1_gate_records."""
+    recorder = MagicMock()
+    monkeypatch.setattr(rt, "_record_gate_decision", recorder)
+    return recorder
+
+
 def _node(nid: str, kind: str = "connector", **extra) -> dict:
     node = {"id": nid, "node_type": kind, "name": nid}
     if kind == "connector":
@@ -181,7 +189,7 @@ def test_forged_branch_not_taken_on_an_earlier_node_cannot_skip_a_later_gate():
         _bind(_run("paused", definition, checkpoint, []), operator_pause=True)
     honest = _checkpoint(definition, "write", {"s1": {"passthrough": True, "node_type": "source"},
                                                "gate": APPROVED_GATE}, pause_reason="operator_interrupt")
-    _bind(_run("paused", definition, honest, []), operator_pause=True)
+    _bind(_run("paused", definition, honest, [_step("gate", APPROVED_GATE)]), operator_pause=True)
 
 
 def test_gate_on_an_untaken_branch_cannot_carry_an_approval():
@@ -241,12 +249,13 @@ def test_earlier_gate_rejection_is_carried_only_under_the_approved_skip_policy()
     rejected = {"approved": False, "decision": "rejected", "comment": None, "approval_context": {}}
     checkpoint = _checkpoint(definition, "write", {"gate": rejected}, skipped=["gate"],
                              pause_reason="operator_interrupt")
+    row = [_step("gate", rejected, "skipped")]
     with pytest.raises(GraphValidationError):
-        _bind(_run("paused", definition, checkpoint, []), operator_pause=True)
+        _bind(_run("paused", definition, checkpoint, row), operator_pause=True)
     definition["graph"]["nodes"][0]["config"] = {"on_reject": "skip"}
     checkpoint = _checkpoint(definition, "write", {"gate": rejected}, skipped=["gate"],
                              pause_reason="operator_interrupt")
-    _bind(_run("paused", definition, checkpoint, []), operator_pause=True)
+    _bind(_run("paused", definition, checkpoint, row), operator_pause=True)
 
 
 def test_skipped_list_may_name_only_verified_skips():

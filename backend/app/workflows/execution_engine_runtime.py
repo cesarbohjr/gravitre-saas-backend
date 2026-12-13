@@ -142,6 +142,9 @@ def _node_policy(node: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_GATE_STEP_TYPE = "approval_gate"
+
+
 def _is_approval_node(node: dict[str, Any]) -> bool:
     node_type = str(node.get("node_type") or node.get("type") or "")
     return node_type in _APPROVAL_NODE_TYPES or bool(node.get("has_approval_gate"))
@@ -570,7 +573,8 @@ def _save_checkpoint(
     paused_at_node: str,
     batch_index: int,
     approval_context: dict[str, Any],
-) -> None:
+) -> bool:
+    """Save the approval checkpoint and move the run to awaiting approval; False if it was not running."""
     _save_graph_checkpoint(
         ctx,
         paused_at_node=paused_at_node,
@@ -579,7 +583,60 @@ def _save_checkpoint(
     )
     # Conditional: an approver can only claim the run once it is awaiting approval,
     # and nothing later rewrites the status over that claim (GOV-Q1 #7).
-    try_transition_run(ctx.client, ctx.run_id, ctx.org_id, RUN_STATUS_RUNNING, RUN_STATUS_AWAITING_APPROVAL)
+    return bool(
+        try_transition_run(ctx.client, ctx.run_id, ctx.org_id, RUN_STATUS_RUNNING, RUN_STATUS_AWAITING_APPROVAL)
+    )
+
+
+def _run_status(ctx: _GraphRunContext) -> str:
+    rows = (ctx.client.table("workflow_runs").select("status").eq("id", ctx.run_id).eq("org_id", ctx.org_id)
+            .limit(1).execute().data or [])
+    return str(rows[0].get("status") or "") if rows else ""
+
+
+def _halt_after_lost_approval_claim(ctx: _GraphRunContext, gate: str, batch_index: int) -> str:
+    """The approval halt found the run no longer running (GOV-Q1 round 2 B).
+
+    An admin pause that landed between the interrupt check and the approval
+    checkpoint leaves the run paused. Its checkpoint becomes the operator-pause
+    halt's own, without the gate's waiting marker, so the pause resume reaches the
+    gate again and opens a fresh approval. Any other status is left as it is.
+    """
+    status = _run_status(ctx)
+    if status == RUN_STATUS_PAUSED:
+        with ctx.lock:
+            ctx.node_outputs.pop(gate, None)
+        _save_graph_checkpoint(ctx, paused_at_node=gate, batch_index=batch_index, pause_reason="operator_interrupt")
+        return RUN_STATUS_PAUSED
+    logger.warning("approval_halt_lost_claim run_id=%s gate=%s status=%s", ctx.run_id, gate, status)
+    return RUN_STATUS_CANCELLED if status == RUN_STATUS_CANCELLED else RUN_STATUS_FAILED
+
+
+def _record_gate_decision(ctx: _GraphRunContext, gate: str, decision: dict[str, Any], *, skipped: bool) -> None:
+    """Write the gate's decision as a settled step row (GOV-Q1 round 2 A).
+
+    This is the durable record a later checkpoint that carries the decision is
+    checked against (``_verify_carried_state``), the same record carried step
+    outputs are held to. Called only after the resume claim, so one resume writes it.
+    """
+    node = ctx.graph.nodes_by_id[gate]
+    step_def = _node_to_step(node, ctx.graph.nodes_by_id, ctx.edge_dicts)
+    step_type = str(step_def["type"]) if step_def else _GATE_STEP_TYPE
+    now = datetime.now(timezone.utc).isoformat()
+    step_uuid = _start_step_row(ctx, step_id=gate, step_index=ctx.step_index,
+                                step_name=str(node.get("name") or node.get("title") or gate),
+                                step_type=step_type, started_at=now)
+    update_step(client=ctx.client, step_uuid=step_uuid,
+                status=STEP_STATUS_SKIPPED if skipped else STEP_STATUS_COMPLETED,
+                input_snapshot={}, output_snapshot=decision, completed_at=now)
+    ctx.step_index += 1
+
+
+def _gate_record_failed(ctx: _GraphRunContext, exc: Exception) -> tuple[str, list[dict], list[str], bool]:
+    logger.error("gate_decision_record_failed run_id=%s error=%s", ctx.run_id, exc)
+    message = "Approval decision could not be recorded"
+    return _finalize_run(ctx, final_status=RUN_STATUS_FAILED, errors=[message], run_error_message=message,
+                         rate_limited=False)
 
 
 def _skip_untaken_branch_node(
@@ -1357,8 +1414,11 @@ def _verify_carried_state(
     recorded = _recorded_step_outputs(run)
     skipped_set = {str(node) for node in skipped}
     allowed = {node for batch in batches[: batch_index + 1] for node in batch} - {paused_at}
+    required = {node for batch in batches[:batch_index] for node in batch}
     carried = {str(node) for node in outputs} - {paused_at}
-    if not carried <= allowed or not skipped_set <= carried:
+    # Every node of an earlier batch ran before the halt, so each must be carried:
+    # leaving an earlier gate out would resume past it unapproved.
+    if not carried <= allowed or not required <= carried or not skipped_set <= carried:
         raise GraphValidationError(_UNTRUSTED_RESUME)
     verified: dict[str, Any] = {}
     for idx, batch in enumerate(batches[: batch_index + 1]):
@@ -1368,15 +1428,19 @@ def _verify_carried_state(
             output = outputs.get(node_id)
             node = approved.nodes_by_id[node_id]
             untaken = _graph.untaken_branch_reason(approved, node_id, verified, ())
-            if node_id in recorded:
+            if _is_approval_node(node) and untaken is None:
+                # A decided gate carries only the decision its resume recorded as a step row.
+                status, snapshot = recorded.get(node_id, ("", None))
+                expected = STEP_STATUS_SKIPPED if node_id in skipped_set else STEP_STATUS_COMPLETED
+                ok = (idx < batch_index and status == expected and _same_json(output, snapshot)
+                      and _gate_decision_carried(approved, node_id, output, skipped_set))
+            elif node_id in recorded:
                 status, snapshot = recorded[node_id]
                 ok = _same_json(output, snapshot) and (
                     node_id not in skipped_set or status == STEP_STATUS_SKIPPED
                 )
             elif untaken is not None:
                 ok = _same_json(output, untaken) and node_id in skipped_set
-            elif _is_approval_node(node):
-                ok = idx < batch_index and _gate_decision_carried(approved, node_id, output, skipped_set)
             elif _node_to_step(node, approved.nodes_by_id, _graph.graph_edge_dicts(approved)) is None:
                 ok = node_id not in skipped_set and _same_json(
                     output, {"passthrough": True, "node_type": node.get("node_type")}
@@ -1485,7 +1549,9 @@ def _run_graph_batches(
                 rate_limited = True
             if outcome.halt == "awaiting_approval":
                 approval_context = json.loads(outcome.error or "{}")
-                _save_checkpoint(ctx, paused_at_node=outcome.node_id, batch_index=batch_idx, approval_context=approval_context)
+                if not _save_checkpoint(ctx, paused_at_node=outcome.node_id, batch_index=batch_idx,
+                                        approval_context=approval_context):
+                    return _halt_after_lost_approval_claim(ctx, outcome.node_id, batch_idx), errors, rate_limited
                 return RUN_STATUS_AWAITING_APPROVAL, errors, rate_limited
             if outcome.halt == "paused":
                 # The pause request already moved the run running -> paused before the
@@ -1825,6 +1891,10 @@ def resume_workflow_graph(
         }
         if on_reject == "skip":
             ctx.skipped_nodes.append(str(paused_at))
+            try:
+                _record_gate_decision(ctx, str(paused_at), ctx.node_outputs[str(paused_at)], skipped=True)
+            except Exception as exc:  # noqa: BLE001 - the decision must not be carried unrecorded
+                return _gate_record_failed(ctx, exc)
             merge_run_parameters(client, run_id, {_CHECKPOINT_KEY: None, "paused_at_node": None})
             final_status, errors, rate_limited = _run_graph_batches(ctx, batches, start_batch=batch_index + 1)
             return _finalize_run(ctx, final_status=final_status, errors=errors, run_error_message=errors[0] if errors else None, rate_limited=rate_limited)
@@ -1861,6 +1931,10 @@ def resume_workflow_graph(
         "comment": comment,
         "approval_context": approval_context,
     }
+    try:
+        _record_gate_decision(ctx, str(paused_at), ctx.node_outputs[str(paused_at)], skipped=False)
+    except Exception as exc:  # noqa: BLE001 - the decision must not be carried unrecorded
+        return _gate_record_failed(ctx, exc)
     merge_run_parameters(client, run_id, {_CHECKPOINT_KEY: None, "paused_at_node": None, "approval_context": None})
 
     final_status, errors, rate_limited = _run_graph_batches(

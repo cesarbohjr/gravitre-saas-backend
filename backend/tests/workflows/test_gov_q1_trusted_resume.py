@@ -60,6 +60,14 @@ DEFINITION = {
 APPROVED_GATE = {"approved": True, "decision": "approved", "comment": None, "approval_context": {}}
 
 
+@pytest.fixture(autouse=True)
+def _gate_records(monkeypatch):
+    """The resume's gate step-row write; tested on its own in test_gov_q1_gate_records."""
+    recorder = MagicMock()
+    monkeypatch.setattr(rt, "_record_gate_decision", recorder)
+    return recorder
+
+
 def _runtime_output(graph, node_id: str) -> dict:
     """What the runtime holds for a node that ran: its step output, or a gate's decision."""
     return dict(APPROVED_GATE) if rt._is_approval_node(graph.nodes_by_id[node_id]) else {"ok": True}
@@ -91,10 +99,10 @@ def _honest_steps(definition: dict, paused_at: object) -> list[dict]:
     if paused_at not in graph.nodes_by_id:
         return []
     done = [nid for batch in batches[: rt._batch_index_for_node(batches, paused_at)] for nid in batch]
+    # A gate that was decided has the decision row its resume wrote (GOV-Q1 round 2 A).
     return [
-        {"step_id": nid, "step_index": i, "status": "completed", "output_snapshot": {"ok": True}}
+        {"step_id": nid, "step_index": i, "status": "completed", "output_snapshot": _runtime_output(graph, nid)}
         for i, nid in enumerate(done)
-        if not rt._is_approval_node(graph.nodes_by_id[nid])
     ]
 
 
