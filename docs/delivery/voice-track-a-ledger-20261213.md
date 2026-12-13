@@ -241,7 +241,7 @@ Results:
 | Test tier | 21/21 | — |
 | Held stack `b541a448` | 21/21 | 12 passed, 0 failed |
 
-Still not covered at the browser tier: STT fallback (needs a non-Flux route). Reconnect is covered in the next section.
+Still not covered at the browser tier: the STT fallback provider itself (needs a non-Flux route). Reconnect is covered in the next section, and STT failure mid-session in the held slice C section.
 
 ## V2/V4 reconnect after a mid-reply drop (provider-free)
 
@@ -284,9 +284,40 @@ Limits (not a pass on these):
 - **Audio binding is unverified.** The decision reports `audio_binding: unverified` on both heads: some reply audio was credited without the reply's stamp. Strict generation binding is only on for production TTS or `strict_injected_tts_generation`. Under the directive, this control does **not** certify the cut. It proves only that stored and recalled history follows the browser's reported playback.
 - **Clean close.** The drop is a socket close from the browser toggle, not a network partition.
 
+## STT failure mid-session: held slice C (runtime candidate, not on development)
+
+Finding, reproduced provider-free on the production pipeline builder. When the STT becomes permanently unusable, as a provider STT does when its socket drops for good:
+- Pipecat's default unusable-processor policy is CONTINUE, so the pipeline keeps running around the dead STT.
+- The socket stays open, and the browser's audio keeps arriving (192 KB over 6 s) with nothing transcribed.
+- `runner.run` never raises, so the router's Nova-3 fallback is never reached. That fallback only covers failures before the session runs. Pipecat's cancel tears the transport down and closes the socket, so a same-socket fallback after a mid-session failure is not possible as built.
+- The browser receives only Pipecat's RTVI-shaped error, `{"type":"error","data":{"error":…,"fatal":false}}`. The client reads a top-level `error`, so it shows the generic "Voice session failed". It treats the error as retryable and waits for a close that never comes, so its reconnect ladder never runs.
+
+Slice C (`070d70cd`, held branch only):
+- On an unusable-STT pipeline error, the session sends one top-level error with the non-terminal class `stt_unavailable`, then cancels the task.
+- The cancel closes the socket, so the browser reconnects.
+- Other processors are unchanged.
+
+Evidence:
+
+| Check | Result |
+|---|---|
+| `test_stt_liveness_harness.py` (subprocess, harness mode `stt_unusable`) with only the pipeline change reverted | Red: no classed error, socket held open |
+| Same test with slice C | Green: one `stt_unavailable` error, server close, runner returned, no model run, no egress |
+| Negative control in the same file (healthy scripted turn) | No error and no close |
+| Voice unit suite (`tests/services/pipecat_voice` + PCM recovery) | 1743 passed, 1 skipped |
+| Scenario + render + liveness subprocess tests | 57 passed |
+| Browser default guard + 8 turn controls | 13 passed, 0 failed |
+| Lint | Pipeline findings equal the base set; the new test file is clean |
+
+Not covered (owed):
+- **Reconnect lands on Flux again.** The next socket starts on Flux. Whether a reconnect after `stt_unavailable` should start on the fallback provider is a design decision for the coordinator. Making it so needs a client-visible hint or a server-side memory.
+- **TTS failure.** A dead TTS is not covered. It leaves a session that hears but cannot speak.
+- **Client display.** The browser still shows Pipecat's RTVI error alongside the classed one. That is client code, owned by Front.
+- **Not verified live.** A real Deepgram drop and real Flux reconnect behaviour need live use, which needs approval.
+
 ## What remains untested or owed
 
-- Core's look at the two Voice-authored deltas on the held stack (`|=` follow-up, harness union); coordinator landing decision.
+- Core's review of held slice C (`070d70cd`). Core reviewed the earlier deltas with no objection (#638 7669012939). Coordinator landing decision.
 - V0: hosted effective configuration (only a live session's `session.ready` can say), and an independent review of this ledger.
 - V1–V2: the browser-tier turn controls above are green on fixtures. Still owed: an independent review, and the same controls with real Flux timing (needs live-use approval). The browser guard is still red on the two held-candidate failures.
 - V3: signed-in browser/PCM → Core on the combined build (Core/Nexus joined gate).
