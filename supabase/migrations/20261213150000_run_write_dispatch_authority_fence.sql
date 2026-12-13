@@ -9,17 +9,45 @@
 --   3. the stored required_approvals is below the org's current policy for this run.
 -- Roles that hold approve_writes and the current required count are resolved by the application
 -- from the same settings object it sends (p_role_settings); the function refuses if the
--- workspace's role settings changed meanwhile, as claim_objective_run does. Membership and
--- approval rows are read FOR SHARE, so a concurrent removal or demotion either lands before
--- this check (refused) or after the commit (the write was already authorized).
+-- workspace's role settings (the role matrix and approvalRules in organizations.settings)
+-- changed meanwhile, as claim_objective_run does. Rows in approval_policies are not part of that
+-- comparison: a tightened approval_policies row is caught by check 3 (the stored count is below
+-- what the app resolved), not by the settings comparison. Membership and approval rows are read
+-- FOR SHARE, so a concurrent removal or demotion either lands before this check (refused) or
+-- after the commit (the write was already authorized).
+--
+-- The function trusts the app-supplied p_capable_roles and p_required_approvals (only
+-- service_role can call it, so this adds no privilege); it does not re-derive them. The policy's
+-- approver_roles and an Objective run's distinct-reviewer rule are checked at claim, not here.
 --
 -- Every refusal is 'denied' with a reason: no permission was granted and nothing was sent, so the
--- claim is not fenced as uncertain. The old six-argument signature is dropped so no caller can
--- skip these checks.
+-- claim is not fenced as uncertain.
+--
+-- Rollout: the old six-argument signature stays only as a stub that always refuses with
+-- 'approval_revoked_or_missing', which the previous app already treats as a clean refusal. An app
+-- that has not yet been deployed therefore refuses run writes cleanly instead of fencing them as
+-- uncertain. Order: apply this migration, deploy the app, then reload the PostgREST schema cache
+-- (NOTIFY pgrst, 'reload schema'). A later migration drops the stub.
 --
 -- REVIEW-ONLY until the owner approves applying it to production.
 
-DROP FUNCTION IF EXISTS public.commit_run_write_dispatch(uuid,uuid,text,uuid,bigint,text);
+CREATE OR REPLACE FUNCTION public.commit_run_write_dispatch(
+  p_org_id uuid,p_run_id uuid,p_key text,p_claim_token uuid,
+  p_claim_generation bigint,p_invoke_action text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RETURN jsonb_build_object('outcome','rejected','reason','service_role_required');
+  END IF;
+  -- Rollout stub: this signature cannot check current authority, so it never dispatches.
+  RETURN jsonb_build_object('outcome','denied','reason','approval_revoked_or_missing');
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.commit_run_write_dispatch(uuid,uuid,text,uuid,bigint,text)
+  FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.commit_run_write_dispatch(uuid,uuid,text,uuid,bigint,text)
+  TO service_role;
 
 CREATE OR REPLACE FUNCTION public.commit_run_write_dispatch(
   p_org_id uuid,p_run_id uuid,p_key text,p_claim_token uuid,

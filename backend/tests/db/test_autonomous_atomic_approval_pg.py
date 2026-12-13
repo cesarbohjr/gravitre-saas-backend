@@ -287,8 +287,15 @@ def test_unresolved_authority_never_dispatches(fenced_pg):
     assert _dispatch(pg, "unresolved", claim)["outcome"] == "committed"  # the current authority still dispatches
 
 
-def test_the_old_six_argument_commit_is_gone(fenced_pg):
-    result = fenced_pg.psql("SET ROLE service_role; SET request.jwt.claim.role='service_role'; "
-                            f"SELECT public.commit_run_write_dispatch('{ORG_A}'::uuid,'{RUN}'::uuid,'k',"
-                            f"'{RUN}'::uuid,1::bigint,'{ACTION}')", check=False)
-    assert result.returncode != 0 and "does not exist" in result.stderr
+def test_the_old_six_argument_commit_only_refuses(fenced_pg):
+    """Rollout (Nexus N4 review N2): an app not yet deployed gets a clean refusal, never a commit."""
+    pg = fenced_pg
+    claim = _prepare(pg, "old-app")
+    old_call = (f"public.commit_run_write_dispatch('{ORG_A}'::uuid,'{RUN}'::uuid,'old-app',"
+                f"'{claim['claim_token']}'::uuid,{claim['claim_generation']}::bigint,'{ACTION}')")
+    assert _fenced_rpc(pg, old_call) == {"outcome": "denied", "reason": "approval_revoked_or_missing"}
+    assert _no_commit(pg) == "0"
+    denied = pg.psql(f"SET ROLE authenticated; SELECT {old_call};", check=False)
+    assert denied.returncode != 0 and "permission denied" in denied.stderr
+    # The current signature still dispatches the same claim.
+    assert _dispatch(pg, "old-app", claim)["outcome"] == "committed"
