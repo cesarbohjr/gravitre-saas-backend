@@ -673,6 +673,27 @@ def _skip_untaken_branch_node(
     return _NodeRunResult(node_id, step_index + 1)
 
 
+GATE_NOT_OFFERED = "approval_not_requested_no_resolved_writes"
+
+
+def _gate_not_offered(ctx: _GraphRunContext, node_id: str, step_index: int,
+                      unresolved: list[str]) -> _NodeRunResult:
+    """Stop before a gate that would show no write: its writes' inputs ran but resolved to nothing.
+
+    Approving it could authorise nothing, so it is never offered. Nothing is sealed, the run
+    fails with the exact reason, and an Objective's Play run hands the objective back.
+    """
+    message = (f"Approval not requested: no write after this gate has resolved inputs "
+               f"({', '.join(unresolved)}); nothing was written")
+    with ctx.lock:
+        ctx.node_outputs[node_id] = {"approval_not_requested": True, "reason": GATE_NOT_OFFERED,
+                                     "unresolved_writes": list(unresolved)}
+    logger.warning("approval_gate_not_offered run_id=%s node_id=%s unresolved=%s",
+                   ctx.run_id, node_id, ",".join(unresolved))
+    _hand_objective_back(ctx, GATE_NOT_OFFERED)
+    return _NodeRunResult(node_id, step_index, halt="failed", error=message)
+
+
 def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) -> _NodeRunResult:
     try:
         enforce_interrupt(ctx.client, ctx.org_id, "workflow_run", ctx.run_id, actor_id=ctx.user_id)
@@ -698,11 +719,15 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
             "on_reject": policy["on_reject"],
             "reject_route_node_id": policy.get("reject_route_node_id"),
         }
-        from app.services.gate_write_seal import proposed_writes
+        from app.services.gate_write_seal import proposed_writes, unresolved_writes
 
         # What each write after this gate will send, exactly; approving seals it (#638 option a).
         with ctx.lock:
             writes = proposed_writes(ctx.graph, ctx.edge_dicts, node_id, dict(ctx.node_outputs), ctx.parameters)
+            unresolved = [] if writes else unresolved_writes(
+                ctx.graph, ctx.edge_dicts, node_id, dict(ctx.node_outputs), ctx.parameters)
+        if unresolved:
+            return _gate_not_offered(ctx, node_id, step_index, unresolved)
         if writes:
             approval_context["proposed_writes"] = writes
         try:
@@ -1159,6 +1184,11 @@ def _handle_node_failure(
             "error_code": code,
         },
     )
+    from app.workflows.handlers import AgentStepFailedError
+
+    if isinstance(exc, AgentStepFailedError):
+        # The analysis never ran; a member decides what happens next (Nexus, S2 empty gate).
+        _hand_objective_back(ctx, str(exc.reason_code or "agent_step_failed").lower())
     result = _NodeRunResult(node_id, step_index, halt="failed", error=str(exc))
     result.rate_limited = rate_limited
     return result

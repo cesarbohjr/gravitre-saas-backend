@@ -87,6 +87,21 @@ def proposed_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str,
     A write is sealable only when every step it takes input from ran before the gate. A write
     whose inputs come later, or do not resolve, is left out and stays refused.
     """
+    return _gate_writes(graph, edge_dicts, gate, node_outputs, parameters)[0]
+
+
+def unresolved_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str,
+                      node_outputs: dict[str, Any], parameters: dict[str, Any]) -> list[str]:
+    """The node ids of writes after ``gate`` whose inputs all ran before it but did not resolve.
+
+    Such a write can never be shown or sealed at this gate, e.g. when the analysis it reads
+    selected nothing. Writes fed by steps after the gate, or by ambient inputs, are not listed.
+    """
+    return _gate_writes(graph, edge_dicts, gate, node_outputs, parameters)[1]
+
+
+def _gate_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str, node_outputs: dict[str, Any],
+                 parameters: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
     from app.workflows.builder_sync import _node_to_step
     from app.workflows.execution_engine_runtime import (
         _ancestor_node_ids,
@@ -95,6 +110,7 @@ def proposed_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str,
 
     before = _ancestor_node_ids(graph, gate)
     out: list[dict[str, Any]] = []
+    unresolved: list[str] = []
     for node_id in sorted(_downstream_node_ids(graph, gate)):
         step = _node_to_step(graph.nodes_by_id[node_id], graph.nodes_by_id, edge_dicts)
         config = step.get("config") if isinstance(step, dict) and isinstance(step.get("config"), dict) else {}
@@ -111,7 +127,9 @@ def proposed_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str,
         if fingerprint:
             out.append({"node_id": node_id, "invoke_action": action, "arguments": arguments,
                         "fingerprint": fingerprint})
-    return out
+        else:
+            unresolved.append(node_id)
+    return out, unresolved
 
 
 def seal_gate_writes(client: Any, run_id: str, parameters: dict[str, Any], gate: str,

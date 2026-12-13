@@ -36,7 +36,7 @@ def test_no_model_provider_fails_the_step(agent_output):
                                                 "error": "All AI providers failed (openai: not-configured)"}}
     with pytest.raises(handlers.AgentStepFailedError) as exc:
         handlers.AgentStepHandler().execute(_ctx())
-    assert exc.value.reason_code == "AGENT_STEP_ERROR"
+    assert exc.value.reason_code == "PROVIDERS_UNAVAILABLE"
     assert isinstance(exc.value, handlers.ToolStepFailedError)  # the runtime's safe reason-code path
     assert "All AI providers failed" in str(exc.value)
 
@@ -44,8 +44,9 @@ def test_no_model_provider_fails_the_step(agent_output):
 def test_a_failed_receiver_fails_the_step(agent_output):
     agent_output["output"] = {"source_output": {"status": "completed", "summary": "ok"},
                               "receiver_output": {"status": "error", "error": "boom"}}
-    with pytest.raises(handlers.AgentStepFailedError):
+    with pytest.raises(handlers.AgentStepFailedError) as exc:
         handlers.AgentStepHandler().execute(_ctx())
+    assert exc.value.reason_code == "AGENT_STEP_ERROR"
 
 
 @pytest.mark.parametrize("status", ["completed", "needs_human_input", "max_iterations_reached"])

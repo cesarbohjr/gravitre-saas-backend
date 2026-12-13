@@ -60,7 +60,10 @@ class AgentStepFailedError(ToolStepFailedError):
     """
 
     def __init__(self, message: str) -> None:
-        super().__init__(message, action="agent", reason_code="AGENT_STEP_ERROR")
+        # The failover chain's own message (providers/base.AllProvidersFailedError).
+        unavailable = "All AI providers failed" in message
+        super().__init__(message, action="agent",
+                         reason_code="PROVIDERS_UNAVAILABLE" if unavailable else "AGENT_STEP_ERROR")
 
 
 def _agent_failure(output: object) -> str | None:

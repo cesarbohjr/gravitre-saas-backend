@@ -54,12 +54,17 @@ def test_the_engine_halts_at_the_approval_and_never_runs_the_write(key, monkeypa
     class Recording:
         supports_execute = True
 
+        def __init__(self, step_type):
+            self.step_type = step_type
+
         def execute(self, context):
             executed.append(context.step_id)
+            if self.step_type == "agent":  # a selection, so the gate has the exact write to show
+                return {"ok": True, "selection": {"deal_id": "D-7", "properties": {"x": 1}, "note": "n"}}
             return {"ok": True}
 
     for name, value in {
-        "get_handler": lambda _t: Recording(),
+        "get_handler": Recording,
         "enforce_interrupt": lambda *a, **k: None,
         "resolve_active_branch": lambda _o: None,
         "should_skip_for_branch": lambda *a, **k: False,

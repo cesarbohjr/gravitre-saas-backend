@@ -24,6 +24,7 @@ _RUNTIME = "app.workflows.execution_engine_runtime"
 _SIX = ("pipeline-progression", "stalled-deal-recovery", "forecast-hygiene",
         "deal-risk-review", "meeting-next-step-coach", "meeting-to-opportunity")
 _PLAYS = {p["key"]: p for p in [*sales_pipeline.PLAYS, *growth_pipeline.PLAYS] if p["key"] in _SIX}
+_SELECTION = {"deal_id": "D-7", "properties": {"hs_next_step": "Call"}, "note": "Champion left"}
 
 
 @pytest.fixture
@@ -39,8 +40,8 @@ def run(monkeypatch):
 
             def execute(self, context):
                 ran.append(context.step_id)
-                if step_type == "agent":
-                    return {"summary": "analysis"}
+                if step_type == "agent":  # selects a record the read listed, so the gate has a write to show
+                    return {"summary": "analysis", "selection": _SELECTION}
                 return real.execute(context)
 
         return Recording()

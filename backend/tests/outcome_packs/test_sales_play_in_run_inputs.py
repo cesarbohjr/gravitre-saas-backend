@@ -133,6 +133,8 @@ def run(monkeypatch):
         row["status"] = status
         if output_snapshot is not None:
             row["output_snapshot"] = output_snapshot
+        if _k.get("error_message"):
+            row["error_message"] = _k["error_message"]
 
     def merge(_client, _run_id, patch):
         state["params"].update(patch)
@@ -169,11 +171,14 @@ def run(monkeypatch):
     monkeypatch.setattr("app.workflows.repository.merge_run_parameters", merge)  # the gate seal's write
 
     def go(key: str, answer: str, parameters: dict | None = None, tamper=None, decision: str = "approved",
-           tail: list | None = None, then: str | None = None):
+           tail: list | None = None, then: str | None = None, agent_status: str = "completed"):
         tasks: list[str] = []
 
         async def agent(_settings, *, step_def, **_k):
             tasks.append(step_def["metadata"]["task"])
+            if agent_status == "error":  # the failover chain's result when no provider answered
+                return {"source_output": {"status": "error", "answer": "", "summary": "",
+                                          "error": "All AI providers failed (openai: not-configured)"}}
             return {"source_output": {"answer": answer, "summary": "analysis"}, "summary": "analysis"}
 
         monkeypatch.setattr(handlers, "execute_agent_step_with_handoff", agent)
@@ -185,8 +190,11 @@ def run(monkeypatch):
             MagicMock(), "org-1", "user-1", "run-1", nodes, definition["graph"]["edges"], dict(state["params"]),
             MagicMock(),
         )
-        assert status == RUN_STATUS_AWAITING_APPROVAL, errors
         assert [a for a, _ in provider if not a.endswith(".read")] == []  # nothing written before approval
+        if status == RUN_STATUS_FAILED:  # stopped before a gate that would show no write: never offered
+            go.shown, go.refused, go.rows, go.params = {}, refused, rows, state["params"]
+            return status, errors, [], tasks
+        assert status == RUN_STATUS_AWAITING_APPROVAL, errors
         state["status"] = RUN_STATUS_AWAITING_APPROVAL
         go.shown = json.loads(json.dumps(state["params"]))
         if tamper is not None:
@@ -222,6 +230,10 @@ def run(monkeypatch):
 _FINISHED = {RUN_STATUS_COMPLETED, "partial_success"}
 
 
+# Nexus (S2 empty gate): a gate whose writes' inputs ran but resolved to nothing is never offered.
+_NOT_OFFERED = "Approval not requested: no write after this gate has resolved inputs"
+
+
 def _answer(**fields) -> str:
     return "Deal D-7 has gone quiet for 40 days.\n" + json.dumps(fields)
 
@@ -245,7 +257,7 @@ def test_missing_or_foreign_evidence_stops_the_run_before_any_write(run, key, an
     status, errors, writes, _ = run(key, answer)
     assert status == RUN_STATUS_FAILED
     assert writes == []
-    assert any("not resolved in this run" in e for e in errors), errors
+    assert any(e.startswith(_NOT_OFFERED) for e in errors), errors
 
 
 def test_meeting_next_step_coach_keeps_its_caller_supplied_deal_write_refused(run):
@@ -347,7 +359,7 @@ def test_an_ambient_parameter_cannot_stand_in_for_an_unresolved_selection(run):
     ambient = {"deal_id": "D-7", "properties": {"hs_next_step": "Call"}}  # every bound field has an ambient twin
     status, errors, writes, _ = run("pipeline-progression", "No deal qualifies.", ambient)
     assert status == RUN_STATUS_FAILED and writes == []
-    assert any("not resolved in this run" in e for e in errors), errors
+    assert any(e.startswith(_NOT_OFFERED) for e in errors), errors
 
 
 def test_a_rejected_item_in_the_gates_batch_seals_nothing(run, monkeypatch):
@@ -480,3 +492,44 @@ def test_only_the_reads_top_level_records_are_members(run, monkeypatch, read):
     monkeypatch.setattr(sys.modules[__name__], "_READ", read)
     status, _, writes, _ = run("pipeline-progression", _answer(**_FIELDS))
     assert status == RUN_STATUS_FAILED and writes == []
+
+
+# --- Nexus (S2 empty gate): no analysis, no empty approval ----------------------------------------
+
+_OBJECTIVE = {"play": {"key": "forecast-hygiene", "objective_id": "obj-1"}}
+
+
+@pytest.fixture
+def handed_back(monkeypatch):
+    calls: list[tuple] = []
+    monkeypatch.setattr("app.services.objective_continuation.return_objective_to_member",
+                        lambda _c, org, objective, **kw: calls.append((org, objective, kw["reason"])))
+    return calls
+
+
+def test_no_model_provider_fails_the_analysis_and_no_gate_is_offered(run, handed_back):
+    status, _errors, writes, _ = run("forecast-hygiene", "", _OBJECTIVE, agent_status="error")
+    assert status == RUN_STATUS_FAILED and writes == []
+    assert run.shown == {}  # stopped before the gate: nothing shown, nothing sealed
+    assert not (run.params.get(APPROVAL_SCOPE_KEY) or {}).get(GATE_SEALS_KEY)
+    failed = [r for r in run.rows.values() if r.get("status") == "failed"]
+    assert [r.get("error_message") for r in failed] == ["Step execution failed (PROVIDERS_UNAVAILABLE)"]
+    assert not [r for r in run.rows.values() if r.get("status") == "completed"
+                and "analy" in str(r.get("step_id"))]  # the analysis is never recorded completed
+    assert handed_back == [("org-1", "obj-1", "providers_unavailable")]
+
+
+def test_a_gate_whose_writes_resolved_nothing_is_never_offered(run, handed_back):
+    status, errors, writes, _ = run("forecast-hygiene", "No deal qualifies this week.", _OBJECTIVE)
+    assert status == RUN_STATUS_FAILED and writes == []
+    assert run.shown == {} and not (run.params.get(APPROVAL_SCOPE_KEY) or {}).get(GATE_SEALS_KEY)
+    assert len(errors) == 1 and errors[0].startswith(_NOT_OFFERED) and "nothing was written" in errors[0]
+    assert handed_back == [("org-1", "obj-1", "approval_not_requested_no_resolved_writes")]
+
+
+def test_control_a_selection_still_reaches_the_gate_with_its_exact_write(run, handed_back):
+    status, errors, writes, _ = run("forecast-hygiene", _answer(**_FIELDS), _OBJECTIVE)
+    assert status in _FINISHED, errors
+    shown = _shown_writes(run.shown)
+    assert len(shown) == 1 and shown[0]["arguments"]["deal_id"] == "D-7"
+    assert len(writes) == 1 and handed_back == []
