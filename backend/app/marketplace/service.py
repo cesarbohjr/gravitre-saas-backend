@@ -756,7 +756,10 @@ def _install_workflow_entity(
     agent_ids: dict[str, str] | None = None,
     connector_ids: dict[str, str | None] | None = None,
     workflow_label: str = "workflow",
+    play_workflow: bool = False,
 ) -> dict[str, Any]:
+    """``play_workflow`` marks a Play's workflow, whether the Play came alone or in an Outcome Pack."""
+    play_workflow = play_workflow or asset.get("asset_type") == "play"
     workflow_id = marketplace_entity_id(org_id, str(asset["id"]), workflow_label)
     resolved_agent_ids = dict(agent_ids or {})
     if not resolved_agent_ids:
@@ -854,10 +857,10 @@ def _install_workflow_entity(
             environment_name=environment_name,
             actor_id=actor_id,
             # A Play's writes run under approval: never install it with the zero-approval demo policy.
-            demo_execute_policy=asset.get("asset_type") != "play",
+            demo_execute_policy=not play_workflow,
         )
     except Exception as exc:  # noqa: BLE001 — install must succeed even if versioning fails
-        if asset.get("asset_type") == "play":
+        if play_workflow:
             # A Play without an active version could never start, and the approval
             # policy comes with that version: fail the install instead of reporting success.
             logger.error("marketplace_play_version_failed workflow_id=%s err=%s", workflow_id, exc)
@@ -932,6 +935,7 @@ def _install_play_asset(
         agent_ids=agent_ids,
         connector_ids=connector_ids,
         workflow_label=f"play:{config.key}",
+        play_workflow=True,
     )
     workflow_id = str(workflow_result["workflowId"])
     binding = bind_play_to_workflow(
