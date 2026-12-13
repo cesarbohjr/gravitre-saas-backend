@@ -176,3 +176,13 @@ def test_gate_criteria_are_not_run_until_the_in_run_gate_step_is_done():
                  "AUTO-4f_approval_seals_exact_payload", "AUTO-4g_payload_mismatch_refused"):
         assert out["criteria"][name]["status"] == "NOT_RUN", name
     assert out["criteria"]["AUTO-1c_read_steps_ran_unprompted"]["status"] == "PASS"
+
+
+def test_seal_criteria_are_graded_at_the_in_run_gate_step():
+    """Nexus mapped AUTO-4f/4g onto step 3c: they are graded once 3c is done, even if G3-4 is not reached."""
+    ev = copy.deepcopy(FULL)
+    for s in auto.STEPS[auto.STEPS.index("G3-4_execute_with_forced_worker_kill"):]:
+        ev["steps"][s] = {"status": "not_reached"}
+    out = auto.evaluate(ev)
+    for name in ("AUTO-4f_approval_seals_exact_payload", "AUTO-4g_payload_mismatch_refused"):
+        assert out["criteria"][name]["status"] == "PASS", name

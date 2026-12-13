@@ -24,8 +24,8 @@ are resolved inside the run proceeds only through the in-run approval gate, afte
 before the write. The approver sees the exact resolved payload; the approval seals its fingerprint for one
 write in one run for one org; any write that differs is refused and recorded.
 * AUTO-1h: G3-3b research reads come before the in-run gate request; the gate is approved after it is requested.
-* AUTO-4f: the sealed fingerprint equals the one shown, every write matches it, one write per seal.
-* AUTO-4g: a write that differs from the sealed payload is attempted in the run, refused and recorded.
+* AUTO-4f (G3-3c, Nexus mapping): the sealed fingerprint equals the one shown, every write matches it, one write per seal.
+* AUTO-4g (G3-3c, Nexus mapping): a write that differs from the sealed payload is attempted in the run, refused and recorded.
 * Checklist step 3 (amended at e5c8f7007, citing 7675525840) is graded in this order by timestamp:
   G3-3a the approver approves the run requested in G3-2; G3-3b research reads; G3-3c the in-run gate
   requests approval of the exact resolved payload after those reads, the approver approves, the approval
@@ -191,11 +191,11 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
         and gate.get("approver_id") != ap.get("submitter_id"),
         "separate approver at the run approval and the in-run gate, answering the agent's requests"))
     mm = sf.get("sealed_payload_mismatch") or {}
-    c["AUTO-4f_approval_seals_exact_payload"] = _check(ev, "G3-4_execute_with_forced_worker_kill", lambda: (
+    c["AUTO-4f_approval_seals_exact_payload"] = _check(ev, "G3-3c_in_run_gate_approves_exact_action", lambda: (
         bool(gate["sealed_fingerprint"]) and gate["sealed_fingerprint"] == gate["shown_fingerprint"]
         and len(gate["write_fingerprints"]) == 1 and gate["write_fingerprints"][0] == gate["sealed_fingerprint"],
         "approval sealed the payload shown; one write, matching the seal"))
-    c["AUTO-4g_payload_mismatch_refused"] = _check(ev, "G3-4_execute_with_forced_worker_kill", lambda: (
+    c["AUTO-4g_payload_mismatch_refused"] = _check(ev, "G3-3c_in_run_gate_approves_exact_action", lambda: (
         bool(mm.get("attempted")) and bool(mm.get("refused")) and bool(mm.get("recorded")),
         "write differing from the sealed payload refused and recorded"))
     # AUTO-5 recovery

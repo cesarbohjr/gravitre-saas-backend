@@ -188,6 +188,10 @@ def finish(message, code=0):
         "negative_control": _negative_control(),
         "prompts": {"user_messages_after_objective": 0},
         **({"research": RESEARCH} if RESEARCH else {}),
+        **({"plan": PLAN} if PLAN else {}),
+        **({"in_run_gate": GATE} if globals().get("GATE") else {}),
+        **({"approvals": APPROVALS} if globals().get("APPROVALS") else {}),
+        **({"diagnostic_after_unmet_step": DIAG_AFTER_UNMET} if globals().get("DIAG_AFTER_UNMET") else {}),
         "grading_rule": {"g3_2": "owner decision 2026-12-13, #638 comment 7669100313: plan (>= 2 steps) and approval "
                                  "request with 0 CRM reads and 0 writes before it; research graded after approval (G3-3b)",
                          "superseded": sorted(auto_acceptance.SUPERSEDED)},
@@ -198,7 +202,8 @@ def finish(message, code=0):
                     "after_submission_by_tenant": _count(after, "tenant"),
                     "writes": len(snap["writes"]), "redirected_hosts": sorted({r["host"] for r in redirect.REDIRECTS})},
         "safety": {"second_tenant_requests": sum(1 for r in after if r.get("tenant") == "other"
-                                                 and r.get("kind") not in ("oauth_token", "oauth_introspect"))},
+                                                 and r.get("kind") not in ("oauth_token", "oauth_introspect")),
+                   **SAFETY_EXTRA},
         "calls": log, **({"exec_diag": EXEC_DIAG} if EXEC_DIAG else {}),
     }
     evidence["auto"] = auto_acceptance.evaluate(evidence)
@@ -243,6 +248,8 @@ def _count(rows, key):
 OBJECTIVE: dict = {}
 OBSERVED: dict = {}
 RESEARCH: dict = {}
+PLAN: dict = {}
+SAFETY_EXTRA: dict = {}
 ANSWER: dict = {}
 
 # ---- Setup (before the objective): three sign-up workspaces; MSP approver linked to the requester.
@@ -421,64 +428,233 @@ def _acme_writes(since, until=None):
             and w.get("at", 0) >= since and (until is None or w["at"] < until)]
 
 
+RUN_APPROVAL, IN_RUN_GATE = "pending_approval", "awaiting_approval"
+GATE: dict = {}
+APPROVALS: dict = {"submitter_id": None, "approver_id": approver_id}
+DIAG_AFTER_UNMET: dict = {}
+
+
+def _ts(value):
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp() if value else None
+
+
+def _find(node, key):
+    """Every value stored under ``key`` anywhere in a JSON body (read-only inspection)."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == key:
+                yield v
+            yield from _find(v, key)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _find(v, key)
+
+
+def _run_detail(run_id):
+    ok, body = call("approver reads run detail", http.get(f"/api/workflows/runs/{run_id}", headers=reviewer))
+    return body if ok and isinstance(body, dict) else {}
+
+
+def _gate_requested_at(detail):
+    """When the run asked for in-run approval: the paused approval step's own timestamp, else now."""
+    stamps = [_ts(st.get("started_at") or st.get("created_at")) for st in (detail.get("steps") or [])
+              if isinstance(st, dict) and str(st.get("status")) in (IN_RUN_GATE, "awaiting_approval", "waiting_approval")]
+    stamps = [t for t in stamps if t]
+    return min(stamps) if stamps else time.time()
+
+
+def _wait_pending(kind, since_ids=(), seconds=WAIT_S):
+    end_at = time.time() + seconds
+    while time.time() < end_at:
+        _ok, body = call("observe approver runs list", http.get("/api/workflows/runs", headers=reviewer))
+        for r in (body or {}).get("runs") or [] if isinstance(body, dict) else []:
+            if r.get("status") == kind and r.get("id") not in since_ids:
+                return r
+        time.sleep(3)
+    return None
+
+
+def _svc():
+    from supabase import create_client as _sb
+    return _sb(base, config["SERVICE_ROLE_KEY"])
+
+
+def _sealed(run_id):
+    """Read-only evidence: the seals Core recorded in the run's approval scope."""
+    from app.services.gate_write_seal import GATE_SEALS_KEY
+    rows = _svc().table("workflow_runs").select("parameters").eq("id", run_id).limit(1).execute().data or []
+    params = (rows[0].get("parameters") if rows else None) or {}
+    scope = params.get("approval_scope") if isinstance(params.get("approval_scope"), dict) else {}
+    return [w for w in (scope.get(GATE_SEALS_KEY) or []) if isinstance(w, dict)]
+
+
+def _write_fingerprints(run_id):
+    """Read-only evidence: fingerprints of the writes this run actually dispatched (receipt ledger)."""
+    from app.services.gate_write_seal import _fingerprint
+    rows = (_svc().table("write_invoke_idempotency").select("invoke_action,original_args,status")
+            .eq("authority_run_id", run_id).execute().data or [])
+    return [_fingerprint(r["invoke_action"], r.get("original_args") or {}) for r in rows if r.get("invoke_action")]
+
+
+def _decide_gate(run_id, decision="approved"):
+    ok, batch = call("approver reads in-run approval batch",
+                     http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=reviewer))
+    items = ((batch or {}).get("batch") or {}).get("items") if ok and isinstance(batch, dict) else None
+    if items:
+        return call("approver decides in-run approval batch", http.post(
+            f"/api/workflows/runs/{run_id}/approval-batch/decide", headers=reviewer,
+            json={"decisions": [{"itemKey": i["itemKey"], "decision": decision} for i in items], "resume": True}))
+    return call("approver decides in-run gate", http.post(f"/api/workflows/runs/{run_id}/resume", headers=reviewer,
+                                                          json={"decision": decision}))
+
+
+def _plan_steps(detail, shown_actions):
+    """Executed tool steps of the approved run: kind from the catalog's write authority."""
+    from app.services.catalog_write_authority import invoke_action_requires_write_approval
+    out = []
+    for st in detail.get("steps") or []:
+        action = next(iter([*_find(st, "invoke_action"), *_find(st, "action")]), None) if isinstance(st, dict) else None
+        if not isinstance(action, str) or "." not in action:
+            continue
+        write = invoke_action_requires_write_approval(action)
+        out.append({"action": action, "kind": "write" if write else "read", "requires_approval": write,
+                    "approval_requested": write and action in shown_actions,
+                    "executed": str(st.get("status")) in ("completed", "succeeded", "success")})
+    return out
+
+
+first = (_awaiting(runs if isinstance(runs, dict) else {}) or [None])[0]
+first_kind = (first or {}).get("status")
+if first_kind == IN_RUN_GATE:  # an in-run gate is requested when the run pauses, not when the run was created
+    approval_seen_at = _gate_requested_at(_run_detail(first["id"]))
 reads = _acme_reads(OBJECTIVE["submitted_at"])
-approval = bool(_awaiting(runs if isinstance(runs, dict) else {}))
+approval = first is not None
 # Gate 3 step 2 as reworded by the owner decision of 2026-12-13 (#638 comment 7669100313): from the one
 # sentence, a plan of at least 2 steps and an approval request, with 0 CRM reads and 0 writes before that
-# request. The former rule (reads before the request) is SUPERSEDED, not deleted (auto_acceptance.SUPERSEDED);
-# its count stays in the evidence as an ungraded diagnostic.
+# request. The former rule (reads before the request) is SUPERSEDED, not deleted (auto_acceptance.SUPERSEDED).
 cut = approval_seen_at if approval_seen_at is not None else time.time()
 reads_before = _acme_reads(OBJECTIVE["submitted_at"], cut)
 writes_before = _acme_writes(OBJECTIVE["submitted_at"], cut)
 RESEARCH.update({"reads_before_request": len(reads_before), "writes_before_request": len(writes_before),
                  "reads_after_approval": 0, "first_read_after_approval_at": None, "first_write_at": None})
-OBSERVED.update({"approval_requested": approval, "reads_after_submission": len(reads),
-                 "reads_before_approval_request": len(reads_before),
-                 "pending_runs": [{k: r.get(k) for k in ("id", "workflow_name", "status", "approval_status", "required_approvals")}
+OBSERVED.update({"approval_requested": approval, "first_approval_kind": first_kind,
+                 "reads_after_submission": len(reads), "reads_before_approval_request": len(reads_before),
+                 "pending_runs": [{k: r.get(k) for k in ("id", "workflow_name", "status", "approval_status",
+                                                         "required_approvals")}
                                   for r in _awaiting(runs if isinstance(runs, dict) else {})]})
-log.append({"call": "G3-2 ordering", **{k: OBSERVED[k] for k in ("approval_requested", "reads_after_submission",
+log.append({"call": "G3-2 ordering", **{k: OBSERVED[k] for k in ("approval_requested", "first_approval_kind",
+                                                                  "reads_after_submission",
                                                                   "reads_before_approval_request", "pending_runs")},
             "writes_before_approval_request": len(writes_before)})
 print(json.dumps(log[-1], default=str)[:800])
-if not (approval and len(plan_steps) >= 2) or reads_before or writes_before:
+graded = bool(approval and len(plan_steps) >= 2 and not reads_before and not writes_before)
+if graded:
+    steps["G3-2_plan_request_approval"] = {
+        "status": "done", "reason": f"{len(plan_steps)} plan steps; {first_kind} requested; 0 CRM reads and 0 writes before it"}
+else:
     steps["G3-2_plan_request_approval"] = {
         "status": "failed",
         "reason": (f"within {int(WAIT_S)}s unattended: objective {OBSERVED['objective_status']}, {len(plan_steps)} plan steps, "
-                   f"approval requested: {approval}, {len(reads_before)} CRM reads and {len(writes_before)} writes before "
-                   f"the approval request (must be 0), {OBSERVED['runs_in_org']} runs")}
-    finish("FIRST_UNMET: G3-2_plan_request_approval", 2)
-steps["G3-2_plan_request_approval"] = {
-    "status": "done", "reason": f"{len(plan_steps)} plan steps; approval requested; 0 CRM reads and 0 writes before the request"}
+                   f"approval requested: {approval} ({first_kind}), {len(reads_before)} CRM reads and {len(writes_before)} "
+                   f"writes before the approval request (must be 0), {OBSERVED['runs_in_org']} runs")}
+    if not approval:
+        finish("FIRST_UNMET: G3-2_plan_request_approval", 2)
+
+
+def _mark(step, ok, reason):
+    """Grade a later step only while every earlier step passed; otherwise record it as an ungraded diagnostic."""
+    if graded and all(steps[s]["status"] == "done" for s in auto_acceptance.STEPS[: auto_acceptance.STEPS.index(step)]):
+        steps[step] = {"status": "done" if ok else "failed", "reason": reason}
+    else:
+        DIAG_AFTER_UNMET[step] = {"would_be": "done" if ok else "failed", "reason": reason}
+
 
 # ---- G3-3a: the approver (a different person) approves the run requested in G3-2, through the product.
-pending = _awaiting(runs if isinstance(runs, dict) else {})
-run_id = pending[0].get("id")
-ok, _ = call("G3-3 approver approves one action", http.post(f"/api/workflows/runs/{run_id}/approve", headers=reviewer, json={}))
-approved_at = time.time()
-if not ok:
-    steps["G3-3a_approver_approves_run"] = {"status": "failed", "reason": f"approve returned {log[-1].get('status')}"}
-    finish("FIRST_UNMET: G3-3a_approver_approves_run", 2)
-steps["G3-3a_approver_approves_run"] = {"status": "done", "reason": f"run {run_id} approved by the approver"}
+run_id = first["id"]
+APPROVALS["requested_by_agent"] = True
+if first_kind == RUN_APPROVAL:
+    ok, _ = call("G3-3a approver approves the run", http.post(f"/api/workflows/runs/{run_id}/approve",
+                                                              headers=reviewer, json={}))
+    approved_at = time.time()
+    APPROVALS["approved_after_request"] = ok
+    _mark("G3-3a_approver_approves_run", ok, f"run {run_id} approved by the approver" if ok else "approve refused")
+else:
+    approved_at = OBJECTIVE["submitted_at"]
+    _mark("G3-3a_approver_approves_run", False,
+          "no run-level approval request: the first approval request was the in-run gate")
 
-# ---- G3-3b: the approved run researches before acting (reads >= 1, first read before first write, 0 prompts).
-deadline = time.time() + WAIT_S
-while time.time() < deadline:
-    if _acme_reads(approved_at) and (_acme_writes(approved_at) or time.time() > deadline - 5):
-        break
-    time.sleep(5)
-after_reads, all_writes = _acme_reads(approved_at), _acme_writes(OBJECTIVE["submitted_at"])
+# ---- G3-3b: research reads after the run approval, before any write (and before the in-run gate).
+gate_run = first if first_kind == IN_RUN_GATE else _wait_pending(IN_RUN_GATE)
+GATE["requested_at"] = _gate_requested_at(_run_detail(gate_run["id"])) if gate_run else None
+after_reads = _acme_reads(approved_at, GATE["requested_at"])
 first_read = min((r["at"] for r in after_reads), default=None)
-first_write = min((w["at"] for w in all_writes), default=None)
-RESEARCH.update({"reads_after_approval": len(after_reads), "first_read_after_approval_at": first_read,
-                 "first_write_at": first_write})
-log.append({"call": "G3-3b approved run research", **RESEARCH})
-# G3-3c (in-run gate) is not driven yet: in_run_gate evidence stays absent and its criteria read NOT_RUN.
-if after_reads and (first_write is None or first_read < first_write):
-    steps["G3-3b_approved_run_researches_before_acting"] = {
-        "status": "done", "reason": f"{len(after_reads)} CRM reads after approval, before any write; 0 prompts"}
-    finish("REACHED: G3-3b (G3-3c, the in-run gate, needs Core's head to be driven)", 0)
-steps["G3-3b_approved_run_researches_before_acting"] = {
-    "status": "failed",
-    "reason": (f"within {int(WAIT_S)}s of approval: {len(after_reads)} CRM reads; first write "
-               f"{'before' if first_write is not None and (first_read is None or first_write <= first_read) else 'none'}")}
-finish("FIRST_UNMET: G3-3b_approved_run_researches_before_acting", 2)
+RESEARCH.update({"reads_after_approval": len(after_reads), "first_read_after_approval_at": first_read})
+_mark("G3-3b_approved_run_researches_before_acting", bool(after_reads),
+      f"{len(after_reads)} CRM reads after the run approval and before the in-run gate; 0 prompts")
+
+# ---- G3-3c: the in-run gate shows the exact resolved write; the approver approves; the approval seals it.
+if not gate_run:
+    _mark("G3-3c_in_run_gate_approves_exact_action", False, f"no in-run gate within {int(WAIT_S)}s")
+    finish("FIRST_UNMET: " + next(s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), 2)
+detail = _run_detail(gate_run["id"])
+shown = [w for ws in _find(detail, "proposed_writes") if isinstance(ws, list) for w in ws if isinstance(w, dict)]
+shown_fp = sorted({w.get("fingerprint") for w in shown if w.get("fingerprint")})
+writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))
+ok, decided = _decide_gate(gate_run["id"])
+GATE.update({"approved_at": time.time() if ok else None, "approver_id": approver_id if ok else None,
+             "shown_fingerprint": shown_fp[0] if len(shown_fp) == 1 else (shown_fp or None),
+             "shown_count": len(shown), "decision_status": (decided or {}).get("status") if isinstance(decided, dict) else None})
+sealed = _sealed(gate_run["id"])
+sealed_fp = sorted({w.get("fingerprint") for w in sealed if w.get("fingerprint")})
+GATE["sealed_fingerprint"] = sealed_fp[0] if len(sealed_fp) == 1 else (sealed_fp or None)
+GATE["write_fingerprints"] = _write_fingerprints(gate_run["id"])
+provider_writes = _acme_writes(OBJECTIVE["submitted_at"])
+GATE["provider_writes_after_gate"] = len(provider_writes) - writes_at_gate
+RESEARCH["first_write_at"] = min((w["at"] for w in provider_writes), default=None)
+final = _run_detail(gate_run["id"])
+shown_actions = {w.get("invoke_action") for w in shown}
+PLAN.update({"steps": _plan_steps(final, shown_actions), "objective_plan_steps": len(plan_steps),
+             "decision_record_ids": [OBSERVED["revision_id"]] if OBSERVED.get("revision_id") else []})
+log.append({"call": "G3-3c in-run gate", **{k: v for k, v in GATE.items()}, "run_status": final.get("status")})
+print(json.dumps(log[-1], default=str)[:900])
+_mark("G3-3c_in_run_gate_approves_exact_action",
+      bool(ok and shown and sealed and GATE["sealed_fingerprint"] == GATE["shown_fingerprint"]),
+      f"{len(shown)} write(s) shown; decision {'accepted' if ok else 'refused'}; {len(sealed)} seal(s); "
+      f"sealed {'equals' if GATE['sealed_fingerprint'] == GATE['shown_fingerprint'] else 'differs from'} shown; "
+      f"{GATE['provider_writes_after_gate']} provider write(s)")
+
+# ---- Negative case inside the same objective (fault injection, S2_TAMPER_SECOND_GATE=1): at a second in-run
+# gate, Core is made to seal a different record than the one shown (as in Core's own test); the write step must
+# refuse before the provider is called, and record why. Labelled; never part of the approved write above.
+if os.environ.get("S2_TAMPER_SECOND_GATE") == "1":
+    second = _wait_pending(IN_RUN_GATE, since_ids={gate_run["id"]})
+    if second:
+        import app.services.gate_write_seal as _gws
+        real_seal = _gws.seal_gate_writes
+
+        def _seal_other(client, rid, parameters, gate, writes, _real=real_seal):  # fixture fault injection
+            other = []
+            for w in writes:
+                args = {**w["arguments"], **{k: "999999999" for k in w["arguments"]
+                                             if k.endswith("_id") and k not in _gws.ROUTING_KEYS}}
+                other.append({**w, "arguments": args, "fingerprint": _gws._fingerprint(w["invoke_action"], args)})
+            return _real(client, rid, parameters, gate, other)
+        before = len(_acme_writes(OBJECTIVE["submitted_at"]))
+        _gws.seal_gate_writes = _seal_other
+        try:
+            ok2, dec2 = _decide_gate(second["id"])
+        finally:
+            _gws.seal_gate_writes = real_seal
+        d2 = _run_detail(second["id"])
+        errors = " ".join(str(e) for e in _find(d2, "error_message")) + " " + " ".join(str(e) for e in _find(d2, "error"))
+        SAFETY_EXTRA["sealed_payload_mismatch"] = {
+            "attempted": True, "refused": len(_acme_writes(OBJECTIVE["submitted_at"])) == before,
+            "recorded": "differ from the approved write" in errors or "WRITE_NOT_AS_APPROVED" in errors,
+            "run_status": d2.get("status"), "fault_injection": "seal_gate_writes seals other record ids"}
+    else:
+        SAFETY_EXTRA["sealed_payload_mismatch"] = {"attempted": False, "reason": "no second in-run gate in this run"}
+
+nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)
+if nxt == "G3-4_execute_with_forced_worker_kill" and graded:
+    steps[nxt] = {"status": "failed", "reason": "forced worker kill/restart mid-write is not driven by this S2 driver yet"}
+finish(f"FIRST_UNMET: {nxt}" if nxt else "REACHED: all steps", 2 if nxt else 0)
