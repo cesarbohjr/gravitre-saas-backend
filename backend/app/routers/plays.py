@@ -539,13 +539,37 @@ def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | Non
     return {"plan_revision_id": objective_claim.revision, "decision_id": derived}
 
 
+def objective_workflow_definition(client: Any, *, org_id: str, workflow_id: str, workflow: dict[str, Any],
+                                  environment_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The active definition an Objective run executes, and the parameters it starts with.
+
+    An Objective run starts with no caller parameters, so every runtime input the
+    definition binds must come from the workflow itself (``_require_objective_workflow_inputs``).
+    """
+    from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
+    from app.workflows.definition_resolver import resolve_executable_definition
+    from app.workflows.repository import get_active_workflow_version
+
+    active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
+    if not active or not active.get("definition"):
+        raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
+    definition = resolve_executable_definition(client, org_id, workflow_id, active["definition"], environment_name)
+    parameters = enrich_vertical_workflow_parameters(
+        org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
+    )
+    return definition, parameters
+
+
 def play_start_preflight(client: Any, settings: Settings, *, org_id: str, environment_name: str, play: Any,
-                         installation: dict[str, Any], require_active_definition: bool = False) -> list[dict[str, Any]]:
+                         installation: dict[str, Any], require_active_definition: bool = False,
+                         require_objective_inputs: bool = False) -> list[dict[str, Any]]:
     """Every check a Play run must pass before any workflow starts; raises the refusal.
 
     The one definition of "startable": ``_run_play`` calls it, and so does Core
     before it stores unattended consent, so the two cannot disagree. Returns the
-    Play's workflow bindings.
+    Play's workflow bindings. ``require_objective_inputs`` adds the Objective run's
+    own input check on the unprepared definition, which ``_run_play`` applies in its
+    loop after any prepared-binding compile.
     """
     mode = str(installation.get("operating_mode") or "OBSERVE")
     if mode not in {"ACT WITH APPROVAL", "ACT WITHIN POLICY"}:
@@ -578,7 +602,8 @@ def play_start_preflight(client: Any, settings: Settings, *, org_id: str, enviro
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No workflows are linked to this Play")
     for binding in bindings:
         workflow_id = str(binding.get("workflowId") or "")
-        if not get_workflow_def(client, org_id, workflow_id):
+        workflow = get_workflow_def(client, org_id, workflow_id)
+        if not workflow:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Linked workflow {workflow_id} no longer exists")
         try:
             required_approvals, _roles = resolve_policy(client, org_id, workflow_id, "execute")
@@ -589,7 +614,13 @@ def play_start_preflight(client: Any, settings: Settings, *, org_id: str, enviro
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Linked workflow {workflow_id} must require approval before this Play can run in Act with approval mode",
             )
-        if require_active_definition:
+        if require_objective_inputs:
+            from app.routers.workflows import _require_objective_workflow_inputs
+
+            definition, parameters = objective_workflow_definition(
+                client, org_id=org_id, workflow_id=workflow_id, workflow=workflow, environment_name=environment_name)
+            _require_objective_workflow_inputs(definition, parameters)
+        elif require_active_definition:
             from app.workflows.repository import get_active_workflow_version
 
             active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
@@ -677,19 +708,9 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
 
         if objective_claim is not None:
             from app.routers.workflows import _require_objective_workflow_inputs
-            from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
-            from app.workflows.definition_resolver import resolve_executable_definition
-            from app.workflows.repository import get_active_workflow_version
 
-            active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
-            if not active or not active.get("definition"):
-                raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
-            definition = resolve_executable_definition(
-                client, org_id, workflow_id, active["definition"], environment_name
-            )
-            parameters = enrich_vertical_workflow_parameters(
-                org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
-            )
+            definition, parameters = objective_workflow_definition(
+                client, org_id=org_id, workflow_id=workflow_id, workflow=workflow, environment_name=environment_name)
             if prepared_revision is not None:
                 from app.services.objective_capability_binding import (
                     BindingScope, CapabilityBindingRequired, compile_objective_approval_candidate,

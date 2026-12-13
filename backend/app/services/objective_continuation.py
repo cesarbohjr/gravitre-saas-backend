@@ -78,9 +78,10 @@ def continuation_blockers(client: Any, org_id: str, environment_id: str, brief: 
     runnable = [r for r in requests if r.get("state") == "runnable"]
     if not runnable:
         blockers.append("no_play_in_act_mode")
-    elif not all(_startable(client, settings, org_id, environment_name, r, context) for r in runnable):
+    else:
         # Runnable is not startable: Execute stops at the first step a Play run refuses.
-        blockers.append("play_not_startable")
+        refusals = [_start_refusal(client, settings, org_id, environment_name, r, context) for r in runnable]
+        blockers.extend(dict.fromkeys(code for code in refusals if code))
     key = str(contract.get("metricKey") or "")
     period = str((contract.get("target") or {}).get("period") or "")
     conflict = (client.table("goals").select("id").eq("org_id", org_id).eq("category", GOAL_CATEGORY)
@@ -92,8 +93,15 @@ def continuation_blockers(client: Any, org_id: str, environment_id: str, brief: 
     return blockers
 
 
-def _startable(client: Any, settings: Any, org_id: str, environment_name: str, request: dict[str, Any],
-               context: dict[str, Any]) -> bool:
+def _start_refusal(client: Any, settings: Any, org_id: str, environment_name: str, request: dict[str, Any],
+                   context: dict[str, Any]) -> str | None:
+    """Why the Objective's Play run would refuse this step, or None when it would start.
+
+    The Play run's own preflight with its Objective input check (``play_start_preflight``):
+    an Objective run starts with no record ids, so a workflow that needs one as a start
+    input is refused there with ``objective_inputs_required``, reported here as
+    ``play_inputs_required``.
+    """
     from fastapi import HTTPException
 
     from app.plays.catalog import get_platform_play
@@ -103,13 +111,20 @@ def _startable(client: Any, settings: Any, org_id: str, environment_name: str, r
     play = get_platform_play(key)
     installation = (context.get("playInstallations") or {}).get(key)
     if play is None or not isinstance(installation, dict):
-        return False
+        return "play_not_startable"
     try:
         play_start_preflight(client, settings, org_id=org_id, environment_name=environment_name, play=play,
-                             installation=installation, require_active_definition=True)
-    except HTTPException:
-        return False
-    return True
+                             installation=installation, require_active_definition=True,
+                             require_objective_inputs=True)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        return "play_inputs_required" if detail.get("code") == "objective_inputs_required" else "play_not_startable"
+    return None
+
+
+def _startable(client: Any, settings: Any, org_id: str, environment_name: str, request: dict[str, Any],
+               context: dict[str, Any]) -> bool:
+    return _start_refusal(client, settings, org_id, environment_name, request, context) is None
 
 
 def _source_readable(client: Any, org_id: str, context: dict[str, Any], source: str) -> bool:
@@ -140,11 +155,13 @@ def _source_readable(client: Any, org_id: str, context: dict[str, Any], source: 
 def _baseline_known(contract: dict[str, Any]) -> bool:
     """The baseline was read: a verified value, or a verifiable metric with nothing verified yet.
 
-    A first objective cannot have verified Play results before any Play runs, so
-    ``no_verified_evidence`` with zero verified results is a known starting point
-    of zero, but only when the metric declares how results are verified in the
-    source system. ``insufficient_data`` (a failed read, mixed currencies, no
-    measured value), ``not_defined`` and any other state stay unknown.
+    A first objective cannot have verified Play results before any Play runs. A read
+    that found none (``no_verified_evidence``, zero verified results) is a truthful
+    answer, not a value: the baseline stays ``None`` and nothing is invented. It is
+    accepted only when the metric declares how results are verified in the source
+    system, so outcomes can be measured from the objective onward. ``insufficient_data``
+    (a failed read, mixed currencies, no measured value), ``not_defined`` and any
+    other state stay unknown.
     """
     baseline = contract.get("baseline") if isinstance(contract.get("baseline"), dict) else {}
     status = baseline.get("status")

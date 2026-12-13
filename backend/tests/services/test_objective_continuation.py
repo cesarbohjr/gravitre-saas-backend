@@ -58,7 +58,7 @@ def _app(monkeypatch, role, saved, scheduled, blockers=(), brief=None):
         monkeypatch.setattr(continuation, "auto_confirm_blockers", lambda *_a, **_k: list(blockers))
         monkeypatch.setattr(continuation, "continuation_blockers", lambda *_a, **_k: list(blockers))
     else:
-        monkeypatch.setattr(continuation, "_startable", lambda *_a, **_k: True)
+        monkeypatch.setattr(continuation, "_start_refusal", lambda *_a, **_k: None)
         monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
     app = FastAPI()
     app.include_router(goals.router)
@@ -213,7 +213,7 @@ def _brief(**over):
 
 @pytest.fixture(autouse=True)
 def _linked(monkeypatch):
-    monkeypatch.setattr(continuation, "_startable", lambda *_a, **_k: True)
+    monkeypatch.setattr(continuation, "_start_refusal", lambda *_a, **_k: None)
     monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
 
 
@@ -279,8 +279,55 @@ def test_explicit_period_counts_as_resolved():
 
 def test_a_runnable_step_the_play_run_would_refuse_blocks_consent(monkeypatch):
     # Integration G3-2 diagnostic / Nexus 9: runnable is not startable.
-    monkeypatch.setattr(continuation, "_startable", lambda *_a, **_k: False)
+    monkeypatch.setattr(continuation, "_start_refusal", lambda *_a, **_k: "play_not_startable")
     assert "play_not_startable" in _blockers(_brief())
+
+
+def _no_inputs(monkeypatch, parameters=None):
+    monkeypatch.setattr("app.workflows.definition_resolver.resolve_executable_definition",
+                        lambda _c, _o, _w, definition, _e: definition)
+    monkeypatch.setattr("app.services.vertical_workflow_helper.enrich_vertical_workflow_parameters",
+                        lambda *_a, **_k: dict(parameters or {}))
+
+
+def _startable_preflight(monkeypatch, definition):
+    from app.routers import plays
+
+    monkeypatch.undo()
+    for name, value in {
+        "connected_vendors": lambda *_: {"hubspot"}, "_observed_signals": lambda *_: set(),
+        "resolve_play_readiness": lambda *_a, **_k: SimpleNamespace(act_with_approval_ready=True),
+        "list_play_workflow_bindings": lambda *_: [{"workflowId": "w"}],
+        "get_workflow_def": lambda *_: {"id": "w"}, "resolve_policy": lambda *_: (1, ["admin"]),
+    }.items():
+        monkeypatch.setattr(plays, name, value)
+    monkeypatch.setattr("app.workflows.repository.get_active_workflow_version", lambda *_: {"definition": definition})
+    _no_inputs(monkeypatch)
+    request = {"playKey": "pipeline-progression"}
+    context = {"playInstallations": {"pipeline-progression": {"id": "i1", "operating_mode": "ACT WITH APPROVAL"}}}
+    return continuation._start_refusal(None, None, ORG, "synthetic", request, context)
+
+
+NEEDS_DEAL = {"steps": [{"id": "update", "type": "invoke_tool",
+                         "config": {"action": "hubspot.deals.update", "params": {"deal_id": "$deal_id"}}}]}
+
+
+def test_a_workflow_that_needs_a_record_id_to_start_is_not_startable(monkeypatch):
+    # Nexus HIGH (7669250998): an Objective run starts with no record ids, so _run_play
+    # refuses with objective_inputs_required; consent must not be stored for it.
+    assert _startable_preflight(monkeypatch, NEEDS_DEAL) == "play_inputs_required"
+
+
+def test_a_workflow_that_reads_its_own_records_is_startable(monkeypatch):
+    reads_first = {"steps": [{"id": "find", "type": "invoke_tool",
+                              "config": {"action": "hubspot.deals.list", "params": {"limit": 25}}}]}
+    assert _startable_preflight(monkeypatch, reads_first) is None
+
+
+def test_the_input_refusal_is_its_own_blocker(monkeypatch):
+    monkeypatch.setattr(continuation, "_start_refusal", lambda *_a, **_k: "play_inputs_required")
+    blockers = _blockers(_brief())
+    assert "play_inputs_required" in blockers and "play_not_startable" not in blockers
 
 
 @pytest.mark.parametrize(("refusal", "mode"), [
@@ -305,6 +352,7 @@ def test_startable_is_exactly_the_play_run_preflight(monkeypatch, refusal, mode)
         monkeypatch.setattr(plays, name, value)
     monkeypatch.setattr("app.workflows.repository.get_active_workflow_version", lambda *_: (
         None if refusal == "no active definition" else {"definition": {"steps": []}}))
+    _no_inputs(monkeypatch)
     request = {"playKey": "pipeline-progression"}
     context = {"playInstallations": {"pipeline-progression": {"id": "i1", "operating_mode": mode}}}
     assert continuation._startable(None, None, ORG, "synthetic", request, context) is False
