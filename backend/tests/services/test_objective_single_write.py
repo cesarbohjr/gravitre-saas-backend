@@ -294,31 +294,38 @@ def _prepared(monkeypatch, path):
         scope=sla.SCOPE, prepared_plan=sla._prepared_plan(), definition=stored)["definition"]
 
 
-def _graph_node(definition, action):
-    nodes = [n for n in definition["graph"]["nodes"] if (n.get("config") or {}).get("action") == action]
+def _graph_node(holder, action):
+    nodes = [n for n in holder["nodes"] if (n.get("config") or {}).get("action") == action]
     assert len(nodes) == 1, nodes
     return nodes[0]
 
 
+@pytest.mark.parametrize("copy_at", ["graph_nodes", "top_level_nodes"])
 @pytest.mark.parametrize("path", ["catalog_ids", "builder_saved_uuid_ids"])
 @pytest.mark.parametrize("edit", ["none", "read_other_ticket", "literal_changed", "write_status", "write_ticket",
                                   "read_param_added", "graph_tool_action_swapped"])
-def test_the_executed_graph_copy_is_held_to_the_same_parameters(monkeypatch, path, edit):
-    """The runtime executes graph.nodes; editing only that copy (steps untouched) must refuse."""
+def test_the_executed_graph_copy_is_held_to_the_same_parameters(monkeypatch, path, edit, copy_at):
+    """The runtime executes graph.nodes, else top-level nodes; editing only that copy (steps untouched) must refuse."""
     compiled = _prepared(monkeypatch, path)
     assert compiled["graph"]["nodes"], "prepared SLA definitions carry the executed graph"
+    if copy_at == "top_level_nodes":  # _graph_from_run falls back to definition.nodes when graph.nodes is empty
+        compiled["nodes"], compiled["edges"] = compiled["graph"]["nodes"], compiled["graph"]["edges"]
+        compiled["graph"] = {"nodes": [], "edges": []}
+        graph_holder = compiled
+    else:
+        graph_holder = compiled["graph"]
     if edit == "read_other_ticket":
-        _graph_node(compiled, ACTIVITIES)["config"]["params"]["ticket_id"] = 43
+        _graph_node(graph_holder, ACTIVITIES)["config"]["params"]["ticket_id"] = 43
     elif edit == "literal_changed":
-        _graph_node(compiled, READ)["config"]["params"]["include"] = "all"
+        _graph_node(graph_holder, READ)["config"]["params"]["include"] = "all"
     elif edit == "write_status":
-        _graph_node(compiled, WRITE)["config"]["params"]["status"] = 5
+        _graph_node(graph_holder, WRITE)["config"]["params"]["status"] = 5
     elif edit == "write_ticket":
-        _graph_node(compiled, WRITE)["config"]["params"]["ticket_id"] = 43
+        _graph_node(graph_holder, WRITE)["config"]["params"]["ticket_id"] = 43
     elif edit == "read_param_added":
-        _graph_node(compiled, ACTIVITIES)["config"]["params"]["filter"] = "all"
+        _graph_node(graph_holder, ACTIVITIES)["config"]["params"]["filter"] = "all"
     elif edit == "graph_tool_action_swapped":
-        node = _graph_node(compiled, ACTIVITIES)
+        node = _graph_node(graph_holder, ACTIVITIES)
         node["config"]["action"] = node["config"]["tool_action"] = "freshservice.tickets.list"
     assert rule.frozen_sla_identity(compiled, "sla-rescue", WRITE) is (edit == "none")
 

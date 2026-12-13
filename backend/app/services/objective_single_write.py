@@ -177,14 +177,16 @@ def catalog_governed_writes(vendor: str) -> frozenset[str]:
 def _executed_steps(definition: Any) -> list[dict[str, Any]] | None:
     """The steps the runtime actually executes, through its own functions.
 
-    The runtime runs ``graph.nodes`` when present (``_graph_from_run``), turning
-    each node into a step with ``_node_to_step``; otherwise it runs ``steps``.
+    The runtime runs ``graph.nodes``, else a top-level ``nodes`` copy
+    (``_graph_from_run``), turning each node into a step with ``_node_to_step``;
+    otherwise it runs ``steps``.
     None when the graph cannot be read (the identity then refuses).
     """
     if not isinstance(definition, dict):
         return None
     graph = definition.get("graph") if isinstance(definition.get("graph"), dict) else {}
-    if not graph.get("nodes"):
+    # Same source order as _graph_from_run: graph.nodes, else top-level nodes, else steps.
+    if not (graph.get("nodes") or definition.get("nodes")):
         steps = definition.get("steps")
         return [s for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
     try:
