@@ -52,8 +52,10 @@ M1 doesn't get a final PASS until one **unattended** run on the pinned build dem
 - **Minimum run:**
   1. submit the S2 objective;
   2. **plan and request approval:** from the one sentence, with no further prompts, the agent produces a plan of at least 2 steps and requests approval; strict negative invariant: 0 CRM reads and 0 writes before that request;
-  3. the approver approves one action;
+  3. the approver approves the run, then approves one action:
+     - 3a. the approver approves the run requested in step 2;
      - 3b. **researches before acting:** the approved run performs CRM research reads (at least 1) before any write (first read earlier than first write), with 0 prompts to the requester;
+     - 3c. **approves the exact action:** after those reads, the run requests in-run approval showing the exact resolved write payload; the approver approves it; the approval seals that payload, exactly one write matches it, and a write that differs is refused and recorded;
   4. the agent executes it, and a forced worker kill/restart happens mid-write;
   5. the agent resumes;
   6. a scheduled tick or a connector event triggers measurement;
@@ -61,6 +63,7 @@ M1 doesn't get a final PASS until one **unattended** run on the pinned build dem
   8. the agent records its success verdict;
   9. the verified outcome is admitted to tenant-scoped learning as a versioned candidate, through stages 8 to 10, and is never promoted without approval;
   10. a later plan for a comparable objective reads that state, and its decision record shows the change, as stage 11 requires.
+- **Amendment (owner decision 2026-12-13, #638 comment 7675525840):** step 3 split into 3a (run approval), 3b (research reads) and 3c (in-run approval of the exact, sealed write payload). "The approver approves one action" now means 3c. Superseded, kept for audit: the former step 3 "the approver approves one action", with 3b beneath it.
 - **Amendment (owner decision 2026-12-13, #638 comment 7669100313):** step 2 reworded and step 3b added; rule 3 (pre-approval reads) stays unbuilt. Superseded, kept for audit: the former step 2 "the agent researches and proposes a plan, then requests approval", graded as CRM reads before the approval request.
 - **Inside the same run:**
   - a second tenant must not be touched;
