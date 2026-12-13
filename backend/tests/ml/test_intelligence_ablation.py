@@ -94,3 +94,13 @@ def test_order_inconsistent_judgement_counts_as_tie():
     case = json.loads((ia.ABLATION_DIR / prereg["cohort"]).read_text())["cases"][0]
     budget = ia.Budget(10, 10.0, prereg["prices"])
     assert ia.judge_pair(AlwaysA(), budget, prereg, case, "x", "y") == 0
+
+
+def test_parallel_run_matches_sequential_and_respects_call_cap():
+    seq = ia.run(FakeClient(favored="temporal"))
+    par = ia.run(FakeClient(favored="temporal"), workers=8)
+    assert par["arms"] == seq["arms"]
+    prereg = {**load_preregistration(ia.PREREG_PATH), "budget": {"max_calls": 40, "max_usd": 100.0}}
+    client = FakeClient()
+    result = ia.run(client, prereg, workers=8)
+    assert client.calls <= 40 and result["complete"] is False

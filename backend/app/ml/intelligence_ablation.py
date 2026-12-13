@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import random
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -54,14 +56,25 @@ class Budget:
     calls: int = 0
     usd: float = 0.0
     per_model: dict[str, dict[str, int]] = field(default_factory=dict)
+    started: int = 0
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def before_call(self) -> None:
-        if self.calls >= self.max_calls:
+        with self._lock:
+            self._check()
+            self.started += 1
+
+    def _check(self) -> None:
+        if self.started >= self.max_calls:
             raise BudgetExceeded(f"max_calls:{self.max_calls}")
         if self.usd >= self.max_usd:
             raise BudgetExceeded(f"max_usd:{self.max_usd}")
 
     def record(self, model: str, usage: dict[str, int]) -> None:
+        with self._lock:
+            self._record(model, usage)
+
+    def _record(self, model: str, usage: dict[str, int]) -> None:
         price = self.prices[model]
         self.calls += 1
         self.usd += (usage.get("input_tokens", 0) * price["input_per_mtok"]
@@ -139,35 +152,52 @@ def verdict(scores: list[int], thresholds: dict[str, float], seed: int) -> dict[
             "full_wins": scores.count(1), "ablated_wins": scores.count(-1), "ties": scores.count(0)}
 
 
-def run(client: Client, prereg: dict[str, Any] | None = None, *, transcript: Path | None = None) -> dict[str, Any]:
+def _run_case(client: Client, budget: Budget, prereg: dict[str, Any], case: dict[str, Any]) -> list[dict[str, Any]]:
+    gen = prereg["generator"]
+    out: list[dict[str, Any]] = []
+    user_full = f"{evidence_block(case)}\n\nQUESTION: {case['question']}"
+    full = _call(client, budget, gen["model"], GENERATOR_SYSTEM, user_full, gen["params"])
+    for arm in prereg["components"]:
+        if arm != CONTROL and not informative(case, arm):
+            continue
+        drop = None if arm == CONTROL else arm
+        user = f"{evidence_block(case, drop)}\n\nQUESTION: {case['question']}"
+        ablated = _call(client, budget, gen["model"], GENERATOR_SYSTEM, user, gen["params"])
+        score = judge_pair(client, budget, prereg, case, full, ablated)
+        out.append({"case": case["id"], "arm": arm, "score": score, "full": full, "ablated": ablated})
+    return out
+
+
+def run(client: Client, prereg: dict[str, Any] | None = None, *, transcript: Path | None = None,
+        workers: int = 1) -> dict[str, Any]:
+    """Cases run in parallel when workers > 1; a case cut off by the budget contributes nothing."""
     prereg = prereg or load_preregistration(PREREG_PATH)
     cases = load_frozen_cohort(prereg, ABLATION_DIR)
     gen = prereg["generator"]
     b = prereg["budget"]
     budget = Budget(int(b["max_calls"]), float(b["max_usd"]), prereg["prices"])
-    log = transcript.open("w") if transcript else None
+    stopped: list[str] = []
+
+    def one(case: dict[str, Any]) -> list[dict[str, Any]]:
+        if stopped:
+            return []
+        try:
+            return _run_case(client, budget, prereg, case)
+        except BudgetExceeded as exc:
+            stopped.append(str(exc))
+            return []
+
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            per_case = list(pool.map(one, cases))
+    else:
+        per_case = [one(c) for c in cases]
     scores: dict[str, list[int]] = {arm: [] for arm in prereg["components"]}
-    stopped = None
-    try:
-        for case in cases:
-            user_full = f"{evidence_block(case)}\n\nQUESTION: {case['question']}"
-            full = _call(client, budget, gen["model"], GENERATOR_SYSTEM, user_full, gen["params"])
-            for arm in prereg["components"]:
-                if arm != CONTROL and not informative(case, arm):
-                    continue
-                drop = None if arm == CONTROL else arm
-                user = f"{evidence_block(case, drop)}\n\nQUESTION: {case['question']}"
-                ablated = _call(client, budget, gen["model"], GENERATOR_SYSTEM, user, gen["params"])
-                score = judge_pair(client, budget, prereg, case, full, ablated)
-                scores[arm].append(score)
-                if log:
-                    log.write(json.dumps({"case": case["id"], "arm": arm, "score": score,
-                                          "full": full, "ablated": ablated}) + "\n")
-    except BudgetExceeded as exc:
-        stopped = str(exc)
-    finally:
-        if log:
-            log.close()
+    with (transcript.open("w") if transcript else open("/dev/null", "w")) as log:
+        for rows in per_case:  # cohort order, so the bootstrap is reproducible
+            for row in rows:
+                scores[row["arm"]].append(row["score"])
+                log.write(json.dumps(row) + "\n")
     seed = int(prereg.get("analysis_seed", 0))
     return {
         "preregistration": prereg["id"], "cohort_sha256": prereg["cohort_sha256"],
@@ -175,7 +205,7 @@ def run(client: Client, prereg: dict[str, Any] | None = None, *, transcript: Pat
         "arms": {arm: verdict(s, prereg["thresholds"], seed) for arm, s in scores.items()},
         "not_measured": prereg.get("not_measured", {}),
         "spend": {"calls": budget.calls, "usd_estimate": round(budget.usd, 4), "per_model": budget.per_model},
-        "stopped_early": stopped, "complete": stopped is None,
+        "stopped_early": stopped[0] if stopped else None, "complete": not stopped,
         "gateClosure": False, "synthetic": True,
     }
 
