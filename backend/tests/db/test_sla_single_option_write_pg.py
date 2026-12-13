@@ -2,10 +2,12 @@
 
 Real PostgreSQL ledger and the real ``stage_durable_core_handoff`` (which answers ``absent``:
 nothing was attested or registered), the real worker and ``invoke_tool``; only the provider
-is a recorded fixture, as in ``test_step_claim_restart_pg``. The approved run's plan holds one
-governed write and the catalog has no other Freshservice write, so the review is not
+is a recorded fixture, as in ``test_step_claim_restart_pg``. The approved run is the frozen
+catalog ``sla-rescue`` Play at an exact revision: its sealed plan carries the frozen Play's
+tool steps (the engine runs the write node only; the reads are other tests' subject), one
+governed write, and the catalog has no other Freshservice write, so the review is not
 applicable: the write is dispatched once, with one durable receipt, and a replay or a
-restart adds nothing. A plan with a second governed write still needs lineage and is refused.
+restart adds nothing. Any other Objective or Play, one-option or not, still needs lineage.
 """
 from __future__ import annotations
 
@@ -28,20 +30,37 @@ from tests.db.test_goal_environment_handoff_pg import Query
 from tests.db.test_objective_receipt_outcome_pg import Client
 
 pytestmark = requires_pg
-ORG, RUN, ACTION, STEP = restart.ORG, restart.RUN, restart.ACTION, restart.STEP
+ORG, RUN, ACTION = restart.ORG, restart.RUN, restart.ACTION
+STEP = "sla-approved-status-update"  # the frozen Play's write step (Integration's step 8)
+REVISION = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+WORKER_MAIN = ("import sys; from tests.db import test_step_claim_restart_pg as r; "
+               f"r.STEP = {STEP!r}; r.run_worker(*sys.argv[1:])")
+NODE = {**restart.NODE, "id": STEP}
+READS = [
+    {"id": "sla-ticket-context", "type": "invoke_tool",
+     "config": {"action": "freshservice.tickets.get", "connector_id": restart.WRITE["connector_id"],
+                "params": {"ticket_id": restart.TICKET, "include": "stats"}}},
+    {"id": "sla-ticket-activities", "type": "invoke_tool",
+     "config": {"action": "freshservice.tickets.activities", "connector_id": restart.WRITE["connector_id"],
+                "params": {"ticket_id": restart.TICKET}}},
+]
+SLA_PLAN = {
+    "steps": [*READS, {"id": STEP, "type": "invoke_tool", "config": dict(NODE["config"])}],
+    "graph": {"nodes": [NODE], "edges": []},
+    "_core_objective_binding": copy.deepcopy(restart.DEFINITION["_core_objective_binding"]),
+}
 SECOND_WRITE = {"id": "notify-1", "type": "invoke_tool",
                 "config": {"action": "slack.post_message", "connector_id": "qa-slack",
                            "params": {"channel": "C1", "text": "SLA rescue"}}}
-REVISION = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
-DISPOSITION = {"nexusReview": "not_applicable", "revisionId": REVISION, "reason": "no_qualifying_shortlist",
-               "basis": "sole_governed_write_in_plan_and_catalog", "stepKey": STEP, "action": ACTION,
-               "catalogOptions": [ACTION]}
+DISPOSITION = {"nexusReview": "not_applicable", "revisionId": REVISION, "playKey": "sla-rescue",
+               "reason": "no_qualifying_shortlist", "basis": "frozen_sla_play_sole_governed_write",
+               "stepKey": STEP, "action": ACTION, "catalogOptions": [ACTION]}
 
 
-def _sealed(definition: dict) -> dict:
+def _sealed(definition: dict, play_key: str = "sla-rescue") -> dict:
     """The plan as preparation seals it: the review disposition joins the binding when there is one."""
     sealed = copy.deepcopy(definition)
-    sealed["_core_objective_binding"]["scope"] = {"org_id": ORG, "revision_id": REVISION}
+    sealed["_core_objective_binding"]["scope"] = {"org_id": ORG, "revision_id": REVISION, "play_key": play_key}
     review = objective_single_option.plan_review_disposition(sealed, ACTION)
     if review is not None:
         sealed["_core_objective_binding"]["review"] = review
@@ -50,8 +69,9 @@ def _sealed(definition: dict) -> dict:
 
 def _seed_without_lineage(db, definition=None) -> str:
     """The approved run as the execute route leaves it on the SLA plan: no attestation, no handoff."""
-    definition = _sealed(restart.DEFINITION) if definition is None else definition
+    definition = _sealed(SLA_PLAN) if definition is None else definition
     receipt._seed(db)
+    db.execute("UPDATE workflow_steps SET step_id=%s WHERE run_id=%s", (STEP, RUN))
     db.execute("ALTER TABLE fixture_tickets ADD COLUMN writes int NOT NULL DEFAULT 0")
     db.execute("""ALTER TABLE workflow_steps ADD COLUMN IF NOT EXISTS started_at timestamptz,
         ADD COLUMN IF NOT EXISTS completed_at timestamptz, ADD COLUMN IF NOT EXISTS input_snapshot jsonb,
@@ -85,7 +105,8 @@ def _run(pg, tmp_path, name, stage="restart"):
         return seen[-1]
 
     trace = tmp_path / f"{name}.jsonl"
-    with patch.object(objective_single_option, "sole_option_disposition", side_effect=spy):
+    with patch.object(objective_single_option, "sole_option_disposition", side_effect=spy), \
+            patch.object(restart, "STEP", STEP):
         restart.run_worker(pg.host, str(pg.port), stage, "", str(trace))
     return [tuple(t[:3]) for t in restart._trace(trace)], seen
 
@@ -127,7 +148,7 @@ def test_killed_after_the_effect_the_restart_reconciles_the_same_receipt_once(tm
     with pg_cluster(*receipt._schema()) as pg, restart._connect(pg.host, pg.port) as db:
         _seed_without_lineage(db)
         marker, trace = tmp_path / "applied", tmp_path / "worker1.jsonl"
-        proc = subprocess.Popen([sys.executable, "-c", restart.WORKER_MAIN, pg.host, str(pg.port),
+        proc = subprocess.Popen([sys.executable, "-c", WORKER_MAIN, pg.host, str(pg.port),
                                  "kill_after_effect", str(marker), str(trace)],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
@@ -157,7 +178,7 @@ def test_killed_after_the_effect_the_restart_reconciles_the_same_receipt_once(tm
 
 
 def test_a_plan_with_a_second_governed_write_still_needs_lineage(tmp_path):
-    definition = _sealed({**restart.DEFINITION, "steps": [*restart.DEFINITION["steps"], SECOND_WRITE]})
+    definition = _sealed({**SLA_PLAN, "steps": [*SLA_PLAN["steps"], SECOND_WRITE]})
     assert "review" not in definition["_core_objective_binding"]
     with pg_cluster(*receipt._schema()) as pg, restart._connect(pg.host, pg.port) as db:
         _seed_without_lineage(db, definition)
@@ -172,12 +193,36 @@ def test_a_plan_with_a_second_governed_write_still_needs_lineage(tmp_path):
 
 def test_a_run_prepared_without_the_sealed_disposition_still_needs_lineage(tmp_path):
     """Runs prepared before this change (or any plan not sealed one-option) keep failing closed."""
-    assert "review" not in restart.DEFINITION["_core_objective_binding"]
+    unsealed = _sealed(SLA_PLAN)
+    del unsealed["_core_objective_binding"]["review"]
     with pg_cluster(*receipt._schema()) as pg, restart._connect(pg.host, pg.port) as db:
-        _seed_without_lineage(db, copy.deepcopy(restart.DEFINITION))
+        _seed_without_lineage(db, unsealed)
         rpcs, seen = _run(pg, tmp_path, "worker1")
         assert rpcs == [("stage_durable_core_handoff", None, "absent")], rpcs
         assert seen == [None]
         assert db.execute("SELECT writes FROM fixture_tickets").fetchone() == (0,)
         assert restart._receipts(db) == []
         assert _counts(db) == {"handoffs": 0, "attestations": 0, "links": 0}
+
+
+def _refused(tmp_path, definition):
+    assert "review" not in definition["_core_objective_binding"]
+    with pg_cluster(*receipt._schema()) as pg, restart._connect(pg.host, pg.port) as db:
+        _seed_without_lineage(db, definition)
+        rpcs, seen = _run(pg, tmp_path, "worker1")
+        assert rpcs == [("stage_durable_core_handoff", None, "absent")], rpcs
+        assert seen == [None]
+        assert db.execute("SELECT writes FROM fixture_tickets").fetchone() == (0,)
+        assert restart._receipts(db) == []
+        assert _counts(db) == {"handoffs": 0, "attestations": 0, "links": 0}
+
+
+def test_an_unrelated_one_option_objective_on_another_play_still_needs_lineage(tmp_path):
+    """Same single Freshservice write and catalog, but not the frozen SLA Play: refused."""
+    _refused(tmp_path, _sealed(SLA_PLAN, play_key="stale-ticket-recovery"))
+
+
+def test_a_one_option_plan_that_is_not_the_frozen_sla_plan_still_needs_lineage(tmp_path):
+    """The SLA Play key with an edited plan (the write alone, no frozen reads): refused."""
+    edited = {**SLA_PLAN, "steps": [s for s in SLA_PLAN["steps"] if s["id"] == STEP]}
+    _refused(tmp_path, _sealed(edited))
