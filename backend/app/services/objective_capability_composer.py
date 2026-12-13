@@ -295,6 +295,51 @@ def target_pace(target: dict[str, Any], current: Any, *, unit: str | None, direc
             if unit not in _AVERAGE_UNITS else "Averages are compared with the target itself."}
 
 
+def current_window(window: dict[str, Any] | None, *, now: datetime | None = None) -> dict[str, Any] | None:
+    """The occurrence of a recurring window that contains today; other windows unchanged."""
+    if not isinstance(window, dict) or window.get("kind") != "recurring" or not window.get("start") or not window.get("days"):
+        return window
+    today = (now or _now()).date()
+    start, days = date.fromisoformat(window["start"]), int(window["days"])
+    if today <= start + timedelta(days=days - 1) or days <= 0:
+        return window
+    periods = (today - start).days // days
+    new_start = start + timedelta(days=periods * days)
+    return {**window, "start": new_start.isoformat(), "end": (new_start + timedelta(days=days - 1)).isoformat(),
+            "occurrence": periods + 1, "firstStart": window.get("firstStart") or window["start"]}
+
+
+_REPLAN_PACE = {"behind": "behind_target", "missed": "target_missed"}
+
+
+def adaptation_for(pace: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What the measured result means for the plan (D10). ``replan`` is set only when behind or missed."""
+    if not isinstance(pace, dict) or not pace.get("status"):
+        return None
+    status = str(pace["status"])
+    actions = {
+        "behind": "The verified result is behind the pace the target needs, so the plan was re-ranked on verified "
+                  "outcomes. Options that would add capacity are listed with it.",
+        "missed": "The window ended short of the target. The plan was re-ranked on verified outcomes, and changing "
+                  "the target or the window is your decision.",
+        "met": "The target is met. The plan is kept and measurement continues.",
+        "on_pace": "The verified result is on pace. The plan is kept.",
+        "not_started": "The window has not started. The plan is kept.",
+        "unknown": "Nothing verified yet, so the plan is kept until there is a measured result.",
+    }
+    return {
+        "trigger": status,
+        "replan": status in _REPLAN_PACE,
+        "reason": _REPLAN_PACE.get(status),
+        "measured": pace.get("current"),
+        "expected": pace.get("expected"),
+        "target": pace.get("target"),
+        "windowStart": pace.get("windowStart"),
+        "windowEnd": pace.get("windowEnd"),
+        "action": actions.get(status, actions["unknown"]),
+    }
+
+
 def measurement_method(definition: dict[str, Any]) -> dict[str, Any]:
     """How the target is measured: the metric's recipe, source and counting rule."""
     from app.outcome_packs.registry import get_recipe
@@ -1532,6 +1577,7 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
                if (brief.get("contract") or {}).get("environmentId") else {}),
             "reason": reason,
             "planned_at": _now().isoformat(),
+            **({"measuredVsTarget": plan["adaptation"]} if isinstance(plan.get("adaptation"), dict) else {}),
         },
     }
 
@@ -1599,7 +1645,7 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     contract = ((goal.get("success_metrics") or {}).get("contract")) or {}
     period = (contract.get("target") or {}).get("period") or "month"
     keys = list(contract.get("successMetrics") or [contract.get("metricKey")])
-    window = (contract.get("target") or {}).get("window")
+    window = current_window((contract.get("target") or {}).get("window"))
     metrics = compute_business_metrics(
         client, org_id, range_key=PERIOD_RANGE.get(period, "30d"), metric_keys=keys, window=window
     )["metrics"]
@@ -1624,7 +1670,7 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         else None,
         "window": window,
         "measuredOver": "window" if isinstance(window, dict) and window.get("start") else f"trailing {PERIOD_RANGE.get(period, '30d')}",
-        "pace": target_pace(contract.get("target") or {}, value, unit=contract.get("unit"),
+        "pace": target_pace({**(contract.get("target") or {}), "window": window}, value, unit=contract.get("unit"),
                             direction=str(contract.get("direction") or "increase")),
         "metrics": metrics,
         "attributedToObjective": credit["attributedToObjective"],
@@ -1668,8 +1714,15 @@ def replan_objective(
         if active_environment_id(client, org_id, environment_name) != bound_environment:
             return None
     previous = (goal.get("plan") or {}).get("proposed_steps") or []
-    revision = int((((goal.get("plan") or {}).get("estimated_impact") or {}).get("revision")) or 1)
+    previous_impact = (goal.get("plan") or {}).get("estimated_impact") or {}
+    revision = int(previous_impact.get("revision") or 1)
     target = (contract.get("target") or {})
+    try:
+        pace = (objective_progress(client, org_id, objective_id) or {}).get("pace")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("objective_replan_progress_failed objective_id=%s err=%s", objective_id, exc)
+        pace = None
+    adaptation = adaptation_for(pace)
     brief = plan_objective(
         client,
         org_id,
@@ -1688,6 +1741,13 @@ def replan_objective(
         if active_environment_id(client, org_id, environment_name) != bound_environment:
             return None
         brief["contract"]["environmentId"] = bound_environment
+    if adaptation is not None and isinstance(brief.get("plan"), dict):
+        brief["plan"]["adaptation"] = adaptation
+    prior_trigger = (previous_impact.get("measuredVsTarget") or {}).get("trigger")
+    pace_changed = bool(adaptation and adaptation["replan"] and adaptation["trigger"] != prior_trigger)
+    if pace_changed:
+        force = True
+        reason = adaptation["reason"]
     new_steps = (brief.get("plan") or {}).get("steps") or []
     before = {s["playKey"]: s.get("capabilityVendors") for s in previous}
     after = {s["playKey"]: s.get("capabilityVendors") for s in new_steps}
@@ -1705,7 +1765,8 @@ def replan_objective(
         revision_id = _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
                                  promotion_root_id=promotion.get("revisionId"))
     return {"objectiveId": objective_id, "changed": bool(changes), "changes": changes,
-            "revision": revision + (1 if changes or force else 0), **public_brief(brief), "revisionId": revision_id}
+            "revision": revision + (1 if changes or force else 0), **public_brief(brief), "revisionId": revision_id,
+            "measuredVsTarget": adaptation, "reason": reason}
 
 
 def replan_due_objectives(
@@ -1744,9 +1805,15 @@ def replan_due_objectives(
             ) or any(
                 a in blocked_actions for s in plan.get("proposed_steps") or [] for a in (s.get("capabilityActions") or {}).values()
             )
-            if stale or uses_blocked:
-                result = replan_objective(client, goal_org, str(goal["id"]), settings=settings, reason="provider_unavailable" if uses_blocked else "scheduled", force=stale)
-                replanned += 1 if result and (result["changed"] or stale) else 0
+            prior_trigger = ((plan.get("estimated_impact") or {}).get("measuredVsTarget") or {}).get("trigger")
+            pace_status = None
+            if not (stale or uses_blocked):
+                pace_status = ((objective_progress(client, goal_org, str(goal["id"])) or {}).get("pace") or {}).get("status")
+            off_pace = pace_status in _REPLAN_PACE and pace_status != prior_trigger
+            if stale or uses_blocked or off_pace:
+                reason = "provider_unavailable" if uses_blocked else ("scheduled" if stale else _REPLAN_PACE[pace_status])
+                result = replan_objective(client, goal_org, str(goal["id"]), settings=settings, reason=reason, force=stale)
+                replanned += 1 if result and (result["changed"] or stale or result.get("reason") in _REPLAN_PACE.values()) else 0
         except Exception as exc:  # noqa: BLE001
             logger.warning("objective_replan_failed goal_id=%s err=%s", goal.get("id"), exc)
     return {"scanned": len(goals), "replanned": replanned}

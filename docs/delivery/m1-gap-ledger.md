@@ -28,7 +28,7 @@ The implementation, qualification and evidence lists below are kept separate. Th
 | D07 | Nexus reviewer hook reachable | OPEN | Production reviewer wiring: Integration implements, Nexus reviews | Integration |
 | D08 | Connector-neutral input binding | OPEN | Requested from Core | Core |
 | D09 | Goal-owned monitor | OPEN | Core owns the tick; Nexus owns the measurement trigger | Core + Nexus |
-| D10 | Replan from measured result versus target | OPEN | The replan signal consumes the verified result versus the target | Nexus |
+| D10 | Replan from measured result versus target | FIXED-BRANCH | A replan reads verified progress, attaches `adaptation` (measured, expected, target, window) to the plan and records it on the revision as `measuredVsTarget`. Behind or missed forces a new revision (`behind_target`, `target_missed`), once per state change. The scheduled sweep also replans fresh plans that fall off pace. Recurring windows advance to the current occurrence. Ranking still comes from the verified-outcome ledger (`1a18ed3b3`), so no planner or store was added. **Open:** an end-to-end proof on the pinned build (EVD02) | Nexus |
 | D11 | Recovery path defaults | OPEN | Prove on the qualifying profile; no global default flip. Requested from Core | Core |
 | D12 | DATA-RETENTION-001 in legacy ingestion (Notion first) | OPEN | Not started this cycle | Nexus with Core |
 | GOV-Q1 | Operator-pause resume not bound to a runtime-written checkpoint (found by Core, 7666602281) | OPEN | Core implements fixes (a), (b) and (c); Nexus reviews | Core |
