@@ -29,7 +29,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' https://gravitre.app https://*.gravitre.app https://*.supabase.co https://*.up.railway.app https://api.github.com http://localhost:* ws://localhost:*; img-src 'self' data: https:; media-src 'self' blob: data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; connect-src 'self' https://gravitre.app https://www.gravitre.app https://gravitre-saas-backend-production.up.railway.app; img-src 'self' data: https:; media-src 'self' blob: data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'",
+      "devCsp": "default-src 'self'; connect-src 'self' https://gravitre.app https://www.gravitre.app https://gravitre-saas-backend-production.up.railway.app http://localhost:* ws://localhost:*; img-src 'self' data: https:; media-src 'self' blob: data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {

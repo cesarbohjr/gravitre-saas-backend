@@ -99,7 +99,7 @@ Checks:
 Not done here:
 - A QA phone build has not run on a device or simulator: no Xcode or Android SDK in this container.
 - The QA web deployment needs `NEXT_PUBLIC_MOBILE_CALLBACK_SCHEME=gravitre-qa` set by its owner. Front sets no deployment configuration.
-- The app's CSP allows `gravitre.app`, `*.gravitre.app` and `*.up.railway.app`. A QA origin outside those is blocked by the CSP, so it fails closed, and it needs a CSP entry in `tauri.qa.conf.json`.
+- The production CSP allows exactly `gravitre.app`, `www.gravitre.app` and the production Railway API (CSP D-2, 2026-12-13). A QA build gets a policy naming exactly its two QA origins from `qa/qa-csp.mjs`; without it, a QA origin is blocked, so it fails closed.
 
 ## Request 2 in detail: what Front's clients need from Core (for Work Agent 1)
 
