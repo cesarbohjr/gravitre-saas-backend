@@ -25,11 +25,12 @@ class _Rows:
         return SimpleNamespace(data=[r for r in self.rows if all(r.get(k) == v for k, v in self.filters.items())])
 
 
-def _app(monkeypatch, role, saved, scheduled, blockers=()):
+def _app(monkeypatch, role, saved, scheduled, blockers=(), brief=None):
     members = [{"org_id": ORG, "user_id": ACTOR, "role": role}] if role else []
     client = SimpleNamespace(table=lambda t: _Rows(members if t == "organization_members" else []))
     monkeypatch.setattr(goals, "shared_service_client", lambda *_: client)
-    monkeypatch.setattr(goals, "_objective_brief", lambda *_a, **_k: {"plan": {"id": "p"}, "contract": {}})
+    monkeypatch.setattr(goals, "_objective_brief",
+                        lambda *_a, **_k: brief if brief is not None else {"plan": {"id": "p"}, "contract": {}})
     monkeypatch.setattr("app.services.objective_execution_scope.active_environment_id", lambda *_: ENV)
 
     def save(_client, org, brief, *, status, continuation=None):
@@ -40,7 +41,8 @@ def _app(monkeypatch, role, saved, scheduled, blockers=()):
     async def continue_objective(*args, **kwargs):
         scheduled.append((args, kwargs))
     monkeypatch.setattr(continuation, "continue_objective", continue_objective)
-    monkeypatch.setattr(continuation, "auto_confirm_blockers", lambda *_a, **_k: list(blockers))
+    if brief is None:
+        monkeypatch.setattr(continuation, "auto_confirm_blockers", lambda *_a, **_k: list(blockers))
     app = FastAPI()
     app.include_router(goals.router)
     app.dependency_overrides.update({
@@ -231,3 +233,26 @@ def test_conflicting_active_objective_on_same_metric_period_and_workspace():
     other_env = {**same, "success_metrics": {"contract": {**same["success_metrics"]["contract"],
                                                           "environmentId": str(UUID(int=99))}}}
     assert _blockers(_brief(), active=[other_period, other_env]) == []
+
+
+def test_observe_mode_stays_exactly_as_today_through_the_route(monkeypatch):
+    # Real auto-confirm: an otherwise unambiguous objective whose Play is still in
+    # OBSERVE stays a draft, stores no consent and schedules nothing.
+    observe = _brief(**{"_context.playInstallations": {
+        "pipeline-progression": {"id": "i1", "operating_mode": "OBSERVE"}}})
+    saved, scheduled = [], []
+    response = _app(monkeypatch, "member", saved, scheduled, brief=observe).post("/api/goals/objectives", json={
+        "statement": "Increase sales next month", "continuation": "unattended"})
+    assert response.status_code == 200, response.text
+    assert saved[0]["status"] == "draft" and saved[0]["continuation"] is None and scheduled == []
+    assert "definitionConfirmed" not in saved[0]["contract"]
+    assert response.json()["continuation"] == {"state": "needs_confirmation", "reasons": ["no_play_in_act_mode"]}
+
+
+def test_act_mode_confirms_through_the_route(monkeypatch):
+    saved, scheduled = [], []
+    response = _app(monkeypatch, "member", saved, scheduled, brief=_brief()).post("/api/goals/objectives", json={
+        "statement": "Increase sales next month", "continuation": "unattended"})
+    assert response.status_code == 200, response.text
+    assert saved[0]["status"] == "active" and saved[0]["contract"]["definitionConfirmed"] is True
+    assert len(scheduled) == 1
