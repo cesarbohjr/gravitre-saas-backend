@@ -249,20 +249,27 @@ def _attach_step_verification(
 
 WRITE_INPUT_UNRESOLVED = "WRITE_INPUT_UNRESOLVED"
 EVIDENCE_READ_EMPTY = "EVIDENCE_READ_EMPTY"
+_NOT_RECORD_LISTS = frozenset({"errors", "warnings", "messages"})
 
 
 def _read_returned_records(value: Any) -> bool:
-    """True when a read's output holds at least one record id anywhere (vendor-neutral)."""
-    stack = [value]
+    """True when a read returned at least one record: a dict with an ``id`` inside a list.
+
+    Envelope ids around the records (request, connector, page or workspace ids) do not count,
+    so an empty record list in an envelope is still an empty read. Error and warning lists are
+    not records (Nexus afe242964 follow-up)."""
+    stack: list[tuple[Any, bool]] = [(value, False)]
     while stack:
-        current = stack.pop()
+        current, in_list = stack.pop()
         if isinstance(current, dict):
-            for key, item in current.items():
-                if str(key).lower() == "id" and item not in (None, "") and not isinstance(item, (dict, list, bool)):
-                    return True
-                stack.append(item)
+            item = current.get("id", current.get("Id"))
+            if in_list and item not in (None, "") and not isinstance(item, (dict, list, bool)):
+                return True
+            for key, child in current.items():
+                if str(key).lower() not in _NOT_RECORD_LISTS:
+                    stack.append((child, False))
         elif isinstance(current, list):
-            stack.extend(current)
+            stack.extend((child, True) for child in current)
     return False
 
 

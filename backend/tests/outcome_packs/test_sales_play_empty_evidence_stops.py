@@ -86,7 +86,13 @@ def run(monkeypatch):
 
 
 @pytest.mark.parametrize("key", _SIX)
-@pytest.mark.parametrize("empty", [{}, {"records": []}, {"results": [], "total": 0}, {"data": {"items": []}}])
+@pytest.mark.parametrize("empty", [
+    {}, {"records": []}, {"results": [], "total": 0}, {"data": {"items": []}},
+    # envelope ids around an empty record list are not records (Nexus afe242964 follow-up)
+    {"id": "req-1", "records": []},
+    {"request_id": "r", "connector": {"id": "conn-1"}, "data": {"id": "page-1", "results": []}},
+    {"records": [], "errors": [{"id": "E-1", "message": "rate limited"}]},
+])
 def test_an_empty_evidence_read_stops_the_run_before_the_analysis_and_any_write(run, key, empty):
     status, errors, calls, ran = run(key, empty)
     read = _PLAYS[key]["workflow_steps"][0]
@@ -97,8 +103,12 @@ def test_an_empty_evidence_read_stops_the_run_before_the_analysis_and_any_write(
 
 
 @pytest.mark.parametrize("key", _SIX)
-def test_a_read_with_records_continues_to_the_approval_gate(run, key):
-    status, errors, calls, _ = run(key, {"records": [{"id": "D-7"}]})
+@pytest.mark.parametrize("found", [
+    {"records": [{"id": "D-7"}]},
+    {"id": "req-1", "data": {"results": [{"Id": "006A"}]}},
+])
+def test_a_read_with_records_continues_to_the_approval_gate(run, key, found):
+    status, errors, calls, _ = run(key, found)
     assert status == RUN_STATUS_AWAITING_APPROVAL, errors
     assert len(calls) == 1                           # the read; no write before approval
 
