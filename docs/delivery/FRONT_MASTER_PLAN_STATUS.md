@@ -185,6 +185,13 @@ FRONT-002 mobile rows:
    - Errors: 401 when signed out. A refusal means no request was recorded.
    - Front, once published: "Delete account" in the phone account sheet, the desktop account menu and on the signed-in web page opens a confirmation, sends the POST, and shows "Request received". If `sole_admin_workspaces` isn't empty, it shows "Make someone else an admin of these workspaces first, or they'll be deleted with your account." An unconfirmed POST is held under the existing uncertain-execution rule: no automatic retry, checked with GET. The public page keeps the email route for people who can't sign in. Until then, the current entry point (`c2a44f9c6`) stays as it is.
 
+4. Core: **session and request scope across a workspace switch or refresh** (documentation only; founder directive 7669119767: behaviour stays unchanged until Core and Front agree). What the web client sends today, read from `development` `8c9628d08`:
+   - The selected workspace lives in this browser (`gravitre:selectedOrg`, `gravitre:selectedEnvironment`) and survives a refresh. Every REST call reads it when it is sent and sets `x-org-id` and `x-environment` (`lib/fetcher.ts`), unless the caller pins a scope.
+   - The voice socket sends `org_id` once, in its URL, when it opens (`lib/pipecat-voice-client.ts`), and no environment. A live socket is not told about a later switch. A refresh closes it, and the next Talk opens a new one for the workspace selected then.
+   - The assistant's Approve (`POST` execute on the conversation, `lib/api.ts`) names only the conversation. Its `x-org-id` and `x-environment` are the ones selected when Approve is pressed, which can differ from the workspace the conversation and its pending task belong to. After a refresh, a conversation id in the URL can belong to a workspace other than the stored one.
+   - Front needs Core to say, for the voice session and for conversation execute: (a) which workspace each is bound to (org and environment), and when; (b) the refusal code for a request whose `x-org-id`/`x-environment` differ from that binding, and that the refusal guarantees nothing ran; (c) whether the socket should also carry the environment.
+   - Once agreed, Front will: end a live session on a switch, hold an Approve whose workspace no longer matches and say nothing was sent, and show Core's refusal after a refresh. Front had built this as `27e874814`; it is reverted (`900eb1384`) under the directive and will be reapplied only after agreement.
+
 ## Web AI-workspace and Voice audit: dispositions (2026-12-13)
 
 These are the findings of the earlier read-only audit of `/ai` and web Voice, rechecked against `development`.
@@ -202,4 +209,4 @@ These are the findings of the earlier read-only audit of `/ai` and web Voice, re
 | HTTP voice turn: no handling of body errors | Fixed | `d7fa3cc8e` |
 | Execution card shows success when the lifecycle disagrees | Fixed | `3ab540257` |
 | Voice orb can show a stale text-mode label | **Fixed** | `voiceActivityLabel()` in `chat-agent-status.ts` drops leftover text-turn labels ("Done…", "Running the requested action…"); the orb falls back to "<agent> is replying" and presence to "Working on it…". `voice-activity-label.test.ts` 6 tests, 6 failed before the fix |
-| Environment switch without reload: voice socket and approve POST carry no scope | **Open** | Needs a scoped-request decision with Core. Org switches reload the page |
+| Environment switch without reload: voice socket and approve POST carry no scope | **Open (held by founder directive 7669119767)** | Corrected: the socket carries `org_id` from when it opened, but no environment, and is never re-checked; Approve carries whatever workspace is selected when pressed. Scope needs written up as Interface request 4. Behaviour unchanged until Core and Front agree |

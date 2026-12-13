@@ -66,6 +66,8 @@ export default defineConfig({
       NEXT_PUBLIC_SUPABASE_ANON_KEY: "local-fixture-anon",
       NEXT_PUBLIC_APP_URL: baseURL,
       FASTAPI_BASE_URL: "http://127.0.0.1:9",
+      // Loopback origin the voice harness may open; the socket itself is routed inside the browser.
+      NEXT_PUBLIC_VOICE_WS_BASE: "http://127.0.0.1:8799",
       PLAYWRIGHT_E2E: "1",
       NEXT_PUBLIC_PLAYWRIGHT_E2E: "1",
       NEXT_TELEMETRY_DISABLED: "1",
