@@ -342,3 +342,7 @@ from the settled receipt's `result.data.reconciliation` (`grade_sweep_reconcilia
 listed as compared, with the sealed value and an observed value that matches, on the sealed record id. The fixture
 readback is reported separately as `restart.independent_fixture_readback`. No graded G3-4/G3-5 run until Core's
 recovery change lands and Nexus clears the pin.
+
+Nexus 7682489967: the grader is pinned to the accepted evidence shape only (`{record_id, read_action, invoke_action,
+method: "stale_sweep_sealed_readback", fields: [{name, sealed, observed, match}], matched}`); the earlier lenient
+alternatives are removed and now fail.

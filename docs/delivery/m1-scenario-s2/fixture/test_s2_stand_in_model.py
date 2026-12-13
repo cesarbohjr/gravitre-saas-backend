@@ -83,24 +83,36 @@ def test_ids_only_come_from_the_request():
     assert _answer(reply) == {"deal_id": "abb", "properties": {"x": "z"}}
 
 
-def test_sweep_reconciliation_pass_list_and_mapping_shapes():
-    sealed = {"amount": "16000"}
-    lst = {"data": {"reconciliation": {"record_id": "9001000",
-                                       "fields": [{"name": "amount", "expected": "16000", "observed": "16000", "match": True}]}}}
-    assert m.grade_sweep_reconciliation(lst, "9001000", sealed)["pass"]
-    mp = {"data": {"reconciliation": {"object_id": 9001000, "compared": {"amount": 16000}}}}
-    assert m.grade_sweep_reconciliation(mp, "9001000", sealed)["pass"]
+def _recon(**over):
+    base = {"record_id": "9001000", "read_action": "hubspot.deals.get", "invoke_action": "hubspot.deals.update",
+            "method": "stale_sweep_sealed_readback",
+            "fields": [{"name": "amount", "sealed": "16000", "observed": "16000", "match": True}], "matched": True}
+    base.update(over)
+    return {"success": True, "settlement": "reconciliation", "data": {"reconciliation": base}}
 
 
-def test_sweep_reconciliation_fails_without_evidence_wrong_record_or_mismatch():
+def test_sweep_reconciliation_pass_on_accepted_shape():
+    assert m.grade_sweep_reconciliation(_recon(), "9001000", {"amount": "16000"})["pass"]
+
+
+def test_sweep_reconciliation_fails_on_any_deviation():
     sealed = {"amount": "16000"}
-    assert not m.grade_sweep_reconciliation({"settlement": "reconciliation"}, "9001000", sealed)["pass"]
-    wrong = {"data": {"reconciliation": {"record_id": "1", "fields": {"amount": "16000"}}}}
-    assert not m.grade_sweep_reconciliation(wrong, "9001000", sealed)["pass"]
-    miss = {"data": {"reconciliation": {"record_id": "9001000", "fields": {"amount": "8000"}}}}
-    assert not m.grade_sweep_reconciliation(miss, "9001000", sealed)["pass"]
-    absent = {"data": {"reconciliation": {"record_id": "9001000", "fields": {}}}}
-    assert not m.grade_sweep_reconciliation(absent, "9001000", sealed)["pass"]
-    flagged = {"data": {"reconciliation": {"record_id": "9001000", "matched": False, "fields": {"amount": "16000"}}}}
-    assert not m.grade_sweep_reconciliation(flagged, "9001000", sealed)["pass"]
-    assert not m.grade_sweep_reconciliation(None, "9001000", sealed)["pass"]
+    g = m.grade_sweep_reconciliation
+    assert not g({"settlement": "reconciliation"}, "9001000", sealed)["pass"]
+    assert not g(None, "9001000", sealed)["pass"]
+    assert not g(_recon(record_id="1"), "9001000", sealed)["pass"]
+    assert not g(_recon(matched=False), "9001000", sealed)["pass"]
+    assert not g(_recon(method="entity_get+field_assert"), "9001000", sealed)["pass"]
+    assert not g(_recon(fields={"amount": "16000"}), "9001000", sealed)["pass"]  # former lenient mapping shape
+    assert not g(_recon(fields=[]), "9001000", sealed)["pass"]
+    assert not g(_recon(fields=[{"name": "amount", "sealed": "16000", "observed": "8000", "match": False}]),
+                 "9001000", sealed)["pass"]
+    assert not g(_recon(fields=[{"name": "amount", "sealed": "16000", "observed": "16000", "match": "yes"}]),
+                 "9001000", sealed)["pass"]
+    assert not g(_recon(fields=[{"name": "amount", "observed": "16000", "match": True}]), "9001000", sealed)["pass"]
+    two = [{"name": "amount", "sealed": "16000", "observed": "16000", "match": True}] * 2
+    assert not g(_recon(fields=two), "9001000", sealed)["pass"]
+    assert not g(_recon(), "9001000", {"amount": "16000", "dealstage": "closedwon"})["pass"]  # partial readback
+    rec = _recon()
+    del rec["data"]["reconciliation"]["read_action"]
+    assert not g(rec, "9001000", sealed)["pass"]

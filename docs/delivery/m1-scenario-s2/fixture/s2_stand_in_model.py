@@ -121,43 +121,42 @@ def grade_readback(pre: dict, sealed: dict, post: dict) -> dict:
     return {"fields": fields, "pass": bool(fields) and all(f["ok"] for f in fields)}
 
 
-def _first(d: dict, *keys):
-    return next((d[k] for k in keys if isinstance(d, dict) and d.get(k) is not None), None)
+RECONCILIATION_METHOD = "stale_sweep_sealed_readback"
 
 
 def grade_sweep_reconciliation(result, sealed_record_id, sealed: dict) -> dict:
-    """Nexus 17f56a87c: the sweep's own evidence, from the settled receipt's result.data.reconciliation, must show
-    every sealed field compared and matched on the sealed record id. Core has not fixed the shape yet, so a field
-    entry may be a list item ({name|field|property, sealed|expected, observed|actual|post, match|matched}) or a
-    name -> entry / value mapping; an explicit match false anywhere fails. The fixture readback is graded apart."""
+    """Nexus 7682489967: the sweep's own evidence, pinned to the accepted shape on the settled receipt:
+    result.data.reconciliation == {record_id, read_action, invoke_action, method: "stale_sweep_sealed_readback",
+    fields: [{name, sealed, observed, match}], matched}. Every sealed field must appear exactly once with its sealed
+    value, an equal observed value and match true; record_id must be the sealed record; matched must be true.
+    Any other shape fails. The fixture readback is graded apart."""
     data = (result or {}).get("data") if isinstance(result, dict) else None
     recon = (data or {}).get("reconciliation") if isinstance(data, dict) else None
     if not isinstance(recon, dict):
         return {"pass": False, "reason": "no result.data.reconciliation on the receipt", "fields": []}
-    rid = _first(recon, "record_id", "object_id", "deal_id", "id")
-    raw = _first(recon, "fields", "compared", "compared_fields")
+    missing = [k for k in ("record_id", "read_action", "invoke_action", "method", "fields", "matched") if k not in recon]
+    if missing or recon.get("method") != RECONCILIATION_METHOD or not isinstance(recon.get("fields"), list):
+        return {"pass": False, "reason": f"not the accepted evidence shape (missing {missing}, method "
+                f"{recon.get('method')!r})", "fields": []}
     entries: dict = {}
-    if isinstance(raw, list):
-        for e in raw:
-            if isinstance(e, dict) and _first(e, "name", "field", "property") is not None:
-                entries[str(_first(e, "name", "field", "property"))] = e
-    elif isinstance(raw, dict):
-        entries = {str(k): (v if isinstance(v, dict) else {"observed": v}) for k, v in raw.items()}
+    for e in recon["fields"]:
+        if not (isinstance(e, dict) and {"name", "sealed", "observed", "match"} <= set(e)):
+            return {"pass": False, "reason": "a field entry is not {name, sealed, observed, match}", "fields": []}
+        if str(e["name"]) in entries:
+            return {"pass": False, "reason": f"field {e['name']!r} listed twice", "fields": []}
+        entries[str(e["name"])] = e
     fields = []
     for name, want in sorted((sealed or {}).items()):
         e = entries.get(name)
-        exp = _first(e or {}, "sealed", "expected")
-        obs = _first(e or {}, "observed", "actual", "post")
-        flag = _first(e or {}, "match", "matched")
-        ok = (e is not None and obs is not None and str(obs) == str(want)
-              and (exp is None or str(exp) == str(want)) and flag is not False)
-        fields.append({"name": name, "sealed": want, "reported_sealed": exp, "observed": obs, "match": flag, "ok": ok})
+        ok = (e is not None and e["match"] is True and str(e["sealed"]) == str(want) and str(e["observed"]) == str(want))
+        fields.append({"name": name, "sealed": want, "reported_sealed": (e or {}).get("sealed"),
+                       "observed": (e or {}).get("observed"), "match": (e or {}).get("match"), "ok": ok})
+    rid = recon.get("record_id")
     same_record = rid is not None and sealed_record_id is not None and str(rid) == str(sealed_record_id)
-    overall = _first(recon, "matched", "match")
-    ok = bool(fields) and all(f["ok"] for f in fields) and same_record and overall is not False
+    ok = bool(fields) and all(f["ok"] for f in fields) and same_record and recon.get("matched") is True
     return {"pass": ok, "record_id": rid, "same_record_as_sealed": same_record, "fields": fields,
             "reason": None if ok else ("record id differs from the sealed record" if not same_record
-                                       else "a sealed field was not compared or did not match")}
+                                       else "matched is not true, or a sealed field was not compared or did not match")}
 
 
 class StandIn:
