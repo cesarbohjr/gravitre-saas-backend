@@ -1,7 +1,7 @@
 """Walk the post-enrollment customer path on the disposable stack and log each step.
 
-Real GoTrue identities, real routers, full migration ledger. No DB writes except
-read-only readback. Stops at the first step that does not succeed.
+Real GoTrue identities, real routers, full migration ledger. Database readbacks are
+read-only. Stops at the first step that does not succeed.
 """
 import json
 import os
@@ -14,6 +14,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from m1_acceptance import FROZEN_SLA_STATEMENT, FROZEN_SLA_WRITE, evaluate
+from m1_readback_check import snapshot
 
 config = json.loads(Path(os.environ["MSP_LOCAL_CONFIG"]).read_text())
 base = config["API_URL"]
@@ -37,7 +38,7 @@ _orig_json = nango.RequestHandlerClass._json
 def _held_json(self, status, body, _orig=_orig_json):
     # Fixture hook in the stand-in only: after the provider has applied a ticket PUT, hold the response so the
     # Gravitre process that sent it can be killed with the effect applied and no response seen.
-    if HOLD["armed"] and self.command == "PUT" and "/proxy/api/v2/tickets/" in self.path:
+    if HOLD["armed"] and status == 200 and self.command == "PUT" and "/proxy/api/v2/tickets/" in self.path:
         HOLD["engaged"].set()
         HOLD["release"].wait(600)
         self.close_connection = True
@@ -224,6 +225,17 @@ step("4 Play readiness sla-rescue AVAILABLE", r, ok=lambda x: x.json()["readines
 step("5 Marketplace install-check", http.get("/api/marketplace/assets/msp3-play-sla-rescue/install-check",
      headers=client_auth), ok=lambda x: x.is_success and x.json()["canInstall"])
 REINSTALL = os.environ.get("REINSTALL_CASE") == "1"
+recovery = {"scenario": ("restart_reinstall" if REINSTALL else "restart") if INTERRUPT
+            else ("reinstall" if REINSTALL else "clean")}
+
+
+def recovery_snapshot():
+    return snapshot(config["DB_URL"], client_org, nango_state.snapshot)
+
+
+def record_recovery(name, **evidence):
+    recovery[name] = evidence
+    log.append({"recovery_checkpoint": name, **evidence})
 from supabase import create_client as _sb  # noqa: E402
 from app.workflows.policy import resolve_policy  # noqa: E402
 from app.workflows.repository import get_workflow_def  # noqa: E402
@@ -248,53 +260,66 @@ def execution_view(org):
     return out
 
 
+INSTALL_PATH = "/api/marketplace/assets/msp3-play-sla-rescue/install"
+BINDINGS_PATH = "/api/plays/sla-rescue/workflow-bindings"
+
+
+def installed_workflows():
+    response = http.get(BINDINGS_PATH, headers=client_auth)
+    if not response.is_success:
+        finish(f"FIRST_BREAK: cannot read current Play bindings ({response.status_code})", 2)
+    return [row["workflowId"] for row in response.json()["workflowBindings"]]
+
+
+def policy_rows():
+    rows = svc.table("approval_policies").select("workflow_id,required_approvals,run_types").eq(
+        "org_id", client_org).order("workflow_id").execute().data or []
+    return sorted(rows, key=lambda row: json.dumps(row, sort_keys=True))
+
+
 if REINSTALL:
     import app.marketplace.service as _mkt  # noqa: E402
     _real_record = _mkt._record_install
-    def _interrupt(*a, **k):  # fault injection (fixture): the install stops after the workflow and Play link are written
+    fault_reached = False
+
+    def _interrupt(*args, **kwargs):
+        global fault_reached
+        fault_reached = True
         raise RuntimeError("fixture: install interrupted before the install record")
+
     step("5a0 customer creates an unrelated workflow (canvas route)", http.post(
         "/api/workflows", headers=client_auth, json={"name": "Unrelated intake triage"}))
-    policy_rows = lambda: svc.table("approval_policies").select("workflow_id,required_approvals,run_types").eq(
-        "org_id", client_org).execute().data or []
-    before = execution_view(client_org)
-    before_rows = policy_rows()
+    prior_policy = execution_view(client_org)
+    prior_rows = policy_rows()
+    pre_install = recovery_snapshot()
     _mkt._record_install = _interrupt
-    step("5a interrupted install (fault injected before the install record)", http.post(
-        "/api/marketplace/assets/msp3-play-sla-rescue/install", headers=client_auth, json={}),
-        ok=lambda r: r.status_code >= 400, stop=False)
-    _mkt._record_install = _real_record
-    mid_bind = http.get("/api/plays/sla-rescue/workflow-bindings", headers=client_auth).json()
-    mid = execution_view(client_org)
-    log.append({"after_interrupt": {"bindings": [b["workflowId"] for b in mid_bind.get("workflowBindings", [])], "execution_view": mid}})
-    print("AFTER_INTERRUPT", log[-1]["after_interrupt"])
+    try:
+        step("5a interrupted install before the install record", http.post(INSTALL_PATH, headers=client_auth, json={}),
+             ok=lambda r: r.status_code >= 400 and fault_reached)
+    finally:
+        _mkt._record_install = _real_record
+    mid_ids = installed_workflows()
+    interrupted_install = recovery_snapshot()
+    log.append({"interrupted_install": {"bindings": mid_ids, **interrupted_install}})
 inst = step("5b Marketplace install SLA Rescue (client owner, Node)" + (" — retry after interruption" if REINSTALL else ""),
-            http.post("/api/marketplace/assets/msp3-play-sla-rescue/install", headers=client_auth, json={}))
+            http.post(INSTALL_PATH, headers=client_auth, json={}))
 if REINSTALL:
-    post_bind = http.get("/api/plays/sla-rescue/workflow-bindings", headers=client_auth).json()
-    ids = [b["workflowId"] for b in post_bind.get("workflowBindings", [])]
-    after = execution_view(client_org)
-    mid_ids = log[-2]["after_interrupt"]["bindings"] if "after_interrupt" in log[-2] else []
-    log.append({"after_retry": {"bindings": ids, "execution_view": after, "before": before}})
-    print("AFTER_RETRY", log[-1]["after_retry"])
-    def gate(name, ok, detail):
-        log.append({"step": name, "status": None, "expected": bool(ok), "body": detail})
-        print(("PASS " if ok else "FAIL ") + name, json.dumps(detail, default=str)[:400])
-    gate("R1 one Play workflow after retry, identity reused from the interrupted attempt",
-         len(ids) == 1 and ids == mid_ids, {"interrupted": mid_ids, "retry": ids})
-    wid_r = ids[0] if ids else None
-    gate("R2 effective approval requirement >= 1 (policy function execution uses)",
-         wid_r and after.get(wid_r, {}).get("required_approvals", 0) >= 1,
-         {"after_interrupt": mid.get(wid_r, {}).get("required_approvals"), "after_retry": after.get(wid_r, {}).get("required_approvals")})
-    gate("R3 Play link readable through the function execution uses",
-         wid_r and after.get(wid_r, {}).get("play_link") == "sla-rescue", {"play_link": after.get(wid_r, {}).get("play_link")})
-    gate("R4 other workflows' effective policies unchanged",
-         bool(before) and all(after.get(k, {}).get("required_approvals") == v["required_approvals"] for k, v in before.items()),
-         {"before": {k: v["required_approvals"] for k, v in before.items()},
-          "after": {k: after.get(k, {}).get("required_approvals") for k in before}})
-    rows_after = policy_rows()
-    gate("R5 install wrote no approval policy row (diagnostic read)",
-         sorted(map(str, rows_after)) == sorted(map(str, before_rows)), {"before": before_rows, "after": rows_after})
+    ids = installed_workflows()
+    after_policy = execution_view(client_org)
+    wid_r = ids[0] if len(ids) == 1 else None
+    selected = after_policy.get(wid_r, {})
+    reused_workflow = bool(wid_r and ids == mid_ids and selected.get("play_link") == "sla-rescue"
+                           and set(after_policy) == set(prior_policy) | {wid_r})
+    policy_unchanged = (selected.get("required_approvals", 0) >= 1 and bool(prior_policy)
+                        and all(after_policy.get(k, {}).get("required_approvals") == v["required_approvals"]
+                                for k, v in prior_policy.items()) and policy_rows() == prior_rows)
+    after_install = recovery_snapshot()
+    record_recovery("install_retry", before=pre_install, interrupted=interrupted_install,
+                    after=after_install, fault_reached=fault_reached,
+                    reused_workflow=reused_workflow, policy_unchanged=policy_unchanged)
+    if not reused_workflow or not policy_unchanged or pre_install != interrupted_install or \
+            pre_install != after_install or any(pre_install.values()):
+        finish("FIRST_BREAK: 5b install recovery changed execution state, workflow identity or approval policy", 2)
 step("5c Play workflow bindings", http.get("/api/plays/sla-rescue/workflow-bindings", headers=client_auth),
      ok=lambda x: x.is_success and x.json()["count"] >= 1)
 bindings = log[-1]["body"]["workflowBindings"]
@@ -503,12 +528,14 @@ else:
     os.kill(proc.pid, signal.SIGKILL)
     HOLD["armed"] = False
     HOLD["release"].set()
-    out = proc.communicate()[0]
+    out = proc.communicate(timeout=30)[0]
     log.append({"interrupt": {"engaged": engaged, "writes_at_kill": writes_at_kill, "returncode": proc.returncode,
                               "child_tail": out[-1500:]}})
     print("INTERRUPT", log[-1]["interrupt"]["engaged"], writes_at_kill, proc.returncode)
-    if not engaged or writes_at_kill != 1:
+    if not engaged or writes_at_kill != 1 or proc.returncode != -signal.SIGKILL:
         finish(f"FIRST_BREAK: 7b-kill provider write not reached before kill (engaged={engaged}, writes={writes_at_kill})", 2)
+    before_restart = recovery_snapshot()
+    log.append({"before_worker_restart": before_restart})
     if READBACK_CASE == "incomplete":
         step("7b-kill fixture: provider read-back omits status", operator("/_fixture/mutate", {"ticket": {"status": None}}))
     # Wait for the real claim lease to lapse (diagnostic read of the lease; no DB write).
@@ -519,13 +546,25 @@ else:
     print("CLAIM_AFTER_KILL", lease)
     wait = max([float(x[1] or 0) for x in lease] + [0]) + 5
     time.sleep(min(wait, 900))
+    worker_pids = []
+    worker_processed = False
     for attempt in ("1", "2", "3"):
         w = _child("worker", run_id, client_org, wid, attempt)
         out = w.communicate(timeout=600)[0]
         log.append({f"worker_delivery_{attempt}": {"returncode": w.returncode, "tail": out[-1500:]}})
         print(f"WORKER_{attempt}", w.returncode, out[-300:].replace("\n", " | "))
-step("7c replay approval", http.post(f"/api/workflows/runs/{run_id}/approve", headers=reviewer_auth, json={}),
-     ok=lambda x: True)
+        worker_pids.append(w.pid)
+        worker_lines = [line.removeprefix("CHILD_WORKER ") for line in out.splitlines()
+                        if line.startswith("CHILD_WORKER ")]
+        if w.returncode or len(worker_lines) != 1:
+            finish(f"FIRST_BREAK: 7b worker redelivery attempt {attempt} did not report a result", 2)
+        report = json.loads(worker_lines[0])
+        if report.get("attempt") != int(attempt):
+            finish("FIRST_BREAK: 7b worker redelivery attempt did not match", 2)
+        worker_processed |= report.get("processed") is True
+    record_recovery("restart", before=before_restart, after=recovery_snapshot(),
+                    killed_pid=proc.pid, kill_returncode=proc.returncode, worker_pids=worker_pids,
+                    worker_processed=worker_processed)
 with psycopg.connect(config["DB_URL"], autocommit=True) as db:
     receipts = db.execute("""SELECT count(*), min(status), bool_and(dispatch_committed_at IS NOT NULL),
         bool_and(dispatch_claim_generation = claim_generation) FROM write_invoke_idempotency
@@ -564,16 +603,6 @@ if rc["status"] == "uncertain":
     finish("UNCERTAIN: 8b receipt is uncertain (insufficient readback); recorded as uncertain, not success", 3)
 if rc["status"] != "completed" or not rc["committed"]:
     finish(f"FIRST_BREAK: 8b receipt status={rc['status']} committed={rc['committed']}", 2)
-# 8c replay: same approval and same execute idempotency key again; nothing new may happen
-step("8c replay approval after write", http.post(f"/api/workflows/runs/{run_id}/approve", headers=reviewer_auth,
-     json={}), ok=lambda x: True, stop=False)
-step("8c replay execute with the same Idempotency-Key", http.post(
-     f"/api/goals/objectives/{oid}/execute", headers={**client_auth, "Idempotency-Key": "m1-" + oid},
-     json={"revisionId": conf["revisionId"]}), ok=lambda x: True, stop=False)
-r8c, w8c = _receipts(), _writes()
-log.append({"checkpoint_8c": {"receipts": r8c, "standin_writes": len(w8c)}})
-if len(w8c) != 1 or [x["id"] for x in r8c] != [rc["id"]]:
-    finish(f"FIRST_BREAK: 8c replay added effects/receipts; writes={len(w8c)} receipts={len(r8c)}", 2)
 # 9 measurement: dispatch alone earns nothing; credit only after an independent measurement
 p9 = step("9a progress after the write", http.get(f"/api/goals/objectives/{oid}/progress", headers=client_auth))
 from app.plays.outcomes import list_play_business_results as _lpbr  # noqa: E402
@@ -642,9 +671,12 @@ if os.environ.get("JOURNEY_SELFTEST_MEASURE_PREFLIGHT") == "1":
         return out
     log.append({"SELFTEST_MEASURE_PREFLIGHT_NOT_ACCEPTANCE": True})
 ticks = [61] if MEASUREMENT_CASE == "sufficient" else [61, 60 * 24 * 15 + 61]
-for minutes in ticks + ticks[-1:]:  # the last tick runs twice: a repeat must add nothing
+measurement_clock = _dt.now(_tz.utc)
+
+
+def measurement_tick(minutes):
     summary = measure_pending_play_results(sb, org_id=client_org, settings=st, reader=reader,
-                                           now=_dt.now(_tz.utc) + _td(minutes=minutes))
+                                           now=measurement_clock + _td(minutes=minutes))
     log.append({f"measurement_tick_+{minutes}m": {k: v for k, v in summary.items() if k != "exceptions"},
                 "exceptions": summary.get("exceptions")})
     print("MEASURE", minutes, {k: v for k, v in summary.items() if k != "exceptions"}, summary.get("exceptions"))
@@ -673,6 +705,32 @@ if MEASUREMENT_CASE == "sufficient":
     if not counted or any(d["receipt"] != rc["id"] and d["receipt"] is not None for d in counted) \
             or not c9b or c9b["creditedReceipts_diagnostic"] != 1 or not c9b["attributedToObjective"]:
         finish(f"FIRST_BREAK: 9b credit not exactly one receipt for the original action: credit={c9b} decisions={decisions}", 2)
+    before_replay = recovery_snapshot()
+    replay_approval = http.post(f"/api/workflows/runs/{run_id}/approve", headers=reviewer_auth, json={})
+    # A terminal run may refuse an already-applied approval with this exact response.
+    step("9c replay approval", replay_approval, ok=lambda r: r.is_success or
+         (r.status_code == 400 and r.json().get("detail") == "Run is not pending approval"))
+    replay_execute = step("9c replay execute with original idempotency key", http.post(
+        f"/api/goals/objectives/{oid}/execute", headers={**client_auth, "Idempotency-Key": "m1-" + oid},
+        json={"revisionId": conf["revisionId"]}))
+    reused_claim = (replay_execute.get("objectiveId") == oid and replay_execute.get("started") == []
+                    and any(x.get("state") == "existing_execution" and x.get("playRunId") == sla["playRunId"]
+                            for x in replay_execute.get("steps", [])))
+    replay_measurement = measurement_tick(ticks[-1])
+    after_replay = recovery_snapshot()
+    record_recovery("replay", before=before_replay, after=after_replay, approval_replayed=True,
+                    execute_reused_claim=reused_claim, measurement_replayed=replay_measurement.get("exceptions") == [])
+    if REINSTALL:
+        before_reinstall = recovery_snapshot()
+        old_bindings = installed_workflows()
+        old_policy, old_policy_rows = execution_view(client_org), policy_rows()
+        step("9d reinstall the original marketplace Play", http.post(INSTALL_PATH, headers=client_auth, json={}))
+        reinstall_measurement = measurement_tick(ticks[-1])
+        record_recovery("reinstall", before=before_reinstall, after=recovery_snapshot(),
+                        reused_workflow=old_bindings == installed_workflows() == [wid],
+                        policy_unchanged=execution_view(client_org) == old_policy and policy_rows() == old_policy_rows,
+                        measurement_replayed=reinstall_measurement.get("exceptions") == [])
+
     with psycopg.connect(config["DB_URL"], row_factory=dict_row) as db:
         linked = db.execute("""SELECT p.metadata->>'objective_id' AS objective_id, p.play_key, p.workflow_run_ids,
             p.metadata->'objective_execution'->>'revision' AS revision_id,
@@ -696,16 +754,10 @@ if MEASUREMENT_CASE == "sufficient":
         evidence_handoffs = db.execute("""SELECT s.run_id::text, h.observed_recommendation_id
              FROM core_planner_step_handoffs h JOIN workflow_steps s ON s.id=h.step_row_id
              WHERE s.run_id=%s""", (run_id,)).fetchall()
-        evidence_receipts = db.execute("""SELECT id::text, authority_run_id::text, invoke_action, status,
-             claim_generation, dispatch_claim_generation, dispatch_committed_at::text, connector_id::text, result
-             FROM write_invoke_idempotency WHERE authority_run_id=%s""", (run_id,)).fetchall()
-        evidence_ledger = db.execute("""SELECT id::text, outcome_event, recommendation_id::text,
-             workflow_run_id::text, metadata FROM intelligence_outcome_events WHERE org_id=%s""",
-             (client_org,)).fetchall()
         after_calls, after_attestations = nexus_counts(db)
     reviewer_after = getattr(api.state, "goal_recommendation_reviewer", None)
-    verdict = evaluate({
-        "source": "fixture",  # This driver does not yet collect the oracle's post-recovery snapshot.
+    readback = {
+        "source": "fixture",  # A separate approved isolated runner must certify the signed-in journey.
         "profile": "frozen_sla", "run": evidence_run,
         "selftest_switches": [key for key, value in os.environ.items()
                               if key.startswith("JOURNEY_SELFTEST_") and value],
@@ -721,16 +773,18 @@ if MEASUREMENT_CASE == "sufficient":
             "reviewer_mode": "not_configured" if reviewer_before is reviewer_after is None else "configured",
             "model_calls": after_calls, "attestations": after_attestations,
         },
-        "approvals": evidence_approvals, "handoffs": evidence_handoffs, "provider_writes": _writes(),
-        "receipts": evidence_receipts, "ledger": evidence_ledger,
-    })
+        "approvals": evidence_approvals, "handoffs": evidence_handoffs,
+        **before_replay, "replay": after_replay, "recovery": recovery,
+    }
+    if readback_path := os.environ.get("JOURNEY_READBACK"):
+        Path(readback_path).write_text(json.dumps(readback, indent=2, default=str))
+    verdict = evaluate(readback)
     log.append({"checkpoint_9b_sla_verdict": verdict})
-    failed = [gate for gate in verdict["failed"] if gate != "A8_replay_identical"]
+    failed = verdict["failed"]
     if failed or verdict["diagnostic_substitutes"]["parts"]:
         finish(f"FIRST_BREAK: 9b frozen SLA evidence failed: {failed or verdict['diagnostic_substitutes']['parts']}", 2)
-    finish(f"REACHED 9b: frozen SLA action/receipt/measurement checks passed ({settlement}); "
-           "Nexus N/A (no qualifying shortlist; reviewer not configured). "
-           "M1 NOT ACCEPTED: integrated recovery readback is not yet wired.", 4)
+    finish(f"SCENARIO PASS ({recovery['scenario']}, {settlement}): frozen SLA and recovery evidence passed. "
+           "Nexus N/A (one option; reviewer not configured). This driver verdict is not M1 certification.", 0)
 if not c9b or c9b["creditedReceipts_diagnostic"] != 0 or c9b["attributedToObjective"] or any(d["state"] == "VERIFIED SUCCESS" for d in decisions):
     finish(f"FIRST_BREAK: 9b insufficient evidence produced credit: {c9b}", 2)
 finish(f"UNCERTAIN: 9b insufficient evidence stays uncredited (closed without credit="

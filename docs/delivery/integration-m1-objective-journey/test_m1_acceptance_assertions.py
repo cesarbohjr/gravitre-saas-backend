@@ -396,6 +396,12 @@ def _frozen_sla():
         "eligible_writes": [["sla-rescue", ACTION]], "selected_write": ["sla-rescue", ACTION],
     }
     rb["nexus"] = {"reviewer_mode": "not_configured", "model_calls": 0, "attestations": 0}
+    base = _recovery_snapshot(rb)
+    rb["runs"] = base["runs"]
+    rb["replay"] = copy.deepcopy(base)
+    rb["recovery"] = {"scenario": "clean", "replay": {
+        "before": base, "after": copy.deepcopy(base),
+        "approval_replayed": True, "execute_reused_claim": True, "measurement_replayed": True}}
     return rb
 
 
@@ -467,3 +473,97 @@ def test_frozen_sla_keeps_non_nexus_gates(mutate, gate):
     rb = _frozen_sla()
     mutate(rb)
     assert gate in _failed(rb)
+
+
+def _recovery_snapshot(rb):
+    return copy.deepcopy({**{k: rb[k] for k in ("receipts", "provider_writes", "ledger")},
+                          "runs": [{"id": RUN, "status": "completed"}]})
+
+
+def _recovery_fixture():
+    rb = _frozen_sla()
+    rb["receipts"][0]["idempotency_key"] = "original-key"
+    base = _recovery_snapshot(rb)
+    rb["replay"] = copy.deepcopy(base)
+    pre_restart = copy.deepcopy(base)
+    pre_restart["runs"][0]["status"] = "running"
+    pre_restart["receipts"][0].update(status="in_progress", dispatch_committed_at=None)
+    pre_restart["ledger"] = []
+    post_restart = copy.deepcopy(base)
+    post_restart["ledger"] = [_actioned()]
+    empty = {k: [] for k in base}
+    rb["runs"] = base["runs"]
+    rb["recovery"] = {
+        "scenario": "restart_reinstall",
+        "replay": {"before": copy.deepcopy(base), "after": copy.deepcopy(base),
+                   "approval_replayed": True, "execute_reused_claim": True, "measurement_replayed": True},
+        "restart": {"before": pre_restart, "after": post_restart, "killed_pid": 12, "kill_returncode": -9,
+                    "worker_pids": [13], "worker_processed": True},
+        "install_retry": {"before": copy.deepcopy(empty), "interrupted": copy.deepcopy(empty),
+                          "after": copy.deepcopy(empty),
+                          "fault_reached": True, "reused_workflow": True, "policy_unchanged": True},
+        "reinstall": {"before": copy.deepcopy(base), "after": copy.deepcopy(base),
+                      "reused_workflow": True, "policy_unchanged": True, "measurement_replayed": True},
+    }
+    return rb
+
+
+def test_frozen_sla_recovery_all_operations_pass_on_fixture():
+    v = evaluate(_recovery_fixture())
+    assert v["assertions_pass"] and not v["m1_accepted"]
+
+
+@pytest.mark.parametrize("name", ["replay", "restart", "install_retry", "reinstall"])
+def test_missing_recovery_operation_fails_closed(name):
+    rb = _recovery_fixture()
+    rb["recovery"].pop(name)
+    assert set(_failed(rb)) & {f"A8_{name}_evidence"}
+
+
+@pytest.mark.parametrize("name,key", [("replay", "execute_reused_claim"), ("replay", "measurement_replayed"),
+                                      ("restart", "worker_processed"), ("reinstall", "reused_workflow"),
+                                      ("install_retry", "fault_reached")])
+def test_equal_snapshots_without_operation_evidence_fail(name, key):
+    rb = _recovery_fixture()
+    rb["recovery"][name][key] = False
+    assert f"A8_{name}_evidence" in _failed(rb)
+
+
+@pytest.mark.parametrize("name,key,change", [
+    ("replay", "provider_writes", lambda rows: rows[0]["body"].update(status=5)),
+    ("replay", "receipts", lambda rows: rows.append(_receipt(id="foreign", authority_run_id=OTHER_RUN))),
+    ("replay", "ledger", lambda rows: rows[1]["metadata"]["measurement_source"].update(account="other")),
+    ("replay", "ledger", lambda rows: rows.append(_decision("mttr", state="INCONCLUSIVE", rid="uncredited-duplicate"))),
+    ("restart", "receipts", lambda rows: rows[0].update(id="replacement")),
+    ("restart", "provider_writes", lambda rows: rows.append(copy.deepcopy(rows[0]))),
+    ("restart", "ledger", lambda rows: rows.append(_decision("mttr"))),
+    ("reinstall", "runs", lambda rows: rows.append({"id": OTHER_RUN, "status": "completed"})),
+    ("install_retry", "provider_writes", lambda rows: rows.append({"ticket_id": "extra"})),
+])
+def test_recovery_rejects_changed_or_added_state(name, key, change):
+    rb = _recovery_fixture()
+    change(rb["recovery"][name]["after"][key])
+    assert f"A8_{name}_evidence" in _failed(rb)
+
+
+def test_restart_snapshot_already_completed_is_not_recovery_evidence():
+    rb = _recovery_fixture()
+    rb["recovery"]["restart"]["before"]["receipts"][0].update(status="completed")
+    assert "A8_restart_evidence" in _failed(rb)
+
+
+def test_clean_case_cannot_claim_complete_m1():
+    rb = _recovery_fixture()
+    rb.update(source="registered")
+    rb["recovery"]["scenario"] = "clean"
+    for key in ("restart", "install_retry", "reinstall"):
+        rb["recovery"].pop(key)
+    v = evaluate(rb)
+    assert v["assertions_pass"] and not v["m1_accepted"]
+
+
+
+def test_interrupted_install_state_cannot_disappear_before_retry_snapshot():
+    rb = _recovery_fixture()
+    rb["recovery"]["install_retry"]["interrupted"]["runs"] = [{"id": OTHER_RUN, "status": "pending"}]
+    assert "A8_install_retry_evidence" in _failed(rb)

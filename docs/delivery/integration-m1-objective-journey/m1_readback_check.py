@@ -1,35 +1,54 @@
-"""Read one run's rows from the disposable DB and run m1_acceptance.evaluate (SELF-TEST SHAPE CHECK, NOT ACCEPTANCE).
+"""Read-only snapshots for the disposable M1 journey.
 
-Usage: python m1_readback_check.py <run_id> <this folder> <stand-in writes JSON> <self-test switches JSON>
-The replay readback here is a second read of the same rows, not a replayed approve/execute.
+Take a snapshot at each actual operation boundary. Never manufacture a replay
+by taking both snapshots in this module. The CLI only re-evaluates a captured
+JSON bundle for diagnostics and cannot certify M1.
 """
+from __future__ import annotations
+
 import json
 import sys
+from pathlib import Path
+from typing import Any
 
-import psycopg
 
-sys.path.insert(0, sys.argv[2])
-from m1_acceptance import evaluate
+def snapshot(db_url: str, org_id: str, provider_snapshot) -> dict[str, Any]:
+    import psycopg
+    from psycopg.rows import dict_row
 
-RUN = sys.argv[1]
-with psycopg.connect("postgresql://postgres:postgres@127.0.0.1:54322/postgres") as db:
-    def rows(q, *a):
-        cur = db.execute(q, a); cols = [c.name for c in cur.description]
-        return [dict(zip(cols, r)) for r in cur.fetchall()]
-    run = rows("select id::text, org_id::text, status, triggered_by::text as requested_by from workflow_runs where id=%s", RUN)[0]
-    def read():
-        return {
-          "receipts": rows("select id::text, authority_run_id::text, invoke_action, status, claim_generation, dispatch_claim_generation, dispatch_committed_at::text, result from write_invoke_idempotency where authority_run_id=%s", RUN),
-          "ledger": rows("select id::text, outcome_event, recommendation_id::text, workflow_run_id::text, metadata from intelligence_outcome_events where org_id=%s", run["org_id"]),
-        }
-    first = read()
-    act = [r for r in first["ledger"] if r["metadata"].get("verification_state") == "ACTIONED" and r["workflow_run_id"] == RUN]
-    run["objective_id"] = act[0]["metadata"]["objective_id"] if act else None
-    rb = {"source": "fixture", "selftest_switches": json.loads(sys.argv[4]),
-          "candidate": {}, "run": run,
-          "approvals": rows("select run_id::text, approver_id::text, status from run_approvals where run_id=%s", RUN),
-          "handoffs": rows("select h.run_id::text, h.step_key, h.observed_recommendation_id from core_planner_step_handoffs h where h.run_id=%s", RUN),
-          "provider_writes": json.loads(sys.argv[3]), **first, "replay": {"provider_writes": json.loads(sys.argv[3]), **read()}}
-    v = evaluate(rb)
-    print(json.dumps({k: v[k] for k in ("label", "failed", "recommendation_binding", "evidence_class", "diagnostic_substitutes")}, indent=1))
-    for k, c in v["assertions"].items(): print(k, c)
+    # Read the whole disposable org, not just the expected run. A duplicate
+    # receipt or measurement under a new run must be visible to the verdict.
+    with psycopg.connect(db_url, row_factory=dict_row) as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        receipts = db.execute("""SELECT id::text, authority_run_id::text, invoke_action, status, idempotency_key,
+            claim_generation, dispatch_claim_generation, dispatch_committed_at::text, connector_id::text,
+            jsonb_build_object('settlement', result->>'settlement') AS result
+            FROM write_invoke_idempotency WHERE org_id=%s ORDER BY id""", (org_id,)).fetchall()
+        runs = db.execute("""SELECT id::text, status FROM workflow_runs WHERE org_id=%s ORDER BY id""",
+                          (org_id,)).fetchall()
+        ledger = db.execute("""SELECT id::text, outcome_event, recommendation_id::text,
+            workflow_run_id::text, jsonb_build_object(
+                'verification_state', metadata->'verification_state', 'objective_id', metadata->'objective_id',
+                'objective_credit_basis', metadata->'objective_credit_basis',
+                'governed_receipt', metadata->'governed_receipt',
+                'source_record_candidates', metadata->'source_record_candidates',
+                'verified_from_actioned_outcome_id', metadata->'verified_from_actioned_outcome_id',
+                'verified_result_id', metadata->'verified_result_id', 'metric_key', metadata->'metric_key',
+                'counted_in_total', metadata->'counted_in_total', 'delta_value', metadata->'delta_value',
+                'claim_key', metadata->'claim_key', 'decision_key', metadata->'decision_key',
+                'source_of_record_verified', metadata->'source_of_record_verified',
+                'provider_acceptance_is_business_verification', metadata->'provider_acceptance_is_business_verification',
+                'verification_method', metadata->'verification_method', 'recorded_at', metadata->'recorded_at',
+                'evidence_ids', metadata->'evidence_ids', 'measurement_source', metadata->'measurement_source',
+                'recommendation_id', metadata->'recommendation_id') AS metadata
+            FROM intelligence_outcome_events
+            WHERE org_id=%s AND (metadata ? 'verification_state' OR outcome_event='play_business_result')
+            ORDER BY id""", (org_id,)).fetchall()
+    return {"provider_writes": provider_snapshot()["writes"], "receipts": receipts, "runs": runs, "ledger": ledger}
+
+
+if __name__ == "__main__":
+    from m1_acceptance import evaluate
+
+    data = json.loads(Path(sys.argv[1]).read_text())
+    print(json.dumps(evaluate({**data, "source": "fixture"}), indent=2))

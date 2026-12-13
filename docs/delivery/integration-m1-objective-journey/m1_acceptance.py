@@ -29,7 +29,11 @@ Readback shape (keys mirror the real tables and the Nango/Freshservice stand-in)
       "ledger": [intelligence_outcome_events rows: id, outcome_event, recommendation_id,
                  workflow_run_id, metadata (decisions: measurement_source {connector_id,
                  environment, account, record_id})],
-      "replay": {"provider_writes", "receipts", "ledger"}   # the same reads after a replay
+      "replay": {"provider_writes", "receipts", "ledger"}, # reads after actual replay
+      # frozen_sla adds org-wide "runs" plus each operation's captured snapshots:
+      "recovery": {"scenario": ..., "replay": {"before", "after", ...},
+                   "restart": {"before", "after", ...}, "install_retry": {"before", "interrupted", "after", ...},
+                   "reinstall": {"before", "after", ...}},
     }
 
 A fixture readback can qualify the assertions. Only a registered readback with no
@@ -118,6 +122,65 @@ def credited_results(ledger: list[dict[str, Any]], actioned: dict[str, Any] | No
 def _credit_identity(rows: list[dict[str, Any]]) -> list[tuple[str, str, str, float]]:
     return sorted((str(r["id"]), str(_meta(r).get("decision_key")), str(_meta(r).get("metric_key")),
                    float(_meta(r)["delta_value"])) for r in rows)
+
+
+RECOVERY_KEYS = ("provider_writes", "receipts", "runs", "ledger")
+RECOVERY_SCENARIOS = {
+    "clean": ("replay",),
+    "restart": ("replay", "restart"),
+    "reinstall": ("replay", "install_retry", "reinstall"),
+    "restart_reinstall": ("replay", "restart", "install_retry", "reinstall"),
+}
+
+
+def _recovery_checks(readback: dict[str, Any], run_id: str) -> dict[str, bool]:
+    recovery = readback.get("recovery") or {}
+    scenario = recovery.get("scenario")
+    expected = RECOVERY_SCENARIOS.get(scenario)
+    result = {"A8_recovery_scenario": bool(expected)}
+    baseline = {key: readback.get(key) for key in RECOVERY_KEYS}
+    for name in expected or ():
+        entry = recovery.get(name) or {}
+        before, after = entry.get("before"), entry.get("after")
+        ok = all(isinstance(snap, dict) and all(isinstance(snap.get(k), list) for k in RECOVERY_KEYS)
+                 for snap in (before, after))
+        if ok and name == "replay":
+            ok = (before == baseline == after and readback.get("replay") == after
+                  and all(entry.get(k) is True for k in
+                          ("approval_replayed", "execute_reused_claim", "measurement_replayed")))
+        elif ok and name == "reinstall":
+            ok = (before == baseline == after and all(entry.get(k) is True for k in
+                  ("reused_workflow", "policy_unchanged", "measurement_replayed")))
+        elif ok and name == "install_retry":
+            ok = (before == entry.get("interrupted") == after and not any(before[k] for k in RECOVERY_KEYS)
+                  and all(entry.get(k) is True for k in ("fault_reached", "reused_workflow", "policy_unchanged")))
+        elif ok and name == "restart":
+            earlier, later = before["receipts"], after["receipts"]
+            killed = entry.get("killed_pid")
+            workers = entry.get("worker_pids")
+            identity = ("id", "authority_run_id", "idempotency_key", "invoke_action", "connector_id")
+            ok = (
+                type(killed) is int and killed > 0 and entry.get("kill_returncode") == -9
+                and isinstance(workers, list) and bool(workers)
+                and all(type(pid) is int and pid > 0 and pid != killed for pid in workers)
+                and entry.get("worker_processed") is True
+                and len(earlier) == len(later) == 1 and len(baseline["receipts"] or []) == 1
+                and len(before["provider_writes"]) == 1
+                and before["provider_writes"] == after["provider_writes"] == baseline["provider_writes"]
+                and len(before["runs"]) == len(after["runs"]) == 1
+                and before["runs"][0].get("id") == after["runs"][0].get("id") == run_id
+                and before["runs"][0].get("status") != "completed"
+                and after["runs"][0].get("status") == "completed"
+                and earlier[0].get("status") == "in_progress" and not earlier[0].get("dispatch_committed_at")
+                and later[0].get("status") == "completed" and bool(later[0].get("dispatch_committed_at"))
+                and later == baseline["receipts"]
+                and all(earlier[0].get(k) and earlier[0][k] == later[0].get(k) for k in identity)
+                and not before["ledger"]
+                and len(after["ledger"]) == 1 and _state(after["ledger"][0]) == "ACTIONED"
+                and after["ledger"][0] in (baseline["ledger"] or [])
+            )
+        result[f"A8_{name}_evidence"] = bool(ok)
+    return result
 
 
 def evaluate(readback: dict[str, Any]) -> dict[str, Any]:
@@ -298,12 +361,17 @@ def evaluate(readback: dict[str, Any]) -> dict[str, Any]:
               provider_writes=len(replay.get("provider_writes") or []), receipts=len(r_receipts),
               actioned=len(r_actioned), credited=len(r_credited))
 
+    if sla:
+        for key, ok in _recovery_checks(readback, run_id).items():
+            check(key, ok)
+
     assertions_pass = all(c["pass"] for c in checks.values())
     source = readback.get("source")
     substitutes = diagnostic_substitutes(readback)
     candidate = readback.get("candidate") or {}
     registered = (source == "registered" and not substitutes["parts"]
-                  and bool(candidate.get("sha")) and bool(candidate.get("tree")))
+                  and bool(candidate.get("sha")) and bool(candidate.get("tree"))
+                  and (not sla or (readback.get("recovery") or {}).get("scenario") == "restart_reinstall"))
     return {
         "assertions": checks,
         "assertions_pass": assertions_pass,
