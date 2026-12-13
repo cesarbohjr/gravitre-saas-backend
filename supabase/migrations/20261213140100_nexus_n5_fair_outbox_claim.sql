@@ -2,15 +2,16 @@
 -- retry and dead-letter steps as 20261013020000; the claim takes each tenant's oldest due events and
 -- interleaves them round-robin, keeping order within a tenant and SKIP LOCKED leasing.
 -- Tradeoff: one call row-locks up to p_limit due rows per tenant while ranking (released at the end of
--- the call). Measure on the qualification stack (N7) before production.
+-- the call). Measured locally (preregistered, docs/delivery/nexus-n5-claim-benchmark-20261213.md, without
+-- the index below): starvation removed; steady state 0.87x throughput, 1.17x P99; 0 missing/duplicates.
 -- Recommended index, created separately and CONCURRENTLY (cannot run inside a migration transaction):
 --   CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_domain_event_outbox_org_due
 --     ON public.domain_event_outbox (org_id, available_at, id) WHERE status = 'pending';
 -- Rollback: re-run claim_domain_events from 20261013020000_domain_event_claim_handled_types.sql.
 -- Proof: backend/tests/db/test_nexus_n5_fair_claim_proposal_pg.py (throwaway PostgreSQL).
--- Status: REVIEW ONLY. Not applied to any managed database. Applying it to staging or production
--- needs explicit owner approval and the repo's migration governance runbook; do not merge it to
--- development or main without that approval.
+-- Status: owner-approved for production 2026-12-13 (#638 7675606483). NOT APPLIED to any managed
+-- database. A human applies it through the repo's migration governance runbook; no agent applies it.
+-- After applying: the relay still claims and completes, and no row stays 'processing' past one lease.
 
 CREATE OR REPLACE FUNCTION public.claim_domain_events(
   p_worker text,
