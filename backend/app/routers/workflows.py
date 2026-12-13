@@ -62,6 +62,7 @@ from app.workflows.policy import (
     check_concurrency,
     get_user_role,
     resolve_policy,
+    resolution_source,
     widen_to_member_role,
     validate_execute_steps,
 )
@@ -1850,7 +1851,8 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
 
     # Policy resolution
     try:
-        required_approvals, approver_roles = resolve_policy(client, org_id, workflow_id, "execute")
+        resolution = resolve_policy(client, org_id, workflow_id, "execute")
+        required_approvals, approver_roles = resolution
     except PolicyResolutionError as e:
         logger.error("policy_resolution_failure org_id=%s workflow_id=%s error=%s stop_condition", org_id, workflow_id, e)
         raise HTTPException(
@@ -1928,6 +1930,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 approval_status="pending_approval",
                 required_approvals=required_approvals,
                 approver_roles=approver_roles,
+                approver_roles_source=resolution_source(resolution),
                 environment_name=environment_name,
                 **({"objective_environment_id": objective_environment_id} if objective_environment_id is not None else {}),
                 workflow_version_id=workflow_version_id,
@@ -2250,6 +2253,7 @@ def _open_pending_approval_run(
     schedule_id: str | None = None,
     rollback_of_run_id: str | None = None,
     start: float | None = None,
+    approver_roles_source: str | None = None,
 ) -> dict:
     """Create a run that waits for approval: the one governed path every trigger uses.
 
@@ -2272,6 +2276,7 @@ def _open_pending_approval_run(
             approval_status="pending_approval",
             required_approvals=required_approvals,
             approver_roles=approver_roles,
+            approver_roles_source=approver_roles_source,
             environment_name=environment_name,
             workflow_version_id=workflow_version_id,
             trigger_type=trigger_type,
@@ -2403,7 +2408,8 @@ def _execute_workflow_with_context(
     run_hash = compute_run_hash(definition, parameters, schema_version)
 
     try:
-        required_approvals, approver_roles = resolve_policy(client, org_id, workflow_id, "execute")
+        resolution = resolve_policy(client, org_id, workflow_id, "execute")
+        required_approvals, approver_roles = resolution
     except PolicyResolutionError as e:
         logger.error("policy_resolution_failure org_id=%s workflow_id=%s error=%s stop_condition", org_id, workflow_id, e)
         raise HTTPException(
@@ -2491,6 +2497,7 @@ def _execute_workflow_with_context(
             schedule_id=schedule_id,
             rollback_of_run_id=rollback_of_run_id,
             start=start,
+            approver_roles_source=resolution_source(resolution),
         )
     else:
         try:
@@ -3013,6 +3020,8 @@ async def approve_run(
             client, org_id, run, current_user["user_id"], has_capability=has_capability)
         if reason is not None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=objective_review.denied_detail(reason))
+    else:
+        _refuse_unless_run_approver(run, role)
     insert_run_approval(
         client=client,
         run_id=run_id_str,
@@ -3338,6 +3347,8 @@ def resume_graph_run(
             detail=capability_denied_detail("approve_writes"),
         )
 
+    _refuse_unless_run_approver(run, role)
+
     if str(body.decision or "").lower() not in {"approved", "rejected"}:
         # Expiry is the system's alone (Nexus 7676939960, N2): it revokes an Objective's consent.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="decision must be approved or rejected")
@@ -3381,7 +3392,7 @@ def _require_graph_approval_admin(
     org_id: str,
     user_id: str,
     settings: Settings,
-) -> None:
+) -> str:
     require_feature(get_plan_for_org(client, org_id), "approvals")
     try:
         role = widen_to_member_role(get_user_role, client, org_id, user_id)
@@ -3403,6 +3414,15 @@ def _require_graph_approval_admin(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=capability_denied_detail("approve_writes"),
         )
+    return role
+
+
+def _refuse_unless_run_approver(run: dict, role: str | None) -> None:
+    """The shared approver rule (owner ruling, #638 7681355679), after membership and approve_writes."""
+    from app.services import run_approver_rules
+
+    if not run_approver_rules.role_may_approve(run, role):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=run_approver_rules.denied_detail())
 
 
 @router.get("/runs/{run_id}/approval-batch")
@@ -3456,7 +3476,7 @@ def decide_run_approval_batch(
             detail="Organization context required",
         )
     client = get_supabase_client(settings)
-    _require_graph_approval_admin(client, org_id, current_user["user_id"], settings)
+    role = _require_graph_approval_admin(client, org_id, current_user["user_id"], settings)
     run_id_str = str(run_id)
     run = get_run_with_steps(client, org_id, run_id_str, environment_name)
     if not run:
@@ -3466,6 +3486,7 @@ def decide_run_approval_batch(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Run is not awaiting in-graph approval",
         )
+    _refuse_unless_run_approver(run, role)
 
     from app.workflows.approval_batch_service import (
         ApprovalBatchError,

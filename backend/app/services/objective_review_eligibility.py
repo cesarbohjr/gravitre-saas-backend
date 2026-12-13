@@ -76,7 +76,11 @@ def reviewer_ineligibility(client: Any, org_id: str, run: dict[str, Any], review
     role = _current_role(client, org_id, reviewer)
     if role is None:
         return "not_member"
-    if role not in selected_reviewer_roles(run):
+    from app.services.run_approver_rules import role_may_approve
+
+    # The shared approver rule: a configured list as written (an owner satisfies admin), or any
+    # approve_writes role when no list was configured. Checked after the requester rule above.
+    if not role_may_approve(run, role):
         return "role_not_selected"
     if not has_capability(client, org_id, role, "approve_writes"):
         return "capability"
