@@ -12,7 +12,7 @@ function Entries({ label, entries }: { label: string; entries: ProposedWriteEntr
         {entries.map((e) => (
           <div key={e.key} className="contents">
             <dt className="font-mono text-xs text-muted-foreground">{e.key}</dt>
-            <dd className="break-all font-mono text-xs text-foreground">{e.value}</dd>
+            <dd className="whitespace-pre-wrap break-all font-mono text-xs text-foreground" data-exact-value="">{e.value}</dd>
           </div>
         ))}
       </dl>
@@ -51,8 +51,21 @@ export function ProposedWritesPanel({
             <Entries label="Record" entries={w.target} />
             <Entries label="Fields and values" entries={w.fields} />
             <Entries label="Sent through (not part of the approval)" entries={w.routing} />
+            {w.hasHiddenCharacters ? (
+              <p className="text-xs font-medium text-foreground" data-hidden-characters="">
+                Contains characters that are normally invisible, shown as ⟦U+…⟧.
+              </p>
+            ) : null}
             <p className="text-xs text-muted-foreground">
-              Fingerprint <span className="font-mono text-foreground" title={w.fingerprint}>{w.fingerprintShort}</span>
+              Fingerprint{" "}
+              <span
+                className="font-mono text-foreground"
+                title={w.fingerprint}
+                aria-label={`Fingerprint, first ${w.fingerprintShort.length} characters: ${w.fingerprintShort}`}
+              >
+                {w.fingerprintShort}
+              </span>
+              {w.fingerprintShort.length < w.fingerprint.length ? <span> (shortened)</span> : null}
             </p>
           </li>
         ))}

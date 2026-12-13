@@ -87,6 +87,58 @@ test.describe("In-run approval shows the exact writes it seals", () => {
     expect(await calls(page, RESUME)).toBe(0)
   })
 
+  // Nexus review of 37bf98607 (#638 7677517316), finding 1: in batch mode an unreadable seal must
+  // pause only Approve; each item can still be rejected and an all-rejected batch submitted.
+  test("batch with unreadable writes: items can still be rejected and the all-rejected batch is submitted", async ({ page }) => {
+    const decide = `POST /api/workflows/runs/${RUN}/approval-batch/decide`
+    const batch = {
+      batchId: "batch_1", runId: RUN, nodeId: "node_review", status: "pending",
+      items: [
+        { itemKey: "item_a", label: "Update deal 9001", status: "pending" },
+        { itemKey: "item_b", label: "Update deal 9002", status: "pending" },
+      ],
+    }
+    await open(page, {
+      [`/api/runs/${RUN}`]: { body: gateRun({ node_id: "gate", proposed_writes: [{ ...WRITE, node_id: undefined }] }) },
+      [`/api/workflows/runs/${RUN}/approval-batch`]: { body: { batch } },
+      [decide]: { body: { success: true, status: "failed" } },
+    })
+    await expect(page.getByText("Batch review (2 items)")).toBeVisible()
+    const reason = panel(page).getByRole("alert")
+    await expect(reason).toContainText("approving is paused")
+    const reasonId = await reason.getAttribute("id")
+    expect(reasonId).toBeTruthy()
+    const item = (label: string) => panel(page).getByText(label).locator("xpath=ancestor::*[.//button][1]")
+    for (const label of ["Update deal 9001", "Update deal 9002"]) {
+      const approveItem = item(label).getByRole("button", { name: "Approve" })
+      await expect(approveItem).toBeDisabled()
+      await expect(approveItem).toHaveAttribute("aria-describedby", reasonId!)
+      await item(label).getByRole("button", { name: "Reject" }).click()
+    }
+    await panel(page).getByRole("button", { name: "Submit batch decisions" }).click()
+    await expect.poll(() => calls(page, decide)).toBe(1)
+  })
+
+  test("values are shown exactly: a quoted string is not a number, and hidden characters are visible", async ({ page }) => {
+    await open(page, {
+      [`/api/runs/${RUN}`]: {
+        body: gateRun({
+          node_id: "gate",
+          proposed_writes: [{ ...WRITE, arguments: { DEAL_ID: "9001", amount: 1200, owner: "null", note: "paid\u202Eexe.pdf" } }],
+        }),
+      },
+      [`/api/workflows/runs/${RUN}/approval-batch`]: { body: { batch: null } },
+    })
+    const writes = panel(page).getByRole("region", { name: "Changes this approval allows" })
+    await expect(writes).toContainText('"9001"')
+    await expect(writes).toContainText("1200")
+    await expect(writes).not.toContainText('"1200"')
+    await expect(writes).toContainText('"null"')
+    await expect(writes).toContainText('"paid⟦U+202E⟧exe.pdf"')
+    await expect(writes).toContainText("normally invisible")
+    await expect(writes).toContainText("(shortened)")
+  })
+
   test("control: a gate with no proposed writes is unchanged", async ({ page }) => {
     await open(page, {
       [`/api/runs/${RUN}`]: { body: gateRun({ node_id: "gate" }) },

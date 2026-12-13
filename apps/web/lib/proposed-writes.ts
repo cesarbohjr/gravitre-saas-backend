@@ -12,7 +12,9 @@ export const PROPOSED_WRITE_ROUTING_KEYS = new Set([
 ])
 
 export interface ProposedWriteEntry {
+  /** The argument name, with hidden characters made visible. */
   key: string
+  /** The exact value: strings quoted and escaped, everything else as JSON, hidden characters made visible. */
   value: string
 }
 
@@ -27,6 +29,8 @@ export interface ProposedWrite {
   routing: ProposedWriteEntry[]
   fingerprint: string
   fingerprintShort: string
+  /** Some action, argument name or value contains characters that would otherwise be invisible. */
+  hasHiddenCharacters: boolean
 }
 
 export type ProposedWritesReading =
@@ -36,8 +40,38 @@ export type ProposedWritesReading =
 
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v)
 
-function display(value: unknown): string {
-  return typeof value === "string" ? value : JSON.stringify(value)
+/**
+ * Characters that render as nothing, as ordinary space, or reorder text: C0 and C1 controls (JSON
+ * already escapes C0 inside values; names are not JSON), zero-width and joiners, bidi controls and
+ * isolates, soft hyphen, BOM, variation selectors, tag characters, and every space other than
+ * U+0020. The marker's own opening bracket is listed too, so a literal marker can't pass for one.
+ */
+const HIDDEN = /[\u0000-\u001F\u007F-\u00A0\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u2000-\u200F\u2028-\u202F\u205F-\u206F\u2800\u3000\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\u27E6]|\uDB40[\uDC00-\uDDEF]/g
+
+function codePointLabel(ch: string): string {
+  return `⟦U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟧`
+}
+
+/** Replaces each hidden character with a visible ⟦U+XXXX⟧ marker. */
+export function revealHidden(text: string): { text: string; hidden: boolean } {
+  let hidden = false
+  const out = text.replace(HIDDEN, (ch) => {
+    hidden = true
+    return codePointLabel(ch)
+  })
+  return { text: out, hidden }
+}
+
+/**
+ * The exact sealed value as text: JSON for every value, so a string is quoted and escaped ("123"
+ * is not 123, "null" is not null, a newline shows as \n), objects stay compact JSON, and hidden
+ * characters are made visible.
+ */
+export function exactValue(value: unknown): { text: string; hidden: boolean } {
+  // Compact on purpose: JSON escapes every control character inside strings, so any raw control
+  // character left in the text would be formatting, and there is none to confuse with a value.
+  const json = JSON.stringify(value)
+  return revealHidden(json ?? String(value))
 }
 
 function isTargetKey(key: string): boolean {
@@ -50,23 +84,36 @@ export function readProposedWrites(approvalContext: unknown): ProposedWritesRead
   const raw = approvalContext.proposed_writes
   if (!Array.isArray(raw) || raw.length === 0) return { state: "unreadable" }
   const writes: ProposedWrite[] = []
+  const seen = new Set<string>()
   for (const entry of raw) {
     if (!isRecord(entry)) return { state: "unreadable" }
     const action = typeof entry.invoke_action === "string" ? entry.invoke_action.trim() : ""
     const fingerprint = typeof entry.fingerprint === "string" ? entry.fingerprint.trim() : ""
-    const nodeId = typeof entry.node_id === "string" ? entry.node_id : ""
-    if (!action || !fingerprint || !isRecord(entry.arguments)) return { state: "unreadable" }
+    const nodeId = typeof entry.node_id === "string" ? entry.node_id.trim() : ""
+    // Every write names its step: without it two writes can't be told apart (or keyed on screen).
+    if (!nodeId || !action || !fingerprint || !isRecord(entry.arguments)) return { state: "unreadable" }
+    const id = `${nodeId}:${fingerprint}`
+    if (seen.has(id)) return { state: "unreadable" }
+    seen.add(id)
+    const shownAction = revealHidden(action)
+    let hidden = shownAction.hidden
     const target: ProposedWriteEntry[] = []
     const fields: ProposedWriteEntry[] = []
     const routing: ProposedWriteEntry[] = []
     for (const [key, value] of Object.entries(entry.arguments)) {
-      const item = { key, value: display(value) }
+      const shownKey = revealHidden(key)
+      const shownValue = exactValue(value)
+      hidden = hidden || shownKey.hidden || shownValue.hidden
+      const item = { key: shownKey.text, value: shownValue.text }
       if (PROPOSED_WRITE_ROUTING_KEYS.has(key)) routing.push(item)
       else if (isTargetKey(key)) target.push(item)
       else fields.push(item)
     }
     if (target.length + fields.length === 0) return { state: "unreadable" }
-    writes.push({ nodeId, action, target, fields, routing, fingerprint, fingerprintShort: fingerprint.slice(0, 12) })
+    writes.push({
+      nodeId, action: shownAction.text, target, fields, routing, fingerprint,
+      fingerprintShort: fingerprint.slice(0, 12), hasHiddenCharacters: hidden,
+    })
   }
   return { state: "ready", writes, key: writes.map((w) => `${w.nodeId}:${w.fingerprint}`).join("|") }
 }
