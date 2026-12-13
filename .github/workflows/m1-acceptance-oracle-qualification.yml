@@ -5,7 +5,8 @@ on:
       - qualification/m1-registered-evidence-20261213
     paths:
       - '.github/workflows/m1-acceptance-oracle-qualification.yml'
-      - 'docs/delivery/integration-m1-objective-journey/**'
+      - 'docs/delivery/integration-m1-objective-journey/m1_acceptance.py'
+      - 'docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py'
       - 'backend/app/services/objective_outcome_receipts.py'
   workflow_dispatch:
 permissions:
