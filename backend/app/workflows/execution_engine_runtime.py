@@ -122,6 +122,7 @@ class _GraphRunContext:
     skipped_nodes: list[str]
     step_index: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
+    handed_back: bool = False  # the run's Objective was already returned to a member
 
 
 def _node_policy(node: dict[str, Any]) -> dict[str, Any]:
@@ -680,8 +681,9 @@ def _gate_not_offered(ctx: _GraphRunContext, node_id: str, step_index: int,
                       unresolved: list[str]) -> _NodeRunResult:
     """Stop before a gate that would show no write: its writes' inputs ran but resolved to nothing.
 
-    Approving it could authorise nothing, so it is never offered. Nothing is sealed, the run
-    fails with the exact reason, and an Objective's Play run hands the objective back.
+    Approving it could authorise nothing, so it is never offered. Nothing is sealed and the run
+    fails with the exact reason. The analysis did run (it selected nothing, e.g. nothing
+    qualified this period), so an Objective keeps its continuation consent (Nexus ruling).
     """
     message = (f"Approval not requested: no write after this gate has resolved inputs "
                f"({', '.join(unresolved)}); nothing was written")
@@ -690,7 +692,6 @@ def _gate_not_offered(ctx: _GraphRunContext, node_id: str, step_index: int,
                                      "unresolved_writes": list(unresolved)}
     logger.warning("approval_gate_not_offered run_id=%s node_id=%s unresolved=%s",
                    ctx.run_id, node_id, ",".join(unresolved))
-    _hand_objective_back(ctx, GATE_NOT_OFFERED)
     return _NodeRunResult(node_id, step_index, halt="failed", error=message)
 
 
@@ -1186,10 +1187,12 @@ def _handle_node_failure(
     )
     from app.workflows.handlers import AgentStepFailedError
 
+    run_error = str(exc)
     if isinstance(exc, AgentStepFailedError):
         # The analysis never ran; a member decides what happens next (Nexus, S2 empty gate).
         _hand_objective_back(ctx, str(exc.reason_code or "agent_step_failed").lower())
-    result = _NodeRunResult(node_id, step_index, halt="failed", error=str(exc))
+        run_error = message  # the reason code only, as on the step row; not the provider's text
+    result = _NodeRunResult(node_id, step_index, halt="failed", error=run_error)
     result.rate_limited = rate_limited
     return result
 
@@ -1933,6 +1936,9 @@ def _hand_objective_back(ctx: _GraphRunContext, reason: str) -> None:
     play = ctx.parameters.get("play") if isinstance(ctx.parameters.get("play"), dict) else {}
     if not play.get("objective_id"):
         return
+    if getattr(ctx, "handed_back", False):  # once per run: a resource retry must not hand back again
+        return
+    ctx.handed_back = True
     from app.services.objective_continuation import return_objective_to_member
 
     try:

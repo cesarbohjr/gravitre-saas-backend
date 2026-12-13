@@ -33,7 +33,8 @@ def agent_output(monkeypatch):
 def test_no_model_provider_fails_the_step(agent_output):
     agent_output["output"] = {"source_agent_id": "agent-1", "summary": "", "receiver_output": None,
                               "source_output": {"status": "error", "summary": "",
-                                                "error": "All AI providers failed (openai: not-configured)"}}
+                                                "error": "All AI providers failed (openai: not-configured)",
+                                                "error_code": "providers_unavailable"}}
     with pytest.raises(handlers.AgentStepFailedError) as exc:
         handlers.AgentStepHandler().execute(_ctx())
     assert exc.value.reason_code == "PROVIDERS_UNAVAILABLE"

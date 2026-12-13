@@ -178,7 +178,11 @@ def run(monkeypatch):
             tasks.append(step_def["metadata"]["task"])
             if agent_status == "error":  # the failover chain's result when no provider answered
                 return {"source_output": {"status": "error", "answer": "", "summary": "",
-                                          "error": "All AI providers failed (openai: not-configured)"}}
+                                          "error": "All AI providers failed (openai: not-configured)",
+                                          "error_code": "providers_unavailable"}}
+            if agent_status == "error_uncoded":  # any other agent error (e.g. moderation)
+                return {"source_output": {"status": "error", "answer": "", "summary": "",
+                                          "error": "All AI providers failed (spoofed text)"}}
             return {"source_output": {"answer": answer, "summary": "analysis"}, "summary": "analysis"}
 
         monkeypatch.setattr(handlers, "execute_agent_step_with_handoff", agent)
@@ -508,7 +512,8 @@ def handed_back(monkeypatch):
 
 
 def test_no_model_provider_fails_the_analysis_and_no_gate_is_offered(run, handed_back):
-    status, _errors, writes, _ = run("forecast-hygiene", "", _OBJECTIVE, agent_status="error")
+    status, errors, writes, _ = run("forecast-hygiene", "", _OBJECTIVE, agent_status="error")
+    assert errors == ["Step execution failed (PROVIDERS_UNAVAILABLE)"]  # the code, not the provider's text
     assert status == RUN_STATUS_FAILED and writes == []
     assert run.shown == {}  # stopped before the gate: nothing shown, nothing sealed
     assert not (run.params.get(APPROVAL_SCOPE_KEY) or {}).get(GATE_SEALS_KEY)
@@ -519,12 +524,37 @@ def test_no_model_provider_fails_the_analysis_and_no_gate_is_offered(run, handed
     assert handed_back == [("org-1", "obj-1", "providers_unavailable")]
 
 
-def test_a_gate_whose_writes_resolved_nothing_is_never_offered(run, handed_back):
+def test_any_other_agent_error_fails_as_agent_step_error_whatever_its_text(run, handed_back):
+    status, errors, writes, _ = run("forecast-hygiene", "", _OBJECTIVE, agent_status="error_uncoded")
+    assert status == RUN_STATUS_FAILED and writes == [] and run.shown == {}
+    assert errors == ["Step execution failed (AGENT_STEP_ERROR)"]
+    assert handed_back == [("org-1", "obj-1", "agent_step_error")]
+
+
+def test_a_gate_whose_writes_resolved_nothing_is_never_offered_and_consent_is_kept(run, handed_back):
+    """Nexus ruling: the analysis ran and selected nothing (nothing qualified), so the run stops
+    before the gate with the exact reason, but the Objective keeps its continuation consent."""
     status, errors, writes, _ = run("forecast-hygiene", "No deal qualifies this week.", _OBJECTIVE)
     assert status == RUN_STATUS_FAILED and writes == []
     assert run.shown == {} and not (run.params.get(APPROVAL_SCOPE_KEY) or {}).get(GATE_SEALS_KEY)
-    assert len(errors) == 1 and errors[0].startswith(_NOT_OFFERED) and "nothing was written" in errors[0]
-    assert handed_back == [("org-1", "obj-1", "approval_not_requested_no_resolved_writes")]
+    assert errors == [f"{_NOT_OFFERED} (fix-deal); nothing was written"]
+    assert handed_back == []
+
+
+_UNRESOLVED_TAIL = [  # a second write fed by the analysis whose input the analysis did not give
+    {"id": "log-task", "name": "Log the correction", "type": "invoke_tool",
+     "config": {"action": "capability.crm.task.create", "tool_action": "capability.crm.task.create",
+                "capability_id": "crm.task.create",
+                "param_sources": {"deal_id": {"from_step": "forecast-hygiene-analyze", "path": ["selection", "deal_id"]},
+                                  "body": {"from_step": "forecast-hygiene-analyze", "path": ["selection", "note"]}}}},
+]
+
+
+def test_k9_a_partial_gate_is_offered_with_only_its_resolved_writes(run, handed_back):
+    answer = _answer(deal_id="D-7", properties={"hs_next_step": "Call"})  # no note: log-task is unresolved
+    run("forecast-hygiene", answer, _OBJECTIVE, tail=_UNRESOLVED_TAIL)
+    assert [w["node_id"] for w in _shown_writes(run.shown)] == ["fix-deal"]
+    assert handed_back == []
 
 
 def test_control_a_selection_still_reaches_the_gate_with_its_exact_write(run, handed_back):

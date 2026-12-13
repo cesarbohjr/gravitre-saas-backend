@@ -127,9 +127,23 @@ def _gate_writes(graph: Any, edge_dicts: list[dict[str, Any]], gate: str, node_o
         if fingerprint:
             out.append({"node_id": node_id, "invoke_action": action, "arguments": arguments,
                         "fingerprint": fingerprint})
-        else:
+        elif _a_produced_input_is_empty(config, parameters, node_outputs):
             unresolved.append(node_id)
     return out, unresolved
+
+
+def _a_produced_input_is_empty(config: dict[str, Any], parameters: dict[str, Any],
+                               node_outputs: dict[str, Any]) -> bool:
+    """True when an input the write takes from an earlier step resolved to nothing.
+
+    A write that is unsealable for another reason (an empty static parameter, no bound
+    parameters) is not "unresolved": its gate is still offered, as F1b's scope allows.
+    """
+    from app.services.tool_service import _resolve_param_source
+
+    return any(isinstance(spec, dict) and spec.get("from_step")
+               and _resolve_param_source(spec, parameters, node_outputs) in (None, "", [], {})
+               for spec in _bound_specs(config).values())
 
 
 def seal_gate_writes(client: Any, run_id: str, parameters: dict[str, Any], gate: str,

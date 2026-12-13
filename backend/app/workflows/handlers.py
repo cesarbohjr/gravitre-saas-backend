@@ -59,21 +59,22 @@ class AgentStepFailedError(ToolStepFailedError):
     (selection, write inputs, an approval gate) is built from an analysis that never ran.
     """
 
-    def __init__(self, message: str) -> None:
-        # The failover chain's own message (providers/base.AllProvidersFailedError).
-        unavailable = "All AI providers failed" in message
+    def __init__(self, message: str, *, error_code: object = None) -> None:
+        # The agent's typed code (react_engine.react_error_code), never the error's text.
+        unavailable = str(error_code or "") == "providers_unavailable"
         super().__init__(message, action="agent",
                          reason_code="PROVIDERS_UNAVAILABLE" if unavailable else "AGENT_STEP_ERROR")
 
 
-def _agent_failure(output: object) -> str | None:
-    """The error of the first agent in the step whose own status is ``error``, if any."""
+def _agent_failure(output: object) -> tuple[str, object] | None:
+    """(error, typed code) of the first agent in the step whose own status is ``error``, if any."""
     if not isinstance(output, dict):
         return None
     for key in ("source_output", "receiver_output"):
         part = output.get(key)
         if isinstance(part, dict) and str(part.get("status") or "").lower() == "error":
-            return str(part.get("error") or part.get("summary") or "agent returned an error")[:500]
+            return (str(part.get("error") or part.get("summary") or "agent returned an error")[:500],
+                    part.get("error_code"))
     return None
 
 
@@ -784,7 +785,7 @@ class AgentStepHandler(StepHandler):
         )
         failure = _agent_failure(output)
         if failure is not None:
-            raise AgentStepFailedError(f"agent step {context.step_id} failed: {failure}")
+            raise AgentStepFailedError(f"agent step {context.step_id} failed: {failure[0]}", error_code=failure[1])
         summary = ""
         if isinstance(output, dict):
             summary = str(
