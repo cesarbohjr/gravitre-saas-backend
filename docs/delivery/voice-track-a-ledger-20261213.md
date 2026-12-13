@@ -151,8 +151,46 @@ In both modes the only failures are the 2 known held-candidate items. Seal endpo
 
 This is fixture evidence of the comparison wiring. It is not acoustic, human or live evidence, and it certifies nothing.
 
+## Held transport slices: parity check and exact-head red/green (runtime candidate, not on development)
+
+**Base re-pinned.** Development is now `3656ca0f` (tree `e2122a67`). The 3 commits since `44cff619` touch no Voice path, and they are merged into `claude/voice-track-a` without force.
+
+**Why.** Development's own voice guard expects two behaviours that only the held review candidates provide:
+- `live_acoustic_analysis_calls == 0` needs slice 1 (`17168991`);
+- the strict recovery check needs slice B (`afc919d7`).
+
+The directive allows carrying the turn-barrier and reply-binding work forward only after a parity check, so the slices were cherry-picked in order (1 → A → B) onto the test-tier head. They are kept as a separate runtime stack so each part can be reviewed and rolled back on its own. The only conflicts were in the test harness, resolved as a union of both sides.
+
+**Parity against what development already has:**
+
+| Installed on development | Slice A barrier / B binding | Verdict |
+|---|---|---|
+| Utterance gate (filler finals dropped before the brain) | The barrier releases a held stop when the gate dropped the only final (`filler_finals_dropped`), so there is no deadlock | compatible |
+| `ExternalUserTurnStopStrategy(wait_for_transcript=True)` | The barrier holds a provisional stop until the final, and drops a duplicate stop after one is forwarded | stricter ordering; duplicate-stop suppression is new |
+| Flux turn-index replay fence (`flux_stt.py`) | The barrier also drops an exact (user, timestamp, text) final replay | redundant second fence, harmless; the V2 duplicate-final control still fails with the source fence disabled |
+| Speculative coordination (eager → prefetch) | The barrier sits **after** `speculative` and before `user_agg`. Eager frames still reach prefetch: one speculative run per pause is still observed | compatible |
+| Confirmation hold (`_hold_bare_confirmation`, in the cognitive LLM) | Runs after the aggregator commits; the barrier does not touch it | no stacking; slice A carries no final-turn-stability hold |
+| Audio stamp (`ReplyAudioStampProcessor`) | B binds each TTS context to its reply **before** synthesis. Strict mode (production default; injected adapters only when asked) drops unbound audio | narrows VS03's compatibility path in production; VS03 `audio_binding` tests still pass |
+| Callers: router, WebRTC candidate (`livekit_candidate.py`), scenario harness, e2e harness | New keywords have defaults. Both transports get the same barrier and strict binding, so the matched lanes stay matched | compatible |
+
+**Exact-head red/green (local, provider-free):**
+
+| Head | Voice unit + scenario suites | Default guard (what the hosted guard runs) | Render-smoke guard | Matched comparison (5 per arm) |
+|---|---|---|---|---|
+| Test tier `89fcea07` | 1747 passed, 13 skipped | 8 passed, **2 failed** (the two held items above) | 6 passed, 2 failed (mic-driven tests; harness-mode mismatch, now skipped in that mode) | — |
+| Stacked runtime `fbc61cbb` (tree `115d3d29`) | 1797 passed, 13 skipped | **10 passed, 0 failed** | 6 passed, same 2 mode-mismatch failures | PCM 5/5 attributed (10.8–23.9 ms; 11.6 ms audible after the trigger). WebRTC 0/5 attributed (75–102 ms audible after the trigger), failing closed on the codec tail or a replacement-reply dropout |
+
+On the stacked head the turn controls still pass 15/15 over 3 repeats, with the same timings (first TTS 13–29 ms after the final).
+
+**Status.**
+- Runtime candidate, held.
+- Not proposed for development until an **independent** Voice runtime review accepts each slice. The slices were authored by the former Voice session; this lane did not author them and will not self-approve.
+- Rollback: revert B, then A, then 1, in reverse order.
+- Slice 1 changes a runtime default: the acoustic tap stops running.
+
 ## What remains untested or owed
 
+- Independent review of the held transport stack (1, A, B) above.
 - V0: hosted effective configuration (only a live session's `session.ready` can say), and an independent review of this ledger.
 - V1–V2: the browser-tier turn controls above are green on fixtures. Still owed: an independent review, and the same controls with real Flux timing (needs live-use approval). The browser guard is still red on the two held-candidate failures.
 - V3: signed-in browser/PCM → Core on the combined build (Core/Nexus joined gate).

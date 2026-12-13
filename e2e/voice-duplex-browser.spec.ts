@@ -66,6 +66,8 @@ test.describe("Voice duplex browser pipeline", () => {
     test.use({ bypassCSP: true })
 
     test("mic PCM reaches the server pipeline and the spoken reply plays back", async ({ page, context, request }) => {
+      // The render-smoke harness takes text turns only; this test drives turns from mic PCM.
+      test.skip(process.env.VOICE_SCRIPTED_RENDER_SMOKE === "1", "Mic-driven turns run on the default harness")
       const wsBase = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
       await context.grantPermissions(["microphone"])
       const before = await (await request.get(`${wsBase}/harness/state`)).json()
@@ -366,6 +368,8 @@ test.describe("canonical PCM recovery over real WebSocket", () => {
   test.use({ bypassCSP: true })
   test("missing original PCM, duplicate recovery and late context fencing", async ({ page, request }) => {
     test.skip(process.env.VOICE_BROWSER_LIVE_PROVIDER === "1", "Synthetic fault injection only")
+    // The render-smoke harness takes text turns only, so no mic-driven turn completes.
+    test.skip(process.env.VOICE_SCRIPTED_RENDER_SMOKE === "1", "Fault injection runs on the default harness")
     const base = process.env.PIPECAT_HARNESS_URL ?? "http://127.0.0.1:8799"
     await page.goto(`/e2e/voice-duplex?transport=pipecat&ws=${encodeURIComponent(base)}`)
     const harness = page.getByTestId("voice-duplex-harness")
