@@ -10,7 +10,14 @@ from pydantic import BaseModel, Field
 
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.core.safe_dict import safe_normalize_stored_dict
-from app.auth.dependencies import get_current_user, get_environment_context, get_org_context, require_admin, require_capability
+from app.auth.dependencies import (
+    NOT_A_MEMBER_OF_ORG,
+    get_current_user,
+    get_environment_context,
+    get_org_context,
+    require_admin,
+    require_capability,
+)
 from app.auth.org_role_permissions import capability_denied_detail, has_capability
 from app.billing.service import (
     apply_usage_with_overage,
@@ -601,13 +608,26 @@ def _run_step_out(s: dict, interrupted: dict[str, str] | None = None) -> dict:
 def _refuse_if_not_member(exc: Exception) -> None:
     """A user who is no longer a member of the org (e.g. revoked after their page loaded) is
     refused with 403 before any side effect, not a 500 role failure (Front interface request 4)."""
-    from app.workflows.policy import MembershipNotFound
+    from app.workflows.policy import MembershipNotFound, not_a_member_detail
 
     if isinstance(exc, MembershipNotFound):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "not_a_member", "message": "You are no longer a member of this workspace."},
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=not_a_member_detail()) from exc
+
+
+async def _require_admin_member(
+    current_user: Annotated[dict, Depends(get_current_user)],
+    org_id: Annotated[str | None, Depends(get_org_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> tuple[dict, str]:
+    """``require_admin``, with a revoked member refused in the shared ``not_a_member`` shape (Nexus M-1)."""
+    from app.workflows.policy import not_a_member_detail
+
+    try:
+        return await require_admin(current_user, org_id, settings)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_403_FORBIDDEN and exc.detail == NOT_A_MEMBER_OF_ORG:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=not_a_member_detail()) from exc
+        raise
 
 
 @router.get("/{workflow_id}/nodes")
@@ -2917,7 +2937,7 @@ async def rollback_run(
 @router.post("/runs/{run_id}/compensate")
 async def compensate_run(
     run_id: UUID,
-    _admin: Annotated[tuple, Depends(require_admin)],
+    _admin: Annotated[tuple, Depends(_require_admin_member)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
@@ -4185,14 +4205,16 @@ async def approve_run_alias(
         )
         from app.workflows.policy import PolicyResolutionError, get_user_role, widen_to_member_role
 
-        if str(chat_rows[0].get("status") or "") != "pending":
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Approval already resolved")
+        # Membership and capability first: a revoked member learns nothing about the approval (L-1).
         try:
             role = widen_to_member_role(get_user_role, client, org_id, str(current_user.get("user_id") or ""))
         except PolicyResolutionError as exc:
+            _refuse_if_not_member(exc)
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
         if not has_capability(client, org_id, role, "approve_writes"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=capability_denied_detail("approve_writes"))
+        if str(chat_rows[0].get("status") or "") != "pending":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Approval already resolved")
 
         ctx = chat_rows[0].get("context") if isinstance(chat_rows[0].get("context"), dict) else {}
         params = ctx.get("parameters") if isinstance(ctx.get("parameters"), dict) else {}
@@ -4354,14 +4376,16 @@ async def reject_run_alias(
     if chat_rows and str(chat_rows[0].get("type") or "") == "connector_chat":
         from app.workflows.policy import PolicyResolutionError, get_user_role, widen_to_member_role
 
-        if str(chat_rows[0].get("status") or "") != "pending":
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Approval already resolved")
+        # Membership and capability first: a revoked member learns nothing about the approval (L-1).
         try:
             role = widen_to_member_role(get_user_role, client, org_id, str(current_user.get("user_id") or ""))
         except PolicyResolutionError as exc:
+            _refuse_if_not_member(exc)
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
         if not has_capability(client, org_id, role, "approve_writes"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=capability_denied_detail("approve_writes"))
+        if str(chat_rows[0].get("status") or "") != "pending":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Approval already resolved")
         ctx = chat_rows[0].get("context") if isinstance(chat_rows[0].get("context"), dict) else {}
         update: dict = {
             "status": "rejected",
@@ -4903,7 +4927,7 @@ async def rollback_run_alias(
 @runs_router.post("/{run_id}/compensate")
 async def compensate_run_alias(
     run_id: UUID,
-    _admin: Annotated[tuple, Depends(require_admin)],
+    _admin: Annotated[tuple, Depends(_require_admin_member)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:

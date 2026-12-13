@@ -20,6 +20,11 @@ class MembershipNotFound(PolicyResolutionError):
     """The user has no membership in the org (e.g. it was revoked): a refusal, not a server error."""
 
 
+def not_a_member_detail() -> dict[str, str]:
+    """The one 403 detail every route gives a user who is no longer a member of the org."""
+    return {"code": "not_a_member", "message": "You are no longer a member of this workspace."}
+
+
 def resolve_policy(
     client: Client,
     org_id: str,

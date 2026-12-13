@@ -35,10 +35,18 @@ async def decide_mcp_approval(
     """
     from app.auth.org_role_permissions import capability_denied_detail, has_capability
     from app.workflows.audit import write_audit_event
-    from app.workflows.policy import PolicyResolutionError, get_user_role, widen_to_member_role
+    from app.workflows.policy import (
+        MembershipNotFound,
+        PolicyResolutionError,
+        get_user_role,
+        not_a_member_detail,
+        widen_to_member_role,
+    )
 
     try:
         role = await run_io(widen_to_member_role, get_user_role, client, org_id, reviewer_id)
+    except MembershipNotFound as exc:
+        raise HTTPException(403, not_a_member_detail()) from exc
     except PolicyResolutionError as exc:
         raise HTTPException(403, "Organization administrator required") from exc
     if not await run_io(has_capability, client, org_id, role, "approve_writes"):
