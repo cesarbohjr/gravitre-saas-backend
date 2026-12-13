@@ -1193,6 +1193,62 @@ def _graph_from_run(run: dict[str, Any]) -> tuple[ExecutionGraph, list[list[str]
     return graph, _graph.topological_batches(graph)
 
 
+_UNTRUSTED_RESUME = "Resume checkpoint does not match the run's approved definition"
+
+
+def _edge_signature(graph: ExecutionGraph) -> set[tuple[str, str, tuple[str, ...]]]:
+    return {
+        (src, dst, tuple(sorted(graph.edge_branches.get((src, dst)) or ())))
+        for src, dst in graph.edges
+    }
+
+
+def _bind_checkpoint_to_definition(
+    run: dict[str, Any],
+    checkpoint: dict[str, Any],
+    graph: ExecutionGraph,
+    batches: list[list[str]],
+    *,
+    paused_at: str,
+    operator_pause: bool = False,
+) -> None:
+    """Refuse a resume unless the stored checkpoint is the runtime's own for this run.
+
+    Run creation drops planted resume keys (``strip_resume_state``), so only
+    ``_save_graph_checkpoint`` writes one. As a second fence, the graph a resume will
+    run, the pause node, the batch index and every node named in carried outputs must
+    belong to the run's ``definition_snapshot`` graph. An operator-pause resume must
+    also carry the marker that only the runtime's pause path writes.
+    """
+    if not isinstance(checkpoint, dict) or not checkpoint:
+        raise GraphValidationError(_UNTRUSTED_RESUME)
+    if operator_pause and checkpoint.get("pause_reason") != "operator_interrupt":
+        raise GraphValidationError(_UNTRUSTED_RESUME)
+    if str(checkpoint.get("paused_at_node") or "") != paused_at:
+        raise GraphValidationError(_UNTRUSTED_RESUME)
+    try:
+        approved, _ = _graph_from_run(run)
+    except GraphValidationError as exc:
+        raise GraphValidationError(_UNTRUSTED_RESUME) from exc
+    if set(graph.node_ids) != set(approved.node_ids) or _edge_signature(graph) != _edge_signature(approved):
+        raise GraphValidationError(_UNTRUSTED_RESUME)
+    if paused_at not in approved.nodes_by_id:
+        raise GraphValidationError(_UNTRUSTED_RESUME)
+    try:
+        batch_index = int(checkpoint.get("batch_index") or 0)
+    except (TypeError, ValueError) as exc:
+        raise GraphValidationError(_UNTRUSTED_RESUME) from exc
+    if not (0 <= batch_index < len(batches)) or paused_at not in batches[batch_index]:
+        raise GraphValidationError(_UNTRUSTED_RESUME)
+    outputs = checkpoint.get("node_outputs") or {}
+    skipped = checkpoint.get("skipped_nodes") or []
+    if not isinstance(outputs, dict) or not isinstance(skipped, list):
+        raise GraphValidationError(_UNTRUSTED_RESUME)
+    known = set(approved.node_ids)
+    if not {str(k) for k in outputs} <= known or not {str(s) for s in skipped} <= known:
+        raise GraphValidationError(_UNTRUSTED_RESUME)
+
+
 def _run_graph_batches(
     ctx: _GraphRunContext,
     batches: list[list[str]],
@@ -1446,6 +1502,7 @@ def resolve_approval_batch_and_resume(
     edges = checkpoint.get("edges") or (run.get("definition_snapshot") or {}).get("graph", {}).get("edges") or []
     graph = _graph.build_execution_graph(nodes, edges)
     batches = _graph.topological_batches(graph)
+    _bind_checkpoint_to_definition(run, checkpoint, graph, batches, paused_at=str(paused_at))
     batch_index = int(checkpoint.get("batch_index") or 0)
     approval_context = safe_normalize_stored_dict(checkpoint, key='approval_context') or safe_normalize_stored_dict(params, key='approval_context')
     on_reject = str(approval_context.get("on_reject") or "fail_workflow")
@@ -1544,6 +1601,7 @@ def resume_workflow_graph(
     edges = checkpoint.get("edges") or (run.get("definition_snapshot") or {}).get("graph", {}).get("edges") or []
     graph = _graph.build_execution_graph(nodes, edges)
     batches = _graph.topological_batches(graph)
+    _bind_checkpoint_to_definition(run, checkpoint, graph, batches, paused_at=str(paused_at))
     batch_index = int(checkpoint.get("batch_index") or 0)
 
     approval_context = safe_normalize_stored_dict(checkpoint, key='approval_context') or safe_normalize_stored_dict(params, key='approval_context')
@@ -1644,6 +1702,14 @@ def resume_paused_workflow_graph(
         raise GraphValidationError("Missing pause checkpoint — cannot resume this run")
 
     graph, batches = _graph_from_run(run)
+    _bind_checkpoint_to_definition(
+        run,
+        checkpoint,
+        graph,
+        batches,
+        paused_at=str(checkpoint.get("paused_at_node") or ""),
+        operator_pause=True,
+    )
     batch_index = int(checkpoint.get("batch_index") or 0)
     ctx = _GraphRunContext(
         settings=settings,

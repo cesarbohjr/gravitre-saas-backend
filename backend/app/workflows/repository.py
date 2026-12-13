@@ -32,6 +32,23 @@ from app.workflows.constants import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+# Resume state is written only by the graph runtime when it pauses a run
+# (``_save_graph_checkpoint``). A new run never starts with any of it: a planted
+# checkpoint would let a later resume skip nodes or start mid-graph (GOV-Q1).
+RESUME_STATE_KEYS = frozenset({"_graph_execution", "paused_at_node", "approval_context"})
+
+
+def strip_resume_state(parameters: Any, *, org_id: str | None = None) -> Any:
+    """Return ``parameters`` without runtime-owned resume keys (a copy when any are present)."""
+    if not isinstance(parameters, dict):
+        return parameters
+    planted = sorted(k for k in parameters if k in RESUME_STATE_KEYS)
+    if not planted:
+        return parameters
+    logger.warning("run_resume_state_dropped org_id=%s keys=%s", org_id, ",".join(planted))
+    return {k: v for k, v in parameters.items() if k not in RESUME_STATE_KEYS}
 from app.workflows.schema import compute_run_hash, validate_definition, validate_parameters
 from app.core.safe_dict import safe_normalize_stored_dict
 
@@ -273,6 +290,7 @@ def create_run(
     trigger_type: str = "manual",
     run_type: str = "dry_run",
 ) -> dict:
+    parameters = strip_resume_state(parameters, org_id=org_id)
     row = {
         "org_id": org_id,
         "workflow_id": workflow_id,
@@ -331,6 +349,26 @@ def merge_run_parameters(client: Client, run_id: str, patch: dict[str, Any]) -> 
     return current
 
 
+def try_mark_run_paused(client: Client, run_id: str, org_id: str) -> bool:
+    """Transition running -> paused for an operator interrupt; returns True if claimed.
+
+    Only a run that is executing can be paused. A run waiting for approval, already
+    paused or finished keeps its status, so a pause can never move a run past its
+    approval gate (GOV-Q1).
+    """
+    r = (
+        client.table("workflow_runs")
+        .update({"status": "paused"})
+        .eq("id", run_id)
+        .eq("org_id", org_id)
+        .eq("status", "running")
+        .execute()
+    )
+    if r.data:
+        mirror_legacy_run_to_contract(client, run_id)
+    return bool(r.data)
+
+
 def try_mark_run_running(client: Client, run_id: str, org_id: str) -> bool:
     """Transition pending_approval -> running; returns True if claimed."""
     r = (
@@ -368,6 +406,7 @@ def create_execute_run(
     *, objective_environment_id: str | None = None,
 ) -> dict:
     """Create execute run with approval snapshot. workflow_id required."""
+    parameters = strip_resume_state(parameters, org_id=org_id)
     if objective_environment_id is None and isinstance(parameters, dict) and "_core_objective_environment" in parameters:
         # Only the Objective path (which passes objective_environment_id) may open an
         # Objective-governed run; a marker arriving in caller parameters is dropped.

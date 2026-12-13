@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from app.workflows.audit import write_audit_event
-from app.workflows.constants import RUN_STATUS_PAUSED
 
 TargetType = Literal["agent_job", "workflow_run", "operator_session"]
 InterruptSignal = Literal["pause", "cancel"]
@@ -13,6 +12,10 @@ InterruptSource = Literal["ui", "slack", "api"]
 
 AUDIT_INTERRUPT_REQUESTED = "agent.interrupt.requested"
 AUDIT_INTERRUPT_ACK = "agent.interrupt.acknowledged"
+
+
+class RunNotPausable(ValueError):
+    """A workflow run can be paused only while it is running (GOV-Q1)."""
 
 
 class AgentExecutionInterrupted(Exception):
@@ -83,6 +86,21 @@ def request_interrupt(
             raise ValueError("No running job or workflow found for session")
         target_type, target_id = resolved
 
+    if target_type == "workflow_run" and signal == "pause":
+        current = (
+            client.table("workflow_runs")
+            .select("status")
+            .eq("id", target_id)
+            .eq("org_id", org_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        current_status = str((current[0] if current else {}).get("status") or "")
+        if current_status != "running":
+            raise RunNotPausable(f"Run cannot be paused (status={current_status or 'missing'})")
+
     existing = (
         client.table("agent_execution_interrupts")
         .select("id")
@@ -149,9 +167,14 @@ def request_interrupt(
             )
             applied_eagerly = True
         elif signal == "pause":
-            from app.workflows.repository import update_run
+            from app.workflows.repository import try_mark_run_paused
 
-            update_run(client, target_id, status=RUN_STATUS_PAUSED)
+            if not try_mark_run_paused(client, target_id, org_id):
+                if interrupt.get("id"):
+                    client.table("agent_execution_interrupts").update(
+                        {"status": "expired", "acknowledged_at": _now()}
+                    ).eq("id", interrupt["id"]).execute()
+                raise RunNotPausable("Run cannot be paused (it is no longer running)")
             applied_eagerly = True
 
     write_audit_event(
@@ -222,10 +245,10 @@ def enforce_interrupt(
     )
     if target_type == "workflow_run":
         if signal == "pause":
-            # Non-terminal: repository update_run mirrors to contract runs.
-            from app.workflows.repository import update_run
+            # Non-terminal: only a running run moves to paused (mirrors to contract runs).
+            from app.workflows.repository import try_mark_run_paused
 
-            update_run(client, target_id, status=RUN_STATUS_PAUSED)
+            try_mark_run_paused(client, target_id, org_id)
         else:
             from app.services.execution_outcome import VerifiedOutputRef, finalize_execution_outcome
 
