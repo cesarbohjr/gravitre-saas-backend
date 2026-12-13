@@ -1,10 +1,13 @@
-"""GOV-Q1 F1(c) proposal: client sessions cannot write run state, the backend still can."""
+"""GOV-Q1 F1(c) proposal: client sessions cannot write step rows, the backend still can.
+
+workflow_runs client writes are already revoked by 20261013010000.
+"""
 import psycopg
 import pytest
 
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 
-MIGRATION = MIGRATIONS / "20261213130000_workflow_runs_service_role_writes.sql"
+MIGRATION = MIGRATIONS / "20261213130000_workflow_steps_service_role_writes.sql"
 SCHEMA = """
 CREATE ROLE service_role; CREATE ROLE anon; CREATE ROLE authenticated;
 CREATE TABLE public.workflow_runs(id uuid PRIMARY KEY, org_id uuid, status text, parameters jsonb, definition_snapshot jsonb);
@@ -15,11 +18,6 @@ INSERT INTO public.workflow_runs VALUES ('00000000-0000-0000-0000-000000000001',
 INSERT INTO public.workflow_steps VALUES ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-0000000000aa','{}');
 """
 WRITES = [
-    "UPDATE public.workflow_runs SET parameters='{\"_graph_execution\":{\"batch_index\":2}}'",
-    "UPDATE public.workflow_runs SET status='paused'",
-    "UPDATE public.workflow_runs SET definition_snapshot='{}'",
-    "INSERT INTO public.workflow_runs(id,org_id,status) VALUES (gen_random_uuid(),'00000000-0000-0000-0000-0000000000aa','paused')",
-    "DELETE FROM public.workflow_runs",
     "UPDATE public.workflow_steps SET output='{\"forged\":true}'",
     "INSERT INTO public.workflow_steps(id) VALUES (gen_random_uuid())",
 ]
@@ -27,7 +25,7 @@ WRITES = [
 
 @requires_pg
 @pytest.mark.parametrize("apply_migration", [True, False])
-def test_client_roles_cannot_write_runs_or_steps(apply_migration):
+def test_client_roles_cannot_write_steps(apply_migration):
     scripts = (SCHEMA, MIGRATION.read_text()) if apply_migration else (SCHEMA,)
     with pg_cluster(*scripts) as pg, psycopg.connect(
         host=pg.host, port=pg.port, dbname="postgres", user="postgres", autocommit=True
