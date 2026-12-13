@@ -291,6 +291,32 @@ def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invok
         )
 
 
+WRITE_NOT_AS_APPROVED = "WRITE_NOT_AS_APPROVED"
+
+
+def _gate_sealed_arguments(context: StepContext, action: str, invoke_params: dict[str, Any]) -> dict[str, Any]:
+    """For a write its approval gate sealed: exactly the sealed arguments, nothing ambient.
+
+    The arguments are recomputed from the reviewed step config (not ledger-enriched) and this
+    run's outputs; a difference from the seal stops the write before any provider call.
+    Any other step keeps its arguments unchanged.
+    """
+    from app.services.gate_write_seal import exact_write_arguments, seal_for_node
+
+    seal = seal_for_node(context.parameters, context.step_id)
+    if seal is None:
+        return invoke_params
+    config = dict(context.config or {})
+    arguments = exact_write_arguments(config, context.parameters or {}, context.step_outputs)
+    if seal.get("invoke_action") != action or arguments != seal.get("arguments"):
+        raise ToolStepFailedError(f"{action} not run: arguments differ from the approved write",
+                                  action=action, reason_code=WRITE_NOT_AS_APPROVED)
+    exact = dict(arguments)
+    if config.get("connector_id"):
+        exact["connector_id"] = config["connector_id"]
+    return exact
+
+
 class InvokeToolHandler(StepHandler):
     """STA-39: run a registered connector tool action from workflow config."""
 
@@ -342,6 +368,7 @@ class InvokeToolHandler(StepHandler):
             step_outputs=context.step_outputs,
         )
         _refuse_write_with_unresolved_inputs(str(action), cfg, invoke_params)
+        invoke_params = _gate_sealed_arguments(context, str(action), invoke_params)
         # Part 5 — shared call-time resolve + schema gate (with chat write staging).
         from app.services.action_selection_gate import gate_workflow_invoke
 
@@ -536,6 +563,86 @@ def _step_def_from_config(config: dict[str, Any]) -> dict[str, Any]:
     return {"metadata": config, "config": config}
 
 
+def _selection_fields(step_def: dict[str, Any]) -> tuple[list[str], dict[str, str]]:
+    metadata = step_def.get("metadata") if isinstance(step_def.get("metadata"), dict) else {}
+    fields = [str(f) for f in (metadata.get("select") or []) if isinstance(f, str) and f]
+    members = metadata.get("select_members") if isinstance(metadata.get("select_members"), dict) else {}
+    return fields, {str(k): str(v) for k, v in members.items() if k in fields and v}
+
+
+def _only_json_object(text: str) -> dict[str, Any] | None:
+    """The answer's single top-level JSON object, or None when it has none or several.
+
+    Two objects are ambiguous: Core does not guess which one the analysis meant (Nexus)."""
+    decoder = json.JSONDecoder()
+    found: list[dict[str, Any]] = []
+    index = text.find("{")
+    while index != -1:
+        try:
+            value, end = decoder.raw_decode(text, index)
+        except ValueError:
+            index = text.find("{", index + 1)
+            continue
+        if isinstance(value, dict):
+            found.append(value)
+        index = text.find("{", end)
+    return found[0] if len(found) == 1 else None
+
+
+def _record_ids(value: Any) -> set[str]:
+    """Every value under an ``id`` key anywhere in a read's output (vendor-neutral)."""
+    ids: set[str] = set()
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            for key, item in current.items():
+                if str(key).lower() == "id" and isinstance(item, (str, int)) and not isinstance(item, bool):
+                    ids.add(str(item))
+                else:
+                    stack.append(item)
+        elif isinstance(current, list):
+            stack.extend(current)
+    return ids
+
+
+def _analysis_selection(step_def: dict[str, Any], output: Any, step_outputs: dict[str, Any] | None) -> dict[str, Any]:
+    """The declared fields the analysis selected, from the one JSON object in its answer.
+
+    A field bound to a read (``select_members``) is kept only when its value is a record id that
+    read returned in this run, so a write can target only a record the run itself read. Anything
+    missing or not a member is left out; the write's unresolved-input refusal then stops the run.
+    """
+    fields, members = _selection_fields(step_def)
+    source = output if isinstance(output, dict) else {}
+    texts = [source.get("receiver_output"), source.get("source_output"), source]
+    parsed: dict[str, Any] | None = None
+    for item in texts:
+        if isinstance(item, dict):
+            for key in ("answer", "summary"):
+                if isinstance(item.get(key), str) and (parsed := _only_json_object(item[key])) is not None:
+                    break
+        if parsed is not None:
+            break
+    selection = {f: parsed[f] for f in fields if parsed and parsed.get(f) not in (None, "", [], {})}
+    for field, read_step in members.items():
+        if field in selection and str(selection[field]) not in _record_ids((step_outputs or {}).get(read_step)):
+            selection.pop(field)
+    return selection
+
+
+def _with_selection_instruction(step_def: dict[str, Any]) -> dict[str, Any]:
+    fields, members = _selection_fields(step_def)
+    if not fields:
+        return step_def
+    metadata = dict(step_def.get("metadata") or {})
+    note = (f"\n\nEnd your answer with one JSON object with exactly these keys: {', '.join(fields)}.")
+    if members:
+        note += " Use only record ids that appear in the records read earlier in this run."
+    metadata["task"] = f"{metadata.get('task') or ''}{note}"
+    return {**step_def, "metadata": metadata}
+
+
 class AgentStepHandler(StepHandler):
     """STA-17/18: agent step with optional next_agent_id handoff routing."""
 
@@ -560,7 +667,7 @@ class AgentStepHandler(StepHandler):
         if not context.client:
             raise ValueError("agent step requires database client")
         actor_id = context.user_id or context.org_id
-        step_def = _step_def_from_config(context.config or {})
+        step_def = _with_selection_instruction(_step_def_from_config(context.config or {}))
         from app.services.agent_activity_notifications import (
             notify_agent_completed,
             notify_agent_started,
@@ -617,6 +724,8 @@ class AgentStepHandler(StepHandler):
             )
         except Exception:  # noqa: BLE001
             pass
+        if _selection_fields(step_def)[0] and isinstance(output, dict):
+            output = {**output, "selection": _analysis_selection(step_def, output, context.step_outputs)}
         return _truncate_output_snapshot(output)
 
 

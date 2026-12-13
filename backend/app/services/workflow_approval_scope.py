@@ -122,6 +122,13 @@ def block_invoke_by_approval_scope(
             "reason": "approval_scope_digest_mismatch",
             "action": invoke_action,
         }
+    from app.services.gate_write_seal import gate_seal_allows
+
+    # A write whose arguments were resolved in the run and approved at its gate (sealed there,
+    # #638 option a). Exactly the sealed arguments pass; anything else falls through to the
+    # definition-sealed checks below, which refuse an unsealed write as before.
+    if gate_seal_allows(scope, invoke_action, invoke_params if isinstance(invoke_params, dict) else {}):
+        return None
     if not step_allowed_by_scope(
         step_type="invoke_tool",
         config={"action": invoke_action},

@@ -44,13 +44,21 @@ def tool_step(
     return step
 
 
-def agent_step(step_id: str, name: str, agent_seed: str, task: str) -> dict[str, Any]:
-    return {
-        "id": step_id,
-        "name": name,
-        "type": "agent",
-        "metadata": {"agent_seed": agent_seed, "task": task, "briefing_from_steps": True},
-    }
+def agent_step(step_id: str, name: str, agent_seed: str, task: str, *,
+               select: list[str] | None = None, select_members: dict[str, str] | None = None) -> dict[str, Any]:
+    """``select`` names the fields the analysis must return for the write; ``select_members``
+    binds an id field to the read step whose returned records it must come from."""
+    metadata: dict[str, Any] = {"agent_seed": agent_seed, "task": task, "briefing_from_steps": True}
+    if select:
+        metadata["select"] = list(select)
+    if select_members:
+        metadata["select_members"] = dict(select_members)
+    return {"id": step_id, "name": name, "type": "agent", "metadata": metadata}
+
+
+def selected(step_id: str, field: str) -> dict[str, Any]:
+    """A write input taken from the analysis selection made earlier in the same run."""
+    return {"from_step": step_id, "path": ["selection", field]}
 
 
 def approval_step(step_id: str, name: str, reason: str) -> dict[str, Any]:
@@ -93,9 +101,12 @@ def play(
     read_action_groups: list[list[str]] | None = None,
     write_action_groups: list[list[str]] | None = None,
     write_actions: list[dict[str, Any]] | None = None,
+    select: list[str] | None = None,
+    select_members: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     steps = list(evidence_steps or [])
-    steps.append(agent_step(f"{key}-analyze", f"{name} analysis", agent_seed, task))
+    steps.append(agent_step(f"{key}-analyze", f"{name} analysis", agent_seed, task,
+                            select=select, select_members=select_members))
     steps.extend(action_steps_after or [])
     return {
         "key": key,

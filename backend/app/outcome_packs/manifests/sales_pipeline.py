@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.outcome_packs.builders import approval_step, dashboard, play, runtime_profile_actions, tool_step
+from app.outcome_packs.builders import approval_step, dashboard, play, runtime_profile_actions, selected, tool_step
 
 PACK_ID = "sales-pipeline"
 DEPARTMENT = "sales"
@@ -218,8 +218,11 @@ PLAYS: list[dict[str, Any]] = [
         action_steps_after=[
             approval_step("approve-next-step", "Approve deal next step", "Updates the deal"),
             tool_step("update-deal", "Record the next step on the deal", "capability.crm.deal.update",
-                      param_sources={"deal_id": "$DEAL_ID", "properties": "$DEAL_PROPERTIES"}),
+                      param_sources={"deal_id": selected("stalled-deal-recovery-analyze", "deal_id"),
+                                     "properties": selected("stalled-deal-recovery-analyze", "properties")}),
         ],
+        select=["deal_id", "properties"],
+        select_members={"deal_id": "read-stalled"},
         capability_groups=[["crm.pipeline.read"], ["crm.deal.update"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],
@@ -240,8 +243,11 @@ PLAYS: list[dict[str, Any]] = [
         action_steps_after=[
             approval_step("approve-risk-task", "Approve risk follow-up task", "Creates a CRM task"),
             tool_step("risk-task", "Create risk follow-up task", "capability.crm.task.create",
-                      param_sources={"deal_id": "$DEAL_ID", "body": "$RISK_NOTE"}),
+                      param_sources={"deal_id": selected("deal-risk-review-analyze", "deal_id"),
+                                     "body": selected("deal-risk-review-analyze", "note")}),
         ],
+        select=["deal_id", "note"],
+        select_members={"deal_id": "read-late-stage"},
         approvals=[{"when": "capability.crm.task.create", "required": True}],
         capability_groups=[["crm.pipeline.read"], ["crm.task.create"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
@@ -288,8 +294,11 @@ PLAYS: list[dict[str, Any]] = [
         action_steps_after=[
             approval_step("approve-corrections", "Approve field corrections", "Updates CRM deals"),
             tool_step("fix-deal", "Apply the approved correction", "capability.crm.deal.update",
-                      param_sources={"deal_id": "$DEAL_ID", "properties": "$DEAL_PROPERTIES"}),
+                      param_sources={"deal_id": selected("forecast-hygiene-analyze", "deal_id"),
+                                     "properties": selected("forecast-hygiene-analyze", "properties")}),
         ],
+        select=["deal_id", "properties"],
+        select_members={"deal_id": "read-forecast"},
         capability_groups=[["crm.pipeline.read"], ["crm.deal.update"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],
@@ -309,9 +318,11 @@ PLAYS: list[dict[str, Any]] = [
         ],
         action_steps_after=[
             approval_step("approve-next-step-task", "Approve the next-step task", "Creates a CRM task"),
+            # The deal is the meeting's own record, from the triggering event; the note is the analysis's.
             tool_step("log-next-step", "Log the next step", "capability.crm.task.create",
-                      param_sources={"deal_id": "$DEAL_ID", "body": "$NEXT_STEP_NOTE"}),
+                      param_sources={"deal_id": "$DEAL_ID", "body": selected("meeting-next-step-coach-analyze", "note")}),
         ],
+        select=["note"],
         approvals=[{"when": "capability.crm.task.create", "required": True}],
         capability_groups=[["crm.meeting.read"], ["crm.task.create"]],
         required_connector_groups=[["hubspot"]],

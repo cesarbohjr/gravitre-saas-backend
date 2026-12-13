@@ -698,6 +698,13 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
             "on_reject": policy["on_reject"],
             "reject_route_node_id": policy.get("reject_route_node_id"),
         }
+        from app.services.gate_write_seal import proposed_writes
+
+        # What each write after this gate will send, exactly; approving seals it (#638 option a).
+        with ctx.lock:
+            writes = proposed_writes(ctx.graph, ctx.edge_dicts, node_id, dict(ctx.node_outputs), ctx.parameters)
+        if writes:
+            approval_context["proposed_writes"] = writes
         try:
             from app.workflows.approval_batch_service import create_approval_batch
 
@@ -1871,6 +1878,33 @@ def resolve_approval_batch_and_resume(
     )
 
 
+class _ApprovedWritesChanged(RuntimeError):
+    """The writes Core would seal differ from the writes the approver was shown."""
+
+
+def _seal_approved_gate_writes(ctx: _GraphRunContext, gate: str, approval_context: dict[str, Any],
+                               stored_context: dict[str, Any]) -> dict[str, Any]:
+    """Seal the approved gate's writes from the run's verified outputs; the approval context gains them.
+
+    The writes are recomputed from the carried node outputs that ``_bind_checkpoint_to_definition``
+    verified, never taken from the stored approval context. If they differ from what the gate
+    showed the approver, nothing is sealed and the run fails: an approval covers only what was shown.
+    """
+    from app.services.gate_write_seal import proposed_writes, seal_gate_writes
+
+    writes = proposed_writes(ctx.graph, ctx.edge_dicts, gate, dict(ctx.node_outputs), ctx.parameters)
+    shown = stored_context.get("proposed_writes") or []
+    if not _same_json(writes, shown):
+        raise _ApprovedWritesChanged("The approved write differs from the write the approver was shown")
+    if not writes:
+        return approval_context
+    scope = seal_gate_writes(ctx.client, ctx.run_id, ctx.parameters, gate, writes)
+    from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
+
+    ctx.parameters = {**ctx.parameters, APPROVAL_SCOPE_KEY: scope}
+    return {**approval_context, "proposed_writes": writes}
+
+
 def resume_workflow_graph(
     settings: Settings,
     org_id: str,
@@ -1965,6 +1999,13 @@ def resume_workflow_graph(
         if gate_batch:
             _resolve_gate_batch(client, org_id, run_id, str(gate_batch["id"]))
 
+    try:
+        approval_context = _seal_approved_gate_writes(ctx, str(paused_at), approval_context, stored_context)
+    except _ApprovedWritesChanged as exc:
+        return _finalize_run(ctx, final_status=RUN_STATUS_FAILED, errors=[str(exc)],
+                             run_error_message=str(exc), rate_limited=False)
+    except Exception as exc:  # noqa: BLE001 - never run a write whose seal was not recorded
+        return _gate_record_failed(ctx, exc)
     ctx.node_outputs[str(paused_at)] = {
         "approved": True,
         "decision": "approved",
