@@ -1196,6 +1196,26 @@ if P_JOURNEY:
     original = original if isinstance(original, dict) else {}
     post_decision = _run_detail(gate_run["id"])
     accepted_decision = _run_status(post_decision)
+    readbacks = [((st.get("outputSnapshot") or {}).get("verification") or {})
+                 for st in post_decision.get("steps") or []
+                 if isinstance(st.get("outputSnapshot"), dict)]
+    outcomes = [v.get("detail") for v in readbacks if isinstance(v, dict) and isinstance(v.get("detail"), str)]
+    sweep_runs = ((RESTART or {}).get("sweep") or {}).get("this_run") or []
+    outcomes.extend(r["reason"] for r in sweep_runs if isinstance(r, dict) and isinstance(r.get("reason"), str))
+    diagnostic_codes = {
+        "follow_up_fields_confirmed", "no_committed_receipt", "no_write_connector",
+        "connector_disagrees_with_receipt", "connector_disagrees_with_approved_source",
+        "lookup_inconclusive", "lookup_incomplete", "natural_key_not_unique", "record_predates_dispatch",
+        "creation_time_unreadable", "no_natural_key_to_search", "no_record_with_dealname",
+        "contact_bound_search_unavailable", "contact_bound_search_not_proven",
+        "entity_id_absent_from_write_response", "entity_id_mismatch", "requested_field_unobserved",
+        "record_values_not_comparable", "sealed_values_not_all_matched", "claim_lease_active",
+        "no_recovery_context", "no_committed_write_receipt_for_step", "not_exactly_one_running_step",
+        "settled_continuation_not_queued",
+    }
+    # Export only whole, known machine codes. Never forward detail prose or tokens.
+    matched_codes = sorted({code for value in outcomes for code in value.split(":") if code in diagnostic_codes})
+    state_labels = {"completed", "failed", "partial_success", "awaiting_approval", "running", "queued", "cancelled", "canceled"}
     rejected = sum(1 for st in post_decision.get("steps") or []
                    if str(st.get("stepType")) == "approval"
                    and (st.get("outputSnapshot") or {}).get("approved") is False
@@ -1213,6 +1233,8 @@ if P_JOURNEY:
                     and original.get("properties") == props,
                 "killed_after_one_create": (RESTART or {}).get("killed_mid_write") is True,
                 "unexpected_cross_tenant_request": any(w.get("tenant") != "acme" for w in writes),
+                "run_status": accepted_decision if accepted_decision in state_labels else "other",
+                "diagnostic_codes": matched_codes,
                 "measurement": "NOT_RUN"}
     # Read only verified measurement rows; a rejected run must not accidentally earn credit.
     from app.services.play_outcome_measurement import LEDGER

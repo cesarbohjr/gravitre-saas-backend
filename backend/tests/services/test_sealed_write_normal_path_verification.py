@@ -400,3 +400,37 @@ def test_create_comparison_requires_its_own_exact_contact_readback(monkeypatch, 
     assert reads == [("hubspot.deals.get", {"deal_id": "9001000", "connector_id": "c-1",
                                             "properties": ["amount", "dealname"], "include_evidence": True})]
     assert next(c for c in proof.compared if c["field"] == "contact_id")["match"] is verified
+
+
+@pytest.mark.parametrize("search_state", ["one", "duplicate", "absent", "wrong_connector", "truncated"])
+def test_contact_bound_create_uses_exact_provider_filters_and_compares_the_record(monkeypatch, search_state):
+    calls = []
+    deal = _created("777", "2026-12-14T03:00:01Z", dealname="Acme expansion", amount="5000")
+
+    def read(_ctx, action, params):
+        calls.append((action, params))
+        if action == "hubspot.deals.search":
+            assert params["connector_id"] == "c-1"
+            assert params["filter_groups"] == [{"filters": [
+                {"propertyName": "dealname", "operator": "EQ", "value": "Acme expansion"},
+                {"propertyName": "associations.contact", "operator": "EQ", "value": "101"},
+            ]}]
+            rows = [] if search_state == "absent" else [deal]
+            if search_state == "duplicate":
+                rows = [deal, {**deal, "id": "778"}]
+            return SimpleNamespace(success=True,
+                                   connector_id="wrong" if search_state == "wrong_connector" else "c-1",
+                                   data={"results": rows, "total": 4 if search_state == "truncated" else len(rows)})
+        assert action == "hubspot.deals.get"
+        return SimpleNamespace(success=True, connector_id="c-1", data={
+            "deal": deal, "evidence": {"system": "hubspot", "record_type": "deal", "record_id": "777",
+                                       "associated_contact_ids": ["101"]},
+        })
+
+    monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", read)
+    recon = outcome_reconciliation.reconcile_uncertain_write(
+        ctx=CTX, invoke_action=CREATE, args={**SEALED_CREATE, "contact_id": "101"},
+        confirm_sealed_values=True, created_not_before=COMMIT,
+    )
+    assert recon.state == ("applied" if search_state == "one" else "unknown")
+    assert len(calls) == (2 if search_state == "one" else 1)

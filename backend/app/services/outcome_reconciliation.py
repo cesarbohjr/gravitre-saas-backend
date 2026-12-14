@@ -146,8 +146,12 @@ def reconcile_uncertain_write(
             return ReconciliationResult("unknown", "no_natural_key_to_search")
         # The created-at floor proves a create made this record; an idempotent verb (an upsert by natural key)
         # may rightly settle on a record that existed before the dispatch, so only uniqueness applies to it.
-        found = _reconcile_by_lookup(ctx, vendor, resource, natural, strict=confirm_sealed_values,
-                                     created_not_before=created_not_before, require_created_floor=not idempotent)
+        contact = flat.get("contact_id") or flat.get("contactId")
+        if confirm_sealed_values and action == "hubspot.deals.create" and contact:
+            found = _lookup_contact_bound_hubspot_create(ctx, natural, contact, created_not_before)
+        else:
+            found = _reconcile_by_lookup(ctx, vendor, resource, natural, strict=confirm_sealed_values,
+                                         created_not_before=created_not_before, require_created_floor=not idempotent)
         if not confirm_sealed_values or found.state != "applied":
             return found
         if not found.resource_id:
@@ -223,6 +227,37 @@ def _as_time(value: Any) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _lookup_contact_bound_hubspot_create(
+    ctx: Any, natural: tuple[str, str], contact: Any, created_not_before: Any,
+) -> ReconciliationResult:
+    """Use the provider's exact title/contact lookup, never its generic list or keyword search."""
+    from app.services.sealed_read_execution import invoke_compiled_read
+
+    lookup = "hubspot.deals.search"
+    connector = getattr(ctx, "connector_id", None)
+    title_key, title = natural
+    contact_id = str(contact)
+    if title_key != "dealname" or not connector or not (contact_id.isascii() and contact_id.isdecimal()):
+        return ReconciliationResult("unknown", "contact_bound_search_unavailable", lookup_action=lookup)
+    out = invoke_compiled_read(ctx, lookup, {
+        "connector_id": connector,
+        "filter_groups": [{"filters": [
+            {"propertyName": "dealname", "operator": "EQ", "value": title},
+            {"propertyName": "associations.contact", "operator": "EQ", "value": contact_id},
+        ]}],
+        "properties": ["dealname", "createdate"],
+        "limit": 2,
+    })
+    payload = out.data if getattr(out, "success", False) and isinstance(getattr(out, "data", None), dict) else None
+    if payload is None or getattr(out, "connector_id", None) != connector:
+        return ReconciliationResult("unknown", "contact_bound_search_unavailable", lookup_action=lookup)
+    result = _strict_lookup_match(payload, title_key, title, lookup, created_not_before)
+    # Absence is not proof of a failed write: the provider search index can lag.
+    if result is None or result.state == "not_applied":
+        return ReconciliationResult("unknown", "contact_bound_search_not_proven", lookup_action=lookup)
+    return result
 
 
 def _reconcile_by_lookup(
@@ -301,7 +336,10 @@ def _strict_lookup_match(payload: dict[str, Any], key: str, value: str, lookup: 
     if any(not _node_matches(node, key, value) for node in records):
         return None  # this read was not filtered by the key: it proves neither uniqueness nor absence
     paging = payload.get("paging") if isinstance(payload.get("paging"), dict) else {}
-    if paging.get("next") or payload.get("truncated") is True:
+    total = payload.get("total")
+    if paging.get("next") or payload.get("truncated") is True or (
+        type(total) is int and total > len(records)
+    ):
         return ReconciliationResult("unknown", "lookup_incomplete", None, lookup, {"field": key})
     matches = {}
     for node in records:
