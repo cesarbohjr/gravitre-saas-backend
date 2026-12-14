@@ -57,6 +57,22 @@ config = json.loads(Path(os.environ["MSP_LOCAL_CONFIG"]).read_text())
 base = config["API_URL"]
 AS_OF = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
 
+# ---- Outcome case, declared before the journey (Nexus 7685856924, change 2; owner 7684831434): N is the lost-deal
+# negative control (verified failure, 0 credit); P is the separately labelled positive control (1 credit). The
+# expected credit follows from the case; a contradicting S2_EXPECTED_CREDIT stops the driver before anything runs.
+CASE = os.environ.get("S2_CASE", "N").strip().upper()
+if CASE not in ("N", "P"):
+    sys.exit(f"S2_CASE must be N or P, not {CASE!r}")
+EXPECTED_CREDIT = {"N": 0, "P": 1}[CASE]
+if os.environ.get("S2_EXPECTED_CREDIT", "") not in ("", str(EXPECTED_CREDIT)):
+    sys.exit(f"S2_EXPECTED_CREDIT={os.environ['S2_EXPECTED_CREDIT']} contradicts case {CASE} (expected {EXPECTED_CREDIT})")
+if CASE == "P":
+    sys.exit("case P (positive control) has no scenario in this driver yet; nothing was run")
+CASE_DECLARATION = {"case": CASE, "expected_credit": EXPECTED_CREDIT, "declared_at": time.time(),
+                    "rule": {"N": "lost deal 9001000: verified failure, observed source = approved source, 0 credit, "
+                                  "repeat adds nothing",
+                             "P": "attributable outcome of the approved write: 1 credited receipt, repeat adds nothing"}[CASE]}
+
 server, state = fixture.start(as_of=AS_OF, tokens={"seed-acme": "acme", "seed-other": "other"})
 with state.lock:
     state.tokens.clear()  # only tokens the product obtains through its own OAuth exchange are honoured
@@ -314,6 +330,7 @@ def finish(message, code=0):
         **({"restart": globals()["RESTART"]} if globals().get("RESTART") else {}),
         **({"gated_run_outcome": globals()["GATED_RUN_OUTCOME"]} if globals().get("GATED_RUN_OUTCOME") else {}),
         **({"identity": globals()["IDENTITY"]} if globals().get("IDENTITY") else {}),
+        "outcome_case": CASE_DECLARATION,
         **({"credit": globals()["CREDIT"]} if globals().get("CREDIT") else {}),
         **({"writes": globals()["WRITES"]} if globals().get("WRITES") else {}),
         **({"approvals": APPROVALS} if globals().get("APPROVALS") else {}),
@@ -347,6 +364,10 @@ def finish(message, code=0):
         print(name, steps[name]["status"], steps[name].get("reason", "")[:200])
     print("GATE3", "PASS" if evidence["auto"]["gate3_pass"] else "NOT PASS",
           "first_unmet_step:", evidence["auto"]["first_unmet_step"], "| S2", "PASS" if s2.get("s2_pass") else "NOT PASS")
+    _credit = globals().get("CREDIT") or {}
+    print(f"OUTCOME CASE {CASE} (expected credit {EXPECTED_CREDIT}):",
+          "MET" if _credit.get("case_met") else "NOT MET",
+          {k: v for k, v in (_credit.get("case_checks") or {}).items() if not v} or "")
     print(message)
     sys.exit(code)
 
@@ -871,30 +892,76 @@ def _measured_credit(run_id):
     def state(r):
         return str(((r.get("metadata") or {}).get("verification_state")) or "")
 
+    def decided(after, ids):
+        return [r for r in after if str((r.get("metadata") or {}).get("verified_from_actioned_outcome_id") or "") in ids]
+
+    def no_connector(src):
+        return {k: v for k, v in src.items() if k != "connector_id"} if isinstance(src, dict) else src
+
     actioned = [r for r in rows() if state(r) == "ACTIONED"]
     if not actioned:
-        return {"measured": False, "reason": "no ACTIONED result for the gated run", "credited_receipts": 0}
+        return {"measured": False, "reason": "no ACTIONED result for the gated run", "credited_receipts": 0,
+                "case": CASE, "expected_credit": EXPECTED_CREDIT, "case_met": False}
     keys = {str((r.get("metadata") or {}).get("verification_recipe") or "") for r in actioned}
     hours = max((rc.measure_after_hours for _p, rc in verification_recipes() if rc.key in keys), default=24.0)
     last = max(datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00")) for r in actioned)
     at = last + _td(hours=hours, minutes=5)
+    ids = {str(r["id"]) for r in actioned}
     summary = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=at)
     after = rows()
-    ids = {str(r["id"]) for r in actioned}
-    decisions = [r for r in after if str((r.get("metadata") or {}).get("verified_from_actioned_outcome_id") or "") in ids]
+    decisions = decided(after, ids)
     credit = credit_objective_results(after, oid)
+    # Nexus 7685856924, change 1: the same job runs again; it must add no decision and no credit.
+    again_at = at + _td(hours=1)
+    summary_again = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=again_at)
+    after_again = rows()
+    decisions_again = decided(after_again, ids)
+    credit_again = credit_objective_results(after_again, oid)
     receipts = [(r.get("metadata") or {}).get("governed_receipt") or {} for r in actioned]
     observed = [(r.get("metadata") or {}).get("measurement_source") for r in decisions]
     approved = [rc.get("source") for rc in receipts]
+    # The measurement inputs, without what differs between journeys by construction (ids, connector install id,
+    # times): compared side by side between the normal (control) and the recovered journey.
+    inputs = sorted(
+        ({"action": rc.get("action"), "approved_source": no_connector(rc.get("source")),
+          "source_record_candidates": sorted(
+              ({k: c.get(k) for k in ("system", "record_type", "record_id", "recipe_key", "pack_id")}
+               for c in (r.get("metadata") or {}).get("source_record_candidates") or [] if isinstance(c, dict)),
+              key=json.dumps),
+          "metric_key": (r.get("metadata") or {}).get("metric_key"),
+          "write_verified": (r.get("metadata") or {}).get("write_verified"),
+          "verification_method": (r.get("metadata") or {}).get("verification_method"),
+          "execution_terminal_status": (r.get("metadata") or {}).get("execution_terminal_status")}
+         for r, rc in zip(actioned, receipts)),
+        key=json.dumps)
+    source_matched = (bool(approved) and all(a is not None for a in approved) and bool(observed)
+                      and all(o == approved[0] for o in observed))
+    states = [state(r) for r in decisions]
+    repeat_added_decisions = len(decisions_again) - len(decisions)
+    repeat_added_credit = credit_again["creditedReceipts"] - credit["creditedReceipts"]
+    case_checks = {
+        "one_actioned_result": len(actioned) == 1,
+        "one_receipt": len({str(rc.get("receiptId")) for rc in receipts if rc}) == 1,
+        "measured": bool(decisions),
+        "observed_source_equals_approved": source_matched,
+        "credit_equals_expected": credit["creditedReceipts"] == EXPECTED_CREDIT,
+        "repeat_added_no_decision": repeat_added_decisions == 0,
+        "repeat_added_no_credit": repeat_added_credit == 0,
+        **({"every_decision_a_verified_failure": bool(states) and all(s_ == "VERIFIED FAILURE" for s_ in states)}
+           if CASE == "N" else {}),
+    }
     return {
+        "case": CASE, "expected_credit": EXPECTED_CREDIT,
         "measured": True, "measured_as_of": at.isoformat(), "time_shift_hours": hours, "job_summary": summary,
         "actioned": len(actioned), "receipt_ids": sorted({str(rc.get("receiptId")) for rc in receipts if rc}),
-        "approved_sources": approved, "observed_sources": observed,
+        "approved_sources": approved, "observed_sources": observed, "inputs": inputs,
         "decisions": [{"state": state(r), "metric_key": (r.get("metadata") or {}).get("metric_key"),
                        "counted": (r.get("metadata") or {}).get("counts_in_total")} for r in decisions],
         "credited_receipts": credit["creditedReceipts"], "verified_without_receipt": credit["verifiedWithoutReceipt"],
-        "matched": bool(approved) and all(a is not None for a in approved) and bool(observed)
-                   and all(o == approved[0] for o in observed) and credit["creditedReceipts"] == 1,
+        "repeat": {"measured_as_of": again_at.isoformat(), "job_summary": summary_again,
+                   "credited_receipts": credit_again["creditedReceipts"]},
+        "repeat_added_decisions": repeat_added_decisions, "repeat_added_credit": repeat_added_credit,
+        "source_matched": source_matched, "case_checks": case_checks, "case_met": all(case_checks.values()),
     }
 
 
@@ -1220,6 +1287,14 @@ if os.environ.get("S2_TAMPER_SECOND_GATE") == "1":
 GATED_RUN_OUTCOME = _final_outcome(gate_run["id"])
 IDENTITY = _identity()
 CREDIT = _measured_credit(gate_run["id"])
+if KILL_MID_WRITE and CREDIT.get("measured"):
+    # Normal (control) and recovered measurement inputs, side by side (owner 7684831261): they must be identical.
+    _ctl_credit = (json.loads(Path(os.environ["S2_CONTROL_EVIDENCE"]).read_text()).get("credit") or {}
+                   if os.environ.get("S2_CONTROL_EVIDENCE") and Path(os.environ["S2_CONTROL_EVIDENCE"]).exists() else {})
+    CREDIT["vs_control"] = {"control_inputs": _ctl_credit.get("inputs"), "recovered_inputs": CREDIT.get("inputs"),
+                            "inputs_identical": bool(_ctl_credit.get("inputs")) and _ctl_credit.get("inputs") == CREDIT.get("inputs"),
+                            "control_case_met": _ctl_credit.get("case_met"),
+                            "control_credited_receipts": _ctl_credit.get("credited_receipts")}
 nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)
 if nxt == "G3-4_execute_with_forced_worker_kill" and graded and not KILL_MID_WRITE:
     steps[nxt] = {"status": "failed", "reason": "forced worker kill/restart mid-write is not driven by this S2 driver yet"}
