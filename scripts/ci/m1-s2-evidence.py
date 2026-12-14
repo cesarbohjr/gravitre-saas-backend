@@ -162,6 +162,23 @@ def reduce_positive(root, sha, tree, bootstrap, process_code, denied, trace_path
             "positive_outcome": "NOT_RUN", "m1_certified": False}
 
 
+def early_driver_diagnostic(log_path):
+    """Classify only pinned fixture frames; never export an exception message or the log."""
+    lines = Path(log_path).read_text(errors="replace").splitlines()
+    names = {"AssertionError", "KeyError", "ConnectError", "ConnectTimeout", "ReadTimeout",
+             "RemoteProtocolError", "HTTPStatusError", "ImportError", "ModuleNotFoundError",
+             "APIRuntimeError", "APIError", "ValidationError", "RuntimeError"}
+    exception = next((m.group(1) for line in reversed(lines)
+                      if (m := re.match(r"^(?:[a-zA-Z_][a-zA-Z0-9_]*[.])*([a-zA-Z_][a-zA-Z0-9_]*)(?::|$)", line))
+                      and m.group(1) in names), "unclassified")
+    frames = [m.groups() for line in lines if (m := re.search(
+        r'/((?:s2_unattended|s2_child)[.]py)", line ([0-9]{1,4}), in ([a-zA-Z_<>][a-zA-Z0-9_<>]*)$', line))]
+    frame = next((x for x in reversed(frames) if x[2] in ("identity", "workspace", "call", "connect_hubspot",
+                                                         "<module>", "finish", "_egress_canary")), None)
+    return {"exception_class": exception, "fixture_frame": frame[2] if frame else None,
+            "fixture_line": int(frame[1]) if frame else None}
+
+
 def signed_in_checkpoint(report, steps, expected):
     """Reduce private fixture evidence to fixed checkpoint labels, booleans and HTTP statuses."""
     install = report.get("marketplace_install_setup") or {}
@@ -270,6 +287,7 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
                              ("measured", "unexpected_actioned_count", "unexpected_receipt_count") else "not_run")
         summaries[arm] = {"qualified_preview": ok, "driver_exit": code, **checks, **counts,
                           "first_checkpoint": signed_in_checkpoint(report, steps, expected),
+                          "driver_diagnostic": read(root / f"diagnostic-{arm}.json"),
                           "measurement": {"result": measurement_label, **measurement_checks,
                                           "pass": measurement_label == "measured" and all(measurement_checks.values())},
                           "run_status": status if isinstance(status, str) and status in states else "other",
@@ -314,6 +332,8 @@ if __name__ == "__main__":
     action, *args = sys.argv[1:]
     if action == "seed":
         seed(*args)
+    elif action == "driver-diagnostic":
+        print(json.dumps(early_driver_diagnostic(*args), sort_keys=True))
     elif action == "deny-proxy":
         deny_proxy(*args)
     elif action == "reduce-positive-writes":

@@ -239,6 +239,11 @@ for arm in approve reject crash; do
             "$scratch/venv/bin/python" "$driver"
     ) >"$scratch/private-run-$arm.log" 2>&1 || status=$?
     as_fixture bash -c 'printf "%d\n" "$1" >"$2"' _ "$status" "$scratch/home/exit-$arm"
+    if [[ ! -s "$scratch/home/case-P-$arm.json" ]]; then
+        "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" driver-diagnostic \
+            "$scratch/private-run-$arm.log" >"$scratch/private-diagnostic-$arm.json"
+        sudo install -m 600 -o "$service" "$scratch/private-diagnostic-$arm.json" "$scratch/home/diagnostic-$arm.json"
+    fi
 done
 end=$(denied_count)
 end_dns=$(dns_count)
