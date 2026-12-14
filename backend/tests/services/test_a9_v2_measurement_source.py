@@ -1,0 +1,237 @@
+"""A9 for connector-neutral (v2) governed writes (Core contract, #638 7683610046).
+
+A credited Objective result needs the receipt's approved source (connector, environment, account, record)
+bound before dispatch, and the same source observed from the read that measured it. Any missing field binds
+no source: the write still runs and earns no credit. Freshservice v1 keeps its own path (separate tests).
+"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import approved_measurement_source as ams
+from app.services import objective_outcome_receipts as oor
+from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
+
+ORG, RUN, CONN, ENV_ID = "org-1", "run-1", "conn-1", "env-prod"
+WRITE, CAPABILITY, READ = "hubspot.deals.update", "capability.crm.deal.update", "hubspot.deals.get"
+SOURCE = {"connector_id": CONN, "environment": "production", "account": "40000001", "record_id": "9001000"}
+HUBSPOT = {"id": CONN, "org_id": ORG, "type": "hubspot", "environment": "production", "config": {"hub_id": 40000001}}
+
+
+class _Query:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def select(self, *_a, **_k):
+        return self
+
+    def eq(self, key, value):
+        return _Query([r for r in self._rows if str(r.get(key)) == str(value)])
+
+    def limit(self, n):
+        return _Query(self._rows[:n])
+
+    def execute(self):
+        return SimpleNamespace(data=[dict(r) for r in self._rows])
+
+
+class Client:
+    def __init__(self, **tables):
+        self.tables = tables
+
+    def table(self, name):
+        return _Query(self.tables.get(name, []))
+
+
+@pytest.fixture
+def connectors(monkeypatch):
+    rows = {CONN: dict(HUBSPOT)}
+
+    def get_connector(_client, org, cid, environment_name=None):
+        row = rows.get(cid)
+        if not row or row["org_id"] != org or row["environment"] != environment_name:
+            return None
+        return dict(row)
+
+    monkeypatch.setattr("app.connectors.repository.get_connector", get_connector)
+    return rows
+
+
+# --- write side: the approved source --------------------------------------------------------------------------
+
+def test_the_record_field_comes_from_the_write_s_paired_verification_recipe():
+    assert ams.record_id_fields(WRITE) == ("deal_id", "entity_id", "id")
+    assert ams.sealed_record_id(WRITE, {"deal_id": "9001000", "properties": {"amount": "1"}}) == "9001000"
+    assert ams.record_id_fields(CAPABILITY) is None  # a capability names no system of its own
+
+
+def test_a_v2_write_binds_connector_environment_account_and_record(connectors):
+    got = ams.approved_write_source(None, ORG, environment="production", connector_id=CONN, action=WRITE,
+                                    arguments={"deal_id": "9001000", "properties": {"amount": "16000"}})
+    assert got == SOURCE
+
+
+@pytest.mark.parametrize("change", [
+    {"config": {}},                       # account unavailable
+    {"config": {"hub_id": "Acme Hub"}},   # account not a provider id
+    {"environment": "staging"},           # connector is not the one this environment resolves
+])
+def test_a_source_field_that_cannot_be_proven_binds_nothing(connectors, change):
+    connectors[CONN].update(change)
+    assert ams.approved_write_source(None, ORG, environment="production", connector_id=CONN, action=WRITE,
+                                     arguments={"deal_id": "9001000"}) is None
+
+
+def test_a_non_numeric_record_binds_nothing(connectors):
+    assert ams.approved_write_source(None, ORG, environment="production", connector_id=CONN, action=WRITE,
+                                     arguments={"deal_id": "deal-abc"}) is None
+
+
+# --- the committed receipt keeps only a source that names its own connector and record --------------------------
+
+def _ledger_row(**args):
+    original = {"connector_id": CONN, "deal_id": "9001000", RECEIPT_SOURCE_ARG: dict(SOURCE), **args}
+    return {"id": "rc-1", "org_id": ORG, "invoke_action": WRITE, "status": "completed", "claim_generation": 1,
+            "dispatch_claim_generation": 1, "dispatch_committed_at": "2026-12-13T00:00:00Z",
+            "authority_run_id": RUN, "connector_id": CONN, "original_args": original}
+
+
+def test_the_committed_receipt_carries_its_bound_source():
+    client = Client(write_invoke_idempotency=[_ledger_row()])
+    assert oor.committed_run_receipt(client, ORG, RUN, WRITE)["source"] == SOURCE
+
+
+@pytest.mark.parametrize("args", [{"deal_id": "9001001"}, {"connector_id": "conn-2"}])
+def test_a_source_naming_another_record_or_connector_is_dropped(args):
+    client = Client(write_invoke_idempotency=[_ledger_row(**args)])
+    receipt = oor.committed_run_receipt(client, ORG, RUN, WRITE)
+    assert receipt is not None and "source" not in receipt
+
+
+def test_a_receipt_without_a_source_is_still_the_run_s_receipt():
+    row = _ledger_row()
+    row["original_args"].pop(RECEIPT_SOURCE_ARG)
+    receipt = oor.committed_run_receipt(Client(write_invoke_idempotency=[row]), ORG, RUN, WRITE)
+    assert receipt["receiptId"] == "rc-1" and "source" not in receipt
+
+
+# --- authority for an Objective Play run (no sealed binding): exactly one gate seal, same record, same env -------
+
+def _seal(record="9001000", action=CAPABILITY):
+    return {"node_id": "fix-deal", "invoke_action": action, "arguments": {"deal_id": record, "properties": {}}}
+
+
+def _parameters(*seals):
+    return {"_core_objective_environment": ENV_ID, "approval_scope": {"gate_sealed_writes": list(seals)}}
+
+
+def _metadata(parameters, environments=None):
+    client = Client(write_invoke_idempotency=[_ledger_row()],
+                    environments=environments if environments is not None else
+                    [{"id": ENV_ID, "org_id": ORG, "name": "production"}])
+    return oor.objective_receipt_metadata(client, ORG, RUN, WRITE, [{"record_id": "9001000"}], {}, parameters)
+
+
+def test_a_gate_sealed_write_of_the_same_record_and_environment_keeps_the_source():
+    receipt = _metadata(_parameters(_seal()))["governed_receipt"]
+    assert receipt["source"] == SOURCE
+
+
+@pytest.mark.parametrize("parameters,environments", [
+    (_parameters(_seal("9001001")), None),                                       # sealed another record
+    (_parameters(_seal(), _seal()), None),                                       # two seals: ambiguous
+    (_parameters(), None),                                                       # nothing sealed
+    (_parameters(_seal(action="capability.email.send")), None),                  # sealed another action
+    (_parameters(_seal()), [{"id": ENV_ID, "org_id": ORG, "name": "staging"}]),  # another environment
+    (_parameters(_seal()), []),                                                  # environment unknown
+])
+def test_a_source_the_run_was_not_approved_for_is_dropped(parameters, environments):
+    out = _metadata(parameters, environments)
+    assert out["objective_credit_basis"] == oor.CREDIT_BASIS_RECEIPT
+    assert "source" not in out["governed_receipt"]
+
+
+# --- credit: approved source == observed source --------------------------------------------------------------
+
+def _credit(observed):
+    receipt = {"receiptId": "rc-1", "runId": RUN, "source": dict(SOURCE)}
+    action = {"id": "act-1", "workflow_run_id": RUN, "metadata": {
+        "verification_state": "ACTIONED", "objective_id": "obj-1", "governed_receipt": receipt}}
+    decision = {"id": "m-1", "workflow_run_id": RUN, "metadata": {
+        "verification_state": "VERIFIED SUCCESS", "verified_from_actioned_outcome_id": "act-1",
+        "decision_key": "act-1|k", "metric_key": "pipeline_value", "delta_value": 100.0,
+        "governed_receipt": dict(receipt), **({"measurement_source": observed} if observed else {})}}
+    return oor.credit_objective_results([action, decision], "obj-1")
+
+
+def test_a_v2_write_measured_from_its_approved_source_is_credited():
+    assert _credit(dict(SOURCE))["creditedReceipts"] == 1
+
+
+@pytest.mark.parametrize("field,value", [("connector_id", "conn-2"), ("account", "40000002"),
+                                         ("environment", "staging"), ("record_id", "9001001")])
+def test_a_measurement_from_any_other_source_earns_nothing(field, value):
+    out = _credit({**SOURCE, field: value})
+    assert out["creditedReceipts"] == 0 and out["verifiedWithoutReceipt"] == 1
+
+
+def test_a_measurement_without_an_observed_source_earns_nothing():
+    assert _credit(None)["creditedReceipts"] == 0
+
+
+# --- read side: the observed source of the read that ran ------------------------------------------------------
+
+def test_the_observed_source_is_built_from_the_read_that_ran(connectors):
+    client = Client(connectors=[dict(HUBSPOT)])
+    got = ams.observed_read_source(client, ORG, connector_id=CONN, fields=("deal_id", "entity_id", "id"),
+                                   data={"id": "9001000", "properties": {"amount": "16000"}})
+    assert got == SOURCE
+
+
+def test_the_observed_record_is_what_the_provider_returned_not_what_was_asked(connectors):
+    client = Client(connectors=[dict(HUBSPOT)])
+    got = ams.observed_read_source(client, ORG, connector_id=CONN, fields=("deal_id", "entity_id", "id"),
+                                   data={"id": "9001001"})
+    assert got["record_id"] == "9001001" and got != SOURCE
+
+
+def test_a_read_on_another_account_does_not_match(connectors):
+    other = {**HUBSPOT, "config": {"hub_id": 40000002}}
+    connectors[CONN] = dict(other)
+    got = ams.observed_read_source(Client(connectors=[other]), ORG, connector_id=CONN, fields=("id",),
+                                   data={"id": "9001000"})
+    assert got is not None and got != SOURCE
+
+
+def _reader(monkeypatch, connectors, data, connector_id=CONN):
+    from app.outcome_packs.registry import verification_recipes
+    from app.services import play_outcome_measurement as pom
+
+    calls = []
+
+    def invoke(ctx, action, args):
+        calls.append((ctx, action, args))
+        return SimpleNamespace(success=True, data=data, connector_id=connector_id, measurement_source=None)
+
+    monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", invoke)
+    recipe = next(r for _p, r in verification_recipes() if r.read_action == READ and WRITE in r.match_actions)
+    read = pom.tool_reader(Client(connectors=list(connectors.values())), ORG, SimpleNamespace(),
+                           environment_name="production")
+    return read, recipe, calls
+
+
+def test_the_measurement_read_returns_the_observed_source_when_it_matches(monkeypatch, connectors):
+    read, recipe, calls = _reader(monkeypatch, connectors, {"id": "9001000", "properties": {}})
+    out = read(recipe, "9001000", {ams.READ_EXPECTED_SOURCE: dict(SOURCE)})
+    assert out["measurement_source"] == SOURCE and out["current"] == {"id": "9001000", "properties": {}}
+    ((ctx, action, args),) = calls
+    assert action == READ and args["connector_id"] == CONN and ctx.environment_name == "production"
+    assert ctx.expected_measurement_source is None  # v1's tool-side proof is Freshservice only
+
+
+@pytest.mark.parametrize("data,connector_id", [({"id": "9001001"}, CONN), ({"id": "9001000"}, "conn-2"), ({}, CONN)])
+def test_the_measurement_read_reports_nothing_from_another_source(monkeypatch, connectors, data, connector_id):
+    read, recipe, _calls = _reader(monkeypatch, connectors, data, connector_id)
+    assert read(recipe, "9001000", {ams.READ_EXPECTED_SOURCE: dict(SOURCE)}) == {"current": None, "baseline": None}

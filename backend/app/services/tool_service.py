@@ -5530,14 +5530,30 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         # A sealed Freshservice Objective write (binding v1) binds its context, with the approved
         # measurement source, after the provider re-verification below; every other run write here.
         if run_dispatch_required and (prepared_binding is None or prepared_binding.get("version") == 2):
-            from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
+            from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, approved_write_source
             from app.services.write_invoke_idempotency import bind_write_recovery_context
+
+            recovery_args = {key: value for key, value in params.items() if key != RECEIPT_SOURCE_ARG}
+            # A9 (Core contract, #638 7683610046): the approved measurement source rides on this same fenced
+            # receipt, before dispatch, so it survives a worker crash. Connector: the one resolved before the
+            # claim; account: the connector's own record; record: the id the write's contract names. Any field
+            # missing binds no source: the write still runs and earns no Objective credit.
+            try:
+                approved_source = approved_write_source(
+                    ctx.client, ctx.org_id, environment=str(ctx.environment_name or ""),
+                    connector_id=str(dispatch_connector_id or ""), action=action, arguments=recovery_args)
+            except Exception as exc:  # noqa: BLE001 — provenance never blocks an authorized write
+                logger.warning("approved_measurement_source_unavailable action=%s error=%s", action, exc)
+                approved_source = None
+            if approved_source is not None:
+                recovery_args = {**recovery_args, "connector_id": approved_source["connector_id"],
+                                 RECEIPT_SOURCE_ARG: approved_source}
             if not bind_write_recovery_context(
                 ctx.client, org_id=ctx.org_id,
                 idempotency_key=write_idempotency_key,
                 claim_token=write_claim_token, invoke_action=action,
                 connector_id=dispatch_connector_id or "",
-                original_args={key: value for key, value in params.items() if key != RECEIPT_SOURCE_ARG},
+                original_args=recovery_args,
             ):
                 # Nothing has crossed the provider boundary. Release only the
                 # same fenced claim as failed so a later authorized request can

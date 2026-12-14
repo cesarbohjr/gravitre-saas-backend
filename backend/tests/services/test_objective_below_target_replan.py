@@ -38,8 +38,13 @@ def test_no_results_means_no_change():
 
 # --- revision_results --------------------------------------------------------------------------
 
+# A9: a credited result needs the receipt's approved source and the same observed source.
+SOURCE = {"connector_id": "conn-1", "environment": "production", "account": "40000001", "record_id": "9001000"}
+
+
 def _receipt(run, revision=REV):
-    return {"receiptId": f"rc-{run}", "runId": run, "lineage": {"objectiveId": OBJ, "planRevisionId": revision}}
+    return {"receiptId": f"rc-{run}", "runId": run, "lineage": {"objectiveId": OBJ, "planRevisionId": revision},
+            "source": dict(SOURCE)}
 
 
 def _action(aid, play, run, revision=REV):
@@ -53,6 +58,7 @@ def _decision(did, aid, run, state, at, *, credited=True):
             "metric_key": "won_revenue", "delta_value": 100.0}
     if credited:
         meta["governed_receipt"] = _receipt(run)
+        meta["measurement_source"] = dict(SOURCE)
     return {"id": did, "workflow_run_id": run, "measured_at": at, "metadata": meta}
 
 

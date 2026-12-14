@@ -16,7 +16,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, measurement_source
+from app.services.approved_measurement_source import (
+    RECEIPT_SOURCE_ARG,
+    measurement_source,
+    sealed_record_id,
+)
 
 RECEIPT_LEDGER = "write_invoke_idempotency"
 CREDIT_BASIS_RECEIPT = "durable_receipt"
@@ -56,7 +60,7 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     if source is not None and (
         source["connector_id"] != row.get("connector_id")
         or source["connector_id"] != args.get("connector_id")
-        or source["record_id"] != str(args.get("ticket_id"))
+        or source["record_id"] != sealed_record_id(action, args)
     ):
         source = None
     return {
@@ -115,14 +119,39 @@ def objective_receipt_metadata(
     scope = marker.get("scope") if isinstance(marker, dict) else None
     args = marker.get("arguments") if isinstance(marker, dict) else None
     source = receipt.get("source")
-    if source and (not isinstance(scope, dict) or not isinstance(args, dict)
-                   or scope.get("org_id") != org_id or scope.get("environment_name") != source["environment"]
-                   or args.get("connector_id") != source["connector_id"] or bound != {source["record_id"]}):
+    if source and isinstance(marker, dict):
+        if (not isinstance(scope, dict) or not isinstance(args, dict)
+                or scope.get("org_id") != org_id or scope.get("environment_name") != source["environment"]
+                or args.get("connector_id") != source["connector_id"] or bound != {source["record_id"]}):
+            receipt.pop("source")
+    elif source and not _gate_sealed_source(client, org_id, action, source, parameters):
         receipt.pop("source")
     lineage = receipt_lineage(definition, parameters)
     if lineage:
         receipt = {**receipt, "lineage": lineage}
     return {"governed_receipt": receipt, "objective_credit_basis": CREDIT_BASIS_RECEIPT}
+
+
+def _gate_sealed_source(client: Any, org_id: str, action: str, source: dict[str, str], parameters: Any) -> bool:
+    """A9 for a run without a sealed Objective binding (an Objective's Play run, S2): the source is
+    authoritative only when the run's in-run approval sealed exactly one write of this action whose record is
+    the source's record, in the Objective's own environment. The connector was resolved before the claim and
+    bound on the receipt (``committed_run_receipt`` ties it to the receipt's connector)."""
+    from app.services.objective_continuation import _environment_name
+    from app.services.stale_run_recovery import _same_action
+    from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
+
+    params = parameters if isinstance(parameters, dict) else {}
+    scope = params.get(APPROVAL_SCOPE_KEY) if isinstance(params.get(APPROVAL_SCOPE_KEY), dict) else {}
+    seals = [w for w in scope.get("gate_sealed_writes") or [] if isinstance(w, dict)
+             and _same_action(str(w.get("invoke_action") or ""), action)]
+    if len(seals) != 1:
+        return False
+    # The seal names the capability (or the action); its record argument is named by the receipt action's recipe.
+    if sealed_record_id(action, seals[0].get("arguments")) != source["record_id"]:
+        return False
+    environment_id = params.get("_core_objective_environment")
+    return bool(environment_id) and _environment_name(client, org_id, str(environment_id)) == source["environment"]
 
 
 def receipt_lineage(definition: Any, parameters: Any) -> dict[str, str]:

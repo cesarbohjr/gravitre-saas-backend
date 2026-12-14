@@ -24,7 +24,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.core.logging import get_logger
-from app.services.approved_measurement_source import READ_EXPECTED_SOURCE, measurement_source
 from app.marketplace.schemas import (
     PredicateConfig,
     RecipeContributionConfig,
@@ -40,6 +39,11 @@ from app.plays.outcomes import (
     PLAY_BUSINESS_RESULT_EVENT,
     AttributionType,
     SourceRecordRef,
+)
+from app.services.approved_measurement_source import (
+    READ_EXPECTED_SOURCE,
+    measurement_source,
+    observed_read_source,
 )
 
 logger = get_logger(__name__)
@@ -198,14 +202,22 @@ def tool_reader(
         expected = windows.get(READ_EXPECTED_SOURCE)
         if expected is not None:
             source = measurement_source(expected)
-            if (source is None or source["record_id"] != record_id
-                    or recipe.read_action != "freshservice.tickets.get" or recipe.baseline_read):
+            if source is None or source["record_id"] != record_id or recipe.baseline_read:
                 return {"current": None, "baseline": None}
+            freshservice = recipe.read_action == "freshservice.tickets.get"
             bound = replace(ctx, connector_id=source["connector_id"], environment_name=source["environment"],
-                            expected_measurement_source=source)
+                            expected_measurement_source=source if freshservice else None)
             args = read_params(recipe, record_id, windows, baseline=False)
             current = invoke_compiled_read(bound, recipe.read_action, {**args, "connector_id": source["connector_id"]})
-            observed = measurement_source(current.measurement_source)
+            if freshservice:
+                # v1: the service-desk tool proves the source of the read it ran.
+                observed = measurement_source(current.measurement_source)
+            else:
+                # v2 (A9, Core 7683610046): observed from the read that ran — its connector, that row's environment
+                # and account, and the record id the provider returned.
+                observed = observed_read_source(client, org_id, connector_id=current.connector_id,
+                                                fields=tuple(f for f in recipe.record_id_fields if "." not in f),
+                                                data=current.data) if current.success else None
             if not current.success or current.connector_id != source["connector_id"] or observed != source:
                 return {"current": None, "baseline": None}
             return {"current": current.data, "baseline": None, "measurement_source": observed}

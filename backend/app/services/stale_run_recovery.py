@@ -38,6 +38,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.core.logging import get_logger
+from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
 
 logger = get_logger(__name__)
 
@@ -325,7 +326,9 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
         return reconcile_uncertain_write(
             ctx=tool_context_from_step(step_ctx),
             invoke_action=str(receipt.get("invoke_action") or ""),
-            args=dict(receipt.get("original_args") or {}),
+            # The approved measurement source is receipt provenance, never a provider argument: it is not a
+            # sealed value to read back (A9, #638 7683610046).
+            args={k: v for k, v in dict(receipt.get("original_args") or {}).items() if k != RECEIPT_SOURCE_ARG},
             confirm_sealed_values=True,
         )
     except Exception as exc:  # noqa: BLE001
