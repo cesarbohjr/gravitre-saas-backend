@@ -481,7 +481,19 @@ def _complete_and_continue(client: Any, run: dict[str, Any], step: dict[str, Any
         "verification": {**evidence, "method": evidence.get("method") or "reconcile_lookup"},
         "outcome_verified": True,
         "recovered_by": "stale_run_recovery",
+        "success": True,
     }
+    # Same as the engine's own reconcile path (execution_engine_runtime): keep the request's record ids, from the
+    # sealed receipt, so the Play result's source records and outcome recipes re-read the record the write named.
+    from app.services.connector_output_refs import _param_record_ids
+
+    sealed = {k: v for k, v in dict(receipt.get("original_args") or {}).items()
+              if k not in (RECEIPT_SOURCE_ARG, "connector_id")}
+    ids = _param_record_ids(sealed)
+    if ids:
+        output["params_ids"] = ids
+    if evidence.get("resource_id"):
+        output["entity_id"] = str(evidence["resource_id"])
     won = (
         client.table("workflow_steps")
         .update({"status": "completed", "output_snapshot": output, "completed_at": now.isoformat(),

@@ -573,3 +573,23 @@ def test_two_capabilities_without_a_shared_binding_stay_distinct():
     from app.services.stale_run_recovery import _same_action
     assert _same_action("capability.email.send", "capability.cs.customer.message") is True
     assert _same_action("capability.crm.deal.update", "capability.crm.contact.update") is False
+
+
+def test_a_settled_write_keeps_the_record_its_play_result_is_measured_by():
+    """S2 DIAGNOSTIC on 85e115fae: the recovered step output lost the record id, so the run's ACTIONED Play result
+    had no source records and was never measured. Like the engine's own reconcile path, the settled output keeps the
+    sealed request's record ids (never the bound source or the connector) and the readback-confirmed entity id."""
+    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
+    from app.services.connector_output_refs import extract_step_output_ref
+    from app.services.play_outcome_measurement import source_record_candidates
+
+    sealed = {**SEALED, "contact_id": "c-9", "connector_id": "conn-hs", RECEIPT_SOURCE_ARG: {"record_id": "9"}}
+    db, provider = _DB(_receipt(original_args=sealed)), _Provider(dict(SEALED))
+    out, _enqueued, _ = _sweep(db, provider)
+    assert out["by_outcome"] == {"continued": 1}
+    snap = db.step()["output_snapshot"]
+    assert snap["success"] is True and snap["entity_id"] == "c-9"
+    assert snap["params_ids"] == {"id": "c-9", "contact_id": "c-9"}
+    ref = extract_step_output_ref(db.step())
+    candidates = source_record_candidates(ACTION, output=ref, params=ref["params_ids"])
+    assert candidates and {c["record_id"] for c in candidates} == {"c-9"}
