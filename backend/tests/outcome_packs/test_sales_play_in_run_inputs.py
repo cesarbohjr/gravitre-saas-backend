@@ -147,6 +147,7 @@ def run(monkeypatch):
     monkeypatch.setattr("app.services.agent_activity_notifications.notify_agent_started", lambda *a, **k: None)
     monkeypatch.setattr("app.services.agent_activity_notifications.notify_agent_completed", lambda *a, **k: None)
     monkeypatch.setattr("app.workflows.approval_batch_service.get_active_batch_for_run", lambda *a, **k: None)
+    monkeypatch.setattr("app.workflows.approval_batch_service.get_batch_for_gate", lambda *a, **k: None)
     definition: dict = {}
     for name, value in {
         "enforce_interrupt": lambda *a, **k: None,
