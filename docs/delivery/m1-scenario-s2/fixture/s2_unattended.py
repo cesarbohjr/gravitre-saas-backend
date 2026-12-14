@@ -15,6 +15,7 @@ marks a step done without a product response or fixture record that shows it hap
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -676,27 +677,49 @@ def _write_fingerprints(run_id, sealed_fp=None):
 
 
 def _receipt_fingerprint_evidence(run_id, gate_writes, sealed):
-    """What the write fingerprint is computed over, and what the provider was sent. The receipt's argument keys,
-    the keys left out (the backend's routing keys, which its own _fingerprint drops, and RECEIPT_SOURCE_ARG), and
-    each provider request body after the gate, with whether its properties equal the sealed properties and whether
-    any left-out key reached the provider."""
+    """What the write fingerprint is computed over, and whether what the provider was sent is the sealed action.
+
+    Redacted (owner 7687031136): no request body is kept, only its sha256 digest, its field count and equality
+    results. The receipt's argument keys (names only), the keys left out (the backend's routing keys, which its
+    own _fingerprint drops, and RECEIPT_SOURCE_ARG), and for each provider request after the gate: whether its
+    properties equal the sealed properties, whether the source key reached the provider, and the backend's own
+    _fingerprint of the outbound action (the record id from the request path under the receipt's id key, plus
+    the request body, with the receipt's routing keys for the action name) compared with the seal."""
     from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
-    from app.services.gate_write_seal import ROUTING_KEYS
+    from app.services.gate_write_seal import ROUTING_KEYS, _fingerprint, _sealed_actions
     excluded = sorted({RECEIPT_SOURCE_ARG, *ROUTING_KEYS})
+    rows = _receipts(run_id)
     receipts = [{"invoke_action": r.get("invoke_action"), "argument_keys": sorted(r.get("original_args") or {})}
-                for r in _receipts(run_id)]
+                for r in rows]
     sealed_props = _write_target(sealed[0])[1] if len(sealed) == 1 else None
-    bodies = []
+    sealed_fp = sorted({w.get("fingerprint") for w in sealed if w.get("fingerprint")})
+    receipt = rows[0] if len(rows) == 1 else {}
+    id_key = next((k for k in sorted(receipt.get("original_args") or {})
+                   if k.endswith("_id") and k not in ROUTING_KEYS), None)
+    out = []
     for w in gate_writes:
         body = w.get("request_body")
         props = body.get("properties") if isinstance(body, dict) else None
-        bodies.append({"method": w.get("method"), "object_type": w.get("object_type"), "record_ids": w.get("record_ids"),
-                       "request_body": body,
-                       "properties_equal_sealed": sealed_props is not None and props == sealed_props,
-                       "receipt_source_arg_reached_provider": RECEIPT_SOURCE_ARG in json.dumps(body, default=str)})
+        ids = w.get("record_ids") or []
+        outbound_fp = None
+        if isinstance(body, dict) and receipt.get("invoke_action") and id_key and len(ids) == 1:
+            # Routing keys come from the receipt: the backend's _fingerprint drops them, but _sealed_actions uses
+            # the resolved capability to name the action the seal names.
+            routing = {k: v for k, v in (receipt.get("original_args") or {}).items() if k in ROUTING_KEYS}
+            args = {**routing, id_key: ids[0], **body}
+            fps = [_fingerprint(n, args) for n in sorted(_sealed_actions(receipt["invoke_action"], args))]
+            outbound_fp = next((f for f in fps if f in sealed_fp), fps[0] if fps else None)
+        out.append({"method": w.get("method"), "object_type": w.get("object_type"), "record_count": len(ids),
+                    "request_body_sha256": hashlib.sha256(json.dumps(body, sort_keys=True, default=str)
+                                                          .encode()).hexdigest() if body is not None else None,
+                    "request_body_field_count": len(props) if isinstance(props, dict) else None,
+                    "properties_equal_sealed": sealed_props is not None and props == sealed_props,
+                    "receipt_source_arg_reached_provider": RECEIPT_SOURCE_ARG in json.dumps(body, default=str),
+                    "outbound_fingerprint": outbound_fp,
+                    "outbound_equals_seal": bool(outbound_fp) and sealed_fp == [outbound_fp]})
     return {"excluded_keys": excluded, "excluded_key_constant": "app.services.approved_measurement_source."
             "RECEIPT_SOURCE_ARG + app.services.gate_write_seal.ROUTING_KEYS", "receipts": receipts,
-            "provider_request_bodies": bodies}
+            "receipt_id_key": id_key, "provider_requests": out}
 
 
 def _decide_gate(run_id, decision="approved"):
