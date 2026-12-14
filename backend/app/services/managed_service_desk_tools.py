@@ -424,7 +424,7 @@ _clock = time.monotonic
 
 
 def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str, Any], executor: Any) -> None:
-    """Take a managed write's connector token as the last step before its dispatch commits.
+    """Take a supported write's connector token as the last step before its dispatch commits.
 
     Without this, the executor's own check ran after the commit: a local
     decline there (the sealed pre-write read takes the bucket's only token)
@@ -432,14 +432,29 @@ def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str,
     here is an ordinary refusal before dispatch. The executor's check then
     uses this token, so each provider request still costs exactly one.
     """
-    if action not in MANAGED_SERVICE_DESK_WRITES or executor is not MANAGED_SERVICE_DESK_TOOL_EXECUTORS.get(action):
-        return  # only the managed executor takes this token; another executor admits nothing
     vendor = action.split(".", 1)[0]
-    _conn, cid, _config, _connection_id, _integration_id = _managed_connector_row(ctx, vendor, params)
+    if action in MANAGED_SERVICE_DESK_WRITES:
+        if executor is not MANAGED_SERVICE_DESK_TOOL_EXECUTORS.get(action):
+            return
+        _conn, cid, _config, _connection_id, _integration_id = _managed_connector_row(ctx, vendor, params)
+        _admit_with_wait(ctx, vendor, vendor, cid)
+    elif action == "hubspot.deals.update":
+        # Only the known executor consumes this exact key. Do not reserve
+        # tokens for a different executor or an unresolved connector.
+        from app.services.tool_service import _exec_hubspot_deals_update
+
+        if executor is not _exec_hubspot_deals_update:
+            return
+        cid = str(params.get("connector_id") or ctx.connector_id or "")
+        if cid:
+            _admit_with_wait(ctx, ctx.step_type or vendor, vendor, cid)
+
+
+def _admit_with_wait(ctx: ToolContext, step_type: str, vendor: str, cid: str) -> None:
     deadline = _clock() + ADMISSION_MAX_WAIT_S
     while True:
         try:
-            enforce_rate_limit(ctx.client, ctx.org_id, vendor, vendor, cid)
+            enforce_rate_limit(ctx.client, ctx.org_id, step_type, vendor, cid)
             break
         except RateLimitError:
             # Wait for the bucket's next token, never past the deadline; a throttle that
@@ -449,4 +464,4 @@ def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str,
             if remaining <= 0 or not refill or float(refill) <= 0:
                 raise
             _sleep(min(remaining, 1.0 / float(refill)))
-    note_connector_admitted(ctx.org_id, vendor, vendor, cid)
+    note_connector_admitted(ctx.org_id, step_type, vendor, cid)

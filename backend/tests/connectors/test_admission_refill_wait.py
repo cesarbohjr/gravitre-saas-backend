@@ -82,3 +82,42 @@ def test_another_executor_is_never_admitted_or_delayed(world):
     clock, state, ctx = world
     desk.admit_write_before_dispatch(ctx, ACTION, {}, object())
     assert state["attempts"] == 0 and clock.sleeps == []
+
+
+@pytest.mark.parametrize("refills", [True, False])
+def test_forecast_write_admission_uses_the_real_executors_token_before_dispatch(monkeypatch, refills):
+    from app.connectors import rate_limit
+    from app.services import tool_service
+
+    clock = _Clock()
+    events = []
+    ctx = SimpleNamespace(client=object(), org_id="org-forecast", step_type="invoke_tool", connector_id="decoy")
+
+    def consume(_client, org_id, step_type, vendor, connector_id):
+        assert (org_id, step_type, vendor, connector_id) == ("org-forecast", "invoke_tool", "hubspot", "resolved")
+        if not refills or clock.now < 101:
+            raise RateLimitError("Rate limit exceeded")
+        events.append("token")
+
+    monkeypatch.setattr(rate_limit, "_consume", consume)
+    monkeypatch.setattr(desk, "_clock", clock)
+    monkeypatch.setattr(desk, "_sleep", clock.sleep)
+    monkeypatch.setattr(desk, "connector_capacity", lambda _: (1, 1.0))
+    action = "hubspot.deals.update"
+    params = {"connector_id": "resolved"}
+    executor = tool_service._exec_hubspot_deals_update
+
+    def dispatch():
+        desk.admit_write_before_dispatch(ctx, action, params, executor)
+        events.append("commit")
+        tool_service._enforce_tool_rate_limit(ctx, "hubspot", "resolved")
+
+    if refills:
+        dispatch()
+        assert events == ["token", "commit"]
+        assert clock.sleeps == [1.0]
+    else:
+        with pytest.raises(RateLimitError):
+            dispatch()
+        assert not events
+        assert clock.now == 103
