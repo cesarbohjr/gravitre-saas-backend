@@ -453,11 +453,34 @@ def reduce_canonical_control(root, sha, tree, bootstrap, process_code, denied, t
     allowed_status = {"pending", "queued", "running", "completed", "failed", "partial_success",
                       "flagged_for_review", "awaiting_approval", "awaiting_step_approval", "cancelled"}
     status = approved_run.get("status")
+    post = gate.get("after_decision") or {}
+    receipt_codes = {"rate_limited", "workflow_approval_invalid", "workflow_claim_lost",
+                     "write_idempotency_blocked", "write_idempotency_unavailable",
+                     "outcome_uncertain", "connector_timeout", "provider_http_error",
+                     "connector_not_connected", "missing_required_scope",
+                     "prepared_binding_action_mismatch", "validation_error"}
+    safe_status = lambda v: v if isinstance(v, str) and v in allowed_status else None
+    post_report = {
+        "run_status": safe_status(post.get("run_status")),
+        "decision_status": safe_status(post.get("decision_status")),
+        "failure": failed_step_categories({"failed_steps": post.get("failed_steps") or [],
+                                            "error": post.get("run_reason")}),
+        "receipt_statuses": [r.get("status") if r.get("status") in {
+            "in_progress", "completed", "failed", "uncertain"} else "other" for r in receipts[:8]],
+        "dispatch_committed": sum(r.get("dispatch_committed") is True for r in receipts[:8]),
+        "recovery_context_bound": sum(r.get("recovery_context_bound") is True for r in receipts[:8]),
+        "connector_bound": sum(r.get("connector_bound") is True for r in receipts[:8]),
+        "receipt_error_codes": [x if isinstance(x, str) and x in receipt_codes else "other"
+                                for x in (post.get("receipt_results") or [])[:8]],
+        "mutating_requests_seen": post.get("mutating_requests_seen")
+                                  if type(post.get("mutating_requests_seen")) is int else None,
+    }
     stage3c_reason = ((steps.get(STEPS[4]) or {}).get("reason") or "")
     shown = gate.get("shown_fingerprint")
     sealed = gate.get("sealed_fingerprint")
     milestone = {
         "in_run_gate_observed": bool(gate.get("requested_at")) or "shown_count" in gate,
+        "post_decision": post_report,
         "checkpoint_reason": "no_in_run_gate" if stage3c_reason.startswith("no in-run gate within ")
                              else "gate_disposition" if "shown_count" in gate else "not_recorded",
         "approved_run_status": status if status in allowed_status else "other" if status else "not_recorded",
