@@ -6059,7 +6059,21 @@ def _bind_clay_records_from_saved_config(
             continue
         if isinstance(resolved, str) and not resolved.strip():
             continue
+        if isinstance(resolved, (list, tuple)) and not any(isinstance(r, dict) and r for r in resolved):
+            continue  # a list with no non-empty record is no records (Nexus M-2 LOW)
         params[key] = resolved
+
+
+def _is_clay_record_write(action: str) -> bool:
+    """A Clay record write by its saved name or by the registry action it resolves to at call time."""
+    name = str(action or "").strip().lower()
+    if name in _CLAY_RECORD_WRITES:
+        return True
+    if not name:
+        return False
+    from app.services.action_selection_gate import resolve_call_time_action
+
+    return str(resolve_call_time_action(str(action).strip()) or "").strip().lower() in _CLAY_RECORD_WRITES
 
 
 def params_for_step(
@@ -6108,7 +6122,7 @@ def params_for_step(
             resolved = _resolve_param_source(spec, parameters, step_outputs)
             if resolved is not None and resolved != "":
                 params[key] = resolved
-        if action.strip().lower() in _CLAY_RECORD_WRITES:
+        if _is_clay_record_write(action):
             _bind_clay_records_from_saved_config(
                 params, config if declared_config is None else declared_config, parameters, step_outputs)
         # Safety net for the Clay output *read* only: with unbound records it takes them from the

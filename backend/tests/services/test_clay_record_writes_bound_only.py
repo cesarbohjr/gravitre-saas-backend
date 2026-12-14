@@ -146,3 +146,37 @@ def test_the_run_step_decides_records_from_the_config_before_enrichment():
         handlers.InvokeToolHandler().execute(ctx)
     assert not {"records", "record", "payload"} & set(seen["params"])
     assert seen["params"]["table_id"] == "t1"
+
+
+@pytest.mark.parametrize("literal", ([{}], [None], ["lead@example.test"], [{}, None], ({},)))
+def test_a_literal_list_without_a_non_empty_record_sends_no_records(literal):
+    """Nexus M-2 LOW: a bound list with no non-empty dict is no records, and run records never fill in."""
+    cfg = {"action": "clay.leads.push", "params": {"records": literal}}
+    params = params_for_step("invoke_tool", cfg, dict(WEBHOOK_BODY))
+    assert "records" not in params
+
+
+def test_a_literal_list_with_one_non_empty_record_is_sent_as_bound():
+    cfg = {"action": "clay.leads.push", "params": {"records": [{}, {"email": "lead@example.test"}]}}
+    assert params_for_step("invoke_tool", cfg, dict(WEBHOOK_BODY))["records"] == [{}, {"email": "lead@example.test"}]
+
+
+def test_an_alias_that_resolves_to_a_clay_write_is_bound_only(monkeypatch):
+    """Nexus M-2 LOW: matched on the registry action the call resolves to, not only the saved name."""
+    from app.services import action_selection_gate
+
+    monkeypatch.setattr(action_selection_gate, "resolve_call_time_action",
+                        lambda action, **_: "clay.leads.push" if action == "clay_leads_push_v0" else action)
+    params = params_for_step("invoke_tool", {"action": "clay_leads_push_v0"}, dict(WEBHOOK_BODY))
+    assert not {"records", "record", "payload"} & set(params)
+
+
+def test_every_registered_alias_of_a_clay_write_is_matched():
+    from app.connectors.action_catalog.action_id_aliases import ACTION_ID_ALIASES
+    from app.connectors.action_catalog.tool_aliases import REGISTRY_ACTION_ALIASES
+    from app.services.action_selection_gate import resolve_call_time_action
+    from app.services.tool_service import _is_clay_record_write
+
+    for alias in {*REGISTRY_ACTION_ALIASES, *ACTION_ID_ALIASES}:
+        if resolve_call_time_action(alias) in WRITES:
+            assert _is_clay_record_write(alias), alias
