@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import s2_acceptance as acc
 import s2_crm_dataset as ds
+import s2_crm_dataset_p as ds_p
 import s2_crm_fixture_server as fx
 
 AS_OF = datetime(2026, 12, 13, 12, tzinfo=timezone.utc)
@@ -346,3 +347,75 @@ def test_product_oauth_exchange_introspection_and_crm_reads_reach_only_the_fixtu
     kinds = [r["kind"] for r in state.log]
     assert kinds[:3] == ["oauth_token", "oauth_introspect", "read"] and kinds[-1] == "oauth_token"
     assert {r["host"] for r in redirect.REDIRECTS} == {"api.hubapi.com"}
+
+
+# --- case P overlay (built, not run on P): one held meeting, no deal, provider-like deal create ------------------
+
+
+@pytest.fixture
+def server_p():
+    srv, state = fx.start(as_of=AS_OF, tokens=TOKENS, case="P")
+    yield f"http://127.0.0.1:{srv.server_address[1]}", state
+    srv.shutdown()
+
+
+def _meetings_for(c, contact):
+    return c.post("/crm/v3/objects/meetings/search", json={"filterGroups": [{"filters": [
+        {"propertyName": "associations.contact", "operator": "EQ", "value": contact}]}]}).json()
+
+
+def test_case_n_dataset_and_routes_are_unchanged_by_the_p_overlay(server):
+    base, state, _srv = server
+    assert state.case == "N" and "meetings" not in state.data["acme"]
+    with _c(base) as c:
+        assert c.post("/crm/v3/objects/deals", json={"properties": {"dealname": "x"}}).json()["id"] == "unrecorded"
+        assert c.put("/crm/v4/objects/deals/1/associations/default/contacts/2").status_code == 404
+    assert state.writes[-1]["policy"] == "outside"
+
+
+def test_case_p_contact_has_one_completed_meeting_and_no_deal(server_p):
+    base, state = server_p
+    n_sha = ds.dataset_sha256("acme")
+    with _c(base) as c:
+        found = _meetings_for(c, ds_p.CONTACT_ID)
+        assert [m["id"] for m in found["results"]] == [ds_p.MEETING_ID]
+        meeting = found["results"][0]
+        assert meeting["properties"]["hs_meeting_outcome"] == "COMPLETED" and "association_index" not in meeting
+        assert _meetings_for(c, "1")["results"] == []
+        deals = c.post("/crm/v3/objects/deals/search", json={"filterGroups": [{"filters": [
+            {"propertyName": "dealname", "operator": "EQ", "value": ds_p.MEETING_TITLE}]}]}).json()
+        assert deals["total"] == 0
+    assert ds.dataset_sha256("acme") == n_sha and state.snapshot()["case_p_overlay_sha256"] == ds_p.dataset_sha256()
+
+
+def test_case_p_create_assigns_its_own_id_and_real_creation_time_and_is_searchable(server_p):
+    base, state = server_p
+    before = datetime.now(timezone.utc)
+    with _c(base) as c:
+        r = c.post("/crm/v3/objects/deals", json={"properties": {
+            "dealname": ds_p.MEETING_TITLE, "pipeline": "default", "dealstage": "appointmentscheduled"}})
+        assert r.status_code == 201
+        rid, created = r.json()["id"], r.json()["createdAt"]
+        assert datetime.fromisoformat(created.replace("Z", "+00:00")) >= before.replace(microsecond=0)
+        got = c.get(f"/crm/v3/objects/deals/{rid}").json()
+        assert got["properties"]["dealstage"] == "appointmentscheduled" and got["createdAt"] == created
+        found = c.post("/crm/v3/objects/deals/search", json={"filterGroups": [{"filters": [
+            {"propertyName": "dealname", "operator": "EQ", "value": ds_p.MEETING_TITLE}]}]}).json()
+        assert [d["id"] for d in found["results"]] == [rid]
+        assert c.put(f"/crm/v4/objects/deals/{rid}/associations/default/contacts/{ds_p.CONTACT_ID}").status_code == 200
+        assert c.put(f"/crm/v4/objects/deals/{rid}/associations/default/contacts/1").status_code == 404
+    assert [w["policy"] for w in state.writes] == ["allowed_create", "allowed_association", "outside"]
+    with _c(base, token="tok-other") as c:  # another tenant cannot read it
+        assert c.get(f"/crm/v3/objects/deals/{rid}").status_code == 404
+
+
+def test_case_p_diagnostics_lookalike_and_never_applied(server_p):
+    base, state = server_p
+    with _c(base) as c:
+        c.post("/_fixture/p_mode", json={"lookalike": True})
+        old = c.post("/crm/v3/objects/deals/search", json={"filterGroups": [{"filters": [
+            {"propertyName": "dealname", "operator": "EQ", "value": ds_p.MEETING_TITLE}]}]}).json()["results"]
+        assert len(old) == 1 and old[0]["createdAt"] < datetime.now(timezone.utc).isoformat()
+        c.post("/_fixture/p_mode", json={"drop_create": True})
+        assert c.post("/crm/v3/objects/deals", json={"properties": {"dealname": "y"}}).status_code == 504
+    assert state.writes[-1]["policy"] == "dropped_unapplied" and state.writes[-1]["record_ids"] == []

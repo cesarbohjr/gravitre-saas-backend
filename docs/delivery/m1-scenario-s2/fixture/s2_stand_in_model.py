@@ -23,6 +23,15 @@ Fixed selection rule (posted on #638 before any run):
   R5. The reply is one labelled sentence plus exactly one JSON object. With the instruction but no candidate
       record, or with "properties" requested and no differing pair under R4, the reply has no JSON object (the
       run then stops on its own unresolved-input refusal).
+  R6. (#638, proposed for Nexus review before any case P run.) Only when the instruction also carries Core's
+      stage sentence "In <F>, set <P> to a pipeline id and <S> to the id of a stage the pipeline stages read
+      earlier in this run lists as open (is_closed false) in that pipeline.": <F> is built here instead of by
+      R4, from exactly one "stage_catalog" object in the request (the run's own stage read): the one pipeline
+      with a stage whose is_closed is exactly false, that pipeline's open stage with the lowest integer order,
+      and the chosen record's one non-empty property ending in "_title" under <S> with its trailing "stage"
+      replaced by "name". Zero or several catalogs, pipelines or title properties, a missing order or a tie:
+      no JSON object. Nothing else is written (no amount); no value is invented. Without the sentence, R1-R5
+      apply unchanged.
 Readback (graded by the driver with grade_readback): for each sealed property, post-write value == sealed value
 AND post-write value != pre-write value.
 No record id, field value, expected answer or provider name is written in this file.
@@ -36,6 +45,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 INSTRUCTION = re.compile(r"End your answer with one JSON object with exactly these keys: ([^.\n]+)\.")
+STAGE_SENTENCE = re.compile(
+    r"In (\w+), set (\w+) to a pipeline id and (\w+) to the id of a stage the pipeline stages read earlier in "
+    r"this run lists as open \(is_closed false\) in that pipeline\.")
 LABEL = "Harness stand-in model (S2 check 3c mechanics only; not a real model's judgement)."
 
 
@@ -89,8 +101,14 @@ def select(messages) -> str | None:
     ordered = sorted(ids, key=int) if all(i.isdigit() for i in ids) else sorted(ids)
     chosen, others = recs[ordered[0]], [recs[i] for i in ordered[1:]]
     answer = {}
+    stage = STAGE_SENTENCE.findall(text)
     for key in keys:
-        if key.endswith("_id"):
+        if stage and key == stage[-1][0]:
+            built = _stage_properties(text, chosen, *stage[-1][1:])
+            if built is None:
+                return f"{LABEL} R6: no single open stage, pipeline or title in this run's read, so nothing is selected."
+            answer[key] = built
+        elif key.endswith("_id"):
             answer[key] = str(chosen["id"])
         elif key == "properties":
             pair = _differing_pair(chosen, others)
@@ -101,6 +119,48 @@ def select(messages) -> str | None:
             answer[key] = chosen["properties"][key]
     return (f"{LABEL} Rule: smallest record id among those this run read; value from the next record that differs."
             f"\n{json.dumps(answer, sort_keys=True)}")
+
+
+def _catalogs(node, out):
+    if isinstance(node, dict):
+        cat = node.get("stage_catalog")
+        if isinstance(cat, dict) and isinstance(cat.get("pipelines"), list):
+            out.append(cat)
+        for v in node.values():
+            _catalogs(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _catalogs(v, out)
+
+
+def _stage_properties(text, chosen, pipeline_key, stage_key):
+    """R6: pipeline, lowest-order open stage and title, only from this run's one stage catalog; else None."""
+    found = []
+    for obj in _objects(text):
+        _catalogs(obj, found)
+    unique = {json.dumps(c, sort_keys=True) for c in found}
+    if len(unique) != 1:
+        return None
+    catalog = json.loads(next(iter(unique)))
+    open_pipelines = []
+    for p in catalog["pipelines"]:
+        if not isinstance(p, dict):
+            continue
+        stages = [st for st in (p.get("stages") or []) if isinstance(st, dict) and st.get("is_closed") is False]
+        if p.get("id") not in (None, "") and stages:
+            open_pipelines.append((p, stages))
+    if len(open_pipelines) != 1:
+        return None
+    pipeline, stages = open_pipelines[0]
+    orders = [st.get("order") for st in stages]
+    if any(not isinstance(o, int) or isinstance(o, bool) for o in orders) or orders.count(min(orders)) != 1:
+        return None
+    first = stages[orders.index(min(orders))]
+    titles = [k for k, v in chosen["properties"].items() if str(k).endswith("_title") and v not in (None, "")]
+    if len(titles) != 1 or not stage_key.endswith("stage") or first.get("id") in (None, ""):
+        return None
+    name_key = stage_key[: -len("stage")] + "name"
+    return {pipeline_key: str(pipeline["id"]), stage_key: str(first["id"]), name_key: chosen["properties"][titles[0]]}
 
 
 def _differing_pair(chosen, others):

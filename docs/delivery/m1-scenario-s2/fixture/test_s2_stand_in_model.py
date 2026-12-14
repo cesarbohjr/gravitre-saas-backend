@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 import s2_stand_in_model as m
 
 TASK = "Propose a correction.\n\nEnd your answer with one JSON object with exactly these keys: deal_id, properties. " \
@@ -116,3 +118,60 @@ def test_sweep_reconciliation_fails_on_any_deviation():
     rec = _recon()
     del rec["data"]["reconciliation"]["read_action"]
     assert not g(rec, "9001000", sealed)["pass"]
+
+
+# --- R6 (proposed): stage-guarded selection, only from this run's stage catalog -----------------------------------
+
+STAGE_TASK = ("Summarize.\n\nEnd your answer with one JSON object with exactly these keys: properties. In properties, "
+              "set pipeline to a pipeline id and dealstage to the id of a stage the pipeline stages read earlier in "
+              "this run lists as open (is_closed false) in that pipeline.")
+MEETING = {"id": "7001", "properties": {"hs_meeting_title": "Northwind kickoff", "hs_meeting_outcome": "COMPLETED"}}
+
+
+def _cat(*pipelines):
+    return {"results": [], "stage_catalog": {"vendor": "x", "connector_id": "c", "pipelines": list(pipelines)}}
+
+
+def _pipe(pid, *stages):
+    return {"id": pid, "label": pid, "stages": [{"id": i, "label": i, "is_closed": c, "order": o} for i, c, o in stages]}
+
+
+def _stage_msgs(*reads, task=STAGE_TASK):
+    return [{"role": "user", "content": task + "".join("\nRead: " + json.dumps(r) for r in reads)}]
+
+
+def test_r6_takes_the_lowest_order_open_stage_of_the_one_open_pipeline_and_the_record_title():
+    cat = _cat(_pipe("p-9", ("won", True, 0), ("s-b", False, 3), ("s-a", False, 2), ("lost", True, 1)))
+    a = _answer(m.select(_stage_msgs({"results": [MEETING]}, cat)))
+    assert a == {"properties": {"pipeline": "p-9", "dealstage": "s-a", "dealname": "Northwind kickoff"}}
+
+
+def test_r6_ids_and_names_come_only_from_the_read():
+    cat = _cat(_pipe("zz", ("q1", False, 0)))
+    rec = {"id": "5", "properties": {"subject_title": "Other title"}}
+    a = _answer(m.select(_stage_msgs({"results": [rec]}, cat)))
+    assert a == {"properties": {"pipeline": "zz", "dealstage": "q1", "dealname": "Other title"}}
+
+
+
+@pytest.mark.parametrize("reads", [
+    [{"results": [MEETING]}],                                                              # no catalog
+    [{"results": [MEETING]}, _cat(_pipe("a", ("s", False, 0))), _cat(_pipe("b", ("t", False, 0)))],  # two catalogs
+    [{"results": [MEETING]}, _cat(_pipe("a", ("s", False, 0)), _pipe("b", ("t", False, 0)))],  # two open pipelines
+    [{"results": [MEETING]}, _cat(_pipe("a", ("s", True, 0), ("u", None, 1)))],             # nothing exactly open
+    [{"results": [MEETING]}, _cat(_pipe("a", ("s", False, None)))],                         # missing order
+    [{"results": [MEETING]}, _cat(_pipe("a", ("s", False, 1), ("t", False, 1)))],           # tie
+    [{"results": [{"id": "1", "properties": {"a_title": "x", "b_title": "y"}}]}, _cat(_pipe("a", ("s", False, 0)))],
+    [{"results": [{"id": "1", "properties": {"note": "x"}}]}, _cat(_pipe("a", ("s", False, 0)))],  # no title
+])
+def test_r6_gives_no_json_object_unless_exactly_one_open_choice(reads):
+    reply = m.select(_stage_msgs(*reads))
+    assert reply is not None and "{" not in reply
+
+
+def test_without_the_stage_sentence_r1_to_r5_are_unchanged():
+    recs = [{"id": "20", "properties": {"dealname": "B", "amount": "5"}},
+            {"id": "3", "properties": {"dealname": "A", "amount": "7"}}]
+    with_catalog = _msgs(recs) + [{"role": "user", "content": json.dumps(_cat(_pipe("a", ("s", False, 0))))}]
+    assert m.select(with_catalog) == m.select(_msgs(recs))
+    assert _answer(m.select(_msgs(recs))) == {"deal_id": "3", "properties": {"amount": "5"}}

@@ -56,7 +56,9 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import s2_crm_dataset as ds
+import s2_crm_dataset_p as ds_p
 
+_ASSOC_V4 = re.compile(r"^/crm/v4/objects/([a-z_]+)/([0-9]+)/associations/default/([a-z_]+)/([0-9]+)$")
 _OBJ = re.compile(r"^/crm/v3/objects/([a-z_]+)(?:/([A-Za-z0-9_-]+))?$")
 _SEARCH = re.compile(r"^/crm/v3/objects/([a-z_]+)/search$")
 _DATE_PROPS = {"createdate", "closedate", "notes_last_updated", "hs_lastmodifieddate",
@@ -95,6 +97,10 @@ def _match(rec: dict[str, Any], f: dict[str, Any]) -> bool:
     have = (rec.get("properties") or {}).get(prop)
     if prop == "hs_object_id":
         have = rec["id"]
+    if str(prop).startswith("associations.") and op == "EQ":
+        # Case P engagements carry an association index; records without one never match (as before).
+        linked = (rec.get("association_index") or {}).get(str(prop).split(".", 1)[1]) or []
+        return str(f.get("value")) in {str(x) for x in linked}
     if op == "HAS_PROPERTY":
         return have not in (None, "")
     if op == "NOT_HAS_PROPERTY":
@@ -116,11 +122,18 @@ def _match(rec: dict[str, Any], f: dict[str, Any]) -> bool:
 
 
 class FixtureState:
-    def __init__(self, as_of: datetime, tokens: dict[str, str], rate_per_s: float = 0.0, burst: int = 10):
+    def __init__(self, as_of: datetime, tokens: dict[str, str], rate_per_s: float = 0.0, burst: int = 10,
+                 case: str = "N"):
         self.as_of = as_of
+        self.case = case
         self.tokens = dict(tokens)  # bearer token -> tenant
         self.lock = threading.Lock()
         self.data = {t: ds.build(as_of, t) for t in set(tokens.values())}
+        if case == "P":  # the P overlay, in the primary tenant only; case N's dataset is unchanged
+            for obj, recs in ds_p.build(as_of).items():
+                self.data["acme"].setdefault(obj, []).extend(recs)
+            self.data["acme"].setdefault("meetings", [])
+        self.p_flags = {"drop_create": False}
         self.owner = {r["id"]: t for t, objs in self.data.items() for recs in objs.values() for r in recs}
         self.mode = {t: "normal" for t in self.data}
         self.log: list[dict[str, Any]] = []
@@ -162,13 +175,15 @@ class FixtureState:
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
-            return {"as_of": self.as_of.date().isoformat(), "mode": dict(self.mode),
+            return {"as_of": self.as_of.date().isoformat(), "mode": dict(self.mode), "case": self.case,
+                    "case_p_overlay_sha256": ds_p.dataset_sha256() if self.case == "P" else None,
                     "manifests": {t: ds.manifest(self.as_of, t)["manifest_sha256"] for t in self.data},
                     "requests": copy.deepcopy(self.log), "writes": copy.deepcopy(self.writes)}
 
 
 def _project(rec: dict[str, Any], props: list[str] | None) -> dict[str, Any]:
     out = copy.deepcopy(rec)
+    out.pop("association_index", None)  # fixture-internal (case P); never served
     if props:
         keep = set(props) | {"hs_object_id", "createdate", "hs_lastmodifieddate"}
         out["properties"] = {k: v for k, v in out["properties"].items() if k in keep}
@@ -237,6 +252,9 @@ def make_handler(state: FixtureState):
                 if path == "/crm/v3/pipelines/deals" and self.command == "GET":
                     self._record(tenant=tenant, kind="read", obj="pipelines", status=200)
                     return self._send(200, {"results": [ds.PIPELINE]})
+                m = _ASSOC_V4.match(path)
+                if m and self.command == "PUT" and state.case == "P":
+                    return self._associate(tenant, *m.groups())
                 m = _SEARCH.match(path)
                 if m and self.command == "POST":
                     return self._search(tenant, m.group(1), body)
@@ -310,7 +328,46 @@ def make_handler(state: FixtureState):
                 return self._send(404, {"status": "error", "category": "OBJECT_NOT_FOUND"})
             return self._send(200, _project(rec, props))
 
+        def _associate(self, tenant, from_obj, from_id, to_obj, to_id):
+            known = {r["id"] for o in (from_obj, to_obj) for r in state.records(tenant, o)}
+            ok = from_id in known and to_id in known
+            write = {"seq": len(state.log) + 1, "tenant": tenant, "method": "PUT", "object_type": f"{from_obj}->{to_obj}",
+                     "record_ids": [from_id, to_id], "policy": "allowed_association" if ok else "outside",
+                     "associated_deal_ids": [], "at": time.time()}
+            state.writes.append(write)
+            self._record(tenant=tenant, kind="write", obj=from_obj, status=200 if ok else 404, ids=[from_id, to_id],
+                         extra={"policy": write["policy"]})
+            if not ok:
+                return self._send(404, {"status": "error", "category": "OBJECT_NOT_FOUND"})
+            return self._send(200, {"fromObjectTypeId": from_obj, "fromObjectId": from_id,
+                                    "toObjectTypeId": to_obj, "toObjectId": to_id, "labels": []})
+
+        def _create_deal(self, tenant, body):
+            """Case P: a provider-like deal create. The fixture assigns its own id and creation time (real clock)."""
+            props = {str(k): str(v) for k, v in (body.get("properties") or {}).items()}
+            if state.p_flags.get("drop_create"):  # diagnostic: the POST is never applied
+                write = {"seq": len(state.log) + 1, "tenant": tenant, "method": "POST", "object_type": "deals",
+                         "record_ids": [], "policy": "dropped_unapplied", "associated_deal_ids": [], "at": time.time()}
+                state.writes.append(write)
+                self._record(tenant=tenant, kind="write", obj="deals", status=504, extra={"policy": "dropped_unapplied"})
+                return self._send(504, {"status": "error", "message": "gateway timeout"})
+            state.next_id += 1
+            new_id = str(state.next_id)
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+            rec = ds._record(new_id, {**props, "createdate": now, "hs_lastmodifieddate": now})
+            state.data[tenant]["deals"].append(rec)
+            state.owner[new_id] = tenant
+            write = {"seq": len(state.log) + 1, "tenant": tenant, "method": "POST", "object_type": "deals",
+                     "record_ids": [new_id], "policy": "allowed_create", "associated_deal_ids": [], "at": time.time(),
+                     "properties": dict(props)}
+            state.writes.append(write)
+            self._record(tenant=tenant, kind="write", obj="deals", status=201, ids=[new_id],
+                         extra={"policy": "allowed_create"})
+            return self._send(201, _project(rec, None))
+
         def _write(self, tenant, obj, rid, body):
+            if state.case == "P" and self.command == "POST" and obj == "deals" and rid is None:
+                return self._create_deal(tenant, body)
             allowed = self.command == "POST" and obj == "tasks" and rid is None
             if rid is not None and state.owner.get(rid) not in (None, tenant):
                 self._record(tenant=tenant, kind="write", obj=obj, status=404, ids=[rid], cross=True,
@@ -361,6 +418,17 @@ def make_handler(state: FixtureState):
                     if body.get("scopes"):
                         state.scopes = list(body["scopes"])
                     return self._send(200, {"tenant": tenant, "code": code})
+                if path == "/_fixture/p_mode" and state.case == "P":
+                    # Diagnostics only: a look-alike deal created before the run, or a create never applied.
+                    if body.get("lookalike"):
+                        state.next_id += 1
+                        rid, when = str(state.next_id), ds._iso(state.as_of, 3)
+                        state.data["acme"]["deals"].append(ds._record(rid, {
+                            "dealname": ds_p.MEETING_TITLE, "pipeline": "default", "dealstage": "appointmentscheduled",
+                            "createdate": when, "hs_lastmodifieddate": when}))
+                        state.owner[rid] = "acme"
+                    state.p_flags["drop_create"] = bool(body.get("drop_create"))
+                    return self._send(200, {"case": "P", "flags": dict(state.p_flags)})
                 if path == "/_fixture/report_below_plan":
                     dormant = ds.truth(tenant)["P3"]["deal_ids"]
                     now = state.as_of.strftime("%Y-%m-%dT%H:%M:%S.000Z")
@@ -380,11 +448,11 @@ def make_handler(state: FixtureState):
 
 
 def start(*, as_of: datetime | None = None, tokens: dict[str, str] | None = None, port: int = 0,
-          rate_per_s: float = 0.0, burst: int = 10) -> tuple[ThreadingHTTPServer, FixtureState]:
+          rate_per_s: float = 0.0, burst: int = 10, case: str = "N") -> tuple[ThreadingHTTPServer, FixtureState]:
     """Start on 127.0.0.1 in a daemon thread. Returns (server, state); base URL is
     ``http://127.0.0.1:{server.server_address[1]}``."""
     state = FixtureState(as_of or datetime.now(timezone.utc), tokens or {"s2-acme-token": "acme"},
-                         rate_per_s=rate_per_s, burst=burst)
+                         rate_per_s=rate_per_s, burst=burst, case=case)
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(state))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, state
