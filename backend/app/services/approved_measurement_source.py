@@ -96,10 +96,20 @@ def approved_write_source(client: Any, org_id: str, *, environment: str, connect
                                "record_id": _first_record(record_id_fields(action), arguments)})
 
 
-def observed_read_source(client: Any, org_id: str, *, connector_id: Any, fields: tuple[str, ...] | None,
+def read_response_record_id(record_type: Any, data: Any) -> Any:
+    """The id of the record object a recipe read returned, or None.
+
+    The read executor returns the record under the recipe's ``record_type`` (``hubspot.deals.get`` returns
+    ``{"deal": {"id": ..., ...}, "evidence": ...}``); its ``id`` is the provider's own record id. Nothing else
+    is consulted: never the requested id, never a top-level field."""
+    record = data.get(record_type) if isinstance(data, dict) and isinstance(record_type, str) and record_type else None
+    return record.get("id") if isinstance(record, dict) else None
+
+
+def observed_read_source(client: Any, org_id: str, *, connector_id: Any, record_type: Any,
                          data: Any) -> dict[str, str] | None:
     """The observed source of a read that ran: its connector, that connector row's environment and account,
-    and the record id the provider returned (never the requested id)."""
+    and the record id the provider returned in the read's record object (never the requested id)."""
     from app.connectors.repository import get_connector
 
     if not isinstance(connector_id, str) or not connector_id:
@@ -115,4 +125,5 @@ def observed_read_source(client: Any, org_id: str, *, connector_id: Any, fields:
     if not isinstance(resolved, dict) or resolved.get("environment") != environment:
         return None
     return measurement_source({"connector_id": connector_id, "environment": environment,
-                               "account": connector_account(connector), "record_id": _first_record(fields, data)})
+                               "account": connector_account(connector),
+                               "record_id": read_response_record_id(record_type, data)})

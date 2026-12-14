@@ -216,7 +216,7 @@ def tool_reader(
                 # v2 (A9, Core 7683610046): observed from the read that ran — its connector, that row's environment
                 # and account, and the record id the provider returned.
                 observed = observed_read_source(client, org_id, connector_id=current.connector_id,
-                                                fields=tuple(f for f in recipe.record_id_fields if "." not in f),
+                                                record_type=recipe.record_type,
                                                 data=current.data) if current.success else None
             if not current.success or current.connector_id != source["connector_id"] or observed != source:
                 return {"current": None, "baseline": None}

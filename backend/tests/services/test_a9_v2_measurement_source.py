@@ -185,27 +185,27 @@ def test_a_measurement_without_an_observed_source_earns_nothing():
 
 def test_the_observed_source_is_built_from_the_read_that_ran(connectors):
     client = Client(connectors=[dict(HUBSPOT)])
-    got = ams.observed_read_source(client, ORG, connector_id=CONN, fields=("deal_id", "entity_id", "id"),
-                                   data={"id": "9001000", "properties": {"amount": "16000"}})
+    got = ams.observed_read_source(client, ORG, connector_id=CONN, record_type="deal",
+                                   data={"deal": {"id": "9001000", "properties": {"amount": "16000"}}})
     assert got == SOURCE
 
 
 def test_the_observed_record_is_what_the_provider_returned_not_what_was_asked(connectors):
     client = Client(connectors=[dict(HUBSPOT)])
-    got = ams.observed_read_source(client, ORG, connector_id=CONN, fields=("deal_id", "entity_id", "id"),
-                                   data={"id": "9001001"})
+    got = ams.observed_read_source(client, ORG, connector_id=CONN, record_type="deal",
+                                   data={"deal": {"id": "9001001"}})
     assert got["record_id"] == "9001001" and got != SOURCE
 
 
 def test_a_read_on_another_account_does_not_match(connectors):
     other = {**HUBSPOT, "config": {"hub_id": 40000002}}
     connectors[CONN] = dict(other)
-    got = ams.observed_read_source(Client(connectors=[other]), ORG, connector_id=CONN, fields=("id",),
-                                   data={"id": "9001000"})
+    got = ams.observed_read_source(Client(connectors=[other]), ORG, connector_id=CONN, record_type="deal",
+                                   data={"deal": {"id": "9001000"}})
     assert got is not None and got != SOURCE
 
 
-def _reader(monkeypatch, connectors, data, connector_id=CONN):
+def _reader(monkeypatch, connectors, data, connector_id=CONN, executor=None):
     from app.outcome_packs.registry import verification_recipes
     from app.services import play_outcome_measurement as pom
 
@@ -213,6 +213,8 @@ def _reader(monkeypatch, connectors, data, connector_id=CONN):
 
     def invoke(ctx, action, args):
         calls.append((ctx, action, args))
+        if executor is not None:
+            return executor(ctx, args)
         return SimpleNamespace(success=True, data=data, connector_id=connector_id, measurement_source=None)
 
     monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", invoke)
@@ -223,15 +225,46 @@ def _reader(monkeypatch, connectors, data, connector_id=CONN):
 
 
 def test_the_measurement_read_returns_the_observed_source_when_it_matches(monkeypatch, connectors):
-    read, recipe, calls = _reader(monkeypatch, connectors, {"id": "9001000", "properties": {}})
+    read, recipe, calls = _reader(monkeypatch, connectors, {"deal": {"id": "9001000", "properties": {}}})
     out = read(recipe, "9001000", {ams.READ_EXPECTED_SOURCE: dict(SOURCE)})
-    assert out["measurement_source"] == SOURCE and out["current"] == {"id": "9001000", "properties": {}}
+    assert out["measurement_source"] == SOURCE and out["current"] == {"deal": {"id": "9001000", "properties": {}}}
     ((ctx, action, args),) = calls
     assert action == READ and args["connector_id"] == CONN and ctx.environment_name == "production"
     assert ctx.expected_measurement_source is None  # v1's tool-side proof is Freshservice only
 
 
-@pytest.mark.parametrize("data,connector_id", [({"id": "9001001"}, CONN), ({"id": "9001000"}, "conn-2"), ({}, CONN)])
+@pytest.mark.parametrize("data,connector_id", [
+    ({"deal": {"id": "9001001"}}, CONN),   # the provider returned another record
+    ({"deal": {"id": "9001000"}}, "conn-2"),  # the read ran on another connector
+    ({"id": "9001000"}, CONN),             # no record object: a top-level id is not the record's id
+    ({"deal": {}}, CONN),                  # no id returned: never the requested one
+])
 def test_the_measurement_read_reports_nothing_from_another_source(monkeypatch, connectors, data, connector_id):
     read, recipe, _calls = _reader(monkeypatch, connectors, data, connector_id)
     assert read(recipe, "9001000", {ams.READ_EXPECTED_SOURCE: dict(SOURCE)}) == {"current": None, "baseline": None}
+
+
+# --- end to end: a stubbed HubSpot get_deal through the real executor, tool_reader and the credit rule --------
+
+def _measured(monkeypatch, connectors, returned_id):
+    from app.services import tool_service
+
+    monkeypatch.setattr(tool_service, "_hubspot_connector_and_token", lambda ctx, params: (params["connector_id"], "tok"))
+    monkeypatch.setattr(tool_service, "get_deal", lambda token, deal_id, properties=None: {
+        "id": returned_id, "properties": {"dealstage": "closedwon", "amount": "16000"}})
+    monkeypatch.setattr(tool_service, "_hubspot_evidence", lambda kind, token, record_id: {"stage_outcome": "won"})
+    read, recipe, calls = _reader(monkeypatch, connectors, None, executor=tool_service._exec_hubspot_deals_get)
+    out = read(recipe, "9001000", {ams.READ_EXPECTED_SOURCE: dict(SOURCE)})
+    assert [(action, args.get("deal_id")) for _ctx, action, args in calls] == [(READ, "9001000")]
+    return out, _credit(out.get("measurement_source"))
+
+
+def test_a_real_hubspot_read_of_the_approved_deal_earns_credit(monkeypatch, connectors):
+    out, credit = _measured(monkeypatch, connectors, "9001000")
+    assert out["measurement_source"] == SOURCE and out["current"]["deal"]["id"] == "9001000"
+    assert credit["creditedReceipts"] == 1
+
+
+def test_a_real_hubspot_read_that_returns_another_deal_earns_nothing(monkeypatch, connectors):
+    out, credit = _measured(monkeypatch, connectors, "9001001")
+    assert out == {"current": None, "baseline": None} and credit["creditedReceipts"] == 0
