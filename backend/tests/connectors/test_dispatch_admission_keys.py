@@ -42,8 +42,17 @@ def _scanned() -> dict[str, tuple[str, frozenset[str]]]:
     return found
 
 
+# Vendors a module passes through a non-literal call, which the regex cannot read. Each is proven
+# by running its executors (tests/connectors/test_dispatch_admission_executor_harness.py).
+NON_LITERAL_KEYS = {"app.services.priority_connector_tools": frozenset({
+    "gmail", "google_analytics", "google_calendar", "google_docs", "google_drive", "google_sheets"})}
+
+
 def test_the_admission_map_is_exactly_the_executor_modules_own_keys():
-    assert desk.DISPATCH_ADMISSION_KEYS == _scanned()
+    scanned = _scanned()
+    expected = {module: (mode, vendors | NON_LITERAL_KEYS.get(module, frozenset()))
+                for module, (mode, vendors) in scanned.items()}
+    assert desk.DISPATCH_ADMISSION_KEYS == expected
 
 
 def _executor(module: str):
@@ -78,5 +87,5 @@ def test_registered_executors_resolve_to_their_modules_keys():
             continue
         module = executor.__module__
         mode, vendors = desk.DISPATCH_ADMISSION_KEYS[module]
-        assert key[1] in vendors and key[1] == action.split(".", 1)[0]
+        assert key[1] in vendors and key[1] == desk._admission_connector_type(action)
         assert key[0] == ("invoke_tool" if mode == "context" else key[1]), (action, module)

@@ -416,7 +416,12 @@ DISPATCH_ADMISSION_KEYS: dict[str, tuple[str, frozenset[str]]] = {
         "pagerduty", "quickbooks", "salesforce", "slack", "stripe", "webhook", "zendesk"})),
     "app.services.linkedin_tools": (_CONTEXT, frozenset({"linkedin"})),
     "app.services.netsuite_tools": (_CONTEXT, frozenset({"netsuite"})),
-    "app.services.priority_connector_tools": (_VENDOR, frozenset({"microsoft365", "slack", "zendesk"})),
+    # The Google vendors and Gmail go through one non-literal call
+    # (``enforce_rate_limit(ctx.client, ctx.org_id, vendor, vendor, cid)``): proven by the
+    # executor-run harness, tests/connectors/test_dispatch_admission_executor_harness.py.
+    "app.services.priority_connector_tools": (_VENDOR, frozenset({
+        "gmail", "google_analytics", "google_calendar", "google_docs", "google_drive", "google_sheets",
+        "microsoft365", "slack", "zendesk"})),
     "app.services.microsoft365_teams_tools": (_VENDOR, frozenset({"microsoft365"})),
     **{f"app.services.{vendor}_tools": (_VENDOR, frozenset({vendor})) for vendor in (
         "ahrefs", "apollo", "asana", "bamboohr", "canva", "clay", "clickup", "clio", "constant_contact",
@@ -426,9 +431,23 @@ DISPATCH_ADMISSION_KEYS: dict[str, tuple[str, frozenset[str]]] = {
 }
 
 
+# Action prefixes that name a connector type differently. The token check uses the connector
+# type, so admission keys on it too (found by the executor-run harness).
+ACTION_PREFIX_CONNECTOR_TYPES: dict[str, str] = {
+    "analytics": "google_analytics", "calendar": "google_calendar", "docs": "google_docs",
+    "drive": "google_drive", "googleads": "google_ads", "microsoft_teams": "microsoft365",
+    "sheets": "google_sheets",
+}
+
+
+def _admission_connector_type(action: str) -> str:
+    prefix = action.split(".", 1)[0]
+    return ACTION_PREFIX_CONNECTOR_TYPES.get(prefix, prefix)
+
+
 def dispatch_admission_key(ctx: ToolContext, action: str, executor: Any) -> tuple[str, str] | None:
     """``(step_type, connector_type)`` the executor's own token check will use, or None."""
-    vendor = action.split(".", 1)[0]
+    vendor = _admission_connector_type(action)
     entry = DISPATCH_ADMISSION_KEYS.get(str(getattr(executor, "__module__", "") or ""))
     if entry is None or vendor not in entry[1]:
         return None
