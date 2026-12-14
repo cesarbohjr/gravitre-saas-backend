@@ -47,3 +47,19 @@ def test_produced_batches_are_still_assessed(action):
 ])
 def test_only_known_pure_reads_are_exempt(action, applies):
     assert degeneracy_applies_to_action(action) is applies
+
+
+def test_an_unlabelled_output_never_inherits_a_reads_exemption():
+    """Nexus 7683652173: only a payload's own label exempts it, never the run's first ref's action."""
+    read_ref = {"invoke_action": "hubspot.deals.search", "records": DEALS[:5]}
+    unlabelled = {"status": "completed", "output_snapshot": {"records": [{"body": "same text"} for _ in range(40)]}}
+    status, reason = apply_connector_run_honesty(
+        status="completed", step_rows=[unlabelled], output_refs=[read_ref])
+    assert status == "flagged_for_review" and reason == "batch_degeneracy:identical_value_dominance:body"
+
+
+def test_an_unlabelled_output_ref_is_assessed_too():
+    refs = [{"invoke_action": "hubspot.deals.search", "records": DEALS[:5]},
+            {"records": [{"body": "same text"} for _ in range(40)]}]
+    status, _reason = apply_connector_run_honesty(status="completed", step_rows=[], output_refs=refs)
+    assert status == "flagged_for_review"
