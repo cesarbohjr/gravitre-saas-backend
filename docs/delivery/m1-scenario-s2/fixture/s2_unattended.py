@@ -1253,7 +1253,12 @@ if P_JOURNEY:
                       and not P_RESULT["verified_successes_before_scheduler"]
                       and (P_ARM != "crash" or P_RESULT["killed_after_one_create"]))
     P_RESULT["pass"] = bool(local_pass)
-    finish("Case P disposable signed-in arm; scheduled measurement not run", 0 if local_pass else 2)
+    if local_pass and os.environ.get("S2_P_SCHEDULER") == "1":
+        from s2_case_p_scheduler import measure
+
+        P_RESULT["measurement"] = measure(client=_svc(), org_id=requester_org, objective_id=oid,
+                                          run_id=gate_run["id"], record_id=rid, fixture_state=state, arm=P_ARM)
+    finish("Case P disposable signed-in arm", 0 if local_pass else 2)
 writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))
 fixture_cursor_at_gate = len(state.snapshot()["requests"])
 expected_fixture_account = "acme"  # pinned to this arm's disposable OAuth account
