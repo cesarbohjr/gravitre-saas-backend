@@ -177,7 +177,16 @@ def signed_in_checkpoint(report, steps, expected):
     calls = report.get("calls") or []
     objective_status = next((c.get("status") for c in calls
                              if isinstance(c, dict) and c.get("call") == "G3-1 submit objective sentence"), None)
+    objective = steps.get("G3-1_submit_objective") or {}
+    detail = objective.get("reason") if isinstance(objective, dict) else None
+    known_reasons = {
+        "metric_not_uniquely_resolved", "period_not_resolved", "metric_source_not_readable",
+        "evidence_read_not_before_write", "no_play_in_act_mode", "play_inputs_required",
+        "play_not_startable", "conflicting_active_objective", "continuation_workspace_changed",
+    }
+    tokens = set(re.findall(r"\b[a-z][a-z0-9_]*\b", detail)) if isinstance(detail, str) else set()
     return {
+        "objective_refusal_codes": sorted(tokens.intersection(known_reasons)),
         "checkpoint": checkpoint if isinstance(checkpoint, str) and checkpoint in labels else "other",
         "first_unmet_step": next((k for k in STEPS if (steps.get(k) or {}).get("status") != "done"), None),
         "target_listing_installed": any(slug in slugs for slug in install.get("installed") or [] if isinstance(slug, str)),
