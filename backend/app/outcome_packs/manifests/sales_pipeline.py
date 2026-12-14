@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.outcome_packs.builders import approval_step, dashboard, play, runtime_profile_actions, tool_step
+from app.outcome_packs.builders import approval_step, dashboard, play, runtime_profile_actions, selected, tool_step
 
 PACK_ID = "sales-pipeline"
 DEPARTMENT = "sales"
@@ -282,13 +282,16 @@ PLAYS: list[dict[str, Any]] = [
         agent_seed=_SEED_OPS,
         task="List deals with data problems and propose exact field corrections with the evidence for each.",
         evidence_steps=[
-            tool_step("read-forecast", "Read pipeline for hygiene", "capability.crm.pipeline.read", param_sources={"max_records": 2000}),
+            tool_step("read-forecast", "Read pipeline for hygiene", "capability.crm.pipeline.read", param_sources={"max_records": 2000}, require_records=True),
         ],
         action_steps_after=[
             approval_step("approve-corrections", "Approve field corrections", "Updates CRM deals"),
             tool_step("fix-deal", "Apply the approved correction", "capability.crm.deal.update",
-                      param_sources={"deal_id": "$DEAL_ID", "properties": "$DEAL_PROPERTIES"}),
+                      param_sources={"deal_id": selected("forecast-hygiene-analyze", "deal_id"),
+                                     "properties": selected("forecast-hygiene-analyze", "properties")}),
         ],
+        select=["deal_id", "properties"],
+        select_members={"deal_id": "read-forecast"},
         capability_groups=[["crm.pipeline.read"], ["crm.deal.update"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],
