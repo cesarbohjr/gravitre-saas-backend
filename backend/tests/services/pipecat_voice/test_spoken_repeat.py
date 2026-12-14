@@ -129,6 +129,13 @@ def test_a_warm_content_answer_is_not_mistaken_for_a_refusal_or_outcome() -> Non
         assert without_answers_to_repeat(ask, history) == history[:1], earlier
     for kept in ("Done, I sent the March invoice to Dana.", "I've scheduled it for Friday.",
                  "Sorry, I can't open the board notes from here.", "Should I pull the notes first?",
-                 "The invoice was sent to Dana this morning.", "I don't have access to that folder."):
+                 "The invoice was sent to Dana this morning.", "I don't have access to that folder.",
+                 # Core review of 1f358a607: plain reports and refusals.
+                 "Sent the invoice to Dana.", "Okay, it's sent.", "It's been scheduled for Friday.",
+                 "I've drafted it and sent it.", "I emailed Dana the invoice.",
+                 "I couldn't open the board notes.", "That's not something I can do.",
+                 "I already did that earlier.", "Ready to send it when you are?",
+                 "That's done.", "I texted Sam the address.", "I invited Dana to Friday's call.",
+                 "I wasn't able to reach the CRM.", "The sync failed to finish."):
         history = [{"role": "user", "content": ask}, {"role": "assistant", "content": kept}]
         assert without_answers_to_repeat(ask, history) == history, kept

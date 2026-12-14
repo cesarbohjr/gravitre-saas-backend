@@ -34,19 +34,39 @@ _CONTENT_REQUEST = re.compile(
 # Matched on how such replies are phrased (first person, a leading "Done" /
 # "Sorry", a question offering the step), not on words a content answer can
 # contain ("we can't wait to have you", "the note we sent").
-_ACTION_WORDS = (
-    r"(?:sent|send|scheduled|schedule|created|create|updated|update|deleted|delete|removed|"
-    r"saved|posted|booked|submitted|completed|queued|marked|moved|archived|shared|forwarded|"
-    r"published|cancel(?:l)?ed|approved|paid|added)"
+_PAST = (
+    r"(?:sent|scheduled|created|updated|deleted|removed|saved|posted|booked|submitted|"
+    r"completed|queued|marked|moved|archived|shared|forwarded|published|cancel(?:l)?ed|"
+    r"approved|paid|added|emailed|texted|messaged|replied|invited|filed|closed|merged|"
+    r"assigned|uploaded|logged|notified|ordered|drafted|done)"
+)
+_PRESENT = (
+    r"(?:send|schedule|create|update|delete|remove|save|post|book|submit|queue|mark|move|"
+    r"archive|share|forward|publish|cancel|approve|pay|add|email|text|message|reply|invite|"
+    r"file|close|merge|assign|upload|log|notify|order)"
 )
 _KEEP_REPLY = re.compile(
-    r"(?:^\s*(?:done|sorry|all set|got it|okay,? done)\b"
-    r"|\b(?:shall|should|can|may) i\b|\b(?:want|like) me to\b|\bdo you want me\b"
-    r"|\b(?:confirm|approve|approval|go ahead)\b"
-    r"|\bi(?:'ve| have|'ll| will)?\s+(?:just\s+|already\s+)?" + _ACTION_WORDS + r"\b"
-    r"|\b(?:has|have|was|were|is|are) (?:been )?" + _ACTION_WORDS + r"\b"
-    r"|\bi (?:can't|cannot|can not|won't|am unable|'m unable|am not able|'m not able|"
-    r"don't have (?:access|permission))\b|\bnot allowed\b|\b(?:declin|refus)\w*)",
+    "|".join((
+        # A leading outcome: "Done.", "Sorry, ...", "Sent the invoice to Dana."
+        r"^\s*(?:(?:okay|ok|alright|all right|great|sure),?\s*)?(?:done|sorry|all set|got it|"
+        + _PAST + r")\b",
+        # A question offering the step, or asking for approval.
+        r"\b(?:shall|should|can|may) i\b|\b(?:want|like) me to\b|\bdo you want me\b",
+        r"\b(?:confirm|approve|approval|go ahead)\b|\bready to " + _PRESENT + r"\b",
+        # "I" as the subject, in the same clause: "I emailed Dana", "I've drafted it and sent it".
+        r"\bi(?:'ve|'ll|'d)?\b[^.!?;]{0,40}?\b" + _PAST + r"\b",
+        # Outcomes without a subject: "it's been scheduled", "Okay, it's sent", "that's done".
+        r"\b(?:it|that|this|everything)(?:'s| is| has| was| got)(?: (?:been|now|all|already))* " + _PAST + r"\b",
+        r"\b(?:has|have|was|were|is|are) (?:been |now |already )*" + _PAST + r"\b",
+        r"\balready (?:did|done|took care|handled)\b",
+        # Refusals and failures.
+        (
+            r"\bi (?:can't|cannot|can not|won't|am unable|'m unable|am not able|'m not able|"
+            r"don't have (?:access|permission))\b"
+        ),
+        r"\b(?:couldn't|could not|wasn't able|was not able|weren't able|failed to|unable to)\b",
+        r"\bnot (?:something|anything) i can\b|\bnot allowed\b|\b(?:declin|refus)\w*",
+    )),
     re.IGNORECASE,
 )
 
