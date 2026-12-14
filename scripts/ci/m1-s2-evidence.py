@@ -175,8 +175,39 @@ def early_driver_diagnostic(log_path):
         r'/((?:s2_unattended|s2_child)[.]py)", line ([0-9]{1,4}), in ([a-zA-Z_<>][a-zA-Z0-9_<>]*)$', line))]
     frame = next((x for x in reversed(frames) if x[2] in ("identity", "workspace", "call", "connect_hubspot",
                                                          "<module>", "finish", "_egress_canary")), None)
+    allowed_phases = {
+        "requester sign-up workspace": "requester_workspace",
+        "approver (MSP) sign-up workspace": "reviewer_workspace",
+        "second tenant sign-up workspace": "control_workspace",
+        "enroll MSP": "msp_enrollment",
+        "MSP requests client link": "msp_link",
+        "requester approves full access for the approver": "msp_access",
+        "requester connectors list": "connector_listing",
+        "setup: requester lists Plays (before install)": "marketplace_list",
+        "setup: owner installs listed Plays via Marketplace": "marketplace_install",
+        "setup: owner switches Plays out of OBSERVE": "play_readiness",
+        "G3-1 submit objective sentence": "objective_submission",
+        "observe approver runs list": "reviewer_runs",
+        "G3-2 ordering": "approval_ordering",
+    }
+    phase = None
+    status = None
+    for line in lines:
+        if not line.startswith("{") or len(line) > 4096:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        label = event.get("call")
+        if not isinstance(label, str) or label not in allowed_phases:
+            continue
+        phase = allowed_phases[label]
+        value = event.get("status")
+        status = value if type(value) is int and 100 <= value <= 599 else None
     return {"exception_class": exception, "fixture_frame": frame[2] if frame else None,
-            "fixture_line": int(frame[1]) if frame else None}
+            "fixture_line": int(frame[1]) if frame else None,
+            "last_observed_phase": phase, "last_observed_http": status}
 
 
 def signed_in_checkpoint(report, steps, expected):
@@ -220,7 +251,9 @@ def signed_in_checkpoint(report, steps, expected):
         "reads_before_approval": count(ordering.get("reads_before_approval_request")),
         "writes_before_approval": count(ordering.get("writes_before_approval_request")),
         "checkpoint": checkpoint if isinstance(checkpoint, str) and checkpoint in labels else "other",
-        "first_unmet_step": next((k for k in STEPS if (steps.get(k) or {}).get("status") != "done"), None),
+        "report_present": bool(report),
+        "first_unmet_step": next((k for k in STEPS if (steps.get(k) or {}).get("status") != "done"), None)
+                            if report else None,
         "target_listing_installed": any(slug in slugs for slug in install.get("installed") or [] if isinstance(slug, str)),
         "target_install_http": code if type(code) is int and 100 <= code <= 599 else None,
         "target_binding_count": binding_count if type(binding_count) is int and 0 <= binding_count <= 20 else None,
@@ -284,7 +317,7 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
         measurement_checks = {k: measurement.get(k) is True for k in mf}
         measurement_result = measurement.get("result")
         measurement_label = (measurement_result if measurement_result in
-                             ("measured", "unexpected_actioned_count", "unexpected_receipt_count") else "not_run")
+                             ("measured", "unexpected_actioned_count", "unexpected_receipt_count", "scheduler_exception") else "not_run")
         summaries[arm] = {"qualified_preview": ok, "driver_exit": code, **checks, **counts,
                           "first_checkpoint": signed_in_checkpoint(report, steps, expected),
                           "driver_diagnostic": read(root / f"diagnostic-{arm}.json"),

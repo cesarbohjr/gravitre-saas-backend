@@ -104,6 +104,38 @@ echo 'Installing candidate backend requirements before isolation'
 install -d "$scratch/src"
 git -C "$candidate" archive HEAD backend | tar xf - -C "$scratch/src"
 git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -C "$scratch/src"
+# The legacy fixture optionally disables scheduler hooks outside the scoped
+# measurement test. This runtime does not have a due-continuation hook.
+# Verify fixture bytes before adapting only its optional mock and failure export.
+python - "$scratch/src/docs/delivery/m1-scenario-s2/fixture" <<'PY_FIXTURE'
+from pathlib import Path
+import hashlib
+import sys
+
+root = Path(sys.argv[1])
+hook = root / "s2_case_p_scheduler.py"
+driver = root / "s2_unattended.py"
+assert hashlib.sha256(hook.read_bytes()).hexdigest() == "bfd6a8a152870dee42be80a943a370f5554294492b9bf54d3117be5cfcb72ed7"
+assert hashlib.sha256(driver.read_bytes()).hexdigest() == "6c91f25c6706b0714fb0330d992a0911988daf598aa5331b55d686f8a9f4c471"
+s = hook.read_text()
+old = '            patch.object(objective_continuation, "continue_due_objectives", no_continue),'
+assert s.count(old) == 1
+s = s.replace("import asyncio\n", "import asyncio\nfrom contextlib import nullcontext\n", 1)
+s = s.replace(old, '            (patch.object(objective_continuation, "continue_due_objectives", no_continue)\n'
+                   '             if hasattr(objective_continuation, "continue_due_objectives") else nullcontext()),')
+compile(s, str(hook), "exec")
+hook.write_text(s)
+s = driver.read_text()
+old = '        P_RESULT["measurement"] = measure(client=_svc(), org_id=requester_org, objective_id=oid,\n' \
+      '                                          run_id=gate_run["id"], record_id=rid, fixture_state=state, arm=P_ARM)'
+assert s.count(old) == 1
+s = s.replace(old, '        try:\n' + "\n".join("    " + line for line in old.splitlines()) +
+              '\n        except Exception:\n'
+              '            P_RESULT["measurement"] = {"result": "scheduler_exception"}\n'
+              '            finish("Measurement fixture stopped; retaining execution evidence", 2)')
+compile(s, str(driver), "exec")
+driver.write_text(s)
+PY_FIXTURE
 # Supply immutable source identity to the driver without copying Git credentials/config.
 git -C "$scratch/src" init -q
 cp -a "$candidate/.git/objects/." "$scratch/src/.git/objects/"
