@@ -133,6 +133,21 @@ s = s.replace(old, '        try:\n' + "\n".join("    " + line for line in old.sp
               '\n        except Exception:\n'
               '            P_RESULT["measurement"] = {"result": "scheduler_exception"}\n'
               '            finish("Measurement fixture stopped; retaining execution evidence", 2)')
+# The canonical control must approve the gate on the same previously approved run.
+# Keep deliberate sibling-only negative controls and the Case P workflow binding unchanged.
+edits = (
+    ('def _wait_pending(kind, since_ids=(), seconds=WAIT_S):',
+     'def _wait_pending(kind, since_ids=(), seconds=WAIT_S, *, required_run_id=None):'),
+    ('if (r.get("status") == kind and r.get("id") not in since_ids\n',
+     'if (r.get("status") == kind and r.get("id") not in since_ids\n'
+     '                    and (required_run_id is None or r.get("id") == required_run_id)\n'),
+    ('gate_run = first if first_kind == IN_RUN_GATE else _wait_pending(IN_RUN_GATE)',
+     'gate_run = first if first_kind == IN_RUN_GATE else _wait_pending(IN_RUN_GATE, required_run_id=run_id)\n'
+     'GATE["same_as_run_approved"] = bool(gate_run and gate_run.get("id") == run_id)'),
+)
+for before, after in edits:
+    assert s.count(before) == 1
+    s = s.replace(before, after)
 compile(s, str(driver), "exec")
 driver.write_text(s)
 PY_FIXTURE

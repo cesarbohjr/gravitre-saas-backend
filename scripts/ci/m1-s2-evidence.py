@@ -385,6 +385,7 @@ def reduce_canonical_control(root, sha, tree, bootstrap, process_code, denied, t
     check = {
         "exact_runtime": ev.get("backend_sha") == sha,
         "synthetic_canonical_control": (ev.get("outcome_case") or {}).get("case") == "N" and bool(ev.get("stand_in_model")),
+        "same_run_as_initial_approval": gate.get("same_as_run_approved") is True,
         "preapproval_quiet": type(before_read) is int and before_read == 0 and type(before_write) is int and before_write == 0,
         "distinct_approved_reviewer": bool(rid and requestor and rid != requestor
             and gate.get("approver_id") == rid and approval.get("approved_after_request") is True),
