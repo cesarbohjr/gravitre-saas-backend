@@ -324,3 +324,31 @@ def test_a_create_whose_args_name_a_record_never_uses_the_recorded_id():
     row = _create_row(verified_record_id="9002000", verified_record_generation=2)
     row["original_args"] = {**row["original_args"], "deal_id": "9001000"}
     assert "source" not in _receipt(row)
+
+
+class _NoProvenanceColumns(Client):
+    """A ledger without the review-only verified_record columns: selecting them errors, as PostgREST does."""
+
+    def table(self, name):
+        query = super().table(name)
+        real_select = query.select
+
+        def select(columns="*", *a, **k):
+            if "verified_record" in columns:
+                raise RuntimeError("column write_invoke_idempotency.verified_record_id does not exist")
+            return real_select(columns, *a, **k)
+
+        query.select = select
+        return query
+
+
+def test_an_update_receipt_never_depends_on_the_create_provenance_columns():
+    client = _NoProvenanceColumns(write_invoke_idempotency=[_ledger_row()])
+    assert oor.committed_run_receipt(client, ORG, RUN, WRITE)["source"] == SOURCE
+    assert oor.committed_receipt_row(client, ORG, RUN, WRITE)["id"] == "rc-1"
+
+
+def test_a_create_without_readable_provenance_earns_nothing():
+    row = _create_row(verified_record_id="9002000", verified_record_generation=2)
+    receipt = oor.committed_run_receipt(_NoProvenanceColumns(write_invoke_idempotency=[row]), ORG, RUN, CREATE)
+    assert receipt["receiptId"] == "rc-2" and "source" not in receipt

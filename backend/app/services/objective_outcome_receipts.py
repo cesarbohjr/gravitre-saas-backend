@@ -44,7 +44,7 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     ):
         source = None
     if source is None and isinstance(args, dict):
-        source = _verified_create_source(row, action, args)
+        source = _verified_create_source(client, row, action, args)
     return {
         "receiptId": str(row["id"]),
         "runId": str(run_id),
@@ -55,7 +55,8 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     }
 
 
-def _verified_create_source(row: dict[str, Any], action: str, args: dict[str, Any]) -> dict[str, str] | None:
+def _verified_create_source(client: Any, row: dict[str, Any], action: str,
+                            args: dict[str, Any]) -> dict[str, str] | None:
     """A create's source (Core 7686358689): its three pre-bound fields plus the record id recorded once by a
     verified sealed read-back on this same receipt, in the generation that completed it. Else None."""
     from app.services.approved_measurement_source import (
@@ -66,6 +67,8 @@ def _verified_create_source(row: dict[str, Any], action: str, args: dict[str, An
     fields = create_source_fields(args.get(RECEIPT_SOURCE_ARG))
     if fields is None or not is_create_write(action, args):
         return None
+    # Only the separate provenance read counts, never a value carried on the base row.
+    row = {**{k: v for k, v in row.items() if not str(k).startswith("verified_record")}, **_verified_record(client, row)}
     generation = row.get("verified_record_generation")
     if (generation is None or generation != row.get("claim_generation")
             or generation != row.get("dispatch_claim_generation")
@@ -75,13 +78,25 @@ def _verified_create_source(row: dict[str, Any], action: str, args: dict[str, An
     return measurement_source({**fields, "record_id": row.get("verified_record_id")})
 
 
+def _verified_record(client: Any, row: dict[str, Any]) -> dict[str, Any]:
+    """The create provenance recorded on this receipt, read on its own so the base receipt read never depends on
+    the (review-only) verified_record columns. Unreadable or absent is {} (no record, credit 0)."""
+    try:
+        data = (client.table(RECEIPT_LEDGER).select("id,verified_record_id,verified_record_generation")
+                .eq("org_id", row.get("org_id")).eq("id", row.get("id")).execute().data or [])
+    except Exception:  # noqa: BLE001
+        return {}
+    if len(data) != 1 or str(data[0].get("id")) != str(row.get("id")):
+        return {}
+    return {k: data[0].get(k) for k in ("verified_record_id", "verified_record_generation")}
+
+
 def committed_receipt_row(client: Any, org_id: str, run_id: str, action: str) -> dict[str, Any] | None:
     """The ledger row of the one committed, completed receipt for ``action`` on ``run_id``, else None."""
     rows = (
         client.table(RECEIPT_LEDGER)
         .select("id,org_id,idempotency_key,invoke_action,status,claim_generation,dispatch_claim_generation,"
-                "dispatch_committed_at,authority_run_id,connector_id,original_args,"
-                "verified_record_id,verified_record_generation")
+                "dispatch_committed_at,authority_run_id,connector_id,original_args")
         .eq("org_id", org_id)
         .eq("authority_run_id", run_id)
         .eq("invoke_action", action)
