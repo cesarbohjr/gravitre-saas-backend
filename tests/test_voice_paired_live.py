@@ -220,3 +220,93 @@ class CompletionTests(unittest.IsolatedAsyncioTestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+
+class TurnLatencyBreakdownTests(unittest.TestCase):
+    def test_keeps_only_numbers_and_short_labels_from_turn_traces(self):
+        rows = [
+            {"action": "runtime.turn_latency.critical_path", "metadata": {
+                "tier": "deep", "stage_durations_ms": {"durable_context_ms": 412, "flag": True, "note": "x"},
+                "extra": {"first_audio_kind": "filler", "speculative_outcome": "q" * 99}}},
+            {"action": "voice.slo.metric_a", "metadata": {"stage_durations_ms": {"a": 1}}},
+        ]
+        turns = paired.turn_latency_breakdown(rows)
+        self.assertEqual(turns, [{"stage_durations_ms": {"durable_context_ms": 412},
+                                  "tier": "deep", "first_audio_kind": "filler"}])
+
+    def test_missing_or_malformed_metadata_yields_an_empty_breakdown(self):
+        rows = [{"action": "runtime.turn_latency.critical_path", "metadata": "not a dict"}]
+        self.assertEqual(paired.turn_latency_breakdown(rows), [{"stage_durations_ms": {}}])
+
+
+_summary_spec = importlib.util.spec_from_file_location(
+    'voice_log_summary', Path(__file__).resolve().parents[1] / 'scripts/voice_acceptance_log_summary.py')
+voice_log_summary = importlib.util.module_from_spec(_summary_spec)
+_summary_spec.loader.exec_module(voice_log_summary)
+
+
+class LogSummaryTests(unittest.TestCase):
+    def test_summary_keeps_codes_and_timings_and_drops_text(self):
+        trial = {
+            'engine': 'livekit', 'scenario': 'spoken_cancel', 'status': 'FAIL',
+            'error_type': 'OriginalReplyCutoffExceeded',
+            'logical_cancel_error': 'OriginalWorkCancellationDeadlineExceeded',
+            'first_speech_from_input_end_ms': 2366.04,
+            'synthetic_output_transcript': 'private words',
+            'conversation_id': 'c-1', 'output_pcm_sha256': 'ab' * 32,
+            'interruption_timeline': [{'stage': 'pipeline.InterruptionFrame', 'from_input_start_ms': 754.23, 'characters': 9}],
+            'independent_audit': {'row_ids': ['r1'], 'turn_latency': [
+                {'stage_durations_ms': {'model_ttft_ms': 812.4, 'brain.route_ready': 40, 'bad key!': 1, 'note': 'x'},
+                 'tier': 'deep', 'first_audio_kind': 'has spaces'}]},
+            'interruption_input_start_ms': 700.0, 'received_original_reply_cutoff_ms': 610.5,
+        }
+        row = voice_log_summary.summarize_trial(trial)
+        self.assertEqual(row['errors'], ['OriginalReplyCutoffExceeded', 'OriginalWorkCancellationDeadlineExceeded'])
+        self.assertEqual(row['interruption_timeline'], [{'stage': 'pipeline.InterruptionFrame', 'ms': 754.2}])
+        self.assertEqual(row['turn_latency'], [{'model_ttft_ms': 812.4, 'brain.route_ready': 40.0, 'tier': 'deep'}])
+        self.assertEqual(row['cancel'], {'interruption_input_start_ms': 700.0, 'received_original_reply_cutoff_ms': 610.5})
+        self.assertEqual(row['from_cancel_start'], [{'stage': 'pipeline.InterruptionFrame', 'ms': 54.2}])
+        self.assertIs(row['answer_points_at_text'], False)
+        text = repr(row)
+        for private in ('private words', 'c-1', 'ab' * 32, 'r1', 'characters', 'has spaces'):
+            self.assertNotIn(private, text)
+
+    def test_summary_reads_each_repetition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for rep in (1, 2):
+                d = Path(tmp) / f'repetition-{rep}' / 'voice'
+                d.mkdir(parents=True)
+                (d / 'manifest.json').write_text('{"trials": [{"engine": "pipecat", "scenario": "baseline", "status": "PASS"}]}')
+            rows = voice_log_summary.summarize(Path(tmp))
+        self.assertEqual([r['repetition'] for r in rows], ['repetition-1', 'repetition-2'])
+
+
+class IndependentAuditQueryTests(unittest.TestCase):
+    def test_audit_read_is_filtered_by_conversation_in_the_query(self):
+        calls = []
+
+        class _Q:
+            def __getattr__(self, name):
+                def _call(*args):
+                    calls.append((name, args))
+                    return self
+                return _call
+
+            def execute(self):
+                return SimpleNamespace(data=[{'id': 'a1', 'action': 'x', 'resource_id': 'c-1', 'metadata': {}},
+                                             {'id': 'a2', 'action': 'x', 'resource_id': 'other', 'metadata': {}}])
+
+        client = SimpleNamespace(table=lambda _name: _Q())
+        result = paired.independent_audit(client, 'org-1', 'c-1', '2026-01-01T00:00:00Z')
+        self.assertIn(('eq', ('resource_id', 'c-1')), calls)
+        self.assertEqual(result['row_ids'], ['a1'])
+
+
+class AnswerPointsAtTextTests(unittest.TestCase):
+    def test_only_a_flag_is_kept_for_answers_that_point_at_text(self):
+        row = voice_log_summary.summarize_trial(
+            {'synthetic_output_transcript': "Already done, the warmer version is in my previous message."})
+        self.assertIs(row['answer_points_at_text'], True)
+        self.assertEqual(row['answer_pointer_kinds'], ['already_done', 'previous_message'])
+        self.assertEqual(row['answer_words'], 10)
+        self.assertNotIn('warmer', repr(row))

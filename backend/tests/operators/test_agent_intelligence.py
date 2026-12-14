@@ -475,8 +475,21 @@ def test_repeated_current_request_reaches_shared_text_and_voice_prompt(intellige
                       {'role':'assistant', 'content':'I already gave you a warmer version in my last message.'}],
     )
     assert '## Current repeated request' in prompt
-    assert prompt.index('## Current repeated request') > prompt.index('## Anti-repeat')
+    # The anti-repeat list quotes the earlier answer and says not to reuse it,
+    # which steered live reconnect re-asks to "it's in my last message".
+    assert '## Anti-repeat' not in prompt
     assert 'does not authorize tool execution' in prompt
+
+
+def test_a_new_request_keeps_the_anti_repeat_guidance(intelligence):
+    prompt = intelligence._build_system_prompt(
+        'assistant', None, [], {'orgName': 'Acme'}, spoken_mode=True,
+        spoken_user_text='Now draft a reply to Dana.',
+        task_history=[{'role':'user', 'content':'Please rewrite the welcome note.'},
+                      {'role':'assistant', 'content':'I already gave you a warmer version in my last message.'}],
+    )
+    assert '## Current repeated request' not in prompt
+    assert '## Anti-repeat' in prompt
 
 
 def test_build_system_prompt_includes_operator_act_section(intelligence: AgentIntelligence):

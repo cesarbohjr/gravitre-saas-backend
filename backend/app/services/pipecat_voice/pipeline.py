@@ -39,6 +39,12 @@ from app.services.pipecat_voice.json_audio_serializer import (
     ReplyAudioStampProcessor,
 )
 from app.services.pipecat_voice.krisp_factory import build_krisp_viva_input_filter
+from app.services.pipecat_voice.onset_hold import (
+    OnsetHoldGate,
+    SpeechOnsetDetector,
+    make_silero_analyzer,
+    onset_hold_enabled,
+)
 from app.services.pipecat_voice.speculative_generation import SpeculativeGenerationCoordinator
 from app.services.pipecat_voice.speculative_prefetch import SpeculativePrefetchProcessor
 from app.services.pipecat_voice.spoken_text_tap import (
@@ -410,9 +416,35 @@ def build_pipecat_voice_task(
         user_params=LLMUserAggregatorParams(**user_params_kwargs),
     )
 
+    # voice_onset_hold_v1 (Flux only): hold the reply on local speech onset;
+    # the backchannel strategy's words decide whether it is cut or released.
+    onset_gate: OnsetHoldGate | None = None
+    onset_detector: SpeechOnsetDetector | None = None
+    if use_flux and onset_hold_enabled(settings):
+        onset_analyzer = make_silero_analyzer()
+        if onset_analyzer is not None:
+            from app.services.pipecat_voice.voice_audio_origin import (
+                SPEAKING,
+                get_turn_state,
+            )
+
+            onset_gate = OnsetHoldGate(voice_session=voice_session)
+            voice_session.onset_hold_active = False
+            voice_session.onset_release_handler = onset_gate.release
+
+            async def _hold_on_onset() -> None:
+                onset_gate.hold()
+
+            onset_detector = SpeechOnsetDetector(
+                analyzer=onset_analyzer,
+                reply_playing=lambda: get_turn_state(voice_session) == SPEAKING,
+                on_onset=_hold_on_onset,
+            )
+
     pipeline = Pipeline(
         [
             transport.input(),
+            *([onset_detector] if onset_detector is not None else []),
             stt,
             # Before anything reads a final transcript: a cough, breath or "uh"
             # Flux finalizes as a turn must never reach the brain.
@@ -441,6 +473,9 @@ def build_pipecat_voice_task(
             # Where each word starts in its reply's audio, in TTS output order
             # (maps the browser's played ms to heard text).
             GeneratedSpeechTapProcessor(playback_tracker, voice_session=voice_session),
+            # Held frames have not been sent: everything after this sees only
+            # audio that actually leaves for the client.
+            *([onset_gate] if onset_gate is not None else []),
             *playout_processors,
             # Observe PCM at the last server-side hop, not as client-heard audio.
             *([OutboundAudioEvidenceProcessor(

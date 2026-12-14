@@ -10,7 +10,7 @@ import asyncio
 import contextlib
 import re
 import time
-from collections.abc import Awaitable
+from collections.abc import AsyncIterator, Awaitable
 from typing import Any, Callable
 
 from pipecat.frames.frames import (
@@ -63,6 +63,10 @@ from app.services.pipecat_voice.voice_reply_playback import (
     FILLER,
     PROGRESS,
     strip_non_answer_speech,
+)
+from app.services.pipecat_voice.spoken_repeat import (
+    is_spoken_repeat,
+    without_answers_to_repeat,
 )
 from app.services.pipecat_voice.voice_silence_guard import (
     ACK_DUE,
@@ -542,6 +546,10 @@ class GravitreCognitiveLLMService(LLMService):
         # When the current (or last) confirmed turn started, monotonic: a
         # "cancel it" reports the write effects recorded since then.
         self._turn_started_mono: float | None = None
+        # When the turn counts as confirmed: its start, moved later by the
+        # deliberate waits before the brain (a held go-ahead, a reconnect
+        # wait). The deep acknowledgement delay runs from here.
+        self._turn_confirmed_mono: float | None = None
         # The speculative run this turn adopted. Its producer is a task of its
         # own, so cancelling the turn does not stop it: the turn ending, for
         # any reason, cancels it (see _release_adopted_run).
@@ -1342,6 +1350,7 @@ class GravitreCognitiveLLMService(LLMService):
         self._turn_spoke = False
         previous_turn_started = self._turn_started_mono
         self._turn_started_mono = time.monotonic()
+        self._turn_confirmed_mono = self._turn_started_mono
         hold_s = incomplete_turn_hold_seconds(self._app_settings)
         hold_starts = self._user_turn_starts() if hold_s > 0 and is_syntactically_incomplete(user_text) else None
         if intent is InterruptIntent.TASK_CANCEL:
@@ -1355,7 +1364,8 @@ class GravitreCognitiveLLMService(LLMService):
             # voice_confirmation_hold_v1: before the brain runs (so before any
             # approval is consumed or write executed) make sure the go-ahead
             # is final. Raises _TurnYieldedToUser when the user went on.
-            await self._hold_bare_confirmation(user_text, confirm_hold_s)
+            async with self._deliberate_wait():
+                await self._hold_bare_confirmation(user_text, confirm_hold_s)
         if self._interrupt_reporter is not None:
             # A confirmed new user turn ends the interrupted one: let its
             # bookkeeping finish and release the stop marker it armed, so this
@@ -1415,7 +1425,8 @@ class GravitreCognitiveLLMService(LLMService):
                 self._conversation_id,
             )
             return
-        await self._await_connection_recovery()
+        async with self._deliberate_wait():
+            await self._await_connection_recovery()
         if await self._lost_ownership():
             return
         # What an earlier connection's work did while the user was away, said
@@ -1585,6 +1596,18 @@ class GravitreCognitiveLLMService(LLMService):
         # mismatch (or no coordinator/run at all) falls back to the exact
         # same fresh call as before — zero regression risk on the default
         # path.
+        if is_spoken_repeat(user_text, history):
+            # Asked again (often after a reconnect): answer it again in full.
+            # The model does not see its earlier answers to this request, and
+            # a run speculated on the full history is never adopted.
+            history = without_answers_to_repeat(user_text, history)
+            logger.info("pipecat_voice_repeated_request org_id=%s", self._org_id)
+            if self._speculative_coordinator is not None:
+                with contextlib.suppress(Exception):
+                    self._speculative_coordinator.cancel()
+            spoken_repeat = True
+        else:
+            spoken_repeat = False
         if intent is InterruptIntent.EXPLAIN and self._speculative_coordinator is not None:
             # A run speculated on the raw words had neither the explain note
             # nor the fast mode; never adopt it for an explanation.
@@ -1617,7 +1640,7 @@ class GravitreCognitiveLLMService(LLMService):
                 strict=revisions_v1,
                 versions=confirmed_versions,
             )
-            if coordinator and intent is not InterruptIntent.EXPLAIN
+            if coordinator and intent is not InterruptIntent.EXPLAIN and not spoken_repeat
             else None
         )
         speculative_outcome = "adopted" if speculative_run is not None else "fresh"
@@ -1702,7 +1725,11 @@ class GravitreCognitiveLLMService(LLMService):
         # nothing has been said shortly after the turn is confirmed, acknowledge
         # it. Light turns and backing off ("never mind") are answered at once.
         if should_acknowledge_turn(voice_tier):
-            events_source = with_ack_deadline(events_source, delay_s=deep_ack_seconds(self._app_settings))
+            events_source = with_ack_deadline(
+                events_source,
+                delay_s=deep_ack_seconds(self._app_settings),
+                started_at=self._turn_confirmed_mono,
+            )
         last_stop_poll = time.perf_counter()
         # Set when the turn is stopped mid-stream: nothing left over is said.
         turn_stopped = False
@@ -2418,6 +2445,17 @@ class GravitreCognitiveLLMService(LLMService):
             return int(getattr(session, "user_turn_starts", 0) or 0)
         except (TypeError, ValueError):
             return 0
+
+    @contextlib.asynccontextmanager
+    async def _deliberate_wait(self) -> AsyncIterator[None]:
+        """A wait on purpose before the brain does not count as silence owed
+        an acknowledgement: it moves the turn's confirmed time later."""
+        began = time.monotonic()
+        try:
+            yield
+        finally:
+            if self._turn_confirmed_mono is not None:
+                self._turn_confirmed_mono += time.monotonic() - began
 
     async def _hold_bare_confirmation(self, user_text: str, hold_s: float) -> None:
         """Act on a bare go-ahead only once it is final (voice_confirmation_hold_v1).

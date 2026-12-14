@@ -64,3 +64,13 @@ class TestSpokenRegisterPreexistingDirectivesUnchanged:
     def test_write_approval_speech_pattern_present(self):
         section = spoken_register_section()
         assert "Reply yes to confirm, or cancel to drop it." in section
+
+
+def test_spoken_register_forbids_pointing_at_text_the_user_cannot_see():
+    # Live paired run, reconnect trials: "already done, the warmer version is
+    # in my previous message" was spoken to a caller who sees no screen.
+    section = spoken_register_section()
+    assert "heard, not read" in section
+    for phrase in ('"above"', '"my previous message"', '"scroll up"'):
+        assert phrase in section
+    assert "say it again now, in full" in section

@@ -1042,9 +1042,12 @@ class AgentIntelligence:
         if entity_relationship_section and entity_relationship_section.strip():
             sections.extend(["", entity_relationship_section.strip()])
         # Conversation turns belong in the messages prefix (Phase F5), not the system prompt.
-        if anti_repeat:
-            sections.extend(["", anti_repeat])
         repeated_request = repeated_request_prompt_section(spoken_user_text, task_history)
+        # A repeated request is answered again in full: the anti-repeat list
+        # (which quotes the earlier answer and says not to reuse it) would
+        # steer the model to "it's in my previous message" instead.
+        if anti_repeat and not repeated_request:
+            sections.extend(["", anti_repeat])
         if repeated_request:
             sections.extend(["", repeated_request])
         if handoff_section.strip():
@@ -5595,6 +5598,12 @@ class AgentIntelligence:
             ).section,
         )
         _mark("system_prompt_built")
+        if spoken_mode:
+            from app.services.gravitre_voice import repeated_request_prompt_section
+
+            if repeated_request_prompt_section(query, conversation_history or None):
+                # Diagnostic only: the turn trace shows whether the repeat rule fired.
+                _mark("repeated_request_detected")
         from app.services.intelligence_router import intelligence_context_block
 
         _intelligence_block = intelligence_context_block(router_enrichments)

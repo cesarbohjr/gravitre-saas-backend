@@ -1272,6 +1272,19 @@ class Settings(BaseSettings):
             "voice_overlap_duck_v1",
         ),
     )
+    # Hold the reply's outgoing audio the moment a local voice-activity
+    # detector hears the caller start talking over it (Flux reports a start
+    # only with its first interim, ~0.7 s in). The backchannel strategy's
+    # words still decide: an interruption drops the held audio, anything else
+    # releases it where it stopped. Needs onnxruntime (Silero); without it the
+    # flag does nothing. Off: today's behaviour.
+    voice_onset_hold_v1: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "VOICE_ONSET_HOLD_V1",
+            "voice_onset_hold_v1",
+        ),
+    )
     # A committed final that is syntactically incomplete ("I want to check",
     # "...and the", "um") holds the turn's first spoken output for a short,
     # bounded window. If the user resumes inside it the fragment is not

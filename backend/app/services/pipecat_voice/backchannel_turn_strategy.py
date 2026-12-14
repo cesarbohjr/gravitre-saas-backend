@@ -231,6 +231,30 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
         # voice_overlap_duck_v1: the client was told to duck the reply's audio
         # while this pending start is classified.
         self._ducked = False
+        if voice_session is not None:
+            # voice_onset_hold_v1: the hold gate reports when a hold ends.
+            voice_session.onset_settled_handler = self._on_onset_settled
+
+    def _onset_holding(self) -> bool:
+        return bool(getattr(self._voice_session, "onset_hold_active", False))
+
+    def _reply_playing(self) -> bool:
+        """The reply is playing, or held on onset (its gap is not a real stop)."""
+        return self._bot_speaking or self._onset_holding()
+
+    def _on_onset_settled(self) -> None:
+        if not self._bot_speaking and self._voice_session is not None:
+            from app.services.pipecat_voice.voice_audio_origin import LISTENING
+
+            self._voice_session.set_turn_state(LISTENING)
+
+    async def _release_onset_hold(self) -> None:
+        release = getattr(self._voice_session, "onset_release_handler", None)
+        if callable(release) and self._onset_holding():
+            try:
+                await release("no_interruption")
+            except Exception as exc:  # noqa: BLE001 - the gate's own timeout releases it
+                logger.warning("voice_onset_hold_release_failed error=%s", exc)
 
     def _intents_enabled(self) -> bool:
         return bool(getattr(self._gravitre_settings, "voice_interrupt_intents_v1", False))
@@ -261,6 +285,10 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
 
         if isinstance(frame, BotStoppedSpeakingFrame):
             self._bot_speaking = False
+            if self._onset_holding():
+                # The output went quiet because the reply is held, not because
+                # it ended; the hold gate restores LISTENING when it settles.
+                return ProcessFrameResult.CONTINUE
             if self._voice_session is not None:
                 from app.services.pipecat_voice.voice_audio_origin import LISTENING
 
@@ -287,10 +315,11 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             origin = get_session_origin(self._voice_session)
             warming = bool(getattr(self._voice_session, "tts_warming", False))
             turn_state = get_turn_state(self._voice_session)
+            playing = self._reply_playing()
             if should_drop_barge_in_broadcast(
                 origin=origin,
                 turn_state=turn_state or (WARMING if warming else SPEAKING),
-                bot_speaking=self._bot_speaking,
+                bot_speaking=playing,
                 tts_warming=warming,
                 settings=self._gravitre_settings,
             ):
@@ -312,8 +341,8 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             await self._cancel_wordless_hold()
             # The brain mid-turn with nothing playing is protected too: Pipecat
             # would otherwise cancel the in-flight request on any sound.
-            thinking = not self._bot_speaking and self._assistant_thinking()
-            if not self._bot_speaking and not thinking:
+            thinking = not playing and self._assistant_thinking()
+            if not playing and not thinking:
                 # Nothing to protect; behave exactly like the stock strategy.
                 return await super().process_frame(frame)
             await self._begin_pending_classification(thinking=thinking)
@@ -423,7 +452,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             decision = (
                 self._turn_controller_v2.decide(
                     interim,
-                    bot_speaking=self._bot_speaking,
+                    bot_speaking=self._reply_playing(),
                     assistant_thinking=self._pending_thinking,
                     final=False,
                     expects_answer=bool(
@@ -496,7 +525,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             if should_drop_barge_in_broadcast(
                 origin=origin,
                 turn_state=get_turn_state(self._voice_session) or (WARMING if warming else SPEAKING),
-                bot_speaking=self._bot_speaking,
+                bot_speaking=self._reply_playing(),
                 tts_warming=warming,
                 settings=self._gravitre_settings,
             ):
@@ -752,10 +781,13 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
         enable_interruptions: bool | None = None,
         enable_user_speaking_frames: bool | None = None,
     ):
+        interrupts = (
+            self._enable_interruptions if enable_interruptions is None else enable_interruptions
+        )
+        if not interrupts:
+            # voice_onset_hold_v1: not an interruption, so the held reply goes on.
+            await self._release_onset_hold()
         if self._ducked:
-            interrupts = (
-                self._enable_interruptions if enable_interruptions is None else enable_interruptions
-            )
             if interrupts:
                 # speech.interrupted cuts the reply and resets the client's gain.
                 self._ducked = False
@@ -775,7 +807,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
         self._filler_drops_at_start = self._filler_drop_count()
         self._pending_started_at = time.monotonic()
         if (
-            self._bot_speaking
+            self._reply_playing()
             and not self._ducked
             and getattr(self._gravitre_settings, "voice_overlap_duck_v1", False) is True
         ):
@@ -793,7 +825,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
             return classify_user_utterance(text)
         return self._turn_controller_v2.decide(
             text,
-            bot_speaking=self._bot_speaking,
+            bot_speaking=self._reply_playing(),
             assistant_thinking=self._pending_thinking,
             final=final,
             expects_answer=bool(

@@ -178,6 +178,11 @@ class VoicePipelineSession:
     # duck (True) or restore (False) the current reply's audio while an
     # overlapping user turn is classified. Coroutine function (ducked: bool).
     speech_duck_handler: Any = None
+    # voice_onset_hold_v1: the reply's outgoing audio is held on local speech
+    # onset; the release handler sends it on (backchannel, echo, no interruption).
+    onset_hold_active: bool = False
+    onset_release_handler: Any = None
+    onset_settled_handler: Any = None
     # Final transcripts the utterance gate dropped as filler ("mm-hmm", "uh").
     # The turn strategy compares counts: a held start whose only words were
     # dropped filler was a backchannel, not an interruption.

@@ -20,6 +20,7 @@ Executive Digest: format_outcome_digest() shapes Module A outcome batches
 """
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 from typing import Any, Literal, Sequence
@@ -44,7 +45,9 @@ __all__ = (
     "VOICE_SECTION_HEADER",
     "OutcomeDigestItem",
     "anti_repeat_prompt_section",
+    "is_repeated_request",
     "repeated_request_prompt_section",
+    "same_spoken_request",
     "apply_voice",
     "bind_voice_expression_state",
     "chev_term",
@@ -184,20 +187,87 @@ def anti_repeat_prompt_section(recent_assistant: list[str] | None) -> str:
     )
 
 
-def repeated_request_prompt_section(user_text: str | None, history: list[dict] | None) -> str:
-    """Clarify a fresh repeated turn without copying history into policy text."""
-    def normalized(value: str) -> str:
-        # STT changes punctuation/case between otherwise identical requests.
-        return " ".join(re.sub(r"[^\w\s]", " ", value.casefold()).split())
+def _normalized_request(value: str) -> str:
+    # STT changes punctuation/case between otherwise identical requests.
+    return " ".join(re.sub(r"[^\w\s]", " ", value.casefold()).split())
 
-    current = normalized(user_text or "")
-    if not current or not any(
+
+def same_spoken_request(earlier: str, now: str) -> bool:
+    """The same request heard twice rarely transcribes identically (a dropped
+    word, "Alex"/"Alec"): close enough counts as a repeat."""
+    a_text, b_text = _normalized_request(earlier), _normalized_request(now)
+    if not a_text or not b_text:
+        return False
+    if a_text == b_text:
+        return True
+    a, b = a_text.split(), b_text.split()
+    if min(len(a), len(b)) < 4:
+        return False
+    # Only transcription drift may differ, never a change of meaning: a token
+    # replaced by a near-spelling ("alex"/"alec") or one determiner by another,
+    # never by a number or a different word ("won"/"lost", "march"/"may"); and
+    # at most one non-number word dropped or added.
+    added_or_dropped = 0
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        if op == "replace":
+            if i2 - i1 != j2 - j1:
+                return False
+            for x, y in zip(a[i1:i2], b[j1:j2], strict=True):
+                if not _drift_token_pair(x, y):
+                    return False
+            continue
+        changed = a[i1:i2] if op == "delete" else b[j1:j2]
+        added_or_dropped += len(changed)
+        if added_or_dropped > 1 or any(t not in _DROPPABLE for t in changed):
+            return False
+    return True
+
+
+# A determiner swap only via an article ("this note" / "the note"), never
+# this/that, which can mean a different record.
+_ARTICLES = frozenset({"a", "an", "the"})
+_DETERMINERS = _ARTICLES | frozenset({"this", "that", "these", "those"})
+# The only words a re-transcription may add or drop ("never", "all", "not"
+# change the request).
+_DROPPABLE = frozenset({"please", "now", "just", "um", "uh", "okay", "ok", "so", "hey", "can", "you"}) | _DETERMINERS
+_NEGATING_PREFIXES = ("non", "dis", "mis", "un", "in", "im", "il", "ir")
+
+
+def _has_digit(token: str) -> bool:
+    return any(ch.isdigit() for ch in token)
+
+
+def _negated(token: str) -> bool:
+    return len(token) >= 5 and token.startswith(_NEGATING_PREFIXES)
+
+
+def _drift_token_pair(x: str, y: str) -> bool:
+    if _has_digit(x) or _has_digit(y):
+        return False
+    if x in _DETERMINERS and y in _DETERMINERS:
+        return x in _ARTICLES or y in _ARTICLES
+    # "paid"/"unpaid", "completed"/"incomplete": a negation, not drift.
+    if x.endswith(y) or y.endswith(x) or _negated(x) != _negated(y):
+        return False
+    return difflib.SequenceMatcher(None, x, y).ratio() >= 0.75
+
+
+def is_repeated_request(user_text: str | None, history: list[dict] | None) -> bool:
+    """The latest user message repeats an earlier user request in history."""
+    return bool(user_text) and any(
         isinstance(message, dict)
         and message.get("role") == "user"
         and isinstance(message.get("content"), str)
-        and normalized(message["content"]) == current
+        and same_spoken_request(message["content"], user_text or "")
         for message in (history or [])
-    ):
+    )
+
+
+def repeated_request_prompt_section(user_text: str | None, history: list[dict] | None) -> str:
+    """Clarify a fresh repeated turn without copying history into policy text."""
+    if not is_repeated_request(user_text, history):
         return ""
     return (
         "## Current repeated request\n"

@@ -541,13 +541,42 @@ async def livekit_trial(settings, org, actor, cid, pcm, capture, cancel_pcm=None
             await asyncio.gather(worker, return_exceptions=True)
 
 
+TURN_LATENCY_ACTION = "runtime.turn_latency.critical_path"
+_LATENCY_LABELS = ("tier", "tier_source", "speculative_outcome", "first_audio_kind")
+
+
+def turn_latency_breakdown(rows):
+    """Per-stage server timings for each traced turn: numbers and fixed labels only.
+
+    Reads the turn trace's own audit rows (stage_durations_ms), never text, so
+    the manifest can say where the time went between speech end and first audio.
+    """
+    turns = []
+    for row in rows:
+        if row.get("action") != TURN_LATENCY_ACTION:
+            continue
+        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        stages = meta.get("stage_durations_ms") if isinstance(meta.get("stage_durations_ms"), dict) else {}
+        extra = meta.get("extra") if isinstance(meta.get("extra"), dict) else {}
+        labels = {key: meta.get(key, extra.get(key)) for key in _LATENCY_LABELS}
+        turns.append({
+            "stage_durations_ms": {str(k): v for k, v in stages.items()
+                                   if isinstance(v, (int, float)) and not isinstance(v, bool)},
+            **{k: v for k, v in labels.items() if isinstance(v, str) and len(v) <= 40},
+        })
+    return turns
+
+
 def independent_audit(client, org, cid, since):
     # Separate read-back, not the assistant's claim or an in-process ledger.
-    rows = client.table("audit_events").select("id,action,resource_id").eq("org_id", org).gte("created_at", since).limit(1000).execute().data
+    # Filtered by conversation in the query, so metadata is read only for
+    # this conversation's rows; the local check stays as a second fence.
+    rows = (client.table("audit_events").select("id,action,resource_id,metadata").eq("org_id", org)
+            .eq("resource_id", cid).gte("created_at", since).limit(1000).execute().data)
     relevant = [r for r in rows if str(r.get("resource_id")) == cid]
     return {"scope": "durable audit_events for this conversation", "row_ids": [r["id"] for r in relevant],
             "actions": [r["action"] for r in relevant], "complete_window": len(rows) < 1000,
-            "business_effect_sink_verified": False}
+            "business_effect_sink_verified": False, "turn_latency": turn_latency_breakdown(relevant)}
 
 
 async def main():
