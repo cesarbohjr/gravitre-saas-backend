@@ -136,6 +136,7 @@ def test_a_warm_content_answer_is_not_mistaken_for_a_refusal_or_outcome() -> Non
                  "I couldn't open the board notes.", "That's not something I can do.",
                  "I already did that earlier.", "Ready to send it when you are?",
                  "That's done.", "I texted Sam the address.", "I invited Dana to Friday's call.",
-                 "I wasn't able to reach the CRM.", "The sync failed to finish."):
+                 "I wasn't able to reach the CRM.", "The sync failed to finish.",
+                 "Your invoice is on its way to Dana.", "Unfortunately that failed."):
         history = [{"role": "user", "content": ask}, {"role": "assistant", "content": kept}]
         assert without_answers_to_repeat(ask, history) == history, kept

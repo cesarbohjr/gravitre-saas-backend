@@ -65,6 +65,8 @@ _KEEP_REPLY = re.compile(
             r"don't have (?:access|permission))\b"
         ),
         r"\b(?:couldn't|could not|wasn't able|was not able|weren't able|failed to|unable to)\b",
+        r"\b(?:it|that|this|which|everything|the \w+)(?:'s| is| has| was)?(?: just| already)? failed\b",
+        r"\bon (?:its|their) way\b",
         r"\bnot (?:something|anything) i can\b|\bnot allowed\b|\b(?:declin|refus)\w*",
     )),
     re.IGNORECASE,
