@@ -368,3 +368,35 @@ def test_an_unsealed_step_keeps_the_existing_verifier(monkeypatch) -> None:
     monkeypatch.setattr("app.services.outcome_verification.verify_write_now", fake_verify)
     out = _attach(monkeypatch, _Ledger([_receipt()]), sealed=False)
     assert calls == ["capability.crm.deal.update"] and out["outcome_effect"] == "updated"
+
+
+@pytest.mark.parametrize("observed_id, contacts, verified", [
+    ("9001000", ["101"], True),
+    ("9001000", [], False),
+    ("9001000", ["102"], False),
+    ("9001000", ["101", "102"], False),
+    ("9001001", ["101"], False),
+])
+def test_create_comparison_requires_its_own_exact_contact_readback(monkeypatch, observed_id, contacts, verified):
+    from app.services.outcome_verification import VerificationEvidence, _assert_requested_fields
+
+    reads = []
+
+    def read(_ctx, action, params):
+        reads.append((action, params))
+        return SimpleNamespace(success=True, data={
+            "deal": _deal("9001000", dealname="Acme expansion", amount="5000"),
+            "evidence": {"system": "hubspot", "record_type": "deal", "record_id": observed_id,
+                         "associated_contact_ids": contacts},
+        })
+
+    monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", read)
+    proof = _assert_requested_fields(
+        VerificationEvidence(True, "entity_get", action=CREATE,
+                             read_action="hubspot.deals.get", resource_id="9001000"),
+        ctx=CTX, request_params={**SEALED_CREATE, "contact_id": "101"}, require_all=True,
+    )
+    assert proof.verified is verified
+    assert reads == [("hubspot.deals.get", {"deal_id": "9001000", "connector_id": "c-1",
+                                            "properties": ["amount", "dealname"], "include_evidence": True})]
+    assert next(c for c in proof.compared if c["field"] == "contact_id")["match"] is verified

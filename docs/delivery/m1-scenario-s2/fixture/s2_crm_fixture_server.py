@@ -356,6 +356,23 @@ def make_handler(state: FixtureState):
         def _create_deal(self, tenant, body):
             """Case P: a provider-like deal create. The fixture assigns its own id and creation time (real clock)."""
             props = {str(k): str(v) for k, v in (body.get("properties") or {}).items()}
+            # Model the documented create-with-association request. Resolve every
+            # referenced contact before creating anything; forbid cross-account links.
+            links = body.get("associations", [])
+            contacts = []
+            valid_type = [{"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 3}]
+            if not isinstance(links, list):
+                return self._send(400, {"status": "error", "category": "VALIDATION_ERROR"})
+            for link in links:
+                target = link.get("to") if isinstance(link, dict) else None
+                cid = str((target or {}).get("id", "")) if isinstance(target, dict) else ""
+                if not cid or link.get("types") != valid_type:
+                    return self._send(400, {"status": "error", "category": "VALIDATION_ERROR"})
+                contact = next((row for row in state.records(tenant, "contacts") if row["id"] == cid), None)
+                if contact is None:
+                    return self._send(404, {"status": "error", "category": "OBJECT_NOT_FOUND"})
+                contacts.append(contact)
+
             if state.p_flags.get("drop_create"):  # diagnostic: the POST is never applied
                 write = {"seq": len(state.log) + 1, "tenant": tenant, "method": "POST", "object_type": "deals",
                          "record_ids": [], "policy": "dropped_unapplied", "associated_deal_ids": [], "at": time.time()}
@@ -368,6 +385,9 @@ def make_handler(state: FixtureState):
             rec = ds._record(new_id, {**props, "createdate": now, "hs_lastmodifieddate": now})
             state.data[tenant]["deals"].append(rec)
             state.owner[new_id] = tenant
+            for contact in contacts:
+                rec.setdefault("association_index", {}).setdefault("contact", []).append(contact["id"])
+                contact.setdefault("association_index", {}).setdefault("deal", []).append(new_id)
             write = {"seq": len(state.log) + 1, "tenant": tenant, "method": "POST", "object_type": "deals",
                      "record_ids": [new_id], "policy": "allowed_create", "associated_deal_ids": [], "at": time.time(),
                      "properties": dict(props), "request_body": copy.deepcopy(body)}

@@ -251,3 +251,13 @@ def test_a_stale_skip_rejection_does_not_cover_upstream_work_that_ran_again():
     checkpoint = _checkpoint(definition, "g2", {"read": new_read, "g1": REJECTED, "g2": WAITING}, skipped=["g1"])
     with pytest.raises(GraphValidationError):
         _bind(definition, checkpoint, steps)
+
+
+def test_terminal_rejection_is_durably_recorded_and_no_steps_resume():
+    seen = _resume(_paused_at_g1(_two_gates()), "rejected")
+    assert seen["order"] == ["record"]
+    assert seen["row"]["step_id"] == "g1"
+    output = seen["update"].call_args.kwargs["output_snapshot"]
+    assert output["approved"] is False and output["decision"] == "rejected"
+    assert seen["final"]["final_status"] == rt.RUN_STATUS_FAILED
+    assert seen["final"]["run_error_message"] == "Approval rejected"

@@ -30,6 +30,7 @@ def _request(
     *,
     json_body: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
+    retries: int = MAX_RETRIES,
 ) -> dict[str, Any]:
     url = f"{HUBSPOT_API_BASE}{path}"
     headers = {
@@ -37,11 +38,11 @@ def _request(
         "Content-Type": "application/json",
     }
     last_error: Exception | None = None
-    for attempt in range(MAX_RETRIES + 1):
+    for attempt in range(retries + 1):
         try:
             with httpx.Client(timeout=TIMEOUT_SEC) as client:
                 response = client.request(method, url, headers=headers, json=json_body, params=params)
-            if response.status_code in {429, 500, 502, 503} and attempt < MAX_RETRIES:
+            if response.status_code in {429, 500, 502, 503} and attempt < retries:
                 time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
                 continue
             if response.status_code >= 400:
@@ -62,13 +63,13 @@ def _request(
             raise
         except httpx.TimeoutException as exc:
             last_error = exc
-            if attempt < MAX_RETRIES:
+            if attempt < retries:
                 time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
                 continue
             raise HubSpotAPIError("HubSpot API timeout") from exc
         except httpx.HTTPError as exc:
             last_error = exc
-            if attempt < MAX_RETRIES:
+            if attempt < retries:
                 time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
                 continue
             raise HubSpotAPIError(str(exc)) from exc
@@ -309,22 +310,20 @@ def create_deal(
 ) -> dict[str, Any]:
     if not properties:
         raise HubSpotAPIError("properties are required")
-    deal = _request(
-        "POST",
-        "/crm/v3/objects/deals",
-        access_token,
-        json_body={"properties": {str(k): str(v) for k, v in properties.items()}},
-    )
-    deal_id = deal.get("id")
-    if deal_id and contact_id:
-        _associate(
-            access_token,
-            from_type="deals",
-            from_id=str(deal_id),
-            to_type="contacts",
-            to_id=str(contact_id),
-        )
-    return deal
+    body: dict[str, Any] = {"properties": {str(k): str(v) for k, v in properties.items()}}
+    if contact_id is not None:
+        contact = str(contact_id).strip()
+        if not (contact.isascii() and contact.isdecimal() and int(contact) > 0):
+            raise HubSpotAPIError("contact_id must be a positive HubSpot object ID")
+        # HubSpot-defined, directional Deal → Contact association (type 3).
+        # Include it in the create itself; never strand a deal between two writes.
+        body["associations"] = [{
+            "to": {"id": contact},
+            "types": [{"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 3}],
+        }]
+    # The provider may commit before a timeout or error response. Only readback
+    # may resolve that ambiguity; retransmitting a create can duplicate it.
+    return _request("POST", "/crm/v3/objects/deals", access_token, json_body=body, retries=0)
 
 
 def update_deal(access_token: str, deal_id: str, properties: dict[str, Any]) -> dict[str, Any]:

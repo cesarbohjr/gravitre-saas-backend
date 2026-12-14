@@ -2223,6 +2223,12 @@ def _resume_gate(
                 approval_context=approval_context,
                 comment=comment,
             )
+        # Terminal rejection is a settled reviewer decision, not merely a run error.
+        # Persist it after the resume claim and before sealing the failed run.
+        try:
+            _record_gate_decision(ctx, str(paused_at), ctx.node_outputs[str(paused_at)], skipped=False)
+        except Exception as exc:  # noqa: BLE001 — preserve the fail-closed stop
+            return _gate_record_failed(ctx, exc)
         return _finalize_run(
             ctx,
             final_status=RUN_STATUS_FAILED,

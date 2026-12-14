@@ -322,7 +322,8 @@ def test_ledger_rows_without_a_verified_receipted_result_never_reach_a_later_pla
 
 
 @requires_pg
-def test_open_opportunity_exact_credit_then_later_plan(world, monkeypatch):
+@pytest.mark.parametrize("scheduler_tick", [False, True], ids=["direct-measurement", "scheduler-loop"])
+def test_open_opportunity_exact_credit_then_later_plan(world, monkeypatch, scheduler_tick):
     """Component proof using actual SQL, measurement and ranking; dispatch/auth are not exercised."""
     from app.services.approved_measurement_source import READ_EXPECTED_SOURCE, RECEIPT_SOURCE_ARG
     from app.services.gate_write_seal import _fingerprint
@@ -419,7 +420,91 @@ def test_open_opportunity_exact_credit_then_later_plan(world, monkeypatch):
     assert pending["actionsAwaitingVerification"] == before["actionsAwaitingVerification"] + 1
     assert measure(actioned, props, _source(deal), wrong_record=True).verified == 0
     assert credit() == pending
-    assert measure(actioned, props, _source(deal)).verified == 1
+    if scheduler_tick:
+        import asyncio
+        from types import SimpleNamespace
+
+        from app.schedulers import memory_promotion_scheduler as scheduler
+        from app.services import outcome_attribution_service as attribution
+        from app.services import objective_continuation
+
+        # Use the real promotion loop, measurement scan and SQL persistence.
+        # Stub only time, external services and unrelated work in the tick.
+        db.execute("CREATE TABLE agent_action_outcomes(id uuid PRIMARY KEY, org_id uuid, measured_at timestamptz)")
+        settings = SimpleNamespace()
+        service = attribution.OutcomeAttributionService(settings)
+        original_table = world.client.table
+
+        def table(name):
+            query = original_table(name)
+            if name == "agent_action_outcomes":
+                # This unrelated ledger is empty in the disposable schema.
+                def is_null(column, value):
+                    assert (column, value) == ("measured_at", "null")
+                    query.execute = lambda: SimpleNamespace(data=[
+                        row[0] for row in db.execute(
+                            "SELECT to_jsonb(t.*) FROM agent_action_outcomes t"
+                            " WHERE org_id=%s AND measured_at IS NULL LIMIT 500", (ORG,)
+                        ).fetchall()
+                    ])
+                    return query
+                query.is_ = is_null
+            return query
+
+        monkeypatch.setattr(world.client, "table", table)
+        monkeypatch.setattr(service, "_client", lambda: world.client)
+        monkeypatch.setattr(attribution, "get_outcome_attribution_service", lambda _: service)
+        monkeypatch.setattr(scheduler, "get_active_org_ids", lambda *_a, **_k: [ORG])
+
+        async def evaluate(_org):
+            return {}
+
+        async def do_not_continue(*_a):
+            return None
+
+        monkeypatch.setattr(scheduler, "get_memory_promotion_service",
+                            lambda _: SimpleNamespace(run_evaluation=evaluate))
+        monkeypatch.setattr(composer, "replan_due_objectives", lambda *_a, **_k: None)
+        monkeypatch.setattr(objective_continuation, "continue_due_objectives", do_not_continue)
+
+        source = _source(deal)
+        provider_reads = []
+
+        def provider_read(_recipe, record_id, windows):
+            assert record_id == source["record_id"] and windows[READ_EXPECTED_SOURCE] == source
+            provider_reads.append(record_id)
+            return {"current": {"deal": {"id": record_id, "properties": props},
+                                "evidence": {"stage_outcome": "open"}},
+                    "baseline": None, "measurement_source": source}
+
+        monkeypatch.setattr(measurement, "_default_reader", lambda *_a: provider_read)
+        created_at = actioned["created_at"]
+        if isinstance(created_at, str):
+            created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+
+        class EndOfTestTick(Exception):
+            pass
+
+        async def tick(at):
+            monkeypatch.setattr(measurement, "_now", lambda: at)
+            sleeps = []
+
+            async def sleep(delay):
+                sleeps.append(delay)
+                if len(sleeps) == 2:
+                    raise EndOfTestTick
+
+            monkeypatch.setattr(scheduler, "asyncio", SimpleNamespace(sleep=sleep, to_thread=asyncio.to_thread))
+            with pytest.raises(EndOfTestTick):
+                await scheduler._promotion_loop(120, settings)
+            assert sleeps == [120, 120]
+
+        asyncio.run(tick(created_at + timedelta(hours=23)))
+        assert provider_reads == [] and credit() == pending
+        asyncio.run(tick(created_at + timedelta(hours=25)))
+        assert provider_reads and set(provider_reads) == {str(deal)}
+    else:
+        assert measure(actioned, props, _source(deal)).verified == 1
     after = credit()
     assert after["attributedToObjective"] == {metric: 5.0} and after["creditedReceipts"] == 5
     decisions = world.rows("intelligence_outcome_events",
@@ -431,7 +516,11 @@ def test_open_opportunity_exact_credit_then_later_plan(world, monkeypatch):
     assert meta["measurement_source"] == _source(deal)
     assert meta["metric_key"] == metric and meta["delta_value"] == 1
     assert record_verified_create(key, deal) == {"outcome": "recorded", "already": True}
-    assert measure(bridge(run, deal), props, _source(deal)).verified == 0
+    if scheduler_tick:
+        asyncio.run(tick(created_at + timedelta(hours=26)))
+        assert set(provider_reads) == {str(deal)}
+    else:
+        assert measure(bridge(run, deal), props, _source(deal)).verified == 0
     assert credit() == after
     assert world.rows("intelligence_outcome_events",
                       "workflow_run_id=%s AND metadata->>'verification_state'='VERIFIED SUCCESS'", (run,)) == decisions

@@ -419,3 +419,22 @@ def test_case_p_diagnostics_lookalike_and_never_applied(server_p):
         c.post("/_fixture/p_mode", json={"drop_create": True})
         assert c.post("/crm/v3/objects/deals", json={"properties": {"dealname": "y"}}).status_code == 504
     assert state.writes[-1]["policy"] == "dropped_unapplied" and state.writes[-1]["record_ids"] == []
+
+
+def test_case_p_creates_and_associates_in_one_write(server_p):
+    base, state = server_p
+    with _c(base) as c:
+        def payload(contact):
+            return {"properties": {"dealname": "Example"}, "associations": [
+                {"to": {"id": contact}, "types": [
+                    {"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 3}
+                ]}
+            ]}
+        assert c.post("/crm/v3/objects/deals", json=payload("1")).status_code == 404
+        assert not state.writes
+        response = c.post("/crm/v3/objects/deals", json=payload(ds_p.CONTACT_ID))
+        assert response.status_code == 201
+        rid = response.json()["id"]
+        got = c.get(f"/crm/v3/objects/deals/{rid}", params={"associations": "contacts"}).json()
+        assert got["associations"]["contacts"]["results"] == [{"id": ds_p.CONTACT_ID}]
+        assert [w["method"] for w in state.writes] == ["POST"]

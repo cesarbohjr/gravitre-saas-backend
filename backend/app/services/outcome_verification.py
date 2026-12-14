@@ -366,6 +366,16 @@ def _assert_requested_fields(
     unproven (``requested_field_unobserved``) instead of confirmed.
     """
     requested = _flatten_requested(request_params)
+    # Only this provider create treats contact_id as a postcondition, not
+    # a routing ID. Use separately returned association evidence, not echoed args.
+    hubspot_create = (require_all and evidence.action == "hubspot.deals.create"
+                      and evidence.read_action == "hubspot.deals.get")
+    contact = None
+    if hubspot_create and isinstance(request_params, dict):
+        contact = request_params.get("contact_id") or request_params.get("contactId")
+        requested.pop("contactId", None)
+        if contact is not None:
+            requested["contact_id"] = str(contact)
     if not requested or not evidence.read_action or not evidence.resource_id or ctx is None:
         return evidence
     try:
@@ -378,6 +388,9 @@ def _assert_requested_fields(
             params: dict[str, Any] = {param_name: evidence.resource_id}
             if connector_id:
                 params["connector_id"] = connector_id
+            if hubspot_create:
+                params["properties"] = sorted(k for k in requested if k != "contact_id")
+                params["include_evidence"] = contact is not None
             out = invoke_compiled_read(ctx, evidence.read_action, params)
             if not getattr(out, "success", False):
                 continue
@@ -400,7 +413,17 @@ def _assert_requested_fields(
             compared: list[str] = []
             trail: list[dict[str, Any]] = []
             for key, expected in requested.items():
-                observed = find_stored_value(payload, key)
+                if hubspot_create and key == "contact_id":
+                    observed_evidence = payload.get("evidence")
+                    ids = observed_evidence.get("associated_contact_ids") if isinstance(observed_evidence, dict) else None
+                    same_record = (isinstance(observed_evidence, dict)
+                                   and observed_evidence.get("system") == "hubspot"
+                                   and observed_evidence.get("record_type") == "deal"
+                                   and observed_evidence.get("record_id") == evidence.resource_id)
+                    observed = (expected if same_record and isinstance(ids, list)
+                                and len(ids) == 1 and str(ids[0]) == expected else None)
+                else:
+                    observed = find_stored_value(payload, key)
                 if require_all:
                     trail.append({"field": key, "sealed": expected,
                                   "observed": None if observed is None else str(observed),
