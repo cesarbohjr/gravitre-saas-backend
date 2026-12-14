@@ -2088,12 +2088,12 @@ async def execute_conversation_task(
     }:
         from app.auth.platform_admin import is_org_admin_role
         from app.services.hitl_policy_service import classify_action_kind, get_hitl_policy_service
-        from app.workflows.policy import PolicyResolutionError, get_user_role
+        from app.workflows.policy import PolicyResolutionError, get_user_role, role_refusal_detail
 
         try:
             role = get_user_role(client, org_id, user_id)
         except PolicyResolutionError as exc:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=role_refusal_detail(exc)) from exc
 
         params = pending.get("params") if isinstance(pending.get("params"), dict) else {}
         action_kind = str(params.get("hitl_action_kind") or "").strip().lower()

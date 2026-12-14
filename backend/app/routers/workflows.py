@@ -4255,14 +4255,18 @@ async def approve_run_alias(
         from app.services.chat_connector_execution_service import (
             get_chat_connector_execution_service,
         )
-        from app.workflows.policy import PolicyResolutionError, get_user_role, widen_to_member_role
+        from app.workflows.policy import (
+            PolicyResolutionError,
+            get_user_role,
+            role_refusal_detail,
+            widen_to_member_role,
+        )
 
         # Membership and capability first: a revoked member learns nothing about the approval (L-1).
         try:
             role = widen_to_member_role(get_user_role, client, org_id, str(current_user.get("user_id") or ""))
         except PolicyResolutionError as exc:
-            _refuse_if_not_member(exc)
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=role_refusal_detail(exc)) from exc
         if not has_capability(client, org_id, role, "approve_writes"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=capability_denied_detail("approve_writes"))
         if str(chat_rows[0].get("status") or "") != "pending":
@@ -4426,14 +4430,18 @@ async def reject_run_alias(
             reviewer_id=str(current_user.get("user_id") or ""), approve=False,
         )
     if chat_rows and str(chat_rows[0].get("type") or "") == "connector_chat":
-        from app.workflows.policy import PolicyResolutionError, get_user_role, widen_to_member_role
+        from app.workflows.policy import (
+            PolicyResolutionError,
+            get_user_role,
+            role_refusal_detail,
+            widen_to_member_role,
+        )
 
         # Membership and capability first: a revoked member learns nothing about the approval (L-1).
         try:
             role = widen_to_member_role(get_user_role, client, org_id, str(current_user.get("user_id") or ""))
         except PolicyResolutionError as exc:
-            _refuse_if_not_member(exc)
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=role_refusal_detail(exc)) from exc
         if not has_capability(client, org_id, role, "approve_writes"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=capability_denied_detail("approve_writes"))
         if str(chat_rows[0].get("status") or "") != "pending":
