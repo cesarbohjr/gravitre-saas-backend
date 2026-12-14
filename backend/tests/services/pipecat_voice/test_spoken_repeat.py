@@ -116,3 +116,19 @@ def test_a_content_request_with_an_action_anywhere_is_not_filtered() -> None:
                    "Rewrite the welcome note and then email it to Alex",
                    "Summarize the call notes and save them to the account"):
         assert not is_content_request(action), action
+
+
+def test_a_warm_content_answer_is_not_mistaken_for_a_refusal_or_outcome() -> None:
+    # Paid run 49183832191: "can't wait" in a rewritten welcome note kept the
+    # earlier answer visible and the re-ask pointed at "my previous message".
+    ask = "Please rewrite this welcome note in a warmer tone: Welcome to the team, Alex."
+    for earlier in ("Welcome aboard, Alex! We can't wait to work with you.",
+                    "Alex, we're thrilled you joined us. The whole team has been looking forward to it.",
+                    "So glad you're here, Alex. Consider this the note we sent everyone, but warmer."):
+        history = [{"role": "user", "content": ask}, {"role": "assistant", "content": earlier}]
+        assert without_answers_to_repeat(ask, history) == history[:1], earlier
+    for kept in ("Done, I sent the March invoice to Dana.", "I've scheduled it for Friday.",
+                 "Sorry, I can't open the board notes from here.", "Should I pull the notes first?",
+                 "The invoice was sent to Dana this morning.", "I don't have access to that folder."):
+        history = [{"role": "user", "content": ask}, {"role": "assistant", "content": kept}]
+        assert without_answers_to_repeat(ask, history) == history, kept

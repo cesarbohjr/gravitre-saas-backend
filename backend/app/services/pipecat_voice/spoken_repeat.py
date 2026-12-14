@@ -31,11 +31,22 @@ _CONTENT_REQUEST = re.compile(
 )
 # An earlier reply that asked for approval, reported an action, or refused is
 # never hidden: the brain must see it to avoid planning the same step again.
+# Matched on how such replies are phrased (first person, a leading "Done" /
+# "Sorry", a question offering the step), not on words a content answer can
+# contain ("we can't wait to have you", "the note we sent").
+_ACTION_WORDS = (
+    r"(?:sent|send|scheduled|schedule|created|create|updated|update|deleted|delete|removed|"
+    r"saved|posted|booked|submitted|completed|queued|marked|moved|archived|shared|forwarded|"
+    r"published|cancel(?:l)?ed|approved|paid|added)"
+)
 _KEEP_REPLY = re.compile(
-    r"\b(?:shall i|should i|want me to|would you like me to|do you want|confirm|approv\w*|"
-    r"go ahead|sent|send|scheduled|created|updated|deleted|removed|saved|posted|booked|"
-    r"submitted|done|completed|queued|can't|cannot|can not|won't|unable|not able|"
-    r"not allowed|sorry|declin\w*|refus\w*)\b",
+    r"(?:^\s*(?:done|sorry|all set|got it|okay,? done)\b"
+    r"|\b(?:shall|should|can|may) i\b|\b(?:want|like) me to\b|\bdo you want me\b"
+    r"|\b(?:confirm|approve|approval|go ahead)\b"
+    r"|\bi(?:'ve| have|'ll| will)?\s+(?:just\s+|already\s+)?" + _ACTION_WORDS + r"\b"
+    r"|\b(?:has|have|was|were|is|are) (?:been )?" + _ACTION_WORDS + r"\b"
+    r"|\bi (?:can't|cannot|can not|won't|am unable|'m unable|am not able|'m not able|"
+    r"don't have (?:access|permission))\b|\bnot allowed\b|\b(?:declin|refus)\w*)",
     re.IGNORECASE,
 )
 
