@@ -363,14 +363,17 @@ def test_another_reviewer_may_reject_a_skip_gate(gate):
 
 
 def test_rejection_release_reads_the_approved_gate_policy():
-    from app.workflows.execution_engine_runtime import paused_gate_rejection_releases
+    from app.workflows.execution_engine_runtime import (
+        paused_gate_rejection_releases_write as releases,
+    )
 
-    assert paused_gate_rejection_releases(_gate_run(WRITE_GRAPH)) is False  # fail_workflow
-    assert paused_gate_rejection_releases(_gate_run(_with_on_reject(WRITE_GRAPH, "skip"))) is True
-    assert paused_gate_rejection_releases(_gate_run(_with_on_reject(WRITE_GRAPH, "route_upstream"))) is True
+    assert releases(_gate_run(WRITE_GRAPH)) is False  # fail_workflow ends the run
+    assert releases(_gate_run(_with_on_reject(WRITE_GRAPH, "skip"))) is True
+    assert releases(_gate_run(_with_on_reject(READ_GRAPH, "skip"))) is False
+    assert releases(_gate_run(_with_on_reject(WRITE_GRAPH, "route_upstream"))) is True  # no route node
     unknown = _gate_run(WRITE_GRAPH)
     unknown["parameters"]["_graph_execution"]["paused_at_node"] = "nope"
-    assert paused_gate_rejection_releases(unknown) is True  # unreadable continues (fail closed)
+    assert releases(unknown) is True  # unreadable counts as a write
 
 
 # A write on a branch parallel to the gate starts in a later batch once the gate resumes.
@@ -442,3 +445,100 @@ def test_planted_skipped_nodes_cannot_hide_a_released_write():
     run["parameters"]["_graph_execution"]["skipped_nodes"] = ["write"]
     # A checkpoint carrying state the runtime did not record is untrusted: still counted as a write.
     assert paused_gate_releases_write(run) is True
+
+
+# --- Nexus 7683618325: F1 (a write reachable around a later gate), F2 (route-upstream reruns) ---
+
+def _cond_graph(merge_write: bool):
+    nodes = [{"id": "gate", "node_type": "approval"},
+             {"id": "cond", "node_type": "condition", "config": {"condition": "x > 1"}},
+             {"id": "gate2", "node_type": "approval"},
+             {"id": "read", "node_type": "connector", "config": {"action": "hubspot.contacts.get"}},
+             {"id": "write", "node_type": "connector", "config": {"action": "hubspot.contacts.update"}}]
+    edges = [{"from": "gate", "to": "cond"}, {"from": "cond", "to": "gate2", "condition": "true"},
+             {"from": "cond", "to": "read", "condition": "false"}, {"from": "gate2", "to": "write"}]
+    if merge_write:
+        edges.append({"from": "read", "to": "write"})
+    return {"graph": {"nodes": nodes, "edges": edges}}
+
+
+def test_a_write_reachable_around_a_later_gate_is_released(gate):
+    from app.workflows.execution_engine_runtime import paused_gate_releases_write
+
+    assert paused_gate_releases_write(_gate_run(_cond_graph(merge_write=True))) is True
+    assert paused_gate_releases_write(_gate_run(_cond_graph(merge_write=False))) is False
+    with pytest.raises(HTTPException) as exc:
+        gate("resume", _gate_run(_cond_graph(merge_write=True)))
+    _requester_refused(exc)
+
+
+def _route_graph(route_meta=True, write_upstream=True):
+    w = ({"id": "w", "node_type": "connector", "config": {"action": "hubspot.contacts.update"}} if write_upstream
+         else {"id": "w", "node_type": "connector", "config": {"action": "hubspot.contacts.get"}})
+    g = {"id": "gate", "node_type": "approval", "config": {"on_reject": "route_upstream"},
+         "metadata": {"reject_route_node_id": "src"} if route_meta else {}}
+    return {"graph": {
+        "nodes": [{"id": "src", "node_type": "connector", "config": {"action": "hubspot.contacts.get"}}, w, g,
+                  {"id": "after", "node_type": "connector", "config": {"action": "hubspot.contacts.get"}}],
+        "edges": [{"from": "src", "to": "w"}, {"from": "w", "to": "gate"}, {"from": "gate", "to": "after"}]}}
+
+
+def _route_run(definition):
+    """Paused at ``gate`` (batch 2) after ``src`` and ``w`` ran: a checkpoint the resume trusts."""
+    run = _gate_run(definition)
+    outputs = {"src": {"ok": 1}, "w": {"ok": 2}}
+    run["parameters"]["_graph_execution"].update(batch_index=2, node_outputs=dict(outputs))
+    run["steps"] = [{"step_id": node, "step_index": i, "status": "completed", "output_snapshot": out}
+                    for i, (node, out) in enumerate(outputs.items())]
+    return run
+
+
+def test_a_route_upstream_rejection_that_reruns_a_write_is_refused(gate):
+    from app.workflows.execution_engine_runtime import _paused_gate_state
+    from app.workflows.execution_engine_runtime import (
+        paused_gate_rejection_releases_write as releases,
+    )
+
+    _paused_gate_state(_route_run(_route_graph()))  # the fixture's checkpoint is trusted, not failing closed
+
+    assert releases(_route_run(_route_graph())) is True
+    assert releases(_route_run(_route_graph(write_upstream=False))) is False
+    with pytest.raises(HTTPException) as exc:
+        gate("resume", _route_run(_route_graph()), decision="rejected")
+    _requester_refused(exc)
+    with pytest.raises(_Reached):
+        gate("resume", _route_run(_route_graph(write_upstream=False)), decision="rejected")
+
+
+def test_a_partial_batch_on_a_fail_workflow_gate_judges_the_rerun(gate, monkeypatch):
+    from app.workflows import approval_batch_service
+
+    definition = _route_graph()
+    definition["graph"]["nodes"][2]["config"] = {}  # fail_workflow; the rejected item names the route
+    monkeypatch.setattr(approval_batch_service, "get_active_batch_for_run", lambda *a, **k: {
+        "id": "batch-1", "items": [{"item_key": "a", "status": "approved"},
+                                   {"item_key": "b", "status": "pending", "route_to_node_id": "src"}]})
+    with pytest.raises(HTTPException) as exc:
+        gate("batch", _route_run(definition), decisions=[{"itemKey": "b", "decision": "rejected"}])
+    _requester_refused(exc)
+    assert exc.value.detail["items"] == ["b"] and gate.state["applied"] is None
+
+
+def test_a_requester_rejection_that_leaves_items_pending_releases_nothing_yet(gate, monkeypatch):
+    from app.workflows import approval_batch_service
+
+    monkeypatch.setattr(approval_batch_service, "get_active_batch_for_run", lambda *a, **k: {
+        "id": "batch-1", "items": [{"item_key": "a", "status": "pending"}, {"item_key": "b", "status": "pending"}]})
+    with pytest.raises(_Reached):
+        gate("batch", _gate_run(_with_on_reject(WRITE_GRAPH, "skip")),
+             decisions=[{"itemKey": "b", "decision": "rejected"}])
+
+
+def test_a_batch_rejection_without_resume_releases_nothing(gate):
+    import app.routers.workflows as wfm
+
+    body = wfm.ApprovalBatchDecideRequest(decisions=[{"itemKey": "a", "decision": "rejected"}], resume=False)
+    gate.state["run"], gate.state["applied"] = _gate_run(_with_on_reject(WRITE_GRAPH, "skip")), None
+    with pytest.raises(_Reached):
+        wfm.decide_run_approval_batch(uuid4(), body, {"user_id": REQUESTER}, "org-1", "production",
+                                      SimpleNamespace(disable_execute=False, disable_connectors=False))

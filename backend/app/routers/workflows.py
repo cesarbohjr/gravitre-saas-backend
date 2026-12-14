@@ -3374,9 +3374,7 @@ def resume_graph_run(
     if str(body.decision or "").lower() not in {"approved", "rejected"}:
         # Expiry is the system's alone (Nexus 7676939960, N2): it revokes an Objective's consent.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="decision must be approved or rejected")
-    if str(body.decision).lower() == "approved" or (
-            str(body.decision).lower() == "rejected" and _rejection_releases(run)):
-        _refuse_requester_write_approval(run, current_user["user_id"])
+    _refuse_requester_write_approval(run, current_user["user_id"], decision=str(body.decision).lower())
 
     from app.workflows.execution_engine import GraphValidationError, resume_workflow_graph
 
@@ -3442,29 +3440,55 @@ def _require_graph_approval_admin(
     return role
 
 
-def _rejection_releases(run: dict) -> bool:
-    from app.workflows.execution_engine_runtime import paused_gate_rejection_releases
+def _predicted_batch_decision(batch: dict, decisions: list) -> tuple[str | None, str | None]:
+    """What resuming would do once these item decisions are applied: ``approved``, ``rejected``,
+    ``partial`` (with the route node a rejected item names), or None while items stay pending."""
+    status_by_key = {str(item.get("item_key")): str(item.get("status") or "pending")
+                     for item in (batch.get("items") or []) if isinstance(item, dict)}
+    routes = {str(item.get("item_key")): str(item.get("route_to_node_id") or item.get("source_node_id") or "")
+              for item in (batch.get("items") or []) if isinstance(item, dict)}
+    for d in decisions:
+        status_by_key[str(d.item_key)] = str(getattr(d, "decision", "") or "").lower()
+    states = set(status_by_key.values())
+    if not states or "pending" in states or not states <= {"approved", "rejected"}:
+        return None, None
+    if states == {"approved"}:
+        return "approved", None
+    if states == {"rejected"}:
+        return "rejected", None
+    route = next((routes[k] for k, v in status_by_key.items() if v == "rejected" and routes.get(k)), None)
+    return "partial", route
 
-    return paused_gate_rejection_releases(run)
 
-
-def _refuse_requester_write_approval(run: dict, user_id: str | None, item_keys: list[str] | None = None) -> None:
+def _refuse_requester_write_approval(run: dict, user_id: str | None, item_keys: list[str] | None = None, *,
+                                     decision: str = "approved", route_node: str | None = None) -> None:
     """The separate-reviewer rule at mid-run gates (owner, #638 7682337319).
 
-    On a governed Objective run, the requester may consent to read-only work continuing but a
-    requester decision may never release a write: approving a gate (or a batch item of a gate)
-    that releases a consequential step is refused whatever the requester's role, and so is
-    rejecting one whose rejection continues the run (``skip``/``route_upstream``). Rejecting a
-    ``fail_workflow`` gate stays allowed.
+    On a governed Objective run, the requester may consent to read-only work continuing, but a
+    requester decision may never release a write, whatever the requester's role:
+    - ``approved``: refused when resuming past the gate releases a consequential step;
+    - ``rejected``: refused when the rejection still continues the run into one (``skip``) or
+      reruns one (``route_upstream``);
+    - ``partial``: a batch decision that reruns from the route node, judged the same way.
+    Rejecting a ``fail_workflow`` gate stays allowed. Unreadable state counts as a write.
     """
     from app.services import objective_review_eligibility as objective_review
-    from app.workflows.execution_engine_runtime import paused_gate_releases_write
+    from app.workflows.execution_engine_runtime import (
+        paused_gate_rejection_releases_write,
+        paused_gate_releases_write,
+    )
 
     if not objective_review.is_objective_run(run):
         return
     if str(user_id or "").strip() != str(run.get("triggered_by") or "").strip():
         return
-    if not paused_gate_releases_write(run):
+    if decision == "approved":
+        releases = paused_gate_releases_write(run)
+    elif decision in {"rejected", "partial"}:
+        releases = paused_gate_rejection_releases_write(run, route_node=route_node, partial=decision == "partial")
+    else:
+        releases = True
+    if not releases:
         return
     detail = objective_review.denied_detail("requester")
     if item_keys:
@@ -3561,12 +3585,16 @@ def decide_run_approval_batch(
         str(d.item_key) for d in body.decisions if str(getattr(d, "decision", "") or "").lower() == "approved"]
     rejected_keys = [
         str(d.item_key) for d in body.decisions if str(getattr(d, "decision", "") or "").lower() == "rejected"]
-    # A gate whose rejection still continues the run (skip / route_upstream) is released by a
-    # rejection as much as by an approval (Nexus 7683183061, M1).
-    released_keys = approved_keys + (rejected_keys if rejected_keys and _rejection_releases(run) else [])
-    if released_keys:
-        # Refused before any decision is applied, so a write item is never released by this batch.
-        _refuse_requester_write_approval(run, current_user["user_id"], released_keys)
+    # Refused before any decision is applied. An approved item is judged as approving the gate. A
+    # rejection is judged by what resuming would then do (Nexus 7683183061 M1, 7683618325 F2):
+    # all rejected follows on_reject; a mix reruns from the route node.
+    if approved_keys:
+        _refuse_requester_write_approval(run, current_user["user_id"], approved_keys)
+    if rejected_keys and body.resume:
+        outcome, route = _predicted_batch_decision(batch, body.decisions)
+        if outcome in {"rejected", "partial"}:
+            _refuse_requester_write_approval(run, current_user["user_id"], rejected_keys,
+                                             decision=outcome, route_node=route)
 
     try:
         updated = apply_batch_decisions(

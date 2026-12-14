@@ -1224,47 +1224,50 @@ def _downstream_node_ids(graph: ExecutionGraph, node_id: str) -> set[str]:
     return seen
 
 
-def paused_gate_releases_write(run: dict[str, Any]) -> bool:
-    """Whether resuming past the run's paused gate lets a consequential step run.
-
-    A resume runs every later batch (``_run_graph_batches(start_batch=batch_index + 1)``), not only
-    the gate's descendants, and skipped nodes do not propagate. So the steps released are every
-    node of a later batch that has not run and is not behind another approval gate still to be
-    decided (Nexus 7683183061, M2). Nodes behind another gate are left out because that gate pauses
-    the run first. The graph is the approved one (``definition_snapshot`` bound to the checkpoint,
-    never the checkpoint's nodes). Anything unreadable (no checkpoint, unknown gate, invalid graph,
-    a missing or unmappable node) counts as a write, so requester consent fails closed (owner,
-    #638 7682337319).
-    """
-    from app.services.outcome_verification import step_action, step_is_consequential
-
+def _paused_gate_state(run: dict[str, Any]) -> tuple[ExecutionGraph, list[list[str]], int, str, set[str]]:
+    """``(graph, batches, batch_index, gate, done)`` for the run's paused gate, bound to the approved
+    definition. Raises on anything unreadable; callers treat that as releasing a write."""
     params = safe_normalize_stored_dict(run, key="parameters")
     checkpoint = params.get(_CHECKPOINT_KEY) if isinstance(params.get(_CHECKPOINT_KEY), dict) else {}
     gate = str(checkpoint.get("paused_at_node") or params.get("paused_at_node") or "")
     if not gate:
-        return True
-    try:
-        graph, batches, batch_index = _bind_checkpoint_to_definition(run, checkpoint, paused_at=gate)
-    except Exception:  # noqa: BLE001 - unreadable means a write
-        return True
+        raise GraphValidationError("no paused gate")
+    graph, batches, batch_index = _bind_checkpoint_to_definition(run, checkpoint, paused_at=gate)
     if gate not in graph.nodes_by_id:
-        return True
+        raise GraphValidationError("unknown gate")
     done = set(safe_normalize_stored_dict(checkpoint, key="node_outputs")) | {
         str(n) for n in (checkpoint.get("skipped_nodes") or [])}
-    later = [str(n) for batch in batches[batch_index + 1:] for n in batch if str(n) not in done]
-    held: set[str] = set()
-    for node_id in later:
-        node = graph.nodes_by_id.get(node_id)
-        if node is not None and node_id != gate and _is_approval_node(node):
-            held |= _descendants(graph, node_id)
-    edges = _graph.graph_edge_dicts(graph)
-    for node_id in later:
-        if node_id in held:
+    return graph, batches, batch_index, gate, done
+
+
+def _reachable_past_open_gates(graph: ExecutionGraph, undecided: set[str]) -> set[str]:
+    """Nodes reachable from the graph's entry nodes along any edge (every branch of a condition
+    counts) without passing through an undecided gate. A node reached only through such a gate
+    waits for that gate; one reachable around it (a merge after a conditional gate) does not
+    (Nexus 7683618325, F1)."""
+    seen: set[str] = set()
+    pending = [str(n) for n in graph.entry_nodes]
+    while pending:
+        node_id = pending.pop()
+        if node_id in seen:
             continue
+        seen.add(node_id)
+        if node_id in undecided:
+            continue
+        pending.extend(str(n) for n in graph.successors.get(node_id, []))
+    return seen
+
+
+def _any_write(graph: ExecutionGraph, candidates: list[str], undecided: set[str]) -> bool:
+    from app.services.outcome_verification import step_action, step_is_consequential
+
+    reachable = _reachable_past_open_gates(graph, undecided)
+    edges = _graph.graph_edge_dicts(graph)
+    for node_id in candidates:
         node = graph.nodes_by_id.get(node_id)
         if node is None:
             return True
-        if _is_approval_node(node):
+        if node_id not in reachable or _is_approval_node(node):
             continue
         try:
             step = _node_to_step(node, graph.nodes_by_id, edges)
@@ -1275,31 +1278,70 @@ def paused_gate_releases_write(run: dict[str, Any]) -> bool:
     return False
 
 
-def paused_gate_rejection_releases(run: dict[str, Any]) -> bool:
-    """Whether rejecting the run's paused gate still lets the run continue past it.
+def _approval_nodes(graph: ExecutionGraph) -> set[str]:
+    return {nid for nid, node in graph.nodes_by_id.items() if _is_approval_node(node)}
 
-    ``skip`` resumes the later batches like an approval. ``route_upstream`` re-runs work before
-    the gate. Only ``fail_workflow`` ends the run. Unreadable counts as continuing (fail closed).
+
+def paused_gate_releases_write(run: dict[str, Any]) -> bool:
+    """Whether resuming past the run's paused gate (approval, or a ``skip`` rejection) lets a
+    consequential step run.
+
+    A resume runs every later batch, not only the gate's descendants, and skipped nodes do not
+    propagate. Released: every node of a later batch that has not run and is reachable without
+    passing an undecided gate (Nexus 7683183061 M2, 7683618325 F1). Anything unreadable counts as
+    a write, so requester consent fails closed (owner, #638 7682337319).
     """
-    params = safe_normalize_stored_dict(run, key="parameters")
-    checkpoint = params.get(_CHECKPOINT_KEY) if isinstance(params.get(_CHECKPOINT_KEY), dict) else {}
-    gate = str(checkpoint.get("paused_at_node") or params.get("paused_at_node") or "")
     try:
-        graph, _ = _approved_graph(run)
-        return _node_policy(graph.nodes_by_id[gate])["on_reject"] != "fail_workflow"
+        graph, batches, batch_index, gate, done = _paused_gate_state(run)
+    except Exception:  # noqa: BLE001 - unreadable means a write
+        return True
+    later = [str(n) for batch in batches[batch_index + 1:] for n in batch if str(n) not in done]
+    undecided = (_approval_nodes(graph) - done) - {gate}
+    return _any_write(graph, later, undecided)
+
+
+def _route_rerun_releases_write(graph: ExecutionGraph, batches: list[list[str]], batch_index: int,
+                                gate: str, done: set[str], route_node: str | None) -> bool:
+    """A route-upstream rerun (``_resume_graph_from_node``) clears the route node and everything
+    downstream of it, then runs from the route node's batch: these are the nodes it reruns before
+    reaching the paused gate again (Nexus 7683618325, F2)."""
+    if not route_node or route_node not in graph.nodes_by_id:
+        return True
+    cleared = {route_node} | _downstream_node_ids(graph, route_node)
+    start = _batch_index_for_node(batches, route_node)
+    rerun = [str(n) for batch in batches[start:batch_index + 1] for n in batch
+             if str(n) in cleared or str(n) not in done]
+    undecided = (_approval_nodes(graph) - done) | (_approval_nodes(graph) & cleared) | {gate}
+    return _any_write(graph, [n for n in rerun if n != gate], undecided)
+
+
+def paused_gate_rejection_releases_write(run: dict[str, Any], *, route_node: str | None = None,
+                                         partial: bool = False) -> bool:
+    """Whether rejecting the run's paused gate lets a consequential step run.
+
+    ``skip`` resumes the later batches like an approval. ``route_upstream``, or a partial batch
+    decision, reruns from the route node (``route_node`` when the batch names one, else the gate's
+    ``reject_route_node_id``). ``fail_workflow`` ends the run. Unreadable counts as a write.
+    """
+    try:
+        graph, batches, batch_index, gate, done = _paused_gate_state(run)
+        policy = _node_policy(graph.nodes_by_id[gate])
     except Exception:  # noqa: BLE001
         return True
-
-
-def _descendants(graph: ExecutionGraph, node_id: str) -> set[str]:
-    seen: set[str] = set()
-    pending = list(graph.successors.get(node_id, []))
-    while pending:
-        nxt = str(pending.pop())
-        if nxt not in seen:
-            seen.add(nxt)
-            pending.extend(graph.successors.get(nxt, []))
-    return seen
+    on_reject = policy["on_reject"]
+    if not partial and on_reject == "skip":
+        return paused_gate_releases_write(run)
+    if partial or on_reject == "route_upstream":
+        route = route_node or policy.get("reject_route_node_id")
+        try:
+            rerun = _route_rerun_releases_write(graph, batches, batch_index, gate, done,
+                                                str(route) if route else None)
+        except Exception:  # noqa: BLE001
+            return True
+        # The rerun clears the paused gate's output too; that it pauses again is the gate's
+        # behaviour, not something this check can vouch for, so what lies past it counts as well.
+        return rerun or paused_gate_releases_write(run)
+    return False
 
 
 def _node_outputs_from_completed_steps(steps: list[dict[str, Any]]) -> dict[str, Any]:
