@@ -15,9 +15,10 @@ test "$boot_sha" = "${S2_BOOTSTRAP:?}"
 git -C "$bootstrap" switch --quiet -c development
 boot_ref=$(git -C "$bootstrap" symbolic-ref HEAD)
 test "$boot_ref" = refs/heads/development
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = \
-    "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" || {
-    echo 'STOP: candidate and bootstrap migration trees differ'; exit 2; }
+# The runtime and fixture are pinned separately from the trusted base bootstrap.
+# Require one reviewed append-only suffix; never accept a modified base migration.
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 552fe6254e4fab829222d1dfb9f9853f09eb16a4
+test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = ee0861906ef72bcb18fc48554295400c91f7511d
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
 state="$scratch/bootstrap-state"
@@ -51,6 +52,49 @@ handoff_stack=$(cat "$state")
 stack="$handoff_stack"
 test -f "$stack/config/local.json"
 python scripts/ci/m1-isolated-evidence.py check-local "$stack/config/local.json"
+
+phase=extend_disposable_schema
+install -d "$scratch/schema"
+git -C "$candidate" archive HEAD supabase/migrations | tar xf - -C "$scratch/schema"
+python - "$scratch/schema/supabase/migrations" "$stack/stack/supabase/migrations" <<'PY_SCHEMA'
+from pathlib import Path
+import shutil
+import sys
+candidate, local = map(Path, sys.argv[1:])
+old = {p.name: p for p in local.glob("*.sql")}
+new = {p.name: p for p in candidate.glob("*.sql")}
+additions = {
+    "20261212110000_objective_actioned_observed_recommendation.sql",
+    "20261213120000_confirm_objective_governed_write_binding.sql",
+    "20261213130000_workflow_steps_service_role_writes.sql",
+    "20261213140000_agent_execution_interrupts_service_role_writes.sql",
+    "20261213150000_run_write_dispatch_authority_fence.sql",
+    "20261213160000_workflow_runs_schedule_window_unique.sql",
+}
+if (set(new) - set(old) != additions or set(old) - set(new)
+        or any(new[key].read_bytes() != file.read_bytes() for key, file in old.items())
+        or min(additions) <= max(old)):
+    raise SystemExit("Unexpected disposable migration suffix")
+for key in sorted(additions):
+    shutil.copyfile(new[key], local / key)
+PY_SCHEMA
+(cd "$stack/stack" && "$stack/bin/supabase" migration up --local) >"$scratch/private-migrations.log" 2>&1 || {
+    echo 'STOP: exact S2 disposable migration suffix failed'; exit 2; }
+docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
+    psql -XqAtw -h /var/run/postgresql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+    -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version COLLATE "C"' \
+    >"$scratch/migration-versions"
+python - "$scratch/schema/supabase/migrations" "$scratch/migration-versions" <<'PY_LEDGER'
+from pathlib import Path
+import sys
+root, journal = map(Path, sys.argv[1:])
+expected = sorted(f.name.split("_", 1)[0] for f in root.glob("*.sql"))
+actual = journal.read_text().splitlines()
+if expected != actual or len(expected) != len(set(expected)):
+    raise SystemExit("Exact S2 disposable migration ledger mismatch")
+print(f"Disposable S2 migration ledger verified: {len(actual)}")
+PY_LEDGER
+
 
 phase=prepare_fixture
 echo 'Installing candidate backend requirements before isolation'
