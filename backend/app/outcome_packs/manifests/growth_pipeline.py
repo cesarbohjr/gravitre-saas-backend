@@ -617,6 +617,16 @@ PLAYS: list[dict[str, Any]] = [
                 param_sources={"contact_id": "$CONTACT_ID"},
                 require_records=True,
             ),
+            # The authorized CRM pipeline, read on the same connection before the analysis (owner,
+            # #638 7686472659 / 7686605693): the analysis may only propose a stage this read lists as
+            # open. A CRM with no stage read binding, or an empty or failed read, stops the run here.
+            tool_step(
+                "read-pipeline-stages",
+                "Read pipeline stages",
+                "capability.crm.pipeline.stages.read",
+                param_sources={},
+                require_records=True,
+            ),
         ],
         action_steps_after=[
             approval_step("approve-opportunity", "Approve opportunity", "Creates a CRM deal"),
@@ -628,7 +638,9 @@ PLAYS: list[dict[str, Any]] = [
             ),
         ],
         select=["properties"],
-        capability_groups=[["crm.meeting.read"], ["crm.deal.create"]],
+        select_stage={"field": "properties", "pipeline": "pipeline", "stage": "dealstage",
+                      "read": "read-pipeline-stages"},
+        capability_groups=[["crm.meeting.read"], ["crm.pipeline.stages.read"], ["crm.deal.create"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
         write_actions=[{"capability": "crm.deal.create", "approval": "always"}],
     ),

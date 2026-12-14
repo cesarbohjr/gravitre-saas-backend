@@ -538,6 +538,25 @@ def validate_bindings(
                             param=str(selected_field),
                         )
                     )
+        # A declared stage guard names the stage read that vouches for the selected stage; like a
+        # member read, it must exist and run before this step, or the guard could never accept.
+        stage_guard = metadata.get("select_stage")
+        if isinstance(stage_guard, dict):
+            read_id = str(stage_guard.get("read") or "").strip()
+            missing = [k for k in ("field", "stage", "pipeline", "read") if not str(stage_guard.get(k) or "").strip()]
+            if missing:
+                errors.append(BindingError(code="binding.select_stage_incomplete",
+                                           message=f"step {step_id!r} select_stage lacks {', '.join(missing)}",
+                                           step_id=step_id, param="select_stage"))
+            elif read_id not in step_ids:
+                errors.append(BindingError(code="binding.select_stage_unknown",
+                                           message=f"step {step_id!r} select_stage read {read_id!r} does not exist",
+                                           step_id=step_id, param="select_stage"))
+            elif read_id not in (upstream.get(step_id) or set()):
+                errors.append(BindingError(code="binding.select_stage_not_upstream",
+                                           message=f"step {step_id!r} select_stage read {read_id!r} is not upstream "
+                                                   "of this step",
+                                           step_id=step_id, param="select_stage"))
 
     return BindingValidationResult(errors=errors)
 

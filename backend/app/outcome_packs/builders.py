@@ -45,14 +45,18 @@ def tool_step(
 
 
 def agent_step(step_id: str, name: str, agent_seed: str, task: str, *,
-               select: list[str] | None = None, select_members: dict[str, str] | None = None) -> dict[str, Any]:
+               select: list[str] | None = None, select_members: dict[str, str] | None = None,
+               select_stage: dict[str, str] | None = None) -> dict[str, Any]:
     """``select`` names the fields the analysis must return for the write; ``select_members``
-    binds an id field to the read step whose returned records it must come from."""
+    binds an id field to the read step whose returned records it must come from; ``select_stage``
+    binds a selected object's pipeline and stage keys to the stage read that must list the stage as open."""
     metadata: dict[str, Any] = {"agent_seed": agent_seed, "task": task, "briefing_from_steps": True}
     if select:
         metadata["select"] = list(select)
     if select_members:
         metadata["select_members"] = dict(select_members)
+    if select_stage:
+        metadata["select_stage"] = dict(select_stage)
     return {"id": step_id, "name": name, "type": "agent", "metadata": metadata}
 
 
@@ -103,10 +107,11 @@ def play(
     write_actions: list[dict[str, Any]] | None = None,
     select: list[str] | None = None,
     select_members: dict[str, str] | None = None,
+    select_stage: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     steps = list(evidence_steps or [])
     steps.append(agent_step(f"{key}-analyze", f"{name} analysis", agent_seed, task,
-                            select=select, select_members=select_members))
+                            select=select, select_members=select_members, select_stage=select_stage))
     steps.extend(action_steps_after or [])
     return {
         "key": key,

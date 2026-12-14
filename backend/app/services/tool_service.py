@@ -1152,6 +1152,12 @@ def _exec_hubspot_pipelines_list(ctx: ToolContext, params: dict[str, Any]) -> No
         payload = {"pipelines": data}
     if result_url:
         payload["result_url"] = result_url
+    from app.connectors.hubspot_evidence import stage_catalog
+
+    # crm.pipeline.stages.read: stage identity, closed state and order in vendor-neutral fields, with
+    # the connection this read ran on, so a stage guard never reads HubSpot's own field names.
+    payload["stage_catalog"] = {"vendor": "hubspot", "connector_id": cid,
+                                "pipelines": stage_catalog(data)}
     try:
         from app.services.intelligence_pack_tools import emit_pack_source_notification
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from typing import Any
 
 from app.config import Settings
@@ -759,13 +760,106 @@ def _only_json_object(text: str) -> dict[str, Any] | None:
     return found[0] if len(found) == 1 else None
 
 
-def _analysis_selection(step_def: dict[str, Any], output: Any, step_outputs: dict[str, Any] | None) -> dict[str, Any]:
+def _stage_guard_spec(step_def: dict[str, Any]) -> dict[str, str] | None:
+    """The Play's declared stage guard (``select_stage``): which selected object carries the stage and
+    pipeline keys, and which read of this run vouches for them. None when the step declares none."""
+    metadata = step_def.get("metadata") if isinstance(step_def.get("metadata"), dict) else {}
+    spec = metadata.get("select_stage")
+    if not isinstance(spec, dict):
+        return None
+    out = {k: str(spec.get(k) or "").strip() for k in ("field", "stage", "pipeline", "read")}
+    return out if all(out.values()) else {**out, "invalid": "1"}
+
+
+def _stage_guard_verdict(
+    spec: dict[str, str],
+    selection: dict[str, Any],
+    step_outputs: dict[str, Any] | None,
+    connector_for: Callable[[str], str | None] | None,
+) -> dict[str, Any]:
+    """Whether the selected stage is one this run's stage read returned as open, in the selected
+    pipeline, on the connection the write resolves to (owner, #638 7686605693).
+
+    Reads only the read's vendor-neutral ``stage_catalog``. Nothing is inferred: a stage whose closed
+    state is unknown is not open, no pipeline is defaulted, and an absent or failed read, another
+    connection, a missing pipeline, an unknown pipeline, a stage outside it or a closed stage all
+    refuse. The verdict is evidence only; the caller drops the field so the write's unresolved-input
+    refusal stops the run before the approval and any write.
+    """
+    def verdict(reason: str, **detail: Any) -> dict[str, Any]:
+        return {"field": spec.get("field"), "read": spec.get("read"), "verdict": reason, **detail}
+
+    if spec.get("invalid"):
+        return verdict("guard_misdeclared")
+    read = (step_outputs or {}).get(spec["read"])
+    catalog = read.get("stage_catalog") if isinstance(read, dict) else None
+    if not isinstance(catalog, dict) or not isinstance(catalog.get("pipelines"), list):
+        return verdict("stage_read_missing")
+    connector = str(catalog.get("connector_id") or "").strip()
+    vendor = str(catalog.get("vendor") or "").strip()
+    if not connector or not vendor:
+        return verdict("stage_read_connection_unknown")
+    write_connector = connector_for(vendor) if connector_for else None
+    if not write_connector or str(write_connector) != connector:
+        return verdict("stage_read_other_connection", connector_id=connector)
+    pipelines = [p for p in catalog["pipelines"] if isinstance(p, dict) and str(p.get("id") or "").strip()]
+    if not pipelines:
+        return verdict("no_pipelines", connector_id=connector)
+    chosen = selection.get(spec["field"])
+    if not isinstance(chosen, dict):
+        return verdict("selection_missing", connector_id=connector)
+    stage, pipeline = str(chosen.get(spec["stage"]) or "").strip(), str(chosen.get(spec["pipeline"]) or "").strip()
+    if not pipeline:
+        return verdict("pipeline_ambiguous" if len(pipelines) > 1 else "pipeline_missing", connector_id=connector)
+    if not stage:
+        return verdict("stage_missing", connector_id=connector, pipeline=pipeline)
+    match = next((p for p in pipelines if str(p["id"]).strip() == pipeline), None)
+    if match is None:
+        return verdict("pipeline_not_read", connector_id=connector, pipeline=pipeline, stage=stage)
+    found = next((st for st in match.get("stages") or []
+                  if isinstance(st, dict) and str(st.get("id") or "").strip() == stage), None)
+    if found is None:
+        return verdict("stage_not_in_pipeline", connector_id=connector, pipeline=pipeline, stage=stage)
+    if found.get("is_closed") is True:
+        return verdict("stage_closed", connector_id=connector, pipeline=pipeline, stage=stage)
+    if found.get("is_closed") is not False:
+        return verdict("stage_open_state_unknown", connector_id=connector, pipeline=pipeline, stage=stage)
+    return verdict("accepted", connector_id=connector, pipeline=pipeline, stage=stage)
+
+
+def _analysis_selection(
+    step_def: dict[str, Any],
+    output: Any,
+    step_outputs: dict[str, Any] | None,
+    connector_for: Callable[[str], str | None] | None = None,
+) -> dict[str, Any]:
     """The declared fields the analysis selected, from the one JSON object in its answer.
 
     A field bound to a read (``select_members``) is kept only when its value is a record id that
-    read returned in this run, so a write can target only a record the run itself read. Anything
-    missing or not a member is left out; the write's unresolved-input refusal then stops the run.
+    read returned in this run, so a write can target only a record the run itself read. A field
+    under a declared stage guard (``select_stage``) is kept only when the guard accepts it. Anything
+    missing, not a member or refused is left out; the write's unresolved-input refusal then stops the run.
     """
+    return _analysis_selection_and_guard(step_def, output, step_outputs, connector_for)[0]
+
+
+def _analysis_selection_and_guard(
+    step_def: dict[str, Any],
+    output: Any,
+    step_outputs: dict[str, Any] | None,
+    connector_for: Callable[[str], str | None] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    selection = _member_selection(step_def, output, step_outputs)
+    spec = _stage_guard_spec(step_def)
+    if spec is None:
+        return selection, None
+    guard = _stage_guard_verdict(spec, selection, step_outputs, connector_for)
+    if guard["verdict"] != "accepted":
+        selection.pop(spec.get("field") or "", None)
+    return selection, guard
+
+
+def _member_selection(step_def: dict[str, Any], output: Any, step_outputs: dict[str, Any] | None) -> dict[str, Any]:
     fields, members = _selection_fields(step_def)
     source = output if isinstance(output, dict) else {}
     texts = [source.get("receiver_output"), source.get("source_output"), source]
@@ -784,6 +878,24 @@ def _analysis_selection(step_def: dict[str, Any], output: Any, step_outputs: dic
     return selection
 
 
+def _run_connector_for(context: StepContext) -> Callable[[str], str | None]:
+    """The connection a capability step of this run resolves to for a vendor: the environment's active
+    connector of that type, as the provider executors resolve it when a step pins none (Play steps pin none)."""
+    def resolve(vendor: str) -> str | None:
+        if context.client is None:
+            return None
+        from app.connectors.repository import get_connector_by_type
+
+        try:
+            row = get_connector_by_type(context.client, context.org_id, vendor,
+                                        environment_name=context.environment_name)
+        except Exception:  # noqa: BLE001
+            return None
+        return str(row["id"]) if isinstance(row, dict) and row.get("id") else None
+
+    return resolve
+
+
 def _with_selection_instruction(step_def: dict[str, Any]) -> dict[str, Any]:
     fields, members = _selection_fields(step_def)
     if not fields:
@@ -792,6 +904,11 @@ def _with_selection_instruction(step_def: dict[str, Any]) -> dict[str, Any]:
     note = (f"\n\nEnd your answer with one JSON object with exactly these keys: {', '.join(fields)}.")
     if members:
         note += " Use only record ids that appear in the records read earlier in this run."
+    guard = _stage_guard_spec(step_def)
+    if guard and not guard.get("invalid"):
+        note += (f" In {guard['field']}, set {guard['pipeline']} to a pipeline id and {guard['stage']} to the id "
+                 "of a stage the pipeline stages read earlier in this run lists as open (is_closed false) in "
+                 "that pipeline.")
     metadata["task"] = f"{metadata.get('task') or ''}{note}"
     return {**step_def, "metadata": metadata}
 
@@ -881,7 +998,11 @@ class AgentStepHandler(StepHandler):
         except Exception:  # noqa: BLE001
             pass
         if _selection_fields(step_def)[0] and isinstance(output, dict):
-            output = {**output, "selection": _analysis_selection(step_def, output, context.step_outputs)}
+            selection, guard = _analysis_selection_and_guard(
+                step_def, output, context.step_outputs, _run_connector_for(context))
+            output = {**output, "selection": selection}
+            if guard is not None:
+                output["selection_guard"] = guard
         return _truncate_output_snapshot(output)
 
 
