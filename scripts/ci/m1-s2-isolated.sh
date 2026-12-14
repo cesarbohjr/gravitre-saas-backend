@@ -307,21 +307,27 @@ start=$(denied_count)
     as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend"
 ) >"$scratch/private-seed.log" 2>&1
 after_seed_dns=$(dns_count)
-phase=run_canonical_control
-status=0
-(
-    cd "$scratch/src/backend"
-    as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
-        NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=N \
-        OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
-        S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
-        S2_EVIDENCE="$scratch/home/canonical-control.json" \
-        "$scratch/venv/bin/python" "$driver"
-) >"$scratch/private-canonical.log" 2>&1 || status=$?
-"$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" driver-diagnostic \
-    "$scratch/private-canonical.log" >"$scratch/private-canonical-diagnostic.json"
-sudo install -m 600 -o "$service" "$scratch/private-canonical-diagnostic.json" "$scratch/home/canonical-diagnostic.json"
+phase=run_canonical_pair
+run_n() {
+    local arm="$1" status=0
+    shift
+    (
+        cd "$scratch/src/backend"
+        as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
+            NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
+            S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=N \
+            OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
+            S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
+            S2_EVIDENCE="$scratch/home/$arm.json" "$@" "$scratch/venv/bin/python" "$driver"
+    ) >"$scratch/private-$arm.log" 2>&1 || status=$?
+    as_fixture bash -c 'printf "%d\n" "$1" >"$2"' _ "$status" "$scratch/home/$arm.exit"
+}
+run_n control
+# Follow the grader's paired control contract. A missing/failed control is no recovery verdict.
+if [[ -s "$scratch/home/control.json" ]] && as_fixture "$scratch/venv/bin/python" -I \
+    "$scratch/m1-s2-evidence.py" control-ready "$scratch/home/control.json" "$M1_CANDIDATE"; then
+    run_n recovered S2_KILL_MID_WRITE=1 S2_CONTROL_EVIDENCE="$scratch/home/control.json"
+fi
 end=$(denied_count)
 end_dns=$(dns_count)
 test "$end" -ge "$start"
@@ -331,11 +337,11 @@ kill -0 "$proxy_pid"
 phase=reduce_evidence
 # Raw files are never uploaded. Reducer emits IDs/counts/booleans/fixed labels only.
 sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
-    "$scratch/m1-s2-evidence.py" reduce-canonical-control "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" "$status" \
+    "$scratch/m1-s2-evidence.py" reduce-forecast-pair "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
     "$((end-start))" "$scratch/proxy-requests" "$((after_seed_dns-before_seed_dns))" \
     "$((end_dns-after_seed_dns))" "$((postprobe_total-start_probe_total))" "$((postprobe_dns-preprobe_dns))" >"$scratch/result.json"
 test -s "$scratch/result.json"
 mv "$scratch/result.json" "$out/result.json"
 phase=check_result
 cat "$out/result.json"
-python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not d["graded_through_approval"])' "$out/result.json"
+python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not d["paired_recovery_proven"])' "$out/result.json"

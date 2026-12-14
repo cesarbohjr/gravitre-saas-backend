@@ -46,7 +46,15 @@ def arm(ev, sha, recovered):
               and outcome.get("status") == "completed" and outcome.get("engine_finalized") is True
               and outcome.get("provider_writes") == 1 and outcome.get("receipts") == ["completed"]
               and n_control and (recovered_ok if recovered else not restart))
+    statuses = {"completed", "failed", "partial_success", "flagged_for_review",
+                "verification_inconclusive", "awaiting_approval", "running", "queued", "cancelled"}
+    reasons = outcome.get("reasons") or []
+    gate = ev.get("in_run_gate") or {}
     return {"record_present": bool(ev), "source_match": ev.get("backend_sha") == sha,
+            "run_status": outcome.get("status") if outcome.get("status") in statuses else "not_recorded",
+            "finalized": outcome.get("engine_finalized") is True,
+            "batch_review_flag": any(isinstance(v, str) and "batch_degeneracy:" in v for v in reasons),
+            "readback": (gate.get("readback") or {}).get("pass") is True,
             "steps": {n: s if s in ("done", "failed", "not_reached") else "not_reached" for n, s in phase.items()},
             "approval_request_proof": f4 if f4 in ("PASS", "FAIL", "NOT_RUN") else "NOT_RUN",
             "completed": outcome.get("status") == "completed",
@@ -512,6 +520,43 @@ def reduce_canonical_control(root, sha, tree, bootstrap, process_code, denied, t
     }
 
 
+def scoped_n_arm(ev, sha, recovered):
+    passed = arm(ev, sha, recovered)["arm_pass"]
+    gate = ev.get("in_run_gate") or {}
+    research = ev.get("research") or {}
+    return bool(passed and gate.get("same_as_run_approved") is True
+                and gate.get("stand_in_mechanics") == "PASS"
+                and research.get("approved_workflow_name") == "Forecast Hygiene")
+
+
+def reduce_forecast_pair(root, sha, tree, bootstrap, denied, trace_path,
+                         seed_dns, journey_dns, unproxied_packets, unproxied_dns):
+    root = Path(root)
+    normal, crash = [read(root / (arm_name + ".json")) for arm_name in ("control", "recovered")]
+    exits = []
+    for name in ("control", "recovered"):
+        try:
+            exits.append(int((root / (name + ".exit")).read_text()))
+        except (OSError, ValueError):
+            exits.append(None)
+    trace = proxy_summary(trace_path, normal, crash)
+    trace.update(seed_blocked_dns_packets=int(seed_dns), journey_blocked_dns_packets=int(journey_dns),
+                 unproxied_probe_blocked_packets=int(unproxied_packets),
+                 unproxied_probe_blocked_dns_packets=int(unproxied_dns))
+    control_pass = scoped_n_arm(normal, sha, False)
+    crash_pass = scoped_n_arm(crash, sha, True)
+    control_id = (normal.get("gated_run_outcome") or {}).get("run_id")
+    crash_id = (crash.get("gated_run_outcome") or {}).get("run_id")
+    distinct_runs = bool(control_id and crash_id and control_id != crash_id)
+    valid_trace = trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0 and int(denied) == 0
+    return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "Case N same-run paired inline recovery",
+            "control": arm(normal, sha, False), "recovered": arm(crash, sha, True),
+            "egress_trace": trace, "exit_codes": exits, "distinct_runs": distinct_runs,
+            "paired_recovery_proven": control_pass and crash_pass and distinct_runs and valid_trace
+                                      and all(code in (0, 2) for code in exits),
+            "later_measurement_and_learning": "NOT_RUN", "m1_certified": False}
+
+
 if __name__ == "__main__":
     action, *args = sys.argv[1:]
     if action == "seed":
@@ -520,6 +565,10 @@ if __name__ == "__main__":
         print(json.dumps(early_driver_diagnostic(*args), sort_keys=True))
     elif action == "deny-proxy":
         deny_proxy(*args)
+    elif action == "control-ready":
+        sys.exit(not scoped_n_arm(read(Path(args[0])), args[1], False))
+    elif action == "reduce-forecast-pair":
+        print(json.dumps(reduce_forecast_pair(*args), sort_keys=True))
     elif action == "reduce-canonical-control":
         print(json.dumps(reduce_canonical_control(*args), sort_keys=True))
     elif action == "reduce-positive-writes":

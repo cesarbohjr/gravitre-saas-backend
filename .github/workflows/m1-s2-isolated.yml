@@ -1,4 +1,4 @@
-name: M1 S2 same-run Forecast Hygiene approval
+name: M1 S2 Forecast Hygiene write and inline recovery
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: dc0685791988cee3ea7f38516af69577fe624a7f
-      M1_TREE: 0c7eb72943ddcb9d081876289765811c7d5e0977
+      M1_CANDIDATE: 22dcd16612707693974701d84fe89e76e2274c4a
+      M1_TREE: 0bd076f03a0271dc5388eea1aa9b603d37daaa60
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-canonical-approval
+          name: m1-s2-forecast-inline-recovery
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
