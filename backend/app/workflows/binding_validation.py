@@ -543,7 +543,9 @@ def validate_bindings(
         stage_guard = metadata.get("select_stage")
         if isinstance(stage_guard, dict):
             read_id = str(stage_guard.get("read") or "").strip()
-            missing = [k for k in ("field", "stage", "pipeline", "read") if not str(stage_guard.get(k) or "").strip()]
+            write_id = str(stage_guard.get("write") or "").strip()
+            missing = [k for k in ("field", "stage", "pipeline", "read", "write")
+                       if not str(stage_guard.get(k) or "").strip()]
             if missing:
                 errors.append(BindingError(code="binding.select_stage_incomplete",
                                            message=f"step {step_id!r} select_stage lacks {', '.join(missing)}",
@@ -556,6 +558,15 @@ def validate_bindings(
                 errors.append(BindingError(code="binding.select_stage_not_upstream",
                                            message=f"step {step_id!r} select_stage read {read_id!r} is not upstream "
                                                    "of this step",
+                                           step_id=step_id, param="select_stage"))
+            elif write_id not in step_ids:
+                errors.append(BindingError(code="binding.select_stage_write_unknown",
+                                           message=f"step {step_id!r} select_stage write {write_id!r} does not exist",
+                                           step_id=step_id, param="select_stage"))
+            elif step_id not in (upstream.get(write_id) or set()):
+                errors.append(BindingError(code="binding.select_stage_write_not_downstream",
+                                           message=f"step {step_id!r} select_stage write {write_id!r} does not run "
+                                                   "after this step",
                                            step_id=step_id, param="select_stage"))
 
     return BindingValidationResult(errors=errors)

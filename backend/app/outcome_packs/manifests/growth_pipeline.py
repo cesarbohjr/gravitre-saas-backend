@@ -639,7 +639,7 @@ PLAYS: list[dict[str, Any]] = [
         ],
         select=["properties"],
         select_stage={"field": "properties", "pipeline": "pipeline", "stage": "dealstage",
-                      "read": "read-pipeline-stages"},
+                      "read": "read-pipeline-stages", "write": "create-opportunity"},
         capability_groups=[["crm.meeting.read"], ["crm.pipeline.stages.read"], ["crm.deal.create"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
         write_actions=[{"capability": "crm.deal.create", "approval": "always"}],

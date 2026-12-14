@@ -23,7 +23,7 @@ from app.connectors.hubspot_evidence import stage_catalog
 from app.marketplace.pack_prewiring import definition_with_sequential_graph
 from app.outcome_packs.manifests import growth_pipeline
 from app.services import tool_service
-from app.services.capability_availability import invoke_capability_with_fallback
+from app.services.capability_availability import Block, invoke_capability_with_fallback
 from app.services.tool_types import NormalizedResult, ToolValidationError
 from app.workflows import handlers
 from app.workflows.binding_validation import validate_bindings
@@ -66,12 +66,26 @@ def _answer(properties):
     return {"answer": f"Proposed opportunity.\n{json.dumps({'properties': properties})}"}
 
 
-def _guard(properties, read, write_connector=CONN):
+def _write_for(connected=("hubspot",), plan_vendors=None, write_connector=CONN, blocks=()):
+    """The guard's write resolver over the real ``_write_resolution``: the Play's own write step config,
+    the connected CRMs, the plan's preferred vendor and the environment connection per vendor."""
+    configs = {s["id"]: s["config"] for s in PLAY["workflow_steps"] if s.get("config")}
+
+    def resolve(step_id):
+        if step_id not in configs:
+            return {"reason": "write_step_missing"}
+        return handlers._write_resolution(configs[step_id], connected=list(connected), blocks=list(blocks),
+                                          plan_vendors=plan_vendors or {},
+                                          connector_for=lambda v: write_connector if v == "hubspot" else f"conn-{v}")
+    return resolve
+
+
+def _guard(properties, read, write_connector=CONN, **write):
     outputs = {"read-meeting-context": {"results": [{"id": "M-1"}]}}
     if read is not None:
         outputs["read-pipeline-stages"] = read
     return handlers._analysis_selection_and_guard(ANALYZE, _answer(properties), outputs,
-                                                  lambda vendor: write_connector if vendor == "hubspot" else None)
+                                                  _write_for(write_connector=write_connector, **write))
 
 
 OPEN = {"dealname": "Acme expansion", "pipeline": "default", "dealstage": "appointmentscheduled"}
@@ -126,6 +140,70 @@ def test_an_authorized_open_stage_is_kept():
                      "connector_id": CONN, "pipeline": "default", "stage": "appointmentscheduled"}
 
 
+@pytest.mark.parametrize(("write", "verdict"), [
+    # HubSpot and Salesforce connected, the create steered to Salesforce: a HubSpot stage is refused.
+    ({"connected": ("hubspot", "salesforce"), "plan_vendors": {"crm.deal.create": "salesforce"}},
+     "write_other_vendor"),
+    # Both connected and no preference: the write is ambiguous, so nothing is guessed.
+    ({"connected": ("hubspot", "salesforce")}, "write_unresolved"),
+    # Preferring HubSpot, but a capability write may fall back to Salesforce: refused.
+    ({"connected": ("hubspot", "salesforce"), "plan_vendors": {"crm.deal.create": "hubspot"}},
+     "write_other_vendor"),
+    # Only Salesforce can take the write (HubSpot not connected for it): refused.
+    ({"connected": ("salesforce",)}, "write_other_vendor"),
+    # No CRM can take the write.
+    ({"connected": ()}, "write_unresolved"),
+])
+def test_the_write_must_resolve_to_the_stage_read_s_vendor_and_connection(write, verdict):
+    selection, guard = _guard(OPEN, _read(), **write)
+    assert guard["verdict"] == verdict and guard["write_step"] == "create-opportunity"
+    assert "properties" not in selection
+
+
+def test_a_guard_naming_a_write_step_the_run_does_not_have_refuses():
+    step = {**ANALYZE, "metadata": {**ANALYZE["metadata"],
+                                    "select_stage": {**ANALYZE["metadata"]["select_stage"], "write": "nope"}}}
+    outputs = {"read-pipeline-stages": _read()}
+    selection, guard = handlers._analysis_selection_and_guard(step, _answer(OPEN), outputs, _write_for())
+    assert guard["verdict"] == "write_step_missing" and "properties" not in selection
+
+
+def test_the_write_resolution_follows_the_dispatch_rules():
+    config = next(s["config"] for s in PLAY["workflow_steps"] if s["id"] == "create-opportunity")
+    one = handlers._write_resolution(config, connected=["hubspot"], blocks=[], plan_vendors={},
+                                     connector_for=lambda v: CONN)
+    assert one == {"vendor": "hubspot", "vendors": ["hubspot"], "connector_id": CONN}
+    blocked = Block(vendor="salesforce", action="*", state="plan_limit", reason=None, expires_at=None)
+    only_hs = handlers._write_resolution(config, connected=["hubspot", "salesforce"], blocks=[blocked],
+                                         plan_vendors={}, connector_for=lambda v: CONN)
+    assert only_hs["vendor"] == "hubspot" and only_hs["vendors"] == ["hubspot"]  # a blocked vendor is not tried
+    pinned = handlers._write_resolution({**config, "params": {"connector_id": "conn-pinned"}}, connected=["hubspot"],
+                                        blocks=[], plan_vendors={}, connector_for=lambda v: CONN)
+    assert pinned["connector_id"] == "conn-pinned"
+    concrete = handlers._write_resolution({"action": "hubspot.deals.create"}, connected=[], blocks=[],
+                                          plan_vendors={}, connector_for=lambda v: CONN)
+    assert concrete == {"vendor": "hubspot", "vendors": ["hubspot"], "connector_id": CONN}
+
+
+def test_the_runtime_resolver_reads_the_write_step_from_the_run_s_definition(monkeypatch):
+    definition = definition_with_sequential_graph(PLAY["workflow_steps"])
+    monkeypatch.setattr("app.services.canvas_write_gate.load_run_for_write_gate",
+                        lambda *_a: {"definition_snapshot": definition})
+    monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
+    registry = SimpleNamespace(list_connected_integrations=lambda *_a, **_k: ["hubspot", "salesforce"])
+    monkeypatch.setattr("app.services.tool_registry.get_tool_registry", lambda: registry)
+    monkeypatch.setattr("app.connectors.repository.get_connector_by_type",
+                        lambda _c, _o, vendor, environment_name=None: {"id": f"conn-{vendor}"})
+    ctx = SimpleNamespace(client=object(), org_id="org-1", run_id="run-1", environment_name="production",
+                          parameters={"play": {"capability_vendors": {"crm.deal.create": "salesforce"}}})
+    resolve = handlers._run_write_resolver(ctx)
+    assert resolve("create-opportunity")["vendor"] == "salesforce"
+    assert resolve("no-such-step") == {"reason": "write_step_missing"}
+    monkeypatch.setattr("app.services.capability_availability.load_blocks",
+                        lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("unreadable")))
+    assert resolve("create-opportunity") == {"reason": "write_unresolved"}  # refusals unreadable: refuse
+
+
 @pytest.mark.parametrize(("properties", "read", "write_connector", "verdict"), [
     ({**OPEN, "dealstage": "closedwon"}, _read(), CONN, "stage_closed"),
     ({**OPEN, "dealstage": "closedlost"}, _read(), CONN, "stage_closed"),
@@ -143,7 +221,7 @@ def test_an_authorized_open_stage_is_kept():
     (OPEN, {"results": []}, CONN, "stage_read_missing"),                              # no vendor-neutral catalog
     (OPEN, _read({"results": []}), CONN, "no_pipelines"),
     (OPEN, _read(connector="conn-other"), CONN, "stage_read_other_connection"),
-    (OPEN, _read(), None, "stage_read_other_connection"),                             # write resolves nowhere
+    (OPEN, _read(), None, "stage_read_other_connection"),                             # no write connection
     (OPEN, _read(connector=""), CONN, "stage_read_connection_unknown"),
 ])
 def test_anything_but_an_open_stage_read_on_the_write_s_connection_drops_the_selection(
@@ -155,7 +233,7 @@ def test_anything_but_an_open_stage_read_on_the_write_s_connection_drops_the_sel
 
 def test_a_misdeclared_guard_refuses_rather_than_passing():
     step = {**ANALYZE, "metadata": {**ANALYZE["metadata"], "select_stage": {"field": "properties", "read": "x"}}}
-    selection, guard = handlers._analysis_selection_and_guard(step, _answer(OPEN), {"x": _read()}, lambda v: CONN)
+    selection, guard = handlers._analysis_selection_and_guard(step, _answer(OPEN), {"x": _read()}, _write_for())
     assert guard["verdict"] == "guard_misdeclared" and "properties" not in selection
 
 
@@ -172,7 +250,8 @@ def test_the_play_declares_the_guard_and_the_read_runs_before_the_analysis():
     read = PLAY["workflow_steps"][ids.index("read-pipeline-stages")]
     assert read["config"]["action"] == "capability.crm.pipeline.stages.read" and read["config"]["require_records"]
     assert ANALYZE["metadata"]["select_stage"] == {"field": "properties", "pipeline": "pipeline",
-                                                   "stage": "dealstage", "read": "read-pipeline-stages"}
+                                                   "stage": "dealstage", "read": "read-pipeline-stages",
+                                                   "write": "create-opportunity"}
     assert "is_closed false" in handlers._with_selection_instruction(ANALYZE)["metadata"]["task"]
 
 
@@ -180,6 +259,9 @@ def test_the_play_declares_the_guard_and_the_read_runs_before_the_analysis():
     ({"read": "no-such-step"}, "binding.select_stage_unknown"),
     ({"read": "create-opportunity"}, "binding.select_stage_not_upstream"),
     ({"stage": ""}, "binding.select_stage_incomplete"),
+    ({"write": ""}, "binding.select_stage_incomplete"),
+    ({"write": "no-such-step"}, "binding.select_stage_write_unknown"),
+    ({"write": "read-pipeline-stages"}, "binding.select_stage_write_not_downstream"),
 ])
 def test_a_guard_naming_no_earlier_read_is_refused_at_save(change, code):
     steps = [dict(s) for s in PLAY["workflow_steps"]]
@@ -197,7 +279,9 @@ _RUNTIME = "app.workflows.execution_engine_runtime"
 
 @pytest.fixture
 def run(monkeypatch):
-    def go(properties, *, vendor="hubspot", pipelines=None, read_connector=CONN, write_connector=CONN):
+    def go(properties, *, vendor="hubspot", pipelines=None, read_connector=CONN, write_connector=CONN,
+           connected=None, plan_vendors=None):
+        connected = list(connected or [vendor])
         calls, ran = [], []
 
         def runtime_handler(step_type):
@@ -212,7 +296,7 @@ def run(monkeypatch):
                         step_def = handlers._step_def_from_config(context.config or {})
                         selection, guard = handlers._analysis_selection_and_guard(
                             step_def, _answer(properties), context.step_outputs,
-                            lambda v: write_connector if v == "hubspot" else None)
+                            _write_for(connected, plan_vendors, write_connector))
                         return {"summary": "analysis", "selection": selection, "selection_guard": guard}
                     return real.execute(context)
 
@@ -232,7 +316,7 @@ def run(monkeypatch):
             if str(action).startswith("capability."):
                 return invoke_capability_with_fallback(
                     SimpleNamespace(client=None, org_id="org-1", settings=None), action,
-                    {**params, "_connected_integrations": [vendor]}, invoke=concrete)
+                    {**params, "_connected_integrations": connected}, invoke=concrete)
             calls.append(action)  # anything else would be the write
             return SimpleNamespace(success=True, action=action, to_step_output=dict)
 
@@ -283,6 +367,8 @@ def test_runtime_an_authorized_open_stage_reaches_the_approval_gate_and_nothing_
     ({**OPEN, "dealstage": "9100"}, {"pipelines": {"results": [*HUBSPOT_PIPELINES["results"], RENEWALS]}}),
     ({**OPEN, "pipeline": "renewals"}, {}),                                        # pipeline not read
     (OPEN, {"read_connector": "conn-other"}),                                      # read on another connection
+    (OPEN, {"connected": ["hubspot", "salesforce"],                                # write steered to Salesforce
+            "plan_vendors": {"crm.deal.create": "salesforce"}}),
 ])
 def test_runtime_a_refused_stage_stops_before_the_approval_gate(run, properties, kwargs):
     status, errors, calls, ran = run(properties, **kwargs)

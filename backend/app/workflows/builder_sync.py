@@ -121,8 +121,9 @@ def _remap_step_references(
             for field, step in members.items()
         }
     stage = metadata.get("select_stage")
-    if isinstance(stage, dict) and isinstance(stage.get("read"), str):
-        metadata["select_stage"] = {**stage, "read": node_ids.get(stage["read"], stage["read"])}
+    if isinstance(stage, dict):
+        metadata["select_stage"] = {**stage, **{k: node_ids.get(stage[k], stage[k]) for k in ("read", "write")
+                                                if isinstance(stage.get(k), str)}}
     return config, metadata
 
 
