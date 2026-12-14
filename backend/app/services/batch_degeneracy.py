@@ -189,6 +189,24 @@ def batch_class_for_action(invoke_action: str | None) -> str:
     return "default"
 
 
+# The last segment of a connector action that only reads stored provider records.
+_READ_VERBS = frozenset({"get", "list", "search", "read", "fetch", "query", "lookup", "find", "retrieve", "count"})
+
+
+def degeneracy_applies_to_action(invoke_action: str | None) -> bool:
+    """Whether a step's output is a produced batch that should vary (write, enrichment, list
+    population, generation). Only a known pure provider read is exempt; an absent or
+    unrecognized action is still assessed."""
+    action = str(invoke_action or "").strip().lower()
+    if not action or batch_class_for_action(action) != "default":
+        return True
+    from app.services.connector_outcome_effects import is_mutating_action
+
+    if is_mutating_action(action):
+        return True
+    return action.rsplit(".", 1)[-1] not in _READ_VERBS
+
+
 def _normalize_value(value: Any) -> str | None:
     if value is None:
         return ""

@@ -351,21 +351,12 @@ def apply_connector_run_honesty(
 
     # Phase 4 — batch degeneracy across step snapshots / output refs.
     try:
-        from app.services.batch_degeneracy import apply_batch_degeneracy_to_status
+        from app.services.batch_degeneracy import (
+            apply_batch_degeneracy_to_status,
+            degeneracy_applies_to_action,
+        )
 
-        payloads: list[Any] = []
-        for ref in output_refs or []:
-            if isinstance(ref, dict):
-                payloads.append(ref)
-                nested = ref.get("structured") or ref.get("data") or ref.get("result")
-                if nested is not None:
-                    payloads.append(nested)
-        for step in step_rows or []:
-            if isinstance(step, dict):
-                snap = step.get("output_snapshot")
-                if isinstance(snap, dict):
-                    payloads.append(snap)
-        invoke = next(
+        fallback = next(
             (
                 str(ref.get("invoke_action") or "")
                 for ref in (output_refs or [])
@@ -373,7 +364,25 @@ def apply_connector_run_honesty(
             ),
             None,
         )
-        for payload in payloads:
+        # Each payload is judged under its own step's action. A provider read returns stored
+        # records, whose shared values (archived=false, one pipeline) are not a degenerate
+        # output, so read outputs are not assessed (#638 7683533657).
+        payloads: list[tuple[Any, str | None]] = []
+        for ref in output_refs or []:
+            if isinstance(ref, dict):
+                action = str(ref.get("invoke_action") or "") or fallback
+                payloads.append((ref, action))
+                nested = ref.get("structured") or ref.get("data") or ref.get("result")
+                if nested is not None:
+                    payloads.append((nested, action))
+        for step in step_rows or []:
+            if isinstance(step, dict):
+                snap = step.get("output_snapshot")
+                if isinstance(snap, dict):
+                    payloads.append((snap, str(snap.get("invoke_action") or "") or fallback))
+        for payload, invoke in payloads:
+            if not degeneracy_applies_to_action(invoke):
+                continue
             flagged_status, deg = apply_batch_degeneracy_to_status(
                 status=coerced,
                 invoke_action=invoke,
