@@ -129,3 +129,104 @@ def test_workflow_step_compiles_f1_read(monkeypatch):
     assert action == "hubspot.contacts.search"
     assert isinstance(ctx.preflight_result, PreflightResult) and ctx.preflight_result.ok
     assert params["query"] == "Ada"
+
+
+def _capability_step(monkeypatch, alternatives, invoke, params=None):
+    """Run a canvas capability step through the real capability fallback loop."""
+    from app.services import capability_availability as cap
+    from app.workflows import handlers
+
+    monkeypatch.setattr(handlers, "invoke_tool", invoke)
+    monkeypatch.setattr(handlers, "tool_context_from_step", lambda _c: _ctx())
+    monkeypatch.setattr(cap, "_connected_hint", lambda *_a, **_k: ["hubspot", "salesforce"])
+    monkeypatch.setattr(cap, "load_blocks", lambda *_a, **_k: [])
+    monkeypatch.setattr(cap, "ordered_alternatives", lambda *_a, **_k: (list(alternatives), []))
+    monkeypatch.setattr(cap, "record_unavailable", lambda *_a, **_k: None)
+    step = MagicMock()
+    step.config = {}
+    step.parameters = {}
+    with patch("app.services.read_preflight.resolve_resource", return_value=_portal()):
+        return handlers._invoke_canvas_registered_tool(
+            step, "capability.crm.pipeline.read", dict(params or {"max_records": 2000})
+        )
+
+
+def test_capability_step_compiles_the_concrete_provider_read(monkeypatch):
+    """S2 3b: the proof is sealed for the provider action dispatched, not the capability name."""
+    calls: list = []
+
+    def _fake_invoke(ctx, action, params):
+        calls.append((ctx, action, params))
+        return NormalizedResult(success=True, action=action)
+
+    result = _capability_step(monkeypatch, [("hubspot", "hubspot.deals.search")], _fake_invoke)
+    assert result.success
+    assert len(calls) == 1
+    ctx, action, params = calls[0]
+    assert action == "hubspot.deals.search"
+    assert isinstance(ctx.preflight_result, PreflightResult) and ctx.preflight_result.ok
+    assert ctx.preflight_result.action_key == "hubspot.deals.search"
+    assert params["max_records"] == 2000
+    assert params["_capability_resolved_from"] == "crm.pipeline.read"
+    assert params["_capability_resolved_vendor"] == "hubspot"
+
+
+def test_capability_fallback_compiles_each_provider_read(monkeypatch):
+    calls: list = []
+
+    def _fake_invoke(ctx, action, params):
+        calls.append((ctx.preflight_result, action))
+        if action == "hubspot.deals.search":
+            return NormalizedResult(success=False, action=action, error_code="RATE_LIMITED",
+                                    error_message="rate limited")
+        return NormalizedResult(success=True, action=action)
+
+    _capability_step(
+        monkeypatch,
+        [("hubspot", "hubspot.deals.search"), ("salesforce", "salesforce.opportunities.search")],
+        _fake_invoke,
+    )
+    assert [a for _p, a in calls] == ["hubspot.deals.search", "salesforce.opportunities.search"]
+    first_proof = calls[0][0]
+    assert isinstance(first_proof, PreflightResult) and first_proof.action_key == "hubspot.deals.search"
+    for proof, action in calls[1:]:
+        # A later provider never reuses the first provider's proof.
+        assert proof is not first_proof
+        assert proof is None or proof.action_key == action
+
+
+def test_the_spine_still_refuses_an_uncompiled_provider_read():
+    """Enforcement is unchanged: a provider F1 read with no bound proof is refused."""
+    from app.services.read_preflight import enforce_invoke_preflight
+
+    with pytest.raises(ToolValidationError) as exc:
+        enforce_invoke_preflight(_ctx(), "hubspot.deals.search", {"limit": 5})
+    assert exc.value.code == "PREFLIGHT_REQUIRED"
+
+
+def test_a_deal_search_with_no_criteria_and_no_census_is_still_a_wrong_sibling(monkeypatch):
+    """The census counts as criteria; a bare page of search results still does not."""
+    calls: list = []
+    result = _capability_step(
+        monkeypatch, [("hubspot", "hubspot.deals.search")],
+        lambda ctx, action, params: calls.append(action), params={"limit": 5},
+    )
+    assert calls == []
+    assert result.success is False and result.error_code == "WRONG_SIBLING_ACTION"
+
+
+@pytest.mark.parametrize("invalid", [True, 0, -1, 2001, "all", "20000", []])
+def test_unbounded_deal_census_does_not_supply_search_criteria(invalid):
+    from app.services.read_preflight import _has_search_criteria
+
+    assert not _has_search_criteria({"max_records": invalid}, "")
+    assert _has_search_criteria({"max_records": 2000}, "")
+
+
+def test_read_capability_refuses_a_mutating_provider_binding(monkeypatch):
+    from app.workflows import handlers
+
+    monkeypatch.setattr(handlers, "invoke_tool", lambda *_: pytest.fail("unexpected provider invocation"))
+    with pytest.raises(ToolValidationError) as exc:
+        handlers._compiled_provider_read("", None)(_ctx(), "hubspot.deals.update", {})
+    assert exc.value.code == "READ_CAPABILITY_WRITE_BINDING"

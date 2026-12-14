@@ -194,9 +194,38 @@ def _invoke_canvas_registered_tool(
         return blocked
     from app.services.write_authority import write_authority
 
+    from app.capability_ontology.registry import get_capability
+    from app.services.capability_availability import invoke_capability_with_fallback
+
+    definition = get_capability(str(action).removeprefix("capability."))
     # Every canvas write step passed _enforce_canvas_write_authority (approved run).
     with write_authority("run", str(context.run_id or "")):
+        if definition is not None and definition.kind == "read":
+            # Compile the provider's read after resolution. A proof for one
+            # concrete action must never authorize its fallback.
+            return invoke_capability_with_fallback(
+                tool_ctx, action, bound, invoke=_compiled_provider_read(intent_text, task_state),
+            )
         return invoke_tool(tool_ctx, action, bound)
+
+
+def _compiled_provider_read(intent_text: str, task_state: dict[str, Any] | None):
+    from app.services.catalog_write_authority import invoke_action_requires_write_approval
+    from app.services.sealed_read_execution import bind_read_preflight
+    from app.services.tool_types import ToolValidationError
+
+    def run(ctx: Any, concrete: str, params: dict[str, Any]):
+        if invoke_action_requires_write_approval(concrete):
+            raise ToolValidationError("A read capability cannot dispatch a write", code="READ_CAPABILITY_WRITE_BINDING")
+        markers = {k: params[k] for k in ("_capability_resolved_from", "_capability_resolved_vendor") if k in params}
+        ctx, compiled, blocked = bind_read_preflight(
+            ctx, concrete, params, user_message=intent_text, task_state=task_state,
+        )
+        if blocked is not None:
+            return blocked
+        return invoke_tool(ctx, concrete, {**compiled, **markers})
+
+    return run
 
 
 def _attach_step_verification(
