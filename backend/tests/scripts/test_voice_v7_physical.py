@@ -171,3 +171,112 @@ def test_cli_writes_report_and_exit_code(tmp_path: Path) -> None:
     assert rc == 0
     assert json.loads(out.read_text())["schema"] == v7.SCHEMA
     assert v7.main(["score", "--run", f"desktop:{_passing(tmp_path, 'd2')}"]) == 1
+
+
+# ---------------------------------------------------------------- parity arms
+
+
+def _all_arms(tmp_path: Path, *, skip: tuple[str, ...] = (), slow: str | None = None) -> list[tuple[str, str, str]]:
+    runs = []
+    for arm in v7.ASSISTANTS:
+        if arm in skip:
+            continue
+        for dev in v7.REQUIRED_DEVICES:
+            barge = [320] * 20 if arm == slow else [200] * 18 + [300, 300]
+            runs.append((arm, dev, _device_file(tmp_path, f"{arm}-{dev}", barge, [450] * 5, [4000] * 5)))
+    return runs
+
+
+def _full_metadata(runs: list[tuple[str, str, str]]) -> list[dict[str, str]]:
+    return [{"labels": Path(p).name, **{f: "x" for f in v7.METADATA_FIELDS}} for _, _, p in runs]
+
+
+def test_run_argument_accepts_assistant_and_legacy_forms() -> None:
+    assert v7._parse_run("chatgpt:ios-safari:c.txt") == ("chatgpt", "ios-safari", "c.txt")
+    assert v7._parse_run("desktop:d.txt") == ("desktop", "d.txt")
+    with pytest.raises(Exception, match="ASSISTANT:DEVICE:LABELS"):
+        v7._parse_run("grok:only.txt")
+    with pytest.raises(v7.LabelError, match="unknown assistant"):
+        v7._normalize_run(("gemini", "desktop", "g.txt"))
+
+
+def test_legacy_runs_are_gravitre_and_v7_ignores_competitor_arms(tmp_path: Path) -> None:
+    legacy = [("ios-safari", _passing(tmp_path, "ios")), ("desktop", _passing(tmp_path, "desk"))]
+    slow_comp = _device_file(tmp_path, "grok-slow", [900] * 20, [2000] * 5, [9000] * 5)
+    report = v7.score([*legacy, ("grok", "desktop", slow_comp)], checklist=ALL_DONE)
+    assert report["v7"] == "PASS", report["blockers"]
+    assert report["sources"][0]["assistant"] == "gravitre"
+    assert report["parity"]["tables"]["desktop"]["barge_in_stop"]["arms"]["grok"]["gate"] == "FAIL"
+
+
+def test_missing_competitor_arm_is_not_run_never_parity(tmp_path: Path) -> None:
+    runs = _all_arms(tmp_path, skip=("grok",))
+    report = v7.score(runs, checklist=ALL_DONE, metadata=_full_metadata(runs))
+    par = report["parity"]
+    cell = par["tables"]["ios-safari"]["first_audible"]
+    assert cell["arms"]["grok"]["status"] == "NOT_RUN"
+    assert cell["gravitre_vs"]["grok"] == "NOT_COMPARABLE"
+    assert par["latency_comparison"] == "INCOMPLETE"
+    verdicts = [par["latency_comparison"]] + [
+        v for row in par["tables"].values() for cell in row.values() for v in cell["gravitre_vs"].values()
+    ]
+    assert not any("PARITY" in v for v in verdicts)
+
+
+def test_too_few_samples_in_a_competitor_arm_is_insufficient(tmp_path: Path) -> None:
+    runs = _all_arms(tmp_path, skip=("claude",))
+    few = _device_file(tmp_path, "claude-few", [200] * 19, [450] * 5, [4000] * 5)
+    runs += [("claude", "ios-safari", few), ("claude", "desktop", _passing(tmp_path, "claude-desk"))]
+    report = v7.score(runs, checklist=ALL_DONE, metadata=_full_metadata(runs))
+    cell = report["parity"]["tables"]["ios-safari"]["barge_in_stop"]
+    assert cell["arms"]["claude"]["status"] == "INSUFFICIENT_SAMPLES"
+    assert cell["gravitre_vs"]["claude"] == "NOT_COMPARABLE"
+    assert report["parity"]["latency_comparison"] == "INCOMPLETE"
+
+
+def test_complete_arms_compare_with_the_same_gate(tmp_path: Path) -> None:
+    runs = _all_arms(tmp_path)
+    report = v7.score(runs, checklist=ALL_DONE, metadata=_full_metadata(runs))
+    assert report["parity"]["latency_comparison"] == "GRAVITRE_AT_OR_BETTER_ON_ALL_MEASURED"
+    # same gate, same minimum: every arm's p95 barge-in uses p95 with >= 20 samples
+    for arm in v7.ASSISTANTS:
+        assert report["parity"]["tables"]["desktop"]["barge_in_stop"]["arms"][arm]["n"] == 20
+
+    faster_comp = _all_arms(tmp_path, slow="gravitre")
+    worse = v7.score(faster_comp, checklist=ALL_DONE, metadata=_full_metadata(faster_comp))
+    assert worse["parity"]["latency_comparison"] == "GRAVITRE_WORSE_ON_SOME"
+
+
+def test_missing_run_metadata_keeps_the_comparison_incomplete(tmp_path: Path) -> None:
+    runs = _all_arms(tmp_path)
+    meta = _full_metadata(runs)
+    meta[3]["app_version"] = ""
+    report = v7.score(runs, checklist=ALL_DONE, metadata=meta)
+    assert report["parity"]["latency_comparison"] == "INCOMPLETE"
+    assert any("app_version" in gap for gap in report["parity"]["metadata_gaps"])
+
+
+def test_cli_writes_markdown_tables(tmp_path: Path) -> None:
+    runs = _all_arms(tmp_path, skip=("chatgpt",))
+    meta = tmp_path / "meta.json"
+    meta.write_text(json.dumps(_full_metadata(runs)))
+    md = tmp_path / "parity.md"
+    args = ["score", "--metadata", str(meta), "--markdown", str(md)]
+    for arm, dev, path in runs:
+        args += ["--run", f"{arm}:{dev}:{path}"]
+    assert v7.main(args) == 1  # checklist missing -> V7 not met
+    text = md.read_text()
+    assert "## ios-safari: barge_in_stop" in text
+    assert "| gravitre | chatgpt | claude | grok |" in text
+    assert "NOT RUN" in text
+
+
+def test_matched_script_covers_required_scenarios_for_every_arm() -> None:
+    script = json.loads((_SCRIPT.parent / "voice_parity_matched_script.json").read_text())
+    assert script["arms"] == list(v7.ASSISTANTS)
+    kinds = {s["kind"] for s in script["scenarios"]}
+    assert {"barge_in", "backchannel", "correction", "multilingual", "plan_only", "first_audible", "reconnect"} <= kinds
+    by_prefix = {s["label_prefix"]: s for s in script["scenarios"] if "label_prefix" in s}
+    assert by_prefix["B"]["min_trials_per_device"] >= 20
+    assert by_prefix["R"]["min_trials_per_device"] >= 5
+    assert all(s["prompts"] for s in script["scenarios"])

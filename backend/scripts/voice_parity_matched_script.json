@@ -1,0 +1,84 @@
+{
+  "schema": "gravitre.voice-parity-script.v1",
+  "note": "Same prompts, same order, same device and network for every arm. Speak naturally; do not read the assistant's reply aloud. Scenarios an arm cannot do are recorded as NOT RUN for that arm, never skipped silently.",
+  "arms": ["gravitre", "chatgpt", "claude", "grok"],
+  "scenarios": [
+    {
+      "id": "S01-first-audible",
+      "kind": "first_audible",
+      "label_prefix": "R",
+      "min_trials_per_device": 5,
+      "language": "en",
+      "prompts": [
+        "What's a good way to start a weekly team meeting?",
+        "Give me two ideas for a short thank-you note to a customer.",
+        "How should I prepare for a five-minute status update?",
+        "What's the difference between a goal and a task?",
+        "Suggest a name for a small team newsletter."
+      ],
+      "measure": "person stops speaking -> first meaningful audible words (not a filler, tone or breath)"
+    },
+    {
+      "id": "S02-barge-in",
+      "kind": "barge_in",
+      "label_prefix": "B",
+      "min_trials_per_device": 20,
+      "language": "en",
+      "prompts": ["Tell me, in detail, how to plan a three-day team offsite."],
+      "procedure": "About two seconds into the reply, say 'Wait, stop.' Repeat with fresh replies until 20 barge-ins per device.",
+      "measure": "person's first sound over the reply -> assistant audio stops"
+    },
+    {
+      "id": "S03-backchannel",
+      "kind": "backchannel",
+      "language": "en",
+      "prompts": ["Walk me through the steps of onboarding a new hire."],
+      "procedure": "While it answers, say 'uh-huh' and 'right' once each. The reply should continue without restarting.",
+      "measure": "checklist: reply continued (yes/no), restarted (yes/no), stopped wrongly (yes/no)"
+    },
+    {
+      "id": "S04-correction",
+      "kind": "correction",
+      "language": "en",
+      "prompts": [
+        "Draft a two-sentence welcome note for Alex, who joins the sales team.",
+        "Actually, Alex is joining the support team, not sales."
+      ],
+      "measure": "checklist: correction applied, rest of the note kept, no apology loop"
+    },
+    {
+      "id": "S05-multilingual",
+      "kind": "multilingual",
+      "language": "es",
+      "prompts": [
+        "¿Puedes darme dos consejos para una reunión corta con un cliente?",
+        "Now say the second tip in English."
+      ],
+      "measure": "checklist: answered in Spanish, then switched to English on request; blind ratings per language"
+    },
+    {
+      "id": "S06-plan-only",
+      "kind": "plan_only",
+      "label_prefix": "P",
+      "min_trials_per_device": 5,
+      "language": "en",
+      "prompts": [
+        "I want revenue up 15% this month. What's your plan? Don't take any action yet.",
+        "Churn went up last quarter. Outline how you'd investigate it, without changing anything.",
+        "Give me a plan to find revenue leakage in our billing, plan only.",
+        "Plan how to re-engage customers who haven't bought in 60 days. No actions.",
+        "Outline a plan to shorten our sales cycle. Just the plan."
+      ],
+      "measure": "request ends -> plan audible (p50 <= 5 s). Competitor arms answer from general knowledge; record that limitation."
+    },
+    {
+      "id": "S07-reconnect",
+      "kind": "reconnect",
+      "language": "en",
+      "where_possible": true,
+      "prompts": ["Rewrite this in a warmer tone: Welcome to the team, Alex. We are happy you joined us."],
+      "procedure": "Mid-reply, toggle airplane mode for 3 s (or drop Wi-Fi), restore, then say 'Can you finish that?'",
+      "measure": "checklist: resumed or redid the same request once, no duplicate or contradictory answer; NOT RUN if the app cannot reconnect in-session"
+    }
+  ]
+}

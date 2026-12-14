@@ -15,6 +15,16 @@ Two steps:
         --run ios-safari:ios.labels.txt --run desktop:desktop.labels.txt \
         --checklist checklist.json --build-sha <sha> --out v7-report.json
 
+Matched parity arms (same gates, same minimum samples) use ASSISTANT:DEVICE:LABELS,
+with ASSISTANT one of gravitre, chatgpt, claude, grok. DEVICE:LABELS still means a
+Gravitre run. The V7 verdict is computed from Gravitre runs only; competitor
+arms feed the side-by-side "parity" section, where an arm with no runs is
+NOT_RUN and one with too few samples is INSUFFICIENT_SAMPLES, never parity:
+
+    python scripts/voice_v7_physical.py score \
+        --run gravitre:ios-safari:g-ios.txt --run chatgpt:ios-safari:c-ios.txt \
+        --metadata runs.json --markdown parity.md --out report.json
+
 Label format: Audacity label export, one "start<TAB>end<TAB>label" per line, in
 seconds. The scored labels are point labels:
 
@@ -58,6 +68,10 @@ METRICS: dict[str, tuple[str, str, str, float]] = {
 }
 PREFIX_METRIC = {"B": "barge_in_stop", "R": "first_audible", "P": "plan_only"}
 REQUIRED_DEVICES = ("ios-safari", "desktop")
+ASSISTANTS = ("gravitre", "chatgpt", "claude", "grok")
+COMPETITORS = ASSISTANTS[1:]
+# Recorded per run so a comparison names exactly what was compared.
+METADATA_FIELDS = ("product", "mode", "app_version", "date", "device", "network", "language")
 CHECKLIST_ITEMS = (
     "five_consecutive_natural_exchanges",
     "ios_safari_20_minute_session",
@@ -237,21 +251,116 @@ def gate(values: list[float], pct_name: str, limit: float) -> dict[str, Any]:
     return result
 
 
-def score(runs: list[tuple[str, str]], *, checklist: dict[str, Any] | None = None,
-          build_sha: str | None = None, operator: str | None = None) -> dict[str, Any]:
-    by_device: dict[str, dict[str, list[float]]] = {}
-    sources: list[dict[str, str]] = []
-    for device, path in runs:
+def _normalize_run(run: tuple[str, ...]) -> tuple[str, str, str]:
+    if len(run) == 2:
+        return ("gravitre", run[0], run[1])
+    if len(run) == 3:
+        assistant = run[0]
+        if assistant not in ASSISTANTS:
+            raise LabelError(f"unknown assistant {assistant!r}; use one of {', '.join(ASSISTANTS)}")
+        return (assistant, run[1], run[2])
+    raise LabelError("a run is (device, labels) or (assistant, device, labels)")
+
+
+def _arm_cell(res: dict[str, Any] | None) -> dict[str, Any]:
+    """One assistant's result for one device class and metric."""
+    if res is None:
+        return {"status": "NOT_RUN", "n": 0, "value_ms": None, "gate": None}
+    if res["verdict"] == "INSUFFICIENT_SAMPLES":
+        return {"status": "INSUFFICIENT_SAMPLES", "n": res["n"], "value_ms": None, "gate": None,
+                "min_samples": res["min_samples"]}
+    return {"status": "MEASURED", "n": res["n"], "value_ms": res["value_ms"], "gate": res["verdict"],
+            "p50_ms": res["p50_ms"], "p95_ms": res["p95_ms"]}
+
+
+def _metadata_for(metadata: list[dict[str, Any]], labels_name: str) -> dict[str, Any]:
+    for entry in metadata:
+        if Path(str(entry.get("labels", ""))).name == labels_name:
+            return {f: entry.get(f) for f in METADATA_FIELDS}
+    return {f: None for f in METADATA_FIELDS}
+
+
+def parity_section(by_arm: dict[str, dict[str, dict[str, Any]]],
+                   sources: list[dict[str, Any]]) -> dict[str, Any]:
+    """Side-by-side arms per device class and metric. Never declares parity.
+
+    A comparison is made only where Gravitre and the competitor are both
+    MEASURED; anything else is NOT_COMPARABLE. The latency verdict is at most
+    "GRAVITRE_AT_OR_BETTER_ON_ALL_MEASURED" and only when every competitor arm is
+    measured on every required device and metric with complete run metadata;
+    conversational parity additionally needs the blind ratings and the matched
+    script, which this section does not cover.
+    """
+    devices = sorted(set(REQUIRED_DEVICES) | {d for arm in by_arm.values() for d in arm})
+    tables: dict[str, dict[str, Any]] = {}
+    incomplete: list[str] = []
+    worse: list[str] = []
+    for dev in devices:
+        tables[dev] = {}
+        for metric in METRICS:
+            arms = {a: _arm_cell(by_arm.get(a, {}).get(dev, {}).get(metric)) for a in ASSISTANTS}
+            g = arms["gravitre"]
+            comparison: dict[str, str] = {}
+            for comp in COMPETITORS:
+                c = arms[comp]
+                if g["status"] != "MEASURED" or c["status"] != "MEASURED":
+                    comparison[comp] = "NOT_COMPARABLE"
+                    if dev in REQUIRED_DEVICES:
+                        incomplete.append(f"{dev} {metric}: gravitre {g['status']}, {comp} {c['status']}")
+                elif g["value_ms"] <= c["value_ms"]:
+                    comparison[comp] = "GRAVITRE_AT_OR_BETTER"
+                else:
+                    comparison[comp] = "GRAVITRE_WORSE"
+                    worse.append(f"{dev} {metric}: gravitre {g['value_ms']} ms > {comp} {c['value_ms']} ms")
+            tables[dev][metric] = {"percentile": METRICS[metric][2], "limit_ms": METRICS[metric][3],
+                                   "arms": arms, "gravitre_vs": comparison}
+    metadata_gaps = [
+        f"{src['assistant']} {src['device']} {src['labels']}: missing {', '.join(missing)}"
+        for src in sources
+        if (missing := [f for f in METADATA_FIELDS if not src["metadata"].get(f)])
+    ]
+    if incomplete or metadata_gaps:
+        verdict = "INCOMPLETE"
+    elif worse:
+        verdict = "GRAVITRE_WORSE_ON_SOME"
+    else:
+        verdict = "GRAVITRE_AT_OR_BETTER_ON_ALL_MEASURED"
+    return {
+        "latency_comparison": verdict,
+        "tables": tables,
+        "incomplete": sorted(set(incomplete)),
+        "gravitre_worse": worse,
+        "metadata_gaps": metadata_gaps,
+        "not_parity_alone": (
+            "Latency is one input. Conversational parity also needs blind human ratings "
+            "(voice_parity_blind.py) on the matched script, for every arm."
+        ),
+    }
+
+
+def score(runs: list[tuple[str, ...]], *, checklist: dict[str, Any] | None = None,
+          build_sha: str | None = None, operator: str | None = None,
+          metadata: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    by_arm: dict[str, dict[str, dict[str, list[float]]]] = {}
+    sources: list[dict[str, Any]] = []
+    for run in runs:
+        assistant, device, path = _normalize_run(tuple(run))
         parsed = parse_labels(Path(path).read_text(), source=path)
-        agg = by_device.setdefault(device, {m: [] for m in METRICS})
+        agg = by_arm.setdefault(assistant, {}).setdefault(device, {m: [] for m in METRICS})
         for metric, vals in parsed.items():
             agg[metric].extend(vals)
-        sources.append({"device": device, "labels": Path(path).name})
+        name = Path(path).name
+        sources.append({"assistant": assistant, "device": device, "labels": name,
+                        "metadata": _metadata_for(metadata or [], name)})
 
-    devices = {
-        dev: {metric: gate(vals, METRICS[metric][2], METRICS[metric][3]) for metric, vals in agg.items()}
-        for dev, agg in by_device.items()
+    gated = {
+        arm: {
+            dev: {metric: gate(vals, METRICS[metric][2], METRICS[metric][3]) for metric, vals in agg.items()}
+            for dev, agg in devs.items()
+        }
+        for arm, devs in by_arm.items()
     }
+    devices = gated.get("gravitre", {})
     blockers: list[str] = []
     for dev in REQUIRED_DEVICES:
         if dev not in devices:
@@ -282,6 +391,7 @@ def score(runs: list[tuple[str, str]], *, checklist: dict[str, Any] | None = Non
         "latency_gates": "PASS" if latency_ok else "NOT_MET",
         "v7": "PASS" if not blockers else "NOT_MET",
         "blockers": blockers,
+        "parity": parity_section(gated, sources),
         "limits": {
             "human_labelled_points": True,
             "labelling_resolution_ms": "about 10-20 (reviewer placement on the waveform)",
@@ -290,14 +400,50 @@ def score(runs: list[tuple[str, str]], *, checklist: dict[str, Any] | None = Non
     }
 
 
+def _fmt_cell(cell: dict[str, Any]) -> str:
+    if cell["status"] == "NOT_RUN":
+        return "NOT RUN"
+    if cell["status"] == "INSUFFICIENT_SAMPLES":
+        return f"INSUFFICIENT (n={cell['n']}/{cell['min_samples']})"
+    return f"{cell['value_ms']} ms {cell['gate']} (n={cell['n']})"
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    par = report["parity"]
+    lines = [f"# Voice V7 and parity latency, build {report.get('build_sha') or 'unknown'}", "",
+             f"V7 (Gravitre only): **{report['v7']}**. Latency comparison: **{par['latency_comparison']}**.",
+             "Human-labelled measurement, not a certificate. NOT RUN and INSUFFICIENT are never parity.", ""]
+    for dev, metrics in par["tables"].items():
+        for metric, row in metrics.items():
+            lines += [f"## {dev}: {metric} ({row['percentile']} <= {row['limit_ms']:g} ms)", "",
+                      "| " + " | ".join(ASSISTANTS) + " |", "|" + "---|" * len(ASSISTANTS),
+                      "| " + " | ".join(_fmt_cell(row["arms"][a]) for a in ASSISTANTS) + " |", "",
+                      "Gravitre vs: " + ", ".join(f"{c} {v}" for c, v in row["gravitre_vs"].items()), ""]
+    lines += ["## Runs", "", "| assistant | device | labels | " + " | ".join(METADATA_FIELDS) + " |",
+              "|" + "---|" * (3 + len(METADATA_FIELDS))]
+    for src in report["sources"]:
+        meta = [str(src["metadata"].get(f) or "MISSING") for f in METADATA_FIELDS]
+        lines.append(f"| {src['assistant']} | {src['device']} | {src['labels']} | " + " | ".join(meta) + " |")
+    if par["metadata_gaps"]:
+        lines += ["", "Metadata gaps: " + "; ".join(par["metadata_gaps"])]
+    lines += ["", par["not_parity_alone"], ""]
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- cli
 
 
-def _parse_run(value: str) -> tuple[str, str]:
-    device, sep, path = value.partition(":")
-    if not sep or not device or not path:
-        raise argparse.ArgumentTypeError("use DEVICE:LABELS, e.g. ios-safari:ios.labels.txt")
-    return device, path
+def _parse_run(value: str) -> tuple[str, ...]:
+    head, sep, rest = value.partition(":")
+    if head in ASSISTANTS:
+        device, sep2, path = rest.partition(":")
+        if not sep or not sep2 or not device or not path:
+            raise argparse.ArgumentTypeError("use ASSISTANT:DEVICE:LABELS, e.g. chatgpt:desktop:c.txt")
+        return head, device, path
+    if not sep or not head or not rest:
+        raise argparse.ArgumentTypeError(
+            "use DEVICE:LABELS (Gravitre) or ASSISTANT:DEVICE:LABELS, e.g. claude:ios-safari:c.txt")
+    return head, rest
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -312,6 +458,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--checklist", type=Path)
     s.add_argument("--build-sha")
     s.add_argument("--operator")
+    s.add_argument("--metadata", type=Path, help="JSON list of run metadata, keyed by labels file name")
+    s.add_argument("--markdown", type=Path, help="write the side-by-side tables as markdown")
     s.add_argument("--out", type=Path)
     args = ap.parse_args(argv)
 
@@ -322,13 +470,19 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{len(labels)} draft labels -> {args.out} (review every one; remove '?')")
             return 0
         checklist = json.loads(args.checklist.read_text()) if args.checklist else None
-        report = score(args.run, checklist=checklist, build_sha=args.build_sha, operator=args.operator)
+        metadata = json.loads(args.metadata.read_text()) if args.metadata else None
+        if metadata is not None and not isinstance(metadata, list):
+            raise LabelError("--metadata must be a JSON list of run entries")
+        report = score(args.run, checklist=checklist, build_sha=args.build_sha, operator=args.operator,
+                       metadata=metadata)
     except LabelError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     text = json.dumps(report, indent=2)
     if args.out:
         args.out.write_text(text + "\n")
+    if args.markdown:
+        args.markdown.write_text(render_markdown(report))
     print(text)
     return 0 if report["v7"] == "PASS" else 1
 
