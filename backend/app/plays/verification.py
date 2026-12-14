@@ -58,7 +58,7 @@ def _actioned_event(
         client.table("intelligence_outcome_events")
         .select(
             "id, org_id, outcome_event, entity_type, entity_id, workflow_id, "
-            "workflow_run_id, agent_id, connector_id, metadata, created_at"
+            "workflow_run_id, agent_id, connector_id, recommendation_id, metadata, created_at"
         )
         .eq("org_id", org_id)
         .eq("id", actioned_outcome_id)
@@ -75,6 +75,28 @@ def _actioned_event(
     if str(metadata.get("verification_state") or "") != BusinessResultStatus.ACTIONED.value:
         return None
     return row
+
+
+def _verified_recommendation(
+    client: Any, org_id: str, actioned: dict[str, Any],
+    observed: SourceVerificationEvidence, metadata: dict[str, Any],
+) -> str | None:
+    """Carry forward only the receipt-attested recommendation for this observed record."""
+    original = actioned.get("recommendation_id")
+    run_id = str(actioned.get("workflow_run_id") or "")
+    if not isinstance(original, str) or not original or actioned.get("org_id") != org_id:
+        return None
+
+    from app.services.execution_outcome import _observed_recommendation
+    from app.services.objective_outcome_receipts import source_verified_action_receipt
+
+    receipt = source_verified_action_receipt(
+        {"workflow_run_id": run_id, "metadata": metadata}, actioned,
+    )
+    if not receipt or str(receipt["source"].get("record_id")) != observed.record_id:
+        return None
+    attested = _observed_recommendation(client, org_id, run_id, receipt)
+    return original if attested == original else None
 
 
 def record_source_verified_play_result(
@@ -126,7 +148,14 @@ def record_source_verified_play_result(
     prior_evidence = tuple(str(v) for v in (metadata.get("evidence_ids") or []) if v)
     action_tools = tuple(str(v) for v in (metadata.get("action_tools") or []) if v)
 
+    verified_metadata = {
+        **dict(extra_metadata or {}),
+        "verified_from_actioned_outcome_id": actioned_outcome_id,
+        "provider_acceptance_is_business_verification": False,
+        "source_of_record_verified": True,
+    }
     result = PlayBusinessResult(
+        recommendation_id=_verified_recommendation(client, org_id, actioned, evidence, verified_metadata),
         org_id=org_id,
         play_key=play_key,
         play_version=play_version,
@@ -152,12 +181,7 @@ def record_source_verified_play_result(
         action_tools=action_tools,
         verification_method=evidence.method,
         occurred_at=evidence.observed_at,
-        metadata={
-            **dict(extra_metadata or {}),
-            "verified_from_actioned_outcome_id": actioned_outcome_id,
-            "provider_acceptance_is_business_verification": False,
-            "source_of_record_verified": True,
-        },
+        metadata=verified_metadata,
     )
     return record_play_business_result(client, result)
 
