@@ -208,7 +208,18 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
         states = {"completed", "failed", "partial_success", "awaiting_approval", "running", "queued", "cancelled", "canceled"}
         status = raw.get("run_status")
         codes = raw.get("diagnostic_codes")
+        measurement = raw.get("measurement")
+        mf = ("product_ticks_completed", "no_early_credit", "expected_opportunity_credit",
+              "same_action_and_receipt", "same_record_and_connector", "independent_provider_read",
+              "replay_preserved_decisions", "no_duplicate_credit", "no_won_credit", "no_provider_writes")
+        measurement = measurement if isinstance(measurement, dict) else {}
+        measurement_checks = {k: measurement.get(k) is True for k in mf}
+        measurement_result = measurement.get("result")
+        measurement_label = (measurement_result if measurement_result in
+                             ("measured", "unexpected_actioned_count", "unexpected_receipt_count") else "not_run")
         summaries[arm] = {"qualified_preview": ok, "driver_exit": code, **checks, **counts,
+                          "measurement": {"result": measurement_label, **measurement_checks,
+                                          "pass": measurement_label == "measured" and all(measurement_checks.values())},
                           "run_status": status if isinstance(status, str) and status in states else "other",
                           "diagnostic_codes": sorted({c for c in codes if isinstance(c, str) and c in allowed})
                               if isinstance(codes, list) else [],
@@ -221,7 +232,13 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
             "arms": summaries, "denied_during_test": int(denied), "egress_trace": trace,
             "all_three_arms_pass": (all(v["pass"] for v in summaries.values()) and int(denied) == 0
                                     and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0),
-            "scheduled_measurement": "NOT_RUN", "m1_certified": False}
+            "scheduled_measurement": (
+                "PASS" if all(v["pass"] and v["measurement"]["pass"] for v in summaries.values())
+                and int(denied) == 0 and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0
+                else "FAIL"
+            ),
+            "scheduler_clock": "fixture-only early/due/replay; real promotion loop; no replan/continuation",
+            "m1_certified": False}
 
 
 def seed(config_path, backend):

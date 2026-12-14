@@ -233,7 +233,7 @@ for arm in approve reject crash; do
         as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
             NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
             S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P \
-            S2_P_ARM="$arm" S2_OBSERVE_SECONDS=90 \
+            S2_P_ARM="$arm" S2_P_SCHEDULER=1 S2_OBSERVE_SECONDS=90 \
             S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
             S2_EVIDENCE="$scratch/home/case-P-$arm.json" \
             "$scratch/venv/bin/python" "$driver"
@@ -256,4 +256,4 @@ test -s "$scratch/result.json"
 mv "$scratch/result.json" "$out/result.json"
 phase=check_result
 cat "$out/result.json"
-python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["all_three_arms_pass"])' "$out/result.json"
+python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not (d["all_three_arms_pass"] and d["scheduled_measurement"] == "PASS"))' "$out/result.json"
