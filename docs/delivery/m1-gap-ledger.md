@@ -12,8 +12,8 @@ Every row below cites the exact commit or run and the #638 comment that holds th
 
 | Requirement | Status | Evidence | Next / blocker |
 |---|---|---|---|
-| S1 clean (signed-in) | **PASS, hosted** | Run 49155617337 on candidate `44125135e`, tree `af6460b6d`. `scenario_pass: true`, 13/13 gates, denied egress 0 (7679619470, Integration 7679637358) | Requalify on the combined pin |
-| S1 restart_reinstall | **PASS, hosted** | Same run: 16/16 gates, denied egress 0 | Requalify on the combined pin |
+| S1 clean (signed-in) | **PASS, hosted** | Latest: run 49181454756 on candidate `cf2170f5a`, tree `0d2f73770` (pin `f8f393387`). `scenario_pass: true`, 13/13 gates, denied egress 0 (Nexus 7683242908). Earlier: run 49155617337 on `44125135e` (7679619470) | Requalify on the combined S1+S2 pin |
+| S1 restart_reinstall | **PASS, hosted** | Same run 49181454756: 16/16 gates, `failure_codes` empty, denied egress 0 (7683242908) | Requalify on the combined S1+S2 pin |
 | S2 G3-2: plan evidence | MET, local disposable stack | Graded at `5f02c1b67` (7679288075), still met at `d24af18af` | Requalify on the combined pin |
 | S2 3a: run approval by a separate approver | MET | Run approved by the approver; self-approval refused (4b) | Requalify |
 | S2 3b: research before acting | MET at `d24af18af` | 1 CRM read before the gate. The capability read-proof fix was accepted (7679451982, 7679501157) | Requalify |
