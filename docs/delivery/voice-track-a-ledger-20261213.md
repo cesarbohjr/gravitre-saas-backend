@@ -397,10 +397,46 @@ Closed means proven on fixtures on this build, never certified. NOT RUN means it
 | V2/V4 reconnect and heard-only history | Closed on fixtures | Reconnect section; same provider after reconnect |
 | Front event and measurement contract | Delivered | #638 7677663023 |
 | V0 hosted effective configuration | NOT RUN | Needs a live hosted session's `session.ready`; no production access |
-| V1–V2 with real Flux timing | NOT RUN | Needs provider credentials and live-use approval, both withheld |
+| V1–V2 with real Flux timing | Run (paid, owner-approved to verify fixes); not certified | Paid verification section below. Flux reports a spoken start ~430–630 ms after onset |
 | V3 signed-in PCM → Core joined gate | NOT RUN | Needs the joined-progress fixture server, which is not in the repository, and the Core/Nexus joined build |
-| V4–V5 live matched run | NOT RUN | Needs live providers and paid use, withheld |
+| V4–V5 live matched run | Run; FAIL on one gate | Graded run 49189383923 (`17e010ca3`, onset hold off): reconnect 6/6, PCM spoken cancel 3/3, native 3/3; WebRTC spoken cancel 0/3 (work cancelled 536–574 ms, deadline 500 ms) |
 | V4–V5 blind human scores | NOT RUN | Needs human raters |
 | V6 fit into #611 QA30 | NOT RUN | QA30 owner's gate |
 | V7 physical (barge-in stop ≤300 ms p95, first meaningful audible ≤500 ms p50, plan-only ≤5 s p50, five exchanges, 20-minute iOS Safari and desktop, correction/approval/reconnect, stressors, independent review) | NOT RUN; run kit ready | Owner approved live provider use for V7 only. Needs devices and a person: `docs/delivery/voice-v7-physical-run-kit.md`, scored by `backend/scripts/voice_v7_physical.py` (15 tests) |
+| Pause-on-onset (`voice_onset_hold_v1`) | Landed, default off | Core accepted with the flag off. Turning it on is a separate decision after V7 |
 | Other processors' liveness; real ElevenLabs/Deepgram failure behaviour | Not covered | Out of slice scope; live behaviour needs credentials |
+
+## Paid verification (V1–V5), 2026-12-13/14
+
+Owner approved paid runs of the existing acceptance workflow to verify fixes,
+one run per fix batch, latency first. No new credentials, flags in
+deployments, production or managed changes. Evidence is the log-safe trial
+summary in each run's job log (codes and timings only); recordings and
+transcripts stay in the private artifact.
+
+| Run | Build | Onset hold | Reconnect | Spoken cancel PCM / WebRTC | First filler p50 | First answer p50 |
+|---|---|---|---|---|---|---|
+| 49045129738 | `436888c8b` (before) | off | fail reps 2–3 | 2/3 / 0/3 | first speech 2697 / 2366 ms from input end | n/a |
+| 49165777172 | `1230b4739` | on | 4/6 | 3/3 / 0/3 | ~1.3 s | ~8.2 s |
+| 49170205574 | `9f4913347` | on | 2/6 | 3/3 / 0/3 | 1063 ms | 4939 ms |
+| 49174773721 | `bc1b0e383` | on | 3/6 | 3/3 / 0/3 | 986 ms | 4842 ms |
+| 49179574536 | `bb08f6b11` | on | 6/6 | 3/3 / 0/3 | 1714 ms (slow env) | 9622 ms (slow env) |
+| 49183832191 | `b27cd2942` | off | 3/6 | 1/3 / 0/3 | 1122 ms | 7058 ms |
+| 49189383923 | `17e010ca3` (graded) | off | **6/6** | **3/3** / 0/3 | 1038 ms | 4819 ms |
+
+Findings:
+- Reconnect re-asks answered "it's in my previous message". Fixed by
+  answering a repeated spoken content request without the earlier answer in
+  the model's view (`spoken_repeat.py`), never for actions and never hiding an
+  approval read-back, an action outcome or a refusal; matcher accepts
+  transcription drift only. Core accepted (#638 7682828158, 7684194584).
+- Deep acknowledgement delay now runs from the confirmed turn (Core accepted).
+- Pause-on-onset holds reply audio ~300 ms after onset on PCM (vs Flux at
+  ~430–630 ms); PCM spoken cancel passed 3/3 in every run with it on.
+- WebRTC spoken cancel: the original work is cancelled only when Flux reports
+  the user (536–628 ms), past the 500 ms work-cancel deadline. Not fixable by
+  the hold without cancelling on unconfirmed speech. Open: owner decision.
+- Latency (graded run, p50): brain pre-LLM 1448 ms, model first token 2024 ms,
+  first answer audio 4819 ms after speech end; filler 1038 ms. The 500 ms
+  first-audible target needs an owner decision on what counts and from when.
+
