@@ -169,6 +169,16 @@ edits += (
      '_approved = _run_detail(run_id)\n'
      'RESEARCH["approved_workflow_name"] = first.get("workflow_name")'),
 )
+# Pin which canonical qualification run the reviewer observes, not the Objective's planner.
+edits += (
+    ('P_WORKFLOW_IDS = set()\nif P_JOURNEY:\n    bound = http.get("/api/plays/meeting-to-opportunity/workflow-bindings", headers=requester)',
+     'P_WORKFLOW_IDS = set()\nif P_JOURNEY or CASE == "N":\n    play_key = "meeting-to-opportunity" if P_JOURNEY else "forecast-hygiene"\n'
+     '    bound = http.get(f"/api/plays/{play_key}/workflow-bindings", headers=requester)'),
+    ('finish("Case P cannot identify the intended installed workflow; nothing was written", 2)',
+     'finish("Cannot identify the intended installed workflow; nothing was written", 2)'),
+    ('and (not P_JOURNEY or str(r.get("workflow_id")) in P_WORKFLOW_IDS)]',
+     'and (not (P_JOURNEY or CASE == "N") or str(r.get("workflow_id")) in P_WORKFLOW_IDS)]'),
+)
 for before, after in edits:
     assert s.count(before) == 1
     s = s.replace(before, after)
