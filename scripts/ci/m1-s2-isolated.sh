@@ -141,6 +141,11 @@ edits = (
     ('if (r.get("status") == kind and r.get("id") not in since_ids\n',
      'if (r.get("status") == kind and r.get("id") not in since_ids\n'
      '                    and (required_run_id is None or r.get("id") == required_run_id)\n'),
+    ('                return r\n        time.sleep(3)\n    return None',
+     '                return r\n        if required_run_id is not None and any(\n'
+     '            r.get("id") == required_run_id and r.get("status") in {"failed", "completed", "cancelled", "partial_success", "flagged_for_review"}\n'
+     '            for r in (body or {}).get("runs") or [] if isinstance(r, dict)\n'
+     '        ):\n            return None\n        time.sleep(3)\n    return None'),
     ('gate_run = first if first_kind == IN_RUN_GATE else _wait_pending(IN_RUN_GATE)',
      'gate_run = first if first_kind == IN_RUN_GATE else _wait_pending(IN_RUN_GATE, required_run_id=run_id)\n'
      'GATE["same_as_run_approved"] = bool(gate_run and gate_run.get("id") == run_id)'),

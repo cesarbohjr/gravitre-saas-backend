@@ -361,6 +361,39 @@ def seed(config_path, backend):
         upsert_catalog_asset(client, pub, asset, disposable_play_preview=True)
 
 
+def failed_step_categories(approved_run):
+    # Output fixed labels only. Never surface an error string, node ID, title,
+    # field value, credential, hostname, record or provider response.
+    def classify(value):
+        value = str(value or "")[:220].lower()
+        checks = (
+            ("unresolved_gate_inputs", ("no write after this gate has resolved inputs", "approval_not_requested_no_resolved_writes")),
+            ("missing_qualified_records", ("no qualifying records", "no records returned", "no usable records", "required records", "no eligible records")),
+            ("capability_binding_missing", ("no eligible connector", "missing capability binding", "no connected", "no executable connector")),
+            ("provider_read_refused", ("upstream read refused", "http 401", "http 403", "permission denied", "authorization failed")),
+            ("rate_limit", ("rate limit", "http 429")),
+            ("structured_validation", ("validation_error", "unresolved parameters", "missing required", "missing parameters")),
+            ("analysis_unavailable", ("no llm provider", "analysis failed", "no model", "model unavailable")),
+        )
+        return next((tag for tag, matches in checks if any(x in value for x in matches)), "unclassified")
+
+    failed = approved_run.get("failed_steps") or []
+    output = []
+    for row in failed[:10]:
+        if not isinstance(row, dict):
+            continue
+        node = str(row.get("step") or "")[:100].lower()
+        step = "research_read" if node.startswith("read-") else (
+            "analysis" if node.endswith("-analyze") else (
+                "approval_gate" if node.startswith("approve-") else (
+                    "governed_write" if node.startswith(("fix-", "advance-", "create-", "update-")) else "unknown"
+                )
+            )
+        )
+        output.append({"step_kind": step, "reason": classify(row.get("error"))})
+    return {"steps": output, "run_reason": classify(approved_run.get("error"))}
+
+
 def reduce_canonical_control(root, sha, tree, bootstrap, process_code, denied, trace_path,
                              seed_dns, journey_dns, unproxied_packets, unproxied_dns):
     root = Path(root)
@@ -412,6 +445,7 @@ def reduce_canonical_control(root, sha, tree, bootstrap, process_code, denied, t
                              else "gate_disposition" if "shown_count" in gate else "not_recorded",
         "approved_run_status": status if status in allowed_status else "other" if status else "not_recorded",
         "approved_run_failed_step_count": len(failed),
+        "approved_run_failure_categories": failed_step_categories(approved_run),
         "research_read_count": after_read if type(after_read) is int else None,
         "shown_proposal_count": gate.get("shown_count") if type(gate.get("shown_count")) is int else None,
         "gate_approval_accepted": bool(gate.get("approved_at")),
