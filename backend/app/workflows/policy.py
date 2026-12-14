@@ -25,6 +25,17 @@ def not_a_member_detail() -> dict[str, str]:
     return {"code": "not_a_member", "message": "You are no longer a member of this workspace."}
 
 
+ROLE_NOT_PERMITTED_DETAIL = {"code": "role_not_permitted", "message": "Your role in this workspace doesn't allow this."}
+
+
+def role_refusal_detail(exc: Exception) -> dict[str, str]:
+    """The 403 detail for a role that could not be resolved: ``not_a_member`` for a revoked member,
+    else a generic refusal that does not echo the role or the allowed-role list (Nexus M-1)."""
+    if isinstance(exc, MembershipNotFound):
+        return not_a_member_detail()
+    return dict(ROLE_NOT_PERMITTED_DETAIL)
+
+
 def resolve_policy(
     client: Client,
     org_id: str,
