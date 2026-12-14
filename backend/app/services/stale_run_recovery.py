@@ -228,9 +228,29 @@ def _same_action(left: str, right: str) -> bool:
         from app.services.tool_service import list_registered_actions
 
         registered = set(list_registered_actions())
-        return resolve_registry_action(a, registered) == resolve_registry_action(b, registered)
+        ra, rb = resolve_registry_action(a, registered), resolve_registry_action(b, registered)
+        if ra == rb:
+            return True
+        # A capability node (``capability.crm.deal.update``) is dispatched as the provider action it
+        # resolved to at run time, and the receipt records that provider action
+        # (``hubspot.deals.update``). They are the same action when the provider action is one of the
+        # capability's catalog bindings. Two capabilities, or two provider actions, never match here.
+        return _binds_capability(a, rb, registered) or _binds_capability(b, ra, registered)
     except Exception:  # noqa: BLE001
         return False
+
+
+def _binds_capability(capability: str, provider_action: str, registered: set[str]) -> bool:
+    """True when ``capability`` names a capability and ``provider_action`` is one of its bindings."""
+    from app.capability_ontology.registry import get_capability
+    from app.connectors.action_catalog.tool_aliases import resolve_registry_action
+
+    cap_id = capability.removeprefix("capability.").strip()
+    definition = get_capability(cap_id)
+    if definition is None or get_capability(provider_action.removeprefix("capability.")) is not None:
+        return False
+    bound = {resolve_registry_action(str(b.action_key).strip().lower(), registered) for b in definition.bindings}
+    return provider_action in bound
 
 
 def _write_hidden_in_flight(client: Any, run: dict[str, Any], steps: list[dict[str, Any]],
