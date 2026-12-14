@@ -390,7 +390,22 @@ def failed_step_categories(approved_run):
                 )
             )
         )
-        output.append({"step_kind": step, "reason": classify(row.get("error"))})
+        kinds = {"invoke_tool", "agent_task", "approval", "approval_gate", "condition", "verify"}
+        typed_codes = {"step_failed", "validation_error", "rate_limited", "timeout", "rag_unavailable",
+                       "canvas_write_authority_blocked", "outcome_uncertain", "evidence_read_empty"}
+        tool_reasons = {"evidence_read_empty", "connector_not_found", "connector_not_connected",
+                        "not_found", "provider_unavailable", "connector_unavailable", "invalid_response",
+                        "invalid_arguments", "invalid_input", "forbidden", "unauthorized", "rate_limited",
+                        "provider_error", "provider_http_error", "missing_required_scope"}
+        actions = {"capability.crm.meeting.read", "capability.crm.pipeline.stages.read",
+                   "capability.crm.pipeline.read", "capability.crm.deal.update", "capability.crm.deal.create",
+                   "hubspot.meetings.search", "hubspot.deals.update", "hubspot.deals.create"}
+        match = re.fullmatch(r"Step execution failed \(([A-Za-z_]{1,64})\)", str(row.get("error") or ""))
+        reason = match.group(1).lower() if match else None
+        output.append({"step_kind": row.get("step_type") if row.get("step_type") in kinds else step,
+                       "reason": reason if reason in tool_reasons else classify(row.get("error")),
+                       "engine_code": row.get("log_error_code") if row.get("log_error_code") in typed_codes else None,
+                       "action": row.get("action") if row.get("action") in actions else None})
     return {"steps": output, "run_reason": classify(approved_run.get("error"))}
 
 
@@ -446,6 +461,9 @@ def reduce_canonical_control(root, sha, tree, bootstrap, process_code, denied, t
         "approved_run_status": status if status in allowed_status else "other" if status else "not_recorded",
         "approved_run_failed_step_count": len(failed),
         "approved_run_failure_categories": failed_step_categories(approved_run),
+        "known_workflow": research.get("approved_workflow_name") if research.get("approved_workflow_name") in (
+            "Meeting to Opportunity", "Forecast Hygiene", "Pipeline Progression", "Deal Risk Review",
+            "Meeting Next-Step Coach", "Stalled Deal Recovery") else None,
         "research_read_count": after_read if type(after_read) is int else None,
         "shown_proposal_count": gate.get("shown_count") if type(gate.get("shown_count")) is int else None,
         "gate_approval_accepted": bool(gate.get("approved_at")),

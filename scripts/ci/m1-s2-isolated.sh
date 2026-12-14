@@ -150,6 +150,25 @@ edits = (
      'gate_run = first if first_kind == IN_RUN_GATE else _wait_pending(IN_RUN_GATE, required_run_id=run_id)\n'
      'GATE["same_as_run_approved"] = bool(gate_run and gate_run.get("id") == run_id)'),
 )
+# Read only structured fields already returned on the disposable run detail.
+edits += (
+    ('"error": str(st.get("errorMessage") or "")[:200]}',
+     '"error": str(st.get("errorMessage") or "")[:200], '
+     '"step_type": st.get("stepType"), '
+     '"log_error_code": _safe_step_log_code(st.get("logs")), '
+     '"action": (((st.get("inputSnapshot") or {}).get("config") or {}).get("action"))}'),
+    ('_approved = _run_detail(run_id)',
+     'def _safe_step_log_code(value):\n'
+     '    if not isinstance(value, str) or len(value) > 8000:\n'
+     '        return None\n'
+     '    try:\n'
+     '        obj = json.loads(value)\n'
+     '    except (ValueError, TypeError):\n'
+     '        return None\n'
+     '    return obj.get("error_code") if isinstance(obj, dict) else None\n\n'
+     '_approved = _run_detail(run_id)\n'
+     'RESEARCH["approved_workflow_name"] = first.get("workflow_name")'),
+)
 for before, after in edits:
     assert s.count(before) == 1
     s = s.replace(before, after)
