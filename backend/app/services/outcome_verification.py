@@ -382,6 +382,21 @@ def _assert_requested_fields(
             if not getattr(out, "success", False):
                 continue
             payload = out.data if isinstance(getattr(out, "data", None), dict) else {}
+            if require_all:
+                from app.services.entity_get_verify import read_confirms_entity_id
+
+                if not read_confirms_entity_id(payload, evidence.resource_id):
+                    # A read that does not return the approved record proves nothing about it.
+                    return VerificationEvidence(
+                        verified=False,
+                        method="entity_get+field_assert",
+                        action=evidence.action,
+                        read_action=evidence.read_action,
+                        resource_id=evidence.resource_id,
+                        effect=evidence.effect,
+                        detail="entity_id_mismatch:readback",
+                        follow_up_attempted=True,
+                    )
             compared: list[str] = []
             trail: list[dict[str, Any]] = []
             for key, expected in requested.items():
@@ -442,6 +457,69 @@ def _assert_requested_fields(
     except Exception as exc:  # noqa: BLE001
         logger.debug("field_postcondition_assert_skipped action=%s err=%s", evidence.action, exc)
     return evidence
+
+
+def verify_sealed_write_readback(
+    *,
+    ctx: Any,
+    invoke_action: str,
+    sealed_args: dict[str, Any] | None,
+    result_data: dict[str, Any] | None,
+) -> VerificationEvidence:
+    """Normal-path proof of an approved (gate-sealed) write: the sealed read-back recovery settles by.
+
+    One contract for both paths (#638 7684831261, 7684884629): the record is read back from the
+    source of record through ``reconcile_uncertain_write(confirm_sealed_values=True)`` — the same
+    call stale-run recovery makes — and the write is verified only when that read returns the
+    approved record and every sealed changed value, equal. A provider acknowledgment or record
+    existence alone never verifies. Identity: an update's record is the sealed record id, and any id
+    the write response names must be that record; a create's record is the id the write response
+    returned, and the read-back must find that record. Missing, different or unreadable evidence
+    stays unverified. Never raises.
+    """
+    action = str(invoke_action or "").strip().lower()
+    if ctx is None:
+        return VerificationEvidence(False, "entity_get+field_assert", action=action, detail="no_tool_context")
+    try:
+        from app.services.entity_get_verify import extract_entity_id, read_confirms_entity_id
+        from app.services.outcome_reconciliation import reconcile_uncertain_write
+
+        args = {k: v for k, v in dict(sealed_args or {}).items() if k != "connector_id"}
+        recon = reconcile_uncertain_write(ctx=ctx, invoke_action=action, args=args, confirm_sealed_values=True)
+        raw = dict(recon.evidence or {})
+        compared = tuple(dict(c) for c in raw.get("compared") or [] if isinstance(c, dict) and c.get("field"))
+        common: dict[str, Any] = {
+            "method": "entity_get+field_assert",
+            "action": action,
+            "read_action": raw.get("read_action") or recon.lookup_action,
+            "resource_id": recon.resource_id,
+            "follow_up_attempted": True,
+            "compared": compared,
+        }
+        if recon.state != "applied":
+            return VerificationEvidence(False, detail=f"sealed_readback_{recon.state}:{recon.detail}", **common)
+        if not recon.resource_id or not compared or not all(c.get("match") is True for c in compared):
+            return VerificationEvidence(False, detail="sealed_values_not_all_matched", **common)
+        data = result_data if isinstance(result_data, dict) else {}
+        verb = action.rsplit(".", 1)[-1]
+        is_update = any(v in verb for v in ("update", "patch", "set", "upsert"))
+        returned = extract_entity_id(data)
+        if is_update:
+            if returned and not read_confirms_entity_id(data, recon.resource_id):
+                return VerificationEvidence(False, detail="entity_id_mismatch:write_response", **common)
+        elif not read_confirms_entity_id(data, recon.resource_id):
+            detail = "entity_id_mismatch:write_response" if returned else "entity_id_absent_from_write_response"
+            return VerificationEvidence(False, detail=detail, **common)
+        return VerificationEvidence(
+            True,
+            field=",".join(sorted(str(c["field"]) for c in compared)),
+            effect="updated" if is_update else "created",
+            detail="follow_up_fields_confirmed",
+            **common,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.info("verify_sealed_write_readback_failed action=%s err=%s", action, exc)
+        return VerificationEvidence(False, "error", action=action, detail=f"verifier_error:{type(exc).__name__}")
 
 
 # ---------------------------------------------------------------------------

@@ -266,22 +266,45 @@ def _attach_step_verification(
     when the step row is written; the async verifier is kept only as a later
     upgrade path when the inline check cannot settle yet.
     """
-    from app.services.outcome_verification import is_write_action, verify_write_now
+    from app.services.gate_write_seal import seal_for_node
+    from app.services.outcome_verification import (
+        is_write_action,
+        verify_sealed_write_readback,
+        verify_write_now,
+    )
 
     if not is_write_action(action):
         return snapshot
     data = result.data if isinstance(getattr(result, "data", None), dict) else dict(snapshot)
-    evidence = verify_write_now(
-        invoke_action=action,
-        result_data=data,
-        request_params=invoke_params,
-        ctx=tool_context_from_step(context),
-        client=context.client,
-        org_id=context.org_id,
-        settings=context.settings,
-        environment_name=context.environment_name or "production",
-    )
+    concrete = str(getattr(result, "action", "") or "")
+    if concrete.startswith("capability.") or not is_write_action(concrete):
+        concrete = ""
+    sealed = bool(concrete) and seal_for_node(context.parameters, context.step_id) is not None
+    if sealed:
+        # An approved write is proven the way recovery settles it: the provider action that ran,
+        # read back by its approved record, every sealed changed value equal (#638 7684884629).
+        evidence = verify_sealed_write_readback(
+            ctx=tool_context_from_step(context),
+            invoke_action=concrete,
+            sealed_args=invoke_params,
+            result_data=data,
+        )
+        action = concrete
+    else:
+        evidence = verify_write_now(
+            invoke_action=action,
+            result_data=data,
+            request_params=invoke_params,
+            ctx=tool_context_from_step(context),
+            client=context.client,
+            org_id=context.org_id,
+            settings=context.settings,
+            environment_name=context.environment_name or "production",
+        )
     out = {**snapshot, "verification": evidence.as_dict(), "outcome_verified": evidence.verified}
+    if sealed:
+        # A provider acknowledgment alone never reads as a proven effect.
+        out["outcome_effect"] = evidence.effect if evidence.verified else "unknown"
     if not evidence.verified:
         try:
             from app.services.write_success_verification import schedule_write_success_verification
