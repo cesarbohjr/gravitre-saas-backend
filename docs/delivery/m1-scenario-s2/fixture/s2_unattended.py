@@ -784,7 +784,9 @@ def _kill_mid_write_then_sweep(run_id):
     RESTART["sweep"] = {"returncode": w.returncode, "candidates": result.get("candidates"), "applied": result.get("applied"),
                         "this_run": mine, "tail": out[-600:]}
     RESTART["provider_requests_during_sweep"] = [
-        {k: r.get(k) for k in ("kind", "obj", "status", "ids")} for r in state.snapshot()["requests"][reads_before_sweep:]]
+        # The fixture logs ``object_type`` and ``record_ids`` (s2_crm_fixture_server._record).
+        {"kind": r.get("kind"), "obj": r.get("object_type"), "status": r.get("status"), "ids": r.get("record_ids")}
+        for r in state.snapshot()["requests"][reads_before_sweep:]]
     log.append({"call": "G3-4 forced kill, then Core stale-run recovery", **{k: v for k, v in RESTART.items() if k != "child_tail"}})
     print(json.dumps(log[-1], default=str)[:1500])
     return bool(engaged), {"status": _run_status(_run_detail(run_id)), "decision_response": "killed before response"}
