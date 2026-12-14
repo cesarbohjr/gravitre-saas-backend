@@ -173,7 +173,7 @@ def signed_in_checkpoint(report, steps, expected):
     binding_count = bindings.get("meeting-to-opportunity")
     checkpoint = expected.get("checkpoint")
     labels = {"before_gate", "missing_or_ambiguous_play_binding", "qualified_preview",
-              "in_run_approval_not_reached", "write_gate_reached"}
+              "in_run_approval_not_reached", "write_gate_reached", "intended_workflow_no_approval"}
     calls = report.get("calls") or []
     objective_status = next((c.get("status") for c in calls
                              if isinstance(c, dict) and c.get("call") == "G3-1 submit objective sentence"), None)
@@ -185,8 +185,23 @@ def signed_in_checkpoint(report, steps, expected):
         "play_not_startable", "conflicting_active_objective", "continuation_workspace_changed",
     }
     tokens = set(re.findall(r"\b[a-z][a-z0-9_]*\b", detail)) if isinstance(detail, str) else set()
+    observations = next((c for c in calls if isinstance(c, dict) and c.get("call") == "G3-2 observed state"), {})
+    ordering = next((c for c in calls if isinstance(c, dict) and c.get("call") == "G3-2 ordering"), {})
+    submit = next((c for c in calls if isinstance(c, dict) and c.get("call") == "G3-1 submit objective sentence"), {})
+    continuation_response = submit.get("continuation_response") or {}
+    consent_state = continuation_response.get("state") if isinstance(continuation_response, dict) else None
+
+    def count(value):
+        return value if type(value) is int and 0 <= value <= 100000 else None
+
     return {
         "objective_refusal_codes": sorted(tokens.intersection(known_reasons)),
+        "continuation_state": consent_state if consent_state in ("continuing", "consent_recorded") else None,
+        "approval_request_seen": ordering.get("approval_requested") is True,
+        "plan_step_count": count(observations.get("plan_steps")),
+        "visible_workflow_runs": count(observations.get("runs_in_org")),
+        "reads_before_approval": count(ordering.get("reads_before_approval_request")),
+        "writes_before_approval": count(ordering.get("writes_before_approval_request")),
         "checkpoint": checkpoint if isinstance(checkpoint, str) and checkpoint in labels else "other",
         "first_unmet_step": next((k for k in STEPS if (steps.get(k) or {}).get("status") != "done"), None),
         "target_listing_installed": any(slug in slugs for slug in install.get("installed") or [] if isinstance(slug, str)),
