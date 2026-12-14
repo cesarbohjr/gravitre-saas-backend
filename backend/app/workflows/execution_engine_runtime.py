@@ -1724,10 +1724,14 @@ def _trusted_approval_context(
 
 
 def _gate_batch(client: Any, org_id: str, run_id: str, paused_at: str) -> dict[str, Any] | None:
-    """The run's active approval batch, only when it belongs to this gate."""
-    from app.workflows.approval_batch_service import get_active_batch_for_run
+    """This gate's latest approval batch, whatever its status (Nexus 7683816345, condition 1).
 
-    batch = get_active_batch_for_run(client, org_id, run_id)
+    A batch whose items were all decided is ``resolved``; a rejected item in it still stops a
+    shown write from being sealed, so the lookup never filters on status.
+    """
+    from app.workflows.approval_batch_service import get_batch_for_gate
+
+    batch = get_batch_for_gate(client, org_id, run_id, paused_at)
     if not batch or str(batch.get("node_id") or "") != paused_at:
         return None
     return batch
@@ -1964,14 +1968,27 @@ def resolve_approval_batch_and_resume(
     batch_id: str,
     client: Any,
     environment_name: str = "default",
+    resolved_in_this_request: bool = False,
 ) -> tuple[str, list[dict], list[str], bool]:
-    """Resolve a batch approval gate after per-item decisions (STA-290)."""
+    """Resolve a batch approval gate after per-item decisions (STA-290).
+
+    Deciding the last pending item marks the batch ``resolved``. Only the decide request that
+    resolved it passes ``resolved_in_this_request``: that batch is then loaded by its id
+    whatever its status (Nexus 7683816345, condition 2). Every resume below claims the run
+    from ``awaiting_approval`` by compare-and-set, so a second resume of the run is refused.
+    """
     from app.workflows.approval_batch_service import (
         get_active_batch_for_run,
+        get_batch_by_id,
         summarize_batch_items,
     )
 
-    batch = get_active_batch_for_run(client, org_id, run_id)
+    if resolved_in_this_request:
+        batch = get_batch_by_id(client, org_id, run_id, batch_id)
+        if batch and str(batch.get("status") or "") != "resolved":
+            batch = None
+    else:
+        batch = get_active_batch_for_run(client, org_id, run_id)
     if not batch or str(batch["id"]) != str(batch_id):
         raise GraphValidationError("Approval batch not found for run")
     summary = summarize_batch_items(batch.get("items") or [])

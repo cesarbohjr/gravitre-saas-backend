@@ -148,9 +148,9 @@ def test_reject_route_past_the_gate_in_the_approved_node_is_refused():
 def test_approval_resolves_only_this_gates_batch_scoped_by_org_and_run():
     client = MagicMock()
     run = _gate_run(approval_context={"batch_id": "forged-batch"})
-    with patch.object(abs_mod, "get_active_batch_for_run", return_value={"id": "b-db", "node_id": "gate"}) as get:
+    with patch.object(abs_mod, "get_batch_for_gate", return_value={"id": "b-db", "node_id": "gate"}) as get:
         _approval_resume(run, "approved", client)
-    get.assert_called_once_with(client, "org-1", "run-1")
+    get.assert_called_once_with(client, "org-1", "run-1", "gate")  # by gate, whatever its status
     update = client.table.return_value.update.return_value
     update.eq.assert_called_once_with("id", "b-db")
     update.eq.return_value.eq.assert_called_once_with("org_id", "org-1")
@@ -159,7 +159,7 @@ def test_approval_resolves_only_this_gates_batch_scoped_by_org_and_run():
 
 def test_approval_does_not_resolve_another_gates_batch():
     client = MagicMock()
-    with patch.object(abs_mod, "get_active_batch_for_run", return_value={"id": "b-db", "node_id": "other"}):
+    with patch.object(abs_mod, "get_batch_for_gate", return_value={"id": "b-db", "node_id": "other"}):
         _approval_resume(_gate_run(approval_context={"batch_id": "x"}), "approved", client)
     client.table.return_value.update.assert_not_called()
 
