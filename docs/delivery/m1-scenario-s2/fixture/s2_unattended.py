@@ -314,6 +314,7 @@ def finish(message, code=0):
         **({"restart": globals()["RESTART"]} if globals().get("RESTART") else {}),
         **({"gated_run_outcome": globals()["GATED_RUN_OUTCOME"]} if globals().get("GATED_RUN_OUTCOME") else {}),
         **({"identity": globals()["IDENTITY"]} if globals().get("IDENTITY") else {}),
+        **({"credit": globals()["CREDIT"]} if globals().get("CREDIT") else {}),
         **({"writes": globals()["WRITES"]} if globals().get("WRITES") else {}),
         **({"approvals": APPROVALS} if globals().get("APPROVALS") else {}),
         **({"diagnostic_after_unmet_step": DIAG_AFTER_UNMET} if globals().get("DIAG_AFTER_UNMET") else {}),
@@ -848,6 +849,55 @@ def _final_outcome(run_id, seconds=None):
             "provider_writes": len(writes), "receipts": sorted(str(r.get("status")) for r in _receipt_rows(run_id))}
 
 
+def _measured_credit(run_id):
+    """Certification (owner 7683829809): the gated run's write is measured by the product's own measurement job
+    (play_outcome_measurement.measure_pending_play_results, default reader: the canonical read path against the
+    stand-in CRM). Disclosed time shift: the job's ``now`` is set past the recipe's measure_after_hours; no clock
+    is changed. Credit is the product's credit rule (credit_objective_results) over the run's own ledger rows.
+    Not G3-6: no tick or event drives it here; G3-6 stays not run."""
+    from datetime import timedelta as _td
+
+    from app.config import get_settings
+    from app.outcome_packs.registry import verification_recipes
+    from app.services.objective_outcome_receipts import credit_objective_results
+    from app.services.play_outcome_measurement import LEDGER, measure_pending_play_results
+
+    svc = _svc()
+
+    def rows():
+        return (svc.table(LEDGER).select("id,org_id,workflow_run_id,metadata,created_at")
+                .eq("org_id", requester_org).eq("workflow_run_id", run_id).execute().data or [])
+
+    def state(r):
+        return str(((r.get("metadata") or {}).get("verification_state")) or "")
+
+    actioned = [r for r in rows() if state(r) == "ACTIONED"]
+    if not actioned:
+        return {"measured": False, "reason": "no ACTIONED result for the gated run", "credited_receipts": 0}
+    keys = {str((r.get("metadata") or {}).get("verification_recipe") or "") for r in actioned}
+    hours = max((rc.measure_after_hours for _p, rc in verification_recipes() if rc.key in keys), default=24.0)
+    last = max(datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00")) for r in actioned)
+    at = last + _td(hours=hours, minutes=5)
+    summary = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=at)
+    after = rows()
+    ids = {str(r["id"]) for r in actioned}
+    decisions = [r for r in after if str((r.get("metadata") or {}).get("verified_from_actioned_outcome_id") or "") in ids]
+    credit = credit_objective_results(after, oid)
+    receipts = [(r.get("metadata") or {}).get("governed_receipt") or {} for r in actioned]
+    observed = [(r.get("metadata") or {}).get("measurement_source") for r in decisions]
+    approved = [rc.get("source") for rc in receipts]
+    return {
+        "measured": True, "measured_as_of": at.isoformat(), "time_shift_hours": hours, "job_summary": summary,
+        "actioned": len(actioned), "receipt_ids": sorted({str(rc.get("receiptId")) for rc in receipts if rc}),
+        "approved_sources": approved, "observed_sources": observed,
+        "decisions": [{"state": state(r), "metric_key": (r.get("metadata") or {}).get("metric_key"),
+                       "counted": (r.get("metadata") or {}).get("counts_in_total")} for r in decisions],
+        "credited_receipts": credit["creditedReceipts"], "verified_without_receipt": credit["verifiedWithoutReceipt"],
+        "matched": bool(approved) and all(a is not None for a in approved) and bool(observed)
+                   and all(o == approved[0] for o in observed) and credit["creditedReceipts"] == 1,
+    }
+
+
 def _identity():
     """What must be equal between the control and the recovered journey (same build, fixture and stack)."""
     snap = state.snapshot()
@@ -1169,6 +1219,7 @@ if os.environ.get("S2_TAMPER_SECOND_GATE") == "1":
 
 GATED_RUN_OUTCOME = _final_outcome(gate_run["id"])
 IDENTITY = _identity()
+CREDIT = _measured_credit(gate_run["id"])
 nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)
 if nxt == "G3-4_execute_with_forced_worker_kill" and graded and not KILL_MID_WRITE:
     steps[nxt] = {"status": "failed", "reason": "forced worker kill/restart mid-write is not driven by this S2 driver yet"}
