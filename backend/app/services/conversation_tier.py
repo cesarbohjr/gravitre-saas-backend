@@ -600,3 +600,24 @@ def upgrade_spoken_mode_for_tier(mode: str | None, tier: str, *, spoken_mode: bo
     if tier == "medium" and current == "fast":
         return "standard"
     return mode
+
+
+def spoken_mode_for_turn(
+    mode: str | None,
+    tier: str,
+    *,
+    spoken_mode: bool,
+    voice_lane: str | None = None,
+    task_state: dict[str, Any] | None = None,
+) -> tuple[str | None, bool]:
+    """(mode, small lane honored) for one brain turn.
+
+    voice_low_usage_route_v1: the voice bridge may pin a straightforward,
+    content-only turn to the small lane (fast mode, small model). The pinned
+    mode is kept only for a spoken turn with nothing pending in the
+    conversation; any pending approval, offered action or plan, and every
+    other turn, gets ``upgrade_spoken_mode_for_tier`` exactly as before.
+    """
+    if spoken_mode and voice_lane == "small" and not has_pending_task_state(task_state):
+        return mode, True
+    return upgrade_spoken_mode_for_tier(mode, tier, spoken_mode=spoken_mode), False

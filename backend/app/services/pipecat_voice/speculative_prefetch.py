@@ -326,18 +326,46 @@ class SpeculativePrefetchProcessor(FrameProcessor):
             spec_tier, spec_mode = resolve_voice_turn_routing(query, history=history or None)
             if run_holder:
                 run_holder[0].tier = spec_tier.tier
+            lane_kwargs: dict[str, Any] = {
+                "conversation_history": history or None,
+                "history_summary": history_summary,
+                "mode": spec_mode,
+            }
+            from app.services.pipecat_voice import low_usage_route
+
+            if low_usage_route.low_usage_route_enabled(self._app_settings):
+                # Same lane decision as the confirmed turn (pure, same text and
+                # history); what the speculation cannot see (a pending
+                # approval) makes the confirmed turn refuse the run instead.
+                from app.services.offered_action_continuation import (
+                    is_confirm_utterance,
+                )
+
+                lane = low_usage_route.decide_lane(
+                    query, history, tier=spec_tier, has_pending=is_confirm_utterance(query)
+                )
+                if run_holder:
+                    run_holder[0].lane = lane.lane
+                    run_holder[0].tier = low_usage_route.adoption_tier(spec_tier.tier, lane)
+                if lane.lane == low_usage_route.LOCAL:
+                    # Answered without the brain once confirmed: nothing to speculate.
+                    return
+                if lane.lane == low_usage_route.SMALL:
+                    lane_kwargs = {
+                        "conversation_history": low_usage_route.compact_history(history) or None,
+                        "history_summary": None,
+                        **low_usage_route.brain_overrides(lane),
+                    }
             stream = get_agent_intelligence().execute_task_streaming(
                 settings=self._app_settings,
                 org_id=self._org_id,
                 user_id=self._user_id,
                 query=query,
                 agent_id=str(self._agent.get("id") or "") or None,
-                conversation_history=history or None,
-                history_summary=history_summary,
                 conversation_id=conversation_id,
                 spoken_mode=True,
-                mode=spec_mode,
                 latency_marks=latency_marks,
+                **lane_kwargs,
                 **turn_inputs,
             )
             async for event in stream:

@@ -41,6 +41,20 @@ from app.services.pipecat_voice.backchannel_classifier import (
     is_syntactically_incomplete,
 )
 from app.services.pipecat_voice.llm_context_utils import messages_from_context as _messages_from_context
+from app.services.pipecat_voice.low_usage_route import (
+    CURRENT,
+    LOCAL,
+    SMALL,
+    LaneDecision,
+    adoption_tier,
+    brain_overrides,
+    compact_history,
+    decide_lane,
+    local_reply_events,
+    local_verdict_allowed,
+    low_usage_route_enabled,
+    small_lane_events,
+)
 from app.services.pipecat_voice.speculative_generation import (
     SpeculativeGenerationCoordinator,
     compute_revision_versions,
@@ -85,6 +99,7 @@ from app.services.pipecat_voice.voice_tool_narration import (
     narrate_tool_still_running,
     skip_spoken_tool_progress,
 )
+from app.services.pipecat_voice.voice_turn_usage import TurnUsage, bound_turn_usage
 from app.services.voice_session_service import (
     normalize_spoken_text,
     reconstitute_spoken_identity_fields,
@@ -508,6 +523,8 @@ class GravitreCognitiveLLMService(LLMService):
         # Per-turn latency record (voice_turn_trace.VoiceTurnTrace), set by pipeline.py.
         self._turn_trace: Any | None = None
         self._turn_brain_marks: list[dict[str, Any]] = []
+        self._turn_usage: TurnUsage | None = None
+        self._adopted_usage: TurnUsage | None = None
         # Set once this turn pushed answer text through the TTS sentence
         # aggregator, which may still be holding its last sentence.
         self._tts_text_pending = False
@@ -846,7 +863,11 @@ class GravitreCognitiveLLMService(LLMService):
             try:
                 await self.start_processing_metrics()
                 self._turn_brain_marks = []
-                with bound_turn_cancellation(turn_work):
+                # Counters only (voice_turn_usage): every model call this
+                # turn's tasks make, wherever they are made.
+                usage = TurnUsage(is_cancelled=lambda work=turn_work: work.cancelled)
+                self._turn_usage = usage
+                with bound_turn_cancellation(turn_work), bound_turn_usage(usage):
                     await self._run_gravitre_turn(frame.context)
             except _TurnYieldedToUser as yielded:
                 # Nothing of the fragment was said or shown. It is answered
@@ -911,6 +932,9 @@ class GravitreCognitiveLLMService(LLMService):
             finally:
                 self._release_approval_expectation()
                 self._release_adopted_run()
+                if self._turn_usage is not None and self._adopted_usage is not None:
+                    self._turn_usage.absorb(self._adopted_usage, adopted=True)
+                self._adopted_usage = None
                 await self._stop_answer_first()
                 await self.stop_processing_metrics()
                 if session is not None:
@@ -1347,6 +1371,8 @@ class GravitreCognitiveLLMService(LLMService):
         trace = self._turn_trace
         if trace is not None:
             trace.begin_turn()
+            if self._turn_usage is not None:
+                trace.attach_usage(self._turn_usage)
         self._turn_spoke = False
         previous_turn_started = self._turn_started_mono
         self._turn_started_mono = time.monotonic()
@@ -1480,6 +1506,35 @@ class GravitreCognitiveLLMService(LLMService):
             base = str(turn_inputs.get("assistant_base_prompt") or "")
             note = f"{VOICE_EXPLAIN_INTERRUPTION_NOTE}\n\n{self._active_task_context()}"
             turn_inputs["assistant_base_prompt"] = f"{base}\n\n{note}" if base else note
+        # voice_low_usage_route_v1 (default off): local / small / current lane.
+        lane: LaneDecision | None = None
+        local_answer: str | None = None
+        if low_usage_route_enabled(self._app_settings):
+            lane = decide_lane(
+                user_text,
+                history,
+                tier=voice_tier,
+                has_pending=bool(
+                    intent is not None
+                    or carried
+                    or recovered
+                    or bare_yes
+                    or self._approval_read_back_here()
+                ),
+            )
+            if lane.lane == LOCAL:
+                local_answer = await self._local_lane_answer(user_text, history)
+                if local_answer is None:
+                    lane = LaneDecision(CURRENT, "gateway_declined")
+            if self._turn_usage is not None:
+                self._turn_usage.lane = lane.lane
+                self._turn_usage.lane_reason = lane.reason
+            logger.info(
+                "pipecat_voice_low_usage_lane org_id=%s lane=%s reason=%s",
+                self._org_id,
+                lane.lane,
+                lane.reason,
+            )
         if trace is not None:
             # Fallback only: the brain's own routing.conversationTier wins.
             trace.set_turn_meta(tier=voice_tier.tier)
@@ -1614,6 +1669,13 @@ class GravitreCognitiveLLMService(LLMService):
             with contextlib.suppress(Exception):
                 self._speculative_coordinator.cancel()
         coordinator = self._speculative_coordinator
+        if lane is not None and coordinator is not None and coordinator.has_pending_run:
+            pending = coordinator.pending_run
+            if lane.lane == LOCAL or getattr(pending, "lane", None) != lane.lane:
+                # A run produced for another lane (or any run, when no brain
+                # runs at all) is never adopted.
+                with contextlib.suppress(Exception):
+                    coordinator.cancel()
         revisions_v1 = voice_request_revisions_enabled(self._app_settings)
         confirmed_versions = None
         if coordinator is not None and revision_state is not None and coordinator.has_pending_run:
@@ -1636,7 +1698,7 @@ class GravitreCognitiveLLMService(LLMService):
             coordinator.adopt(
                 user_text,
                 prefix_max_extra_words=prefix_extra,
-                tier=voice_tier.tier,
+                tier=adoption_tier(voice_tier.tier, lane),
                 strict=revisions_v1,
                 versions=confirmed_versions,
             )
@@ -1669,7 +1731,7 @@ class GravitreCognitiveLLMService(LLMService):
                 prefix_extra > 0,
             )
 
-        def _fresh_stream():
+        def _current_stream():
             return intelligence.execute_task_streaming(
                 settings=self._app_settings,
                 org_id=self._org_id,
@@ -1685,7 +1747,37 @@ class GravitreCognitiveLLMService(LLMService):
                 **turn_inputs,
             )
 
-        if speculative_run is not None:
+        def _small_stream():
+            # Same brain, fast mode on the small model, last two exchanges.
+            return intelligence.execute_task_streaming(
+                settings=self._app_settings,
+                org_id=self._org_id,
+                user_id=self._user_id,
+                query=user_text,
+                agent_id=str((self._agent or {}).get("id") or "") or None,
+                conversation_history=compact_history(history) or None,
+                history_summary=None,
+                conversation_id=self._conversation_id,
+                spoken_mode=True,
+                latency_marks=fresh_brain_marks,
+                **brain_overrides(lane),
+                **turn_inputs,
+            )
+
+        def _note_lane_fallback(_reason: str) -> None:
+            if self._turn_usage is not None:
+                self._turn_usage.lane_fallbacks += 1
+
+        def _fresh_stream():
+            if lane is not None and lane.lane == SMALL:
+                return small_lane_events(_small_stream, _current_stream, on_fallback=_note_lane_fallback)
+            return _current_stream()
+
+        if speculative_run is not None and self._turn_usage is not None:
+            self._adopted_usage = speculative_run.usage
+        if local_answer is not None:
+            events_source = local_reply_events(local_answer)
+        elif speculative_run is not None:
             adopted_run = speculative_run
             self._adopted_run = adopted_run
             if self._turn_work is not None:
@@ -1724,7 +1816,7 @@ class GravitreCognitiveLLMService(LLMService):
         # Medium and deep turns run the pipeline before their first token: if
         # nothing has been said shortly after the turn is confirmed, acknowledge
         # it. Light turns and backing off ("never mind") are answered at once.
-        if should_acknowledge_turn(voice_tier):
+        if should_acknowledge_turn(voice_tier) and local_answer is None:
             events_source = with_ack_deadline(
                 events_source,
                 delay_s=deep_ack_seconds(self._app_settings),
@@ -2578,6 +2670,8 @@ class GravitreCognitiveLLMService(LLMService):
 
     def _note_tool_result(self, call_id: str, tool_name: str, narration: str | None, output: Any) -> None:
         """Record a finished tool call as a fact the aside may explain from."""
+        if self._turn_usage is not None:
+            self._turn_usage.tool_calls += 1
         progress = self._task_progress
         progress.setdefault("running", {}).pop(call_id, None)
         detail = ""
@@ -3125,6 +3219,46 @@ class GravitreCognitiveLLMService(LLMService):
                 }
             )
         )
+
+    async def _local_lane_answer(self, user_text: str, history: list[dict[str, Any]]) -> str | None:
+        """The Intent Gateway's phrase-bank answer for this turn, or None.
+
+        The gateway is asked exactly as the brain asks it, with this
+        conversation's task state, so its pending-state and hold checks
+        apply. Only a phrase-bank reply in an allowed category is accepted;
+        anything else (or any failure) leaves the turn on today's path.
+        """
+        try:
+            from app.services.intent_gateway import (
+                GatewayContext,
+                evaluate_intent_gateway,
+            )
+            from app.workflows.repository import get_supabase_client
+
+            state = await load_revision_task_state(
+                self._app_settings, org_id=self._org_id, conversation_id=self._conversation_id
+            )
+            if isinstance(state, dict) and state.get("_unavailable"):
+                return None
+            decision = await evaluate_intent_gateway(
+                GatewayContext(
+                    message=user_text,
+                    spoken_mode=True,
+                    conversation_history=history,
+                    task_state=state if isinstance(state, dict) else {},
+                    org_id=self._org_id,
+                    conversation_id=self._conversation_id,
+                    user_id=self._user_id,
+                    client=get_supabase_client(self._app_settings),
+                    settings=self._app_settings,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - fail closed to today's path
+            logger.debug("pipecat_voice_local_lane_gateway_failed error=%s", type(exc).__name__)
+            return None
+        if decision.action != "shortcut" or not local_verdict_allowed(decision):
+            return None
+        return str(decision.answer).strip()
 
     async def _withdraw_pending_write(self) -> dict[str, Any] | None:
         """Drop a staged write still awaiting the user; return it, or None."""

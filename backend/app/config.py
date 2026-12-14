@@ -1285,6 +1285,19 @@ class Settings(BaseSettings):
             "voice_onset_hold_v1",
         ),
     )
+    # Low-usage prototype: unambiguous social turns are answered from the
+    # Intent Gateway's phrase bank without the brain, and straightforward
+    # content-only replies (rewrite, draft, explain) run on the small model
+    # with a compact context. Pending approvals, actions, grounded or
+    # business reads, multilingual and ambiguous turns keep today's path.
+    # Off: every turn takes today's path.
+    voice_low_usage_route_v1: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "VOICE_LOW_USAGE_ROUTE_V1",
+            "voice_low_usage_route_v1",
+        ),
+    )
     # A committed final that is syntactically incomplete ("I want to check",
     # "...and the", "um") holds the turn's first spoken output for a short,
     # bounded window. If the user resumes inside it the fragment is not

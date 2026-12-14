@@ -524,6 +524,19 @@ async def _complete_with_tools_once(
             )
 
     elapsed_ms = int((time.perf_counter() - start) * 1000)
+    try:
+        from app.services.pipecat_voice.voice_turn_usage import note_model_call
+
+        note_model_call(
+            model=model,
+            input_tokens=result.prompt_tokens,
+            output_tokens=result.completion_tokens,
+            cached_tokens=result.cached_tokens or 0,
+            estimated=not (result.prompt_tokens or result.completion_tokens),
+            task="tool_loop",
+        )
+    except Exception:  # metering never breaks a model call
+        logger.debug("provider_tool_usage_meter_failed", exc_info=True)
     logger.debug(
         "provider_tool_complete provider=%s model=%s tools=%s tool_calls=%s ms=%s",
         provider,

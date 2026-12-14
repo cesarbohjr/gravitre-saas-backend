@@ -382,6 +382,9 @@ class RAGService:
         message_id: str | None = None,
     ) -> tuple[list[Chunk], dict[str, Any]]:
         """Hybrid retrieval without LLM answer synthesis (for agent/orchestrator context)."""
+        from app.services.pipecat_voice.voice_turn_usage import note_retrieval_call
+
+        note_retrieval_call()
         rows, metrics = await self.retrieve_hybrid_rows(
             org_id,
             query,

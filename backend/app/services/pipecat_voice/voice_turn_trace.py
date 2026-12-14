@@ -110,6 +110,13 @@ class _TurnTimes:
     # answer) leaving the output transport.
     first_audio_by_kind: dict[str, float] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)
+    # voice_turn_usage.TurnUsage of this turn (read when the record is built,
+    # so calls that finish after the bridge returned are still counted).
+    usage: Any = None
+    # Audio seconds seen by the latency observer: input frames streamed to STT
+    # while this turn was being spoken, and TTS audio produced for its reply.
+    stt_audio_s: float = 0.0
+    tts_audio_s: float = 0.0
 
 
 class VoiceTurnTrace:
@@ -210,6 +217,8 @@ class VoiceTurnTrace:
                 "conversation_tier",
                 "conversationTierReason",
                 "spokenLitePath",
+                "voiceLane",
+                "voiceLaneHonored",
             ):
                 if routing.get(key) is not None:
                     merged[key] = routing.get(key)
@@ -234,6 +243,23 @@ class VoiceTurnTrace:
             turn.speculative_outcome = speculative_outcome
         if tier:
             turn.tier_override = tier
+
+    def attach_usage(self, usage: Any) -> None:
+        """The turn's usage meter (counters only)."""
+        turn = self._turn
+        if turn is not None:
+            turn.usage = usage
+
+    def on_input_audio_seconds(self, seconds: float) -> None:
+        """Input audio streamed to STT; belongs to the turn being spoken."""
+        if seconds > 0:
+            self._pending_user.stt_audio_s += float(seconds)
+
+    def on_tts_audio_seconds(self, seconds: float) -> None:
+        """TTS audio produced for the current reply."""
+        turn = self._turn
+        if turn is not None and seconds > 0:
+            turn.tts_audio_s += float(seconds)
 
     def add_extra(self, key: str, value: Any) -> None:
         """A per-turn fact for the record's ``extra`` (counts, labels)."""
@@ -472,6 +498,15 @@ def build_turn_record(turn: _TurnTimes) -> dict[str, Any]:
         if ms is not None:
             marks[name] = max(0, ms)
 
+    from app.services.pipecat_voice.voice_turn_usage import timing_split_ms
+
+    usage: dict[str, Any] = {}
+    if turn.usage is not None and hasattr(turn.usage, "as_dict"):
+        usage = turn.usage.as_dict()
+    usage["stt_audio_s"] = round(turn.stt_audio_s, 3)
+    usage["tts_audio_s"] = round(turn.tts_audio_s, 3)
+    usage["audio_basis"] = "observer_frames"
+    stage_durations = {k: v for k, v in durations.items() if v is not None}
     tier, tier_source = resolve_turn_tier(turn.intelligence, turn.tier_override)
     routing = turn.intelligence.get("routing") or {}
     first_speech = first_speech_by_kind(turn)
@@ -480,10 +515,12 @@ def build_turn_record(turn: _TurnTimes) -> dict[str, Any]:
         "tier": tier,
         "tier_source": tier_source,
         "marks": marks,
-        "stage_durations_ms": {k: v for k, v in durations.items() if v is not None},
+        "stage_durations_ms": stage_durations,
         "first_speech": first_speech,
         "extra": {
             **turn.extra,
+            "usage": usage,
+            "timing_split_ms": timing_split_ms(stage_durations),
             "first_audio_kind": first_speech.get("first_audio_kind"),
             "first_audio_by_kind_e2e_ms": safe_normalize_stored_dict(first_speech.get("by_kind_e2e_ms")),
             "speculative_outcome": turn.speculative_outcome,
