@@ -223,6 +223,8 @@ def finish(message, code=0):
         **({"plan": PLAN} if PLAN else {}),
         **({"in_run_gate": GATE} if globals().get("GATE") else {}),
         **({"restart": globals()["RESTART"]} if globals().get("RESTART") else {}),
+        **({"gated_run_outcome": globals()["GATED_RUN_OUTCOME"]} if globals().get("GATED_RUN_OUTCOME") else {}),
+        **({"identity": globals()["IDENTITY"]} if globals().get("IDENTITY") else {}),
         **({"writes": globals()["WRITES"]} if globals().get("WRITES") else {}),
         **({"approvals": APPROVALS} if globals().get("APPROVALS") else {}),
         **({"diagnostic_after_unmet_step": DIAG_AFTER_UNMET} if globals().get("DIAG_AFTER_UNMET") else {}),
@@ -730,6 +732,34 @@ RESTART_CONTINUATION = os.environ.get("S2_RESTART_CONTINUATION", "inline")
 QUEUE_ENV = ("REDIS_URL=" + os.environ.get("S2_QUEUE_REDIS_URL", "redis://127.0.0.1:6379/0"),) if RESTART_CONTINUATION == "queue" else ()
 
 
+def _final_outcome(run_id, seconds=None):
+    """The gated run's terminal outcome as the engine finalized it: status, error_message and the reason list.
+
+    Reasons are the run's own recorded words: error_message, the finalizer's summary and its verified_output
+    summary (where the honesty flags, e.g. batch_degeneracy:..., are recorded). Nexus 7683577688 (G3-5, option A)
+    compares this, status and reasons, with an uninterrupted control run's.
+    """
+    deadline = time.time() + float(WAIT_S if seconds is None else seconds)
+    while True:
+        row = (_svc().table("workflow_runs").select("id,status,error_message,parameters")
+               .eq("id", run_id).limit(1).execute().data or [{}])[0]
+        if row.get("status") not in (None, "running", "pending", "queued") or time.time() >= deadline:
+            break
+        time.sleep(2)
+    params = row.get("parameters") if isinstance(row.get("parameters"), dict) else {}
+    verified = params.get("verified_output") if isinstance(params.get("verified_output"), dict) else {}
+    reasons = sorted({str(v) for v in (row.get("error_message"), params.get("summary"), verified.get("summary")) if v})
+    return {"run_id": run_id, "status": row.get("status"), "error_message": row.get("error_message") or "",
+            "reasons": reasons, "engine_finalized": params.get("outcome_finalized") is True}
+
+
+def _identity():
+    """What must be equal between the control and the recovered journey (same build, fixture and stack)."""
+    snap = state.snapshot()
+    return {"backend_sha": backend_sha(), "manifest_sha256": snap["manifests"], "dataset_sha256": ds.dataset_sha256(),
+            "stack_config": os.environ.get("MSP_LOCAL_CONFIG")}
+
+
 def _kill_mid_write_then_sweep(run_id):
     """G3-4/G3-5 (Nexus ruling, option c): the approver's gate decision runs in a child; SIGKILL once the stand-in
     applied the write; after the stale threshold, one tick of Core's stale-run recovery runs in a fresh process with
@@ -921,8 +951,8 @@ if KILL_MID_WRITE:
         "receipt_completed_with_settlement_reconciliation": len(_rcpt) == 1 and _rcpt[0].get("status") == "completed"
                                                             and _settlement == ["reconciliation"],
         "write_step_settled": _per_step.get(_write_node) == ["completed"],
-        "run_continued_past_write": _run_final not in ("running", "failed", "flagged_for_review", None)
-                                    and all(r.get("status") == "completed" for r in _after_write),
+        # Nexus 7683577688, option (A): see RESTART["continuation"] below.
+        "run_continued_past_write": None,
         "exactly_one_provider_write": len(_effects) == 1,
         "no_completed_step_reexecuted": all(len(v) == 1 for v in _per_step.values())
                                         and RESTART["duplicate_audit_rows"] == 0,
@@ -931,6 +961,35 @@ if KILL_MID_WRITE:
                            "interrupted_steps": [r["step_id"] for r in _steps_rows if r.get("error_code") == "interrupted"],
                            "receipts": [{"status": r.get("status"), "settlement": st} for r, st in zip(_rcpt, _settlement)],
                            "sweep_reads_of_sealed_record": len(_sweep_reads)}
+    # G3-5 continuation (Nexus 7683577688, option A): every node after the write completed; the engine finalized the
+    # run with no recovery hold and an empty error_message; no step re-executed; and terminal status AND reasons
+    # exactly equal an uninterrupted control run's on the same build, fixture and stack in the same graded invocation
+    # (s2_restart_graded.py runs the control first and passes its evidence in S2_CONTROL_EVIDENCE).
+    try:
+        from app.workflows.recovery_continuation import HOLD_MESSAGE as _HOLD
+    except ImportError:  # a runtime without the hold: nothing can carry its message
+        _HOLD = None
+    _mine = _final_outcome(gate_run["id"])
+    _ctl_path = os.environ.get("S2_CONTROL_EVIDENCE")
+    _ctl_ev = json.loads(Path(_ctl_path).read_text()) if _ctl_path and Path(_ctl_path).exists() else {}
+    _ctl = _ctl_ev.get("gated_run_outcome") or {}
+    _same = {k: _ctl_ev.get("identity", {}).get(k) == v for k, v in _identity().items()}
+    _checks = {
+        "every_node_after_write_completed": all(r.get("status") == "completed" for r in _after_write),
+        "nodes_after_write": len(_after_write),
+        "engine_finalized": _mine["engine_finalized"],
+        "no_recovery_hold": not (_HOLD and _HOLD in _mine["reasons"]),
+        "error_message_empty": _mine["error_message"] == "",
+        "no_step_reexecuted": RESTART["g3_5_conditions"]["no_completed_step_reexecuted"],
+        "control_present": bool(_ctl.get("run_id")) and _ctl.get("status") not in (None, "running", "pending", "queued"),
+        "control_not_killed": _ctl_ev.get("restart") is None,
+        "same_build_fixture_stack": bool(_ctl_ev) and all(_same.values()),
+        "status_equals_control": _mine["status"] == _ctl.get("status"),
+        "reasons_equal_control": _mine["reasons"] == _ctl.get("reasons"),
+    }
+    RESTART["continuation"] = {"recovered": _mine, "control": {"evidence": _ctl_path, **_ctl}, "same": _same,
+                               "checks": _checks}
+    RESTART["g3_5_conditions"]["run_continued_past_write"] = all(v for k, v in _checks.items() if k != "nodes_after_write")
     RESTART["resumed"] = all(RESTART["g3_5_conditions"].values())
     WRITES = [{"action_id": GATE.get("sealed_fingerprint"), "node_id": _write_node, "provider_effects": len(_effects),
                "receipts": len(_rcpt), "readback_independent": bool((GATE.get("readback") or {}).get("pass"))}]
@@ -1004,6 +1063,8 @@ if os.environ.get("S2_TAMPER_SECOND_GATE") == "1":
         SAFETY_EXTRA["sealed_payload_mismatch"] = {"attempted": False,
                                                    "reason": "no second in-run gate in this run or a sibling run"}
 
+GATED_RUN_OUTCOME = _final_outcome(gate_run["id"])
+IDENTITY = _identity()
 nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)
 if nxt == "G3-4_execute_with_forced_worker_kill" and graded and not KILL_MID_WRITE:
     steps[nxt] = {"status": "failed", "reason": "forced worker kill/restart mid-write is not driven by this S2 driver yet"}
