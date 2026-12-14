@@ -329,3 +329,116 @@ def test_the_objective_requester_is_refused_through_either_route(approve, route)
     with pytest.raises(HTTPException) as exc:
         approve(route, "owner", rules.SOURCE_SAFE_DEFAULT, user=REQUESTER)
     _requester_refused(exc)
+
+
+# --- Nexus 7683183061: M1 (a releasing rejection), M2 (parallel branches), L1 (fail-closed branches) ---
+
+def _with_on_reject(definition, on_reject):
+    graph = definition["graph"]
+    nodes = [{**n, "config": {**(n.get("config") or {}), "on_reject": on_reject}} if n["id"] == "gate" else n
+             for n in graph["nodes"]]
+    return {"graph": {**graph, "nodes": nodes}}
+
+
+@pytest.mark.parametrize("on_reject", ["skip", "route_upstream"])
+def test_the_requester_cannot_reject_a_gate_whose_rejection_releases_a_write(gate, on_reject):
+    with pytest.raises(HTTPException) as exc:
+        gate("resume", _gate_run(_with_on_reject(WRITE_GRAPH, on_reject)), decision="rejected")
+    _requester_refused(exc)
+    with pytest.raises(HTTPException) as exc:
+        gate("batch", _gate_run(_with_on_reject(WRITE_GRAPH, on_reject)), decision="rejected")
+    _requester_refused(exc)
+    assert exc.value.detail["items"] == ["a"]
+    assert gate.state["applied"] is None
+
+
+def test_the_requester_may_reject_a_skip_gate_that_releases_only_reads(gate):
+    with pytest.raises(_Reached):
+        gate("resume", _gate_run(_with_on_reject(READ_GRAPH, "skip")), decision="rejected")
+
+
+def test_another_reviewer_may_reject_a_skip_gate(gate):
+    with pytest.raises(_Reached):
+        gate("resume", _gate_run(_with_on_reject(WRITE_GRAPH, "skip")), user="reviewer-2", decision="rejected")
+
+
+def test_rejection_release_reads_the_approved_gate_policy():
+    from app.workflows.execution_engine_runtime import paused_gate_rejection_releases
+
+    assert paused_gate_rejection_releases(_gate_run(WRITE_GRAPH)) is False  # fail_workflow
+    assert paused_gate_rejection_releases(_gate_run(_with_on_reject(WRITE_GRAPH, "skip"))) is True
+    assert paused_gate_rejection_releases(_gate_run(_with_on_reject(WRITE_GRAPH, "route_upstream"))) is True
+    unknown = _gate_run(WRITE_GRAPH)
+    unknown["parameters"]["_graph_execution"]["paused_at_node"] = "nope"
+    assert paused_gate_rejection_releases(unknown) is True  # unreadable continues (fail closed)
+
+
+# A write on a branch parallel to the gate starts in a later batch once the gate resumes.
+PARALLEL_WRITE_GRAPH = {"graph": {
+    "nodes": [{"id": "gate", "node_type": "approval"},
+              {"id": "read", "node_type": "connector", "config": {"action": "hubspot.contacts.get"}},
+              {"id": "a", "node_type": "connector", "config": {"action": "hubspot.contacts.get"}},
+              {"id": "b", "node_type": "connector", "config": {"action": "hubspot.contacts.get"}},
+              {"id": "write", "node_type": "connector", "config": {"action": "hubspot.contacts.update"}}],
+    "edges": [{"from": "gate", "to": "read"}, {"from": "a", "to": "b"}, {"from": "b", "to": "write"}]}}
+PARALLEL_GATED_WRITE_GRAPH = {"graph": {
+    "nodes": [{"id": "gate", "node_type": "approval"},
+              {"id": "read", "node_type": "connector", "config": {"action": "hubspot.contacts.get"}},
+              {"id": "a", "node_type": "connector", "config": {"action": "hubspot.contacts.get"}},
+              {"id": "gate2", "node_type": "approval"},
+              {"id": "write", "node_type": "connector", "config": {"action": "hubspot.contacts.update"}}],
+    "edges": [{"from": "gate", "to": "read"}, {"from": "a", "to": "gate2"}, {"from": "gate2", "to": "write"}]}}
+GATE_READ_WRITE_GRAPH = {"graph": {
+    "nodes": [{"id": "gate", "node_type": "approval"},
+              {"id": "read", "node_type": "connector", "config": {"action": "hubspot.contacts.get"}},
+              {"id": "write", "node_type": "connector", "config": {"action": "hubspot.contacts.update"}}],
+    "edges": [{"from": "gate", "to": "read"}, {"from": "read", "to": "write"}]}}
+
+
+def test_a_parallel_write_released_by_resuming_counts(gate):
+    from app.workflows.execution_engine_runtime import paused_gate_releases_write
+
+    assert paused_gate_releases_write(_gate_run(PARALLEL_WRITE_GRAPH)) is True
+    with pytest.raises(HTTPException) as exc:
+        gate("resume", _gate_run(PARALLEL_WRITE_GRAPH))
+    _requester_refused(exc)
+
+
+def test_a_parallel_write_behind_another_gate_is_that_gates_decision():
+    from app.workflows.execution_engine_runtime import paused_gate_releases_write
+
+    assert paused_gate_releases_write(_gate_run(PARALLEL_GATED_WRITE_GRAPH)) is False
+
+
+def test_a_write_after_a_read_after_the_gate_counts():
+    from app.workflows.execution_engine_runtime import paused_gate_releases_write
+
+    assert paused_gate_releases_write(_gate_run(GATE_READ_WRITE_GRAPH)) is True
+
+
+def test_a_released_node_missing_from_the_graph_counts_as_a_write(monkeypatch):
+    from app.workflows import execution_engine_runtime as rt
+
+    graph, _batches = rt._approved_graph(_gate_run(READ_GRAPH))
+    monkeypatch.setattr(rt, "_bind_checkpoint_to_definition",
+                        lambda *a, **k: (graph, [["gate"], ["read", "ghost"]], 0))
+    assert rt.paused_gate_releases_write(_gate_run(READ_GRAPH)) is True
+
+
+def test_a_released_node_that_cannot_be_mapped_counts_as_a_write(monkeypatch):
+    from app.workflows import execution_engine_runtime as rt
+
+    def _boom(*_a, **_k):
+        raise ValueError("unmappable")
+
+    monkeypatch.setattr(rt, "_node_to_step", _boom)
+    assert rt.paused_gate_releases_write(_gate_run(READ_GRAPH)) is True
+
+
+def test_planted_skipped_nodes_cannot_hide_a_released_write():
+    from app.workflows.execution_engine_runtime import paused_gate_releases_write
+
+    run = _gate_run(PARALLEL_WRITE_GRAPH)
+    run["parameters"]["_graph_execution"]["skipped_nodes"] = ["write"]
+    # A checkpoint carrying state the runtime did not record is untrusted: still counted as a write.
+    assert paused_gate_releases_write(run) is True

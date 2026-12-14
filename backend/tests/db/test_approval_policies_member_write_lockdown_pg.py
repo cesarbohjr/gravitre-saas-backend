@@ -108,3 +108,24 @@ def test_the_migration_is_idempotent(pg):
     pg.psql(MIGRATION.read_text())
     assert pg.value("SELECT string_agg(policyname || '/' || cmd, ' ' ORDER BY policyname) FROM pg_policies "
                     "WHERE tablename = 'approval_policies'") == "approval_policies_org_read/SELECT"
+
+
+# Nexus 7683183061, L3: an unexpected restrictive or role-scoped policy aborts the migration unchanged.
+UNEXPECTED = {
+    "restrictive": ('CREATE POLICY odd ON public.approval_policies AS RESTRICTIVE FOR UPDATE '
+                    'USING (true)'),
+    "role_scoped": ('CREATE POLICY odd ON public.approval_policies FOR ALL TO authenticated '
+                    'USING (true)'),
+}
+
+
+POLICIES = ("SELECT string_agg(policyname || '/' || cmd || '/' || permissive, ' ' ORDER BY policyname) "
+            "FROM pg_policies WHERE tablename = 'approval_policies'")
+
+
+@pytest.mark.parametrize("kind", sorted(UNEXPECTED))
+def test_an_unexpected_write_policy_aborts_the_migration(pg, kind):
+    before = pg.value(POLICIES)
+    r = pg.psql(f"BEGIN; {UNEXPECTED[kind]}; {MIGRATION.read_text()}\nCOMMIT;", check=False)
+    assert r.returncode != 0 and "review it by hand" in r.stderr, r.stderr
+    assert pg.value(POLICIES) == before == "approval_policies_org_read/SELECT/PERMISSIVE"

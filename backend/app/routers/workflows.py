@@ -3374,7 +3374,8 @@ def resume_graph_run(
     if str(body.decision or "").lower() not in {"approved", "rejected"}:
         # Expiry is the system's alone (Nexus 7676939960, N2): it revokes an Objective's consent.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="decision must be approved or rejected")
-    if str(body.decision).lower() == "approved":
+    if str(body.decision).lower() == "approved" or (
+            str(body.decision).lower() == "rejected" and _rejection_releases(run)):
         _refuse_requester_write_approval(run, current_user["user_id"])
 
     from app.workflows.execution_engine import GraphValidationError, resume_workflow_graph
@@ -3441,12 +3442,20 @@ def _require_graph_approval_admin(
     return role
 
 
+def _rejection_releases(run: dict) -> bool:
+    from app.workflows.execution_engine_runtime import paused_gate_rejection_releases
+
+    return paused_gate_rejection_releases(run)
+
+
 def _refuse_requester_write_approval(run: dict, user_id: str | None, item_keys: list[str] | None = None) -> None:
     """The separate-reviewer rule at mid-run gates (owner, #638 7682337319).
 
-    On a governed Objective run, the requester may consent to read-only work continuing but may
-    never approve a write: approving a gate (or a batch item of a gate) that releases a
-    consequential step is refused whatever the requester's role. Rejecting stays allowed.
+    On a governed Objective run, the requester may consent to read-only work continuing but a
+    requester decision may never release a write: approving a gate (or a batch item of a gate)
+    that releases a consequential step is refused whatever the requester's role, and so is
+    rejecting one whose rejection continues the run (``skip``/``route_upstream``). Rejecting a
+    ``fail_workflow`` gate stays allowed.
     """
     from app.services import objective_review_eligibility as objective_review
     from app.workflows.execution_engine_runtime import paused_gate_releases_write
@@ -3550,9 +3559,14 @@ def decide_run_approval_batch(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one item decision is required")
     approved_keys = [
         str(d.item_key) for d in body.decisions if str(getattr(d, "decision", "") or "").lower() == "approved"]
-    if approved_keys:
-        # Refused before any decision is applied, so a write item is never approved by this batch.
-        _refuse_requester_write_approval(run, current_user["user_id"], approved_keys)
+    rejected_keys = [
+        str(d.item_key) for d in body.decisions if str(getattr(d, "decision", "") or "").lower() == "rejected"]
+    # A gate whose rejection still continues the run (skip / route_upstream) is released by a
+    # rejection as much as by an approval (Nexus 7683183061, M1).
+    released_keys = approved_keys + (rejected_keys if rejected_keys and _rejection_releases(run) else [])
+    if released_keys:
+        # Refused before any decision is applied, so a write item is never released by this batch.
+        _refuse_requester_write_approval(run, current_user["user_id"], released_keys)
 
     try:
         updated = apply_batch_decisions(

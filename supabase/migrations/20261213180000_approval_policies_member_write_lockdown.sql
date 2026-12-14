@@ -23,6 +23,7 @@
 --   select grantee, privilege_type from information_schema.role_table_grants
 --   where table_schema = 'public' and table_name = 'approval_policies'
 --     and grantee in ('anon','authenticated') order by 1, 2;
+--   -- the migration aborts, changing nothing, if a non-SELECT policy is RESTRICTIVE or not for PUBLIC
 --   -- rows a member could have changed: compare against the expected policies before applying
 --   select org_id, workflow_id, required_approvals, approver_roles, run_types, updated_at
 --   from public.approval_policies order by updated_at desc nulls last limit 50;
@@ -44,10 +45,17 @@ BEGIN
   ALTER TABLE public.approval_policies ENABLE ROW LEVEL SECURITY;
 
   FOR p IN
-    SELECT policyname, cmd, qual
+    SELECT policyname, cmd, qual, permissive, roles
     FROM pg_policies
     WHERE schemaname = 'public' AND tablename = 'approval_policies' AND cmd <> 'SELECT'
   LOOP
+    -- Only a permissive policy for PUBLIC is turned into a read policy. Anything else is
+    -- unexpected here; recreating it as PERMISSIVE for PUBLIC could widen reads, so stop and
+    -- let a human review it (Nexus 7683183061, L3). Nothing is changed: the block aborts.
+    IF p.permissive <> 'PERMISSIVE' OR p.roles <> ARRAY['public']::name[] THEN
+      RAISE EXCEPTION 'approval_policies lockdown: policy % is % for roles %; review it by hand before applying',
+        p.policyname, p.permissive, p.roles;
+    END IF;
     EXECUTE format('DROP POLICY %I ON public.approval_policies', p.policyname);
     -- A FOR ALL policy also granted reads; keep exactly that read scope.
     IF p.cmd = 'ALL' AND p.qual IS NOT NULL THEN
