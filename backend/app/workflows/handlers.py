@@ -769,7 +769,12 @@ def _stage_guard_spec(step_def: dict[str, Any]) -> dict[str, str] | None:
     if not isinstance(spec, dict):
         return None
     out = {k: str(spec.get(k) or "").strip() for k in ("field", "stage", "pipeline", "read", "write")}
-    return out if all(out.values()) else {**out, "invalid": "1"}
+    if not all(out.values()):
+        return {**out, "invalid": "1"}
+    if "evidence" in spec:
+        evidence = str(spec.get("evidence") or "").strip()
+        return {**out, "evidence": evidence} if evidence else {**out, "invalid": "1"}
+    return out
 
 
 def _stage_guard_verdict(
@@ -838,6 +843,16 @@ def _stage_guard_verdict(
         return verdict("stage_closed", connector_id=connector, pipeline=pipeline, stage=stage)
     if found.get("is_closed") is not False:
         return verdict("stage_open_state_unknown", connector_id=connector, pipeline=pipeline, stage=stage)
+    if "evidence" in spec:
+        prior = (step_outputs or {}).get(spec["evidence"])
+        candidate = prior.get("opportunity_candidate") if isinstance(prior, dict) else None
+        if (not isinstance(candidate, dict) or candidate.get("vendor") != vendor
+                or candidate.get("connector_id") != connector or not candidate.get("contact_id")
+                or type(candidate.get("baseline_deals")) is not int or candidate["baseline_deals"] != 0):
+            return verdict("opportunity_evidence_unqualified")
+        if (set(chosen) != {spec["pipeline"], spec["stage"], "dealname"}
+                or not candidate.get("title") or chosen.get("dealname") != candidate["title"]):
+            return verdict("opportunity_payload_differs_from_evidence")
     return verdict("accepted", connector_id=connector, pipeline=pipeline, stage=stage)
 
 

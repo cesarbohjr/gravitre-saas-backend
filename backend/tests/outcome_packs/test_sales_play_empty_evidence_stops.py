@@ -109,6 +109,8 @@ def test_an_empty_evidence_read_stops_the_run_before_the_analysis_and_any_write(
     {"id": "req-1", "data": {"results": [{"Id": "006A"}]}},
 ])
 def test_a_read_with_records_continues_to_the_approval_gate(run, key, found):
+    if key == "meeting-to-opportunity":
+        found = {**found, "opportunity_candidate": {"contact_id": "123", "connector_id": "conn-hs"}}
     status, errors, calls, _ = run(key, found)
     reads = [s["config"]["action"] for s in _PLAYS[key]["workflow_steps"]
              if s.get("type") == "invoke_tool" and str(s["config"]["action"]).endswith(".read")]

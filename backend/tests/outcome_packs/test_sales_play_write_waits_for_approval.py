@@ -61,6 +61,8 @@ def test_the_engine_halts_at_the_approval_and_never_runs_the_write(key, monkeypa
             executed.append(context.step_id)
             if self.step_type == "agent":  # a selection, so the gate has the exact write to show
                 return {"ok": True, "selection": {"deal_id": "D-7", "properties": {"x": 1}, "note": "n"}}
+            if key == "meeting-to-opportunity" and context.step_id == "read-meeting-context":
+                return {"opportunity_candidate": {"contact_id": "123", "connector_id": "conn-hs"}}
             return {"ok": True}
 
     for name, value in {

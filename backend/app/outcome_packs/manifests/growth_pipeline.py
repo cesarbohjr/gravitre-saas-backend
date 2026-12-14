@@ -606,7 +606,7 @@ PLAYS: list[dict[str, Any]] = [
         trigger={"type": "event", "event": "crm.meeting.completed"},
         agent_seed=_SEED_STRATEGIST,
         task=(
-            "Summarize the meeting evidence, propose deal name, amount and stage with reasons, and flag "
+            "Use the verified meeting title as the deal name. Propose only pipeline and open stage, with reasons; flag "
             "missing qualification data."
         ),
         evidence_steps=[
@@ -614,7 +614,7 @@ PLAYS: list[dict[str, Any]] = [
                 "read-meeting-context",
                 "Read meeting context",
                 "capability.crm.meeting.read",
-                param_sources={"contact_id": "$CONTACT_ID"},
+                param_sources={"qualified_opportunity_evidence": True},
                 require_records=True,
             ),
             # The authorized CRM pipeline, read on the same connection before the analysis (owner,
@@ -634,12 +634,16 @@ PLAYS: list[dict[str, Any]] = [
                 "create-opportunity",
                 "Create the opportunity",
                 "capability.crm.deal.create",
-                param_sources={"properties": selected("meeting-to-opportunity-analyze", "properties")},
+                param_sources={
+                    "properties": selected("meeting-to-opportunity-analyze", "properties"),
+                    "contact_id": {"from_step": "read-meeting-context", "path": ["opportunity_candidate", "contact_id"]},
+                    "connector_id": {"from_step": "read-meeting-context", "path": ["opportunity_candidate", "connector_id"]},
+                },
             ),
         ],
         select=["properties"],
         select_stage={"field": "properties", "pipeline": "pipeline", "stage": "dealstage",
-                      "read": "read-pipeline-stages", "write": "create-opportunity"},
+                      "read": "read-pipeline-stages", "write": "create-opportunity", "evidence": "read-meeting-context"},
         capability_groups=[["crm.meeting.read"], ["crm.pipeline.stages.read"], ["crm.deal.create"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
         write_actions=[{"capability": "crm.deal.create", "approval": "always"}],

@@ -80,8 +80,14 @@ def _write_for(connected=("hubspot",), plan_vendors=None, write_connector=CONN, 
     return resolve
 
 
+def _meeting(connector=CONN, title="Acme expansion"):
+    return {"results": [{"id": "700"}], "opportunity_candidate": {
+        "meeting_id": "700", "contact_id": "123", "title": title, "connector_id": connector,
+        "vendor": "hubspot", "baseline_deals": 0}}
+
+
 def _guard(properties, read, write_connector=CONN, **write):
-    outputs = {"read-meeting-context": {"results": [{"id": "M-1"}]}}
+    outputs = {"read-meeting-context": _meeting()}
     if read is not None:
         outputs["read-pipeline-stages"] = read
     return handlers._analysis_selection_and_guard(ANALYZE, _answer(properties), outputs,
@@ -251,12 +257,13 @@ def test_the_play_declares_the_guard_and_the_read_runs_before_the_analysis():
     assert read["config"]["action"] == "capability.crm.pipeline.stages.read" and read["config"]["require_records"]
     assert ANALYZE["metadata"]["select_stage"] == {"field": "properties", "pipeline": "pipeline",
                                                    "stage": "dealstage", "read": "read-pipeline-stages",
-                                                   "write": "create-opportunity"}
+                                                   "write": "create-opportunity", "evidence": "read-meeting-context"}
     assert "is_closed false" in handlers._with_selection_instruction(ANALYZE)["metadata"]["task"]
 
 
 @pytest.mark.parametrize(("change", "code"), [
     ({"read": "no-such-step"}, "binding.select_stage_unknown"),
+    ({"evidence": "no-such-step"}, "binding.select_stage_evidence_not_upstream"),
     ({"read": "create-opportunity"}, "binding.select_stage_not_upstream"),
     ({"stage": ""}, "binding.select_stage_incomplete"),
     ({"write": ""}, "binding.select_stage_incomplete"),
@@ -312,7 +319,7 @@ def run(monkeypatch):
             if action == "capability.crm.meeting.read":  # the meeting evidence is not under test here
                 calls.append(action)
                 return SimpleNamespace(success=True, action=action,
-                                       to_step_output=lambda: {"results": [{"id": "M-1"}]})
+                                       to_step_output=lambda: _meeting())
             if str(action).startswith("capability."):
                 return invoke_capability_with_fallback(
                     SimpleNamespace(client=None, org_id="org-1", settings=None), action,
@@ -347,7 +354,7 @@ def run(monkeypatch):
         definition = definition_with_sequential_graph(PLAY["workflow_steps"])
         nodes = _overlay_step_bindings_onto_graph_nodes(definition["graph"]["nodes"], definition["steps"])
         status, _, errors, _ = execute_workflow_graph(
-            MagicMock(), "org-1", "user-1", "run-1", nodes, definition["graph"]["edges"], {"CONTACT_ID": "C-1"},
+            MagicMock(), "org-1", "user-1", "run-1", nodes, definition["graph"]["edges"], {},
             MagicMock())
         return status, errors, calls, ran
 
@@ -390,3 +397,38 @@ def test_runtime_a_crm_without_a_stage_read_stops_at_the_read(run, vendor):
     status, errors, calls, ran = run(OPEN, vendor=vendor)
     assert status == RUN_STATUS_FAILED and any("could not be resolved" in e for e in errors), errors
     assert ran[-1] == "read-pipeline-stages" and calls == ["capability.crm.meeting.read"]
+
+
+
+@pytest.mark.parametrize("alter", ["missing", "different_connection", "different_title", "extra_amount", "existing_deal"])
+def test_opportunity_requires_bound_meeting_evidence_at_the_stage_gate(alter):
+    source = _meeting()
+    chosen = dict(OPEN)
+    if alter == "missing":
+        source = {}
+    elif alter == "different_connection":
+        source = _meeting(connector="foreign")
+    elif alter == "different_title":
+        chosen["dealname"] = "Different from CRM meeting"
+    elif alter == "extra_amount":
+        chosen["amount"] = 100000
+    else:
+        source["opportunity_candidate"]["baseline_deals"] = 1
+    selection, guard = handlers._analysis_selection_and_guard(
+        ANALYZE, _answer(chosen),
+        {"read-meeting-context": source, "read-pipeline-stages": _read()}, _write_for())
+    assert guard["verdict"] in {"opportunity_evidence_unqualified", "opportunity_payload_differs_from_evidence"}
+    assert "properties" not in selection
+
+
+def test_preview_uses_exact_contact_from_the_read_not_ambient_input():
+    from app.services.gate_write_seal import exact_write_arguments
+
+    create = next(s for s in PLAY["workflow_steps"] if s["id"] == "create-opportunity")
+    outputs = {"read-meeting-context": _meeting(), "meeting-to-opportunity-analyze": {
+        "selection": {"properties": OPEN}}}
+    args = exact_write_arguments(create["config"], {"CONTACT_ID": "999", "contact_id": "888"}, outputs)
+    assert args == {"properties": OPEN, "contact_id": "123", "connector_id": CONN}
+    assert exact_write_arguments(create["config"], {"CONTACT_ID": "999"},
+                                 {"meeting-to-opportunity-analyze": outputs["meeting-to-opportunity-analyze"]}) is None
+    assert PLAY["runtime_inputs"] == []

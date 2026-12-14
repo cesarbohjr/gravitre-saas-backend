@@ -544,6 +544,12 @@ def validate_bindings(
         if isinstance(stage_guard, dict):
             read_id = str(stage_guard.get("read") or "").strip()
             write_id = str(stage_guard.get("write") or "").strip()
+            if "evidence" in stage_guard:
+                evidence = str(stage_guard.get("evidence") or "").strip()
+                if not evidence or evidence not in step_ids or evidence not in (upstream.get(step_id) or set()):
+                    errors.append(BindingError(code="binding.select_stage_evidence_not_upstream",
+                                               message=f"step {step_id!r} needs an upstream opportunity evidence read",
+                                               step_id=step_id, param="select_stage"))
             missing = [k for k in ("field", "stage", "pipeline", "read", "write")
                        if not str(stage_guard.get(k) or "").strip()]
             if missing:

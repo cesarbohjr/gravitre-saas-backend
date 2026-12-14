@@ -1413,6 +1413,15 @@ def _exec_hubspot_meetings_search(ctx: ToolContext, params: dict[str, Any]) -> N
     from app.connectors.hubspot import association_filter_group
 
     cid, token = _hubspot_connector_and_token(ctx, params)
+    if params.get("qualified_opportunity_evidence") is True:
+        from app.connectors.hubspot_opportunity_candidate import read_opportunity_candidate
+
+        try:
+            evidence = read_opportunity_candidate(token, cid)
+        except HubSpotAPIError as exc:
+            raise _handle_hubspot_error(exc) from exc
+        return NormalizedResult(success=True, action="hubspot.meetings.search", connector_id=cid, data=evidence)
+
     filter_groups = params.get("filter_groups") or params.get("filterGroups")
     if not (isinstance(filter_groups, list) and filter_groups):
         filter_groups = None

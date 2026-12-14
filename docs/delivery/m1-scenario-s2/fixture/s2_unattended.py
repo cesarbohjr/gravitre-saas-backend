@@ -510,6 +510,18 @@ else:
     if not switched:
         finish("SETUP_BREAK: no Play could be switched out of OBSERVE", 3)
 
+# Identify the actual installed Play binding, never pick a similarly named or unrelated run.
+P_WORKFLOW_IDS = set()
+if P_CHECKPOINT:
+    bound = http.get("/api/plays/meeting-to-opportunity/workflow-bindings", headers=requester)
+    if bound.is_success:
+        P_WORKFLOW_IDS = {str(row["workflowId"]) for row in bound.json().get("workflowBindings") or []
+                          if isinstance(row, dict) and row.get("workflowId")}
+    if len(P_WORKFLOW_IDS) != 1:
+        P_STATUS = "missing_or_ambiguous_play_binding"
+        finish("Case P cannot identify the intended installed workflow; nothing was written", 2)
+
+
 # ---- G3-1: the one sentence. Nothing else is typed by the requester from here on.
 OBJECTIVE["submitted_at"] = time.time()
 # Core's consent for unattended continuation travels with the one submission (C07/D09). It is disclosed
@@ -560,8 +572,10 @@ reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_or
 
 
 def _awaiting(body):
-    return [r for r in ((body or {}).get("runs") or []) if r.get("status") in ("awaiting_approval", "pending_approval")
-            or r.get("approval_status") in ("pending", "awaiting", "required")]
+    return [r for r in ((body or {}).get("runs") or [])
+            if (r.get("status") in ("awaiting_approval", "pending_approval")
+                or r.get("approval_status") in ("pending", "awaiting", "required"))
+            and (not P_CHECKPOINT or str(r.get("workflow_id")) in P_WORKFLOW_IDS)]
 
 
 deadline = time.time() + WAIT_S
@@ -644,7 +658,9 @@ def _wait_pending(kind, since_ids=(), seconds=WAIT_S):
     while time.time() < end_at:
         _ok, body = call("observe approver runs list", http.get("/api/workflows/runs", headers=reviewer))
         for r in (body or {}).get("runs") or [] if isinstance(body, dict) else []:
-            if r.get("status") == kind and r.get("id") not in since_ids:
+            if (r.get("status") == kind and r.get("id") not in since_ids
+                    and (not P_CHECKPOINT or (r.get("id") == run_id
+                                              and str(r.get("workflow_id")) in P_WORKFLOW_IDS))):
                 return r
         time.sleep(3)
     return None
@@ -819,6 +835,8 @@ else:
                    f"approval requested: {approval} ({first_kind}), {len(reads_before)} CRM reads and {len(writes_before)} "
                    f"writes before the approval request (must be 0), {OBSERVED['runs_in_org']} runs")}
     if not approval:
+        if P_CHECKPOINT:
+            P_STATUS = "intended_workflow_no_approval"
         finish("FIRST_UNMET: G3-2_plan_request_approval", 2)
 
 

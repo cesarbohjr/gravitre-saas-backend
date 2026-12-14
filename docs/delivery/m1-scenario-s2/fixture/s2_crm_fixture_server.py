@@ -62,7 +62,7 @@ _ASSOC_V4 = re.compile(r"^/crm/v4/objects/([a-z_]+)/([0-9]+)/associations/defaul
 _OBJ = re.compile(r"^/crm/v3/objects/([a-z_]+)(?:/([A-Za-z0-9_-]+))?$")
 _SEARCH = re.compile(r"^/crm/v3/objects/([a-z_]+)/search$")
 _DATE_PROPS = {"createdate", "closedate", "notes_last_updated", "hs_lastmodifieddate",
-               "hs_lifecyclestage_salesqualifiedlead_date", "hs_timestamp"}
+               "hs_lifecyclestage_salesqualifiedlead_date", "hs_timestamp", "hs_meeting_start_time"}
 
 
 def _num(prop: str, value: Any) -> Any:
@@ -326,7 +326,13 @@ def make_handler(state: FixtureState):
             self._record(tenant=tenant, kind="read", obj=obj, status=200 if rec else 404, ids=[rid], cross=cross)
             if rec is None:
                 return self._send(404, {"status": "error", "category": "OBJECT_NOT_FOUND"})
-            return self._send(200, _project(rec, props))
+            record = _project(rec, props)
+            requested = (query.get("associations") or [""])[0].split(",")
+            if state.case == "P" and requested:
+                groups = rec.get("association_index") or {}
+                record["associations"] = {plural: {"results": [{"id": rid} for rid in groups.get(plural.rstrip("s"), [])]}
+                                          for plural in requested if plural}
+            return self._send(200, record)
 
         def _associate(self, tenant, from_obj, from_id, to_obj, to_id):
             known = {r["id"] for o in (from_obj, to_obj) for r in state.records(tenant, o)}
