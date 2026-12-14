@@ -110,8 +110,10 @@ def test_an_empty_evidence_read_stops_the_run_before_the_analysis_and_any_write(
 ])
 def test_a_read_with_records_continues_to_the_approval_gate(run, key, found):
     status, errors, calls, _ = run(key, found)
+    reads = [s["config"]["action"] for s in _PLAYS[key]["workflow_steps"]
+             if s.get("type") == "invoke_tool" and str(s["config"]["action"]).endswith(".read")]
     assert status == RUN_STATUS_AWAITING_APPROVAL, errors
-    assert len(calls) == 1                           # the read; no write before approval
+    assert calls == reads                            # the evidence reads; no write before approval
 
 
 @pytest.mark.parametrize("key", _SIX)

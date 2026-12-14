@@ -1152,6 +1152,12 @@ def _exec_hubspot_pipelines_list(ctx: ToolContext, params: dict[str, Any]) -> No
         payload = {"pipelines": data}
     if result_url:
         payload["result_url"] = result_url
+    from app.connectors.hubspot_evidence import stage_catalog
+
+    # crm.pipeline.stages.read: stage identity, closed state and order in vendor-neutral fields, with
+    # the connection this read ran on, so a stage guard never reads HubSpot's own field names.
+    payload["stage_catalog"] = {"vendor": "hubspot", "connector_id": cid,
+                                "pipelines": stage_catalog(data)}
     try:
         from app.services.intelligence_pack_tools import emit_pack_source_notification
 
@@ -5530,7 +5536,11 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         # A sealed Freshservice Objective write (binding v1) binds its context, with the approved
         # measurement source, after the provider re-verification below; every other run write here.
         if run_dispatch_required and (prepared_binding is None or prepared_binding.get("version") == 2):
-            from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, approved_write_source
+            from app.services.approved_measurement_source import (
+                RECEIPT_SOURCE_ARG,
+                approved_create_source,
+                approved_write_source,
+            )
             from app.services.write_invoke_idempotency import bind_write_recovery_context
 
             recovery_args = {key: value for key, value in params.items() if key != RECEIPT_SOURCE_ARG}
@@ -5542,6 +5552,12 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 approved_source = approved_write_source(
                     ctx.client, ctx.org_id, environment=str(ctx.environment_name or ""),
                     connector_id=str(dispatch_connector_id or ""), action=action, arguments=recovery_args)
+                if approved_source is None:
+                    # A create names no record yet: bind connector, environment and account only; the record
+                    # id is recorded later, once, from a verified sealed read-back (Core 7686358689).
+                    approved_source = approved_create_source(
+                        ctx.client, ctx.org_id, environment=str(ctx.environment_name or ""),
+                        connector_id=str(dispatch_connector_id or ""), action=action, arguments=recovery_args)
             except Exception as exc:  # noqa: BLE001 — provenance never blocks an authorized write
                 logger.warning("approved_measurement_source_unavailable action=%s error=%s", action, exc)
                 approved_source = None

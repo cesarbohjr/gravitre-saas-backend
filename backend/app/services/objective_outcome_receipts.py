@@ -43,6 +43,8 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
         or source["record_id"] != sealed_record_id(action, args)
     ):
         source = None
+    if source is None and isinstance(args, dict):
+        source = _verified_create_source(client, row, action, args)
     return {
         "receiptId": str(row["id"]),
         "runId": str(run_id),
@@ -53,11 +55,47 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     }
 
 
+def _verified_create_source(client: Any, row: dict[str, Any], action: str,
+                            args: dict[str, Any]) -> dict[str, str] | None:
+    """A create's source (Core 7686358689): its three pre-bound fields plus the record id recorded once by a
+    verified sealed read-back on this same receipt, in the generation that completed it. Else None."""
+    from app.services.approved_measurement_source import (
+        create_source_fields,
+        is_create_write,
+    )
+
+    fields = create_source_fields(args.get(RECEIPT_SOURCE_ARG))
+    if fields is None or not is_create_write(action, args):
+        return None
+    # Only the separate provenance read counts, never a value carried on the base row.
+    row = {**{k: v for k, v in row.items() if not str(k).startswith("verified_record")}, **_verified_record(client, row)}
+    generation = row.get("verified_record_generation")
+    if (generation is None or generation != row.get("claim_generation")
+            or generation != row.get("dispatch_claim_generation")
+            or fields["connector_id"] != row.get("connector_id")
+            or fields["connector_id"] != args.get("connector_id")):
+        return None
+    return measurement_source({**fields, "record_id": row.get("verified_record_id")})
+
+
+def _verified_record(client: Any, row: dict[str, Any]) -> dict[str, Any]:
+    """The create provenance recorded on this receipt, read on its own so the base receipt read never depends on
+    the (review-only) verified_record columns. Unreadable or absent is {} (no record, credit 0)."""
+    try:
+        data = (client.table(RECEIPT_LEDGER).select("id,verified_record_id,verified_record_generation")
+                .eq("org_id", row.get("org_id")).eq("id", row.get("id")).execute().data or [])
+    except Exception:  # noqa: BLE001
+        return {}
+    if len(data) != 1 or str(data[0].get("id")) != str(row.get("id")):
+        return {}
+    return {k: data[0].get(k) for k in ("verified_record_id", "verified_record_generation")}
+
+
 def committed_receipt_row(client: Any, org_id: str, run_id: str, action: str) -> dict[str, Any] | None:
     """The ledger row of the one committed, completed receipt for ``action`` on ``run_id``, else None."""
     rows = (
         client.table(RECEIPT_LEDGER)
-        .select("id,org_id,invoke_action,status,claim_generation,dispatch_claim_generation,"
+        .select("id,org_id,idempotency_key,invoke_action,status,claim_generation,dispatch_claim_generation,"
                 "dispatch_committed_at,authority_run_id,connector_id,original_args")
         .eq("org_id", org_id)
         .eq("authority_run_id", run_id)
@@ -129,7 +167,8 @@ def objective_receipt_metadata(
                 or scope.get("org_id") != org_id or scope.get("environment_name") != source["environment"]
                 or args.get("connector_id") != source["connector_id"] or bound != {source["record_id"]}):
             receipt.pop("source")
-    elif source and not _gate_sealed_source(client, org_id, action, source, parameters):
+    elif source and not _gate_sealed_source(client, org_id, action, source, parameters, run_id=run_id,
+                                            receipt_id=receipt["receiptId"], candidates=candidates):
         receipt.pop("source")
     lineage = receipt_lineage(definition, parameters)
     if lineage:
@@ -137,7 +176,9 @@ def objective_receipt_metadata(
     return {"governed_receipt": receipt, "objective_credit_basis": CREDIT_BASIS_RECEIPT}
 
 
-def _gate_sealed_source(client: Any, org_id: str, action: str, source: dict[str, str], parameters: Any) -> bool:
+def _gate_sealed_source(client: Any, org_id: str, action: str, source: dict[str, str], parameters: Any,
+                        *, run_id: str = "", receipt_id: str = "",
+                        candidates: list[dict[str, Any]] | None = None) -> bool:
     """A9 for a run without a sealed Objective binding (an Objective's Play run, S2): the source is
     authoritative only when the run's in-run approval sealed exactly one write of this action whose record is
     the source's record, in the Objective's own environment. The connector was resolved before the claim and
@@ -152,11 +193,39 @@ def _gate_sealed_source(client: Any, org_id: str, action: str, source: dict[str,
              and _same_action(str(w.get("invoke_action") or ""), action)]
     if len(seals) != 1:
         return False
-    # The seal names the capability (or the action); its record argument is named by the receipt action's recipe.
-    if sealed_record_id(action, seals[0].get("arguments")) != source["record_id"]:
-        return False
     environment_id = params.get("_core_objective_environment")
-    return bool(environment_id) and _environment_name(client, org_id, str(environment_id)) == source["environment"]
+    if not environment_id or _environment_name(client, org_id, str(environment_id)) != source["environment"]:
+        return False
+    seal = seals[0]
+    args = seal.get("arguments")
+    record = sealed_record_id(action, args)
+    if record is not None:
+        return record == source["record_id"]
+    # A create cannot name an id the provider has not assigned. In that case, bind the
+    # immutable, readback-verified id on the original receipt to the exact sealed create.
+    from app.services.approved_measurement_source import is_create_write
+    from app.services.gate_write_seal import ROUTING_KEYS, _fingerprint, _sealed_actions
+
+    if (not run_id or not receipt_id or not isinstance(args, dict) or not is_create_write(action, args)
+            or {str(c.get("record_id")) for c in (candidates or [])} != {source["record_id"]}):
+        return False
+    row = committed_receipt_row(client, org_id, run_id, action)
+    if row is None or str(row.get("id")) != receipt_id:
+        return False
+    original = row.get("original_args")
+    if not isinstance(original, dict) or _verified_create_source(client, row, action, original) != source:
+        return False
+    original = {k: v for k, v in original.items() if k != RECEIPT_SOURCE_ARG}
+    seal_action = str(seal.get("invoke_action") or "")
+    if not seal.get("node_id") or seal_action not in _sealed_actions(action, original):
+        return False
+    if args.get("connector_id") not in (None, source["connector_id"]):
+        return False
+    sealed_payload = {k: v for k, v in args.items() if k not in ROUTING_KEYS}
+    receipt_payload = {k: v for k, v in original.items() if k not in ROUTING_KEYS}
+    fingerprint = _fingerprint(seal_action, args)
+    return bool(sealed_payload and sealed_payload == receipt_payload and fingerprint
+                and fingerprint == seal.get("fingerprint"))
 
 
 def receipt_lineage(definition: Any, parameters: Any) -> dict[str, str]:
@@ -204,6 +273,29 @@ def _required_decisions(actioned_id: str, meta: dict[str, Any]) -> set[str] | No
     return keys or None
 
 
+def source_verified_action_receipt(
+    verified: dict[str, Any], actioned: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Shared provenance gate for objective credit and planner evidence."""
+    meta = verified.get("metadata") or {}
+    owner = actioned.get("metadata") or {}
+    receipt = meta.get("governed_receipt")
+    run_id = str(verified.get("workflow_run_id") or "")
+    action_id = str(actioned.get("id") or "")
+    if (not isinstance(receipt, dict) or not receipt.get("receiptId")
+            or not action_id or str(meta.get("verified_from_actioned_outcome_id") or "") != action_id
+            or owner.get("verification_state") != "ACTIONED" or not run_id
+            or str(receipt.get("runId") or "") != run_id
+            or str(actioned.get("workflow_run_id") or "") != run_id
+            or not owner.get("objective_id")
+            or receipt != owner.get("governed_receipt")):
+        return None
+    approved_source = measurement_source(receipt.get("source"))
+    if approved_source is None or measurement_source(meta.get("measurement_source")) != approved_source:
+        return None
+    return receipt
+
+
 def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> dict[str, Any]:
     """Objective progress states, decided per original action and per required measurement.
 
@@ -246,16 +338,8 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
         if state != "VERIFIED SUCCESS" or not counts_in_total(meta) or not isinstance(meta.get("delta_value"), (int, float)):
             closed += 1
             continue
-        own = ((action.get("metadata") or {}).get("governed_receipt"))
-        receipt = meta.get("governed_receipt") if isinstance(meta.get("governed_receipt"), dict) else None
-        run_id = str(row.get("workflow_run_id") or "")
-        if (not receipt or not receipt.get("receiptId") or not run_id or str(receipt.get("runId")) != run_id
-                or receipt != own or str(action.get("workflow_run_id") or "") != run_id):
-            uncredited += 1
-            continue
-        approved_source = measurement_source(receipt.get("source"))
-        observed_source = measurement_source(meta.get("measurement_source"))
-        if approved_source is None or observed_source != approved_source:
+        receipt = source_verified_action_receipt(row, action)
+        if receipt is None:
             uncredited += 1
             continue
         key = str(meta.get("metric_key") or "")

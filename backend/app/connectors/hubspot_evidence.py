@@ -124,6 +124,34 @@ def _pipeline_rows(pipelines_payload: Any) -> list[dict[str, Any]]:
     return []
 
 
+def stage_catalog(pipelines_payload: Any) -> list[dict[str, Any]]:
+    """The deal pipelines and their stages in vendor-neutral fields, from ``GET /crm/v3/pipelines/deals``.
+
+    Each stage is ``{"id", "label", "is_closed", "order"}``. ``is_closed`` is HubSpot's own
+    ``metadata.isClosed`` and nothing else: absent or unreadable is ``None`` (unknown), never
+    inferred from the stage's id, label or probability. ``order`` is ``displayOrder`` or ``None``.
+    """
+    catalog: list[dict[str, Any]] = []
+    for row in _pipeline_rows(pipelines_payload):
+        pipeline_id = str(row.get("id") or "").strip()
+        if not pipeline_id or _truthy(row.get("archived")):
+            continue
+        stages = []
+        for s in row.get("stages") or []:
+            if not isinstance(s, dict) or not str(s.get("id") or "").strip() or _truthy(s.get("archived")):
+                continue
+            meta = s.get("metadata") if isinstance(s.get("metadata"), dict) else {}
+            order = s.get("displayOrder")
+            stages.append({
+                "id": str(s["id"]).strip(),
+                "label": str(s.get("label") or ""),
+                "is_closed": _truthy(meta.get("isClosed")),
+                "order": order if isinstance(order, int) and not isinstance(order, bool) else None,
+            })
+        catalog.append({"id": pipeline_id, "label": str(row.get("label") or ""), "stages": stages})
+    return catalog
+
+
 def resolve_stage_outcome(pipelines_payload: Any, pipeline_id: str | None, stage_id: str | None) -> str:
     """Return ``"won"`` / ``"lost"`` / ``"open"`` for a deal stage.
 

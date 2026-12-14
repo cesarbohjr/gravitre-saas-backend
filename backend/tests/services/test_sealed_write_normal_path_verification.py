@@ -125,19 +125,92 @@ def test_a_readback_with_no_connector_never_verifies(provider) -> None:
     assert ev.verified is False and ev.detail == "no_write_connector" and p.reads == []
 
 
+COMMIT = "2026-12-14T03:00:00+00:00"
+
+
+def _created(rid: str, created_at: str, **props: str) -> dict[str, Any]:
+    return {**_deal(rid, **props), "createdAt": created_at}
+
+
+def _create(result_data: dict[str, Any], **kw: Any) -> Any:
+    return verify_sealed_write_readback(ctx=CTX, invoke_action=CREATE, sealed_args=SEALED_CREATE,
+                                        result_data=result_data, created_not_before=kw.get("floor", COMMIT))
+
+
 def test_a_create_is_verified_only_on_the_record_its_response_returned(provider) -> None:
-    created = _deal("777", dealname="Acme expansion", amount="5000")
-    provider(_Provider({"777": created}))
-    ok = verify_sealed_write_readback(ctx=CTX, invoke_action=CREATE, sealed_args=SEALED_CREATE,
-                                      result_data={"deal": {"id": "777"}})
+    provider(_Provider({"777": _created("777", "2026-12-14T03:00:01Z", dealname="Acme expansion", amount="5000")}))
+    ok = _create({"deal": {"id": "777"}})
     assert ok.verified is True and ok.resource_id == "777" and ok.effect == "created"
     assert {c["field"] for c in ok.compared} == {"dealname", "amount"}
-    other = verify_sealed_write_readback(ctx=CTX, invoke_action=CREATE, sealed_args=SEALED_CREATE,
-                                         result_data={"deal": {"id": "778"}})
+    other = _create({"deal": {"id": "778"}})
     assert other.verified is False and other.detail == "entity_id_mismatch:write_response"
-    absent = verify_sealed_write_readback(ctx=CTX, invoke_action=CREATE, sealed_args=SEALED_CREATE,
-                                          result_data={"ok": True})
+    absent = _create({"ok": True})
     assert absent.verified is False and absent.detail == "entity_id_absent_from_write_response"
+
+
+@pytest.mark.parametrize(
+    ("records", "floor", "detail"),
+    [
+        # Two records with the sealed natural key: neither is proven to be this write's.
+        ({"777": _created("777", "2026-12-14T03:00:01Z", dealname="Acme expansion", amount="5000"),
+          "778": _created("778", "2026-12-14T03:00:02Z", dealname="Acme expansion", amount="5000")},
+         COMMIT, "natural_key_not_unique"),
+        # A look-alike that already existed before this write's dispatch commit.
+        ({"777": _created("777", "2026-12-13T09:00:00Z", dealname="Acme expansion", amount="5000")},
+         COMMIT, "record_predates_dispatch"),
+        # No provider creation time, or no dispatch commit time to compare it with.
+        ({"777": _deal("777", dealname="Acme expansion", amount="5000")}, COMMIT, "creation_time_unreadable"),
+        ({"777": _created("777", "2026-12-14T03:00:01Z", dealname="Acme expansion", amount="5000")},
+         None, "creation_time_unreadable"),
+        # Nothing was created: no record with the sealed natural key.
+        ({}, COMMIT, "sealed_readback_not_applied"),
+    ],
+)
+def test_a_create_found_by_natural_key_must_be_the_one_this_write_made(provider, records, floor, detail) -> None:
+    provider(_Provider(records))
+    ev = _create({"deal": {"id": "777"}}, floor=floor)
+    assert ev.verified is False and detail in ev.detail
+
+
+UPSERT = "hubspot.deals.upsert"
+
+
+def test_an_upsert_by_natural_key_settles_on_an_existing_record_but_must_be_unique(provider) -> None:
+    """Core 7687239565: the created-at floor is for creates; an idempotent verb keeps only uniqueness."""
+    older = _created("777", "2026-12-13T09:00:00Z", dealname="Acme expansion", amount="5000")
+    provider(_Provider({"777": older}))
+    ok = outcome_reconciliation.reconcile_uncertain_write(ctx=CTX, invoke_action=UPSERT, args=SEALED_CREATE,
+                                                          confirm_sealed_values=True, created_not_before=COMMIT)
+    assert ok.state == "applied" and ok.resource_id == "777"
+    create = outcome_reconciliation.reconcile_uncertain_write(ctx=CTX, invoke_action=CREATE, args=SEALED_CREATE,
+                                                              confirm_sealed_values=True, created_not_before=COMMIT)
+    assert create.state == "unknown" and create.detail == "record_predates_dispatch"
+    provider(_Provider({"777": older, "778": {**older, "id": "778"}}))
+    twin = outcome_reconciliation.reconcile_uncertain_write(ctx=CTX, invoke_action=UPSERT, args=SEALED_CREATE,
+                                                            confirm_sealed_values=True, created_not_before=COMMIT)
+    assert twin.state == "unknown" and twin.detail == "natural_key_not_unique"
+
+
+class _UnfilteredSearch(_Provider):
+    """A search that ignores its filter and returns every record."""
+
+    def read(self, ctx: Any, action: str, params: dict[str, Any]) -> Any:
+        if action == "hubspot.deals.search":
+            self.reads.append((action, dict(params)))
+            return SimpleNamespace(success=True, data={"results": list(self.records.values())})
+        return super().read(ctx, action, params)
+
+
+def test_an_unfiltered_read_proves_neither_uniqueness_nor_absence(provider) -> None:
+    p = provider(_UnfilteredSearch({
+        "777": _created("777", "2026-12-14T03:00:01Z", dealname="Acme expansion", amount="5000"),
+        "1": _created("1", "2026-12-14T03:00:01Z", dealname="Other", amount="1")}))
+    ev = _create({"deal": {"id": "777"}})
+    assert ev.verified is False and "lookup_inconclusive" in ev.detail
+    assert any(a == "hubspot.deals.search" for a, _ in p.reads)
+    p.records.clear()
+    empty = _create({"deal": {"id": "777"}})
+    assert empty.verified is False and "not_applied" in empty.detail  # an empty list is filtered either way
 
 
 def test_normal_and_recovered_paths_read_and_compare_the_same_inputs(provider) -> None:

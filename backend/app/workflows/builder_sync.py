@@ -120,6 +120,10 @@ def _remap_step_references(
             field: node_ids.get(str(step), step) if isinstance(step, str) else step
             for field, step in members.items()
         }
+    stage = metadata.get("select_stage")
+    if isinstance(stage, dict):
+        metadata["select_stage"] = {**stage, **{k: node_ids.get(stage[k], stage[k]) for k in ("read", "write")
+                                                if isinstance(stage.get(k), str)}}
     return config, metadata
 
 
@@ -278,7 +282,7 @@ def _node_to_step(node: dict[str, Any], nodes_by_id: dict[str, dict], edges: lis
         if metadata.get("role"):
             step_metadata["role"] = metadata.get("role")
         # The fields a write takes from this analysis, and the read each id must come from.
-        for key in ("select", "select_members"):
+        for key in ("select", "select_members", "select_stage"):
             if metadata.get(key):
                 step_metadata[key] = metadata[key]
         return {"id": step_id, "name": name, "type": "agent", "metadata": step_metadata, "config": {}}

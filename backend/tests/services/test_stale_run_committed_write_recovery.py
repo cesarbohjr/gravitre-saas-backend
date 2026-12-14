@@ -24,6 +24,8 @@ from app.services.write_invoke_idempotency import WriteClaimResult
 NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
 OLD = (NOW - timedelta(hours=3)).isoformat()
 EXPIRED = (NOW - timedelta(hours=2)).isoformat()
+BEFORE_COMMIT = (NOW - timedelta(hours=4)).isoformat()
+AFTER_COMMIT = (NOW - timedelta(hours=3) + timedelta(seconds=1)).isoformat()
 ACTIVE = (NOW + timedelta(minutes=3)).isoformat()
 ORG, RUN, KEY = "o1", "r1", "invoke:abc"
 ACTION = "hubspot.contacts.update"
@@ -287,18 +289,27 @@ def test_create_found_by_natural_key_settles_only_when_sealed_values_match_by_id
     class _Found(_Provider):
         def invoke_compiled_read(self, ctx, action, params):
             super().invoke_compiled_read(ctx, action, params)
-            node = {"id": "c-77", "email": "a@example.test", "firstname": self.record["firstname"]}
+            node = {"id": "c-77", "email": "a@example.test", "firstname": self.record["firstname"],
+                    "createdAt": self.record.get("createdAt", AFTER_COMMIT)}
+            nodes = [node] + [{**node, "id": f"c-{78 + i}"} for i in range(self.record.get("extra", 0))]
             if action.endswith(".search"):
-                return SimpleNamespace(success=True, data={"results": [node]})
+                return SimpleNamespace(success=True, data={"results": nodes})
             return SimpleNamespace(success=True, data={"id": "c-77", "properties": node})
 
-    for firstname, expected in (("Ada", {"continued": 1}), ("Grace", {"flagged_for_review": 1})):
+    cases = (
+        ({"firstname": "Ada"}, {"continued": 1}),
+        ({"firstname": "Grace"}, {"flagged_for_review": 1}),          # a sealed value differs by id
+        ({"firstname": "Ada", "extra": 1}, {"flagged_for_review": 1}),  # the natural key names two records
+        ({"firstname": "Ada", "createdAt": BEFORE_COMMIT}, {"flagged_for_review": 1}),  # older than the dispatch
+        ({"firstname": "Ada", "createdAt": None}, {"flagged_for_review": 1}),           # no creation time
+    )
+    for record, expected in cases:
         db = _DB(_receipt(invoke_action="hubspot.contacts.create", original_args=args),
                  node_action="hubspot.contacts.create")
-        provider = _Found({"firstname": firstname})
+        provider = _Found(record)
         out, _enq, _ = _sweep(db, provider)
-        assert out["by_outcome"] == expected, firstname
-        assert provider.writes == 1
+        assert out["by_outcome"] == expected, record
+        assert provider.writes == 1  # recovery never resends
 
 
 def test_concurrent_sweeps_settle_the_receipt_once_and_queue_the_run_once():

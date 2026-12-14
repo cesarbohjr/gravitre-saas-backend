@@ -330,6 +330,8 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
             # sealed value to read back (A9, #638 7683610046).
             args={k: v for k, v in dict(receipt.get("original_args") or {}).items() if k != RECEIPT_SOURCE_ARG},
             confirm_sealed_values=True,
+            # A create found by natural key must have been made at or after this write's dispatch commit.
+            created_not_before=receipt.get("dispatch_committed_at"),
         )
     except Exception as exc:  # noqa: BLE001
         logger.info("stale_run_reconcile_failed run_id=%s err=%s", run.get("id"), exc)
@@ -433,7 +435,23 @@ def _settle_committed_write(client: Any, run: dict[str, Any], steps: list[dict[s
         current = _receipt(client, org_id, run_id, key) or {}
         if not _settled_by_reconciliation(current):
             return _Settlement("flag", f"settlement_{verdict}")
+    _record_recovered_create(client, org_id, receipt, recon)
     return _complete_and_continue(client, run, step, receipt, evidence, now, settings)
+
+
+def _record_recovered_create(client: Any, org_id: str, receipt: dict[str, Any], recon: Any) -> None:
+    """A settled create: record, once, the record the strict lookup and sealed read-back proved (Core 7686358689)."""
+    from app.services.approved_measurement_source import is_create_write
+    from app.services.write_invoke_idempotency import record_verified_create
+
+    action = str(receipt.get("invoke_action") or "")
+    from app.core.safe_dict import safe_normalize_stored_dict
+
+    sealed = {k: v for k, v in safe_normalize_stored_dict(receipt, key="original_args").items()
+              if k != RECEIPT_SOURCE_ARG}
+    if is_create_write(action, sealed) and recon.resource_id:
+        record_verified_create(client, org_id=org_id, idempotency_key=str(receipt.get("idempotency_key") or ""),
+                               claim_generation=receipt.get("claim_generation"), record_id=recon.resource_id)
 
 
 def _continue_run(client: Any, run: dict[str, Any], settings: Any) -> str | None:

@@ -338,8 +338,18 @@ def _is_unique_violation(exc: Exception) -> bool:
     return code == "23505" or "23505" in str(exc) or "duplicate key" in str(exc).lower()
 
 
-def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool) -> None:
+def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool, actioned: dict[str, Any] | None = None) -> None:
+    """Route a source-of-record verified result into the canonical learning path.
+
+    The row carries the Play's strategy key and the objective segment, and is then
+    handed to the learning-signal aggregator, which credits the strategy ledger
+    that objective planning ranks Plays from (NEXUS-DG-001 stages 8 and 11).
+    A result without the same receipt proof as objective credit is recorded without a strategy key
+    and is not routed, so it can never change a later plan.
+    """
     from app.outcome_packs.registry import learning_signals
+    from app.services.objective_outcome_receipts import source_verified_action_receipt
+    from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
 
     meta = verified.get("metadata") if isinstance(verified.get("metadata"), dict) else {}
     metric = str(meta.get("metric_key") or "")
@@ -348,9 +358,10 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
     if not event:
         return
     now = _now().isoformat()
-    try:
-        client.table(LEDGER).insert(
-            {
+    receipt = source_verified_action_receipt(verified, actioned or {}) or {}
+    eligible = bool(receipt)
+    lineage = receipt.get("lineage") if isinstance(receipt.get("lineage"), dict) else {}
+    payload = {
                 "org_id": org_id,
                 "outcome_event": event,
                 "entity_type": verified.get("entity_type"),
@@ -362,17 +373,35 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
                 "after_value": verified.get("after_value"),
                 "measured_at": verified.get("measured_at") or now,
                 "measurement_status": "recorded",
+                "department": objective_segment_key(metric),
                 "metadata": {
                     "metric_key": metric,
                     "play_key": meta.get("play_key"),
+                    "strategy_key": play_strategy_key(meta.get("play_key")) if eligible else None,
+                    "objective_id": meta.get("objective_id"),
+                    "governed_receipt_id": receipt.get("receiptId") if eligible else None,
+                    "measurement_environment": receipt["source"]["environment"] if eligible else None,
+                    "plan_revision_id": lineage.get("planRevisionId") if eligible else None,
+                    "decision_id": lineage.get("decisionId") if eligible else None,
                     "verified_result_id": verified.get("id"),
                     "learning_source": "source_of_record_verified_play_result",
                 },
                 "created_at": now,
-            }
-        ).execute()
+    }
+    try:
+        client.table(LEDGER).insert(payload).execute()
     except Exception as exc:  # noqa: BLE001
         logger.debug("play_measurement_learning_skipped org_id=%s error=%s", org_id, exc)
+        return
+    if not eligible:
+        return
+    try:
+        from app.core.async_bridge import run_coro_sync
+        from app.services.learning_signal_aggregator import get_learning_signal_aggregator
+
+        run_coro_sync(get_learning_signal_aggregator().ingest_outcome_event(payload), timeout=10)
+    except Exception as exc:  # noqa: BLE001 - learning routing never fails measurement
+        logger.debug("play_measurement_learning_route_skipped org_id=%s error=%s", org_id, exc)
 
 
 # --------------------------------------------------------------------------- measurement
@@ -411,7 +440,7 @@ class MeasurementSummary:
 def _write_decision(
     client: Any,
     org_id: str,
-    actioned_id: str,
+    actioned: dict[str, Any],
     candidate: dict[str, Any],
     recipe: VerificationRecipeConfig,
     decision: ContributionDecision,
@@ -425,6 +454,7 @@ def _write_decision(
         record_source_verified_play_result,
     )
 
+    actioned_id = str(actioned["id"])
     definition = metric_definition(decision.metric_key) or {}
     unit = str(definition.get("unit") or "count")
     system, rtype, rid = candidate["system"], candidate["record_type"], candidate["record_id"]
@@ -477,10 +507,10 @@ def _write_decision(
         break
     if not success:
         summary.failed += 1
-        _emit_learning(client, org_id, row, success=False)
+        _emit_learning(client, org_id, row, success=False, actioned=actioned)
     elif counted:
         summary.verified += 1
-        _emit_learning(client, org_id, row, success=True)
+        _emit_learning(client, org_id, row, success=True, actioned=actioned)
     else:
         summary.assisted += 1
 
@@ -585,7 +615,7 @@ def measure_actioned_row(
                 )
             if decision.decision in {"success", "failure"}:
                 try:
-                    _write_decision(client, org_id, actioned_id, candidate, recipe, decision,
+                    _write_decision(client, org_id, row, candidate, recipe, decision,
                                     observed_at=observed_at, summary=summary)
                 except Exception as exc:  # noqa: BLE001
                     summary.errors += 1

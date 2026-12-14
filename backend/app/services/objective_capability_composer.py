@@ -816,7 +816,54 @@ def assess_feasibility(contract: dict[str, Any], resources: list[dict[str, Any]]
     }
 
 
+def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, environment_name: str = "production", settings: Any = None) -> dict[str, dict[str, Any]]:
+    """Verified-outcome record of each candidate Play on this metric, from the strategy ledger.
+
+    Read-only and best-effort: an unreadable ledger yields no evidence, never a guess.
+    """
+    from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
+
+    keys = {pk: play_strategy_key(pk) for pk in play_keys if play_strategy_key(pk)}
+    if not keys:
+        return {}
+    segment = objective_segment_key(metric_key)
+    try:
+        from app.core.async_bridge import run_coro_sync
+        from app.services.strategy_performance_ledger import get_strategy_performance_ledger
+
+        stats = run_coro_sync(
+            get_strategy_performance_ledger(settings).rank_strategies(
+                org_id, sorted(set(keys.values())), segment_key=segment, provenance=VERIFIED_PLAY_RESULT_SOURCE,
+                environment=environment_name),
+            timeout=3,
+        )
+    except Exception:  # noqa: BLE001
+        return {}
+    by_key = {str(s.get("strategy_key") or ""): s for s in stats or [] if isinstance(s, dict)}
+    out: dict[str, dict[str, Any]] = {}
+    for pk, key in keys.items():
+        item = by_key.get(key) or {}
+        out[pk] = {"strategyKey": key, "segment": segment,
+                   "decidedSamples": int(item.get("decided_samples") or 0), "winRate": item.get("win_rate")}
+    return out
+
+
+# Planning reads only ledger rows written from a source-of-record verified, receipted Play result.
+VERIFIED_PLAY_RESULT_SOURCE = "source_of_record_verified_play_result"
+
+
+def _evidence_rank(evidence: dict[str, Any] | None) -> float:
+    """Ledger win rate once it clears the ledger's own evidence minimum; otherwise neutral."""
+    from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
+
+    item = evidence or {}
+    if int(item.get("decidedSamples") or 0) < MIN_SAMPLES_FOR_UCB or item.get("winRate") is None:
+        return 0.5
+    return float(item["winRate"])
+
+
 def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
+                   evidence: dict[str, dict[str, Any]] | None = None,
                    without_result: set[str] | frozenset[str] = frozenset()) -> dict[str, Any]:
     """Strongest achievable plan: direct, ready Plays first; blocked Plays become unlock steps.
 
@@ -826,7 +873,9 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
     keeps them, so the caller sees an unchanged approach and records that instead.
     """
     order = {"ready": 0, "degraded": 1, "blocked": 2}
-    ranked = sorted(resources, key=lambda r: (order[r["status"]], 0 if r["movesPrimary"] else 1, r["playKey"]))
+    evidence = evidence or {}
+    ranked = sorted(resources, key=lambda r: (order[r["status"]], 0 if r["movesPrimary"] else 1,
+                                              -_evidence_rank(evidence.get(r["playKey"])), r["playKey"]))
     tried = [r for r in ranked if r["playKey"] in without_result and r["status"] != "blocked"]
     if tried and any(r["status"] != "blocked" and r["playKey"] not in without_result for r in ranked):
         ranked = [r for r in ranked if r not in tried]
@@ -851,6 +900,7 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
                 "capabilityActions": actions,
                 "approvals": resource["approvals"],
                 "measurement": resource["measurement"],
+                "strategyEvidence": evidence.get(resource["playKey"]),
             }
         )
     return {
@@ -859,6 +909,8 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
         "capabilityLedger": capability_ledger(resources),
         "cadence": {"measure": "daily", "replanEveryDays": REPLAN_EVERY.days},
         "requiresApproval": any(a["approval"] == "always" for s in steps for a in s["approvals"]),
+        "strategySelection": {"source": "strategy_performance_ledger", "evidenceUsed": any(
+            _evidence_rank(evidence.get(s["playKey"])) != 0.5 for s in steps)},
         **({"triedWithoutResult": [{"playKey": r["playKey"], "name": r["name"]} for r in tried]} if tried else {}),
     }
 
@@ -885,7 +937,9 @@ def plan_objective(
     resources = discover_resources(client, org_id, contract, context=context)
     composition = compose(resources, context)
     feasibility = assess_feasibility(contract, resources, composition)
-    plan = recommend_plan(contract, resources, without_result=without_result)
+    evidence = strategy_evidence(org_id, contract.get("metricKey"), [r["playKey"] for r in resources],
+                                 environment_name=environment_name, settings=settings)
+    plan = recommend_plan(contract, resources, evidence=evidence, without_result=without_result)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
     return {
         "_context": context,

@@ -268,3 +268,115 @@ def test_a_real_hubspot_read_of_the_approved_deal_earns_credit(monkeypatch, conn
 def test_a_real_hubspot_read_that_returns_another_deal_earns_nothing(monkeypatch, connectors):
     out, credit = _measured(monkeypatch, connectors, "9001001")
     assert out == {"current": None, "baseline": None} and credit["creditedReceipts"] == 0
+
+
+# --- A9 for creates (Core 7686358689): the record id is receipt provenance, recorded once after a verified read --
+
+CREATE = "hubspot.deals.create"
+CREATE_FIELDS = {k: SOURCE[k] for k in ("connector_id", "environment", "account")}
+
+
+def test_a_create_binds_connector_environment_and_account_but_no_record(connectors):
+    assert ams.is_create_write(CREATE, {"properties": {"dealname": "Acme"}}) is True
+    assert ams.is_create_write(CREATE, {"deal_id": "9001000"}) is False  # a sealed record id is not a create
+    assert ams.is_create_write(WRITE, {"properties": {}}) is False
+    got = ams.approved_create_source(None, ORG, environment="production", connector_id=CONN, action=CREATE,
+                                     arguments={"properties": {"dealname": "Acme"}})
+    assert got == CREATE_FIELDS and ams.measurement_source(got) is None  # alone it names nothing to credit
+
+
+def _create_row(**row):
+    original = {"connector_id": CONN, "properties": {"dealname": "Acme"}, RECEIPT_SOURCE_ARG: dict(CREATE_FIELDS)}
+    base = {"id": "rc-2", "org_id": ORG, "idempotency_key": "k-2", "invoke_action": CREATE, "status": "completed",
+            "claim_generation": 2, "dispatch_claim_generation": 2, "dispatch_committed_at": "2026-12-14T03:00:00Z",
+            "authority_run_id": RUN, "connector_id": CONN, "original_args": original,
+            "verified_record_id": None, "verified_record_generation": None}
+    return {**base, **row}
+
+
+def _receipt(row):
+    return oor.committed_run_receipt(Client(write_invoke_idempotency=[row]), ORG, RUN, CREATE)
+
+
+def test_a_create_earns_nothing_before_its_record_is_recorded():
+    receipt = _receipt(_create_row())
+    assert receipt["receiptId"] == "rc-2" and "source" not in receipt
+
+
+def test_a_create_s_source_is_composed_from_the_record_its_verified_readback_recorded():
+    receipt = _receipt(_create_row(verified_record_id="9002000", verified_record_generation=2))
+    assert receipt["source"] == {**CREATE_FIELDS, "record_id": "9002000"}
+
+
+@pytest.mark.parametrize("row", [
+    {"verified_record_id": "9002000", "verified_record_generation": 1},              # an earlier generation
+    {"verified_record_id": "9002000", "verified_record_generation": 2, "claim_generation": 3},  # reclaimed since
+    {"verified_record_id": "9002000", "verified_record_generation": 2, "connector_id": "conn-2"},
+    {"verified_record_id": "deal-abc", "verified_record_generation": 2},             # not a provider id
+    {"verified_record_id": None, "verified_record_generation": 2},
+])
+def test_a_recorded_id_from_another_generation_or_connector_earns_nothing(row):
+    receipt = _receipt(_create_row(**row))  # a reclaimed receipt is not committed at all
+    assert receipt is None or "source" not in receipt
+
+
+def test_a_create_whose_args_name_a_record_never_uses_the_recorded_id():
+    row = _create_row(verified_record_id="9002000", verified_record_generation=2)
+    row["original_args"] = {**row["original_args"], "deal_id": "9001000"}
+    assert "source" not in _receipt(row)
+
+
+class _NoProvenanceColumns(Client):
+    """A ledger without the review-only verified_record columns: selecting them errors, as PostgREST does."""
+
+    def table(self, name):
+        query = super().table(name)
+        real_select = query.select
+
+        def select(columns="*", *a, **k):
+            if "verified_record" in columns:
+                raise RuntimeError("column write_invoke_idempotency.verified_record_id does not exist")
+            return real_select(columns, *a, **k)
+
+        query.select = select
+        return query
+
+
+def test_an_update_receipt_never_depends_on_the_create_provenance_columns():
+    client = _NoProvenanceColumns(write_invoke_idempotency=[_ledger_row()])
+    assert oor.committed_run_receipt(client, ORG, RUN, WRITE)["source"] == SOURCE
+    assert oor.committed_receipt_row(client, ORG, RUN, WRITE)["id"] == "rc-1"
+
+
+def test_a_create_without_readable_provenance_earns_nothing():
+    row = _create_row(verified_record_id="9002000", verified_record_generation=2)
+    receipt = oor.committed_run_receipt(_NoProvenanceColumns(write_invoke_idempotency=[row]), ORG, RUN, CREATE)
+    assert receipt["receiptId"] == "rc-2" and "source" not in receipt
+
+@pytest.mark.parametrize("control", ["valid", "changed_payload", "wrong_id", "wrong_environment", "unverified_id"])
+def test_gated_create_carries_the_post_write_verified_id_into_measurement(monkeypatch, control):
+    """The create's approval cannot contain the future provider-assigned id."""
+    from app.services.gate_write_seal import _fingerprint
+    from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
+
+    args = {"properties": {"dealname": "Synthetic qualified opportunity", "pipeline": "default",
+                           "dealstage": "appointmentscheduled"}, "contact_id": "9300001"}
+    row = _create_row(verified_record_id="9002000", verified_record_generation=2,
+                      original_args={**args, "connector_id": CONN, RECEIPT_SOURCE_ARG: dict(CREATE_FIELDS)})
+    if control == "changed_payload":
+        row["original_args"] = {**row["original_args"], "contact_id": "9300002"}
+    if control == "unverified_id":
+        row["verified_record_id"] = None
+    monkeypatch.setattr("app.services.objective_continuation._environment_name",
+                        lambda *_: "staging" if control == "wrong_environment" else "production")
+    client = Client(write_invoke_idempotency=[row])
+    params = {"_core_objective_environment": "env",
+              "play": {"objective_id": "obj", "plan_revision_id": "rev", "decision_id": "decision"},
+              APPROVAL_SCOPE_KEY: {"gate_sealed_writes": [
+                  {"node_id": "write-node", "invoke_action": CREATE, "arguments": args,
+                   "fingerprint": _fingerprint(CREATE, args)}]}}
+    rid = "9002001" if control == "wrong_id" else "9002000"
+    result = oor.objective_receipt_metadata(client, ORG, RUN, CREATE, [{"record_id": rid}], {}, params)
+    receipt = result["governed_receipt"]
+    assert receipt["receiptId"] == "rc-2"
+    assert receipt.get("source") == ({**CREATE_FIELDS, "record_id": rid} if control == "valid" else None)

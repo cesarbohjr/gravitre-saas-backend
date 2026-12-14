@@ -340,6 +340,21 @@ CAPABILITY_REGISTRY: dict[str, CapabilityDefinition] = {
             VendorCapabilityBinding("pipedrive", "pipedrive.deals.list", "Pipedrive deals", kind="read"),
         ),
     ),
+    "crm.pipeline.stages.read": CapabilityDefinition(
+        capability_id="crm.pipeline.stages.read",
+        label="Read CRM pipeline stages",
+        description=(
+            "Read the deal pipelines of the connected CRM and their stages: each stage's id, whether it "
+            "is closed, and its order (vendor-neutral ``stage_catalog``). Read-only."
+        ),
+        domain="crm",
+        kind="read",
+        chat_tool=False,
+        bindings=(
+            # The only binding (owner, #638 7686605693): a CRM without one fails closed.
+            VendorCapabilityBinding("hubspot", "hubspot.pipelines.list", "HubSpot deal pipelines", kind="read"),
+        ),
+    ),
     "crm.meeting.read": CapabilityDefinition(
         capability_id="crm.meeting.read",
         label="Read booked meetings",

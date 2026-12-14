@@ -434,3 +434,24 @@ class WriteReconciliationRequired(WriteIdempotencyUnavailable):
     """
 
     code = "write_reconciliation_required"
+
+
+def record_verified_create(client: Any, *, org_id: str, idempotency_key: str, claim_generation: Any,
+                           record_id: Any) -> bool:
+    """Record, once, the record a governed create made, after its verified sealed read-back.
+
+    A9 for creates (Core ruling, #638 7686358689): receipt provenance under the generation that
+    completed the receipt; ``original_args`` stays immutable. True only when the ledger recorded this
+    id (or already held exactly it). Never raises.
+    """
+    if not idempotency_key or claim_generation is None or record_id in (None, ""):
+        return False
+    try:
+        res = client.rpc("record_verified_create", {
+            "p_org_id": org_id, "p_key": idempotency_key,
+            "p_claim_generation": int(claim_generation), "p_record_id": str(record_id),
+        }).execute()
+        return isinstance(res.data, dict) and res.data.get("outcome") == "recorded"
+    except Exception:  # noqa: BLE001
+        logger.warning("verified_create_record_failed org_id=%s", org_id)
+        return False

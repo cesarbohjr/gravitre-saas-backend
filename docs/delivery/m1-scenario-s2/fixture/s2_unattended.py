@@ -67,14 +67,17 @@ if CASE not in ("N", "P"):
 EXPECTED_CREDIT = {"N": 0, "P": 1}[CASE]
 if os.environ.get("S2_EXPECTED_CREDIT", "") not in ("", str(EXPECTED_CREDIT)):
     sys.exit(f"S2_EXPECTED_CREDIT={os.environ['S2_EXPECTED_CREDIT']} contradicts case {CASE} (expected {EXPECTED_CREDIT})")
-if CASE == "P":
-    sys.exit("case P (positive control) has no scenario in this driver yet; nothing was run")
+P_CHECKPOINT = CASE == "P" and os.environ.get("S2_P_READINESS_ONLY") == "1"
+if CASE == "P" and not P_CHECKPOINT:
+    sys.exit("Case P is authorized for a pre-write checkpoint only on this driver.")
+if P_CHECKPOINT and os.environ.get("S2_KILL_MID_WRITE") == "1":
+    sys.exit("Case P's pre-write checkpoint has no crash or post-write execution.")
 CASE_DECLARATION = {"case": CASE, "expected_credit": EXPECTED_CREDIT, "declared_at": time.time(),
                     "rule": {"N": "lost deal 9001000: verified failure, observed source = approved source, 0 credit, "
                                   "repeat adds nothing",
                              "P": "attributable outcome of the approved write: 1 credited receipt, repeat adds nothing"}[CASE]}
 
-server, state = fixture.start(as_of=AS_OF, tokens={"seed-acme": "acme", "seed-other": "other"})
+server, state = fixture.start(as_of=AS_OF, tokens={"seed-acme": "acme", "seed-other": "other"}, case=CASE)
 with state.lock:
     state.tokens.clear()  # only tokens the product obtains through its own OAuth exchange are honoured
 fixture_base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -317,6 +320,17 @@ def finish(message, code=0):
     submitted = OBJECTIVE.get("submitted_at")
     after = [r for r in requests if submitted and r.get("at", 0) >= submitted]
     evidence = {
+        **({"positive_checkpoint": {
+            "checkpoint": globals().get("P_STATUS", "before_gate"),
+            "meeting_to_opportunity_planned": any(p.get("playKey") == "meeting-to-opportunity"
+                                                    for p in PLAN.get("steps", []) + PLAN.get("set_aside", [])),
+            "meeting_to_opportunity_set_aside": any(p.get("playKey") == "meeting-to-opportunity"
+                                                      for p in PLAN.get("set_aside", [])),
+            "distinct_reviewers": bool(globals().get("requester_id") and globals().get("approver_id")
+                                      and requester_id != approver_id),
+            "provider_writes": len([w for w in snap["writes"] if w.get("tenant") == "acme"]),
+            **globals().get("P_GATE", {}),
+        }} if P_CHECKPOINT else {}),
         "label": os.environ.get("S2_LABEL") or "LOCAL DISPOSABLE STACK; S2 planted fixture (synthetic CRM); not an M1 pass",
         "backend_sha": backend_sha(), "as_of": snap["as_of"], "statement": STATEMENT,
         "observe_seconds": WAIT_S, "steps": steps, "operating_mode_setup": MODE_SETUP, "marketplace_install_setup": INSTALL_SETUP,
@@ -1109,6 +1123,8 @@ def _restart_duplicates(run_id, since):
 
 # ---- G3-3c: the in-run gate shows the exact resolved write; the approver approves; the approval seals it.
 if not gate_run:
+    if P_CHECKPOINT:
+        P_STATUS = "no_in_run_gate"
     _mark("G3-3c_in_run_gate_approves_exact_action", False, f"no in-run gate within {int(WAIT_S)}s")
     finish("FIRST_UNMET: " + next(s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), 2)
 detail = _run_detail(gate_run["id"])
@@ -1116,6 +1132,25 @@ detail = _run_detail(gate_run["id"])
 shown = list({(w.get("fingerprint") or json.dumps(w, sort_keys=True, default=str)): w
               for ws in _find(detail, "proposed_writes") if isinstance(ws, list) for w in ws if isinstance(w, dict)}.values())
 shown_fp = sorted({w.get("fingerprint") for w in shown if w.get("fingerprint")})
+if P_CHECKPOINT:
+    from s2_crm_dataset_p import CONTACT_ID, MEETING_TITLE
+    with state.lock:
+        baseline = not any(
+            MEETING_TITLE.casefold() == str((row.get("properties") or {}).get("dealname") or "").casefold()
+            or CONTACT_ID in (row.get("association_index") or {}).get("contact", [])
+            for row in state.records("acme", "deals"))
+    args = shown[0].get("arguments") or {} if len(shown) == 1 else {}
+    props = args.get("properties") if isinstance(args.get("properties"), dict) else {}
+    action = shown[0].get("invoke_action") if len(shown) == 1 else None
+    P_GATE = {"in_run_gate": True, "one_create_shown": action in {"capability.crm.deal.create", "hubspot.deals.create"},
+              "contact_bound": str(args.get("contact_id") or "") == CONTACT_ID,
+              "title_bound": props.get("dealname") == MEETING_TITLE,
+              "stage_present": bool(props.get("pipeline") and props.get("dealstage")),
+              "fixture_zero_deal_before_approval": bool(baseline)}
+    showable = all(P_GATE.values()) and not _acme_writes(OBJECTIVE["submitted_at"])
+    P_STATUS = "ready_at_gate" if showable else "gate_payload_unqualified"
+    # A diagnostic must never approve a different Play or use a test-only binding to reach a write.
+    finish("Case P stopped before issuing a write; signed-in checkpoint only", 0 if showable else 2)
 writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))
 fixture_cursor_at_gate = len(state.snapshot()["requests"])
 expected_fixture_account = "acme"  # pinned to this arm's disposable OAuth account
