@@ -162,6 +162,51 @@ def reduce_positive(root, sha, tree, bootstrap, process_code, denied, trace_path
             "positive_outcome": "NOT_RUN", "m1_certified": False}
 
 
+def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
+                           seed_dns, journey_dns, unproxied_packets, unproxied_dns):
+    root = Path(root)
+    names = ("approve", "reject", "crash")
+    reports = {arm: read(root / f"case-P-{arm}.json") for arm in names}
+    summaries = {}
+    for arm, report in reports.items():
+        raw = report.get("positive_arm") or {}
+        expected = report.get("positive_checkpoint") or {}
+        steps = report.get("steps") or {}
+        try:
+            code = int((root / f"exit-{arm}").read_text().strip())
+        except (ValueError, OSError):
+            code = -1
+        ok = (report.get("backend_sha") == sha and (report.get("outcome_case") or {}).get("case") == "P"
+              and raw.get("arm") == arm and all((steps.get(k) or {}).get("status") == "done" for k in STEPS[:4])
+              and all(expected.get(k) is True for k in ("one_create_shown", "contact_bound", "title_bound",
+                         "stage_present", "fixture_zero_deal_before_approval", "in_run_gate", "distinct_reviewers")))
+        checks = {k: raw.get(k) is True for k in ("decision_accepted", "run_completed", "terminal_rejection",
+                   "exact_seal", "same_contact", "same_values", "original_receipt_complete",
+                   "killed_after_one_create", "unexpected_cross_tenant_request")}
+        counts = {k: raw[k] if type(raw.get(k)) is int else None for k in (
+            "provider_mutations", "created_deals", "receipt_count", "verified_successes_before_scheduler")}
+        if arm == "reject":
+            accept = checks["decision_accepted"] and checks["terminal_rejection"] and all(n == 0 for n in counts.values())
+        else:
+            accept = (all(checks[k] for k in ("decision_accepted", "run_completed", "exact_seal", "same_contact",
+                                             "same_values", "original_receipt_complete"))
+                      and not checks["unexpected_cross_tenant_request"]
+                      and all(counts[k] == 1 for k in ("provider_mutations", "created_deals", "receipt_count"))
+                      and counts["verified_successes_before_scheduler"] == 0
+                      and (arm != "crash" or checks["killed_after_one_create"]))
+        summaries[arm] = {"qualified_preview": ok, "driver_exit": code, **checks, **counts,
+                          "pass": bool(ok and code == 0 and accept)}
+    trace = proxy_summary(trace_path, *reports.values())
+    trace.update(seed_blocked_dns_packets=int(seed_dns), journey_blocked_dns_packets=int(journey_dns),
+                 unproxied_probe_blocked_packets=int(unproxied_packets),
+                 unproxied_probe_blocked_dns_packets=int(unproxied_dns))
+    return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "signed-in Case P disposable CRM",
+            "arms": summaries, "denied_during_test": int(denied), "egress_trace": trace,
+            "all_three_arms_pass": (all(v["pass"] for v in summaries.values()) and int(denied) == 0
+                                    and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0),
+            "scheduled_measurement": "NOT_RUN", "m1_certified": False}
+
+
 def seed(config_path, backend):
     config = run_path(str(ROOT / "m1-isolated-evidence.py"))["check_local"](config_path)
     sys.path.insert(0, backend)
@@ -185,6 +230,8 @@ if __name__ == "__main__":
         seed(*args)
     elif action == "deny-proxy":
         deny_proxy(*args)
+    elif action == "reduce-positive-writes":
+        print(json.dumps(reduce_positive_writes(*args), sort_keys=True))
     elif action == "reduce-positive":
         print(json.dumps(reduce_positive(*args), sort_keys=True))
     elif action == "reduce":

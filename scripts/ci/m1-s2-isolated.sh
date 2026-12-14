@@ -226,16 +226,20 @@ start=$(denied_count)
 ) >"$scratch/private-seed.log" 2>&1
 after_seed_dns=$(dns_count)
 phase=run_driver
-status=0
-(
-    cd "$scratch/src/backend"
-    as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
-        NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P S2_P_READINESS_ONLY=1 S2_OBSERVE_SECONDS=90 \
-        S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
-        S2_EVIDENCE="$scratch/home/case-P.json" \
-        "$scratch/venv/bin/python" "$driver"
-) >"$scratch/private-run.log" 2>&1 || status=$?
+for arm in approve reject crash; do
+    status=0
+    (
+        cd "$scratch/src/backend"
+        as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
+            NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
+            S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P \
+            S2_P_ARM="$arm" S2_OBSERVE_SECONDS=90 \
+            S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
+            S2_EVIDENCE="$scratch/home/case-P-$arm.json" \
+            "$scratch/venv/bin/python" "$driver"
+    ) >"$scratch/private-run-$arm.log" 2>&1 || status=$?
+    as_fixture bash -c 'printf "%d\n" "$1" >"$2"' _ "$status" "$scratch/home/exit-$arm"
+done
 end=$(denied_count)
 end_dns=$(dns_count)
 test "$end" -ge "$start"
@@ -245,11 +249,11 @@ kill -0 "$proxy_pid"
 phase=reduce_evidence
 # Raw files are never uploaded. Reducer emits IDs/counts/booleans/fixed labels only.
 sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
-    "$scratch/m1-s2-evidence.py" reduce-positive "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
-    "$status" "$((end-start))" "$scratch/proxy-requests" "$((after_seed_dns-before_seed_dns))" \
+    "$scratch/m1-s2-evidence.py" reduce-positive-writes "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
+    "$((end-start))" "$scratch/proxy-requests" "$((after_seed_dns-before_seed_dns))" \
     "$((end_dns-after_seed_dns))" "$((postprobe_total-start_probe_total))" "$((postprobe_dns-preprobe_dns))" >"$scratch/result.json"
 test -s "$scratch/result.json"
 mv "$scratch/result.json" "$out/result.json"
 phase=check_result
 cat "$out/result.json"
-python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["signed_in_checkpoint_pass"])' "$out/result.json"
+python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["all_three_arms_pass"])' "$out/result.json"
