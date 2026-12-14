@@ -46,6 +46,7 @@ jobs:
           set-host: true
       - name: Install disposable Redis binaries
         run: |
+          sudo apt-get update -y -q
           sudo apt-get install -y -q redis-server
           if systemctl is-active --quiet redis-server; then sudo systemctl stop redis-server; fi
       - run: bash scripts/ci/m1-s2-isolated.sh
