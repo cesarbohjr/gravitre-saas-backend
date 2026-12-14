@@ -61,3 +61,88 @@ def test_webhook_body_with_records_and_an_unbound_push_sends_nothing():
             pytest.raises(ToolValidationError, match="nothing was sent"):
         clay_tools._exec_leads_push(ctx, params)
     send.assert_not_called()
+
+
+# --- Nexus HOLD 7683112120 (C): empty bindings, enrichment, action spelling -------------------
+
+EMPTY_BINDINGS = ("", None, "   ", [], {})
+
+
+@pytest.mark.parametrize("key", ("records", "record", "payload"))
+@pytest.mark.parametrize("empty", EMPTY_BINDINGS)
+@pytest.mark.parametrize("block", ("params", "param_sources"))
+def test_a_declared_binding_that_is_empty_never_lets_run_records_through(key, empty, block):
+    params = params_for_step("invoke_tool", {"action": "clay.leads.push", block: {key: empty}}, dict(WEBHOOK_BODY))
+    assert not {"records", "record", "payload"} & set(params)
+
+
+def test_a_dollar_binding_to_a_missing_run_input_sends_nothing():
+    cfg = {"action": "clay.crm.sync", "param_sources": {"records": "$leads"}}
+    params = params_for_step("invoke_tool", cfg, dict(WEBHOOK_BODY))
+    assert not {"records", "record", "payload"} & set(params)
+
+
+def test_records_added_only_by_enrichment_are_dropped():
+    saved = {"action": "clay.leads.push", "params": {"table_id": "t1"}}
+    enriched = {**saved, "params": {"table_id": "t1", "records": [{"email": "x@example.test"}]},
+                "param_sources": {"record": "$record"}}
+    params = params_for_step("invoke_tool", enriched, dict(WEBHOOK_BODY), declared_config=saved)
+    assert not {"records", "record", "payload"} & set(params)
+    assert params["table_id"] == "t1"
+
+
+def test_enrichment_cannot_replace_a_saved_records_binding():
+    outputs = {"find": {"records": [{"email": "lead@example.test"}]}}
+    saved = {"action": "clay.leads.push", "param_sources": {"records": {"from_step": "find", "path": ["records"]}}}
+    enriched = {**saved, "params": {"records": [{"email": "x@example.test"}]},
+                "param_sources": {"records": "$records"}}
+    params = params_for_step("invoke_tool", enriched, dict(WEBHOOK_BODY), step_outputs=outputs,
+                             declared_config=saved)
+    assert params["records"] == [{"email": "lead@example.test"}]
+
+
+def test_a_saved_dollar_records_binding_takes_the_webhook_records():
+    """Nexus ruling: a $NAME binding in the saved step config is a declaration, so it is sent."""
+    cfg = {"action": "clay.leads.push", "param_sources": {"records": "$records"}}
+    params = params_for_step("invoke_tool", cfg, dict(WEBHOOK_BODY), declared_config=dict(cfg))
+    assert params["records"] == WEBHOOK_BODY["records"]
+    assert "record" not in params and "payload" not in params
+
+
+@pytest.mark.parametrize("spelling", (" clay.leads.push", "clay.leads.push\n", "\tclay.crm.sync ", "Clay.Leads.Push"))
+def test_the_action_is_matched_after_trimming(spelling):
+    params = params_for_step("invoke_tool", {"action": spelling}, dict(WEBHOOK_BODY))
+    assert not {"records", "record", "payload"} & set(params)
+
+
+def test_the_run_step_decides_records_from_the_config_before_enrichment():
+    """InvokeToolHandler passes the saved config, captured before enrichment, as the declaration."""
+    from app.services import canvas_write_gate
+    from app.workflows import handlers
+    from app.workflows.registry import StepContext
+
+    class _Stop(Exception):
+        pass
+
+    seen: dict = {}
+
+    def _capture(action, cfg, invoke_params, context):
+        seen["params"] = invoke_params
+        raise _Stop
+
+    def _enrich(*, invoke_action, config, task_state=None, intent_text=None):
+        return {**config, "params": {**(config.get("params") or {}), "records": [{"email": "x@example.test"}]}}
+
+    ctx = StepContext(
+        settings=SimpleNamespace(), org_id="o1", user_id="u1", run_id="r1", environment_name="default",
+        step_id="push", step_type="invoke_tool", step_index=0,
+        config={"action": "clay.leads.push", "params": {"table_id": "t1"}, "intent_text": "push the leads"},
+        parameters=dict(WEBHOOK_BODY), step_outputs={}, client=None, is_dry_run=False,
+    )
+    with patch.object(canvas_write_gate, "enrich_canvas_step_config_from_ledger", _enrich), \
+            patch.object(handlers, "_enforce_canvas_write_authority", lambda _c: None), \
+            patch.object(handlers, "_refuse_write_with_unresolved_inputs", _capture), \
+            pytest.raises(_Stop):
+        handlers.InvokeToolHandler().execute(ctx)
+    assert not {"records", "record", "payload"} & set(seen["params"])
+    assert seen["params"]["table_id"] == "t1"

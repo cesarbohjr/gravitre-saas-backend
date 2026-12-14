@@ -6031,14 +6031,51 @@ _CLAY_RECORD_WRITES = frozenset({"clay.leads.push", "clay.enrichments.request", 
 _CLAY_RECORD_KEYS = ("records", "record", "payload")
 
 
+def _bind_clay_records_from_saved_config(
+    params: dict[str, Any],
+    saved_config: dict[str, Any] | None,
+    parameters: dict[str, Any],
+    step_outputs: dict[str, Any] | None,
+) -> None:
+    """Nexus M-2: a Clay record write sends only records its saved step config binds.
+
+    Each record key is first removed, whatever put it there (run parameters such as a webhook
+    body, or run-time enrichment of the config). It is then set only from the saved config's own
+    binding (a literal, a ``from_step`` source, or a ``$NAME`` run input the author named; Nexus
+    ruling, 7683112120), and only when that binding resolves to a non-empty value. A binding that
+    is empty or null leaves the key absent: it is never filled from run parameters.
+    """
+    saved = saved_config if isinstance(saved_config, dict) else {}
+    declared: dict[str, Any] = {}
+    for block in (saved.get("params"), saved.get("param_sources")):
+        if isinstance(block, dict):
+            declared.update(block)
+    for key in _CLAY_RECORD_KEYS:
+        params.pop(key, None)
+        if key not in declared:
+            continue
+        resolved = _resolve_param_source(declared[key], parameters, step_outputs)
+        if resolved is None or (isinstance(resolved, (str, list, dict, tuple)) and not resolved):
+            continue
+        if isinstance(resolved, str) and not resolved.strip():
+            continue
+        params[key] = resolved
+
+
 def params_for_step(
     step_type: str,
     config: dict[str, Any],
     parameters: dict[str, Any],
     *,
     step_outputs: dict[str, Any] | None = None,
+    declared_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Map workflow step config + parameters to invoke_tool params."""
+    """Map workflow step config + parameters to invoke_tool params.
+
+    ``declared_config`` is the saved, reviewed step config before any run-time enrichment
+    (``enrich_canvas_step_config_from_ledger``); it alone decides a Clay record write's records.
+    Defaults to ``config``.
+    """
     cfg = config or {}
     params = dict(parameters)
     if cfg.get("connector_id"):
@@ -6067,16 +6104,13 @@ def params_for_step(
                 if context_key not in sources:
                     params.pop(context_key, None)
         action = str(cfg.get("action") or cfg.get("tool_action") or "")
-        if action in _CLAY_RECORD_WRITES:
-            # Nexus M-2: a Clay record write sends only records the step binds (from_step, or a
-            # run input it names). Run parameters such as a webhook body never become records.
-            for key in _CLAY_RECORD_KEYS:
-                if key not in sources:
-                    params.pop(key, None)
         for key, spec in sources.items():
             resolved = _resolve_param_source(spec, parameters, step_outputs)
             if resolved is not None and resolved != "":
                 params[key] = resolved
+        if action.strip().lower() in _CLAY_RECORD_WRITES:
+            _bind_clay_records_from_saved_config(
+                params, config if declared_config is None else declared_config, parameters, step_outputs)
         # Safety net for the Clay output *read* only: with unbound records it takes them from the
         # named record steps (``$records`` fallbacks), never from any step (Nexus 7679960849).
         # Write actions take records only from a source the Play binds (Nexus ruling on ea923fae7).

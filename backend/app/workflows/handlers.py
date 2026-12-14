@@ -426,6 +426,7 @@ class InvokeToolHandler(StepHandler):
 
     def execute(self, context: StepContext) -> dict[str, Any]:
         cfg = dict(context.config or {})
+        saved_cfg = dict(cfg)  # the reviewed config, before any run-time enrichment below
         action = cfg.get("action")
         if not action:
             raise ValueError("invoke_tool requires config.action")
@@ -457,6 +458,7 @@ class InvokeToolHandler(StepHandler):
             cfg,
             context.parameters,
             step_outputs=context.step_outputs,
+            declared_config=saved_cfg,
         )
         _refuse_write_with_unresolved_inputs(str(action), cfg, invoke_params, context)
         invoke_params = _gate_sealed_arguments(context, str(action), invoke_params)
