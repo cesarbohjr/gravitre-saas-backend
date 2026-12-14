@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      M1_CANDIDATE: d61b3712fbceced7375aaf38cce4821a0e338c80
-      M1_TREE: 1833d77f7928cc212c22c1d6ce74fd8e94e2615f
+      M1_CANDIDATE: 9969c4c7faf18a3e6beb2a0f145140697e7fb471
+      M1_TREE: 784b72f795ee07d7a43b1c3e22d4b96224566487
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -43,6 +43,7 @@ jobs:
             tests/db/test_voice_goal_readback_pg.py \
             tests/db/test_voice_goal_readback_m1_negative_control_pg.py \
             tests/db/test_voice_nexus_same_receipt_readback_pg.py \
+            tests/db/test_voice_signed_socket_same_receipt_pg.py \
             tests/services/pipecat_voice/test_voice_goal_readback.py \
             tests/services/pipecat_voice/test_voice_goal_readback_turn_boundary.py \
             tests/services/pipecat_voice/test_reconnect_and_approval_contract.py \
@@ -57,6 +58,7 @@ jobs:
           assert len(cases)>500 and skipped==0, (len(cases),skipped)
           required={
               'test_voice_reads_exactly_one_receipt_credited_nexus_outcome',
+              'test_signed_socket_reads_pending_then_same_attested_credit_without_replay',
               'test_cognitive_llm_speaks_the_governed_line_for_a_goal_read',
               'test_pending_approval_is_recovered_as_pending_not_announced',
               'test_cancelled_turn_still_blocks_write_after_conversation_marker_clears',
