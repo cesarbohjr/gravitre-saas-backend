@@ -25,6 +25,7 @@ state="$scratch/bootstrap-state"
 service=m1fixture
 chain=M1FIXTURE
 stack=
+proxy_pid=
 out="$work/m1-s2-evidence"
 test ! -e "$out"
 mkdir "$out"
@@ -35,6 +36,7 @@ cleanup() {
         printf '{"checkout":"%s","tree":"%s","phase":"%s","runner_exit":%d,"paired_mechanics_pass":false,"m1_certified":false}\n' \
             "$M1_CANDIDATE" "$M1_TREE" "$phase" "$rc" >"$out/result.json"
     fi
+    if [[ -n "$proxy_pid" ]]; then kill "$proxy_pid" 2>/dev/null || true; wait "$proxy_pid" 2>/dev/null || true; fi
     if id "$service" >/dev/null 2>&1; then sudo pkill -u "$service" >/dev/null 2>&1 || true; fi
     if [[ -n "$stack" && -x "$stack/bin/supabase" ]]; then
         "$stack/bin/supabase" stop --no-backup --workdir "$stack/stack" >/dev/null 2>&1 || true
@@ -136,7 +138,20 @@ done
 for port in 54321 54322; do
     sudo iptables -A "$chain" -p tcp -m conntrack --ctorigdst 127.0.0.1 --ctorigdstport "$port" -j ACCEPT
 done
-for fw in iptables ip6tables; do sudo "$fw" -A "$chain" -j REJECT; done
+for fw in iptables ip6tables; do
+    # Targetless rules classify packets that would hit REJECT; verdicts remain unchanged.
+    for protocol in udp tcp; do sudo "$fw" -A "$chain" -p "$protocol" --dport 53; done
+    sudo "$fw" -A "$chain" -j REJECT
+done
+
+dns_count() {
+    local fw count total=0
+    for fw in iptables ip6tables; do
+        count=$(sudo "$fw" -L "$chain" -vxn | awk '/dpt:53([[:space:]]|$)/ {n++; packets+=$1} END {if(n!=2)exit 2; print packets+0}')
+        total=$((total + count))
+    done
+    printf '%s\n' "$total"
+}
 
 denied_count() {
     local fw count total=0
@@ -160,6 +175,26 @@ except OSError as exc: sys.exit(0 if exc.errno in {errno.ECONNREFUSED, errno.EPE
 sys.exit(2)'
 start=$(denied_count)
 test "$start" -gt "$before"
+phase=trace_journey_canary
+# Reproduce the two driver probes without a proxy under the same firewall.
+# The reserved .invalid names cannot be live providers. Export counts only.
+start_probe_total=$start
+preprobe_dns=$(dns_count)
+as_fixture "$scratch/venv/bin/python" -c '
+import httpx
+from uuid import uuid4
+for _ in range(2):
+    try:
+        with httpx.Client(trust_env=True, timeout=10) as c:
+            c.get(f"https://s2-egress-canary-{uuid4().hex[:12]}.invalid/")
+    except httpx.HTTPError:
+        continue
+    raise SystemExit("Unproxied canary unexpectedly reached a service")
+'
+postprobe_dns=$(dns_count)
+postprobe_total=$(denied_count)
+test "$postprobe_total" -ge "$start"
+test "$postprobe_dns" -ge "$preprobe_dns"
 phase=worker_preflight
 test "$(as_fixture git -C "$scratch/src" rev-parse HEAD)" = "$M1_CANDIDATE"
 as_fixture test -r "$scratch/m1-s2-evidence.py"
@@ -168,23 +203,50 @@ as_fixture test -r "$scratch/m1-isolated-evidence.py"
 
 driver="$scratch/src/docs/delivery/m1-scenario-s2/fixture/s2_restart_graded.py"
 test -f "$driver"
+phase=prepare_proxy
+install -m 644 /dev/null "$scratch/proxy-requests"
+env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" \
+    deny-proxy "$scratch/proxy-requests" "$scratch/proxy-port" >"$scratch/private-proxy.log" 2>&1 &
+proxy_pid=$!
+for _ in {1..50}; do
+    [[ ! -s "$scratch/proxy-port" ]] || break
+    kill -0 "$proxy_pid"
+    sleep 0.1
+done
+proxy_port=$(cat "$scratch/proxy-port")
+[[ "$proxy_port" =~ ^[0-9]+$ ]]
+(( proxy_port >= ephemeral_low && proxy_port <= ephemeral_high ))
+proxy="http://127.0.0.1:$proxy_port"
+phase=seed
+before_seed_dns=$(dns_count)
+start=$(denied_count)
+(cd "$scratch/src/backend" &&
+    as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend"
+) >"$scratch/private-seed.log" 2>&1
+after_seed_dns=$(dns_count)
 phase=run_driver
 status=0
 (
     cd "$scratch/src/backend"
-    as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend" || exit 3
-    as_fixture env S2_STAND_IN_MODEL=1 S2_CASE=N S2_OBSERVE_SECONDS=180 \
+    as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
+        NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
+        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=N S2_OBSERVE_SECONDS=180 \
         S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
         S2_EVIDENCE="$scratch/home/case-N.json" \
         "$scratch/venv/bin/python" "$driver"
 ) >"$scratch/private-run.log" 2>&1 || status=$?
 end=$(denied_count)
+end_dns=$(dns_count)
 test "$end" -ge "$start"
+test "$end_dns" -ge "$after_seed_dns"
+test "$after_seed_dns" -ge "$before_seed_dns"
+kill -0 "$proxy_pid"
 phase=reduce_evidence
 # Raw files are never uploaded. Reducer emits IDs/counts/booleans/fixed labels only.
 sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
     "$scratch/m1-s2-evidence.py" reduce "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
-    "$status" "$((end-start))" >"$scratch/result.json"
+    "$status" "$((end-start))" "$scratch/proxy-requests" "$((after_seed_dns-before_seed_dns))" \
+    "$((end_dns-after_seed_dns))" "$((postprobe_total-start_probe_total))" "$((postprobe_dns-preprobe_dns))" >"$scratch/result.json"
 test -s "$scratch/result.json"
 mv "$scratch/result.json" "$out/result.json"
 phase=check_result

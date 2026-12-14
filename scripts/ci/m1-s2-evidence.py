@@ -1,5 +1,8 @@
 """Case N paired diagnostic. Never copy raw fixture evidence to CI artifacts."""
+import http.server
 import json
+import re
+import time
 import sys
 from pathlib import Path
 
@@ -51,16 +54,74 @@ def arm(ev, sha, recovered):
             "negative_credit_control": n_control, "recovery_verified": recovered_ok, "arm_pass": arm_ok}
 
 
-def reduce(root, sha, tree, bootstrap, process_code, denied):
+CANARY = re.compile(r"(s2-egress-canary-[0-9a-f]{12}\.invalid):443")
+
+
+def deny_proxy(log_path, ready_path):
+    """Refuse all requests locally, without resolution or forwarding."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def send_error(self, code, message=None, explain=None):
+            # Unknown methods and malformed requests are denied and counted too.
+            self.deny()
+
+        def deny(self):
+            match = CANARY.fullmatch(self.path) if self.command == "CONNECT" else None
+            target = match.group(1) if match else "other"
+            with open(log_path, "a", encoding="utf-8") as out:
+                out.write(json.dumps({"t": time.time(), "request": [target]}) + "\n")
+            self.close_connection = True
+            self.connection.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+
+        do_CONNECT = do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = do_OPTIONS = do_PATCH = deny
+
+        def log_message(self, *args):
+            pass
+
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(5)
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        ready = Path(ready_path)
+        pending = ready.with_suffix(".new")
+        pending.write_text(str(server.server_port))
+        pending.replace(ready)
+        server.serve_forever()
+
+
+def proxy_summary(path, normal, crash):
+    rows = [json.loads(line) for line in Path(path).read_text().splitlines()]
+    found = [r["request"][0] for r in rows]
+    arms = [(a.get("egress") or a.get("denied_egress") or {}) for a in (normal, crash)]
+    # Accept only the exact two journey-start probes, each corroborated by its driver's evidence.
+    hosts = [(a.get("canary") or {}).get("host") for a in arms]
+    excluded = {h for a, h in zip(arms, hosts)
+                if isinstance(h, str) and CANARY.fullmatch(h + ":443")
+                and (a["canary"].get("refused_by_proxy") is True)
+                and (a["canary"].get("in_deny_log") is True)
+                and found.count(h) == 1}
+    confirmed = all(a.get("verified") is True for a in arms) and len(excluded) == 2
+    return {"journey_canaries_verified": len(excluded), "proxy_verified": confirmed,
+            "unexpected_proxy_denials": sum(h not in excluded for h in found)}
+
+
+def reduce(root, sha, tree, bootstrap, process_code, denied, trace_path, seed_dns, journey_dns, unproxied_packets, unproxied_dns):
     root = Path(root)
-    control = arm(read(root / "case-N-control.json"), sha, False)
-    crash = arm(read(root / "case-N.json"), sha, True)
+    control_ev = read(root / "case-N-control.json")
+    crash_ev = read(root / "case-N.json")
+    control = arm(control_ev, sha, False)
+    crash = arm(crash_ev, sha, True)
+    trace = proxy_summary(trace_path, control_ev, crash_ev)
+    trace.update(seed_blocked_dns_packets=int(seed_dns), journey_blocked_dns_packets=int(journey_dns),
+                 unproxied_probe_blocked_packets=int(unproxied_packets),
+                 unproxied_probe_blocked_dns_packets=int(unproxied_dns))
     return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "driver_exit": int(process_code),
             "scope": "case N, stand-in model, signed-in component mechanics only",
             "egress_canary_blocked": True, "denied_during_test": int(denied), "normal": control, "crash": crash,
             "paired_mechanics_pass": (int(process_code) in (0, 2) and int(denied) == 0
+                                     and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0
                                      and control["arm_pass"] and crash["arm_pass"]),
-            "positive_outcome": "NOT_RUN", "m1_certified": False}
+            "egress_trace": trace, "positive_outcome": "NOT_RUN", "m1_certified": False}
 
 
 def seed(config_path, backend):
@@ -84,6 +145,8 @@ if __name__ == "__main__":
     action, *args = sys.argv[1:]
     if action == "seed":
         seed(*args)
+    elif action == "deny-proxy":
+        deny_proxy(*args)
     elif action == "reduce":
         print(json.dumps(reduce(*args), sort_keys=True))
     else:
