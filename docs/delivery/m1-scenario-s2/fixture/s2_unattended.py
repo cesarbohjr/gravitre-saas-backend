@@ -68,10 +68,11 @@ EXPECTED_CREDIT = {"N": 0, "P": 1}[CASE]
 if os.environ.get("S2_EXPECTED_CREDIT", "") not in ("", str(EXPECTED_CREDIT)):
     sys.exit(f"S2_EXPECTED_CREDIT={os.environ['S2_EXPECTED_CREDIT']} contradicts case {CASE} (expected {EXPECTED_CREDIT})")
 P_CHECKPOINT = CASE == "P" and os.environ.get("S2_P_READINESS_ONLY") == "1"
-if CASE == "P" and not P_CHECKPOINT:
-    sys.exit("Case P is authorized for a pre-write checkpoint only on this driver.")
-if P_CHECKPOINT and os.environ.get("S2_KILL_MID_WRITE") == "1":
-    sys.exit("Case P's pre-write checkpoint has no crash or post-write execution.")
+P_ARM = os.environ.get("S2_P_ARM", "") if CASE == "P" else ""
+P_JOURNEY = CASE == "P" and (P_CHECKPOINT or P_ARM in {"approve", "reject", "crash"})
+if CASE == "P" and (not P_JOURNEY or (P_CHECKPOINT and P_ARM)
+                    or os.environ.get("S2_KILL_MID_WRITE") == "1"):
+    sys.exit("Select precisely one isolated Case P checkpoint or arm.")
 CASE_DECLARATION = {"case": CASE, "expected_credit": EXPECTED_CREDIT, "declared_at": time.time(),
                     "rule": {"N": "lost deal 9001000: verified failure, observed source = approved source, 0 credit, "
                                   "repeat adds nothing",
@@ -86,13 +87,15 @@ redirect.install(fixture_base)
 # ---- G3-4 forced worker kill (S2_KILL_MID_WRITE=1; harness only, stand-in CRM side): once the stand-in has APPLIED
 # an approved deal PATCH, its response is held, so the Gravitre process that sent it can be SIGKILLed with the
 # effect applied and no response seen (the M1 interrupted case, on the S2 stand-in).
-KILL_MID_WRITE = os.environ.get("S2_KILL_MID_WRITE") == "1"
+KILL_MID_WRITE = os.environ.get("S2_KILL_MID_WRITE") == "1" or P_ARM == "crash"
 HOLD = {"armed": False, "engaged": threading.Event(), "release": threading.Event()}
 _orig_send = server.RequestHandlerClass._send
 
 
 def _held_send(self, code, body, _orig=_orig_send):
-    if HOLD["armed"] and self.command == "PATCH" and "/crm/v3/objects/deals/" in self.path:
+    if HOLD["armed"] and ((CASE == "N" and self.command == "PATCH" and "/crm/v3/objects/deals/" in self.path)
+                           or (P_ARM == "crash" and self.command == "POST"
+                               and self.path == "/crm/v3/objects/deals" and code == 201)):
         HOLD["engaged"].set()
         HOLD["release"].wait(600)
         self.close_connection = True
@@ -330,7 +333,8 @@ def finish(message, code=0):
                                       and requester_id != approver_id),
             "provider_writes": len([w for w in snap["writes"] if w.get("tenant") == "acme"]),
             **globals().get("P_GATE", {}),
-        }} if P_CHECKPOINT else {}),
+        }} if P_JOURNEY else {}),
+        **({"positive_arm": globals().get("P_RESULT", {})} if P_ARM else {}),
         "label": os.environ.get("S2_LABEL") or "LOCAL DISPOSABLE STACK; S2 planted fixture (synthetic CRM); not an M1 pass",
         "backend_sha": backend_sha(), "as_of": snap["as_of"], "statement": STATEMENT,
         "observe_seconds": WAIT_S, "steps": steps, "operating_mode_setup": MODE_SETUP, "marketplace_install_setup": INSTALL_SETUP,
@@ -512,7 +516,7 @@ else:
 
 # Identify the actual installed Play binding, never pick a similarly named or unrelated run.
 P_WORKFLOW_IDS = set()
-if P_CHECKPOINT:
+if P_JOURNEY:
     bound = http.get("/api/plays/meeting-to-opportunity/workflow-bindings", headers=requester)
     if bound.is_success:
         P_WORKFLOW_IDS = {str(row["workflowId"]) for row in bound.json().get("workflowBindings") or []
@@ -575,7 +579,7 @@ def _awaiting(body):
     return [r for r in ((body or {}).get("runs") or [])
             if (r.get("status") in ("awaiting_approval", "pending_approval")
                 or r.get("approval_status") in ("pending", "awaiting", "required"))
-            and (not P_CHECKPOINT or str(r.get("workflow_id")) in P_WORKFLOW_IDS)]
+            and (not P_JOURNEY or str(r.get("workflow_id")) in P_WORKFLOW_IDS)]
 
 
 deadline = time.time() + WAIT_S
@@ -659,7 +663,7 @@ def _wait_pending(kind, since_ids=(), seconds=WAIT_S):
         _ok, body = call("observe approver runs list", http.get("/api/workflows/runs", headers=reviewer))
         for r in (body or {}).get("runs") or [] if isinstance(body, dict) else []:
             if (r.get("status") == kind and r.get("id") not in since_ids
-                    and (not P_CHECKPOINT or (r.get("id") == run_id
+                    and (not P_JOURNEY or (r.get("id") == run_id
                                               and str(r.get("workflow_id")) in P_WORKFLOW_IDS))):
                 return r
         time.sleep(3)
@@ -835,7 +839,7 @@ else:
                    f"approval requested: {approval} ({first_kind}), {len(reads_before)} CRM reads and {len(writes_before)} "
                    f"writes before the approval request (must be 0), {OBSERVED['runs_in_org']} runs")}
     if not approval:
-        if P_CHECKPOINT:
+        if P_JOURNEY:
             P_STATUS = "intended_workflow_no_approval"
         finish("FIRST_UNMET: G3-2_plan_request_approval", 2)
 
@@ -1141,7 +1145,7 @@ def _restart_duplicates(run_id, since):
 
 # ---- G3-3c: the in-run gate shows the exact resolved write; the approver approves; the approval seals it.
 if not gate_run:
-    if P_CHECKPOINT:
+    if P_JOURNEY:
         P_STATUS = "no_in_run_gate"
     _mark("G3-3c_in_run_gate_approves_exact_action", False, f"no in-run gate within {int(WAIT_S)}s")
     finish("FIRST_UNMET: " + next(s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), 2)
@@ -1150,7 +1154,7 @@ detail = _run_detail(gate_run["id"])
 shown = list({(w.get("fingerprint") or json.dumps(w, sort_keys=True, default=str)): w
               for ws in _find(detail, "proposed_writes") if isinstance(ws, list) for w in ws if isinstance(w, dict)}.values())
 shown_fp = sorted({w.get("fingerprint") for w in shown if w.get("fingerprint")})
-if P_CHECKPOINT:
+if P_JOURNEY:
     from s2_crm_dataset_p import CONTACT_ID, MEETING_TITLE
     with state.lock:
         baseline = not any(
@@ -1167,8 +1171,67 @@ if P_CHECKPOINT:
               "fixture_zero_deal_before_approval": bool(baseline)}
     showable = all(P_GATE.values()) and not _acme_writes(OBJECTIVE["submitted_at"])
     P_STATUS = "ready_at_gate" if showable else "gate_payload_unqualified"
-    # A diagnostic must never approve a different Play or use a test-only binding to reach a write.
-    finish("Case P stopped before issuing a write; signed-in checkpoint only", 0 if showable else 2)
+    if P_CHECKPOINT or not showable:
+        # Even the write arms refuse an unqualified preview. No test-only payload or selection override.
+        finish("Case P stopped before issuing a write", 0 if showable else 2)
+
+    RESTART = {}
+    if P_ARM == "crash":
+        arm_ok, _decision = _kill_mid_write_then_sweep(gate_run["id"])
+    else:
+        arm_ok, _decision = _decide_gate(gate_run["id"], "rejected" if P_ARM == "reject" else "approved")
+    # Inspect the original provider event and receipt independently of the run response.
+    capture = state.snapshot()
+    writes = [w for w in capture["writes"] if w.get("at", 0) >= OBJECTIVE["submitted_at"]]
+    creates = [w for w in writes if w.get("tenant") == "acme" and w.get("method") == "POST"
+               and w.get("object_type") == "deals" and w.get("policy") == "allowed_create"]
+    rid = creates[0]["record_ids"][0] if len(creates) == 1 and len(creates[0]["record_ids"]) == 1 else None
+    with state.lock:
+        record = next((r for r in state.records("acme", "deals") if r.get("id") == rid), None)
+        actual_properties = dict((record or {}).get("properties") or {})
+        actual_contacts = set(((record or {}).get("association_index") or {}).get("contact") or [])
+    receipts = _receipts(gate_run["id"])
+    seals = _sealed(gate_run["id"])
+    original = receipts[0].get("original_args") if len(receipts) == 1 else {}
+    original = original if isinstance(original, dict) else {}
+    post_decision = _run_detail(gate_run["id"])
+    accepted_decision = _run_status(post_decision)
+    rejected = sum(1 for st in post_decision.get("steps") or []
+                   if str(st.get("stepType")) == "approval"
+                   and (st.get("outputSnapshot") or {}).get("approved") is False
+                   and (st.get("outputSnapshot") or {}).get("decision") == "rejected")
+    P_RESULT = {"arm": P_ARM, "decision_accepted": bool(arm_ok), "run_completed": accepted_decision == "completed",
+                "terminal_rejection": accepted_decision in {"failed", "rejected", "declined", "cancelled", "canceled"}
+                    and rejected == 1,
+                "provider_mutations": len(writes), "created_deals": len(creates), "receipt_count": len(receipts),
+                "exact_seal": len(seals) == 1 and bool(shown_fp) and seals[0].get("fingerprint") == shown_fp[0]
+                    and seals[0].get("arguments") == args,
+                "same_contact": bool(record) and actual_contacts == {CONTACT_ID},
+                "same_values": bool(record) and all(str(actual_properties.get(k)) == str(v) for k, v in props.items()),
+                "original_receipt_complete": len(receipts) == 1 and receipts[0].get("status") == "completed"
+                    and receipts[0].get("dispatch_committed_at") is not None and original.get("contact_id") == CONTACT_ID
+                    and original.get("properties") == props,
+                "killed_after_one_create": (RESTART or {}).get("killed_mid_write") is True,
+                "unexpected_cross_tenant_request": any(w.get("tenant") != "acme" for w in writes),
+                "measurement": "NOT_RUN"}
+    # Read only verified measurement rows; a rejected run must not accidentally earn credit.
+    from app.services.play_outcome_measurement import LEDGER
+    outcome_rows = (_svc().table(LEDGER).select("id,metadata").eq("org_id", requester_org)
+                    .eq("workflow_run_id", gate_run["id"]).execute().data or [])
+    P_RESULT["verified_successes_before_scheduler"] = sum(
+        (row.get("metadata") or {}).get("verification_state") == "VERIFIED SUCCESS" for row in outcome_rows)
+    if P_ARM == "reject":
+        local_pass = (P_RESULT["decision_accepted"] and P_RESULT["terminal_rejection"] and not writes
+                      and not receipts and not P_RESULT["verified_successes_before_scheduler"])
+    else:
+        local_pass = (P_RESULT["decision_accepted"] and P_RESULT["run_completed"]
+                      and P_RESULT["provider_mutations"] == 1 and P_RESULT["created_deals"] == 1
+                      and P_RESULT["exact_seal"] and P_RESULT["same_contact"] and P_RESULT["same_values"]
+                      and P_RESULT["original_receipt_complete"] and not P_RESULT["unexpected_cross_tenant_request"]
+                      and not P_RESULT["verified_successes_before_scheduler"]
+                      and (P_ARM != "crash" or P_RESULT["killed_after_one_create"]))
+    P_RESULT["pass"] = bool(local_pass)
+    finish("Case P disposable signed-in arm; scheduled measurement not run", 0 if local_pass else 2)
 writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))
 fixture_cursor_at_gate = len(state.snapshot()["requests"])
 expected_fixture_account = "acme"  # pinned to this arm's disposable OAuth account

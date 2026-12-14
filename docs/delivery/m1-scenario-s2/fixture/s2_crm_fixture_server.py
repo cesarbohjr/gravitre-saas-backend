@@ -335,8 +335,13 @@ def make_handler(state: FixtureState):
             return self._send(200, record)
 
         def _associate(self, tenant, from_obj, from_id, to_obj, to_id):
-            known = {r["id"] for o in (from_obj, to_obj) for r in state.records(tenant, o)}
-            ok = from_id in known and to_id in known
+            source = next((r for r in state.records(tenant, from_obj) if r["id"] == from_id), None)
+            target = next((r for r in state.records(tenant, to_obj) if r["id"] == to_id), None)
+            ok = source is not None and target is not None
+            if ok:
+                ids = source.setdefault("association_index", {}).setdefault(to_obj.rstrip("s"), [])
+                if to_id not in ids:
+                    ids.append(to_id)
             write = {"seq": len(state.log) + 1, "tenant": tenant, "method": "PUT", "object_type": f"{from_obj}->{to_obj}",
                      "record_ids": [from_id, to_id], "policy": "allowed_association" if ok else "outside",
                      "associated_deal_ids": [], "at": time.time()}
