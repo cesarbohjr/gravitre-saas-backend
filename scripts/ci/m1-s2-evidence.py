@@ -145,7 +145,7 @@ def reduce_positive(root, sha, tree, bootstrap, process_code, denied, trace_path
     valid = ev.get("backend_sha") == sha and (ev.get("outcome_case") or {}).get("case") == "P"
     allowed = {"available", "needs_member_input", "recommendation_only", "connector_unavailable", "blocked"}
     return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "Signed-in Case P before write approval",
-            "phase": state if state in {"before_gate", "no_in_run_gate", "ready_at_gate", "gate_payload_unqualified"} else "no_driver_evidence",
+            "phase": state if state in {"before_gate", "no_in_run_gate", "ready_at_gate", "gate_payload_unqualified", "intended_workflow_no_approval", "missing_or_ambiguous_play_binding"} else "no_driver_evidence",
             "source_match": valid, "driver_exit": int(process_code), "denied_during_test": int(denied),
             "egress_trace": trace, "set_aside_states": [x if x in allowed else "other" for x in set_aside],
             "steps": {k: v if v in {"done", "failed", "not_reached"} else "not_reached" for k, v in steps.items()},
