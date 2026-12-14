@@ -234,23 +234,27 @@ def _same_action(left: str, right: str) -> bool:
         # A capability node (``capability.crm.deal.update``) is dispatched as the provider action it
         # resolved to at run time, and the receipt records that provider action
         # (``hubspot.deals.update``). They are the same action when the provider action is one of the
-        # capability's catalog bindings. Two capabilities, or two provider actions, never match here.
-        return _binds_capability(a, rb, registered) or _binds_capability(b, ra, registered)
+        # capability's catalog bindings. Two different provider actions never match.
+        bound_a, bound_b = _capability_bindings(a, registered), _capability_bindings(b, registered)
+        if bound_a is not None and bound_b is not None:
+            # Two capabilities that can resolve to one provider action (``email.send`` and
+            # ``cs.customer.message`` both bind ``gmail.messages.send``) could write the same receipt
+            # action, so a receipt cannot be tied to either: the same action (Nexus 7683289088).
+            return bool(bound_a & bound_b)
+        return (bound_a is not None and rb in bound_a) or (bound_b is not None and ra in bound_b)
     except Exception:  # noqa: BLE001
         return False
 
 
-def _binds_capability(capability: str, provider_action: str, registered: set[str]) -> bool:
-    """True when ``capability`` names a capability and ``provider_action`` is one of its bindings."""
+def _capability_bindings(action: str, registered: set[str]) -> set[str] | None:
+    """The resolved provider actions a capability binds, or None when ``action`` is not a capability."""
     from app.capability_ontology.registry import get_capability
     from app.connectors.action_catalog.tool_aliases import resolve_registry_action
 
-    cap_id = capability.removeprefix("capability.").strip()
-    definition = get_capability(cap_id)
-    if definition is None or get_capability(provider_action.removeprefix("capability.")) is not None:
-        return False
-    bound = {resolve_registry_action(str(b.action_key).strip().lower(), registered) for b in definition.bindings}
-    return provider_action in bound
+    definition = get_capability(action.removeprefix("capability.").strip())
+    if definition is None:
+        return None
+    return {resolve_registry_action(str(b.action_key).strip().lower(), registered) for b in definition.bindings}
 
 
 def _write_hidden_in_flight(client: Any, run: dict[str, Any], steps: list[dict[str, Any]],
