@@ -396,10 +396,35 @@ def reduce_canonical_control(root, sha, tree, bootstrap, process_code, denied, t
         "expected_control_exit": int(process_code) in (0, 2),
     }
     diagnostic = read(root / "canonical-diagnostic.json")
+    approved_run = research.get("approved_run") or {}
+    failed = approved_run.get("failed_steps") or []
+    receipts = gate.get("receipts") or []
+    allowed_status = {"pending", "queued", "running", "completed", "failed", "partial_success",
+                      "flagged_for_review", "awaiting_approval", "awaiting_step_approval", "cancelled"}
+    status = approved_run.get("status")
+    stage3c_reason = ((steps.get(STEPS[4]) or {}).get("reason") or "")
+    shown = gate.get("shown_fingerprint")
+    sealed = gate.get("sealed_fingerprint")
+    milestone = {
+        "in_run_gate_observed": bool(gate.get("requested_at")) or "shown_count" in gate,
+        "checkpoint_reason": "no_in_run_gate" if stage3c_reason.startswith("no in-run gate within ")
+                             else "gate_disposition" if "shown_count" in gate else "not_recorded",
+        "approved_run_status": status if status in allowed_status else "other" if status else "not_recorded",
+        "approved_run_failed_step_count": len(failed),
+        "research_read_count": after_read if type(after_read) is int else None,
+        "shown_proposal_count": gate.get("shown_count") if type(gate.get("shown_count")) is int else None,
+        "gate_approval_accepted": bool(gate.get("approved_at")),
+        "sealed_exactly_as_shown": bool(shown and sealed and shown == sealed),
+        "provider_write_count": gate.get("provider_writes_after_gate")
+                                if type(gate.get("provider_writes_after_gate")) is int else None,
+        "receipt_count": len(receipts),
+        "all_receipts_completed": bool(receipts) and all(x.get("status") == "completed" for x in receipts),
+        "independent_readback_passed": (gate.get("readback") or {}).get("pass") is True,
+    }
     return {
         "checkout": sha, "tree": tree, "bootstrap": bootstrap, "driver_exit": int(process_code),
         "scope": "canonical S2 control through exact approval; synthetic providers and model",
-        "steps": statuses, "checks": check, "egress_trace": trace,
+        "steps": statuses, "checks": check, "gate_disposition": milestone, "egress_trace": trace,
         "first_unmet_step": next((k for k, v in statuses.items() if v != "done"), None),
         "early_driver_checkpoint": {k: diagnostic[k] for k in (
             "last_observed_phase", "last_observed_http", "fixture_frame", "fixture_line", "exception_class"
