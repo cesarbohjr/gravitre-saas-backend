@@ -147,7 +147,31 @@ def test_resume_after_a_resolved_all_approved_batch_seals():
     assert _seal_flag(client) is False
 
 
-def test_another_gates_rejected_batch_is_not_this_gates():
+def test_another_gates_batch_never_vouches_for_this_gate():
+    """The context names a batch, but the only one is another gate's: this gate's is missing, so
+    a shown write is not sealed (Nexus 7683964102), whatever the other batch's items say."""
+    for statuses in (("approved", "rejected"), ("approved", "approved")):
+        client = StatusKeepingClient()
+        _seed(client, node="other", statuses=statuses, batch_status="resolved")
+        assert _seal_flag(client) is True
+
+
+def test_a_gate_whose_recorded_batch_is_missing_never_seals_a_shown_write():
+    """Nexus 7683964102: the context names a batch, the database holds none for this gate."""
     client = StatusKeepingClient()
-    _seed(client, node="other", statuses=("approved", "rejected"), batch_status="resolved")
-    assert _seal_flag(client) is False
+    client.store["approval_batches"], client.store["approval_batch_items"] = [], []
+    assert _seal_flag(client) is True
+
+
+def test_a_gate_that_never_opened_a_batch_still_seals():
+    seen: dict = {}
+
+    def fake_seal(ctx, gate, approval_context, stored_context, *, rejected_item=False):
+        seen["rejected_item"] = rejected_item
+        return approval_context
+
+    client = StatusKeepingClient()
+    run = _gate_run(approval_context={"proposed_writes": [{"action": "write_action"}]})  # no batch_id
+    with patch.object(rt, "_seal_approved_gate_writes", side_effect=fake_seal):
+        _approval_resume(run, "approved", client)
+    assert seen["rejected_item"] is False
