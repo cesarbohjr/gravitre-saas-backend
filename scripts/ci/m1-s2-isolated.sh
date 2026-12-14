@@ -324,7 +324,8 @@ run_n() {
 }
 run_n control
 # Follow the grader's paired control contract. A missing/failed control is no recovery verdict.
-if [[ -s "$scratch/home/control.json" ]] && as_fixture "$scratch/venv/bin/python" -I \
+# The private evidence directory is mode 0700; only the fixture UID can inspect it.
+if as_fixture "$scratch/venv/bin/python" -I \
     "$scratch/m1-s2-evidence.py" control-ready "$scratch/home/control.json" "$M1_CANDIDATE"; then
     run_n recovered S2_KILL_MID_WRITE=1 S2_CONTROL_EVIDENCE="$scratch/home/control.json"
 fi
