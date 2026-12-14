@@ -5091,6 +5091,23 @@ def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id,
     return result
 
 
+def _resolve_governed_deal_update_connector(ctx: ToolContext) -> str | None:
+    """Resolve the executor's implicit connector, without allowing a tenant or environment fallback."""
+    from app.connectors.repository import ACTIVE_CONNECTOR_STATUSES, get_connector_by_type
+
+    if not ctx.client or not ctx.org_id or not ctx.environment_name:
+        return None
+    try:
+        row = get_connector_by_type(ctx.client, ctx.org_id, "hubspot", environment_name=ctx.environment_name)
+    except Exception:
+        logger.warning("governed_deal_connector_lookup_failed")
+        return None
+    if (not isinstance(row, dict) or not row.get("id") or str(row.get("org_id") or "") != str(ctx.org_id)
+            or row.get("environment") != ctx.environment_name or row.get("status") not in ACTIVE_CONNECTOR_STATUSES):
+        return None
+    return str(row["id"])
+
+
 def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = None) -> NormalizedResult:
     """Invoke a registered connector tool with audit, rate limits, retries, and agent permissions."""
     from dataclasses import replace
@@ -5409,6 +5426,21 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             inject_provider_idempotency,
         )
 
+        recovery_connector_id = str(params.get("connector_id") or ctx.connector_id or "")
+        resolved_implicit_connector = False
+        if (run_dispatch_required and prepared_binding is None
+                and action == "hubspot.deals.update" and not recovery_connector_id):
+            # The seal authenticates the write parameters, not routing metadata.
+            # Resolve once before the claim, then use that exact connector for
+            # both the fenced recovery evidence and the provider request.
+            recovery_connector_id = _resolve_governed_deal_update_connector(ctx) or ""
+            if not recovery_connector_id:
+                raise WriteIdempotencyUnavailable(
+                    "No active connector resolves in the run's environment; nothing was claimed or sent",
+                    code="write_connector_unresolved",
+                )
+            resolved_implicit_connector = True
+            cid = recovery_connector_id
         write_idempotency_key, write_logical_action_id = build_write_idempotency_key(ctx, action, params)
         if run_dispatch_required:
             from app.services.write_invoke_idempotency import claim_approved_autonomous_write
@@ -5490,7 +5522,6 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             )
             from app.services.write_invoke_idempotency import bind_write_recovery_context
 
-            recovery_connector_id = str(params.get("connector_id") or ctx.connector_id or "")
             recovery_args = {key: value for key, value in params.items() if key != RECEIPT_SOURCE_ARG}
             # A9 (Core contract, #638 7683610046): the approved measurement source rides on this same fenced
             # receipt, before dispatch, so it survives a worker crash. Connector: the one resolved before the
@@ -5541,6 +5572,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     "Durable recovery context unavailable; refusing provider dispatch",
                     code="write_idempotency_unavailable",
                 )
+        if resolved_implicit_connector:
+            params = {**params, "connector_id": recovery_connector_id}
         params = inject_provider_idempotency(params, write_idempotency_key)
 
     # Last stop check before the provider call, and the record a cancelled
