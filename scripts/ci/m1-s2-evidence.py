@@ -361,6 +361,54 @@ def seed(config_path, backend):
         upsert_catalog_asset(client, pub, asset, disposable_play_preview=True)
 
 
+def reduce_canonical_control(root, sha, tree, bootstrap, process_code, denied, trace_path,
+                             seed_dns, journey_dns, unproxied_packets, unproxied_dns):
+    root = Path(root)
+    ev = read(root / "canonical-control.json")
+    steps = ev.get("steps") or {}
+    statuses = {k: (steps.get(k) or {}).get("status") for k in STEPS[:5]}
+    statuses = {k: v if v in ("done", "failed", "not_reached") else "not_reached" for k, v in statuses.items()}
+    research = ev.get("research") or {}
+    approval = ev.get("approvals") or {}
+    gate = ev.get("in_run_gate") or {}
+    rid = approval.get("approver_id")
+    requestor = approval.get("submitter_id")
+    trace = proxy_summary(trace_path, ev)
+    trace.update(seed_blocked_dns_packets=int(seed_dns), journey_blocked_dns_packets=int(journey_dns),
+                 unproxied_probe_blocked_packets=int(unproxied_packets),
+                 unproxied_probe_blocked_dns_packets=int(unproxied_dns))
+    before_read = research.get("reads_before_request")
+    before_write = research.get("writes_before_request")
+    after_read = research.get("reads_after_approval")
+    first_read = research.get("first_read_after_approval_at")
+    first_write = research.get("first_write_at")
+    check = {
+        "exact_runtime": ev.get("backend_sha") == sha,
+        "synthetic_canonical_control": (ev.get("outcome_case") or {}).get("case") == "N" and bool(ev.get("stand_in_model")),
+        "preapproval_quiet": type(before_read) is int and before_read == 0 and type(before_write) is int and before_write == 0,
+        "distinct_approved_reviewer": bool(rid and requestor and rid != requestor
+            and gate.get("approver_id") == rid and approval.get("approved_after_request") is True),
+        "research_preceded_write": type(after_read) is int and after_read > 0
+            and type(first_read) in (int, float) and type(first_write) in (int, float) and first_read < first_write,
+        "source_report_contains_all_five_passes": all(s == "done" for s in statuses.values()),
+        "zero_later_prompts": (ev.get("prompts") or {}).get("user_messages_after_objective") == 0,
+        "egress_fenced": int(denied) == 0 and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0,
+        "expected_control_exit": int(process_code) in (0, 2),
+    }
+    diagnostic = read(root / "canonical-diagnostic.json")
+    return {
+        "checkout": sha, "tree": tree, "bootstrap": bootstrap, "driver_exit": int(process_code),
+        "scope": "canonical S2 control through exact approval; synthetic providers and model",
+        "steps": statuses, "checks": check, "egress_trace": trace,
+        "first_unmet_step": next((k for k, v in statuses.items() if v != "done"), None),
+        "early_driver_checkpoint": {k: diagnostic[k] for k in (
+            "last_observed_phase", "last_observed_http", "fixture_frame", "fixture_line", "exception_class"
+        ) if k in diagnostic},
+        "graded_through_approval": all(check.values()),
+        "gate3_full_unattended": "NOT_RUN", "m1_certified": False
+    }
+
+
 if __name__ == "__main__":
     action, *args = sys.argv[1:]
     if action == "seed":
@@ -369,6 +417,8 @@ if __name__ == "__main__":
         print(json.dumps(early_driver_diagnostic(*args), sort_keys=True))
     elif action == "deny-proxy":
         deny_proxy(*args)
+    elif action == "reduce-canonical-control":
+        print(json.dumps(reduce_canonical_control(*args), sort_keys=True))
     elif action == "reduce-positive-writes":
         print(json.dumps(reduce_positive_writes(*args), sort_keys=True))
     elif action == "reduce-positive":
