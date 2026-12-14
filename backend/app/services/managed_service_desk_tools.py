@@ -484,9 +484,19 @@ def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str,
         return  # dispatch refuses a write with no resolved connector before this point
     step_type, connector_type = key
     _admit_with_wait(ctx, step_type, connector_type, cid)
+    if action == "clay.crm.sync" and str(getattr(executor, "__module__", "")) == "app.services.clay_tools":
+        from app.services.clay_tools import admit_crm_sync_before_dispatch
+
+        admit_crm_sync_before_dispatch(ctx, params, _take_with_wait)
 
 
 def _admit_with_wait(ctx: ToolContext, step_type: str, vendor: str, cid: str) -> None:
+    _take_with_wait(ctx, step_type, vendor, cid)
+    note_connector_admitted(ctx.org_id, step_type, vendor, cid)
+
+
+def _take_with_wait(ctx: ToolContext, step_type: str, vendor: str, cid: str) -> None:
+    """Take one token, waiting for a refill up to ``ADMISSION_MAX_WAIT_S``; RateLimitError if not."""
     deadline = _clock() + ADMISSION_MAX_WAIT_S
     while True:
         try:
@@ -500,4 +510,3 @@ def _admit_with_wait(ctx: ToolContext, step_type: str, vendor: str, cid: str) ->
             if remaining <= 0 or not refill or float(refill) <= 0:
                 raise
             _sleep(min(remaining, 1.0 / float(refill)))
-    note_connector_admitted(ctx.org_id, step_type, vendor, cid)
