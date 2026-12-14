@@ -38,9 +38,13 @@ def arm(ev, sha, recovered):
     phase = {n: (stages.get(n) or {}).get("status") for n in STEPS}
     n_control = (credit.get("case") == "N" and type(credit.get("credited_receipts")) is int
                  and credit["credited_receipts"] == 0 and credit.get("case_met") is True)
+    worker = restart.get("queue_worker") or {}
+    queued_resume = (restart.get("continuation_path") == "queue"
+                     and worker.get("dequeued") is True and worker.get("ok") is True
+                     and bool(outcome.get("run_id")) and worker.get("run_id") == outcome.get("run_id"))
     recovered_ok = (all(phase[n] == "done" for n in STEPS[5:7])
                     and restart.get("killed_mid_write") is True and restart.get("resumed") is True
-                    and restart.get("duplicate_audit_rows") == 0 and restart.get("duplicate_credit_rows") == 0)
+                    and queued_resume and restart.get("duplicate_audit_rows") == 0 and restart.get("duplicate_credit_rows") == 0)
     arm_ok = (ev.get("backend_sha") == sha and bool(ev.get("stand_in_model")) and f4 == "PASS"
               and all(phase[n] == "done" for n in STEPS[:5])
               and outcome.get("status") == "completed" and outcome.get("engine_finalized") is True
@@ -59,7 +63,7 @@ def arm(ev, sha, recovered):
             "approval_request_proof": f4 if f4 in ("PASS", "FAIL", "NOT_RUN") else "NOT_RUN",
             "completed": outcome.get("status") == "completed",
             "one_effect": outcome.get("provider_writes") == 1, "one_completed_receipt": outcome.get("receipts") == ["completed"],
-            "negative_credit_control": n_control, "recovery_verified": recovered_ok, "arm_pass": arm_ok}
+            "negative_credit_control": n_control, "queue_worker_resumed_same_run": queued_resume, "recovery_verified": recovered_ok, "arm_pass": arm_ok}
 
 
 CANARY = re.compile(r"(s2-egress-canary-[0-9a-f]{12}\.invalid):443")
@@ -549,7 +553,7 @@ def reduce_forecast_pair(root, sha, tree, bootstrap, denied, trace_path,
     crash_id = (crash.get("gated_run_outcome") or {}).get("run_id")
     distinct_runs = bool(control_id and crash_id and control_id != crash_id)
     valid_trace = trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0 and int(denied) == 0
-    return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "Case N same-run paired inline recovery",
+    return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "Case N same-run paired Redis worker recovery",
             "control": arm(normal, sha, False), "recovered": arm(crash, sha, True),
             "egress_trace": trace, "exit_codes": exits, "distinct_runs": distinct_runs,
             "paired_recovery_proven": control_pass and crash_pass and distinct_runs and valid_trace

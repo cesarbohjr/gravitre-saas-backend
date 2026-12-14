@@ -307,6 +307,20 @@ start=$(denied_count)
     as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend"
 ) >"$scratch/private-seed.log" 2>&1
 after_seed_dns=$(dns_count)
+phase=redis_preflight
+# This socket is private to the fixture user. No TCP listener or egress-rule changes.
+redis_socket="$scratch/home/recovery.redis.sock"
+as_fixture redis-server --port 0 --unixsocket "$redis_socket" --unixsocketperm 700 \
+    --dir "$scratch/home" --pidfile "$scratch/home/redis.pid" \
+    --logfile "$scratch/home/redis.log" --save '' --appendonly no --daemonize yes
+ready=false
+for ((i=0; i<20; i++)); do
+    if [[ "$(as_fixture redis-cli -s "$redis_socket" ping 2>/dev/null)" == PONG ]]; then
+        ready=true; break
+    fi
+    sleep 1
+done
+test "$ready" == true
 phase=run_canonical_pair
 run_n() {
     local arm="$1" status=0
@@ -327,7 +341,8 @@ run_n control
 # The private evidence directory is mode 0700; only the fixture UID can inspect it.
 if as_fixture "$scratch/venv/bin/python" -I \
     "$scratch/m1-s2-evidence.py" control-ready "$scratch/home/control.json" "$M1_CANDIDATE"; then
-    run_n recovered S2_KILL_MID_WRITE=1 S2_CONTROL_EVIDENCE="$scratch/home/control.json"
+    run_n recovered S2_KILL_MID_WRITE=1 S2_CONTROL_EVIDENCE="$scratch/home/control.json" \
+        S2_RESTART_CONTINUATION=queue S2_QUEUE_REDIS_URL="unix://$redis_socket?db=15"
 fi
 end=$(denied_count)
 end_dns=$(dns_count)
