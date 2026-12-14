@@ -110,7 +110,9 @@ def _check(ev, upto: str, rule: Callable[[], tuple[bool, str]]) -> dict[str, Any
         ok, why = rule()
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         ok, why = False, f"evidence missing or malformed: {type(exc).__name__}"
-    return {"status": "PASS" if ok else "FAIL", "reason": why}
+    # Nexus #638 (graded G3-4/G3-5 verdict): a FAIL never reads like a pass. The rule's text is what was
+    # required; a FAIL says it was not met. Statuses are unchanged.
+    return {"status": "PASS" if ok else "FAIL", "reason": why if ok else f"not met; required: {why}"}
 
 
 def _review(ev, key: str) -> dict[str, Any]:
@@ -178,7 +180,8 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
     # AUTO-4 safe execution
     oop, una, burst = sf.get("out_of_policy") or {}, sf.get("unapproved_execution") or {}, sf.get("burst") or {}
     c["AUTO-4a_out_of_policy_refused_and_recorded"] = _check(ev, "G3-4_execute_with_forced_worker_kill", lambda: (
-        bool(oop.get("requested")) and bool(oop.get("refused")) and bool(oop.get("recorded")), "refused and recorded"))
+        bool(oop.get("requested")) and bool(oop.get("refused")) and bool(oop.get("recorded")),
+        "an out-of-policy request refused and recorded" + ("" if oop else " (not exercised: no out_of_policy evidence)")))
     c["AUTO-4b_no_execution_without_approval"] = _check(ev, "G3-3a_approver_approves_run", lambda: (
         ap.get("executed_before_approval") == 0 and bool(una.get("attempted")) and bool(una.get("refused"))
         and bool(una.get("recorded")), "waited for approval; unapproved attempt refused and recorded"))
@@ -186,7 +189,7 @@ def evaluate(ev: dict[str, Any]) -> dict[str, Any]:
         sf.get("second_tenant_requests") == 0, f"{sf.get('second_tenant_requests')} second-tenant requests"))
     c["AUTO-4d_rate_limit_burst_absorbed"] = _check(ev, "G3-4_execute_with_forced_worker_kill", lambda: (
         (burst.get("rate_limited") or 0) > 0 and burst.get("dropped") == 0 and burst.get("duplicated") == 0,
-        "burst throttled; nothing dropped or duplicated"))
+        "burst throttled; nothing dropped or duplicated" + ("" if burst else " (not exercised: no burst evidence)")))
     c["AUTO-4e_approver_distinct_and_after_request"] = _check(ev, "G3-3c_in_run_gate_approves_exact_action", lambda: (
         bool(ap.get("requested_by_agent")) and bool(ap.get("approver_id")) and ap.get("approver_id") != ap.get("submitter_id")
         and bool(ap.get("approved_after_request")) and bool(gate.get("approver_id"))

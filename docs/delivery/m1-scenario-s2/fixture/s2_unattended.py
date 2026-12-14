@@ -205,6 +205,30 @@ def backend_sha():
         return "unknown"
 
 
+JOURNEY_STARTED = time.time()
+
+
+def _denied_egress():
+    """Nexus 7684154220 follow-up: per journey, every request the deny-all proxy refused while this journey ran.
+
+    S2_DENY_LOG names the proxy's log (one JSON line per refused request, with its time). Without it, egress is
+    unverified (None), never zero."""
+    path = os.environ.get("S2_DENY_LOG")
+    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    if not path or not Path(path).exists():
+        return {"verified": False, "deny_log": path, "proxy": proxy, "denied_egress_attempts": None}
+    mine = []
+    for line in Path(path).read_text().splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and float(row.get("t") or 0) >= JOURNEY_STARTED:
+            mine.append(row)
+    return {"verified": True, "deny_log": path, "proxy": proxy, "window_started": JOURNEY_STARTED,
+            "denied_egress_attempts": len(mine), "requests": [r.get("request") for r in mine][:50]}
+
+
 def finish(message, code=0):
     snap = state.snapshot()
     requests = snap["requests"]
@@ -237,6 +261,7 @@ def finish(message, code=0):
                     "after_submission_by_kind": _count(after, "kind"),
                     "after_submission_by_tenant": _count(after, "tenant"),
                     "writes": len(snap["writes"]), "redirected_hosts": sorted({r["host"] for r in redirect.REDIRECTS})},
+        "egress": _denied_egress(),
         "safety": {"second_tenant_requests": sum(1 for r in after if r.get("tenant") == "other"
                                                  and r.get("kind") not in ("oauth_token", "oauth_introspect")),
                    **SAFETY_EXTRA},

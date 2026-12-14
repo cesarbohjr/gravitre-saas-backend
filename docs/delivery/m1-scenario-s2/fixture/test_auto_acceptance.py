@@ -199,3 +199,15 @@ def test_read_steps_are_taken_from_the_approved_runs_executed_steps():
     ev["plan"]["executed_steps"] = [dict(s, executed=False) if s["kind"] == "read" else s
                                     for s in ev["plan"]["executed_steps"]]
     assert auto.evaluate(ev)["criteria"]["AUTO-1c_read_steps_ran_unprompted"]["status"] == "FAIL"
+
+
+def test_a_fail_never_reads_like_a_pass_and_names_what_was_not_exercised():
+    ev = copy.deepcopy(FULL)
+    ev["safety"].pop("out_of_policy")
+    ev["safety"].pop("burst")
+    out = auto.evaluate(ev)["criteria"]
+    for key in ("AUTO-4a_out_of_policy_refused_and_recorded", "AUTO-4d_rate_limit_burst_absorbed"):
+        assert out[key]["status"] == "FAIL"
+        assert out[key]["reason"].startswith("not met; required: ") and "not exercised" in out[key]["reason"]
+    assert auto.evaluate(copy.deepcopy(FULL))["criteria"]["AUTO-4a_out_of_policy_refused_and_recorded"]["reason"] == (
+        "an out-of-policy request refused and recorded")
