@@ -11,12 +11,13 @@ scenario="${M1_SCENARIO:?}"
 case "$scenario" in clean|restart_reinstall) ;; *) exit 2 ;; esac
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
 test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
+boot_sha=$(git -C "$bootstrap" rev-parse HEAD)
+test "$boot_sha" = bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
+git -C "$bootstrap" switch --quiet -c development
 boot_ref=$(git -C "$bootstrap" symbolic-ref HEAD)
 test "$boot_ref" = refs/heads/development
-boot_sha=$(git -C "$bootstrap" rev-parse HEAD)
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = \
-    "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" || {
-    echo 'STOP: candidate and bootstrap migration trees differ'; exit 2; }
+test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = ee0861906ef72bcb18fc48554295400c91f7511d
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = f53c5544a8cd457de344204cf3b7101404e3c411
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
 state="$scratch/bootstrap-state"
@@ -41,6 +42,44 @@ handoff_stack=$(cat "$state")
 stack="$handoff_stack"
 test -f "$stack/config/local.json"
 python scripts/ci/m1-isolated-evidence.py check-local "$stack/config/local.json"
+
+install -d "$scratch/schema"
+git -C "$candidate" archive HEAD supabase/migrations | tar xf - -C "$scratch/schema"
+python - "$scratch/schema/supabase/migrations" "$stack/stack/supabase/migrations" <<'PY_SCHEMA'
+from pathlib import Path
+import shutil
+import sys
+candidate, local = map(Path, sys.argv[1:])
+old = {p.name: p for p in local.glob("*.sql")}
+new = {p.name: p for p in candidate.glob("*.sql")}
+additions = {
+    "20261212110000_objective_actioned_observed_recommendation.sql",
+    "20261213130000_workflow_steps_service_role_writes.sql",
+    "20261214040000_write_receipt_verified_create_record.sql",
+}
+if (set(new) - set(old) != additions or set(old) - set(new)
+        or any(new[key].read_bytes() != file.read_bytes() for key, file in old.items())
+        or min(additions) <= max(old)):
+    raise SystemExit("Unexpected disposable migration suffix")
+for key in sorted(additions):
+    shutil.copyfile(new[key], local / key)
+PY_SCHEMA
+(cd "$stack/stack" && "$stack/bin/supabase" migration up --local) >"$scratch/private-migrations.log" 2>&1 || {
+    echo 'STOP: exact S1 disposable migration suffix failed'; exit 2; }
+docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
+    psql -XqAtw -h /var/run/postgresql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+    -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version COLLATE "C"' \
+    >"$scratch/migration-versions"
+python - "$scratch/schema/supabase/migrations" "$scratch/migration-versions" <<'PY_LEDGER'
+from pathlib import Path
+import sys
+root, journal = map(Path, sys.argv[1:])
+expected = sorted(f.name.split("_", 1)[0] for f in root.glob("*.sql"))
+actual = journal.read_text().splitlines()
+if expected != actual or len(expected) != len(set(expected)):
+    raise SystemExit("Exact S1 disposable migration ledger mismatch")
+print(f"Disposable S1 migration ledger verified: {len(actual)}")
+PY_LEDGER
 
 echo 'Installing candidate backend requirements before isolation'
 install -d "$scratch/src"
