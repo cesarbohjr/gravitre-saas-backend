@@ -172,6 +172,25 @@ def test_a_create_found_by_natural_key_must_be_the_one_this_write_made(provider,
     assert ev.verified is False and detail in ev.detail
 
 
+UPSERT = "hubspot.deals.upsert"
+
+
+def test_an_upsert_by_natural_key_settles_on_an_existing_record_but_must_be_unique(provider) -> None:
+    """Core 7687239565: the created-at floor is for creates; an idempotent verb keeps only uniqueness."""
+    older = _created("777", "2026-12-13T09:00:00Z", dealname="Acme expansion", amount="5000")
+    provider(_Provider({"777": older}))
+    ok = outcome_reconciliation.reconcile_uncertain_write(ctx=CTX, invoke_action=UPSERT, args=SEALED_CREATE,
+                                                          confirm_sealed_values=True, created_not_before=COMMIT)
+    assert ok.state == "applied" and ok.resource_id == "777"
+    create = outcome_reconciliation.reconcile_uncertain_write(ctx=CTX, invoke_action=CREATE, args=SEALED_CREATE,
+                                                              confirm_sealed_values=True, created_not_before=COMMIT)
+    assert create.state == "unknown" and create.detail == "record_predates_dispatch"
+    provider(_Provider({"777": older, "778": {**older, "id": "778"}}))
+    twin = outcome_reconciliation.reconcile_uncertain_write(ctx=CTX, invoke_action=UPSERT, args=SEALED_CREATE,
+                                                            confirm_sealed_values=True, created_not_before=COMMIT)
+    assert twin.state == "unknown" and twin.detail == "natural_key_not_unique"
+
+
 class _UnfilteredSearch(_Provider):
     """A search that ignores its filter and returns every record."""
 

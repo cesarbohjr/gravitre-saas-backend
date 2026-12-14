@@ -137,14 +137,17 @@ def reconcile_uncertain_write(
             (str(flat[k]).strip() for k in _ID_ARG_KEYS if isinstance(flat.get(k), (str, int)) and str(flat[k]).strip()),
             None,
         )
-        if record_id and any(v in verb for v in _IDEMPOTENT_VERBS):
+        idempotent = any(v in verb for v in _IDEMPOTENT_VERBS)
+        if record_id and idempotent:
             return _reconcile_by_id(ctx, vendor, resource, action, record_id, args,
                                     require_all=confirm_sealed_values)
         natural = _natural_key(flat)
         if natural is None:
             return ReconciliationResult("unknown", "no_natural_key_to_search")
+        # The created-at floor proves a create made this record; an idempotent verb (an upsert by natural key)
+        # may rightly settle on a record that existed before the dispatch, so only uniqueness applies to it.
         found = _reconcile_by_lookup(ctx, vendor, resource, natural, strict=confirm_sealed_values,
-                                     created_not_before=created_not_before)
+                                     created_not_before=created_not_before, require_created_floor=not idempotent)
         if not confirm_sealed_values or found.state != "applied":
             return found
         if not found.resource_id:
@@ -230,6 +233,7 @@ def _reconcile_by_lookup(
     *,
     strict: bool = False,
     created_not_before: Any = None,
+    require_created_floor: bool = True,
 ) -> ReconciliationResult:
     from app.services.entity_get_verify import _dict_nodes, extract_entity_id
     from app.services.sealed_read_execution import invoke_compiled_read
@@ -249,7 +253,8 @@ def _reconcile_by_lookup(
                 continue
             payload = out.data if isinstance(getattr(out, "data", None), dict) else {}
             if strict:
-                strict_result = _strict_lookup_match(payload, key, value, lookup, created_not_before)
+                strict_result = _strict_lookup_match(payload, key, value, lookup, created_not_before,
+                                                     require_created_floor=require_created_floor)
                 if strict_result is not None:
                     return strict_result
                 continue
@@ -284,9 +289,10 @@ def _reconcile_by_lookup(
 
 
 def _strict_lookup_match(payload: dict[str, Any], key: str, value: str, lookup: str,
-                         created_not_before: Any) -> ReconciliationResult | None:
-    """Confirm-mode lookup (a create settled from its sealed values): the natural key must name exactly one
-    record, created at or after the dispatch commit. None when this read is not list-shaped (try the next)."""
+                         created_not_before: Any, *, require_created_floor: bool = True) -> ReconciliationResult | None:
+    """Confirm-mode lookup (a write settled from its sealed values): the natural key must name exactly one
+    record; for a create (``require_created_floor``) it must also be created at or after the dispatch commit.
+    None when this read is not list-shaped (try the next)."""
     from app.services.entity_get_verify import extract_entity_id
 
     records = _records(payload)
@@ -310,6 +316,11 @@ def _strict_lookup_match(payload: dict[str, Any], key: str, value: str, lookup: 
         return ReconciliationResult("unknown", "natural_key_not_unique", None, lookup,
                                     {"matches": len(matches), "field": key})
     rid, node = next(iter(matches.items()))
+    if not require_created_floor:
+        return ReconciliationResult("applied", f"found_by_{key}", None if rid.startswith("_anon") else rid, lookup,
+                                    {"verified": True, "method": "reconcile_lookup", "read_action": lookup,
+                                     "resource_id": None if rid.startswith("_anon") else rid, "field": key,
+                                     "expected": value, "observed": value})
     floor, created = _as_time(created_not_before), _created_at(node)
     if floor is None or created is None:
         return ReconciliationResult("unknown", "creation_time_unreadable", None, lookup, {"field": key})
