@@ -43,6 +43,8 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
         or source["record_id"] != sealed_record_id(action, args)
     ):
         source = None
+    if source is None and isinstance(args, dict):
+        source = _verified_create_source(row, action, args)
     return {
         "receiptId": str(row["id"]),
         "runId": str(run_id),
@@ -53,12 +55,33 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     }
 
 
+def _verified_create_source(row: dict[str, Any], action: str, args: dict[str, Any]) -> dict[str, str] | None:
+    """A create's source (Core 7686358689): its three pre-bound fields plus the record id recorded once by a
+    verified sealed read-back on this same receipt, in the generation that completed it. Else None."""
+    from app.services.approved_measurement_source import (
+        create_source_fields,
+        is_create_write,
+    )
+
+    fields = create_source_fields(args.get(RECEIPT_SOURCE_ARG))
+    if fields is None or not is_create_write(action, args):
+        return None
+    generation = row.get("verified_record_generation")
+    if (generation is None or generation != row.get("claim_generation")
+            or generation != row.get("dispatch_claim_generation")
+            or fields["connector_id"] != row.get("connector_id")
+            or fields["connector_id"] != args.get("connector_id")):
+        return None
+    return measurement_source({**fields, "record_id": row.get("verified_record_id")})
+
+
 def committed_receipt_row(client: Any, org_id: str, run_id: str, action: str) -> dict[str, Any] | None:
     """The ledger row of the one committed, completed receipt for ``action`` on ``run_id``, else None."""
     rows = (
         client.table(RECEIPT_LEDGER)
-        .select("id,org_id,invoke_action,status,claim_generation,dispatch_claim_generation,"
-                "dispatch_committed_at,authority_run_id,connector_id,original_args")
+        .select("id,org_id,idempotency_key,invoke_action,status,claim_generation,dispatch_claim_generation,"
+                "dispatch_committed_at,authority_run_id,connector_id,original_args,"
+                "verified_record_id,verified_record_generation")
         .eq("org_id", org_id)
         .eq("authority_run_id", run_id)
         .eq("invoke_action", action)

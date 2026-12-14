@@ -268,3 +268,59 @@ def test_a_real_hubspot_read_of_the_approved_deal_earns_credit(monkeypatch, conn
 def test_a_real_hubspot_read_that_returns_another_deal_earns_nothing(monkeypatch, connectors):
     out, credit = _measured(monkeypatch, connectors, "9001001")
     assert out == {"current": None, "baseline": None} and credit["creditedReceipts"] == 0
+
+
+# --- A9 for creates (Core 7686358689): the record id is receipt provenance, recorded once after a verified read --
+
+CREATE = "hubspot.deals.create"
+CREATE_FIELDS = {k: SOURCE[k] for k in ("connector_id", "environment", "account")}
+
+
+def test_a_create_binds_connector_environment_and_account_but_no_record(connectors):
+    assert ams.is_create_write(CREATE, {"properties": {"dealname": "Acme"}}) is True
+    assert ams.is_create_write(CREATE, {"deal_id": "9001000"}) is False  # a sealed record id is not a create
+    assert ams.is_create_write(WRITE, {"properties": {}}) is False
+    got = ams.approved_create_source(None, ORG, environment="production", connector_id=CONN, action=CREATE,
+                                     arguments={"properties": {"dealname": "Acme"}})
+    assert got == CREATE_FIELDS and ams.measurement_source(got) is None  # alone it names nothing to credit
+
+
+def _create_row(**row):
+    original = {"connector_id": CONN, "properties": {"dealname": "Acme"}, RECEIPT_SOURCE_ARG: dict(CREATE_FIELDS)}
+    base = {"id": "rc-2", "org_id": ORG, "idempotency_key": "k-2", "invoke_action": CREATE, "status": "completed",
+            "claim_generation": 2, "dispatch_claim_generation": 2, "dispatch_committed_at": "2026-12-14T03:00:00Z",
+            "authority_run_id": RUN, "connector_id": CONN, "original_args": original,
+            "verified_record_id": None, "verified_record_generation": None}
+    return {**base, **row}
+
+
+def _receipt(row):
+    return oor.committed_run_receipt(Client(write_invoke_idempotency=[row]), ORG, RUN, CREATE)
+
+
+def test_a_create_earns_nothing_before_its_record_is_recorded():
+    receipt = _receipt(_create_row())
+    assert receipt["receiptId"] == "rc-2" and "source" not in receipt
+
+
+def test_a_create_s_source_is_composed_from_the_record_its_verified_readback_recorded():
+    receipt = _receipt(_create_row(verified_record_id="9002000", verified_record_generation=2))
+    assert receipt["source"] == {**CREATE_FIELDS, "record_id": "9002000"}
+
+
+@pytest.mark.parametrize("row", [
+    {"verified_record_id": "9002000", "verified_record_generation": 1},              # an earlier generation
+    {"verified_record_id": "9002000", "verified_record_generation": 2, "claim_generation": 3},  # reclaimed since
+    {"verified_record_id": "9002000", "verified_record_generation": 2, "connector_id": "conn-2"},
+    {"verified_record_id": "deal-abc", "verified_record_generation": 2},             # not a provider id
+    {"verified_record_id": None, "verified_record_generation": 2},
+])
+def test_a_recorded_id_from_another_generation_or_connector_earns_nothing(row):
+    receipt = _receipt(_create_row(**row))  # a reclaimed receipt is not committed at all
+    assert receipt is None or "source" not in receipt
+
+
+def test_a_create_whose_args_name_a_record_never_uses_the_recorded_id():
+    row = _create_row(verified_record_id="9002000", verified_record_generation=2)
+    row["original_args"] = {**row["original_args"], "deal_id": "9001000"}
+    assert "source" not in _receipt(row)

@@ -465,6 +465,7 @@ def verify_sealed_write_readback(
     invoke_action: str,
     sealed_args: dict[str, Any] | None,
     result_data: dict[str, Any] | None,
+    created_not_before: Any = None,
 ) -> VerificationEvidence:
     """Normal-path proof of an approved (gate-sealed) write: the sealed read-back recovery settles by.
 
@@ -488,7 +489,8 @@ def verify_sealed_write_readback(
         from app.services.outcome_reconciliation import reconcile_uncertain_write
 
         args = {k: v for k, v in dict(sealed_args or {}).items() if k != "connector_id"}
-        recon = reconcile_uncertain_write(ctx=ctx, invoke_action=action, args=args, confirm_sealed_values=True)
+        recon = reconcile_uncertain_write(ctx=ctx, invoke_action=action, args=args, confirm_sealed_values=True,
+                                          created_not_before=created_not_before)
         raw = dict(recon.evidence or {})
         compared = tuple(dict(c) for c in raw.get("compared") or [] if isinstance(c, dict) and c.get("field"))
         common: dict[str, Any] = {

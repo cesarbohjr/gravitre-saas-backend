@@ -127,3 +127,39 @@ def observed_read_source(client: Any, org_id: str, *, connector_id: Any, record_
     return measurement_source({"connector_id": connector_id, "environment": environment,
                                "account": connector_account(connector),
                                "record_id": read_response_record_id(record_type, data)})
+
+
+# ---- A9 for creates (Core ruling, #638 7686358689) ------------------------------------------------------------
+# A create names no record before dispatch: its fenced receipt binds connector, environment and account only
+# (``measurement_source`` of that is None, so the receipt alone earns nothing). The record id is recorded once,
+# as receipt provenance (``verified_record_id``), after a verified sealed read-back; the source is composed
+# from both only at credit time.
+
+def is_create_write(action: Any, arguments: Any) -> bool:
+    """A governed create: its recipe pairs it with a re-read, its verb creates, and its args name no record."""
+    if not isinstance(action, str) or not action.rsplit(".", 1)[-1].startswith("create"):
+        return False
+    return record_id_fields(action) is not None and sealed_record_id(action, arguments) is None
+
+
+def create_source_fields(value: Any) -> dict[str, str] | None:
+    """The three pre-bound fields of a create's source (no record id), or None."""
+    if not isinstance(value, dict) or value.get("record_id") not in (None, ""):
+        return None
+    probe = measurement_source({**{k: value.get(k) for k in ("connector_id", "environment", "account")},
+                                "record_id": "1"})
+    return {k: probe[k] for k in ("connector_id", "environment", "account")} if probe else None
+
+
+def approved_create_source(client: Any, org_id: str, *, environment: str, connector_id: str,
+                           action: str, arguments: Any) -> dict[str, str] | None:
+    """The pre-dispatch half of a create's approved source, or None (bind nothing; the write still runs)."""
+    from app.connectors.repository import get_connector
+
+    if not connector_id or not environment or not is_create_write(action, arguments):
+        return None
+    connector = get_connector(client, org_id, connector_id, environment_name=environment)
+    if not isinstance(connector, dict) or str(connector.get("id")) != connector_id:
+        return None
+    return create_source_fields({"connector_id": connector_id, "environment": environment,
+                                 "account": connector_account(connector)})

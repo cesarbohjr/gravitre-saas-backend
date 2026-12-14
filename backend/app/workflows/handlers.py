@@ -267,11 +267,7 @@ def _attach_step_verification(
     upgrade path when the inline check cannot settle yet.
     """
     from app.services.gate_write_seal import seal_for_node
-    from app.services.outcome_verification import (
-        is_write_action,
-        verify_sealed_write_readback,
-        verify_write_now,
-    )
+    from app.services.outcome_verification import is_write_action, verify_write_now
 
     if not is_write_action(action):
         return snapshot
@@ -330,7 +326,12 @@ def _sealed_write_evidence(context: StepContext, action: str, result: Any, data:
     """
     from dataclasses import replace
 
-    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, measurement_source
+    from app.services.approved_measurement_source import (
+        RECEIPT_SOURCE_ARG,
+        create_source_fields,
+        is_create_write,
+        measurement_source,
+    )
     from app.services.objective_outcome_receipts import committed_receipt_row
     from app.services.outcome_verification import VerificationEvidence, verify_sealed_write_readback
 
@@ -352,15 +353,26 @@ def _sealed_write_evidence(context: StepContext, action: str, result: Any, data:
     if str(row.get("connector_id") or "") != connector or str(args.get("connector_id") or connector) != connector:
         return closed("connector_disagrees_with_receipt")
     source = args.get(RECEIPT_SOURCE_ARG)
-    if source is not None and (measurement_source(source) or {}).get("connector_id") != connector:
+    bound_source = measurement_source(source) or create_source_fields(source)
+    if source is not None and (bound_source or {}).get("connector_id") != connector:
         return closed("connector_disagrees_with_approved_source")
     bound = replace(context, config={**dict(context.config or {}), "connector_id": connector})
-    return verify_sealed_write_readback(
+    sealed = {k: v for k, v in args.items() if k != RECEIPT_SOURCE_ARG}
+    evidence = verify_sealed_write_readback(
         ctx=tool_context_from_step(bound),
         invoke_action=action,
-        sealed_args={k: v for k, v in args.items() if k != RECEIPT_SOURCE_ARG},
+        sealed_args=sealed,
         result_data=data,
+        created_not_before=row.get("dispatch_committed_at"),
     )
+    if evidence.verified and is_create_write(action, sealed):
+        # The record this create made, recorded once on its receipt (Core 7686358689).
+        from app.services.write_invoke_idempotency import record_verified_create
+
+        record_verified_create(context.client, org_id=str(context.org_id),
+                               idempotency_key=str(row.get("idempotency_key") or ""),
+                               claim_generation=row.get("claim_generation"), record_id=evidence.resource_id)
+    return evidence
 
 
 WRITE_INPUT_UNRESOLVED = "WRITE_INPUT_UNRESOLVED"

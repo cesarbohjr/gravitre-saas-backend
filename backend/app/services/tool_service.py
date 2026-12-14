@@ -5530,7 +5530,11 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         # A sealed Freshservice Objective write (binding v1) binds its context, with the approved
         # measurement source, after the provider re-verification below; every other run write here.
         if run_dispatch_required and (prepared_binding is None or prepared_binding.get("version") == 2):
-            from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, approved_write_source
+            from app.services.approved_measurement_source import (
+                RECEIPT_SOURCE_ARG,
+                approved_create_source,
+                approved_write_source,
+            )
             from app.services.write_invoke_idempotency import bind_write_recovery_context
 
             recovery_args = {key: value for key, value in params.items() if key != RECEIPT_SOURCE_ARG}
@@ -5542,6 +5546,12 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 approved_source = approved_write_source(
                     ctx.client, ctx.org_id, environment=str(ctx.environment_name or ""),
                     connector_id=str(dispatch_connector_id or ""), action=action, arguments=recovery_args)
+                if approved_source is None:
+                    # A create names no record yet: bind connector, environment and account only; the record
+                    # id is recorded later, once, from a verified sealed read-back (Core 7686358689).
+                    approved_source = approved_create_source(
+                        ctx.client, ctx.org_id, environment=str(ctx.environment_name or ""),
+                        connector_id=str(dispatch_connector_id or ""), action=action, arguments=recovery_args)
             except Exception as exc:  # noqa: BLE001 — provenance never blocks an authorized write
                 logger.warning("approved_measurement_source_unavailable action=%s error=%s", action, exc)
                 approved_source = None
