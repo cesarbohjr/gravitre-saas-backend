@@ -89,10 +89,10 @@ def deny_proxy(log_path, ready_path):
         server.serve_forever()
 
 
-def proxy_summary(path, normal, crash):
+def proxy_summary(path, *evidence):
     rows = [json.loads(line) for line in Path(path).read_text().splitlines()]
     found = [r["request"][0] for r in rows]
-    arms = [(a.get("egress") or a.get("denied_egress") or {}) for a in (normal, crash)]
+    arms = [(a.get("egress") or a.get("denied_egress") or {}) for a in evidence]
     # Accept only the exact two journey-start probes, each corroborated by its driver's evidence.
     hosts = [(a.get("canary") or {}).get("host") for a in arms]
     excluded = {h for a, h in zip(arms, hosts)
@@ -100,7 +100,7 @@ def proxy_summary(path, normal, crash):
                 and (a["canary"].get("refused_by_proxy") is True)
                 and (a["canary"].get("in_deny_log") is True)
                 and found.count(h) == 1}
-    confirmed = all(a.get("verified") is True for a in arms) and len(excluded) == 2
+    confirmed = all(a.get("verified") is True for a in arms) and len(excluded) == len(evidence)
     return {"journey_canaries_verified": len(excluded), "proxy_verified": confirmed,
             "unexpected_proxy_denials": sum(h not in excluded for h in found)}
 
@@ -122,6 +122,44 @@ def reduce(root, sha, tree, bootstrap, process_code, denied, trace_path, seed_dn
                                      and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0
                                      and control["arm_pass"] and crash["arm_pass"]),
             "egress_trace": trace, "positive_outcome": "NOT_RUN", "m1_certified": False}
+
+
+def reduce_positive(root, sha, tree, bootstrap, process_code, denied, trace_path, seed_dns,
+                    journey_dns, unproxied_packets, unproxied_dns):
+    ev = read(Path(root) / "case-P.json")
+    checkpoint = ev.get("positive_checkpoint") or {}
+    plan = (ev.get("plan") or {}).get("set_aside") or []
+    set_aside = [x.get("executionState") for x in plan if x.get("playKey") == "meeting-to-opportunity"]
+    stage_keys = STEPS[:5]
+    steps = {key: (ev.get("steps") or {}).get(key, {}).get("status") for key in stage_keys}
+    state = checkpoint.get("checkpoint")
+    provider_writes = checkpoint.get("provider_writes")
+    trace = proxy_summary(trace_path, ev)
+    trace.update(seed_blocked_dns_packets=int(seed_dns), journey_blocked_dns_packets=int(journey_dns),
+                 unproxied_probe_blocked_packets=int(unproxied_packets),
+                 unproxied_probe_blocked_dns_packets=int(unproxied_dns))
+    flags = {k: checkpoint.get(k) is True for k in (
+        "one_create_shown", "contact_bound", "title_bound", "stage_present", "fixture_zero_deal_before_approval",
+        "meeting_to_opportunity_planned", "meeting_to_opportunity_set_aside", "in_run_gate", "distinct_reviewers",
+    )}
+    valid = ev.get("backend_sha") == sha and (ev.get("outcome_case") or {}).get("case") == "P"
+    allowed = {"available", "needs_member_input", "recommendation_only", "connector_unavailable", "blocked"}
+    return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "Signed-in Case P before write approval",
+            "phase": state if state in {"before_gate", "no_in_run_gate", "ready_at_gate", "gate_payload_unqualified"} else "no_driver_evidence",
+            "source_match": valid, "driver_exit": int(process_code), "denied_during_test": int(denied),
+            "egress_trace": trace, "set_aside_states": [x if x in allowed else "other" for x in set_aside],
+            "steps": {k: v if v in {"done", "failed", "not_reached"} else "not_reached" for k, v in steps.items()},
+            "gate_checks": flags, "provider_writes": provider_writes if type(provider_writes) is int else None,
+            "signed_in_checkpoint_pass": (valid and state == "ready_at_gate" and type(provider_writes) is int
+                                         and provider_writes == 0 and trace["proxy_verified"] and int(process_code) == 0
+                                         and all(flags[k] for k in ("one_create_shown", "contact_bound", "title_bound",
+                                                                    "stage_present", "fixture_zero_deal_before_approval",
+                                                                    "in_run_gate", "distinct_reviewers"))
+                                         and flags["meeting_to_opportunity_planned"]
+                                         and not flags["meeting_to_opportunity_set_aside"]
+                                         and trace["unexpected_proxy_denials"] == 0 and int(denied) == 0
+                                         and all(steps[k] == "done" for k in stage_keys[:4])),
+            "positive_outcome": "NOT_RUN", "m1_certified": False}
 
 
 def seed(config_path, backend):
@@ -147,6 +185,8 @@ if __name__ == "__main__":
         seed(*args)
     elif action == "deny-proxy":
         deny_proxy(*args)
+    elif action == "reduce-positive":
+        print(json.dumps(reduce_positive(*args), sort_keys=True))
     elif action == "reduce":
         print(json.dumps(reduce(*args), sort_keys=True))
     else:

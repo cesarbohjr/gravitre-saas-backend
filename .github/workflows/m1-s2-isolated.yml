@@ -1,4 +1,4 @@
-name: M1 S2 isolated normal and crash diagnostic
+name: M1 S2 isolated signed-in positive checkpoint
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: a7f618fbef5e98f9cfe0b3839f2e6b93bd40f8d6
-      M1_TREE: 0dafea3585fb393e709d2f702a19dd677d7180fc
+      M1_CANDIDATE: 2de585336253517d35249679b14fd2480d48a004
+      M1_TREE: dbbe6d3c351a74f8cee7b7befa12ff63ff2ef8b8
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -42,7 +42,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-case-n-mechanics
+          name: m1-s2-case-p-checkpoint
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7

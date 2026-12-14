@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dedicated GitHub-hosted S2 case N paired diagnostic. No use of managed project credentials.
+# Dedicated GitHub-hosted S2 case P signed-in read-only checkpoint. No use of managed project credentials.
 set -euo pipefail
 test "${RUNNER_ENVIRONMENT:?}" = github-hosted
 test "${GITHUB_REF:?}" = refs/heads/qualification/m1-registered-evidence-20261213
@@ -17,7 +17,7 @@ boot_ref=$(git -C "$bootstrap" symbolic-ref HEAD)
 test "$boot_ref" = refs/heads/development
 # The runtime and fixture are pinned separately from the trusted base bootstrap.
 # Require one reviewed append-only suffix; never accept a modified base migration.
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 552fe6254e4fab829222d1dfb9f9853f09eb16a4
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 04669abc233c62a94a22f252ec93adef02c7c991
 test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = ee0861906ef72bcb18fc48554295400c91f7511d
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
@@ -72,6 +72,7 @@ additions = {
     "20261213140000_agent_execution_interrupts_service_role_writes.sql",
     "20261213150000_run_write_dispatch_authority_fence.sql",
     "20261213160000_workflow_runs_schedule_window_unique.sql",
+    "20261214040000_write_receipt_verified_create_record.sql",
 }
 if (set(new) - set(old) != additions or set(old) - set(new)
         or any(new[key].read_bytes() != file.read_bytes() for key, file in old.items())
@@ -201,7 +202,7 @@ as_fixture test -r "$scratch/m1-s2-evidence.py"
 as_fixture test -r "$scratch/m1-isolated-evidence.py"
 
 
-driver="$scratch/src/docs/delivery/m1-scenario-s2/fixture/s2_restart_graded.py"
+driver="$scratch/src/docs/delivery/m1-scenario-s2/fixture/s2_unattended.py"
 test -f "$driver"
 phase=prepare_proxy
 install -m 644 /dev/null "$scratch/proxy-requests"
@@ -230,9 +231,9 @@ status=0
     cd "$scratch/src/backend"
     as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
         NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=N S2_OBSERVE_SECONDS=180 \
+        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P S2_P_READINESS_ONLY=1 S2_OBSERVE_SECONDS=90 \
         S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
-        S2_EVIDENCE="$scratch/home/case-N.json" \
+        S2_EVIDENCE="$scratch/home/case-P.json" \
         "$scratch/venv/bin/python" "$driver"
 ) >"$scratch/private-run.log" 2>&1 || status=$?
 end=$(denied_count)
@@ -244,11 +245,11 @@ kill -0 "$proxy_pid"
 phase=reduce_evidence
 # Raw files are never uploaded. Reducer emits IDs/counts/booleans/fixed labels only.
 sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
-    "$scratch/m1-s2-evidence.py" reduce "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
+    "$scratch/m1-s2-evidence.py" reduce-positive "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
     "$status" "$((end-start))" "$scratch/proxy-requests" "$((after_seed_dns-before_seed_dns))" \
     "$((end_dns-after_seed_dns))" "$((postprobe_total-start_probe_total))" "$((postprobe_dns-preprobe_dns))" >"$scratch/result.json"
 test -s "$scratch/result.json"
 mv "$scratch/result.json" "$out/result.json"
 phase=check_result
 cat "$out/result.json"
-python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["paired_mechanics_pass"])' "$out/result.json"
+python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["signed_in_checkpoint_pass"])' "$out/result.json"
