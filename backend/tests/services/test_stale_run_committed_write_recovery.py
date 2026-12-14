@@ -514,3 +514,43 @@ def test_a_reclaimed_fence_whose_release_raises_still_flags_and_sends_nothing():
     assert db.run()["status"] == "flagged_for_review"
     assert provider.reads == [] and provider.writes == 1
     assert enqueued == []
+
+
+def test_a_capability_node_settles_against_the_provider_action_its_receipt_records():
+    """S2 DIAGNOSTIC on ea4841955: the Play's write node is ``capability.crm.deal.update`` while the
+    receipt records the provider action it resolved to (``hubspot.deals.update``). The sweep must
+    tie the receipt to the step through the capability's catalog bindings, then settle as usual."""
+    db, provider = _DB(_receipt(), node_action="capability.crm.contact.update"), _Provider(dict(SEALED))
+    out, enqueued, _ = _sweep(db, provider)
+    assert out["by_outcome"] == {"continued": 1}
+    assert db.receipt()["status"] == "completed" and db.receipt()["result"]["settlement"] == "reconciliation"
+    assert db.step()["status"] == "completed" and provider.writes == 1 and len(enqueued) == 1
+
+
+def test_a_capability_node_does_not_claim_a_receipt_of_another_capability():
+    db, provider = _DB(_receipt(), node_action="capability.crm.deal.update"), _Provider(dict(SEALED))
+    out, enqueued, _ = _sweep(db, provider)
+    assert out["by_outcome"] == {"flagged_for_review": 1}
+    assert provider.reads == [] and enqueued == [] and db.receipt()["status"] == "in_progress"
+
+
+def test_a_capability_node_and_its_provider_action_node_make_the_receipt_ambiguous():
+    db, provider = _DB(_receipt(), node_action="capability.crm.contact.update"), _Provider(dict(SEALED))
+    db.run()["definition_snapshot"]["graph"]["nodes"].append(
+        {"id": "write-again", "type": "invoke_tool", "config": {"action": ACTION}})
+    out, enqueued, _ = _sweep(db, provider)
+    assert out["by_outcome"] == {"flagged_for_review": 1}
+    assert provider.reads == [] and enqueued == [] and db.receipt()["status"] == "in_progress"
+
+
+@pytest.mark.parametrize(("left", "right", "same"), [
+    ("capability.crm.deal.update", "hubspot.deals.update", True),
+    ("hubspot.deals.update", "capability.crm.deal.update", True),
+    ("capability.crm.deal.update", "hubspot.contacts.update", False),
+    ("capability.crm.deal.update", "capability.crm.contact.update", False),
+    ("hubspot.deals.update", "hubspot.contacts.update", False),
+    ("capability.not.a.capability", "hubspot.deals.update", False),
+])
+def test_same_action_ties_a_capability_only_to_its_own_bindings(left, right, same):
+    from app.services.stale_run_recovery import _same_action
+    assert _same_action(left, right) is same
