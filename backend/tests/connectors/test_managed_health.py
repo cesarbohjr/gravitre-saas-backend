@@ -22,7 +22,15 @@ def client(row):
 
 def test_frontend_catalog_matches_canonical_registry():
     frontend = json.loads((Path(__file__).parents[3] / 'apps/web/lib/managed-connectors.json').read_text())
-    assert {(r['vendorKey'],r['integrationId']) for r in frontend} == {(r.vendor,r.integration_id) for r in NANGO_CONNECTOR_REGISTRY.values()}
+    by_vendor = {row['vendorKey']: row for row in frontend}
+    assert len(by_vendor) == len(frontend), 'duplicate managed connector card'
+    assert {
+        vendor: (row['integrationId'], row['authMode'], row['providerSupported'])
+        for vendor, row in by_vendor.items()
+    } == {
+        spec.vendor: (spec.integration_id, spec.auth_mode, bool(spec.provider))
+        for spec in NANGO_CONNECTOR_REGISTRY.values()
+    }
 
 
 @pytest.mark.parametrize('status,config,expected', [

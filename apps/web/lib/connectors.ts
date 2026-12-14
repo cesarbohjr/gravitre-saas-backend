@@ -355,6 +355,16 @@ const CATALOG_ENTRIES: CatalogConnectorEntry[] = [
   { type: "Figma", vendorKey: "figma", description: "Product design and prototyping", authType: "oauth", credentialModel: "oauth2", category: "Learning / Creative", shipped: true, oauthReady: true, setupComplexity: "medium" },
 ]
 
+// Keep native OAuth definitions discoverable without claiming that managed
+// sign-in (or live native activation) has been qualified for these providers.
+const NATIVE_OAUTH_DISCOVERY: CatalogConnectorEntry[] = [
+  { type: "Linear", vendorKey: "linear", description: "Issue tracking and project planning", authType: "oauth", credentialModel: "oauth2", category: "Operations / Workflow" },
+  { type: "GitLab", vendorKey: "gitlab", description: "Code repositories and merge requests", authType: "oauth", credentialModel: "oauth2", category: "Storage / Dev / Infra" },
+  { type: "Shopify", vendorKey: "shopify", description: "Online storefront and orders", authType: "oauth", credentialModel: "oauth2_custom", category: "CRM / Marketing", requiresSubdomain: true },
+  { type: "PayPal", vendorKey: "paypal", description: "Payment processing", authType: "oauth", credentialModel: "oauth2", category: "Payments / Finance" },
+  { type: "Meta Marketing", vendorKey: "meta_marketing", description: "Advertising account and campaign management", authType: "oauth", credentialModel: "oauth2", category: "CRM / Marketing" },
+]
+
 const managedCatalogEntries: CatalogConnectorEntry[] = managedConnectors.map((entry): CatalogConnectorEntry => ({
     type: entry.type, vendorKey: entry.vendorKey, category: entry.category,
     description: `${entry.description}. ${!entry.providerSupported ? "Managed authorization is not available yet." : entry.hasReadActions ? "Read actions available after connection." : "Account authorization only; workflow actions pending."}`,
@@ -368,7 +378,7 @@ const managedCatalogEntries: CatalogConnectorEntry[] = managedConnectors.map((en
 // An OAuth path replaces the picker entry, not the existing account. Avoid two
 // cards for BambooHR/Greenhouse/Ahrefs and preserve all healthy native grants.
 export const CONNECTOR_CATALOG: CatalogConnectorEntry[] = [
-  ...CATALOG_ENTRIES.filter((entry) => !MANAGED_CONNECTOR_VENDOR_KEYS.has(entry.vendorKey)),
+  ...[...CATALOG_ENTRIES, ...NATIVE_OAUTH_DISCOVERY].filter((entry) => !MANAGED_CONNECTOR_VENDOR_KEYS.has(entry.vendorKey)),
   ...managedCatalogEntries,
 ]
 

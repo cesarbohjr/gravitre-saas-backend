@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { waitForManagedConnection, openManagedConnector, enterCredentialInHostedUI, HOSTED_CREDENTIAL_ENTRY } from "@/lib/managed-connector-auth"
 import { connectorsApi } from "@/lib/api"
 import { CONNECTOR_CATALOG, connectorVendorKey, isManagedConnectorVendor, isOAuthVendorKey } from "@/lib/connectors"
+import managedConnectorRegistry from "@/lib/managed-connectors.json"
 
 const ui = vi.hoisted(() => ({ auth: vi.fn(), reconnect: vi.fn(), show: vi.fn(), options: vi.fn(), openConnectUI: vi.fn(), close: vi.fn() }))
 vi.mock("@/lib/api", () => ({ connectorsApi: { managedCatalog: vi.fn(), startManagedAuth: vi.fn(), managedAuthStatus: vi.fn() } }))
@@ -18,8 +19,11 @@ afterEach(() => { vi.useRealTimers() })
 
 it("maps every managed display name without changing native auth", () => {
   const managed = CONNECTOR_CATALOG.filter((c) => isManagedConnectorVendor(c.vendorKey))
-  // Eight requested OAuth providers were added to the original 83 entries.
-  expect(managed).toHaveLength(91)
+  // Core checks the generated registry against its canonical definitions.
+  // Here, independently verify that the picker projects every registered card once.
+  expect(managed.map((row) => row.vendorKey).sort()).toEqual(
+    managedConnectorRegistry.map((row) => row.vendorKey).sort(),
+  )
   for (const c of managed) { expect(connectorVendorKey(c.type)).toBe(c.vendorKey); expect(isOAuthVendorKey(c.vendorKey)).toBe(true) }
   expect(isManagedConnectorVendor("HubSpot")).toBe(false)
 })
