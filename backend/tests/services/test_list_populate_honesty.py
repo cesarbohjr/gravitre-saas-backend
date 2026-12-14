@@ -215,3 +215,35 @@ def test_nl_populate_intent_without_create_only_wording():
         )
         is False
     )
+
+
+def _forecast_research_rows():
+    return [{"step_id": "read-forecast", "step_type": "invoke_tool", "status": "completed",
+             "input_snapshot": {"config": {"action": "capability.crm.pipeline.read", "require_records": True}},
+             "output_snapshot": {
+                 "invoke_action": "hubspot.deals.search",
+                 "baseline_evidence": {"basis": "run_read", "stepId": "read-forecast",
+                                       "action": "hubspot.deals.search", "recordCount": 3},
+                 "data": {"results": [{"id": str(i), "archived": False, "properties": {"amount": i}}
+                                      for i in (100, 200, 300)]},
+             }}]
+
+
+def test_uniform_crm_research_is_not_a_degenerate_batch_of_written_records():
+    refs = [{"invoke_action": "hubspot.deals.update", "outcome_effect": "updated", "success": True}]
+    status, reason = apply_connector_run_honesty(status="completed", step_rows=_forecast_research_rows(),
+                                                 output_refs=refs)
+    assert (status, reason) == ("completed", None)
+
+
+def test_baseline_metadata_cannot_exempt_a_mutating_batch_or_replace_write_proof():
+    rows = _forecast_research_rows()
+    rows[0]["input_snapshot"]["config"]["action"] = "hubspot.deals.update"
+    rows[0]["output_snapshot"]["invoke_action"] = "hubspot.deals.update"
+    status, reason = apply_connector_run_honesty(status="completed", step_rows=rows, output_refs=[])
+    assert status == "flagged_for_review"
+    assert reason.startswith("batch_degeneracy:")
+    unproven = [{"invoke_action": "hubspot.deals.update", "outcome_effect": "unknown"}]
+    status, _ = apply_connector_run_honesty(status="completed", step_rows=_forecast_research_rows(),
+                                            output_refs=unproven)
+    assert status == "partial_success"
