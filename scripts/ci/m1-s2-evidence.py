@@ -194,7 +194,24 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
                       and all(counts[k] == 1 for k in ("provider_mutations", "created_deals", "receipt_count"))
                       and counts["verified_successes_before_scheduler"] == 0
                       and (arm != "crash" or checks["killed_after_one_create"]))
+        allowed = {
+            "follow_up_fields_confirmed", "no_committed_receipt", "no_write_connector",
+            "connector_disagrees_with_receipt", "connector_disagrees_with_approved_source",
+            "lookup_inconclusive", "lookup_incomplete", "natural_key_not_unique", "record_predates_dispatch",
+            "creation_time_unreadable", "no_natural_key_to_search", "no_record_with_dealname",
+            "contact_bound_search_unavailable", "contact_bound_search_not_proven",
+            "entity_id_absent_from_write_response", "entity_id_mismatch", "requested_field_unobserved",
+            "record_values_not_comparable", "sealed_values_not_all_matched", "claim_lease_active",
+            "no_recovery_context", "no_committed_write_receipt_for_step", "not_exactly_one_running_step",
+            "settled_continuation_not_queued",
+        }
+        states = {"completed", "failed", "partial_success", "awaiting_approval", "running", "queued", "cancelled", "canceled"}
+        status = raw.get("run_status")
+        codes = raw.get("diagnostic_codes")
         summaries[arm] = {"qualified_preview": ok, "driver_exit": code, **checks, **counts,
+                          "run_status": status if isinstance(status, str) and status in states else "other",
+                          "diagnostic_codes": sorted({c for c in codes if isinstance(c, str) and c in allowed})
+                              if isinstance(codes, list) else [],
                           "pass": bool(ok and code == 0 and accept)}
     trace = proxy_summary(trace_path, *reports.values())
     trace.update(seed_blocked_dns_packets=int(seed_dns), journey_blocked_dns_packets=int(journey_dns),
