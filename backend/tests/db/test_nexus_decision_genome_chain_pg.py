@@ -400,3 +400,105 @@ def test_real_attestation_measurement_exact_credit_and_later_plan(attested_world
     assert world.credit()["attributedToObjective"][METRIC] == prior + 1
     assert world.plan(rivals=(RIVAL_BEFORE,))[:2] == ([PLAY, RIVAL_BEFORE], True)
     assert world.plan(org=OTHER_ORG, rivals=(RIVAL_BEFORE,))[:2] == ([RIVAL_BEFORE, PLAY], False)
+
+
+@requires_pg
+def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_world, monkeypatch):
+    """Run the real promotion tick and persisted replan with a synthetic provider read."""
+    import asyncio
+
+    from app.schedulers import memory_promotion_scheduler as scheduler
+    from app.services import outcome_attribution_service as attribution
+    from app.services import capability_availability
+    from tests.db.test_objective_receipt_outcome_pg import _Query
+
+    world = attested_world
+    world.db.execute("ALTER TABLE goals ADD COLUMN updated_at timestamptz DEFAULT now()")
+    world.db.execute("ALTER TABLE goal_plans ALTER COLUMN id SET DEFAULT gen_random_uuid(), "
+                     "ADD COLUMN required_connectors jsonb, ADD COLUMN approval_gates jsonb")
+    world.db.execute("CREATE TABLE agent_action_outcomes(org_id uuid, measured_at timestamptz)")
+    old_steps = [{"playKey": key, "capabilityVendors": {}} for key in (RIVAL_BEFORE, PLAY)]
+    world.db.execute("UPDATE goal_plans SET proposed_steps=%s, estimated_impact="
+                     "estimated_impact || %s WHERE id=%s",
+                     (Jsonb(old_steps), Jsonb({"planned_at": (NOW-timedelta(days=8)).isoformat()}), PLAN))
+    eq = _Query.eq
+
+    def pg_eq(query, key, val):
+        return eq(query, key, str(val).lower() if isinstance(val, bool) else val)
+
+    def pg_is_empty_outcomes(query, column, value):
+        assert (query.table, column, value) == ("agent_action_outcomes", "measured_at", "null")
+        assert world.db.execute("SELECT count(*) FROM agent_action_outcomes").fetchone() == (0,)
+        return query
+
+    monkeypatch.setattr(_Query, "is_", pg_is_empty_outcomes, raising=False)
+    monkeypatch.setattr(_Query, "eq", pg_eq)
+    monkeypatch.setattr(composer, "_now", lambda: NOW)
+    monkeypatch.setattr(measurement, "_now", lambda: NOW)
+    monkeypatch.setattr(capability_availability, "load_blocks", lambda *_a, **_k: [])
+
+    def build_contract(*_args, metric_key=None, **_kwargs):
+        return {"metricKey": metric_key}
+
+    def context(_client, org, *, environment_name, settings):
+        assert org == ORG and environment_name == "synthetic"
+        return {"connected": [], "blocks": [], "webResearch": {}, "plan": {}}
+
+    monkeypatch.setattr(composer, "build_objective_contract", build_contract)
+    monkeypatch.setattr(composer, "org_context", context)
+    monkeypatch.setattr(composer, "discover_resources",
+                        lambda *_a, **_k: [_resource(RIVAL_BEFORE), _resource(PLAY)])
+    monkeypatch.setattr(composer, "compose", lambda *_a, **_k: {})
+    monkeypatch.setattr(composer, "assess_feasibility", lambda *_a, **_k: {})
+    monkeypatch.setattr(composer, "summarize", lambda *_a, **_k: "")
+
+    for i in range(MIN_SAMPLES_FOR_UCB - 1):
+        assert world.measure(world.act(i, attest=True)).verified > 0
+    prior_credit = world.credit()["attributedToObjective"][METRIC]
+    actioned = world.act(151, attest=True)
+    world.db.execute("UPDATE intelligence_outcome_events SET created_at=%s WHERE id=%s",
+                     (NOW - timedelta(hours=12), actioned["id"]))
+
+    def tool_reader(_client, org, _settings, *, environment_name, connector_id):
+        assert org == ORG and environment_name == "synthetic"
+
+        def read(_recipe, record_id, _windows):
+            return {"current": {"ticket": {"id": int(record_id),
+                                            "created_at": "2026-12-08T08:00:00Z",
+                                            "due_by": "2026-12-08T14:00:00Z",
+                                            "stats": {"resolved_at": "2026-12-08T12:00:00Z"}}},
+                    "baseline": None, "measurement_source": _source(int(record_id))}
+        return read
+
+    class Promotion:
+        async def run_evaluation(self, org):
+            assert org == ORG
+            return {}
+
+    settings = SimpleNamespace(app_env="test", objective_verified_reuse_qualification_enabled=True)
+    service = attribution.OutcomeAttributionService(settings)
+    monkeypatch.setattr(service, "_client", lambda: world.client)
+    monkeypatch.setattr(scheduler, "get_active_org_ids", lambda *_a, **_k: [ORG])
+    monkeypatch.setattr(scheduler, "get_memory_promotion_service", lambda _settings: Promotion())
+    monkeypatch.setattr(attribution, "get_outcome_attribution_service", lambda _settings: service)
+    monkeypatch.setattr(measurement, "tool_reader", tool_reader)
+
+    asyncio.run(scheduler._run_promotion_eval(settings))
+    plan = composer.load_objective(world.client, ORG, GOAL)["plan"]
+    assert plan["id"] != PLAN and plan["estimated_impact"]["revision"] == 2
+    assert plan["estimated_impact"]["environmentId"] == ENV
+    assert [step["playKey"] for step in plan["proposed_steps"]] == [PLAY, RIVAL_BEFORE]
+    assert plan["proposed_steps"][0]["strategyEvidence"]["decidedSamples"] == MIN_SAMPLES_FOR_UCB
+    assert world.credit()["attributedToObjective"][METRIC] == prior_credit + 1
+    asyncio.run(scheduler._run_promotion_eval(settings))
+    assert world.credit()["attributedToObjective"][METRIC] == prior_credit + 1
+    assert composer.load_objective(world.client, ORG, GOAL)["plan"]["id"] == plan["id"]
+    assert len(world.rows("goal_plans")) == 2
+    # A new environment with a reused name cannot inherit the old Objective.
+    world.db.execute("UPDATE environments SET is_active=false WHERE id=%s", (ENV,))
+    world.db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)", (uuid4(), ORG))
+    monkeypatch.setattr(composer, "_now", lambda: NOW+timedelta(days=8))
+    assert composer.replan_due_objectives(world.client, org_id=ORG, settings=settings) == {
+        "scanned": 1, "replanned": 0
+    }
+    assert len(world.rows("goal_plans")) == 2

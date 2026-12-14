@@ -1496,8 +1496,21 @@ def replan_due_objectives(
                 a in blocked_actions for s in plan.get("proposed_steps") or [] for a in (s.get("capabilityActions") or {}).values()
             )
             if stale or uses_blocked:
-                result = replan_objective(client, goal_org, str(goal["id"]), settings=settings, reason="provider_unavailable" if uses_blocked else "scheduled", force=stale)
-                replanned += 1 if result and (result["changed"] or stale) else 0
+                contract = ((current or {}).get("success_metrics") or {}).get("contract") or {}
+                bound_id = contract.get("environmentId")
+                environment_name = "production"
+                if bound_id:
+                    rows = client.table("environments").select("name").eq("org_id", goal_org).eq(
+                        "id", bound_id
+                    ).eq("is_active", True).limit(2).execute().data or []
+                    if len(rows) != 1 or not isinstance(rows[0].get("name"), str) or not rows[0]["name"].strip():
+                        continue
+                    environment_name = rows[0]["name"]
+                result = replan_objective(
+                    client, goal_org, str(goal["id"]), environment_name=environment_name, settings=settings,
+                    reason="provider_unavailable" if uses_blocked else "scheduled", force=stale,
+                )
+                replanned += 1 if result and result.get("revisionId") and (result["changed"] or stale) else 0
         except Exception as exc:  # noqa: BLE001
             logger.warning("objective_replan_failed goal_id=%s err=%s", goal.get("id"), exc)
     return {"scanned": len(goals), "replanned": replanned}
