@@ -548,9 +548,28 @@ def test_a_capability_node_and_its_provider_action_node_make_the_receipt_ambiguo
     ("hubspot.deals.update", "capability.crm.deal.update", True),
     ("capability.crm.deal.update", "hubspot.contacts.update", False),
     ("capability.crm.deal.update", "capability.crm.contact.update", False),
+    ("capability.email.send", "capability.cs.customer.message", True),
     ("hubspot.deals.update", "hubspot.contacts.update", False),
     ("capability.not.a.capability", "hubspot.deals.update", False),
 ])
 def test_same_action_ties_a_capability_only_to_its_own_bindings(left, right, same):
     from app.services.stale_run_recovery import _same_action
     assert _same_action(left, right) is same
+
+
+def test_two_capabilities_that_share_a_provider_binding_make_the_receipt_ambiguous():
+    """Nexus 7683289088: email.send and cs.customer.message both bind gmail.messages.send, so a
+    gmail.messages.send receipt cannot be tied to either node: the run is flagged, nothing settles."""
+    receipt = _receipt(invoke_action="gmail.messages.send")
+    db, provider = _DB(receipt, node_action="capability.email.send"), _Provider(dict(SEALED))
+    db.run()["definition_snapshot"]["graph"]["nodes"].append(
+        {"id": "write-again", "type": "invoke_tool", "config": {"action": "capability.cs.customer.message"}})
+    out, enqueued, _ = _sweep(db, provider)
+    assert out["by_outcome"] == {"flagged_for_review": 1}
+    assert provider.reads == [] and enqueued == [] and db.receipt()["status"] == "in_progress"
+
+
+def test_two_capabilities_without_a_shared_binding_stay_distinct():
+    from app.services.stale_run_recovery import _same_action
+    assert _same_action("capability.email.send", "capability.cs.customer.message") is True
+    assert _same_action("capability.crm.deal.update", "capability.crm.contact.update") is False
