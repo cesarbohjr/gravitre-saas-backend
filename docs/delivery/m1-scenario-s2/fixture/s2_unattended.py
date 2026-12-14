@@ -242,6 +242,26 @@ def _egress_canary():
 EGRESS_CANARY = _egress_canary()
 
 
+def _stack_container_proxies():
+    """Proxy keys only (never other values) of the local stack's containers, which the driver does not start."""
+    try:
+        names = subprocess.run(["docker", "ps", "--format", "{{.Names}}"], capture_output=True, text=True,
+                               timeout=20, check=True).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = {}
+    for name in sorted(n for n in names if n.startswith("supabase_")):
+        try:
+            env = json.loads(subprocess.run(["docker", "inspect", "--format", "{{json .Config.Env}}", name],
+                                            capture_output=True, text=True, timeout=20, check=True).stdout or "[]")
+        except (OSError, subprocess.SubprocessError, ValueError):
+            out[name] = None
+            continue
+        keys = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")
+        out[name] = {k: v for k, v in (e.split("=", 1) for e in env or [] if "=" in e) if k in keys}
+    return out
+
+
 def _denied_egress():
     """Nexus (#638, egress): per journey, every request the deny-all proxy refused while this journey ran,
     the journey-start canary excluded. Verified only when HTTPS_PROXY points at the deny proxy (S2_DENY_PROXY)
@@ -257,9 +277,18 @@ def _denied_egress():
         "canary_refused": bool(EGRESS_CANARY.get("refused_by_proxy")),
         "canary_in_deny_log": bool(EGRESS_CANARY.get("in_deny_log")),
     }
+    # Nexus (#638, driver 7fb66145a): backend processes the driver does not start. The Gravitre API runs in-process
+    # (FastAPI TestClient in this process and in each child), so it is covered by the parent and child checks.
+    # The local Supabase stack containers are started outside the driver; only their proxy keys are read.
+    checks["server_https_proxy_is_deny_proxy"] = (checks["parent_https_proxy_is_deny_proxy"]
+                                                  and checks["every_child_https_proxy_is_deny_proxy"])
     verified = all(checks.values())
     mine = [r for r in _deny_log_rows() if EGRESS_CANARY["host"] not in " ".join(map(str, r.get("request") or []))]
     return {"verified": verified, "checks": checks, "deny_log": path, "deny_proxy": deny_proxy,
+            "api_server": "in-process FastAPI TestClient (this process and every child)",
+            "stack_containers": _stack_container_proxies(),
+            "scope": "the driver's processes, which include the Gravitre API; the local Supabase stack containers "
+                     "(database, auth, REST, storage, gateway) are not routed through the deny proxy",
             "children": len(CHILD_PROXIES), "canary": EGRESS_CANARY, "window_started": JOURNEY_STARTED,
             "denied_egress_attempts": len(mine) if verified else None,
             "requests": [r.get("request") for r in mine][:50] if verified else None}
