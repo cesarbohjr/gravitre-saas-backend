@@ -46,6 +46,11 @@ def crm(monkeypatch):
     monkeypatch.setattr(clay_tools, "hubspot_create_contact",
                         lambda _t, props: sent.append(props) or {"id": f"h{len(sent)}"})
     monkeypatch.setattr(clay_tools, "_crm_destination_bound_by_approval", lambda *a, **k: False)
+    from app.services import canvas_write_gate
+
+    # run-1 is a governed run: its writes need approval scope.
+    monkeypatch.setattr(canvas_write_gate, "load_run_for_write_gate",
+                        lambda *a, **k: {"required_approvals": 1, "parameters": {}})
 
     def take(_ctx, step_type, connector_type, connector_id):
         tokens.append((step_type, connector_type, connector_id))
@@ -157,8 +162,36 @@ def test_the_dispatch_boundary_admits_clay_then_every_crm_request(crm, monkeypat
     assert rate_limit.crm_sync_admission() == ("hubspot", "crm-A", 2)
 
 
-def test_outside_a_governed_dispatch_the_sync_is_unchanged(crm):
-    result = clay_tools._exec_crm_sync(_ctx(), {"records": _records(2), "crm_connector_id": "crm-B"})
+def test_a_governed_run_without_an_admission_sends_nothing(crm):
+    """Nexus change on c92bcbd68: the executor never falls back to the ungoverned path in a governed run."""
+    with pytest.raises(ToolValidationError) as exc:
+        clay_tools._exec_crm_sync(_ctx(), {"records": _records(2), "crm_connector_id": "crm-B"})
+    assert exc.value.code == "clay_crm_not_admitted" and crm.sent == [] and crm.tokens == []
+
+
+def test_a_run_that_cannot_be_read_without_an_admission_sends_nothing(crm, monkeypatch):
+    from app.services import canvas_write_gate
+
+    def boom(*_a, **_k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(canvas_write_gate, "load_run_for_write_gate", boom)
+    with pytest.raises(ToolValidationError) as exc:
+        clay_tools._exec_crm_sync(_ctx(), {"records": _records(2)})
+    assert exc.value.code == "clay_crm_not_admitted" and crm.sent == []
+
+
+@pytest.mark.parametrize("run", ["no_run", "no_approval_scope"])
+def test_outside_a_governed_dispatch_the_sync_is_unchanged(crm, monkeypatch, run):
+    from app.services import canvas_write_gate
+
+    ctx = _ctx()
+    if run == "no_run":
+        ctx.run_id = None
+    else:
+        monkeypatch.setattr(canvas_write_gate, "load_run_for_write_gate",
+                            lambda *a, **k: {"required_approvals": 0, "parameters": {}})
+    result = clay_tools._exec_crm_sync(ctx, {"records": _records(2), "crm_connector_id": "crm-B"})
     assert len(crm.sent) == 2 and result.data["crm_connector_id"] == "crm-B" and crm.tokens == []
 
 

@@ -281,6 +281,20 @@ def _crm_destination_bound_by_approval(ctx: ToolContext, params: dict[str, Any],
         return False
 
 
+def _in_governed_run(ctx: ToolContext) -> bool:
+    """A run whose writes need approval scope (the same test the destination binding uses).
+    A run that cannot be read counts as governed, so a missing admission refuses."""
+    if not getattr(ctx, "run_id", None):
+        return False
+    try:
+        from app.services.canvas_write_gate import load_run_for_write_gate
+        from app.services.workflow_approval_scope import approval_scope_required
+
+        return bool(approval_scope_required(load_run_for_write_gate(ctx.client, ctx.org_id, str(ctx.run_id))))
+    except Exception:  # noqa: BLE001 - unreadable: fail closed
+        return True
+
+
 def admit_crm_sync_before_dispatch(ctx: ToolContext, params: dict[str, Any], take_token) -> None:
     """A governed ``clay.crm.sync``: bind its CRM destination and admit every CRM request before
     the dispatch commits (Nexus ruling, #638). Refusals here send nothing.
@@ -341,6 +355,10 @@ def _exec_crm_sync(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult
     crm, crm_connector_id = _crm_destination(params, config)
     if not crm_connector_id:
         raise ToolValidationError("clay.crm.sync requires crm_connector_id or connector config crm_connector_id")
+    if admitted is None and _in_governed_run(ctx):
+        # A governed run reaches CRM requests only through the dispatch admission (Nexus, #638).
+        raise ToolValidationError("clay.crm.sync was not admitted for this governed run; nothing was sent",
+                                  code="clay_crm_not_admitted")
     if admitted is not None:
         # Admitted before the dispatch committed: send only to that destination, at most that many.
         admitted_crm, admitted_id, admitted_count = admitted
