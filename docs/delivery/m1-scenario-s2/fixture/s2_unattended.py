@@ -749,8 +749,12 @@ def _final_outcome(run_id, seconds=None):
     params = row.get("parameters") if isinstance(row.get("parameters"), dict) else {}
     verified = params.get("verified_output") if isinstance(params.get("verified_output"), dict) else {}
     reasons = sorted({str(v) for v in (row.get("error_message"), params.get("summary"), verified.get("summary")) if v})
+    # Nexus 7683868455 (2): the control must be a valid baseline, so every journey records its provider writes
+    # (acme PATCHes since the objective was submitted) and its durable receipts' statuses.
+    writes = [w for w in _acme_writes(OBJECTIVE["submitted_at"]) if w.get("method") == "PATCH"] if OBJECTIVE else []
     return {"run_id": run_id, "status": row.get("status"), "error_message": row.get("error_message") or "",
-            "reasons": reasons, "engine_finalized": params.get("outcome_finalized") is True}
+            "reasons": reasons, "engine_finalized": params.get("outcome_finalized") is True,
+            "provider_writes": len(writes), "receipts": sorted(str(r.get("status")) for r in _receipt_rows(run_id))}
 
 
 def _identity():
@@ -974,6 +978,10 @@ if KILL_MID_WRITE:
     _ctl_ev = json.loads(Path(_ctl_path).read_text()) if _ctl_path and Path(_ctl_path).exists() else {}
     _ctl = _ctl_ev.get("gated_run_outcome") or {}
     _same = {k: _ctl_ev.get("identity", {}).get(k) == v for k, v in _identity().items()}
+    _control_valid = {"one_provider_write": _ctl.get("provider_writes") == 1,
+                      "one_completed_receipt": _ctl.get("receipts") == ["completed"],
+                      "engine_finalized": _ctl.get("engine_finalized") is True,
+                      "error_message_empty": _ctl.get("error_message") == ""}
     _checks = {
         "every_node_after_write_completed": all(r.get("status") == "completed" for r in _after_write),
         "nodes_after_write": len(_after_write),
@@ -986,9 +994,14 @@ if KILL_MID_WRITE:
         "same_build_fixture_stack": bool(_ctl_ev) and all(_same.values()),
         "status_equals_control": _mine["status"] == _ctl.get("status"),
         "reasons_equal_control": _mine["reasons"] == _ctl.get("reasons"),
+        # Nexus 7683868455 (1): no vacuous match. A status other than completed must name its flag in both runs.
+        "reasons_recorded_when_not_completed": _mine["status"] == "completed" or (
+            bool(_mine["reasons"]) and bool(_ctl.get("reasons"))),
+        # Nexus 7683868455 (2): the control is a valid baseline.
+        "control_valid": all(_control_valid.values()),
     }
     RESTART["continuation"] = {"recovered": _mine, "control": {"evidence": _ctl_path, **_ctl}, "same": _same,
-                               "checks": _checks}
+                               "control_valid": _control_valid, "checks": _checks}
     RESTART["g3_5_conditions"]["run_continued_past_write"] = all(v for k, v in _checks.items() if k != "nodes_after_write")
     RESTART["resumed"] = all(RESTART["g3_5_conditions"].values())
     WRITES = [{"action_id": GATE.get("sealed_fingerprint"), "node_id": _write_node, "provider_effects": len(_effects),
