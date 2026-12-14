@@ -63,8 +63,18 @@ def test_play_primary_key_arbitrates_concurrent_claim_and_restart():
                                              (self.payload["id"], self.payload["org_id"], self.payload["created_by"],
                                               Jsonb(self.payload["metadata"]), Jsonb(self.payload))).fetchone()
                         else:
-                            row = db.execute("SELECT row_data FROM play_runs WHERE id=%s AND row_data->>'org_id'=%s",
-                                             (self.filters["id"], self.filters["org_id"])).fetchone()
+                            # PostgREST-style filters on the stored row: id, or a->b->>c paths.
+                            where, params = [], []
+                            for col, val in self.filters.items():
+                                if col == "id":
+                                    where.append("id=%s")
+                                else:
+                                    path = col.replace("->>", "->").split("->")
+                                    where.append("row_data #>> %s = %s")
+                                    params.append(path)
+                                params.append(val)
+                            row = db.execute("SELECT row_data FROM play_runs WHERE " + " AND ".join(where),
+                                             params).fetchone()
                 except psycopg.errors.UniqueViolation as exc:
                     raise APIError({"code": "23505", "message": "duplicate"}) from exc
                 return SimpleNamespace(data=[row[0]] if row else [])
@@ -88,8 +98,56 @@ def test_play_primary_key_arbitrates_concurrent_claim_and_restart():
         with pytest.raises(scope.ObjectiveClaimConflict):
             reserve("same-tab-key", plan={"id": PLAY})
         assert reserve("new-revision-key", plan={"id": PLAY}) is None
-        assert reserve("same-tab-key", actor_id=PLAY) is None
+        # One slot per revision across members: another member's implicit
+        # request replays the run; their explicit key cannot alias it.
+        assert reserve(None, actor_id=PLAY)["id"] == winning_id
+        with pytest.raises(scope.ObjectiveClaimConflict):
+            reserve("same-tab-key", actor_id=PLAY)
         assert reserve("same-tab-key", environment_id=PLAY) is None
         changed = claims("same-tab-key", requests=[{"playKey": "changed"}])[0]
         with pytest.raises(scope.ObjectiveClaimConflict):
             scope.existing_objective_claim(SimpleNamespace(table=lambda _: Query()), changed, play_key="safe")
+
+
+def test_run_slot_is_per_revision_and_a_pre_change_run_is_replayed_for_any_member():
+    from uuid import NAMESPACE_URL, uuid5
+
+    first, = claims()
+    other, = claims(actor_id=PLAY)
+    assert first.run_id == other.run_id
+    assert first.run_id != claims(plan={"id": PLAY, "proposed_steps": []})[0].run_id
+
+    # A v1 run (its id included the actor) started by ACTOR before the change.
+    legacy_row = {"id": str(uuid5(NAMESPACE_URL, "v1-by-actor")), "org_id": ORG, "created_by": ACTOR,
+                  "play_key": "safe", "status": "awaiting_approval",
+                  "metadata": {"objective_id": OBJECTIVE, "objective_execution": first.marker()}}
+
+    def path(row, col):
+        node = row
+        for part in col.replace("->>", "->").split("->"):
+            node = node.get(part) if isinstance(node, dict) else None
+        return node if not isinstance(node, int) else str(node)
+
+    class Filtered(Rows):
+        def __init__(self):
+            super().__init__([])
+            self.filters = {}
+
+        def eq(self, key, value):
+            self.filters[key] = value
+            return self
+
+        def execute(self):
+            ok = all(path(legacy_row, k) == v for k, v in self.filters.items())
+            return SimpleNamespace(data=[legacy_row] if ok else [])
+
+    client = SimpleNamespace(table=lambda _: Filtered())
+    # Another member's implicit Execute replays it rather than starting a second run.
+    assert scope.existing_objective_claim(client, other, play_key="safe")["id"] == legacy_row["id"]
+    assert scope.existing_objective_claim(client, first, play_key="safe")["id"] == legacy_row["id"]
+    # Another revision is not that run.
+    assert scope.existing_objective_claim(
+        client, claims(plan={"id": PLAY, "proposed_steps": []})[0], play_key="safe") is None
+    # An explicit key from another member cannot alias it.
+    with pytest.raises(scope.ObjectiveClaimConflict):
+        scope.existing_objective_claim(client, claims("their-key", actor_id=PLAY)[0], play_key="safe")

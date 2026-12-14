@@ -423,23 +423,49 @@ _sleep = time.sleep
 _clock = time.monotonic
 
 
+# Executors that take their connector token with ``enforce_rate_limit(org, ctx.step_type or vendor,
+# vendor, connector_id)`` (``_enforce_tool_rate_limit``), where vendor is the action's prefix. Only for
+# these does an admission taken here match the executor's own check, so the executor uses it instead
+# of taking a second token. Another executor is not admitted here and keeps its own check.
+DISPATCH_ADMITTED_VENDORS = frozenset({
+    "email", "github", "hubspot", "jira", "linkedin", "netsuite", "pagerduty", "quickbooks",
+    "salesforce", "slack", "stripe", "webhook", "zendesk",
+})
+
+
 def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str, Any], executor: Any) -> None:
-    """Take a managed write's connector token as the last step before its dispatch commits.
+    """Take a governed run write's connector token as the last step before its dispatch commits.
 
     Without this, the executor's own check ran after the commit: a local
     decline there (the sealed pre-write read takes the bucket's only token)
     left a write that never left Gravitre fenced as ``uncertain``. Declining
     here is an ordinary refusal before dispatch. The executor's check then
     uses this token, so each provider request still costs exactly one.
+
+    Managed service-desk writes are admitted on their managed connector row. Other writes are
+    admitted on the vendor's connector that dispatch resolved (``params.connector_id``, else
+    ``ctx.connector_id``), under the same key the executor's own check uses.
     """
-    if action not in MANAGED_SERVICE_DESK_WRITES or executor is not MANAGED_SERVICE_DESK_TOOL_EXECUTORS.get(action):
-        return  # only the managed executor takes this token; another executor admits nothing
     vendor = action.split(".", 1)[0]
-    _conn, cid, _config, _connection_id, _integration_id = _managed_connector_row(ctx, vendor, params)
+    if action in MANAGED_SERVICE_DESK_WRITES:
+        if executor is not MANAGED_SERVICE_DESK_TOOL_EXECUTORS.get(action):
+            return  # only the managed executor takes this token; another executor admits nothing
+        _conn, cid, _config, _connection_id, _integration_id = _managed_connector_row(ctx, vendor, params)
+        _admit_with_wait(ctx, vendor, vendor, cid)
+        return
+    if vendor not in DISPATCH_ADMITTED_VENDORS:
+        return
+    cid = str((params or {}).get("connector_id") or getattr(ctx, "connector_id", None) or "")
+    if not cid:
+        return  # dispatch refuses a write with no resolved connector before this point
+    _admit_with_wait(ctx, getattr(ctx, "step_type", None) or vendor, vendor, cid)
+
+
+def _admit_with_wait(ctx: ToolContext, step_type: str, vendor: str, cid: str) -> None:
     deadline = _clock() + ADMISSION_MAX_WAIT_S
     while True:
         try:
-            enforce_rate_limit(ctx.client, ctx.org_id, vendor, vendor, cid)
+            enforce_rate_limit(ctx.client, ctx.org_id, step_type, vendor, cid)
             break
         except RateLimitError:
             # Wait for the bucket's next token, never past the deadline; a throttle that
@@ -449,4 +475,4 @@ def admit_write_before_dispatch(ctx: ToolContext, action: str, params: dict[str,
             if remaining <= 0 or not refill or float(refill) <= 0:
                 raise
             _sleep(min(remaining, 1.0 / float(refill)))
-    note_connector_admitted(ctx.org_id, vendor, vendor, cid)
+    note_connector_admitted(ctx.org_id, step_type, vendor, cid)

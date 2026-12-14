@@ -339,13 +339,17 @@ def _baseline(client: Any, org_id: str, metric_key: str, period: str | None) -> 
     except Exception as exc:  # noqa: BLE001
         logger.debug("objective_baseline_failed org_id=%s metric=%s err=%s", org_id, metric_key, exc)
         row = {"value": None, "status": "insufficient_data", "reason": "The baseline could not be read."}
-    return {
+    from app.services.objective_baseline import baseline_basis
+
+    baseline = {
         "value": row.get("value"),
         "status": row.get("status"),
         "reason": row.get("reason"),
         "range": range_key,
         "verifiedResultCount": row.get("verifiedResultCount", 0),
     }
+    # What the objective is measured against; progress is reported on the same basis.
+    return {**baseline, "basis": baseline_basis(baseline)}
 
 
 def _supporting_metrics(metric_key: str) -> list[str]:
@@ -812,10 +816,22 @@ def assess_feasibility(contract: dict[str, Any], resources: list[dict[str, Any]]
     }
 
 
-def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]]) -> dict[str, Any]:
-    """Strongest achievable plan: direct, ready Plays first; blocked Plays become unlock steps."""
+def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
+                   without_result: set[str] | frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Strongest achievable plan: direct, ready Plays first; blocked Plays become unlock steps.
+
+    ``without_result`` (results-driven replanning, C08/C10): Plays the previous revision ran
+    whose measured actions earned no verified result. They are left out while another
+    runnable Play remains, and listed as ``triedWithoutResult``; with no alternative the plan
+    keeps them, so the caller sees an unchanged approach and records that instead.
+    """
     order = {"ready": 0, "degraded": 1, "blocked": 2}
     ranked = sorted(resources, key=lambda r: (order[r["status"]], 0 if r["movesPrimary"] else 1, r["playKey"]))
+    tried = [r for r in ranked if r["playKey"] in without_result and r["status"] != "blocked"]
+    if tried and any(r["status"] != "blocked" and r["playKey"] not in without_result for r in ranked):
+        ranked = [r for r in ranked if r not in tried]
+    else:
+        tried = []
     steps = []
     unlocks = []
     for resource in ranked:
@@ -843,6 +859,7 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]]) ->
         "capabilityLedger": capability_ledger(resources),
         "cadence": {"measure": "daily", "replanEveryDays": REPLAN_EVERY.days},
         "requiresApproval": any(a["approval"] == "always" for s in steps for a in s["approvals"]),
+        **({"triedWithoutResult": [{"playKey": r["playKey"], "name": r["name"]} for r in tried]} if tried else {}),
     }
 
 
@@ -857,6 +874,7 @@ def plan_objective(
     environment_name: str = "production",
     settings: Any = None,
     constraints: dict[str, Any] | None = None,
+    without_result: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     contract = build_objective_contract(
         client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints
@@ -867,7 +885,7 @@ def plan_objective(
     resources = discover_resources(client, org_id, contract, context=context)
     composition = compose(resources, context)
     feasibility = assess_feasibility(contract, resources, composition)
-    plan = recommend_plan(contract, resources)
+    plan = recommend_plan(contract, resources, without_result=without_result)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
     return {
         "_context": context,
@@ -1135,8 +1153,13 @@ def summarize(contract: dict[str, Any], feasibility: dict[str, Any], plan: dict[
 GOAL_CATEGORY = "objective"
 
 
-def save_objective(client: Any, org_id: str, brief: dict[str, Any], *, status: str = "draft") -> dict[str, Any]:
-    """Persist on goals/goal_plans: the contract lives in goals.success_metrics, the plan in goal_plans."""
+def save_objective(client: Any, org_id: str, brief: dict[str, Any], *, status: str = "draft",
+                   continuation: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Persist on goals/goal_plans: the contract lives in goals.success_metrics, the plan in goal_plans.
+
+    ``continuation`` is the confirming member's consent to unattended continuation
+    (see objective_continuation); only the create route supplies it.
+    """
     contract = brief["contract"]
     plan = brief.get("plan") or {}
     now = _now().isoformat()
@@ -1148,7 +1171,8 @@ def save_objective(client: Any, org_id: str, brief: dict[str, Any], *, status: s
                 "objective": contract["statement"][:800],
                 "category": GOAL_CATEGORY,
                 "department": next((r["department"] for r in brief.get("resources") or [] if r.get("movesPrimary")), None),
-                "success_metrics": {"contract": contract, "planned_at": now},
+                "success_metrics": {"contract": contract, "planned_at": now,
+                                    **({"continuation": continuation} if continuation else {})},
                 "connected_systems": list((brief.get("context") or {}).get("connected") or []),
                 "status": status,
                 "created_at": now,
@@ -1184,7 +1208,8 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
 
 
 def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
-               revision: int, reason: str, promotion_root_id: str | None = None) -> str | None:
+               revision: int, reason: str, promotion_root_id: str | None = None,
+               lineage: dict[str, Any] | None = None) -> str | None:
     """Insert one plan revision and return its id: the ``revisionId`` clients confirm against.
 
     ``None`` when the store returned no row; callers then report the revision as
@@ -1193,6 +1218,8 @@ def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
     fields = objective_plan_fields(brief, revision=revision, reason=reason)
     if promotion_root_id:
         fields["estimated_impact"]["promotionRootId"] = promotion_root_id
+    if lineage:
+        fields["estimated_impact"]["replanLineage"] = lineage
     rows = client.table("goal_plans").insert({"org_id": org_id, "goal_id": goal_id, **fields}).execute().data or []
     return _revision_id(rows[0]) if rows else None
 
@@ -1254,6 +1281,9 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     primary = next((m for m in metrics if m["metricKey"] == contract.get("metricKey")), None) or {}
     target = (contract.get("target") or {}).get("value")
     value = primary.get("value")
+    from app.services.objective_baseline import progress_on_basis
+
+    measured = progress_on_basis(contract.get("baseline"), value, contract.get("direction"))
     return {
         "objectiveId": objective_id,
         "statement": goal.get("objective"),
@@ -1267,6 +1297,9 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         if isinstance(target, (int, float)) and isinstance(value, (int, float))
         else None,
         "metrics": metrics,
+        "baselineBasis": measured["basis"],
+        "changeFromBaseline": measured["change"],
+        "measuredAs": measured["measuredAs"],
         "attributedToObjective": credit["attributedToObjective"],
         "actionsAwaitingVerification": credit["actionsAwaitingVerification"],
         "measurementsAwaitingVerification": credit["measurementsAwaitingVerification"],
@@ -1290,8 +1323,15 @@ def replan_objective(
     reason: str = "scheduled",
     force: bool = False,
     require_workspace_binding: bool = False,
+    without_result: set[str] | frozenset[str] = frozenset(),
+    lineage: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Re-resolve resources against current availability; save a new plan revision when it changed."""
+    """Re-resolve resources against current availability; save a new plan revision when it changed.
+
+    A results-driven replan passes the Plays that earned no verified result
+    (``without_result``) and the measurement it is based on (``lineage``); it saves a
+    revision only when the approach changed, never a repeat of the measured plan.
+    """
     goal = load_objective(client, org_id, objective_id)
     if goal is None:
         return None
@@ -1320,6 +1360,7 @@ def replan_objective(
         environment_name=environment_name,
         settings=settings,
         constraints=contract.get("constraints"),
+        without_result=without_result,
     )
     if bound_environment:
         # Recheck after resolving dynamic connectors; never label a replaced
@@ -1341,10 +1382,125 @@ def replan_objective(
     revision_id = _revision_id(goal.get("plan"))
     if changes or force:
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
+        revision_lineage = None
+        if lineage:
+            revision_lineage = {**lineage, "previousRevisionId": revision_id,
+                                "actionsBefore": [s.get("playKey") for s in previous],
+                                "actionsAfter": [s.get("playKey") for s in new_steps],
+                                "triedWithoutResult": (brief.get("plan") or {}).get("triedWithoutResult") or []}
         revision_id = _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
-                                 promotion_root_id=promotion.get("revisionId"))
+                                 promotion_root_id=promotion.get("revisionId"), lineage=revision_lineage)
     return {"objectiveId": objective_id, "changed": bool(changes), "changes": changes,
             "revision": revision + (1 if changes or force else 0), **public_brief(brief), "revisionId": revision_id}
+
+
+REPLAN_AUDIT_ACTION = "objective.replanned_below_target"
+_DECIDED = {"VERIFIED SUCCESS", "VERIFIED FAILURE", "INCONCLUSIVE"}
+
+
+def revision_results(client: Any, org_id: str, goal: dict[str, Any]) -> dict[str, Any] | None:
+    """What the objective's current revision did and how it measured, or None if it has not acted.
+
+    Only actions whose governed receipt names this revision count. ``settled`` is False while
+    any of their required measurements is undecided. ``withoutResult`` are the Plays whose
+    actions earned no credited result; ``measurementId`` is the latest decision on them.
+    """
+    from app.plays.outcomes import list_play_business_results
+    from app.services.objective_outcome_receipts import credit_objective_results
+
+    objective_id = str(goal.get("id") or "")
+    revision_id = _revision_id(goal.get("plan"))
+    if not objective_id or not revision_id:
+        return None
+    rows = list_play_business_results(client, org_id, limit=5000, since=goal.get("created_at"), max_limit=5000)
+    actions: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        receipt = meta.get("governed_receipt") if isinstance(meta.get("governed_receipt"), dict) else {}
+        lineage = receipt.get("lineage") if isinstance(receipt.get("lineage"), dict) else {}
+        if (str(meta.get("verification_state") or "") == "ACTIONED" and str(meta.get("objective_id") or "") == objective_id
+                and str(lineage.get("planRevisionId") or "") == revision_id and row.get("id")):
+            actions[str(row["id"])] = row
+    if not actions:
+        return None
+    decisions = [r for r in rows if isinstance(r.get("metadata"), dict)
+                 and str(r["metadata"].get("verified_from_actioned_outcome_id") or "") in actions
+                 and str(r["metadata"].get("verification_state") or "") in _DECIDED]
+    credit = credit_objective_results([*actions.values(), *decisions], objective_id)
+    by_play: dict[str, list[dict[str, Any]]] = {}
+    for action_id, action in actions.items():
+        play_key = str((action.get("metadata") or {}).get("play_key") or "")
+        if play_key:
+            mine = [d for d in decisions if str(d["metadata"].get("verified_from_actioned_outcome_id")) == action_id]
+            by_play.setdefault(play_key, []).extend([action, *mine])
+    without_result = sorted(k for k, played in by_play.items()
+                            if credit_objective_results(played, objective_id)["creditedReceipts"] == 0)
+    latest = max(decisions, key=lambda d: str(d.get("measured_at") or d.get("created_at") or ""), default=None)
+    return {
+        "revisionId": revision_id,
+        "settled": credit["actionsAwaitingVerification"] == 0 and latest is not None,
+        "measurementId": str(latest["id"]) if latest else None,
+        "triedPlays": sorted(by_play),
+        "withoutResult": without_result,
+    }
+
+
+def replan_below_target(client: Any, org_id: str, objective_id: str, *, settings: Any = None,
+                        trigger: str = "schedule", environment_name: str = "production") -> dict[str, Any]:
+    """C08/C10: when the current revision acted, its measurements settled and the objective is
+    still below target, save a new revision that changes the approach, based on that measurement.
+
+    Unknown progress never triggers it. The new revision carries ``replanLineage`` (the
+    measurement, the previous revision, the actions before and after). It runs only through
+    the normal Execute path, approval gates included; nothing here dispatches.
+    """
+    goal = load_objective(client, org_id, objective_id)
+    outcome: dict[str, Any] = {"objectiveId": objective_id, "trigger": trigger}
+    if goal is None or str(goal.get("status") or "") != "active":
+        return {**outcome, "outcome": "not_active"}
+    results = revision_results(client, org_id, goal)
+    if results is None:
+        return {**outcome, "outcome": "revision_not_acted"}
+    if not results["settled"]:
+        return {**outcome, "outcome": "measurement_pending", "revisionId": results["revisionId"]}
+    progress = objective_progress(client, org_id, objective_id) or {}
+    remaining = progress.get("remaining")
+    if not isinstance(remaining, (int, float)):
+        return {**outcome, "outcome": "progress_unknown", "revisionId": results["revisionId"]}
+    if remaining <= 0:
+        return {**outcome, "outcome": "target_met", "revisionId": results["revisionId"]}
+    lineage = {"basedOnMeasurementId": results["measurementId"], "trigger": trigger,
+               "measured": {"current": progress.get("current"), "target": progress.get("target"),
+                            "remaining": remaining, "metricKey": progress.get("metricKey")}}
+    replanned = replan_objective(client, org_id, objective_id, environment_name=environment_name, settings=settings,
+                                 reason="below_target", without_result=set(results["withoutResult"]), lineage=lineage)
+    if not replanned:
+        return {**outcome, "outcome": "not_replanned", "revisionId": results["revisionId"]}
+    outcome.update({"previousRevisionId": results["revisionId"], "basedOnMeasurementId": results["measurementId"],
+                    "withoutResult": results["withoutResult"]})
+    if not replanned["changed"]:
+        # Every runnable alternative has been tried: no repeat revision; a member decides next.
+        outcome["outcome"] = "no_alternative"
+    else:
+        outcome.update({"outcome": "replanned", "revisionId": replanned["revisionId"],
+                        "changes": replanned["changes"]})
+    _record_replan(client, org_id, goal, outcome)
+    return outcome
+
+
+def _record_replan(client: Any, org_id: str, goal: dict[str, Any], outcome: dict[str, Any]) -> None:
+    logger.info("objective_replan_below_target objective_id=%s outcome=%s", outcome.get("objectiveId"),
+                outcome.get("outcome"))
+    continuation = (goal.get("success_metrics") or {}).get("continuation") or {}
+    actor = continuation.get("actorId") if isinstance(continuation, dict) else None
+    if not actor:
+        return  # the revision's replanLineage is the durable record; the audit needs a member actor
+    try:
+        from app.workflows.audit import write_audit_event
+
+        write_audit_event(client, org_id, str(actor), REPLAN_AUDIT_ACTION, "goal", str(outcome["objectiveId"]), outcome)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("objective_replan_audit_failed objective_id=%s err=%s", outcome.get("objectiveId"), exc)
 
 
 def replan_due_objectives(
@@ -1355,7 +1511,8 @@ def replan_due_objectives(
     now: datetime | None = None,
     limit: int = 50,
 ) -> dict[str, int]:
-    """Scheduled sweep: replan active objectives whose plan is stale or whose providers became unavailable."""
+    """Scheduled sweep: replan active objectives that measured below target (results-driven, first),
+    whose plan is stale, or whose providers became unavailable."""
     now = now or _now()
     try:
         q = client.table("goals").select("id, org_id, status, updated_at").eq("category", GOAL_CATEGORY).eq("status", "active")
@@ -1371,6 +1528,10 @@ def replan_due_objectives(
     for goal in goals:
         goal_org = str(goal.get("org_id") or "")
         try:
+            below = replan_below_target(client, goal_org, str(goal["id"]), settings=settings, trigger="schedule")
+            if below.get("outcome") == "replanned":
+                replanned += 1
+                continue
             current = load_objective(client, goal_org, str(goal["id"]))
             plan = (current or {}).get("plan") or {}
             planned_at = str(((plan.get("estimated_impact") or {}).get("planned_at")) or "")

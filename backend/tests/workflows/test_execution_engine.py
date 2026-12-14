@@ -262,7 +262,7 @@ def test_resume_workflow_graph_route_upstream_on_reject(monkeypatch):
         "batch_index": 2,
         "step_index": 2,
         "node_outputs": {
-            "s1": {"passthrough": True},
+            "s1": {"passthrough": True, "node_type": "source"},
             "writer": {"draft": "v1"},
             "ap1": {"awaiting_approval": True},
         },
@@ -281,7 +281,9 @@ def test_resume_workflow_graph_route_upstream_on_reject(monkeypatch):
             "status": RUN_STATUS_AWAITING_APPROVAL,
             "parameters": {"_graph_execution": checkpoint},
             "definition_snapshot": {"graph": {"nodes": nodes, "edges": edges}},
-            "steps": [],
+            # The runtime's own record of the writer step that ran before the gate.
+            "steps": [{"step_id": "writer", "step_index": 1, "status": "completed",
+                       "output_snapshot": {"draft": "v1"}}],
         }
 
     monkeypatch.setattr(f"{_RUNTIME}.get_run_with_steps", fake_get_run)
@@ -320,7 +322,7 @@ def test_resume_workflow_graph_after_approval(monkeypatch):
         "batch_index": 1,
         "step_index": 1,
         "node_outputs": {
-            "s1": {"passthrough": True},
+            "s1": {"passthrough": True, "node_type": "source"},
             "ap1": {"awaiting_approval": True},
         },
         "skipped_nodes": [],

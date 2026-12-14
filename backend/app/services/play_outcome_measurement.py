@@ -161,12 +161,23 @@ def read_params(recipe: VerificationRecipeConfig, record_id: str, windows: dict[
     return params
 
 
-def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
+def tool_reader(
+    client: Any,
+    org_id: str,
+    settings: Any = None,
+    *,
+    environment_name: str,
+    connector_id: str | None = None,
+) -> RecordReader:
     """Re-read records through the canonical catalog read path (audited, rate limited).
 
     Each read compiles its F1 read preflight first, as every caller without a ReAct
     turn must: invoke_tool refuses an F1 READ without a bound proof (PREFLIGHT_REQUIRED).
     A read the compiler blocks is a failed read, so the measurement stays undecided.
+
+    The read runs in the environment (and, when recorded, on the connector) of the run
+    that made the write, which ``originating_read_scope`` resolves (C02). It never
+    falls back to another environment.
     """
     from dataclasses import replace
 
@@ -179,7 +190,8 @@ def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
         client=client,
         org_id=org_id,
         actor_id=MEASUREMENT_ACTOR,
-        environment_name="production",
+        environment_name=environment_name,
+        connector_id=connector_id,
     )
 
     def read(recipe: VerificationRecipeConfig, record_id: str, windows: dict[str, Any]) -> dict[str, Any]:
@@ -594,7 +606,7 @@ def measure_actioned_row(
 def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: int, record: str | None = None) -> list[dict[str, Any]]:
     q = (
         client.table(LEDGER)
-        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, metadata, created_at")
+        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, metadata, created_at")
         .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
         .eq("metadata->>verification_state", "ACTIONED")
         .gte("created_at", since.isoformat())
@@ -604,6 +616,50 @@ def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: i
     if record:
         q = q.contains("metadata", {"source_record_keys": [record]})
     return list(q.order("created_at", desc=False).limit(max(1, min(int(limit), 1000))).execute().data or [])
+
+
+class MeasurementScopeUnavailable(ValueError):
+    """The run that made a write, or its environment or connector, can't be proven."""
+
+
+def originating_read_scope(client: Any, org_id: str, row: dict[str, Any]) -> tuple[str, str | None]:
+    """Environment and connector of the run that wrote an ACTIONED result (C02).
+
+    The default re-read must look where the write happened. The run is read by id and
+    organization; a row without one, or a run without an environment, is refused rather
+    than read in some default environment. A connector recorded on the row must still
+    belong to that organization and environment and not be deleted.
+    """
+    run_id = row.get("workflow_run_id")
+    if not run_id or str(row.get("org_id") or "") != str(org_id):
+        raise MeasurementScopeUnavailable("measurement requires the originating run")
+    runs = (
+        client.table("workflow_runs").select("environment").eq("org_id", org_id).eq("id", run_id)
+        .limit(2).execute().data or []
+    )
+    environment = runs[0].get("environment") if len(runs) == 1 else None
+    if not isinstance(environment, str) or not environment.strip():
+        raise MeasurementScopeUnavailable("originating run has no environment")
+    connector_id = row.get("connector_id")
+    if not connector_id:
+        return environment, None
+    connectors = (
+        client.table("connectors").select("id, deleted_at").eq("org_id", org_id)
+        .eq("id", str(connector_id)).eq("environment", environment).limit(2).execute().data or []
+    )
+    if len(connectors) != 1 or connectors[0].get("deleted_at") is not None:
+        raise MeasurementScopeUnavailable("originating connector unavailable in its environment")
+    return environment, str(connector_id)
+
+
+def _default_reader(
+    client: Any, org_id: str, row: dict[str, Any], settings: Any, cache: dict[tuple[str, str, str], RecordReader]
+) -> RecordReader:
+    environment, connector_id = originating_read_scope(client, org_id, row)
+    key = (org_id, environment, connector_id or "")
+    if key not in cache:
+        cache[key] = tool_reader(client, org_id, settings, environment_name=environment, connector_id=connector_id)
+    return cache[key]
 
 
 def measure_record_now(
@@ -623,12 +679,17 @@ def measure_record_now(
 
         now = now or _now()
         types = [record_type] if record_type else sorted({r.record_type for _, r in verification_recipes() if r.source_system == system})
-        reader = reader or tool_reader(client, org_id, settings)
         total = MeasurementSummary()
+        readers: dict[tuple[str, str, str], RecordReader] = {}
         for rtype in types:
             key = record_key(system, rtype, record_id)
             for row in _actioned_rows(client, org_id=org_id, since=now - timedelta(days=MAX_LOOKBACK_DAYS), limit=50, record=key):
-                total.merge(measure_actioned_row(client, org_id, row, reader=reader, now=now, only_record=key))
+                try:
+                    row_reader = reader or _default_reader(client, org_id, row, settings, readers)
+                    total.merge(measure_actioned_row(client, org_id, row, reader=row_reader, now=now, only_record=key))
+                except Exception as exc:  # noqa: BLE001
+                    total.errors += 1
+                    logger.warning("play_measurement_row_failed outcome_id=%s err=%s", row.get("id"), exc)
         return total.verified
     except Exception as exc:  # noqa: BLE001
         logger.warning("play_measure_record_now_failed org_id=%s system=%s err=%s", org_id, system, exc)
@@ -652,16 +713,13 @@ def measure_pending_play_results(
     except Exception as exc:  # noqa: BLE001
         logger.warning("play_measurement_scan_failed org_id=%s err=%s", org_id, exc)
         return {**total.as_dict(), "scanned": 0}
-    readers: dict[str, RecordReader] = {}
+    readers: dict[tuple[str, str, str], RecordReader] = {}
     for row in rows:
         row_org = str(row.get("org_id") or "")
         if not row_org:
             continue
-        if reader is not None:
-            row_reader = reader
-        else:
-            row_reader = readers.setdefault(row_org, tool_reader(client, row_org, settings))
         try:
+            row_reader = reader or _default_reader(client, row_org, row, settings, readers)
             total.merge(measure_actioned_row(client, row_org, row, reader=row_reader, now=now))
         except Exception as exc:  # noqa: BLE001
             total.errors += 1

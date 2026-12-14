@@ -292,6 +292,7 @@ class AgentResult(BaseModel):
     provider: str = "openai"
     briefing_received: bool = False
     error: str | None = None
+    error_code: str | None = None
     execution_mode: str = "advisory_only"
     tools_available: int = 0
     tool_call_count: int = 0
@@ -340,6 +341,8 @@ class AgentResult(BaseModel):
             payload["human_input_prompt"] = self.human_input_prompt
         if self.error:
             payload["error"] = self.error
+        if self.error_code:
+            payload["error_code"] = self.error_code
         return payload
 
 
@@ -6933,6 +6936,7 @@ class AgentIntelligence:
             provider=inference_provider,
             briefing_received=bool(briefing),
             error=react_result.error,
+            error_code=getattr(react_result, "error_code", None),
             execution_mode=execution_mode,
             tools_available=tools_available,
             tool_call_count=len(tool_calls),

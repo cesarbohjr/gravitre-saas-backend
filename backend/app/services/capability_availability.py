@@ -69,15 +69,27 @@ class Block:
     expires_at: str | None
 
 
-def load_blocks(client: Any, org_id: str, *, now: datetime | None = None) -> list[Block]:
-    """Active provider refusals for an org (expired rows and 'available' are ignored)."""
+def load_blocks(client: Any, org_id: str, *, now: datetime | None = None, vendor: str | None = None,
+                strict: bool = False) -> list[Block]:
+    """Active provider refusals for an org (expired rows and 'available' are ignored).
+
+    ``strict`` raises when the refusals cannot be read, for callers that must not
+    read a failure as "no refusals"; ``vendor`` narrows the read to one provider.
+    """
     if client is None or not org_id:
+        if strict:
+            raise RuntimeError("capability availability unreadable")
         return []
     now = now or _now()
     try:
-        rows = client.table(TABLE).select("vendor, action, state, reason, expires_at").eq("org_id", org_id).limit(500).execute().data or []
-    except Exception as exc:  # noqa: BLE001 - table absent in older environments
+        query = client.table(TABLE).select("vendor, action, state, reason, expires_at").eq("org_id", org_id)
+        if vendor is not None:
+            query = query.eq("vendor", vendor)
+        rows = query.limit(500).execute().data or []
+    except Exception as exc:  # table absent in older environments
         logger.debug("capability_availability_load_failed org_id=%s err=%s", org_id, exc)
+        if strict:
+            raise
         return []
     out = []
     for row in rows:

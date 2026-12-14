@@ -22,8 +22,24 @@ class PendingGoalStep:
     action_key: str
 
 
+_PROCESS_REVIEWER = None
+
+
+def install_process_reviewer(reviewer) -> None:
+    """The reviewer used where no request exists (unattended continuation, event and schedule alike)."""
+    global _PROCESS_REVIEWER
+    _PROCESS_REVIEWER = reviewer
+
+
+def process_reviewer():
+    return _PROCESS_REVIEWER
+
+
 def goal_recommendation_reviewer(request: Request):
-    return getattr(request.app.state, "goal_recommendation_reviewer", None)
+    """The request path's reviewer: an app-level override (tests), else the process
+    reviewer, so one installed reviewer serves manual Execute and continuation alike."""
+    override = getattr(request.app.state, "goal_recommendation_reviewer", None)
+    return override if override is not None else process_reviewer()
 
 
 async def receive_pending_recommendation(client, reviewer, target: PendingGoalStep):

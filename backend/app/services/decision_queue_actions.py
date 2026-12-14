@@ -24,7 +24,10 @@ MAX_SNOOZE = timedelta(days=7)
 MIN_SNOOZE = timedelta(minutes=5)
 #: Run parameters the platform sets; an edit keeps their stored values and can't add them.
 #: ``play`` carries the Play key and objective_id that outcome attribution reads.
-RESERVED_RUN_KEYS = frozenset({"source", "conversation_id", "label", "agent_id", "goal_id", "job_id", "play_id", "play"})
+#: ``approval_scope`` is the run's sealed write scope, gate seals included (#638 option a);
+#: ``approval_context`` is what the gate shows the approver, proposed writes included.
+RESERVED_RUN_KEYS = frozenset({"source", "conversation_id", "label", "agent_id", "goal_id", "job_id", "play_id", "play",
+                               "approval_scope", "approval_context"})
 
 
 OBJECTIVE_EDIT_REFUSAL = "Objective runs can't be edited. Reject it and update the objective plan instead."

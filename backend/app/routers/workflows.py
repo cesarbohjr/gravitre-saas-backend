@@ -598,6 +598,18 @@ def _run_step_out(s: dict, interrupted: dict[str, str] | None = None) -> dict:
     }
 
 
+def _refuse_if_not_member(exc: Exception) -> None:
+    """A user who is no longer a member of the org (e.g. revoked after their page loaded) is
+    refused with 403 before any side effect, not a 500 role failure (Front interface request 4)."""
+    from app.workflows.policy import MembershipNotFound
+
+    if isinstance(exc, MembershipNotFound):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "not_a_member", "message": "You are no longer a member of this workspace."},
+        ) from exc
+
+
 @router.get("/{workflow_id}/nodes")
 def list_workflow_nodes_route(
     workflow_id: UUID,
@@ -1473,6 +1485,7 @@ def create_workflow_version_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("version_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from e
     if not can_manage_workflow_versions(role):
@@ -1566,6 +1579,7 @@ def activate_workflow_version_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("activate_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from e
     if not can_activate_workflow_version(role):
@@ -1654,6 +1668,7 @@ def promote_workflow_version_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("promote_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from e
     if not can_promote_workflow_version(role):
@@ -1793,7 +1808,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
     if prepared_objective_scope is not None or prepared_objective_digest is not None:
         from app.services.objective_capability_binding import (
             BindingScope, CapabilityBindingRequired, compile_objective_approval_candidate,
-            _scope_for_freshservice, _stamp,
+            recheck_prepared_connector,
         )
         from app.services.objective_capability_composer import load_objective
 
@@ -1811,11 +1826,8 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             candidate = compile_objective_approval_candidate(
                 scope=scope, prepared_plan=current.get("plan") or {}, definition=definition)
             marker = candidate["definition"]["_core_objective_binding"]
-            connector = _scope_for_freshservice(client, scope, marker["arguments"]["connector_id"])
-            if ((connector.revision, connector.workspace_id, connector.client_id)
-                    != (_stamp(marker["connectorRevision"]).isoformat(),
-                        marker["providerWorkspaceId"], marker["providerClientId"])
-                    or candidate["approval_scope"]["definition_digest"] != prepared_objective_digest):
+            recheck_prepared_connector(client, scope, marker)
+            if candidate["approval_scope"]["definition_digest"] != prepared_objective_digest:
                 raise CapabilityBindingRequired("Prepared Objective approval snapshot changed")
         except CapabilityBindingRequired as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -1852,6 +1864,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
     try:
         get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("role_validation_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2403,6 +2416,7 @@ def _execute_workflow_with_context(
     try:
         get_user_role(client, org_id, actor_id)
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error("role_validation_failure org_id=%s user_id=%s error=%s stop_condition", org_id, actor_id, e)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2864,6 +2878,12 @@ async def rollback_run(
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     client = get_supabase_client(settings)
+    try:
+        # Membership is checked live before the run lookup and the audit row (Nexus M3).
+        get_user_role(client, org_id, current_user["user_id"])
+    except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from e
     run = get_run_with_steps(client, org_id, str(run_id), environment_name)
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
@@ -2897,14 +2917,16 @@ async def rollback_run(
 @router.post("/runs/{run_id}/compensate")
 async def compensate_run(
     run_id: UUID,
-    current_user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    _admin: Annotated[tuple, Depends(require_admin)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
-    """Run compensating tool actions recorded for a failed workflow run (STA-107)."""
-    if org_id is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
+    """Run compensating tool actions recorded for a failed workflow run (STA-107).
+
+    Compensations are external writes, so this takes the same authority as retry: a current
+    admin of the org, read live from membership (``require_admin``), before the run is looked up.
+    """
+    current_user, org_id = _admin
     client = get_supabase_client(settings)
     run = get_run_with_steps(client, org_id, str(run_id), environment_name)
     if not run:
@@ -2952,6 +2974,16 @@ async def approve_run(
     run_id_str = str(run_id)
     client = get_supabase_client(settings)
     require_feature(get_plan_for_org(client, org_id), "approvals")
+    # Membership first, so a revoked member cannot probe whether a run exists.
+    try:
+        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
+    except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
+        logger.error("approve_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Role validation failed",
+        ) from e
     run = get_run_with_steps(client, org_id, run_id_str, environment_name)
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
@@ -2965,14 +2997,6 @@ async def approve_run(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Run is not pending approval",
         )
-    try:
-        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
-    except PolicyResolutionError as e:
-        logger.error("approve_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Role validation failed",
-        ) from e
 
     if not has_capability(client, org_id, role, "approve_writes"):
         raise HTTPException(
@@ -3169,6 +3193,16 @@ async def reject_run(
     run_id_str = str(run_id)
     client = get_supabase_client(settings)
     require_feature(get_plan_for_org(client, org_id), "approvals")
+    # Membership first, so a revoked member cannot probe whether a run exists.
+    try:
+        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
+    except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
+        logger.error("reject_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Role validation failed",
+        ) from e
     run = get_run_with_steps(client, org_id, run_id_str, environment_name)
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
@@ -3182,14 +3216,6 @@ async def reject_run(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Run is not pending approval",
         )
-    try:
-        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
-    except PolicyResolutionError as e:
-        logger.error("reject_role_failure org_id=%s user_id=%s error=%s stop_condition", org_id, current_user["user_id"], e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Role validation failed",
-        ) from e
 
     if not has_capability(client, org_id, role, "approve_writes"):
         raise HTTPException(
@@ -3277,6 +3303,21 @@ def resume_graph_run(
     run_id_str = str(run_id)
     client = get_supabase_client(settings)
     require_feature(get_plan_for_org(client, org_id), "approvals")
+    # Membership first, so a revoked member cannot probe whether a run exists.
+    try:
+        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
+    except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
+        logger.error(
+            "resume_graph_role_failure org_id=%s user_id=%s error=%s stop_condition",
+            org_id,
+            current_user["user_id"],
+            e,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Role validation failed",
+        ) from e
     run = get_run_with_steps(client, org_id, run_id_str, environment_name)
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
@@ -3290,25 +3331,16 @@ def resume_graph_run(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Run is not awaiting in-graph approval",
         )
-    try:
-        role = widen_to_member_role(get_user_role, client, org_id, current_user["user_id"])
-    except PolicyResolutionError as e:
-        logger.error(
-            "resume_graph_role_failure org_id=%s user_id=%s error=%s stop_condition",
-            org_id,
-            current_user["user_id"],
-            e,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Role validation failed",
-        ) from e
 
     if not has_capability(client, org_id, role, "approve_writes"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=capability_denied_detail("approve_writes"),
         )
+
+    if str(body.decision or "").lower() not in {"approved", "rejected"}:
+        # Expiry is the system's alone (Nexus 7676939960, N2): it revokes an Objective's consent.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="decision must be approved or rejected")
 
     from app.workflows.execution_engine import GraphValidationError, resume_workflow_graph
 
@@ -3354,6 +3386,7 @@ def _require_graph_approval_admin(
     try:
         role = widen_to_member_role(get_user_role, client, org_id, user_id)
     except PolicyResolutionError as e:
+        _refuse_if_not_member(e)
         logger.error(
             "approval_batch_role_failure org_id=%s user_id=%s error=%s stop_condition",
             org_id,
@@ -4085,7 +4118,10 @@ def _decide_extension_approval_or_none(
     reviewer_id = str(current_user.get("user_id") or "")
     try:
         is_admin = is_org_admin_role(get_user_role(client, org_id, reviewer_id))
-    except PolicyResolutionError:
+    except PolicyResolutionError as e:
+        # A revoked member is refused, never downgraded to a non-admin reviewer (Nexus M1):
+        # as the proposer they could otherwise still run their own write.
+        _refuse_if_not_member(e)
         is_admin = False
     ctx = ToolContext(
         settings=settings, client=client, org_id=org_id, actor_id=reviewer_id, environment_name=environment_name
@@ -4834,17 +4870,22 @@ def pause_run_alias(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Run cannot be paused (status={run_status})",
         )
-    from app.services.agent_interrupt_service import request_interrupt
+    from app.services.agent_interrupt_service import PauseNotAuthorized, RunNotPausable, request_interrupt
 
-    request_interrupt(
-        client,
-        org_id=org_id,
-        target_type="workflow_run",
-        target_id=str(run_id),
-        signal="pause",
-        actor_id=user["user_id"],
-        source="ui",
-    )
+    try:
+        request_interrupt(
+            client,
+            org_id=org_id,
+            target_type="workflow_run",
+            target_id=str(run_id),
+            signal="pause",
+            actor_id=user["user_id"],
+            source="ui",
+        )
+    except PauseNotAuthorized as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except RunNotPausable as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return {"success": True, "interrupt": "pause"}
 
 
@@ -4862,12 +4903,11 @@ async def rollback_run_alias(
 @runs_router.post("/{run_id}/compensate")
 async def compensate_run_alias(
     run_id: UUID,
-    current_user: Annotated[dict, Depends(get_current_user)],
-    org_id: Annotated[str | None, Depends(get_org_context)],
+    _admin: Annotated[tuple, Depends(require_admin)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
-    return await compensate_run(run_id, current_user, org_id, environment_name, settings)
+    return await compensate_run(run_id, _admin, environment_name, settings)
 
 
 @router.get("")

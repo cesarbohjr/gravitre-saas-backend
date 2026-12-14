@@ -207,11 +207,25 @@ class WriteDispatchResult:
     reason: str | None = None
 
 
+# The commit fence's refusals (Nexus N4 gaps 1-3): no permission was granted and nothing was
+# sent, so the write is refused cleanly instead of fenced as uncertain.
+DISPATCH_DENIAL_REASONS = frozenset({
+    "approval_revoked_or_missing", "run_not_dispatchable", "authority_unresolved",
+    "role_permissions_changed", "approval_policy_tightened", "trigger_not_member",
+    "approvals_not_eligible",
+})
+
+
 def commit_run_write_dispatch(
     client: Any, *, org_id: str, run_id: str | None, idempotency_key: str,
     claim_token: str | None, claim_generation: int | None, invoke_action: str,
+    authority: Any,
 ) -> WriteDispatchResult:
     """Consume a prepared run claim exactly once, serialized with revocation.
+
+    ``authority`` (``run_dispatch_authority.DispatchAuthority``) carries the org's current
+    required approvals and the roles holding approve_writes, which the database re-checks
+    against current membership and approvals under the run lock.
 
     A missing acknowledgement, malformed result or stale claim never grants
     dispatch permission. It also cannot authorize safe-to-retry finalization.
@@ -223,6 +237,9 @@ def commit_run_write_dispatch(
             "p_org_id": org_id, "p_run_id": run_id, "p_key": idempotency_key,
             "p_claim_token": claim_token, "p_claim_generation": claim_generation,
             "p_invoke_action": invoke_action,
+            "p_required_approvals": authority.required_approvals,
+            "p_capable_roles": list(authority.capable_roles),
+            "p_role_settings": authority.role_settings,
         }).execute()
     except Exception:
         logger.warning("run_dispatch_commit_unconfirmed org_id=%s", org_id)
@@ -230,8 +247,8 @@ def commit_run_write_dispatch(
     body = res.data if isinstance(res.data, dict) else {}
     if body.get("outcome") == "committed" and type(body.get("claim_generation")) is int and body["claim_generation"] == claim_generation:
         return WriteDispatchResult("committed")
-    if body.get("outcome") == "denied" and body.get("reason") == "approval_revoked_or_missing":
-        return WriteDispatchResult("denied", "approval_revoked_or_missing")
+    if body.get("outcome") == "denied" and body.get("reason") in DISPATCH_DENIAL_REASONS:
+        return WriteDispatchResult("denied", str(body["reason"]))
     return WriteDispatchResult("uncertain", str(body.get("reason") or "dispatch_commit_unconfirmed"))
 
 

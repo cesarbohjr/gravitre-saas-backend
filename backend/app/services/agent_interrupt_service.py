@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from app.workflows.audit import write_audit_event
-from app.workflows.constants import RUN_STATUS_PAUSED
 
 TargetType = Literal["agent_job", "workflow_run", "operator_session"]
 InterruptSignal = Literal["pause", "cancel"]
@@ -13,6 +12,35 @@ InterruptSource = Literal["ui", "slack", "api"]
 
 AUDIT_INTERRUPT_REQUESTED = "agent.interrupt.requested"
 AUDIT_INTERRUPT_ACK = "agent.interrupt.acknowledged"
+
+
+class RunNotPausable(ValueError):
+    """A workflow run can be paused only while it is running (GOV-Q1)."""
+
+
+class PauseNotAuthorized(ValueError):
+    """Only an organization administrator may pause a workflow run (GOV-Q1)."""
+
+
+def actor_is_org_admin(client: Any, org_id: str, user_id: str | None) -> bool:
+    """The same rule as ``require_admin``: a platform admin or an org admin role."""
+    from app.auth.dependencies import is_org_admin_role, is_platform_admin
+
+    if not user_id:
+        return False
+    if is_platform_admin(client, user_id):
+        return True
+    rows = (
+        client.table("organization_members")
+        .select("role")
+        .eq("org_id", org_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    return bool(rows) and is_org_admin_role(str(rows[0].get("role") or "").strip().lower())
 
 
 class AgentExecutionInterrupted(Exception):
@@ -45,11 +73,13 @@ def resolve_operator_session_target(client: Any, org_id: str, session_id: str) -
     )
     if jobs:
         return "agent_job", str(jobs[0]["id"])
+    # Only a run started for this session; never another run in the organization.
     runs = (
         client.table("workflow_runs")
         .select("id, status, parameters")
         .eq("org_id", org_id)
         .eq("status", "running")
+        .eq("parameters->>operator_session_id", session_id)
         .order("created_at", desc=True)
         .limit(5)
         .execute()
@@ -58,10 +88,8 @@ def resolve_operator_session_target(client: Any, org_id: str, session_id: str) -
     )
     for run in runs:
         params = run.get("parameters") if isinstance(run.get("parameters"), dict) else {}
-        if str(params.get("operator_session_id") or "") == session_id:
+        if session_id and str(params.get("operator_session_id") or "") == session_id:
             return "workflow_run", str(run["id"])
-    if runs:
-        return "workflow_run", str(runs[0]["id"])
     return None
 
 
@@ -82,6 +110,31 @@ def request_interrupt(
         if not resolved:
             raise ValueError("No running job or workflow found for session")
         target_type, target_id = resolved
+
+    applied_eagerly = False
+    if target_type == "workflow_run" and signal == "pause":
+        # Every route (UI, alias, Slack) inherits this: pausing a run is an admin action.
+        if not actor_is_org_admin(client, org_id, actor_id):
+            raise PauseNotAuthorized("Admin role required to pause a workflow run")
+        current = (
+            client.table("workflow_runs")
+            .select("status")
+            .eq("id", target_id)
+            .eq("org_id", org_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        current_status = str((current[0] if current else {}).get("status") or "")
+        if current_status != "running":
+            raise RunNotPausable(f"Run cannot be paused (status={current_status or 'missing'})")
+        # Claim the transition before recording anything, so a refused pause writes nothing.
+        from app.workflows.repository import try_mark_run_paused
+
+        if not try_mark_run_paused(client, target_id, org_id):
+            raise RunNotPausable("Run cannot be paused (it is no longer running)")
+        applied_eagerly = True
 
     existing = (
         client.table("agent_execution_interrupts")
@@ -112,7 +165,6 @@ def request_interrupt(
     }
     inserted = client.table("agent_execution_interrupts").insert(row).execute()
     interrupt = dict(inserted.data[0]) if inserted.data else row
-    applied_eagerly = False
 
     if target_type == "agent_job":
         if signal == "cancel":
@@ -147,11 +199,6 @@ def request_interrupt(
                 ),
                 metadata={"path": "agent_interrupt", "signal": signal, "eager": True},
             )
-            applied_eagerly = True
-        elif signal == "pause":
-            from app.workflows.repository import update_run
-
-            update_run(client, target_id, status=RUN_STATUS_PAUSED)
             applied_eagerly = True
 
     write_audit_event(
@@ -197,6 +244,20 @@ def acknowledge_interrupt(client: Any, interrupt_id: str) -> None:
     ).eq("id", interrupt_id).execute()
 
 
+def _run_already_paused(client: Any, org_id: str, run_id: str) -> bool:
+    rows = (
+        client.table("workflow_runs")
+        .select("status")
+        .eq("id", run_id)
+        .eq("org_id", org_id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    return bool(rows) and str(rows[0].get("status") or "") == "paused"
+
+
 def enforce_interrupt(
     client: Any,
     org_id: str,
@@ -210,6 +271,15 @@ def enforce_interrupt(
     if not row:
         return
     signal = str(row.get("signal") or "cancel")
+    if target_type == "workflow_run" and signal == "pause" and not _run_already_paused(client, org_id, target_id):
+        # request_interrupt moves the run running -> paused only after the admin
+        # check. A pending pause row whose run was never moved there did not come
+        # through it (for example a row written directly), so it pauses nothing
+        # (GOV-Q1 #5).
+        client.table("agent_execution_interrupts").update(
+            {"status": "expired", "acknowledged_at": _now()}
+        ).eq("id", row["id"]).eq("org_id", org_id).eq("status", "pending").execute()
+        return
     acknowledge_interrupt(client, str(row["id"]))
     write_audit_event(
         client,
@@ -220,31 +290,27 @@ def enforce_interrupt(
         resource_id=target_id,
         metadata={"signal": signal, "interruptId": str(row["id"])},
     )
-    if target_type == "workflow_run":
-        if signal == "pause":
-            # Non-terminal: repository update_run mirrors to contract runs.
-            from app.workflows.repository import update_run
+    # A workflow pause was already applied by request_interrupt's conditional claim;
+    # the worker writes no status for it (GOV-Q1 #7).
+    if target_type == "workflow_run" and signal != "pause":
+        from app.services.execution_outcome import VerifiedOutputRef, finalize_execution_outcome
 
-            update_run(client, target_id, status=RUN_STATUS_PAUSED)
-        else:
-            from app.services.execution_outcome import VerifiedOutputRef, finalize_execution_outcome
-
-            finalize_execution_outcome(
-                client,
-                org_id=org_id,
-                status="cancelled",
-                source="api",
-                actor_id=actor_id,
-                run_id=target_id,
-                error_summary="Interrupted by operator",
-                verified_output=VerifiedOutputRef(
-                    summary="Interrupted by operator",
-                    result_url=f"/runs/{target_id}",
-                    entity_type="workflow_run",
-                    entity_id=target_id,
-                ),
-                metadata={"path": "agent_interrupt", "signal": signal},
-            )
+        finalize_execution_outcome(
+            client,
+            org_id=org_id,
+            status="cancelled",
+            source="api",
+            actor_id=actor_id,
+            run_id=target_id,
+            error_summary="Interrupted by operator",
+            verified_output=VerifiedOutputRef(
+                summary="Interrupted by operator",
+                result_url=f"/runs/{target_id}",
+                entity_type="workflow_run",
+                entity_id=target_id,
+            ),
+            metadata={"path": "agent_interrupt", "signal": signal},
+        )
     raise AgentExecutionInterrupted(signal, target_type, target_id)  # type: ignore[arg-type]
 
 

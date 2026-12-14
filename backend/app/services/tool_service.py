@@ -1,6 +1,7 @@
 """Unified tool invocation for agents and workflows (STA-10)."""
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from typing import Any
@@ -5048,6 +5049,9 @@ def registered_actions_fingerprint() -> tuple[object, int, int]:
     return (_TOOL_REGISTRY, len(_TOOL_REGISTRY), len(list_partner_actions()))
 
 
+logger = logging.getLogger(__name__)
+
+
 def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id, audit_unconfirmed=True):
     """One canonical finalizer for provider responses, including bound readbacks."""
     from app.services.write_invoke_idempotency import finalize_write_invoke
@@ -5070,6 +5074,50 @@ def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id,
             error_message="The write could not be verified or durably settled. Reconcile before any retry.",
         )
     return result
+
+
+def _write_takes_claim(ctx: ToolContext, action: str, *, run_dispatch_required: bool) -> bool:
+    """A run-dispatch write always takes its claim; another write only with the flag on."""
+    return run_dispatch_required or (
+        _is_write_invoke(action) and bool(getattr(ctx.settings, "write_invoke_idempotency_enabled", False))
+    )
+
+
+def _log_would_claim(ctx: ToolContext, action: str) -> None:
+    """Measurement only (N4 gap 7, owner decision): a write that would take an idempotency claim
+    if ``write_invoke_idempotency_enabled`` were on. Identifiers only, no payload; no behaviour.
+
+    The count is an upper bound: the log is written before later refusals (approval scope,
+    the queued-write refusal, provider errors), so some logged writes never reach a provider."""
+    logger.info(
+        "write_idempotency_would_claim org_id=%s action=%s run_id=%s",
+        getattr(ctx, "org_id", None), action, getattr(ctx, "run_id", None),
+    )
+
+
+def _resolve_dispatch_connector(ctx: ToolContext, action: str, params: dict[str, Any]) -> str | None:
+    """The connector a governed run write will dispatch on: the explicit one, else the org's usable
+    connector for the action's system in the run's environment (as the executors resolve it).
+
+    The connector is a routing key outside the approval seal; it is always one of the org's own
+    rows. A failed lookup resolves nothing, so the write is refused before it is claimed.
+    """
+    explicit = params.get("connector_id") or ctx.connector_id
+    if explicit:
+        return str(explicit)
+    vendor = str(action or "").split(".", 1)[0].strip().lower()
+    if not vendor or not ctx.client or not ctx.org_id:
+        return None
+    try:
+        from app.connectors import repository as connector_repository
+
+        conn = connector_repository.get_connector_by_type(
+            ctx.client, ctx.org_id, vendor, environment_name=ctx.environment_name
+        )
+    except Exception:
+        logger.warning("dispatch_connector_lookup_failed action=%s", action, exc_info=True)
+        return None
+    return str(conn["id"]) if isinstance(conn, dict) and conn.get("id") else None
 
 
 def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = None) -> NormalizedResult:
@@ -5349,6 +5397,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 run_parameters=params_raw,
                 definition=definition if isinstance(definition, dict) else None,
                 invoke_params={**(params if isinstance(params, dict) else {}), **({"connector_id": cid} if cid else {})},
+                step_id=str(ctx.step_id) if getattr(ctx, "step_id", None) else None,
+                seal_backed=_gate_seal_backed(ctx),
             )
             if scope_block is not None:
                 raise ToolValidationError(
@@ -5377,9 +5427,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     ):
         raise ToolValidationError("Prepared Objective requires observed step lineage", code="prepared_lineage_required")
     run_dispatch_committed = False
-    idempotency_enabled = run_dispatch_required or (
-        _is_write_invoke(action) and bool(getattr(ctx.settings, "write_invoke_idempotency_enabled", False))
-    )
+    idempotency_enabled = _write_takes_claim(ctx, action, run_dispatch_required=run_dispatch_required)
+    if not idempotency_enabled and _is_write_invoke(action):
+        _log_would_claim(ctx, action)
     if idempotency_enabled:
         from app.services.write_invoke_idempotency import (
             WriteIdempotencyUnavailable,
@@ -5388,6 +5438,22 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             inject_provider_idempotency,
         )
 
+        dispatch_connector_id: str | None = None
+        if run_dispatch_required:
+            # S2 3c: the connector this write dispatches on is resolved once, before anything is
+            # claimed, and the recovery context and the provider call both use it.
+            dispatch_connector_id = _resolve_dispatch_connector(ctx, action, params)
+            if not dispatch_connector_id:
+                from app.services.write_connector_readiness import (
+                    assert_write_connector_ready,
+                )
+
+                assert_write_connector_ready(ctx, action, params)  # a known disconnect says so
+                raise WriteIdempotencyUnavailable(
+                    "No connector resolves for this write in the run's environment; nothing was claimed or sent",
+                    code="write_connector_unresolved",
+                )
+            cid = dispatch_connector_id
         write_idempotency_key, write_logical_action_id = build_write_idempotency_key(ctx, action, params)
         if run_dispatch_required:
             from app.services.write_invoke_idempotency import claim_approved_autonomous_write
@@ -5461,15 +5527,16 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 code="write_idempotency_unavailable",
             )
         write_claim_token = claim.claim_token
-        if run_dispatch_required and prepared_binding is None:
+        # A sealed Freshservice Objective write (binding v1) binds its context, with the approved
+        # measurement source, after the provider re-verification below; every other run write here.
+        if run_dispatch_required and (prepared_binding is None or prepared_binding.get("version") == 2):
             from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
             from app.services.write_invoke_idempotency import bind_write_recovery_context
-            recovery_connector_id = str(params.get("connector_id") or ctx.connector_id or "")
             if not bind_write_recovery_context(
                 ctx.client, org_id=ctx.org_id,
                 idempotency_key=write_idempotency_key,
                 claim_token=write_claim_token, invoke_action=action,
-                connector_id=recovery_connector_id,
+                connector_id=dispatch_connector_id or "",
                 original_args={key: value for key, value in params.items() if key != RECEIPT_SOURCE_ARG},
             ):
                 # Nothing has crossed the provider boundary. Release only the
@@ -5494,6 +5561,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     "Durable recovery context unavailable; refusing provider dispatch",
                     code="write_idempotency_unavailable",
                 )
+            if not params.get("connector_id"):
+                # The provider call uses the connector the recovery context was bound to.
+                params = {**params, "connector_id": dispatch_connector_id}
         params = inject_provider_idempotency(params, write_idempotency_key)
 
     # Last stop check before the provider call, and the record a cancelled
@@ -5525,46 +5595,78 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 if prepared_binding is not None:
                     # A sealed Objective write is re-verified against the provider
                     # before dispatch commits: a refusal here sends nothing.
-                    from app.services.managed_service_desk_tools import (
-                        FRESHSERVICE_STATUS_WRITE,
-                        verify_freshservice_write_binding,
-                    )
-
-                    if action != FRESHSERVICE_STATUS_WRITE or prepared_binding.get("action") != action:
+                    if prepared_binding.get("action") != action:
                         raise ToolValidationError("This write is not the sealed Objective write",
                                                   code="prepared_binding_action_mismatch")
-                    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, measurement_source
-                    from app.services.write_invoke_idempotency import bind_write_recovery_context
+                    if prepared_binding.get("version") == 2:
+                        # Connector-neutral binding (D08): checked through its capability contract. Its
+                        # recovery context was bound with every other run write, before this check.
+                        from app.services.objective_capability_binding import (
+                            verify_governed_write_before_dispatch,
+                        )
 
-                    verified = verify_freshservice_write_binding(ctx, params, prepared_binding)
-                    source = measurement_source({
-                        "connector_id": verified["connector_id"], "environment": ctx.environment_name,
-                        "account": verified["account"], "record_id": verified["ticket_id"],
-                    })
-                    # Store observed provenance on this fenced receipt, not in the provider arguments.
-                    # This remains available even if the worker dies after the write.
-                    if source is None or not bind_write_recovery_context(
-                        ctx.client, org_id=ctx.org_id, idempotency_key=write_idempotency_key,
-                        claim_token=write_claim_token, invoke_action=action, connector_id=source["connector_id"],
-                        original_args={**params, RECEIPT_SOURCE_ARG: source},
-                    ):
-                        raise WriteIdempotencyUnavailable("Approved measurement source could not be bound before dispatch")
+                        verify_governed_write_before_dispatch(ctx, params, prepared_binding)
+                    else:
+                        from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, measurement_source
+                        from app.services.managed_service_desk_tools import (
+                            FRESHSERVICE_STATUS_WRITE,
+                            verify_freshservice_write_binding,
+                        )
+                        from app.services.write_invoke_idempotency import bind_write_recovery_context
+
+                        if action != FRESHSERVICE_STATUS_WRITE:
+                            raise ToolValidationError("This write is not the sealed Objective write",
+                                                      code="prepared_binding_action_mismatch")
+                        verified = verify_freshservice_write_binding(ctx, params, prepared_binding)
+                        source = measurement_source({
+                            "connector_id": verified["connector_id"], "environment": ctx.environment_name,
+                            "account": verified["account"], "record_id": verified["ticket_id"],
+                        })
+                        # Store observed provenance on this fenced receipt, not in the provider arguments.
+                        # This remains available even if the worker dies after the write.
+                        if source is None or not bind_write_recovery_context(
+                            ctx.client, org_id=ctx.org_id, idempotency_key=write_idempotency_key,
+                            claim_token=write_claim_token, invoke_action=action, connector_id=source["connector_id"],
+                            original_args={**params, RECEIPT_SOURCE_ARG: source},
+                        ):
+                            raise WriteIdempotencyUnavailable(
+                                "Approved measurement source could not be bound before dispatch")
                 # The local connector token is admission, not delivery: take it
                 # before the commit so a decline cannot strand a never-sent write
                 # as uncertain behind the committed-dispatch fence.
                 from app.services.managed_service_desk_tools import admit_write_before_dispatch
                 from app.services.write_invoke_idempotency import commit_run_write_dispatch
 
+                # A connector known to be disconnected is an ordinary refusal here, before the
+                # commit; after it, the credential fetch would fence the claim uncertain (N4 gap 9).
+                from app.services.write_connector_readiness import assert_write_connector_ready
+
+                assert_write_connector_ready(ctx, action, params)
                 admit_write_before_dispatch(ctx, action, params, executor)
+                # Current policy and approve-capable roles, re-checked by the commit under the
+                # run lock with membership, approvals and run status (Nexus N4 gaps 1-3).
+                from app.services.run_dispatch_authority import (
+                    DispatchAuthorityUnresolved,
+                    current_dispatch_authority,
+                )
+
+                try:
+                    authority = current_dispatch_authority(ctx.client, str(ctx.org_id), str(ctx.run_id))
+                except DispatchAuthorityUnresolved as exc:
+                    raise ToolValidationError(
+                        "The run's current approval policy could not be checked; nothing was sent",
+                        code="workflow_approval_invalid",
+                    ) from exc
                 dispatch = commit_run_write_dispatch(
                     ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,
                     idempotency_key=write_idempotency_key,
                     claim_token=write_claim_token, claim_generation=claim.claim_generation,
-                    invoke_action=action,
+                    invoke_action=action, authority=authority,
                 )
                 if dispatch.outcome == "denied":
                     raise ToolValidationError(
-                        "Workflow approval revoked before dispatch commitment",
+                        "Workflow approval no longer authorizes this write; nothing was sent "
+                        f"({dispatch.reason})",
                         code="workflow_approval_invalid",
                     )
                 if dispatch.outcome != "committed":
@@ -5863,6 +5965,13 @@ _DOLLAR_STEP_FALLBACKS: dict[str, list[tuple[str, list[str]]]] = {
 }
 
 
+# A declared ``from_step`` records source and the named steps it may fall back to when empty.
+# Apollo contacts search returns ``contacts``, not ``records``; packs bound to it read people.
+_FROM_STEP_RECORD_FALLBACKS: dict[str, tuple[str, ...]] = {
+    "apollo_contacts_search": ("apollo_people_search",),
+}
+
+
 def _dig_step_path(step_outputs: dict[str, Any] | None, step_id: str, path: list[str]) -> Any:
     output = (step_outputs or {}).get(step_id) or {}
     value: Any = output
@@ -5879,28 +5988,6 @@ def _nonempty_records(value: Any) -> list[Any] | None:
     return None
 
 
-def _scan_step_outputs_for_records(step_outputs: dict[str, Any] | None) -> list[Any] | None:
-    """Prefer the richest non-empty records list from completed step outputs."""
-    if not step_outputs:
-        return None
-    preferred_keys = ("enriched_records", "clay_records", "records")
-    # Later steps first (dict insertion order ≈ execution order).
-    for output in reversed(list(step_outputs.values())):
-        if not isinstance(output, dict):
-            continue
-        for key in preferred_keys:
-            found = _nonempty_records(output.get(key))
-            if found:
-                return found
-        nested = output.get("data") if isinstance(output.get("data"), dict) else None
-        if nested:
-            for key in preferred_keys:
-                found = _nonempty_records(nested.get(key))
-                if found:
-                    return found
-    return None
-
-
 def _resolve_dollar_alias(
     name: str,
     parameters: dict[str, Any],
@@ -5912,7 +5999,7 @@ def _resolve_dollar_alias(
             nonempty = _nonempty_records(direct)
             if nonempty is not None:
                 return nonempty
-            # Empty list → keep scanning fallbacks.
+            # Empty list → try the named fallback steps below.
         else:
             return direct
     for step_id, path in _DOLLAR_STEP_FALLBACKS.get(name, []):
@@ -5923,8 +6010,7 @@ def _resolve_dollar_alias(
                 return nonempty
         elif value is not None and value != "":
             return value
-    if name.endswith("records") or name == "records":
-        return _scan_step_outputs_for_records(step_outputs)
+    # Only the named sources above: never whatever other step produced records (Nexus 7679960849).
     return None
 
 
@@ -5937,16 +6023,14 @@ def _resolve_param_source(
         step_id = str(spec["from_step"])
         path = spec.get("path") or []
         value = _dig_step_path(step_outputs, step_id, path)
-        # Empty records from contacts search → fall through to people / push outputs.
         path_tail = str(path[-1]).lower() if path else ""
-        if path_tail in {"records", "enriched_records", "clay_records"}:
-            nonempty = _nonempty_records(value)
-            if nonempty is not None:
-                return nonempty
-            scanned = _scan_step_outputs_for_records(step_outputs)
-            if scanned is not None:
-                return scanned
-            return value
+        if path_tail in {"records", "enriched_records", "clay_records"} and _nonempty_records(value) is None:
+            # An empty declared records source falls back only to the named steps listed for it,
+            # never to whatever other step produced records (Nexus 7676533747, item 6).
+            for fallback_step in _FROM_STEP_RECORD_FALLBACKS.get(step_id, ()):
+                nonempty = _nonempty_records(_dig_step_path(step_outputs, fallback_step, path))
+                if nonempty is not None:
+                    return nonempty
         return value
     if isinstance(spec, str) and spec.startswith("$"):
         return _resolve_dollar_alias(spec[1:], parameters, step_outputs)
@@ -6002,14 +6086,16 @@ def params_for_step(
             resolved = _resolve_param_source(spec, parameters, step_outputs)
             if resolved is not None and resolved != "":
                 params[key] = resolved
-        # Safety net: clay.crm.sync / clay.leads.push with unbound records.
+        # Safety net for the Clay output *read* only: with unbound records it takes them from the
+        # named record steps (``$records`` fallbacks), never from any step (Nexus 7679960849).
+        # Write actions take records only from a source the Play binds (Nexus ruling on ea923fae7).
         action = str(cfg.get("action") or cfg.get("tool_action") or "")
-        if action in {"clay.crm.sync", "clay.leads.push", "clay.enrichments.request", "clay.workflows.output.get"}:
+        if action == "clay.workflows.output.get":
             existing = params.get("records")
             if not _nonempty_records(existing):
-                scanned = _scan_step_outputs_for_records(step_outputs)
-                if scanned is not None:
-                    params["records"] = scanned
+                named = _resolve_dollar_alias("records", {}, step_outputs)
+                if named is not None:
+                    params["records"] = named
     if step_type == "slack_post_message":
         msg_key = cfg.get("message_input_key", "message")
         message = parameters.get(msg_key, parameters.get("message", ""))
@@ -6030,3 +6116,13 @@ def params_for_step(
         params["path"] = cfg.get("path")
         params["headers"] = cfg.get("headers") or {}
     return params
+
+
+def _gate_seal_backed(ctx: ToolContext):
+    """The F1b provenance check for gate seals: the gate's current decision carries it, unspent."""
+    from app.services.gate_write_seal import gate_seal_is_current
+
+    def backed(seal: dict[str, Any]) -> bool:
+        return gate_seal_is_current(ctx.client, str(ctx.org_id or ""), str(ctx.run_id or ""), seal)
+
+    return backed

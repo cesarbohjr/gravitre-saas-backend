@@ -15,6 +15,7 @@ from app.outcome_packs.builders import (
     dashboard,
     play,
     runtime_profile_actions,
+    selected,
     tool_step,
 )
 
@@ -179,7 +180,7 @@ KPIS: list[dict[str, Any]] = [
         "source_record_type": "deal",
         "verification_recipe": "crm-deal-progress",
         "evidence_strategy": "Re-read the deal and resolve its stage outcome from pipeline metadata.",
-        "synonyms": ["opportunities", "deals created", "new deals", "opps"],
+        "synonyms": ["opportunities", "deals created", "new deals", "opps", "sales opportunities"],
     },
     {
         "key": "qualified_pipeline_value",
@@ -195,7 +196,7 @@ KPIS: list[dict[str, Any]] = [
         "source_record_type": "deal",
         "verification_recipe": "crm-deal-progress",
         "evidence_strategy": "Sum the CRM deal amount; deals without an amount are reported, never counted as zero.",
-        "synonyms": ["pipeline", "pipeline value", "qualified pipeline", "pipeline generated"],
+        "synonyms": ["pipeline", "pipeline value", "qualified pipeline", "pipeline generated", "sales pipeline"],
     },
     {
         "key": "meeting_to_opportunity_conversion",
@@ -240,7 +241,8 @@ KPIS: list[dict[str, Any]] = [
         "source_record_type": "deal",
         "verification_recipe": "crm-deal-progress",
         "evidence_strategy": "Sum CRM amount on deals whose stage resolves to closed won.",
-        "synonyms": ["revenue", "won revenue", "closed revenue", "bookings", "new revenue"],
+        "synonyms": ["revenue", "won revenue", "closed revenue", "bookings", "new revenue",
+                     "sales", "total sales", "sales revenue", "closed sales"],
     },
     {
         "key": "opportunity_to_won_conversion",
@@ -613,6 +615,7 @@ PLAYS: list[dict[str, Any]] = [
                 "Read meeting context",
                 "capability.crm.meeting.read",
                 param_sources={"contact_id": "$CONTACT_ID"},
+                require_records=True,
             ),
         ],
         action_steps_after=[
@@ -621,9 +624,10 @@ PLAYS: list[dict[str, Any]] = [
                 "create-opportunity",
                 "Create the opportunity",
                 "capability.crm.deal.create",
-                param_sources={"properties": "$DEAL_PROPERTIES"},
+                param_sources={"properties": selected("meeting-to-opportunity-analyze", "properties")},
             ),
         ],
+        select=["properties"],
         capability_groups=[["crm.meeting.read"], ["crm.deal.create"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
         write_actions=[{"capability": "crm.deal.create", "approval": "always"}],
@@ -647,6 +651,7 @@ PLAYS: list[dict[str, Any]] = [
                 "Read open pipeline",
                 "capability.crm.pipeline.read",
                 param_sources={"max_records": 2000},
+                require_records=True,
             ),
         ],
         action_steps_after=[
@@ -655,9 +660,12 @@ PLAYS: list[dict[str, Any]] = [
                 "advance-deal",
                 "Advance the deal",
                 "capability.crm.deal.update",
-                param_sources={"deal_id": "$DEAL_ID", "properties": "$DEAL_PROPERTIES"},
+                param_sources={"deal_id": selected("pipeline-progression-analyze", "deal_id"),
+                               "properties": selected("pipeline-progression-analyze", "properties")},
             ),
         ],
+        select=["deal_id", "properties"],
+        select_members={"deal_id": "read-pipeline"},
         capability_groups=[["crm.pipeline.read"], ["crm.deal.update"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],

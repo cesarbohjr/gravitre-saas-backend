@@ -50,6 +50,10 @@ class RunPlayRequest(BaseModel):
     # business entity. Both are checked against the org; needs work_loop_links_enabled.
     work_object_id: str | None = Field(default=None, alias="workObjectId", max_length=64)
     business_entity_id: str | None = Field(default=None, alias="businessEntityId", max_length=64)
+    # Lineage carried into the run and its governed receipt. Accepted only on an
+    # Objective execution, where Core's claim fixes the plan revision.
+    plan_revision_id: str | None = Field(default=None, alias="planRevisionId", max_length=36)
+    decision_id: str | None = Field(default=None, alias="decisionId", max_length=36)
 
     model_config = {"populate_by_name": True}
 
@@ -498,6 +502,144 @@ async def run_play(
     return await _run_play(play_key, body, member, environment_name, settings)
 
 
+def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | None, play_key: str = "") -> dict[str, str]:
+    """Plan revision and decision ids for this run, or a refusal.
+
+    Only an Objective execution carries them, so a manual Play run cannot attach
+    credit lineage to itself. The plan revision is the one Core's claim fixed; a
+    different value is refused. The decision id is derived on the server from the
+    claim and this Play's step key; a client may only name that same value.
+    """
+    from uuid import UUID
+
+    from app.services.objective_decision_lineage import (
+        UNRESOLVED_DETAIL,
+        plan_decision_id,
+    )
+
+    supplied = {"plan_revision_id": body.plan_revision_id, "decision_id": body.decision_id}
+    if objective_claim is None:
+        if any(value is not None for value in supplied.values()):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Plan and decision ids are accepted only on Objective execution")
+        return {}
+    for value in supplied.values():
+        try:
+            if value is not None and str(UUID(value)) != value:
+                raise ValueError
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Plan and decision ids must be canonical UUIDs") from exc
+    if body.plan_revision_id is not None and body.plan_revision_id != objective_claim.revision:
+        raise ObjectiveClaimConflict("Plan revision does not match the Objective claim")
+    derived = plan_decision_id(org_id=objective_claim.org_id, objective_id=objective_claim.objective_id,
+                               revision_id=objective_claim.revision, step_key=play_key)
+    if body.decision_id is not None and body.decision_id != derived:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
+    return {"plan_revision_id": objective_claim.revision, "decision_id": derived}
+
+
+def objective_workflow_definition(client: Any, *, org_id: str, workflow_id: str, workflow: dict[str, Any],
+                                  environment_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The active definition an Objective run executes, and the parameters it starts with.
+
+    An Objective run starts with no caller parameters, so every runtime input the
+    definition binds must come from the workflow itself (``_require_objective_workflow_inputs``).
+    """
+    from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
+    from app.workflows.definition_resolver import resolve_executable_definition
+    from app.workflows.repository import get_active_workflow_version
+
+    active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
+    if not active or not active.get("definition"):
+        raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
+    definition = resolve_executable_definition(client, org_id, workflow_id, active["definition"], environment_name)
+    parameters = enrich_vertical_workflow_parameters(
+        org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
+    )
+    return definition, parameters
+
+
+def play_start_preflight(client: Any, settings: Settings, *, org_id: str, environment_name: str, play: Any,
+                         installation: dict[str, Any], require_active_definition: bool = False,
+                         require_objective_inputs: bool = False,
+                         require_evidence_read: bool = False) -> list[dict[str, Any]]:
+    """Every check a Play run must pass before any workflow starts; raises the refusal.
+
+    The one definition of "startable": ``_run_play`` calls it, and so does Core
+    before it stores unattended consent, so the two cannot disagree. Returns the
+    Play's workflow bindings. ``require_objective_inputs`` adds the Objective run's
+    own input check on the unprepared definition, which ``_run_play`` applies in its
+    loop after any prepared-binding compile. ``require_evidence_read`` (with it) also
+    requires that the definition's first write follows a read that stops the run when
+    it returns no records; Core's auto-confirm asks for it (owner decision 2, #638).
+    """
+    mode = str(installation.get("operating_mode") or "OBSERVE")
+    if mode not in {"ACT WITH APPROVAL", "ACT WITHIN POLICY"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This operating mode does not permit external actions. Choose an action mode after readiness is satisfied.",
+        )
+
+    connected = connected_vendors(client, org_id, environment_name)
+    readiness = resolve_play_readiness(
+        play,
+        connected_vendors=connected,
+        client=client,
+        org_id=org_id,
+        policy_authorized_actions=set(),
+        observed_signals=_observed_signals(settings, client, org_id),
+    )
+    if mode == "ACT WITH APPROVAL" and not readiness.act_with_approval_ready:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Play is not ready to act with approval")
+    if mode == "ACT WITHIN POLICY":
+        # Slice 4 deliberately fails closed until effective action-level policy
+        # authorization can be proven for this concrete execution context.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Act within policy requires effective runtime action authorization and is not available for this Play run yet.",
+        )
+
+    bindings = list_play_workflow_bindings(client, org_id, play.key)
+    if not bindings:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No workflows are linked to this Play")
+    for binding in bindings:
+        workflow_id = str(binding.get("workflowId") or "")
+        workflow = get_workflow_def(client, org_id, workflow_id)
+        if not workflow:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Linked workflow {workflow_id} no longer exists")
+        try:
+            required_approvals, _roles = resolve_policy(client, org_id, workflow_id, "execute")
+        except PolicyResolutionError as exc:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Workflow policy resolution failed") from exc
+        if required_approvals < 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Linked workflow {workflow_id} must require approval before this Play can run in Act with approval mode",
+            )
+        if require_objective_inputs:
+            from app.routers.workflows import _require_objective_workflow_inputs
+
+            definition, parameters = objective_workflow_definition(
+                client, org_id=org_id, workflow_id=workflow_id, workflow=workflow, environment_name=environment_name)
+            _require_objective_workflow_inputs(definition, parameters)
+            if require_evidence_read:
+                from app.services.objective_baseline import first_write_follows_evidence_read
+
+                if not first_write_follows_evidence_read(definition):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={"code": "objective_evidence_read_required", "workflowId": workflow_id},
+                    )
+        elif require_active_definition:
+            from app.workflows.repository import get_active_workflow_version
+
+            active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
+            if not active or not active.get("definition"):
+                raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
+    return bindings
+
+
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
                     objective_claim: ObjectivePlayClaim | None = None, reviewer=None, prepared_revision: str | None = None) -> dict[str, Any]:
@@ -515,6 +657,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         return {"playRunId": row["id"], "status": row.get("status"),
                 "objectiveReplay": True, "executionAuthority": "canonical_workflow_runtime"}
 
+    lineage = _run_lineage(body, objective_claim, play_key)
     if objective_claim is not None:
         if (objective_claim.org_id != org_id or objective_claim.actor_id != user.get("user_id")
                 or objective_claim.objective_id != body.objective_id
@@ -548,34 +691,9 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         raise HTTPException(status_code=code, detail=str(exc)) from exc
     work_object_id = str(work_object["id"]) if work_object else None
     mode = str(installation.get("operating_mode") or "OBSERVE")
-    if mode not in {"ACT WITH APPROVAL", "ACT WITHIN POLICY"}:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="This operating mode does not permit external actions. Choose an action mode after readiness is satisfied.",
-        )
-
-    connected = connected_vendors(client, org_id, environment_name)
-    readiness = resolve_play_readiness(
-        play,
-        connected_vendors=connected,
-        client=client,
-        org_id=org_id,
-        policy_authorized_actions=set(),
-        observed_signals=_observed_signals(settings, client, org_id),
-    )
-    if mode == "ACT WITH APPROVAL" and not readiness.act_with_approval_ready:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Play is not ready to act with approval")
-    if mode == "ACT WITHIN POLICY":
-        # Slice 4 deliberately fails closed until effective action-level policy
-        # authorization can be proven for this concrete execution context.
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Act within policy requires effective runtime action authorization and is not available for this Play run yet.",
-        )
-
-    bindings = list_play_workflow_bindings(client, org_id, play.key)
-    if not bindings:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No workflows are linked to this Play")
+    bindings = play_start_preflight(client, settings, org_id=org_id, environment_name=environment_name,
+                                    play=play, installation=installation,
+                                    require_active_definition=objective_claim is not None)
 
     prepared_kwargs = {}
     if prepared_revision is not None and (objective_claim is None or len(bindings) != 1
@@ -601,19 +719,9 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
 
         if objective_claim is not None:
             from app.routers.workflows import _require_objective_workflow_inputs
-            from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
-            from app.workflows.definition_resolver import resolve_executable_definition
-            from app.workflows.repository import get_active_workflow_version
 
-            active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
-            if not active or not active.get("definition"):
-                raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
-            definition = resolve_executable_definition(
-                client, org_id, workflow_id, active["definition"], environment_name
-            )
-            parameters = enrich_vertical_workflow_parameters(
-                org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
-            )
+            definition, parameters = objective_workflow_definition(
+                client, org_id=org_id, workflow_id=workflow_id, workflow=workflow, environment_name=environment_name)
             if prepared_revision is not None:
                 from app.services.objective_capability_binding import (
                     BindingScope, CapabilityBindingRequired, compile_objective_approval_candidate,
@@ -657,6 +765,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
     if objective_claim is not None:
         play_row["metadata"]["objective_id"] = objective_claim.objective_id
         play_row["metadata"]["objective_execution"] = objective_claim.marker()
+        play_row["metadata"].update(lineage)
         prior = reserve_objective_play(client, play_row, objective_claim)
         if prior is not None:
             return replay(prior)
@@ -683,6 +792,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                             "operating_mode": mode,
                             "execution_authority": "canonical_workflow_runtime",
                             "objective_id": body.objective_id,
+                            **lineage,
                             "capability_vendors": dict(body.capability_vendors or {}),
                             **({"work_object_id": work_object_id} if work_object_id else {}),
                             **({"business_entity_id": business_entity_id} if business_entity_id else {}),

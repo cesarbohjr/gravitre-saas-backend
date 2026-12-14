@@ -10,7 +10,13 @@ from app.core.db import shared_service_client
 
 from app.auth.dependencies import get_current_user, get_org_context
 from app.config import Settings, get_settings
-from app.services.agent_interrupt_service import request_interrupt
+from app.services.agent_interrupt_service import (
+    PauseNotAuthorized,
+    RunNotPausable,
+    actor_is_org_admin,
+    request_interrupt,
+    resolve_operator_session_target,
+)
 
 router = APIRouter(prefix="/api/agent-interrupts", tags=["agent-interrupts"])
 
@@ -46,16 +52,33 @@ def create_interrupt(
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
     client = shared_service_client(settings, create_client)
+    target_type, target_id = body.target_type, body.target_id
+    if body.signal == "pause" and target_type == "operator_session":
+        resolved = resolve_operator_session_target(client, org_id, target_id)
+        if not resolved:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No running job or workflow found for session")
+        target_type, target_id = resolved
+    # GOV-Q1: pausing a workflow run needs the same authority as /runs/{id}/pause.
+    if (
+        body.signal == "pause"
+        and target_type == "workflow_run"
+        and not actor_is_org_admin(client, org_id, str(current_user.get("user_id") or ""))
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required")
     try:
         row = request_interrupt(
             client,
             org_id=org_id,
-            target_type=body.target_type,
-            target_id=body.target_id,
+            target_type=target_type,
+            target_id=target_id,
             signal=body.signal,
             actor_id=current_user.get("user_id"),
             source="ui",
         )
+    except PauseNotAuthorized as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except RunNotPausable as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return {"interrupt": _public(row)}

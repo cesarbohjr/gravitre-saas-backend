@@ -5,31 +5,52 @@ commits it but before an acknowledgement. Restart uses a fresh worker with the
 same durable PostgreSQL ledger. External provider adapter is a test HTTP fixture.
 """
 from __future__ import annotations
-from contextlib import ExitStack
+
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
 import urllib.request
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
-from tests.db.pg_harness import PG_BIN, MIGRATIONS, pg_cluster, requires_pg
-from tests.db.test_autonomous_atomic_approval_pg import BOOT, RUN, ORG_A
-from tests.db.test_autonomous_independent_write_pg import IndependentFixture
-from tests.db.test_autonomous_atomic_approval_pg import AUTH_ROLE_SQL, CONTEXT
+
 from app.services.tool_types import NormalizedResult
+from tests.db.dispatch_authority_fixture import AUTHORITY_SQL, FENCE, FIXTURE_AUTHORITY
+from tests.db.pg_harness import MIGRATIONS, PG_BIN, pg_cluster, requires_pg
+from tests.db.test_autonomous_atomic_approval_pg import (
+    AUTH_ROLE_SQL,
+    BOOT,
+    CONTEXT,
+    ORG_A,
+    RUN,
+)
+from tests.db.test_autonomous_independent_write_pg import IndependentFixture
 
 pytestmark = requires_pg
 AUDIT = Path(os.environ.get("AUTONOMOUS_WRITE_AUDIT_PATH", "/tmp/autonomous-write-audit")).parent / "full-dispatcher"
 MIGRATION = MIGRATIONS / "20261016032018_write_invoke_idempotency.sql"
 GRANTS = MIGRATIONS / "20261016032029_write_invoke_idempotency_grants.sql"
 ATOMIC = MIGRATIONS / "20261102095000_autonomous_atomic_write_claim.sql"
-DISPATCH = MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql"
 ACTION = "hubspot.contacts.update"
+class _DispatchSql:
+    """The dispatch commit as it ships: 20261128150000 then the N4 fence (20261213150000).
+
+    PL/pgSQL resolves tables when the function runs, so the fence applies here; the authority
+    rows it reads (``AUTHORITY_SQL``) go at the end of each cluster, after the harness's schema.
+    """
+
+    path = MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql"
+
+    def read_text(self) -> str:
+        return f"{self.path.read_text()}\n{FENCE.read_text()}"
+
+
+DISPATCH = _DispatchSql()
 
 
 class SqlRpc:
@@ -51,9 +72,15 @@ class SqlRpc:
             expr = f"public.claim_approved_autonomous_write({val(keys[0])}::uuid,{val(keys[1])}::uuid,{val(keys[2])},{val(keys[3])},{val(keys[4])},{val(keys[5])}::integer)"
         elif self.name == "commit_run_write_dispatch":
             keys = ["p_org_id", "p_run_id", "p_key", "p_claim_token", "p_claim_generation", "p_invoke_action"]
+            roles = a.get("p_capable_roles")
+            roles_sql = "NULL" if roles is None else "ARRAY[" + ",".join(
+                "'" + str(r).replace("'", "''") + "'" for r in roles) + "]::text[]"
+            settings = a.get("p_role_settings")
+            settings_sql = "NULL" if settings is None else "'" + json.dumps(settings).replace("'", "''") + "'::jsonb"
             expr = (
                 f"public.commit_run_write_dispatch({val(keys[0])}::uuid,{val(keys[1])}::uuid,"
-                f"{val(keys[2])},{val(keys[3])}::uuid,{val(keys[4])}::bigint,{val(keys[5])})"
+                f"{val(keys[2])},{val(keys[3])}::uuid,{val(keys[4])}::bigint,{val(keys[5])},"
+                f"{val('p_required_approvals')}::integer,{roles_sql},{settings_sql})"
             )
         elif self.name == "bind_write_recovery_context":
             # The only simulated part is the Supabase transport. Execute
@@ -86,6 +113,12 @@ class SqlRpc:
         return SimpleNamespace(data=json.loads(proc.stdout.strip()))
 
 
+def fixture_authority():
+    from app.services.run_dispatch_authority import DispatchAuthority
+
+    return DispatchAuthority(**FIXTURE_AUTHORITY)
+
+
 class PgClient:
     def __init__(self, sock: str, port: str):
         self.sock, self.port = sock, port
@@ -96,10 +129,10 @@ class PgClient:
 
 def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker: str, *, lineage=False, local_executor=None, check_result=None, write_params=None):
     from app.services import tool_service
-    from app.workers.workflow_worker import process_workflow_run_job
     from app.workers.workflow_queue import WorkflowRunJob
-    from app.workflows.registry import StepContext
+    from app.workers.workflow_worker import process_workflow_run_job
     from app.workflows import handlers
+    from app.workflows.registry import StepContext
 
     client = PgClient(sock, port)
     settings = SimpleNamespace(
@@ -145,7 +178,7 @@ def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker:
     row = {"required_approvals": 1, "approval_status": "approved",
            "parameters": {}, "definition_snapshot": {}}
     def read_approval(**kwargs):
-        if stage != "revoke_after_read":
+        if stage not in ("revoke_after_read", "cancel_after_read"):
             return row
         # A separate database connection commits revocation after the final
         # approval read, but before the provider executor can run. No sleeps
@@ -166,10 +199,15 @@ def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker:
             raise ToolValidationError("Approval revoked", code="approval_revoked_or_missing")
         if prepared and not Path(marker).exists():
             with psycopg.connect(host=sock, port=port, dbname="postgres", user="postgres") as revoker:
-                revoker.execute(
-                    "UPDATE public.workflow_runs SET approval_status='revoked' WHERE id=%s AND org_id=%s",
-                    (RUN, ORG_A),
-                )
+                if stage == "cancel_after_read":
+                    # Nexus N4: a member cancels the run; its approval row is left as it was.
+                    revoker.execute("UPDATE public.workflow_runs SET status='cancelled' WHERE id=%s AND org_id=%s",
+                                    (RUN, ORG_A))
+                else:
+                    revoker.execute(
+                        "UPDATE public.workflow_runs SET approval_status='revoked' WHERE id=%s AND org_id=%s",
+                        (RUN, ORG_A),
+                    )
             Path(marker).write_text("revocation committed after approval read")
         return row
 
@@ -193,6 +231,8 @@ def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker:
         stack.enter_context(patch("app.services.compensation_service.should_track_compensation", return_value=False))
         stack.enter_context(patch("app.services.execution_outcome.finalize_execution_outcome"))
         stack.enter_context(patch("app.workers.workflow_queue.assert_current_workflow_claim_live"))
+        stack.enter_context(patch("app.services.run_dispatch_authority.current_dispatch_authority",
+                                  side_effect=lambda *_a, **_k: fixture_authority()))
         job = WorkflowRunJob(run_id=RUN, org_id=ORG_A, workflow_id="wf-1")
         return process_workflow_run_job(settings, json.dumps(job.__dict__))
 
@@ -207,7 +247,7 @@ def _start(pg, origin, stage, marker):
 
 @pytest.mark.parametrize("case,expected", [("crash_before_effect", 0), ("crash_after_effect", 1)])
 def test_real_worker_kill_restart_blocks_duplicate_dispatch(tmp_path, case, expected):
-    with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(), AUTH_ROLE_SQL, CONTEXT.read_text(), DISPATCH.read_text()) as pg:
+    with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(), AUTH_ROLE_SQL, CONTEXT.read_text(), DISPATCH.read_text(), AUTHORITY_SQL) as pg:
         receiver = IndependentFixture(
             tmp_path / (case + ".sqlite3"), b"<h1>isolated</h1>",
             capability="autonomous-full-dispatcher",
@@ -261,7 +301,7 @@ def test_real_worker_kill_restart_blocks_duplicate_dispatch(tmp_path, case, expe
 
 
 def test_real_worker_revoked_before_atomic_claim_never_reaches_receiver(tmp_path):
-    with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(), AUTH_ROLE_SQL, CONTEXT.read_text(), DISPATCH.read_text()) as pg:
+    with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(), AUTH_ROLE_SQL, CONTEXT.read_text(), DISPATCH.read_text(), AUTHORITY_SQL) as pg:
         pg.psql(f"UPDATE public.workflow_runs SET approval_status='revoked' WHERE id='{RUN}';")
         receiver = IndependentFixture(
             tmp_path / "revoked.sqlite3", b"<h1>isolated</h1>",
@@ -296,7 +336,7 @@ def test_real_worker_revoked_before_atomic_claim_never_reaches_receiver(tmp_path
 def test_real_worker_revoked_after_prepared_approval_read_never_dispatches(tmp_path):
     """Force revocation after a prepared claim's last read, before executor entry."""
     with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(),
-                    AUTH_ROLE_SQL, CONTEXT.read_text(), DISPATCH.read_text()) as pg:
+                    AUTH_ROLE_SQL, CONTEXT.read_text(), DISPATCH.read_text(), AUTHORITY_SQL) as pg:
         receiver = IndependentFixture(
             tmp_path / "revoked-after-read.sqlite3", b"<h1>isolated</h1>",
             capability="autonomous-full-dispatcher",

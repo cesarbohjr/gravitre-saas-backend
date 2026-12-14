@@ -235,7 +235,13 @@ async def _start_event_triggered_run(
     if not decision.allowed:
         return {"workflow_id": workflow_id, "status": "blocked", "reason": decision.message or "Policy denied"}
 
-    if decision.required_approvals > 0:
+    required_approvals = decision.required_approvals
+    if required_approvals > 0:
+        # The org's high-risk rule, as the manual and scheduled paths apply it: without it an
+        # event run opens with one approval and the dispatch fence then always refuses its write.
+        from app.services.org_approval_rules import required_approvals_for_definition
+
+        required_approvals = required_approvals_for_definition(client, org_id, definition, required_approvals)
         progress["run_write_attempted"] = True
         try:
             pending = _open_pending_approval_run(
@@ -248,7 +254,7 @@ async def _start_event_triggered_run(
                 parameters=parameters,
                 run_hash=run_hash,
                 actor_id=actor_id,
-                required_approvals=decision.required_approvals,
+                required_approvals=required_approvals,
                 approver_roles=decision.approver_roles,
                 approval_floor_applied=decision.approval_floor_applied,
                 trigger_type=trigger_type,

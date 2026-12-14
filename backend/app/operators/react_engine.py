@@ -136,6 +136,13 @@ class ReActTraceStep:
     tool_success: bool | None = None
 
 
+def react_error_code(exc: BaseException) -> str | None:
+    """``providers_unavailable`` when no model provider answered (the failover chain's own type)."""
+    from app.services.providers.base import AllProvidersFailedError
+
+    return "providers_unavailable" if isinstance(exc, AllProvidersFailedError) else None
+
+
 @dataclass
 class ReActResult:
     status: ReActStatus
@@ -144,6 +151,8 @@ class ReActResult:
     iterations: int = 0
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
+    # A fixed code for an error a caller acts on, from the exception type, never its message.
+    error_code: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -727,6 +736,7 @@ class ReActEngine:
                         iterations=iteration - 1,
                         tool_calls=tool_calls_log,
                         error=str(exc),
+                        error_code=react_error_code(exc),
                     ),
                 )
                 return
@@ -1500,6 +1510,7 @@ class ReActEngine:
                 trace=trace,
                 iterations=0,
                 error=str(exc),
+                error_code=react_error_code(exc),
             )
 
         content = (response.choices[0].message.content or "").strip()

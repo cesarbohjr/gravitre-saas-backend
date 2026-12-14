@@ -174,3 +174,33 @@ def test_outcome_pack_fails_closed_when_required_play_cannot_install() -> None:
 
     assert exc.value.code == "OUTCOME_PACK_COMPONENT_FAILED"
     assert exc.value.details["failures"]
+
+
+def _install_one_pack_play(version_side_effect=None):
+    from app.marketplace.service import _install_play_asset
+    from tests.marketplace.conftest import marketplace_table_mock
+
+    play_cfg = _config().plays[0]
+    client = MagicMock()
+    client.table.side_effect = lambda _name: marketplace_table_mock()
+    with patch("app.marketplace.service.ensure_active_workflow_version", return_value="v-1",
+               side_effect=version_side_effect) as version, \
+         patch("app.plays.workflow_bindings.bind_play_to_workflow", return_value={"workflowId": "wf-1"}), \
+         patch("app.marketplace.service._ensure_agents_for_workflow_steps", return_value={}):
+        _install_play_asset(client, "org-1",
+                            {"id": "11111111-1111-1111-1111-111111111111", "slug": "pack", "asset_type": "outcome_pack",
+                             "config": _config().model_dump(mode="json")},
+                            play_cfg, actor_id="user-1", environment_name="production", connector_ids={}, agent_ids={})
+    return version
+
+
+def test_a_play_installed_through_an_outcome_pack_keeps_its_approval_policy() -> None:
+    # Nexus 0e5fef24b item 3: the Play-ness of the workflow, not the parent asset type, decides.
+    version = _install_one_pack_play()
+    assert version.call_args.kwargs["demo_execute_policy"] is False
+
+
+def test_a_pack_play_whose_version_cannot_be_created_fails_the_play() -> None:
+    with pytest.raises(MarketplaceError) as exc:
+        _install_one_pack_play(RuntimeError("db down"))
+    assert exc.value.code == "INSTALL_FAILED"

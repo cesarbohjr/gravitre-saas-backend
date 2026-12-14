@@ -52,6 +52,32 @@ class ToolStepFailedError(RuntimeError):
         self.reason_code = code if _REASON_CODE.fullmatch(code) else None
 
 
+class AgentStepFailedError(ToolStepFailedError):
+    """The agent could not produce an analysis, e.g. no model provider answered.
+
+    The step fails rather than completing with an empty answer, so nothing downstream
+    (selection, write inputs, an approval gate) is built from an analysis that never ran.
+    """
+
+    def __init__(self, message: str, *, error_code: object = None) -> None:
+        # The agent's typed code (react_engine.react_error_code), never the error's text.
+        unavailable = str(error_code or "") == "providers_unavailable"
+        super().__init__(message, action="agent",
+                         reason_code="PROVIDERS_UNAVAILABLE" if unavailable else "AGENT_STEP_ERROR")
+
+
+def _agent_failure(output: object) -> tuple[str, object] | None:
+    """(error, typed code) of the first agent in the step whose own status is ``error``, if any."""
+    if not isinstance(output, dict):
+        return None
+    for key in ("source_output", "receiver_output"):
+        part = output.get(key)
+        if isinstance(part, dict) and str(part.get("status") or "").lower() == "error":
+            return (str(part.get("error") or part.get("summary") or "agent returned an error")[:500],
+                    part.get("error_code"))
+    return None
+
+
 def _truncate_output_snapshot(data: dict[str, Any]) -> dict[str, Any]:
     raw = json.dumps(data, separators=(",", ":"))
     if len(raw.encode("utf-8")) <= OUTPUT_SNAPSHOT_MAX_BYTES:
@@ -191,11 +217,40 @@ def _invoke_canvas_registered_tool(
     )
     if blocked is not None:
         return blocked
+    from app.connectors.action_catalog.f1_write_slice import is_f1_write_action
+    from app.services.capability_availability import invoke_capability_with_fallback, is_capability_action
     from app.services.write_authority import write_authority
 
     # Every canvas write step passed _enforce_canvas_write_authority (approved run).
     with write_authority("run", str(context.run_id or "")):
+        if not is_f1_write_action(action) and is_capability_action(action):
+            # The read proof above was bound to the capability name, which is not an F1 read, so
+            # nothing was compiled. Resolve here and compile each provider's read before it runs,
+            # as for a concrete step. invoke_tool resolves capabilities the same way.
+            return invoke_capability_with_fallback(
+                tool_ctx, action, bound, invoke=_compiled_provider_invoke(intent_text, task_state)
+            )
         return invoke_tool(tool_ctx, action, bound)
+
+
+_CAPABILITY_ROUTING_MARKERS = ("_capability_resolved_from", "_capability_resolved_vendor")
+
+
+def _compiled_provider_invoke(intent_text: str, task_state: dict[str, Any] | None):
+    """invoke_tool for one provider action of a capability step, compiling an F1 read first."""
+    from app.services.sealed_read_execution import bind_read_preflight
+
+    def run(ctx: Any, concrete: str, params: dict[str, Any]):
+        # Compiled parameters drop the capability loop's two routing markers; carry only those.
+        markers = {k: params[k] for k in _CAPABILITY_ROUTING_MARKERS if k in params}
+        ctx, compiled, blocked = bind_read_preflight(
+            ctx, concrete, params, user_message=intent_text, task_state=task_state
+        )
+        if blocked is not None:
+            return blocked
+        return invoke_tool(ctx, concrete, {**compiled, **markers})
+
+    return run
 
 
 def _attach_step_verification(
@@ -245,6 +300,112 @@ def _attach_step_verification(
         except Exception:  # noqa: BLE001
             pass
     return out
+
+
+WRITE_INPUT_UNRESOLVED = "WRITE_INPUT_UNRESOLVED"
+EVIDENCE_READ_EMPTY = "EVIDENCE_READ_EMPTY"
+_RECORD_LISTS = frozenset({
+    "records", "results", "items", "data", "deals", "contacts", "companies", "meetings", "tasks", "notes",
+    "opportunities", "leads", "persons", "people", "accounts", "tickets", "engagements",
+})
+
+
+def _listed_record_ids(value: Any) -> set[str]:
+    """The ids of the records a read returned: its top-level record list(s), each record's own id.
+
+    A record list is the read output itself when it is a list, or a top-level list under a
+    record key (``_RECORD_LISTS``), also one level inside a top-level ``data`` object. Nothing
+    nested counts: associated records, owners, error, failure and paging lists, and envelope
+    ids are not this read's records (Nexus 7676533747, item 3). An unknown shape has no records,
+    so it stops the run (fail closed)."""
+    lists: list[Any] = []
+    if isinstance(value, list):
+        lists.append(value)
+    elif isinstance(value, dict):
+        scopes = [value, *([value["data"]] if isinstance(value.get("data"), dict) else [])]
+        for scope in scopes:
+            for key, child in scope.items():
+                if str(key).lower() not in _RECORD_LISTS:
+                    continue
+                if isinstance(child, list):
+                    lists.append(child)
+                elif isinstance(child, dict) and isinstance(child.get("records"), list):
+                    # A query envelope under a record key, e.g. {"results": {"totalSize": 2,
+                    # "records": [...]}} (Nexus N3). Only its "records" list counts.
+                    lists.append(child["records"])
+    ids: set[str] = set()
+    for records in lists:
+        for record in records:
+            item = record.get("id", record.get("Id")) if isinstance(record, dict) else None
+            if item not in (None, "") and not isinstance(item, (dict, list, bool)):
+                ids.add(str(item))
+    return ids
+
+
+def _read_returned_records(value: Any) -> bool:
+    """True when a read returned at least one record (see ``_listed_record_ids``)."""
+    return bool(_listed_record_ids(value))
+
+
+def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invoke_params: dict[str, Any],
+                                        context: StepContext | None = None) -> None:
+    """A write whose bound input (a ``$NAME`` alias or a ``from_step`` source) resolved to nothing
+    stops here, before any provider call: the run never writes with an input it could not
+    establish (owner decision 2, #638). Literal params and reads are unaffected.
+
+    A ``from_step`` or ``$NAME`` input is judged by its own source, not the merged parameters, so
+    an ambient parameter of the same name cannot stand in for it (Nexus finding 7, N4)."""
+    from app.services.catalog_write_authority import invoke_action_requires_write_approval
+    from app.services.tool_service import _resolve_param_source
+
+    sources: dict[str, Any] = {}
+    for block in (cfg.get("params"), cfg.get("param_sources")):  # a static "$NAME" binds like a source
+        if isinstance(block, dict):
+            sources.update(block)
+    empty = (None, "", [], {})
+    missing = sorted(
+        key for key, spec in sources.items()
+        if (isinstance(spec, str) and spec.startswith("$") and len(spec) > 1 and (
+            invoke_params.get(key) in empty
+            # Judged by its own alias too: a run parameter that only shares the key's name
+            # cannot stand in for an unresolved "$NAME" (Nexus N4).
+            or (context is not None
+                and _resolve_param_source(spec, context.parameters or {}, context.step_outputs) in empty)))
+        or (isinstance(spec, dict) and spec.get("from_step") and (
+            invoke_params.get(key) in empty
+            or (context is not None
+                and _resolve_param_source(spec, context.parameters or {}, context.step_outputs) in empty))))
+    if missing and invoke_action_requires_write_approval(action):
+        raise ToolStepFailedError(
+            f"{action} not run: input not resolved in this run ({', '.join(missing)})",
+            action=action, reason_code=WRITE_INPUT_UNRESOLVED,
+        )
+
+
+WRITE_NOT_AS_APPROVED = "WRITE_NOT_AS_APPROVED"
+
+
+def _gate_sealed_arguments(context: StepContext, action: str, invoke_params: dict[str, Any]) -> dict[str, Any]:
+    """For a write its approval gate sealed: exactly the sealed arguments, nothing ambient.
+
+    The arguments are recomputed from the reviewed step config (not ledger-enriched) and this
+    run's outputs; a difference from the seal stops the write before any provider call.
+    Any other step keeps its arguments unchanged.
+    """
+    from app.services.gate_write_seal import exact_write_arguments, seal_for_node
+
+    seal = seal_for_node(context.parameters, context.step_id)
+    if seal is None:
+        return invoke_params
+    config = dict(context.config or {})
+    arguments = exact_write_arguments(config, context.parameters or {}, context.step_outputs)
+    if seal.get("invoke_action") != action or arguments != seal.get("arguments"):
+        raise ToolStepFailedError(f"{action} not run: arguments differ from the approved write",
+                                  action=action, reason_code=WRITE_NOT_AS_APPROVED)
+    exact = dict(arguments)
+    if config.get("connector_id"):
+        exact["connector_id"] = config["connector_id"]
+    return exact
 
 
 class InvokeToolHandler(StepHandler):
@@ -297,6 +458,8 @@ class InvokeToolHandler(StepHandler):
             context.parameters,
             step_outputs=context.step_outputs,
         )
+        _refuse_write_with_unresolved_inputs(str(action), cfg, invoke_params, context)
+        invoke_params = _gate_sealed_arguments(context, str(action), invoke_params)
         # Part 5 — shared call-time resolve + schema gate (with chat write staging).
         from app.services.action_selection_gate import gate_workflow_invoke
 
@@ -329,12 +492,24 @@ class InvokeToolHandler(StepHandler):
         from app.services.connector_output_refs import enrich_invoke_tool_snapshot
 
         concrete_action = str(getattr(result, "action", "") or "")
+        data = result.to_step_output()
+        if cfg.get("require_records") and not _read_returned_records(data):
+            # A Play's evidence read that found nothing ends the run here, before the analysis,
+            # the approval and any write (owner decision 2, #638).
+            raise ToolStepFailedError(f"{resolved_action} returned no records; the run stops before any write",
+                                      action=str(resolved_action), reason_code=EVIDENCE_READ_EMPTY)
         snapshot = enrich_invoke_tool_snapshot(
             action=concrete_action if concrete_action and not concrete_action.startswith("capability.") else resolved_action,
-            data=result.to_step_output(),
+            data=data,
             success=True,
             params=invoke_params,
         )
+        if cfg.get("require_records"):
+            from app.services.objective_baseline import run_read_evidence
+
+            # The run's own read is its baseline evidence: which records it found, no number.
+            snapshot["baseline_evidence"] = run_read_evidence(
+                str(context.step_id), concrete_action or str(resolved_action), _listed_record_ids(data))
         return _truncate_output_snapshot(
             _attach_step_verification(context, str(resolved_action), invoke_params, result, snapshot)
         )
@@ -485,6 +660,69 @@ def _step_def_from_config(config: dict[str, Any]) -> dict[str, Any]:
     return {"metadata": config, "config": config}
 
 
+def _selection_fields(step_def: dict[str, Any]) -> tuple[list[str], dict[str, str]]:
+    metadata = step_def.get("metadata") if isinstance(step_def.get("metadata"), dict) else {}
+    fields = [str(f) for f in (metadata.get("select") or []) if isinstance(f, str) and f]
+    members = metadata.get("select_members") if isinstance(metadata.get("select_members"), dict) else {}
+    return fields, {str(k): str(v) for k, v in members.items() if k in fields and v}
+
+
+def _only_json_object(text: str) -> dict[str, Any] | None:
+    """The answer's single top-level JSON object, or None when it has none or several.
+
+    Two objects are ambiguous: Core does not guess which one the analysis meant (Nexus)."""
+    decoder = json.JSONDecoder()
+    found: list[dict[str, Any]] = []
+    index = text.find("{")
+    while index != -1:
+        try:
+            value, end = decoder.raw_decode(text, index)
+        except ValueError:
+            index = text.find("{", index + 1)
+            continue
+        if isinstance(value, dict):
+            found.append(value)
+        index = text.find("{", end)
+    return found[0] if len(found) == 1 else None
+
+
+def _analysis_selection(step_def: dict[str, Any], output: Any, step_outputs: dict[str, Any] | None) -> dict[str, Any]:
+    """The declared fields the analysis selected, from the one JSON object in its answer.
+
+    A field bound to a read (``select_members``) is kept only when its value is a record id that
+    read returned in this run, so a write can target only a record the run itself read. Anything
+    missing or not a member is left out; the write's unresolved-input refusal then stops the run.
+    """
+    fields, members = _selection_fields(step_def)
+    source = output if isinstance(output, dict) else {}
+    texts = [source.get("receiver_output"), source.get("source_output"), source]
+    parsed: dict[str, Any] | None = None
+    for item in texts:
+        if isinstance(item, dict):
+            for key in ("answer", "summary"):
+                if isinstance(item.get(key), str) and (parsed := _only_json_object(item[key])) is not None:
+                    break
+        if parsed is not None:
+            break
+    selection = {f: parsed[f] for f in fields if parsed and parsed.get(f) not in (None, "", [], {})}
+    for field, read_step in members.items():
+        if field in selection and str(selection[field]) not in _listed_record_ids((step_outputs or {}).get(read_step)):
+            selection.pop(field)
+    return selection
+
+
+def _with_selection_instruction(step_def: dict[str, Any]) -> dict[str, Any]:
+    fields, members = _selection_fields(step_def)
+    if not fields:
+        return step_def
+    metadata = dict(step_def.get("metadata") or {})
+    note = (f"\n\nEnd your answer with one JSON object with exactly these keys: {', '.join(fields)}.")
+    if members:
+        note += " Use only record ids that appear in the records read earlier in this run."
+    metadata["task"] = f"{metadata.get('task') or ''}{note}"
+    return {**step_def, "metadata": metadata}
+
+
 class AgentStepHandler(StepHandler):
     """STA-17/18: agent step with optional next_agent_id handoff routing."""
 
@@ -509,7 +747,7 @@ class AgentStepHandler(StepHandler):
         if not context.client:
             raise ValueError("agent step requires database client")
         actor_id = context.user_id or context.org_id
-        step_def = _step_def_from_config(context.config or {})
+        step_def = _with_selection_instruction(_step_def_from_config(context.config or {}))
         from app.services.agent_activity_notifications import (
             notify_agent_completed,
             notify_agent_started,
@@ -545,6 +783,9 @@ class AgentStepHandler(StepHandler):
                 client=context.client,
             )
         )
+        failure = _agent_failure(output)
+        if failure is not None:
+            raise AgentStepFailedError(f"agent step {context.step_id} failed: {failure[0]}", error_code=failure[1])
         summary = ""
         if isinstance(output, dict):
             summary = str(
@@ -566,6 +807,8 @@ class AgentStepHandler(StepHandler):
             )
         except Exception:  # noqa: BLE001
             pass
+        if _selection_fields(step_def)[0] and isinstance(output, dict):
+            output = {**output, "selection": _analysis_selection(step_def, output, context.step_outputs)}
         return _truncate_output_snapshot(output)
 
 

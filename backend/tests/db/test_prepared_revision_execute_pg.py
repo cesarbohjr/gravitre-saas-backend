@@ -15,6 +15,8 @@ from app.services import objective_capability_binding as binding
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_goal_environment_handoff_pg import DDL, Query, ACTOR, ENV, GOAL, ORG, PLAN
 
+DECISION = str(UUID(int=0xD0C15))
+
 
 @requires_pg
 def test_registered_execute_requires_exact_prepared_revision(monkeypatch):
@@ -152,7 +154,15 @@ def test_registered_execute_requires_exact_prepared_revision(monkeypatch):
         url = f"/api/goals/objectives/{GOAL}/execute"
         assert http.post(url,json={"revisionId":PLAN}).status_code == 409
         assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
-        response = http.post(url,json={"revisionId":scope.revision_id})
+        assert http.post(url,json={"revisionId":scope.revision_id,"decisionId":"not-a-uuid"}).status_code == 422
+        assert http.post(url,json={"revisionId":scope.revision_id,"decisionId":DECISION.upper()}).status_code == 422
+        # A decision that does not resolve to this revision is refused before any claim.
+        refused = http.post(url,json={"revisionId":scope.revision_id,"decisionId":DECISION})
+        assert refused.status_code == 422, refused.text
+        assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+        from app.services.objective_decision_lineage import plan_decision_id
+        derived = plan_decision_id(org_id=ORG, objective_id=GOAL, revision_id=scope.revision_id, step_key="sla-rescue")
+        response = http.post(url,json={"revisionId":scope.revision_id,"decisionId":derived})
         assert response.status_code == 200, response.text
         assert response.json()["started"] == ["sla-rescue"], response.text
         assert response.json()["steps"][0]["runStatus"] == "awaiting_approval"
@@ -160,6 +170,14 @@ def test_registered_execute_requires_exact_prepared_revision(monkeypatch):
         row, = rows
         assert row[:3] == ("pending_approval","pending_approval",ENV)
         assert row[3] == reviewed["definition"] and row[4]["approval_scope"]["definition_digest"] == digest
+        # ID carry-through: the plan revision is the claim's, the decision is the planner's.
+        assert {k: row[4]["play"].get(k) for k in ("objective_id", "plan_revision_id", "decision_id")} == {
+            "objective_id": GOAL, "plan_revision_id": scope.revision_id, "decision_id": derived}
+        meta, = db.execute("SELECT metadata FROM play_runs").fetchone()
+        assert (meta["objective_id"], meta["plan_revision_id"], meta["decision_id"]) == (GOAL, scope.revision_id, derived)
+        from app.services.objective_outcome_receipts import receipt_lineage
+        assert receipt_lineage(row[3], row[4]) == {
+            "objectiveId": GOAL, "planRevisionId": scope.revision_id, "decisionId": derived}
         replay = http.post(url,json={"revisionId":scope.revision_id})
         assert replay.json()["steps"][0]["state"] == "existing_execution", replay.text
         assert db.execute("SELECT (SELECT count(*) FROM workflow_runs),(SELECT count(*) FROM write_invoke_idempotency)").fetchone() == (1,0)

@@ -354,7 +354,20 @@ def _has_search_criteria(proposed: dict[str, Any], message: str) -> bool:
         return True
     if str(proposed.get("query") or "").strip():
         return True
+    # A bounded census (max_records) is the executor's paginated page-through of every deal, the
+    # structured read crm.pipeline.read binds to; it is not an open-ended search. S2 3b.
+    if _positive_int(proposed.get("max_records")) or _positive_int(proposed.get("maxRecords")):
+        return True
     return bool(_SEARCH_HINT.search(message or ""))
+
+
+def _positive_int(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    try:
+        return int(value) > 0 and float(value) == int(value)
+    except (TypeError, ValueError):
+        return False
 
 
 def _cross_tenant_attempt(

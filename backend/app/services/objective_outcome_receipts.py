@@ -75,9 +75,13 @@ def bound_record_ids(definition: Any, action: str) -> set[str] | None:
     if not isinstance(marker, dict):
         return None
     arguments = marker.get("arguments") if isinstance(marker.get("arguments"), dict) else {}
-    if marker.get("action") != action or arguments.get("ticket_id") in (None, ""):
+    if marker.get("action") != action:
         return set()
-    return {str(arguments["ticket_id"])}
+    # Version 2 seals the record id its capability contract named; version 1 the ticket.
+    record = marker.get("recordId") if marker.get("version") == 2 else arguments.get("ticket_id")
+    if record in (None, ""):
+        return set()
+    return {str(record)}
 
 
 def objective_receipt_metadata(
@@ -115,7 +119,33 @@ def objective_receipt_metadata(
                    or scope.get("org_id") != org_id or scope.get("environment_name") != source["environment"]
                    or args.get("connector_id") != source["connector_id"] or bound != {source["record_id"]}):
         receipt.pop("source")
+    lineage = receipt_lineage(definition, parameters)
+    if lineage:
+        receipt = {**receipt, "lineage": lineage}
     return {"governed_receipt": receipt, "objective_credit_basis": CREDIT_BASIS_RECEIPT}
+
+
+def receipt_lineage(definition: Any, parameters: Any) -> dict[str, str]:
+    """Objective, plan revision and decision ids the run was opened with, for its receipt.
+
+    They come from the server-built ``play`` parameters of an Objective run. A plan
+    revision that disagrees with the revision a prepared run was sealed for is
+    dropped rather than recorded.
+    """
+    play = parameters.get("play") if isinstance(parameters, dict) and isinstance(parameters.get("play"), dict) else {}
+    lineage = {
+        "objectiveId": str(play.get("objective_id") or ""),
+        "planRevisionId": str(play.get("plan_revision_id") or ""),
+        "decisionId": str(play.get("decision_id") or ""),
+    }
+    marker = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
+    scope = marker.get("scope") if isinstance(marker, dict) else None
+    if isinstance(scope, dict):
+        if lineage["objectiveId"] and lineage["objectiveId"] != str(scope.get("objective_id") or ""):
+            return {}
+        if lineage["planRevisionId"] and lineage["planRevisionId"] != str(scope.get("revision_id") or ""):
+            lineage["planRevisionId"] = ""
+    return {key: value for key, value in lineage.items() if value}
 
 
 def _required_decisions(actioned_id: str, meta: dict[str, Any]) -> set[str] | None:

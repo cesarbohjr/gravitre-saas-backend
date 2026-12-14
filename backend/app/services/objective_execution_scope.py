@@ -63,10 +63,14 @@ class ObjectivePlayClaim:
 
     @property
     def run_id(self) -> str:
-        return str(uuid5(NAMESPACE_URL, "gravitre:objective-play:v1:" + _digest((
-            self.org_id, self.environment_id, self.actor_id, self.objective_id,
-            self.revision, self.index,
+        """One execution slot per revision step, whoever starts it (a person or continuation)."""
+        return str(uuid5(NAMESPACE_URL, "gravitre:objective-play:v2:" + _digest((
+            self.org_id, self.environment_id, self.objective_id, self.revision, self.index,
         ))))
+
+    @property
+    def implicit(self) -> bool:
+        return self.key_digest == _digest(("implicit", self.revision))
 
     def marker(self) -> dict[str, Any]:
         return {"version": 1, "environment_id": self.environment_id, "revision": self.revision,
@@ -89,22 +93,34 @@ def objective_claims(
 
 
 def existing_objective_claim(client: Any, claim: ObjectivePlayClaim, *, play_key: str) -> dict | None:
-    rows = _rows(client.table("play_runs").select("id,org_id,play_key,created_by,status,workflow_run_ids,metadata")
-                 .eq("id", claim.run_id).eq("org_id", claim.org_id).limit(2))
+    columns = "id,org_id,play_key,created_by,status,workflow_run_ids,metadata"
+    run_id = claim.run_id
+    rows = _rows(client.table("play_runs").select(columns).eq("id", run_id).eq("org_id", claim.org_id).limit(2))
     if not rows:
-        return None
+        # A run started before the per-revision id (v1 ids included the actor) is
+        # found by its revision marker, whoever started it, and replayed.
+        rows = _rows(client.table("play_runs").select(columns).eq("org_id", claim.org_id)
+                     .eq("metadata->>objective_id", claim.objective_id)
+                     .eq("metadata->objective_execution->>environment_id", claim.environment_id)
+                     .eq("metadata->objective_execution->>revision", claim.revision)
+                     .eq("metadata->objective_execution->>index", str(claim.index)).limit(2))
+        if not rows:
+            return None
+        run_id = str(rows[0].get("id") or "")
     row = rows[0]
     meta = _dict(row.get("metadata"))
     marker = _dict(meta.get("objective_execution"))
     if (
-        len(rows) != 1 or row.get("id") != claim.run_id or row.get("org_id") != claim.org_id
-        or row.get("created_by") != claim.actor_id or row.get("play_key") != play_key
+        len(rows) != 1 or row.get("id") != run_id or row.get("org_id") != claim.org_id
+        # The revision slot is shared: an implicit request by another member
+        # replays its status. An explicit key belongs to the member who sent it.
+        or (row.get("created_by") != claim.actor_id and not claim.implicit)
+        or row.get("play_key") != play_key
         or meta.get("objective_id") != claim.objective_id
         or not marker.get("key_digest")
         # An implicit request can inspect the canonical revision slot. A
         # different explicit key must not be presented as a recorded alias.
-        or (claim.key_digest != _digest(("implicit", claim.revision))
-            and marker.get("key_digest") != claim.key_digest)
+        or (not claim.implicit and marker.get("key_digest") != claim.key_digest)
         or {k: v for k, v in marker.items() if k != "key_digest"}
            != {k: v for k, v in claim.marker().items() if k != "key_digest"}
     ):

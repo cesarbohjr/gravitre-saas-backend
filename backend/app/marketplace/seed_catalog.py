@@ -1165,6 +1165,7 @@ def list_catalog_assets() -> list[CatalogAsset]:
     from app.marketplace.marketplace3.msp_service_desk import (
         msp_service_desk_marketplace3_assets,
     )
+    from app.marketplace.marketplace3.outcome_pack_plays import outcome_pack_play_assets
     from app.marketplace.seed_catalog_expansion import expansion_catalog_assets
 
     assets = (
@@ -1174,6 +1175,7 @@ def list_catalog_assets() -> list[CatalogAsset]:
         + _intelligence_packs()
         + expansion_catalog_assets()
         + msp_service_desk_marketplace3_assets()
+        + outcome_pack_play_assets()
         + _department_packs()
     )
     from copy import deepcopy

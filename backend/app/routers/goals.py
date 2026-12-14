@@ -2,17 +2,19 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
 from pydantic import AwareDatetime, BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
 
 from app.auth.dependencies import get_current_user, get_environment_context, get_org_context, require_org_member
 from app.config import Settings, get_settings
+from app.core.logging import get_logger
 from app.services.confidence_honesty import CONFIDENCE_SOURCE_HEURISTIC, label_confidence
 from app.services.pending_goal_recommendation import goal_recommendation_reviewer
 from app.services.goal_service import get_goal_service
 
+logger = get_logger(__name__)
 router = APIRouter(prefix="/api/goals", tags=["goals"])
 
 
@@ -227,6 +229,9 @@ class ObjectiveRequest(BaseModel):
     target: float | None = None
     period: str | None = Field(default=None, pattern="^(week|month|quarter|year)$")
     definition_confirmed: bool = Field(default=False, alias="definitionConfirmed")
+    # The confirming member's consent for Core to continue this objective without
+    # them: research reads run and approval is requested where policy requires.
+    continuation: Literal["unattended"] | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -276,12 +281,30 @@ def create_objective(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    background: BackgroundTasks,
 ) -> dict[str, Any]:
+    from postgrest.exceptions import APIError
+
     from app.services.objective_capability_composer import save_objective
+    from app.services.objective_continuation import (
+        CONFIRMED_BY_AUTO,
+        CONFIRMED_BY_MEMBER,
+        CONTINUATION_UNIQUE_INDEX,
+        EXECUTING_ROLES,
+        auto_confirm_blockers,
+        consent_record,
+        continuation_blockers,
+        member_role,
+    )
     from app.services.objective_execution_scope import active_environment_id
 
     org = _objective_org(org_id)
     client = shared_service_client(settings, create_client)
+    actor_id = str(_user.get("user_id") or "")
+    # Consent is given only by a member who may execute the objective themselves.
+    if body.continuation is not None and member_role(client, org, actor_id) not in EXECUTING_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Only a member who can execute objectives may consent to continuation")
     environment_id = active_environment_id(client, org, environment_name)
     if not environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace is unavailable")
@@ -291,7 +314,57 @@ def create_objective(
     if active_environment_id(client, org, environment_name) != environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace changed during planning")
     brief["contract"]["environmentId"] = environment_id
-    return save_objective(client, org, brief, status="active" if body.definition_confirmed else "draft")
+    confirmed = body.definition_confirmed
+    if confirmed:
+        brief["contract"]["confirmedBy"] = CONFIRMED_BY_MEMBER
+    blockers: list[str] = []
+    if body.continuation is not None:
+        # Consent to unattended continuation is stored only when a Play may act and
+        # no active objective already targets this metric and period, whoever
+        # confirmed the definition. Without a person's confirmation, Core confirms
+        # only when intake's own resolution is unambiguous; else a draft, as today.
+        if confirmed:
+            blockers = continuation_blockers(client, org, environment_id, brief, settings=settings,
+                                             environment_name=environment_name)
+        else:
+            blockers = auto_confirm_blockers(client, org, environment_id, brief, statement=body.statement,
+                                             period=body.period, metric_key=body.metric_key, settings=settings,
+                                             environment_name=environment_name)
+            if not blockers:
+                confirmed = True
+                brief["contract"].update(definitionConfirmed=True, confirmedBy=CONFIRMED_BY_AUTO)
+    consent = None
+    if body.continuation is not None and confirmed and not blockers:
+        consent = consent_record(actor_id, environment_id, definition_confirmed_by=brief["contract"]["confirmedBy"])
+    try:
+        saved = save_objective(client, org, brief, status="active" if confirmed else "draft", continuation=consent)
+    except APIError as exc:
+        # The partial unique index (proposal) settles two concurrent consenting creates.
+        if consent is None or exc.code != "23505" or CONTINUATION_UNIQUE_INDEX not in str(exc.message or ""):
+            raise
+        blockers = ["conflicting_active_objective"]
+        if brief["contract"].get("confirmedBy") == CONFIRMED_BY_AUTO:
+            confirmed = False
+            for k in ("definitionConfirmed", "confirmedBy"):
+                brief["contract"].pop(k, None)
+        consent = None
+        saved = save_objective(client, org, brief, status="active" if confirmed else "draft", continuation=None)
+    if blockers:
+        saved["continuation"] = {"state": "not_continuing" if confirmed else "needs_confirmation",
+                                 "reasons": blockers}
+    if consent is not None:
+        from app.services.objective_continuation import (
+            consent_audit,
+            continue_objective,
+        )
+
+        saved["continuation"] = {"state": "continuing", "mode": consent["mode"], "consentedAt": consent["consentedAt"],
+                                 "definitionConfirmedBy": consent["definitionConfirmedBy"]}
+        if saved.get("objectiveId"):
+            consent_audit(client, org, actor_id, saved["objectiveId"], consent)
+            # Event-driven first continuation; the measurement tick continues later revisions.
+            background.add_task(continue_objective, client, settings, org, saved["objectiveId"], trigger="event")
+    return saved
 
 
 class LegacyObjectiveResolutionRequest(BaseModel):
@@ -425,8 +498,11 @@ def promote_goal_objective(
 class ObjectiveInputConfirmRequest(BaseModel):
     revision_id: str | None = Field(default=None, alias="revisionId", max_length=36)
     play_key: str | None = Field(default=None, alias="playKey", max_length=120)
-    action: Literal["freshservice.tickets.update_status"] | None = None
+    # Any catalog write; eligibility comes from its capability contract, not its name.
+    action: str | None = Field(default=None, max_length=200, pattern=r"^[a-z0-9_]+\.[A-Za-z0-9_.]+$")
     connector_id: str | None = Field(default=None, alias="connectorId", max_length=36)
+    # Version 2 (D08): the write's own arguments, validated against its catalog input schema.
+    arguments: dict[str, Any] | None = None
     ticket_id: int | None = Field(default=None, alias="ticketId", strict=True, gt=0, le=2**63 - 1)
     target_status: int | None = Field(default=None, alias="targetStatus", strict=True)
     confirmed: Literal[True]
@@ -464,12 +540,21 @@ def confirm_objective_inputs(
         raise HTTPException(status_code=404, detail="Objective not found")
     if isinstance((objective.get("success_metrics") or {}).get("promotion"), dict):
         raise HTTPException(status_code=409, detail="Promoted Objective input preparation is unavailable")
+    response = {"objectiveId": objective_id, "status": "clarification_required", "dispatchable": False}
+    if body.arguments is not None:
+        # Version 2 is chosen by the request's shape, never by the provider it names.
+        if body.ticket_id is not None or body.target_status is not None:
+            return {**response, "reason": "Send either the write's arguments or the ticket fields, not both"}
+        return _confirm_governed_write(client, settings, body, response, scope_parts=(
+            org, environment_name, environment_id, user["user_id"], objective_id), objective=objective)
     fields = {"revisionId": body.revision_id, "playKey": body.play_key, "action": body.action,
               "connectorId": body.connector_id, "ticketId": body.ticket_id, "targetStatus": body.target_status}
     missing = [key for key, value in fields.items() if value is None or value == ""]
-    response = {"objectiveId": objective_id, "status": "clarification_required", "dispatchable": False}
     if missing:
         return {**response, "missingInputs": missing}
+    if body.action != "freshservice.tickets.update_status":
+        # The legacy ticket form is the typed version 1 binding; other writes send arguments.
+        return {**response, "missingInputs": ["arguments"]}
     try:
         assert body.revision_id and body.play_key and body.connector_id
         assert body.ticket_id is not None and body.target_status is not None
@@ -489,6 +574,48 @@ def confirm_objective_inputs(
         except CapabilityBindingRequired as exc:
             return {**response, "reason": str(exc)}
     result = persist_confirmed_binding(client, scope=scope, selected=selected, binding=binding)
+    if result is None:
+        return {**response, "reason": "The selected plan or connector changed. Verify the inputs again."}
+    return {**response, **result}
+
+
+def _confirm_governed_write(
+    client: Any, settings: Any, body: ObjectiveInputConfirmRequest, response: dict[str, Any], *,
+    scope_parts: tuple[str, str, str, str, str], objective: dict[str, Any],
+) -> dict[str, Any]:
+    """Version 2 confirmation: any governed write with a capability contract (D08)."""
+    from uuid import UUID
+
+    from app.services.objective_capability_binding import (
+        BindingScope, CapabilityBindingRequired, GovernedWriteInput, bind_governed_write_input,
+        persist_confirmed_governed_write,
+    )
+
+    fields = {"revisionId": body.revision_id, "playKey": body.play_key, "action": body.action,
+              "connectorId": body.connector_id, "arguments": body.arguments}
+    missing = [key for key, value in fields.items() if value is None or value == "" or value == {}]
+    if missing:
+        return {**response, "missingInputs": missing}
+    try:
+        assert body.revision_id and body.play_key and body.connector_id and body.action
+        for value in (body.revision_id, body.connector_id):
+            if str(UUID(value)) != value:
+                raise ValueError
+    except ValueError:
+        return {**response, "reason": "Select valid revision and connector identifiers"}
+    org, environment_name, environment_id, actor_id, objective_id = scope_parts
+    scope = BindingScope(org, environment_name, environment_id, actor_id, objective_id, body.revision_id, body.play_key)
+    selected = GovernedWriteInput(body.connector_id, body.action, dict(body.arguments or {}))
+    binding = None
+    if objective["plan"]["id"] == body.revision_id:
+        try:
+            binding = bind_governed_write_input(client, settings, scope=scope, selected=selected)
+        except CapabilityBindingRequired as exc:
+            return {**response, "reason": str(exc)}
+    try:
+        result = persist_confirmed_governed_write(client, scope=scope, selected=selected, binding=binding)
+    except CapabilityBindingRequired as exc:
+        return {**response, "reason": str(exc)}
     if result is None:
         return {**response, "reason": "The selected plan or connector changed. Verify the inputs again."}
     return {**response, **result}
@@ -539,6 +666,13 @@ def replan_objective_route(
 
 class ObjectiveExecuteRequest(BaseModel):
     revision_id: str | None = Field(default=None, alias="revisionId", max_length=36)
+    # The planner decision this execution acts on; carried into the governed receipt.
+    decision_id: str | None = Field(
+        default=None, alias="decisionId",
+        pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    )
+
+    model_config = {"populate_by_name": True}
 
 
 @router.post("/objectives/{objective_id}/execute")
@@ -578,7 +712,13 @@ async def execute_objective(
     prepared = (plan.get("estimated_impact") or {}).get("bindingDispatchable") is False
     if selected is not None and (not prepared or selected != plan.get("id")):
         raise HTTPException(status_code=409, detail="Prepared Objective revision changed")
+    decision_id = body.decision_id if body else None
     if prepared and selected is None:
+        if decision_id is not None:
+            # A named decision must resolve before any answer, early ones included.
+            from app.services.objective_decision_lineage import UNRESOLVED_DETAIL
+
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
         return {"objectiveId": objective_id, "started": [], "steps": [{
             "state": "clarification_required",
             "reason": {
@@ -589,10 +729,32 @@ async def execute_objective(
     steps = plan.get("proposed_steps") or []
     installs = org_context(client, org, environment_name=environment_name)["playInstallations"]
     requests = execution_requests(steps, installs, objective_id)
+    if not prepared:
+        # A step whose Play needs a caller-supplied record id is not started here (Objective
+        # runs supply none); the steps that can start still run. A prepared revision supplies
+        # its confirmed inputs through its binding, so it is left to the Play run's own check.
+        from app.services.objective_continuation import mark_member_input_steps
+
+        try:
+            mark_member_input_steps(client, settings, org, environment_name, requests, {"playInstallations": installs})
+        except Exception:  # unchanged on failure: the Play run's own preflight still decides
+            logger.warning("objective_member_input_check_failed objective_id=%s", objective_id, exc_info=True)
     started = []
     runnable = [request for request in requests if request["state"] == "runnable"]
     if prepared and len(runnable) != 1:
         raise HTTPException(status_code=409, detail="Prepared Objective requires one runnable Play")
+    from app.services.objective_decision_lineage import (
+        UNRESOLVED_DETAIL,
+        plan_decision_resolves,
+    )
+
+    # Lineage feeds attribution: a named decision must be one runnable step's
+    # own server-derived decision, or nothing is written.
+    if decision_id is not None and not any(
+            plan_decision_resolves(org_id=org, objective_id=objective_id, revision_id=str(plan.get("id") or ""),
+                                   step_key=str(request["playKey"]), decision_id=decision_id)
+            for request in runnable):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
     if not runnable:
         return {"objectiveId": objective_id, "started": started, "steps": requests}
     try:
@@ -608,6 +770,12 @@ async def execute_objective(
                     installationId=str(request["installationId"]),
                     objectiveId=objective_id,
                     capabilityVendors=request["capabilityVendors"],
+                    planRevisionId=claim.revision,
+                    # Only the step whose own decision was named carries it; every
+                    # run records its derived decision regardless.
+                    decisionId=decision_id if decision_id is not None and plan_decision_resolves(
+                        org_id=org, objective_id=objective_id, revision_id=claim.revision,
+                        step_key=str(request["playKey"]), decision_id=decision_id) else None,
                 ),
                 member=member,
                 environment_name=environment_name,

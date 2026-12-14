@@ -84,6 +84,45 @@ def _is_uuid(value: str) -> bool:
         return False
 
 
+def _remap_step_reference(spec: Any, node_ids: dict[str, str]) -> Any:
+    """A ``from_step`` binding with its producer renamed to the stored node id.
+
+    An unknown producer is left as written, so binding validation still refuses it."""
+    if not isinstance(spec, dict):
+        return spec
+    out = dict(spec)
+    for key in ("from_step", "fromStep"):
+        producer = str(out.get(key) or "").strip()
+        if producer in node_ids:
+            out[key] = node_ids[producer]
+    return out
+
+
+def _remap_step_references(
+    config: dict[str, Any], metadata: dict[str, Any], node_ids: dict[str, str]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Every step-id reference in a node, renamed with the node ids it is stored under.
+
+    A Play binds write inputs ``from_step`` its analysis, and the analysis binds each id field
+    to a read (``select_members``). Install gives non-UUID step ids new UUIDs, so these must
+    move with them or the stored version references steps that no longer exist (#638 S2)."""
+    config = dict(config)
+    for key in ("param_sources", "paramSources"):
+        sources = config.get(key)
+        if isinstance(sources, dict):
+            config[key] = {param: _remap_step_reference(spec, node_ids) for param, spec in sources.items()}
+    if "message_from_step" in config:
+        config["message_from_step"] = _remap_step_reference(config["message_from_step"], node_ids)
+    metadata = dict(metadata)
+    members = metadata.get("select_members")
+    if isinstance(members, dict):
+        metadata["select_members"] = {
+            field: node_ids.get(str(step), step) if isinstance(step, str) else step
+            for field, step in members.items()
+        }
+    return config, metadata
+
+
 def _node_position(node: dict[str, Any]) -> dict[str, int]:
     position = node.get("position")
     if isinstance(position, dict):
@@ -238,6 +277,10 @@ def _node_to_step(node: dict[str, Any], nodes_by_id: dict[str, dict], edges: lis
             )
         if metadata.get("role"):
             step_metadata["role"] = metadata.get("role")
+        # The fields a write takes from this analysis, and the read each id must come from.
+        for key in ("select", "select_members"):
+            if metadata.get(key):
+                step_metadata[key] = metadata[key]
         return {"id": step_id, "name": name, "type": "agent", "metadata": step_metadata, "config": {}}
     if node_type == "connector":
         tool_action = config.get("tool_action") or config.get("action")
@@ -885,6 +928,14 @@ def sync_builder_graph(
     _preflight_builder_definition(nodes, edges, declared_parameters=declared)
     delete_workflow_graph(client, org_id, workflow_id, environment_name)
 
+    # Each node's stored id is fixed before any is written, so the step references inside
+    # node configs (from_step, select_members) can be renamed with it.
+    node_ids: dict[str, str] = {}
+    for raw in nodes:
+        client_id = str(raw.get("id") or "")
+        if client_id and client_id not in node_ids:
+            node_ids[client_id] = client_id if _is_uuid(client_id) else str(uuid.uuid4())
+
     id_map: dict[str, str] = {}
     stored_nodes: list[dict[str, Any]] = []
     for raw in nodes:
@@ -904,6 +955,7 @@ def sync_builder_graph(
                     metadata[key] = raw[key]
         if canvas_type == "approval":
             metadata = {**metadata, "has_approval_gate": True}
+        config, metadata = _remap_step_references(config, metadata, node_ids)
         payload = {
             "node_type": node_type,
             "title": str(raw.get("name") or raw.get("title") or "Node"),
@@ -919,8 +971,7 @@ def sync_builder_graph(
             "connector_id": raw.get("connector_id") or config.get("connector_id"),
             "source_id": raw.get("source_id"),
         }
-        if _is_uuid(client_id):
-            payload["id"] = client_id
+        payload["id"] = node_ids[client_id]
         created = create_workflow_node(
             client,
             org_id=org_id,

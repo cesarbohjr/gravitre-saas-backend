@@ -139,6 +139,13 @@ def test_workflow_steps_do_not_consult_per_action_write_authority():
     invoke_src = inspect.getsource(invoke_tool)
     schedule_src = inspect.getsource(workflow_schedule_service)
 
+    # One deliberate exception (owner decision 2, #638): handlers classify a write only to
+    # REFUSE it when a bound input did not resolve in the run. That check can stop a write;
+    # it never approves one, so the approval gap characterized above is unchanged.
+    refusal_src = inspect.getsource(handlers._refuse_write_with_unresolved_inputs)
+    assert "raise ToolStepFailedError" in refusal_src and "return True" not in refusal_src
+    handlers_src = handlers_src.replace(refusal_src, "")
+
     for source in (handlers_src, invoke_src, schedule_src):
         assert "catalog_write_authority" not in source
         assert "requires_write_approval" not in source

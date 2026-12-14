@@ -231,6 +231,18 @@ def _registered_actions() -> set[str]:
         return set()
 
 
+def _capability_resolves(action: str, actions: set[str]) -> bool:
+    """A ``capability.<id>`` step is known when the capability is registered and at
+    least one of its alternative actions is in the tool catalog: the runtime resolves
+    it to a connected one (``resolve_capability_invoke_action``)."""
+    if not action.startswith("capability."):
+        return False
+    from app.capability_ontology.registry import capability_actions, get_capability
+
+    capability_id = action.removeprefix("capability.").strip().lower()
+    return get_capability(capability_id) is not None and any(a in actions for a in capability_actions(capability_id))
+
+
 def _validate_from_step_spec(
     *,
     step_id: str,
@@ -399,7 +411,7 @@ def missing_external_tool_inputs(
             if not isinstance(spec, str) or not spec.startswith("$") or len(spec) < 2:
                 continue
             name = spec[1:]
-            if name in _DOLLAR_STEP_FALLBACKS or name.endswith("records"):
+            if name in _DOLLAR_STEP_FALLBACKS:  # only the named record aliases (Nexus low on ea923fae7)
                 continue
             if _resolve_dollar_alias(name, parameters, None) is None:
                 missing.add(name)
@@ -465,7 +477,7 @@ def validate_bindings(
                         step_id=step_id,
                     )
                 )
-            elif actions and action not in actions:
+            elif actions and action not in actions and not _capability_resolves(action, actions):
                 errors.append(
                     BindingError(
                         code="binding.action_unknown",
@@ -497,6 +509,35 @@ def validate_bindings(
                     errors=errors,
                 )
             # Literals (str/number/bool/list/dict without from_step) are allowed.
+
+        # An analysis binds each id field it selects to a read that ran before it. An unknown or
+        # later read would select nothing at run time, so it is refused at save and install.
+        metadata = step.get("metadata") if isinstance(step.get("metadata"), dict) else {}
+        members = metadata.get("select_members")
+        if isinstance(members, dict):
+            for selected_field, read_step in members.items():
+                read_id = str(read_step or "").strip()
+                if read_id not in step_ids:
+                    errors.append(
+                        BindingError(
+                            code="binding.select_member_unknown",
+                            message=f"step {step_id!r} select_members {selected_field!r} read {read_id!r} does not exist",
+                            step_id=step_id,
+                            param=str(selected_field),
+                        )
+                    )
+                elif read_id not in (upstream.get(step_id) or set()):
+                    errors.append(
+                        BindingError(
+                            code="binding.select_member_not_upstream",
+                            message=(
+                                f"step {step_id!r} select_members {selected_field!r} read {read_id!r} "
+                                "is not upstream of this step"
+                            ),
+                            step_id=step_id,
+                            param=str(selected_field),
+                        )
+                    )
 
     return BindingValidationResult(errors=errors)
 

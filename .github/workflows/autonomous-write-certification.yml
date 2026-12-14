@@ -16,6 +16,10 @@ on:
       - 'backend/tests/services/test_autonomous_worker_dispatch_boundary.py'
       - 'backend/tests/services/test_autonomous_invoke_receiver_integration.py'
       - 'backend/tests/db/test_autonomous_full_dispatcher_pg.py'
+      - 'backend/tests/db/test_nexus_n4_cancel_fence_pg.py'
+      - 'backend/tests/db/dispatch_authority_fixture.py'
+      - 'backend/app/services/run_dispatch_authority.py'
+      - 'supabase/migrations/20261213150000_run_write_dispatch_authority_fence.sql'
       - '.github/workflows/autonomous-write-certification.yml'
   workflow_dispatch:
 
@@ -74,6 +78,7 @@ jobs:
             tests/db/test_autonomous_independent_write_pg.py \
             tests/db/test_autonomous_atomic_approval_pg.py \
             tests/db/test_autonomous_full_dispatcher_pg.py \
+            tests/db/test_nexus_n4_cancel_fence_pg.py \
             tests/db/test_write_invoke_idempotency_pg.py \
             tests/services/test_autonomous_final_write_authority.py \
             tests/services/test_autonomous_write_attempt_budget.py \
