@@ -15,6 +15,9 @@ from app.public_urls import (
 
 
 class Settings(BaseSettings):
+    # Initial Objective continuation uses canonical approvals; activation is opt-in.
+    objective_initial_continuation_enabled: bool = False
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),  # repo root or backend/
         env_file_encoding="utf-8",

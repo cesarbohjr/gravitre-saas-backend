@@ -339,13 +339,17 @@ def _baseline(client: Any, org_id: str, metric_key: str, period: str | None) -> 
     except Exception as exc:  # noqa: BLE001
         logger.debug("objective_baseline_failed org_id=%s metric=%s err=%s", org_id, metric_key, exc)
         row = {"value": None, "status": "insufficient_data", "reason": "The baseline could not be read."}
-    return {
+    from app.services.objective_baseline import baseline_basis
+
+    baseline = {
         "value": row.get("value"),
         "status": row.get("status"),
         "reason": row.get("reason"),
         "range": range_key,
         "verifiedResultCount": row.get("verifiedResultCount", 0),
     }
+    # What the objective is measured against; progress is reported on the same basis.
+    return {**baseline, "basis": baseline_basis(baseline)}
 
 
 def _supporting_metrics(metric_key: str) -> list[str]:
@@ -1164,6 +1168,41 @@ def save_objective(client: Any, org_id: str, brief: dict[str, Any], *, status: s
     return {"objectiveId": goal_id, **public_brief(brief), "revisionId": revision_id}
 
 
+def save_continuing_objective(
+    client: Any, org_id: str, brief: dict[str, Any], consent: dict[str, str],
+) -> dict[str, Any]:
+    """Persist a server-checked opt-in and its first plan. Do not start execution."""
+    fields = objective_plan_fields(brief, revision=1, reason="initial")
+    rows = client.rpc("save_continuing_objective", {
+        "p_org": org_id,
+        "p_environment": consent["environmentId"],
+        "p_actor": consent["actorId"],
+        "p_contract": brief["contract"],
+        "p_confirmer": consent["definitionConfirmedBy"],
+        "p_department": next((r["department"] for r in brief.get("resources") or [] if r.get("movesPrimary")), None),
+        "p_connected": list((brief.get("context") or {}).get("connected") or []),
+        "p_steps": fields["proposed_steps"],
+        "p_connectors": fields["required_connectors"],
+        "p_approval_gates": fields["approval_gates"],
+        "p_impact": fields["estimated_impact"],
+    }).execute().data
+    if not isinstance(rows, list) or len(rows) != 1 or not all(
+        rows[0].get(key) for key in ("objective_id", "revision_id", "consented_at")
+    ):
+        raise RuntimeError("Objective continuation persistence did not return a complete receipt")
+    return {
+        **public_brief(brief),
+        "objectiveId": rows[0]["objective_id"],
+        "revisionId": rows[0]["revision_id"],
+        "continuation": {
+            "state": "consent_recorded",
+            "mode": consent["mode"],
+            "definitionConfirmedBy": consent["definitionConfirmedBy"],
+            "consentedAt": rows[0]["consented_at"],
+        },
+    }
+
+
 def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) -> dict[str, Any]:
     plan = brief.get("plan") or {}
     connectors = sorted({v for s in plan.get("steps") or [] for v in s["capabilityVendors"].values() if v and v != "gravitre"})
@@ -1254,6 +1293,9 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     primary = next((m for m in metrics if m["metricKey"] == contract.get("metricKey")), None) or {}
     target = (contract.get("target") or {}).get("value")
     value = primary.get("value")
+    from app.services.objective_baseline import progress_on_basis
+
+    measured = progress_on_basis(contract.get("baseline"), value, contract.get("direction"))
     return {
         "objectiveId": objective_id,
         "statement": goal.get("objective"),
@@ -1267,6 +1309,9 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         if isinstance(target, (int, float)) and isinstance(value, (int, float))
         else None,
         "metrics": metrics,
+        "baselineBasis": measured["basis"],
+        "changeFromBaseline": measured["change"],
+        "measuredAs": measured["measuredAs"],
         "attributedToObjective": credit["attributedToObjective"],
         "actionsAwaitingVerification": credit["actionsAwaitingVerification"],
         "measurementsAwaitingVerification": credit["measurementsAwaitingVerification"],

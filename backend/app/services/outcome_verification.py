@@ -49,6 +49,8 @@ class VerificationEvidence:
     detail: str | None = None
     follow_up_attempted: bool = False
     verified_at: str = dc_field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    # Per-field read-back comparisons ({field, sealed, observed, match}), recorded in require_all mode.
+    compared: tuple[dict[str, Any], ...] = ()
 
     @property
     def mismatch(self) -> bool:
@@ -68,6 +70,8 @@ class VerificationEvidence:
                 out[key] = value
         if self.resource_id:
             out.setdefault("entity_id", self.resource_id)
+        if self.compared:
+            out["compared"] = [dict(c) for c in self.compared]
         return out
 
 
@@ -350,14 +354,28 @@ def _assert_requested_fields(
     *,
     ctx: Any,
     request_params: dict[str, Any] | None,
+    require_all: bool = False,
 ) -> VerificationEvidence:
     """Upgrade entity existence to postcondition proof by comparing requested fields.
 
     Uses the same declared sibling GET. Fields the read does not return are not
     held against the write (many vendors omit unrequested properties), but any
-    returned field that disagrees with the request is a mismatch.
+    returned field that disagrees with the request is a mismatch. With
+    ``require_all`` (stale-run recovery settling a sealed write), every requested
+    field must be returned and equal: a field the read omits leaves the outcome
+    unproven (``requested_field_unobserved``) instead of confirmed.
     """
     requested = _flatten_requested(request_params)
+    # Only this provider create treats contact_id as a postcondition, not
+    # a routing ID. Use separately returned association evidence, not echoed args.
+    hubspot_create = (require_all and evidence.action == "hubspot.deals.create"
+                      and evidence.read_action == "hubspot.deals.get")
+    contact = None
+    if hubspot_create and isinstance(request_params, dict):
+        contact = request_params.get("contact_id") or request_params.get("contactId")
+        requested.pop("contactId", None)
+        if contact is not None:
+            requested["contact_id"] = str(contact)
     if not requested or not evidence.read_action or not evidence.resource_id or ctx is None:
         return evidence
     try:
@@ -370,14 +388,61 @@ def _assert_requested_fields(
             params: dict[str, Any] = {param_name: evidence.resource_id}
             if connector_id:
                 params["connector_id"] = connector_id
+            if hubspot_create:
+                params["properties"] = sorted(k for k in requested if k != "contact_id")
+                params["include_evidence"] = contact is not None
             out = invoke_compiled_read(ctx, evidence.read_action, params)
             if not getattr(out, "success", False):
                 continue
             payload = out.data if isinstance(getattr(out, "data", None), dict) else {}
+            if require_all:
+                from app.services.entity_get_verify import read_confirms_entity_id
+
+                if not read_confirms_entity_id(payload, evidence.resource_id):
+                    # A read that does not return the approved record proves nothing about it.
+                    return VerificationEvidence(
+                        verified=False,
+                        method="entity_get+field_assert",
+                        action=evidence.action,
+                        read_action=evidence.read_action,
+                        resource_id=evidence.resource_id,
+                        effect=evidence.effect,
+                        detail="entity_id_mismatch:readback",
+                        follow_up_attempted=True,
+                    )
             compared: list[str] = []
+            trail: list[dict[str, Any]] = []
             for key, expected in requested.items():
-                observed = find_stored_value(payload, key)
+                if hubspot_create and key == "contact_id":
+                    observed_evidence = payload.get("evidence")
+                    ids = observed_evidence.get("associated_contact_ids") if isinstance(observed_evidence, dict) else None
+                    same_record = (isinstance(observed_evidence, dict)
+                                   and observed_evidence.get("system") == "hubspot"
+                                   and observed_evidence.get("record_type") == "deal"
+                                   and observed_evidence.get("record_id") == evidence.resource_id)
+                    observed = (expected if same_record and isinstance(ids, list)
+                                and len(ids) == 1 and str(ids[0]) == expected else None)
+                else:
+                    observed = find_stored_value(payload, key)
+                if require_all:
+                    trail.append({"field": key, "sealed": expected,
+                                  "observed": None if observed is None else str(observed),
+                                  "match": observed is not None and _values_match(observed, expected)})
                 if observed is None:
+                    if require_all:
+                        return VerificationEvidence(
+                            verified=False,
+                            method="entity_get+field_assert",
+                            action=evidence.action,
+                            read_action=evidence.read_action,
+                            resource_id=evidence.resource_id,
+                            field=key,
+                            expected=expected,
+                            effect=evidence.effect,
+                            detail="requested_field_unobserved",
+                            follow_up_attempted=True,
+                            compared=tuple(trail),
+                        )
                     continue
                 if not _values_match(observed, expected):
                     # Not a declared assert field, so vendor formatting (phone,
@@ -395,6 +460,7 @@ def _assert_requested_fields(
                         effect=evidence.effect,
                         detail="requested_field_differs",
                         follow_up_attempted=True,
+                        compared=tuple(trail),
                     )
                 compared.append(key)
             if compared:
@@ -408,11 +474,80 @@ def _assert_requested_fields(
                     effect=evidence.effect,
                     detail="follow_up_fields_confirmed",
                     follow_up_attempted=True,
+                    compared=tuple(trail),
                 )
             return evidence
     except Exception as exc:  # noqa: BLE001
         logger.debug("field_postcondition_assert_skipped action=%s err=%s", evidence.action, exc)
     return evidence
+
+
+def verify_sealed_write_readback(
+    *,
+    ctx: Any,
+    invoke_action: str,
+    sealed_args: dict[str, Any] | None,
+    result_data: dict[str, Any] | None,
+    created_not_before: Any = None,
+) -> VerificationEvidence:
+    """Normal-path proof of an approved (gate-sealed) write: the sealed read-back recovery settles by.
+
+    One contract for both paths (#638 7684831261, 7684884629): the record is read back from the
+    source of record through ``reconcile_uncertain_write(confirm_sealed_values=True)`` — the same
+    call stale-run recovery makes — and the write is verified only when that read returns the
+    approved record and every sealed changed value, equal. A provider acknowledgment or record
+    existence alone never verifies. Identity: an update's record is the sealed record id, and any id
+    the write response names must be that record; a create's record is the id the write response
+    returned, and the read-back must find that record. Missing, different or unreadable evidence
+    stays unverified. Never raises.
+    """
+    action = str(invoke_action or "").strip().lower()
+    if ctx is None:
+        return VerificationEvidence(False, "entity_get+field_assert", action=action, detail="no_tool_context")
+    if not getattr(ctx, "connector_id", None):
+        # Unbound, the read could land on another account of the same vendor (Core 7686041451).
+        return VerificationEvidence(False, "entity_get+field_assert", action=action, detail="no_write_connector")
+    try:
+        from app.services.entity_get_verify import extract_entity_id, read_confirms_entity_id
+        from app.services.outcome_reconciliation import reconcile_uncertain_write
+
+        args = {k: v for k, v in dict(sealed_args or {}).items() if k != "connector_id"}
+        recon = reconcile_uncertain_write(ctx=ctx, invoke_action=action, args=args, confirm_sealed_values=True,
+                                          created_not_before=created_not_before)
+        raw = dict(recon.evidence or {})
+        compared = tuple(dict(c) for c in raw.get("compared") or [] if isinstance(c, dict) and c.get("field"))
+        common: dict[str, Any] = {
+            "method": "entity_get+field_assert",
+            "action": action,
+            "read_action": raw.get("read_action") or recon.lookup_action,
+            "resource_id": recon.resource_id,
+            "follow_up_attempted": True,
+            "compared": compared,
+        }
+        if recon.state != "applied":
+            return VerificationEvidence(False, detail=f"sealed_readback_{recon.state}:{recon.detail}", **common)
+        if not recon.resource_id or not compared or not all(c.get("match") is True for c in compared):
+            return VerificationEvidence(False, detail="sealed_values_not_all_matched", **common)
+        data = result_data if isinstance(result_data, dict) else {}
+        verb = action.rsplit(".", 1)[-1]
+        is_update = any(v in verb for v in ("update", "patch", "set", "upsert"))
+        returned = extract_entity_id(data)
+        if is_update:
+            if returned and not read_confirms_entity_id(data, recon.resource_id):
+                return VerificationEvidence(False, detail="entity_id_mismatch:write_response", **common)
+        elif not read_confirms_entity_id(data, recon.resource_id):
+            detail = "entity_id_mismatch:write_response" if returned else "entity_id_absent_from_write_response"
+            return VerificationEvidence(False, detail=detail, **common)
+        return VerificationEvidence(
+            True,
+            field=",".join(sorted(str(c["field"]) for c in compared)),
+            effect="updated" if is_update else "created",
+            detail="follow_up_fields_confirmed",
+            **common,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.info("verify_sealed_write_readback_failed action=%s err=%s", action, exc)
+        return VerificationEvidence(False, "error", action=action, detail=f"verifier_error:{type(exc).__name__}")
 
 
 # ---------------------------------------------------------------------------

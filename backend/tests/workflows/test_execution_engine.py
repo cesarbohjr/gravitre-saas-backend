@@ -256,13 +256,14 @@ def test_resume_workflow_graph_route_upstream_on_reject(monkeypatch):
             return {"ok": True, "step": context.step_id}
 
     _patch_runtime(monkeypatch, lambda _t: FakeHandler())
+    monkeypatch.setattr(f"{_RUNTIME}.try_transition_run", lambda *a, **k: True)
 
     checkpoint = {
         "paused_at_node": "ap1",
         "batch_index": 2,
         "step_index": 2,
         "node_outputs": {
-            "s1": {"passthrough": True},
+            "s1": {"passthrough": True, "node_type": "source"},
             "writer": {"draft": "v1"},
             "ap1": {"awaiting_approval": True},
         },
@@ -281,10 +282,12 @@ def test_resume_workflow_graph_route_upstream_on_reject(monkeypatch):
             "status": RUN_STATUS_AWAITING_APPROVAL,
             "parameters": {"_graph_execution": checkpoint},
             "definition_snapshot": {"graph": {"nodes": nodes, "edges": edges}},
-            "steps": [],
+            "steps": [{"step_id": "writer", "step_index": 1, "status": "completed",
+                       "output_snapshot": {"draft": "v1"}}],
         }
 
     monkeypatch.setattr(f"{_RUNTIME}.get_run_with_steps", fake_get_run)
+    monkeypatch.setattr(f"{_RUNTIME}.try_resume_run", lambda *a, **k: True)
 
     settings = MagicMock()
     client = MagicMock()
@@ -302,7 +305,8 @@ def test_resume_workflow_graph_route_upstream_on_reject(monkeypatch):
     assert "writer" in executed
 
 
-def test_resume_workflow_graph_after_approval(monkeypatch):
+@pytest.mark.parametrize("decision, win", [("approved", True), ("rejected", True), ("rejected", False)])
+def test_resume_workflow_graph_records_one_claimed_decision(monkeypatch, decision, win):
     nodes, edges = _approval_graph_nodes_edges()
     executed: list[str] = []
 
@@ -314,13 +318,14 @@ def test_resume_workflow_graph_after_approval(monkeypatch):
             return {"ok": True}
 
     _patch_runtime(monkeypatch, lambda _t: FakeHandler())
+    monkeypatch.setattr(f"{_RUNTIME}.try_transition_run", lambda *a, **k: True)
 
     checkpoint = {
         "paused_at_node": "ap1",
         "batch_index": 1,
         "step_index": 1,
         "node_outputs": {
-            "s1": {"passthrough": True},
+            "s1": {"passthrough": True, "node_type": "source"},
             "ap1": {"awaiting_approval": True},
         },
         "skipped_nodes": [],
@@ -338,21 +343,29 @@ def test_resume_workflow_graph_after_approval(monkeypatch):
         }
 
     monkeypatch.setattr(f"{_RUNTIME}.get_run_with_steps", fake_get_run)
-
-    settings = MagicMock()
+    claim = MagicMock(return_value=win)
+    record = MagicMock()
+    monkeypatch.setattr(f"{_RUNTIME}.try_resume_run", claim)
+    monkeypatch.setattr(f"{_RUNTIME}.update_step", record)
     client = MagicMock()
-    status, _, errors, _ = resume_workflow_graph(
-        settings,
-        "org-1",
-        "user-1",
-        "run-1",
-        decision="approved",
-        client=client,
-    )
+    call = lambda: resume_workflow_graph(MagicMock(), "org-1", "user-1", "run-1",
+                                        decision=decision, client=client)
+    if not win:
+        with pytest.raises(GraphValidationError, match="already resumed"):
+            call()
+        assert executed == []
+        record.assert_not_called()
+        return
 
-    assert status == "completed"
-    assert not errors
-    assert executed == ["a2"]
+    status, _, errors, _ = call()
+    assert status == ("completed" if decision == "approved" else "failed")
+    assert errors == ([] if decision == "approved" else ["Approval rejected"])
+    assert executed == (["a2"] if decision == "approved" else [])
+    claim.assert_called_once_with(client, "run-1", "org-1", RUN_STATUS_AWAITING_APPROVAL)
+    decisions = [c.kwargs["output_snapshot"] for c in record.call_args_list
+                 if isinstance(c.kwargs.get("output_snapshot"), dict) and "decision" in c.kwargs["output_snapshot"]]
+    assert [x["decision"] for x in decisions] == [decision]
+    assert decisions[0]["approved"] is (decision == "approved")
 
 
 def test_on_failure_skip_continues_graph(monkeypatch):
@@ -462,3 +475,49 @@ def test_if_node_runs_only_the_taken_branch(monkeypatch):
     )
     assert status == "completed"
     assert sorted(executed) == ["join", "no"]
+
+
+def test_recovery_continuation_holds_when_completed_steps_are_unreadable(monkeypatch):
+    from app.workflows.recovery_continuation import RECOVERY_CONTINUATION
+    nodes, edges = _linear_graph_nodes_edges()
+    client = MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.execute.side_effect = RuntimeError("unavailable")
+    hold = MagicMock(return_value=("flagged_for_review", [], [], False))
+    monkeypatch.setattr("app.workflows.recovery_continuation.hold_continuation", hold)
+    batch = MagicMock(side_effect=AssertionError("must not restart"))
+    monkeypatch.setattr(f"{_RUNTIME}._run_graph_batches", batch)
+    token = RECOVERY_CONTINUATION.set(True)
+    try:
+        result = execute_workflow_graph(MagicMock(), "org-1", "user-1", "run-1", nodes, edges, {}, client)
+    finally:
+        RECOVERY_CONTINUATION.reset(token)
+    assert result[0] == "flagged_for_review"
+    hold.assert_called_once_with(client, "org-1", "run-1")
+    batch.assert_not_called()
+
+
+def test_recovery_continuation_preserves_completed_prefix(monkeypatch):
+    from app.workflows.recovery_continuation import RECOVERY_CONTINUATION
+    nodes, edges = _linear_graph_nodes_edges()
+    client = MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [
+        {"step_id": "s1", "step_index": 0, "status": "completed", "output_snapshot": {}},
+        {"step_id": "a1", "step_index": 1, "status": "completed", "output_snapshot": {"settled": True}},
+    ]
+    executed = []
+
+    class Handler:
+        supports_execute = True
+
+        def execute(self, ctx):
+            executed.append(ctx.step_id)
+            return {"ok": True}
+
+    _patch_runtime(monkeypatch, lambda *_: Handler())
+    token = RECOVERY_CONTINUATION.set(True)
+    try:
+        result = execute_workflow_graph(MagicMock(), "org-1", "user-1", "run-1", nodes, edges, {}, client)
+    finally:
+        RECOVERY_CONTINUATION.reset(token)
+    assert result[0] == "completed"
+    assert executed == ["a2"]

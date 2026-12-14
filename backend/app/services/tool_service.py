@@ -1,6 +1,7 @@
 """Unified tool invocation for agents and workflows (STA-10)."""
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from typing import Any
@@ -205,6 +206,8 @@ from app.workflows.constants import RESOURCE_TYPE_WORKFLOW_RUN
 
 ToolExecutor = Callable[[ToolContext, dict[str, Any]], NormalizedResult]
 
+logger = logging.getLogger(__name__)
+
 _MAX_RETRIES = 2
 _RETRY_BACKOFF_SEC = (0.5, 1.0)
 
@@ -238,6 +241,7 @@ _TRANSPORT_HINTS = (
 # Failures that happen before a request leaves the host: replaying them cannot
 # duplicate a side effect.
 _PRE_SEND_HINTS = ("connection refused", "network is unreachable", "name or service not known")
+
 
 
 def is_ambiguous_delivery_failure(exc: BaseException, tool_exc: ToolError | None = None) -> bool:
@@ -1151,6 +1155,12 @@ def _exec_hubspot_pipelines_list(ctx: ToolContext, params: dict[str, Any]) -> No
         payload = {"pipelines": data}
     if result_url:
         payload["result_url"] = result_url
+    from app.connectors.hubspot_evidence import stage_catalog
+
+    # crm.pipeline.stages.read: stage identity, closed state and order in vendor-neutral fields, with
+    # the connection this read ran on, so a stage guard never reads HubSpot's own field names.
+    payload["stage_catalog"] = {"vendor": "hubspot", "connector_id": cid,
+                                "pipelines": stage_catalog(data)}
     try:
         from app.services.intelligence_pack_tools import emit_pack_source_notification
 
@@ -1406,6 +1416,15 @@ def _exec_hubspot_meetings_search(ctx: ToolContext, params: dict[str, Any]) -> N
     from app.connectors.hubspot import association_filter_group
 
     cid, token = _hubspot_connector_and_token(ctx, params)
+    if params.get("qualified_opportunity_evidence") is True:
+        from app.connectors.hubspot_opportunity_candidate import read_opportunity_candidate
+
+        try:
+            evidence = read_opportunity_candidate(token, cid)
+        except HubSpotAPIError as exc:
+            raise _handle_hubspot_error(exc) from exc
+        return NormalizedResult(success=True, action="hubspot.meetings.search", connector_id=cid, data=evidence)
+
     filter_groups = params.get("filter_groups") or params.get("filterGroups")
     if not (isinstance(filter_groups, list) and filter_groups):
         filter_groups = None
@@ -5349,6 +5368,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 run_parameters=params_raw,
                 definition=definition if isinstance(definition, dict) else None,
                 invoke_params={**(params if isinstance(params, dict) else {}), **({"connector_id": cid} if cid else {})},
+                step_id=str(ctx.step_id) if getattr(ctx, "step_id", None) else None,
+                seal_backed=_gate_seal_backed(ctx) if approved_authority_run is not None else None,
             )
             if scope_block is not None:
                 raise ToolValidationError(
@@ -5462,15 +5483,41 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             )
         write_claim_token = claim.claim_token
         if run_dispatch_required and prepared_binding is None:
-            from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
+            from app.services.approved_measurement_source import (
+                RECEIPT_SOURCE_ARG,
+                approved_create_source,
+                approved_write_source,
+            )
             from app.services.write_invoke_idempotency import bind_write_recovery_context
+
             recovery_connector_id = str(params.get("connector_id") or ctx.connector_id or "")
+            recovery_args = {key: value for key, value in params.items() if key != RECEIPT_SOURCE_ARG}
+            # A9 (Core contract, #638 7683610046): the approved measurement source rides on this same fenced
+            # receipt, before dispatch, so it survives a worker crash. Connector: the one resolved before the
+            # claim; account: the connector's own record; record: the id the write's contract names. Any field
+            # missing binds no source: the write still runs and earns no Objective credit.
+            try:
+                approved_source = approved_write_source(
+                    ctx.client, ctx.org_id, environment=str(ctx.environment_name or ""),
+                    connector_id=recovery_connector_id, action=action, arguments=recovery_args)
+                if approved_source is None:
+                    # A create names no record yet: bind connector, environment and account only; the record
+                    # id is recorded later, once, from a verified sealed read-back (Core 7686358689).
+                    approved_source = approved_create_source(
+                        ctx.client, ctx.org_id, environment=str(ctx.environment_name or ""),
+                        connector_id=recovery_connector_id, action=action, arguments=recovery_args)
+            except Exception as exc:  # noqa: BLE001 — provenance never blocks an authorized write
+                logger.warning("approved_measurement_source_unavailable action=%s error_type=%s", action, type(exc).__name__)
+                approved_source = None
+            if approved_source is not None:
+                recovery_args = {**recovery_args, "connector_id": approved_source["connector_id"],
+                                 RECEIPT_SOURCE_ARG: approved_source}
             if not bind_write_recovery_context(
                 ctx.client, org_id=ctx.org_id,
                 idempotency_key=write_idempotency_key,
                 claim_token=write_claim_token, invoke_action=action,
                 connector_id=recovery_connector_id,
-                original_args={key: value for key, value in params.items() if key != RECEIPT_SOURCE_ARG},
+                original_args=recovery_args,
             ):
                 # Nothing has crossed the provider boundary. Release only the
                 # same fenced claim as failed so a later authorized request can
@@ -6030,3 +6077,13 @@ def params_for_step(
         params["path"] = cfg.get("path")
         params["headers"] = cfg.get("headers") or {}
     return params
+
+
+def _gate_seal_backed(ctx: ToolContext):
+    """The F1b provenance check for gate seals: the gate's current decision carries it, unspent."""
+    from app.services.gate_write_seal import gate_seal_is_current
+
+    def backed(seal: dict[str, Any]) -> bool:
+        return gate_seal_is_current(ctx.client, str(ctx.org_id or ""), str(ctx.run_id or ""), seal)
+
+    return backed

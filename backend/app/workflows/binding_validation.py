@@ -231,6 +231,18 @@ def _registered_actions() -> set[str]:
         return set()
 
 
+def _capability_resolves(action: str, actions: set[str]) -> bool:
+    """A ``capability.<id>`` step is known when the capability is registered and at
+    least one of its alternative actions is in the tool catalog: the runtime resolves
+    it to a connected one (``resolve_capability_invoke_action``)."""
+    if not action.startswith("capability."):
+        return False
+    from app.capability_ontology.registry import capability_actions, get_capability
+
+    capability_id = action.removeprefix("capability.").strip().lower()
+    return get_capability(capability_id) is not None and any(a in actions for a in capability_actions(capability_id))
+
+
 def _validate_from_step_spec(
     *,
     step_id: str,
@@ -465,7 +477,7 @@ def validate_bindings(
                         step_id=step_id,
                     )
                 )
-            elif actions and action not in actions:
+            elif actions and action not in actions and not _capability_resolves(action, actions):
                 errors.append(
                     BindingError(
                         code="binding.action_unknown",
@@ -497,6 +509,71 @@ def validate_bindings(
                     errors=errors,
                 )
             # Literals (str/number/bool/list/dict without from_step) are allowed.
+
+        # An analysis binds each id field it selects to a read that ran before it. An unknown or
+        # later read would select nothing at run time, so it is refused at save and install.
+        metadata = step.get("metadata") if isinstance(step.get("metadata"), dict) else {}
+        members = metadata.get("select_members")
+        if isinstance(members, dict):
+            for selected_field, read_step in members.items():
+                read_id = str(read_step or "").strip()
+                if read_id not in step_ids:
+                    errors.append(
+                        BindingError(
+                            code="binding.select_member_unknown",
+                            message=f"step {step_id!r} select_members {selected_field!r} read {read_id!r} does not exist",
+                            step_id=step_id,
+                            param=str(selected_field),
+                        )
+                    )
+                elif read_id not in (upstream.get(step_id) or set()):
+                    errors.append(
+                        BindingError(
+                            code="binding.select_member_not_upstream",
+                            message=(
+                                f"step {step_id!r} select_members {selected_field!r} read {read_id!r} "
+                                "is not upstream of this step"
+                            ),
+                            step_id=step_id,
+                            param=str(selected_field),
+                        )
+                    )
+        # A declared stage guard names the stage read that vouches for the selected stage; like a
+        # member read, it must exist and run before this step, or the guard could never accept.
+        stage_guard = metadata.get("select_stage")
+        if isinstance(stage_guard, dict):
+            read_id = str(stage_guard.get("read") or "").strip()
+            write_id = str(stage_guard.get("write") or "").strip()
+            if "evidence" in stage_guard:
+                evidence = str(stage_guard.get("evidence") or "").strip()
+                if not evidence or evidence not in step_ids or evidence not in (upstream.get(step_id) or set()):
+                    errors.append(BindingError(code="binding.select_stage_evidence_not_upstream",
+                                               message=f"step {step_id!r} needs an upstream opportunity evidence read",
+                                               step_id=step_id, param="select_stage"))
+            missing = [k for k in ("field", "stage", "pipeline", "read", "write")
+                       if not str(stage_guard.get(k) or "").strip()]
+            if missing:
+                errors.append(BindingError(code="binding.select_stage_incomplete",
+                                           message=f"step {step_id!r} select_stage lacks {', '.join(missing)}",
+                                           step_id=step_id, param="select_stage"))
+            elif read_id not in step_ids:
+                errors.append(BindingError(code="binding.select_stage_unknown",
+                                           message=f"step {step_id!r} select_stage read {read_id!r} does not exist",
+                                           step_id=step_id, param="select_stage"))
+            elif read_id not in (upstream.get(step_id) or set()):
+                errors.append(BindingError(code="binding.select_stage_not_upstream",
+                                           message=f"step {step_id!r} select_stage read {read_id!r} is not upstream "
+                                                   "of this step",
+                                           step_id=step_id, param="select_stage"))
+            elif write_id not in step_ids:
+                errors.append(BindingError(code="binding.select_stage_write_unknown",
+                                           message=f"step {step_id!r} select_stage write {write_id!r} does not exist",
+                                           step_id=step_id, param="select_stage"))
+            elif step_id not in (upstream.get(write_id) or set()):
+                errors.append(BindingError(code="binding.select_stage_write_not_downstream",
+                                           message=f"step {step_id!r} select_stage write {write_id!r} does not run "
+                                                   "after this step",
+                                           step_id=step_id, param="select_stage"))
 
     return BindingValidationResult(errors=errors)
 

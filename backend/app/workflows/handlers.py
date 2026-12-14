@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from typing import Any
 
 from app.config import Settings
@@ -211,22 +212,36 @@ def _attach_step_verification(
     when the step row is written; the async verifier is kept only as a later
     upgrade path when the inline check cannot settle yet.
     """
+    from app.services.gate_write_seal import seal_for_node
     from app.services.outcome_verification import is_write_action, verify_write_now
 
     if not is_write_action(action):
         return snapshot
     data = result.data if isinstance(getattr(result, "data", None), dict) else dict(snapshot)
-    evidence = verify_write_now(
-        invoke_action=action,
-        result_data=data,
-        request_params=invoke_params,
-        ctx=tool_context_from_step(context),
-        client=context.client,
-        org_id=context.org_id,
-        settings=context.settings,
-        environment_name=context.environment_name or "production",
-    )
+    concrete = str(getattr(result, "action", "") or "")
+    if concrete.startswith("capability.") or not is_write_action(concrete):
+        concrete = ""
+    sealed = bool(concrete) and seal_for_node(context.parameters, context.step_id) is not None
+    if sealed:
+        # An approved write is proven the way recovery settles it: the provider action that ran,
+        # read back by its approved record, every sealed changed value equal (#638 7684884629).
+        evidence = _sealed_write_evidence(context, concrete, result, data)
+        action = concrete
+    else:
+        evidence = verify_write_now(
+            invoke_action=action,
+            result_data=data,
+            request_params=invoke_params,
+            ctx=tool_context_from_step(context),
+            client=context.client,
+            org_id=context.org_id,
+            settings=context.settings,
+            environment_name=context.environment_name or "production",
+        )
     out = {**snapshot, "verification": evidence.as_dict(), "outcome_verified": evidence.verified}
+    if sealed:
+        # A provider acknowledgment alone never reads as a proven effect.
+        out["outcome_effect"] = evidence.effect if evidence.verified else "unknown"
     if not evidence.verified:
         try:
             from app.services.write_success_verification import schedule_write_success_verification
@@ -245,6 +260,174 @@ def _attach_step_verification(
         except Exception:  # noqa: BLE001
             pass
     return out
+
+
+
+def _sealed_write_evidence(context: StepContext, action: str, result: Any, data: dict[str, Any]) -> Any:
+    """The normal-path inputs recovery uses: the write's committed receipt, its connector and its sealed args.
+
+    The read-back runs on the connector the write ran on (``result.connector_id``), which must be the
+    receipt's connector and the approved measurement source's, and compares the receipt's sealed
+    ``original_args`` (as stale-run recovery does). A missing or disagreeing identity stays unverified
+    (Core 7686041451; #638 7686107925).
+    """
+    from dataclasses import replace
+
+    from app.services.approved_measurement_source import (
+        RECEIPT_SOURCE_ARG,
+        create_source_fields,
+        is_create_write,
+        measurement_source,
+    )
+    from app.services.objective_outcome_receipts import committed_receipt_row
+    from app.services.outcome_verification import VerificationEvidence, verify_sealed_write_readback
+
+    def closed(detail: str) -> VerificationEvidence:
+        return VerificationEvidence(False, "entity_get+field_assert", action=action, detail=detail)
+
+    connector = str(getattr(result, "connector_id", "") or "").strip()
+    if not connector:
+        return closed("no_write_connector")
+    if context.client is None or not context.run_id:
+        return closed("no_committed_receipt")
+    try:
+        row = committed_receipt_row(context.client, str(context.org_id), str(context.run_id), action)
+    except Exception:  # noqa: BLE001
+        row = None
+    args = row.get("original_args") if isinstance(row, dict) else None
+    if not isinstance(args, dict):
+        return closed("no_committed_receipt")
+    if str(row.get("connector_id") or "") != connector or str(args.get("connector_id") or connector) != connector:
+        return closed("connector_disagrees_with_receipt")
+    source = args.get(RECEIPT_SOURCE_ARG)
+    bound_source = measurement_source(source) or create_source_fields(source)
+    if source is not None and (bound_source or {}).get("connector_id") != connector:
+        return closed("connector_disagrees_with_approved_source")
+    bound = replace(context, config={**dict(context.config or {}), "connector_id": connector})
+    sealed = {k: v for k, v in args.items() if k != RECEIPT_SOURCE_ARG}
+    evidence = verify_sealed_write_readback(
+        ctx=tool_context_from_step(bound),
+        invoke_action=action,
+        sealed_args=sealed,
+        result_data=data,
+        created_not_before=row.get("dispatch_committed_at"),
+    )
+    if evidence.verified and is_create_write(action, sealed):
+        # The record this create made, recorded once on its receipt (Core 7686358689).
+        from app.services.write_invoke_idempotency import record_verified_create
+
+        record_verified_create(context.client, org_id=str(context.org_id),
+                               idempotency_key=str(row.get("idempotency_key") or ""),
+                               claim_generation=row.get("claim_generation"), record_id=evidence.resource_id)
+    return evidence
+
+
+_RECORD_LISTS = frozenset({
+    "records", "results", "items", "data", "deals", "contacts", "companies", "meetings", "tasks", "notes",
+    "opportunities", "leads", "persons", "people", "accounts", "tickets", "engagements",
+})
+
+
+def _listed_record_ids(value: Any) -> set[str]:
+    """The ids of the records a read returned: its top-level record list(s), each record's own id.
+
+    A record list is the read output itself when it is a list, or a top-level list under a
+    record key (``_RECORD_LISTS``), also one level inside a top-level ``data`` object. Nothing
+    nested counts: associated records, owners, error, failure and paging lists, and envelope
+    ids are not this read's records (Nexus 7676533747, item 3). An unknown shape has no records,
+    so it stops the run (fail closed)."""
+    lists: list[Any] = []
+    if isinstance(value, list):
+        lists.append(value)
+    elif isinstance(value, dict):
+        scopes = [value, *([value["data"]] if isinstance(value.get("data"), dict) else [])]
+        for scope in scopes:
+            for key, child in scope.items():
+                if str(key).lower() not in _RECORD_LISTS:
+                    continue
+                if isinstance(child, list):
+                    lists.append(child)
+                elif isinstance(child, dict) and isinstance(child.get("records"), list):
+                    # A query envelope under a record key, e.g. {"results": {"totalSize": 2,
+                    # "records": [...]}} (Nexus N3). Only its "records" list counts.
+                    lists.append(child["records"])
+    ids: set[str] = set()
+    for records in lists:
+        for record in records:
+            item = record.get("id", record.get("Id")) if isinstance(record, dict) else None
+            if item not in (None, "") and not isinstance(item, (dict, list, bool)):
+                ids.add(str(item))
+    return ids
+
+
+WRITE_INPUT_UNRESOLVED = "WRITE_INPUT_UNRESOLVED"
+EVIDENCE_READ_EMPTY = "EVIDENCE_READ_EMPTY"
+
+
+def _read_returned_records(value: Any) -> bool:
+    """True when a read returned at least one record (see ``_listed_record_ids``)."""
+    return bool(_listed_record_ids(value))
+
+
+def _refuse_write_with_unresolved_inputs(action: str, cfg: dict[str, Any], invoke_params: dict[str, Any],
+                                        context: StepContext | None = None) -> None:
+    """A write whose bound input (a ``$NAME`` alias or a ``from_step`` source) resolved to nothing
+    stops here, before any provider call: the run never writes with an input it could not
+    establish (owner decision 2, #638). Literal params and reads are unaffected.
+
+    A ``from_step`` or ``$NAME`` input is judged by its own source, not the merged parameters, so
+    an ambient parameter of the same name cannot stand in for it (Nexus finding 7, N4)."""
+    from app.services.catalog_write_authority import invoke_action_requires_write_approval
+    from app.services.tool_service import _resolve_param_source
+
+    sources: dict[str, Any] = {}
+    for block in (cfg.get("params"), cfg.get("param_sources")):  # a static "$NAME" binds like a source
+        if isinstance(block, dict):
+            sources.update(block)
+    empty = (None, "", [], {})
+    missing = sorted(
+        key for key, spec in sources.items()
+        if (isinstance(spec, str) and spec.startswith("$") and len(spec) > 1 and (
+            invoke_params.get(key) in empty
+            # Judged by its own alias too: a run parameter that only shares the key's name
+            # cannot stand in for an unresolved "$NAME" (Nexus N4).
+            or (context is not None
+                and _resolve_param_source(spec, context.parameters or {}, context.step_outputs) in empty)))
+        or (isinstance(spec, dict) and spec.get("from_step") and (
+            invoke_params.get(key) in empty
+            or (context is not None
+                and _resolve_param_source(spec, context.parameters or {}, context.step_outputs) in empty))))
+    if missing and invoke_action_requires_write_approval(action):
+        raise ToolStepFailedError(
+            f"{action} not run: input not resolved in this run ({', '.join(missing)})",
+            action=action, reason_code=WRITE_INPUT_UNRESOLVED,
+        )
+
+
+WRITE_NOT_AS_APPROVED = "WRITE_NOT_AS_APPROVED"
+
+
+def _gate_sealed_arguments(context: StepContext, action: str, invoke_params: dict[str, Any]) -> dict[str, Any]:
+    """For a write its approval gate sealed: exactly the sealed arguments, nothing ambient.
+
+    The arguments are recomputed from the reviewed step config (not ledger-enriched) and this
+    run's outputs; a difference from the seal stops the write before any provider call.
+    Any other step keeps its arguments unchanged.
+    """
+    from app.services.gate_write_seal import exact_write_arguments, seal_for_node
+
+    seal = seal_for_node(context.parameters, context.step_id)
+    if seal is None:
+        return invoke_params
+    config = dict(context.config or {})
+    arguments = exact_write_arguments(config, context.parameters or {}, context.step_outputs)
+    if seal.get("invoke_action") != action or arguments != seal.get("arguments"):
+        raise ToolStepFailedError(f"{action} not run: arguments differ from the approved write",
+                                  action=action, reason_code=WRITE_NOT_AS_APPROVED)
+    exact = dict(arguments)
+    if config.get("connector_id"):
+        exact["connector_id"] = config["connector_id"]
+    return exact
 
 
 class InvokeToolHandler(StepHandler):
@@ -297,6 +480,8 @@ class InvokeToolHandler(StepHandler):
             context.parameters,
             step_outputs=context.step_outputs,
         )
+        _refuse_write_with_unresolved_inputs(str(action), cfg, invoke_params, context)
+        invoke_params = _gate_sealed_arguments(context, str(action), invoke_params)
         # Part 5 — shared call-time resolve + schema gate (with chat write staging).
         from app.services.action_selection_gate import gate_workflow_invoke
 
@@ -329,12 +514,24 @@ class InvokeToolHandler(StepHandler):
         from app.services.connector_output_refs import enrich_invoke_tool_snapshot
 
         concrete_action = str(getattr(result, "action", "") or "")
+        data = result.to_step_output()
+        if cfg.get("require_records") and not _read_returned_records(data):
+            # A Play's evidence read that found nothing ends the run here, before the analysis,
+            # the approval and any write (owner decision 2, #638).
+            raise ToolStepFailedError(f"{resolved_action} returned no records; the run stops before any write",
+                                      action=str(resolved_action), reason_code=EVIDENCE_READ_EMPTY)
         snapshot = enrich_invoke_tool_snapshot(
             action=concrete_action if concrete_action and not concrete_action.startswith("capability.") else resolved_action,
-            data=result.to_step_output(),
+            data=data,
             success=True,
             params=invoke_params,
         )
+        if cfg.get("require_records"):
+            from app.services.objective_baseline import run_read_evidence
+
+            # The run's own read is its baseline evidence: which records it found, no number.
+            snapshot["baseline_evidence"] = run_read_evidence(
+                str(context.step_id), concrete_action or str(resolved_action), _listed_record_ids(data))
         return _truncate_output_snapshot(
             _attach_step_verification(context, str(resolved_action), invoke_params, result, snapshot)
         )
@@ -485,6 +682,303 @@ def _step_def_from_config(config: dict[str, Any]) -> dict[str, Any]:
     return {"metadata": config, "config": config}
 
 
+def _selection_fields(step_def: dict[str, Any]) -> tuple[list[str], dict[str, str]]:
+    metadata = step_def.get("metadata") if isinstance(step_def.get("metadata"), dict) else {}
+    fields = [str(f) for f in (metadata.get("select") or []) if isinstance(f, str) and f]
+    members = metadata.get("select_members") if isinstance(metadata.get("select_members"), dict) else {}
+    return fields, {str(k): str(v) for k, v in members.items() if k in fields and v}
+
+
+def _only_json_object(text: str) -> dict[str, Any] | None:
+    """The answer's single top-level JSON object, or None when it has none or several.
+
+    Two objects are ambiguous: Core does not guess which one the analysis meant (Nexus)."""
+    decoder = json.JSONDecoder()
+    found: list[dict[str, Any]] = []
+    index = text.find("{")
+    while index != -1:
+        try:
+            value, end = decoder.raw_decode(text, index)
+        except ValueError:
+            index = text.find("{", index + 1)
+            continue
+        if isinstance(value, dict):
+            found.append(value)
+        index = text.find("{", end)
+    return found[0] if len(found) == 1 else None
+
+
+def _stage_guard_spec(step_def: dict[str, Any]) -> dict[str, str] | None:
+    """The Play's declared stage guard (``select_stage``): which selected object carries the stage and
+    pipeline keys, which read of this run vouches for them, and which write step they are for. None when
+    the step declares none."""
+    metadata = step_def.get("metadata") if isinstance(step_def.get("metadata"), dict) else {}
+    spec = metadata.get("select_stage")
+    if not isinstance(spec, dict):
+        return None
+    out = {k: str(spec.get(k) or "").strip() for k in ("field", "stage", "pipeline", "read", "write")}
+    if not all(out.values()):
+        return {**out, "invalid": "1"}
+    if "evidence" in spec:
+        evidence = str(spec.get("evidence") or "").strip()
+        return {**out, "evidence": evidence} if evidence else {**out, "invalid": "1"}
+    return out
+
+
+def _stage_guard_verdict(
+    spec: dict[str, str],
+    selection: dict[str, Any],
+    step_outputs: dict[str, Any] | None,
+    write_for: Callable[[str], dict[str, Any]] | None,
+) -> dict[str, Any]:
+    """Whether the selected stage is one this run's stage read returned as open, in the selected
+    pipeline, on the connection the write resolves to (owner, #638 7686605693).
+
+    The write is the step the guard names, resolved through the existing capability resolver
+    (``write_for``, Core 7687239565): it must resolve to one vendor, every provider it may fall back to
+    must be that vendor, the vendor must be the stage read's, and its connection the read's. A write that
+    is missing, unresolved or ambiguous, or that may run on another vendor or connection, refuses.
+
+    Reads only the read's vendor-neutral ``stage_catalog``. Nothing is inferred: a stage whose closed
+    state is unknown is not open, no pipeline is defaulted, and an absent or failed read, another
+    connection, a missing pipeline, an unknown pipeline, a stage outside it or a closed stage all
+    refuse. The verdict is evidence only; the caller drops the field so the write's unresolved-input
+    refusal stops the run before the approval and any write.
+    """
+    def verdict(reason: str, **detail: Any) -> dict[str, Any]:
+        return {"field": spec.get("field"), "read": spec.get("read"), "verdict": reason, **detail}
+
+    if spec.get("invalid"):
+        return verdict("guard_misdeclared")
+    read = (step_outputs or {}).get(spec["read"])
+    catalog = read.get("stage_catalog") if isinstance(read, dict) else None
+    if not isinstance(catalog, dict) or not isinstance(catalog.get("pipelines"), list):
+        return verdict("stage_read_missing")
+    connector = str(catalog.get("connector_id") or "").strip()
+    vendor = str(catalog.get("vendor") or "").strip()
+    if not connector or not vendor:
+        return verdict("stage_read_connection_unknown")
+    write = write_for(spec["write"]) if write_for else {"reason": "write_unresolved"}
+    if not isinstance(write, dict) or write.get("reason") or not write.get("vendor"):
+        return verdict(str((write or {}).get("reason") or "write_unresolved"), connector_id=connector,
+                       write_step=spec["write"])
+    write_vendors = sorted({str(v) for v in write.get("vendors") or [write["vendor"]]})
+    if str(write["vendor"]) != vendor or write_vendors != [vendor]:
+        return verdict("write_other_vendor", connector_id=connector, write_step=spec["write"],
+                       write_vendor=write["vendor"], write_vendors=write_vendors)
+    write_connector = write.get("connector_id")
+    if not write_connector or str(write_connector) != connector:
+        return verdict("stage_read_other_connection", connector_id=connector, write_step=spec["write"])
+    pipelines = [p for p in catalog["pipelines"] if isinstance(p, dict) and str(p.get("id") or "").strip()]
+    if not pipelines:
+        return verdict("no_pipelines", connector_id=connector)
+    chosen = selection.get(spec["field"])
+    if not isinstance(chosen, dict):
+        return verdict("selection_missing", connector_id=connector)
+    stage, pipeline = str(chosen.get(spec["stage"]) or "").strip(), str(chosen.get(spec["pipeline"]) or "").strip()
+    if not pipeline:
+        return verdict("pipeline_ambiguous" if len(pipelines) > 1 else "pipeline_missing", connector_id=connector)
+    if not stage:
+        return verdict("stage_missing", connector_id=connector, pipeline=pipeline)
+    match = next((p for p in pipelines if str(p["id"]).strip() == pipeline), None)
+    if match is None:
+        return verdict("pipeline_not_read", connector_id=connector, pipeline=pipeline, stage=stage)
+    found = next((st for st in match.get("stages") or []
+                  if isinstance(st, dict) and str(st.get("id") or "").strip() == stage), None)
+    if found is None:
+        return verdict("stage_not_in_pipeline", connector_id=connector, pipeline=pipeline, stage=stage)
+    if found.get("is_closed") is True:
+        return verdict("stage_closed", connector_id=connector, pipeline=pipeline, stage=stage)
+    if found.get("is_closed") is not False:
+        return verdict("stage_open_state_unknown", connector_id=connector, pipeline=pipeline, stage=stage)
+    if "evidence" in spec:
+        prior = (step_outputs or {}).get(spec["evidence"])
+        candidate = prior.get("opportunity_candidate") if isinstance(prior, dict) else None
+        if (not isinstance(candidate, dict) or candidate.get("vendor") != vendor
+                or candidate.get("connector_id") != connector or not candidate.get("contact_id")
+                or type(candidate.get("baseline_deals")) is not int or candidate["baseline_deals"] != 0):
+            return verdict("opportunity_evidence_unqualified")
+        if (set(chosen) != {spec["pipeline"], spec["stage"], "dealname"}
+                or not candidate.get("title") or chosen.get("dealname") != candidate["title"]):
+            return verdict("opportunity_payload_differs_from_evidence")
+    return verdict("accepted", connector_id=connector, pipeline=pipeline, stage=stage)
+
+
+def _analysis_selection(
+    step_def: dict[str, Any],
+    output: Any,
+    step_outputs: dict[str, Any] | None,
+    write_for: Callable[[str], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The declared fields the analysis selected, from the one JSON object in its answer.
+
+    A field bound to a read (``select_members``) is kept only when its value is a record id that
+    read returned in this run, so a write can target only a record the run itself read. A field
+    under a declared stage guard (``select_stage``) is kept only when the guard accepts it. Anything
+    missing, not a member or refused is left out; the write's unresolved-input refusal then stops the run.
+    """
+    return _analysis_selection_and_guard(step_def, output, step_outputs, write_for)[0]
+
+
+def _analysis_selection_and_guard(
+    step_def: dict[str, Any],
+    output: Any,
+    step_outputs: dict[str, Any] | None,
+    write_for: Callable[[str], dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    selection = _member_selection(step_def, output, step_outputs)
+    spec = _stage_guard_spec(step_def)
+    if spec is None:
+        return selection, None
+    guard = _stage_guard_verdict(spec, selection, step_outputs, write_for)
+    if guard["verdict"] != "accepted":
+        selection.pop(spec.get("field") or "", None)
+    return selection, guard
+
+
+def _member_selection(step_def: dict[str, Any], output: Any, step_outputs: dict[str, Any] | None) -> dict[str, Any]:
+    fields, members = _selection_fields(step_def)
+    source = output if isinstance(output, dict) else {}
+    texts = [source.get("receiver_output"), source.get("source_output"), source]
+    parsed: dict[str, Any] | None = None
+    for item in texts:
+        if isinstance(item, dict):
+            for key in ("answer", "summary"):
+                if isinstance(item.get(key), str) and (parsed := _only_json_object(item[key])) is not None:
+                    break
+        if parsed is not None:
+            break
+    selection = {f: parsed[f] for f in fields if parsed and parsed.get(f) not in (None, "", [], {})}
+    for field, read_step in members.items():
+        if field in selection and str(selection[field]) not in _listed_record_ids((step_outputs or {}).get(read_step)):
+            selection.pop(field)
+    return selection
+
+
+def _run_connector_for(context: StepContext) -> Callable[[str], str | None]:
+    """The connection a capability step of this run resolves to for a vendor: the environment's active
+    connector of that type, as the provider executors resolve it when a step pins none (Play steps pin none)."""
+    def resolve(vendor: str) -> str | None:
+        if context.client is None:
+            return None
+        from app.connectors.repository import get_connector_by_type
+
+        try:
+            row = get_connector_by_type(context.client, context.org_id, vendor,
+                                        environment_name=context.environment_name)
+        except Exception:  # noqa: BLE001
+            return None
+        return str(row["id"]) if isinstance(row, dict) and row.get("id") else None
+
+    return resolve
+
+
+def _write_resolution(
+    config: dict[str, Any],
+    *,
+    connected: list[str],
+    blocks: list[Any],
+    plan_vendors: dict[str, Any],
+    connector_for: Callable[[str], str | None] | None,
+) -> dict[str, Any]:
+    """Where a write step resolves, the way its dispatch resolves it: a concrete action names its vendor;
+    a capability goes through ``resolve_capability`` with the step's or the plan's preferred vendor (as
+    ``_invoke_canvas_registered_tool`` sets it), and since capability steps may fall back, every provider
+    ``ordered_alternatives`` would try counts. Ambiguous or unresolved is a refusal, never a guess."""
+    from app.capability_ontology.resolver import resolve_capability
+    from app.services.capability_availability import ordered_alternatives
+
+    action = str(config.get("action") or config.get("tool_action") or "").strip()
+    cap_id = str(config.get("capability_id") or (action.removeprefix("capability.")
+                                                  if action.startswith("capability.") else "")).strip().lower()
+    params = config.get("params") if isinstance(config.get("params"), dict) else {}
+    if not cap_id:
+        vendor = action.split(".", 1)[0].strip().lower() if "." in action else ""
+        if not vendor:
+            return {"reason": "write_unresolved"}
+        vendors = [vendor]
+    else:
+        preferred = str(params.get("preferred_vendor") or plan_vendors.get(cap_id) or "").strip().lower()
+        blocked = {getattr(b, "vendor", None) for b in blocks if getattr(b, "action", None) == "*"}
+        resolution = resolve_capability(cap_id, connected_integrations=[c for c in connected if c not in blocked]
+                                        or None, args={"preferred_vendor": preferred} if preferred else {})
+        if resolution.ambiguous or not resolution.resolved_vendor:
+            return {"reason": "write_unresolved", "detail": resolution.reason}
+        vendor = str(resolution.resolved_vendor)
+        alternatives, _skipped = ordered_alternatives(cap_id, connected=connected, blocks=blocks,
+                                                      preferred_vendor=vendor)
+        vendors = sorted({str(v) for v, _a in alternatives} | {vendor})
+    pinned = str(params.get("connector_id") or "").strip()
+    connector = pinned or (connector_for(vendor) if connector_for else None)
+    return {"vendor": vendor, "vendors": vendors, "connector_id": connector}
+
+
+def _definition_step_config(definition: Any, step_id: str) -> dict[str, Any] | None:
+    """The config of the step ``step_id`` in a run's definition snapshot: the first graph node or step
+    with that id whose config names an action; a step with that id but no action gives ``{}``."""
+    if not isinstance(definition, dict):
+        return None
+    graph = definition.get("graph") if isinstance(definition.get("graph"), dict) else {}
+    found: dict[str, Any] | None = None
+    for rows in (graph.get("nodes"), definition.get("nodes"), definition.get("steps")):
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and str(row.get("id") or row.get("step_id") or "") == step_id:
+                config = row.get("config") if isinstance(row.get("config"), dict) else {}
+                action = str(row.get("invoke_action") or row.get("action") or "").strip()
+                config = {**({"action": action} if action else {}), **config}
+                if config.get("action") or config.get("tool_action") or config.get("capability_id"):
+                    return config
+                found = {} if found is None else found
+    return found
+
+
+def _run_write_resolver(context: StepContext) -> Callable[[str], dict[str, Any]]:
+    """Resolve the write step a stage guard names, from this run's definition snapshot."""
+    connector_for = _run_connector_for(context)
+
+    def resolve(write_step_id: str) -> dict[str, Any]:
+        if context.client is None:
+            return {"reason": "write_unresolved"}
+        try:
+            from app.services.canvas_write_gate import load_run_for_write_gate
+            from app.services.capability_availability import load_blocks
+            from app.services.tool_registry import get_tool_registry
+
+            run_row = load_run_for_write_gate(context.client, context.org_id, context.run_id)
+            config = _definition_step_config((run_row or {}).get("definition_snapshot"), write_step_id)
+            if config is None:
+                return {"reason": "write_step_missing"}
+            connected = get_tool_registry().list_connected_integrations(
+                context.client, context.org_id, environment_name=context.environment_name)
+            blocks = load_blocks(context.client, context.org_id, strict=True)
+        except Exception:  # noqa: BLE001
+            return {"reason": "write_unresolved"}
+        params = context.parameters if isinstance(context.parameters, dict) else {}
+        plan = params.get("play") if isinstance(params.get("play"), dict) else {}
+        vendors = plan.get("capability_vendors") if isinstance(plan.get("capability_vendors"), dict) else {}
+        return _write_resolution(config, connected=[str(c).strip().lower() for c in connected or []],
+                                 blocks=blocks, plan_vendors=vendors, connector_for=connector_for)
+
+    return resolve
+
+
+def _with_selection_instruction(step_def: dict[str, Any]) -> dict[str, Any]:
+    fields, members = _selection_fields(step_def)
+    if not fields:
+        return step_def
+    metadata = dict(step_def.get("metadata") or {})
+    note = (f"\n\nEnd your answer with one JSON object with exactly these keys: {', '.join(fields)}.")
+    if members:
+        note += " Use only record ids that appear in the records read earlier in this run."
+    guard = _stage_guard_spec(step_def)
+    if guard and not guard.get("invalid"):
+        note += (f" In {guard['field']}, set {guard['pipeline']} to a pipeline id and {guard['stage']} to the id "
+                 "of a stage the pipeline stages read earlier in this run lists as open (is_closed false) in "
+                 "that pipeline.")
+    metadata["task"] = f"{metadata.get('task') or ''}{note}"
+    return {**step_def, "metadata": metadata}
+
+
 class AgentStepHandler(StepHandler):
     """STA-17/18: agent step with optional next_agent_id handoff routing."""
 
@@ -509,7 +1003,7 @@ class AgentStepHandler(StepHandler):
         if not context.client:
             raise ValueError("agent step requires database client")
         actor_id = context.user_id or context.org_id
-        step_def = _step_def_from_config(context.config or {})
+        step_def = _with_selection_instruction(_step_def_from_config(context.config or {}))
         from app.services.agent_activity_notifications import (
             notify_agent_completed,
             notify_agent_started,
@@ -566,6 +1060,12 @@ class AgentStepHandler(StepHandler):
             )
         except Exception:  # noqa: BLE001
             pass
+        if _selection_fields(step_def)[0] and isinstance(output, dict):
+            selection, guard = _analysis_selection_and_guard(
+                step_def, output, context.step_outputs, _run_write_resolver(context))
+            output = {**output, "selection": selection}
+            if guard is not None:
+                output["selection_guard"] = guard
         return _truncate_output_snapshot(output)
 
 

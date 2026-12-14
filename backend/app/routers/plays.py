@@ -498,9 +498,124 @@ async def run_play(
     return await _run_play(play_key, body, member, environment_name, settings)
 
 
+def objective_workflow_definition(client: Any, *, org_id: str, workflow_id: str, workflow: dict[str, Any],
+                                  environment_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The active definition an Objective run executes, and the parameters it starts with.
+
+    An Objective run starts with no caller parameters, so every runtime input the
+    definition binds must come from the workflow itself (``_require_objective_workflow_inputs``).
+    """
+    from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
+    from app.workflows.definition_resolver import resolve_executable_definition
+    from app.workflows.repository import get_active_workflow_version
+
+    active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
+    if not active or not active.get("definition"):
+        raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
+    definition = resolve_executable_definition(client, org_id, workflow_id, active["definition"], environment_name)
+    parameters = enrich_vertical_workflow_parameters(
+        org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
+    )
+    return definition, parameters
+
+
+def _require_opportunity_evidence_read(play_key: str, workflow_id: str, definition: dict[str, Any]) -> None:
+    """Refuse older installed Meeting to Opportunity workflows that lack their read gate."""
+    if play_key != "meeting-to-opportunity":
+        return
+    from app.services.objective_baseline import first_write_follows_evidence_read
+
+    if not first_write_follows_evidence_read(definition):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "objective_evidence_read_required", "workflowId": workflow_id},
+        )
+
+
+def play_start_preflight(client: Any, settings: Settings, *, org_id: str, environment_name: str, play: Any,
+                         installation: dict[str, Any], require_active_definition: bool = False,
+                         require_objective_inputs: bool = False,
+                         require_evidence_read: bool = False) -> list[dict[str, Any]]:
+    """Every check a Play run must pass before any workflow starts; raises the refusal.
+
+    The one definition of "startable": ``_run_play`` calls it, and so does Core
+    before it stores unattended consent, so the two cannot disagree. Returns the
+    Play's workflow bindings. ``require_objective_inputs`` adds the Objective run's
+    own input check on the unprepared definition, which ``_run_play`` applies in its
+    loop after any prepared-binding compile. ``require_evidence_read`` (with it) also
+    requires that the definition's first write follows a read that stops the run when
+    it returns no records; Core's auto-confirm asks for it (owner decision 2, #638).
+    """
+    mode = str(installation.get("operating_mode") or "OBSERVE")
+    if mode not in {"ACT WITH APPROVAL", "ACT WITHIN POLICY"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This operating mode does not permit external actions. Choose an action mode after readiness is satisfied.",
+        )
+
+    connected = connected_vendors(client, org_id, environment_name)
+    readiness = resolve_play_readiness(
+        play,
+        connected_vendors=connected,
+        client=client,
+        org_id=org_id,
+        policy_authorized_actions=set(),
+        observed_signals=_observed_signals(settings, client, org_id),
+    )
+    if mode == "ACT WITH APPROVAL" and not readiness.act_with_approval_ready:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Play is not ready to act with approval")
+    if mode == "ACT WITHIN POLICY":
+        # Slice 4 deliberately fails closed until effective action-level policy
+        # authorization can be proven for this concrete execution context.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Act within policy requires effective runtime action authorization and is not available for this Play run yet.",
+        )
+
+    bindings = list_play_workflow_bindings(client, org_id, play.key)
+    if not bindings:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No workflows are linked to this Play")
+    for binding in bindings:
+        workflow_id = str(binding.get("workflowId") or "")
+        workflow = get_workflow_def(client, org_id, workflow_id)
+        if not workflow:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Linked workflow {workflow_id} no longer exists")
+        try:
+            required_approvals, _roles = resolve_policy(client, org_id, workflow_id, "execute")
+        except PolicyResolutionError as exc:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Workflow policy resolution failed") from exc
+        if required_approvals < 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Linked workflow {workflow_id} must require approval before this Play can run in Act with approval mode",
+            )
+        if require_objective_inputs:
+            from app.routers.workflows import _require_objective_workflow_inputs
+
+            definition, parameters = objective_workflow_definition(
+                client, org_id=org_id, workflow_id=workflow_id, workflow=workflow, environment_name=environment_name)
+            _require_objective_workflow_inputs(definition, parameters)
+            if require_evidence_read:
+                from app.services.objective_baseline import first_write_follows_evidence_read
+
+                if not first_write_follows_evidence_read(definition):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={"code": "objective_evidence_read_required", "workflowId": workflow_id},
+                    )
+        elif require_active_definition:
+            from app.workflows.repository import get_active_workflow_version
+
+            active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
+            if not active or not active.get("definition"):
+                raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
+    return bindings
+
+
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
-                    objective_claim: ObjectivePlayClaim | None = None, reviewer=None, prepared_revision: str | None = None) -> dict[str, Any]:
+                    objective_claim: ObjectivePlayClaim | None = None, reviewer=None,
+                    prepared_revision: str | None = None, continuation: bool = False) -> dict[str, Any]:
     """Start a Play by delegating each bound workflow to canonical execution.
 
     ACT WITH APPROVAL is fail-closed: every bound workflow must already require
@@ -548,90 +663,49 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         raise HTTPException(status_code=code, detail=str(exc)) from exc
     work_object_id = str(work_object["id"]) if work_object else None
     mode = str(installation.get("operating_mode") or "OBSERVE")
-    if mode not in {"ACT WITH APPROVAL", "ACT WITHIN POLICY"}:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="This operating mode does not permit external actions. Choose an action mode after readiness is satisfied.",
-        )
-
-    connected = connected_vendors(client, org_id, environment_name)
-    readiness = resolve_play_readiness(
-        play,
-        connected_vendors=connected,
-        client=client,
-        org_id=org_id,
-        policy_authorized_actions=set(),
-        observed_signals=_observed_signals(settings, client, org_id),
+    if continuation and objective_claim is None:
+        raise HTTPException(status_code=409, detail="Continuation requires a canonical Objective claim")
+    bindings = play_start_preflight(
+        client, settings, org_id=org_id, environment_name=environment_name, play=play, installation=installation,
+        **({"require_active_definition": True, "require_objective_inputs": True,
+            "require_evidence_read": True} if continuation else {}),
     )
-    if mode == "ACT WITH APPROVAL" and not readiness.act_with_approval_ready:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Play is not ready to act with approval")
-    if mode == "ACT WITHIN POLICY":
-        # Slice 4 deliberately fails closed until effective action-level policy
-        # authorization can be proven for this concrete execution context.
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Act within policy requires effective runtime action authorization and is not available for this Play run yet.",
-        )
-
-    bindings = list_play_workflow_bindings(client, org_id, play.key)
-    if not bindings:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No workflows are linked to this Play")
 
     prepared_kwargs = {}
     if prepared_revision is not None and (objective_claim is None or len(bindings) != 1
                                           or objective_claim.revision != prepared_revision):
         raise HTTPException(status_code=409, detail="Prepared Objective workflow binding changed")
 
-    # Preflight every workflow before starting any of them. This prevents a
-    # partially-started Play when one workflow lacks the required approval gate.
-    for binding in bindings:
+    # The shared preflight checked policy before any workflow starts. The Objective
+    # path additionally validates the exact parameter binding after any preparation.
+    for binding in bindings if objective_claim is not None else ():
         workflow_id = str(binding.get("workflowId") or "")
         workflow = get_workflow_def(client, org_id, workflow_id)
         if not workflow:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Linked workflow {workflow_id} no longer exists")
-        try:
-            required_approvals, _roles = resolve_policy(client, org_id, workflow_id, "execute")
-        except PolicyResolutionError as exc:
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Workflow policy resolution failed") from exc
-        if required_approvals < 1:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Linked workflow {workflow_id} must require approval before this Play can run in Act with approval mode",
+        from app.routers.workflows import _require_objective_workflow_inputs
+        definition, parameters = objective_workflow_definition(
+            client, org_id=org_id, workflow_id=workflow_id, workflow=workflow, environment_name=environment_name
+        )
+        if prepared_revision is not None:
+            from app.services.objective_capability_binding import (
+                BindingScope, CapabilityBindingRequired, compile_objective_approval_candidate,
             )
+            from app.services.objective_capability_composer import load_objective
 
-        if objective_claim is not None:
-            from app.routers.workflows import _require_objective_workflow_inputs
-            from app.services.vertical_workflow_helper import enrich_vertical_workflow_parameters
-            from app.workflows.definition_resolver import resolve_executable_definition
-            from app.workflows.repository import get_active_workflow_version
-
-            active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
-            if not active or not active.get("definition"):
-                raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
-            definition = resolve_executable_definition(
-                client, org_id, workflow_id, active["definition"], environment_name
-            )
-            parameters = enrich_vertical_workflow_parameters(
-                org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
-            )
-            if prepared_revision is not None:
-                from app.services.objective_capability_binding import (
-                    BindingScope, CapabilityBindingRequired, compile_objective_approval_candidate,
-                )
-                from app.services.objective_capability_composer import load_objective
-
-                scope = BindingScope(org_id, environment_name, objective_claim.environment_id,
-                                     objective_claim.actor_id, objective_claim.objective_id, prepared_revision, play.key)
-                current = load_objective(client, org_id, scope.objective_id) or {}
-                try:
-                    candidate = compile_objective_approval_candidate(
-                        scope=scope, prepared_plan=current.get("plan") or {}, definition=definition)
-                except CapabilityBindingRequired as exc:
-                    raise HTTPException(status_code=409, detail=str(exc)) from exc
-                definition = candidate["definition"]
-                prepared_kwargs = {"prepared_objective_scope": scope,
-                                   "prepared_objective_digest": candidate["approval_scope"]["definition_digest"]}
-            _require_objective_workflow_inputs(definition, parameters)
+            scope = BindingScope(org_id, environment_name, objective_claim.environment_id,
+                                 objective_claim.actor_id, objective_claim.objective_id, prepared_revision, play.key)
+            current = load_objective(client, org_id, scope.objective_id) or {}
+            try:
+                candidate = compile_objective_approval_candidate(
+                    scope=scope, prepared_plan=current.get("plan") or {}, definition=definition)
+            except CapabilityBindingRequired as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            definition = candidate["definition"]
+            prepared_kwargs = {"prepared_objective_scope": scope,
+                               "prepared_objective_digest": candidate["approval_scope"]["definition_digest"]}
+        _require_objective_workflow_inputs(definition, parameters)
+        _require_opportunity_evidence_read(play.key, workflow_id, definition)
 
     from app.routers.workflows import ExecuteRequest, _execute_workflow, execute_workflow
 

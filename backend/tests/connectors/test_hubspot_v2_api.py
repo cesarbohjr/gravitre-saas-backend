@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import httpx
 import pytest
 
 from app.connectors.hubspot import (
@@ -25,10 +26,39 @@ def test_search_contacts_requires_filters():
         search_contacts("token", filter_groups=None)
 
 
-def test_create_deal_associates_contact():
-    with patch("app.connectors.hubspot._request") as mock_req:
-        with patch("app.connectors.hubspot._associate") as mock_assoc:
-            mock_req.return_value = {"id": "deal-9"}
-            out = create_deal("token", {"dealname": "Acme"}, contact_id="c-1")
-    assert out["id"] == "deal-9"
-    mock_assoc.assert_called_once()
+def test_create_deal_associates_contact_in_one_request():
+    with patch("app.connectors.hubspot._request", return_value={"id": "deal-9"}) as request:
+        assert create_deal("token", {"dealname": "Acme"}, contact_id="101") == {"id": "deal-9"}
+    request.assert_called_once_with("POST", "/crm/v3/objects/deals", "token", retries=0, json_body={
+        "properties": {"dealname": "Acme"},
+        "associations": [{"to": {"id": "101"}, "types": [
+            {"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 3}
+        ]}],
+    })
+
+
+def test_create_deal_without_contact_keeps_legacy_shape():
+    with patch("app.connectors.hubspot._request") as request:
+        create_deal("token", {"dealname": "Acme"})
+    request.assert_called_once_with("POST", "/crm/v3/objects/deals", "token", retries=0,
+                                    json_body={"properties": {"dealname": "Acme"}})
+
+
+@pytest.mark.parametrize("contact", ["", "-1", "0", "other-account:101", "١"])
+def test_create_deal_invalid_contact_refuses_before_dispatch(contact):
+    with patch("app.connectors.hubspot._request") as request:
+        with pytest.raises(HubSpotAPIError, match="contact_id"):
+            create_deal("token", {"dealname": "Acme"}, contact_id=contact)
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout("lost response"), 429, 500, 502, 503])
+def test_create_deal_never_retransmits_an_ambiguous_write(failure):
+    with patch("app.connectors.hubspot.httpx.Client.request") as request:
+        if isinstance(failure, Exception):
+            request.side_effect = failure
+        else:
+            request.return_value = httpx.Response(failure, json={})
+        with pytest.raises(HubSpotAPIError):
+            create_deal("token", {"dealname": "Acme"}, contact_id="101")
+    assert request.call_count == 1

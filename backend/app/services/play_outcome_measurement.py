@@ -24,7 +24,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.core.logging import get_logger
-from app.services.approved_measurement_source import READ_EXPECTED_SOURCE, measurement_source
 from app.marketplace.schemas import (
     PredicateConfig,
     RecipeContributionConfig,
@@ -40,6 +39,11 @@ from app.plays.outcomes import (
     PLAY_BUSINESS_RESULT_EVENT,
     AttributionType,
     SourceRecordRef,
+)
+from app.services.approved_measurement_source import (
+    READ_EXPECTED_SOURCE,
+    measurement_source,
+    observed_read_source,
 )
 
 logger = get_logger(__name__)
@@ -161,12 +165,23 @@ def read_params(recipe: VerificationRecipeConfig, record_id: str, windows: dict[
     return params
 
 
-def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
+def tool_reader(
+    client: Any,
+    org_id: str,
+    settings: Any = None,
+    *,
+    environment_name: str,
+    connector_id: str | None = None,
+) -> RecordReader:
     """Re-read records through the canonical catalog read path (audited, rate limited).
 
     Each read compiles its F1 read preflight first, as every caller without a ReAct
     turn must: invoke_tool refuses an F1 READ without a bound proof (PREFLIGHT_REQUIRED).
     A read the compiler blocks is a failed read, so the measurement stays undecided.
+
+    The read runs in the environment (and, when recorded, on the connector) of the run
+    that made the write, which ``originating_read_scope`` resolves (C02). It never
+    falls back to another environment.
     """
     from dataclasses import replace
 
@@ -179,21 +194,30 @@ def tool_reader(client: Any, org_id: str, settings: Any = None) -> RecordReader:
         client=client,
         org_id=org_id,
         actor_id=MEASUREMENT_ACTOR,
-        environment_name="production",
+        environment_name=environment_name,
+        connector_id=connector_id,
     )
 
     def read(recipe: VerificationRecipeConfig, record_id: str, windows: dict[str, Any]) -> dict[str, Any]:
         expected = windows.get(READ_EXPECTED_SOURCE)
         if expected is not None:
             source = measurement_source(expected)
-            if (source is None or source["record_id"] != record_id
-                    or recipe.read_action != "freshservice.tickets.get" or recipe.baseline_read):
+            if source is None or source["record_id"] != record_id or recipe.baseline_read:
                 return {"current": None, "baseline": None}
+            freshservice = recipe.read_action == "freshservice.tickets.get"
             bound = replace(ctx, connector_id=source["connector_id"], environment_name=source["environment"],
-                            expected_measurement_source=source)
+                            expected_measurement_source=source if freshservice else None)
             args = read_params(recipe, record_id, windows, baseline=False)
             current = invoke_compiled_read(bound, recipe.read_action, {**args, "connector_id": source["connector_id"]})
-            observed = measurement_source(current.measurement_source)
+            if freshservice:
+                # v1: the service-desk tool proves the source of the read it ran.
+                observed = measurement_source(current.measurement_source)
+            else:
+                # v2 (A9, Core 7683610046): observed from the read that ran — its connector, that row's environment
+                # and account, and the record id the provider returned.
+                observed = observed_read_source(client, org_id, connector_id=current.connector_id,
+                                                record_type=recipe.record_type,
+                                                data=current.data) if current.success else None
             if not current.success or current.connector_id != source["connector_id"] or observed != source:
                 return {"current": None, "baseline": None}
             return {"current": current.data, "baseline": None, "measurement_source": observed}
@@ -314,8 +338,18 @@ def _is_unique_violation(exc: Exception) -> bool:
     return code == "23505" or "23505" in str(exc) or "duplicate key" in str(exc).lower()
 
 
-def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool) -> None:
+def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool, actioned: dict[str, Any] | None = None) -> None:
+    """Route a source-of-record verified result into the canonical learning path.
+
+    The row carries the Play's strategy key and the objective segment, and is then
+    handed to the learning-signal aggregator, which credits the strategy ledger
+    that objective planning ranks Plays from (NEXUS-DG-001 stages 8 and 11).
+    A result without the same receipt proof as objective credit is recorded without a strategy key
+    and is not routed, so it can never change a later plan.
+    """
     from app.outcome_packs.registry import learning_signals
+    from app.services.objective_outcome_receipts import source_verified_action_receipt
+    from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
 
     meta = verified.get("metadata") if isinstance(verified.get("metadata"), dict) else {}
     metric = str(meta.get("metric_key") or "")
@@ -324,9 +358,10 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
     if not event:
         return
     now = _now().isoformat()
-    try:
-        client.table(LEDGER).insert(
-            {
+    receipt = source_verified_action_receipt(verified, actioned or {}) or {}
+    eligible = bool(receipt)
+    lineage = receipt.get("lineage") if isinstance(receipt.get("lineage"), dict) else {}
+    payload = {
                 "org_id": org_id,
                 "outcome_event": event,
                 "entity_type": verified.get("entity_type"),
@@ -338,17 +373,35 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
                 "after_value": verified.get("after_value"),
                 "measured_at": verified.get("measured_at") or now,
                 "measurement_status": "recorded",
+                "department": objective_segment_key(metric),
                 "metadata": {
                     "metric_key": metric,
                     "play_key": meta.get("play_key"),
+                    "strategy_key": play_strategy_key(meta.get("play_key")) if eligible else None,
+                    "objective_id": meta.get("objective_id"),
+                    "governed_receipt_id": receipt.get("receiptId") if eligible else None,
+                    "measurement_environment": receipt["source"]["environment"] if eligible else None,
+                    "plan_revision_id": lineage.get("planRevisionId") if eligible else None,
+                    "decision_id": lineage.get("decisionId") if eligible else None,
                     "verified_result_id": verified.get("id"),
                     "learning_source": "source_of_record_verified_play_result",
                 },
                 "created_at": now,
-            }
-        ).execute()
+    }
+    try:
+        client.table(LEDGER).insert(payload).execute()
     except Exception as exc:  # noqa: BLE001
         logger.debug("play_measurement_learning_skipped org_id=%s error=%s", org_id, exc)
+        return
+    if not eligible:
+        return
+    try:
+        from app.core.async_bridge import run_coro_sync
+        from app.services.learning_signal_aggregator import get_learning_signal_aggregator
+
+        run_coro_sync(get_learning_signal_aggregator().ingest_outcome_event(payload), timeout=10)
+    except Exception as exc:  # noqa: BLE001 - learning routing never fails measurement
+        logger.debug("play_measurement_learning_route_skipped org_id=%s error=%s", org_id, exc)
 
 
 # --------------------------------------------------------------------------- measurement
@@ -387,7 +440,7 @@ class MeasurementSummary:
 def _write_decision(
     client: Any,
     org_id: str,
-    actioned_id: str,
+    actioned: dict[str, Any],
     candidate: dict[str, Any],
     recipe: VerificationRecipeConfig,
     decision: ContributionDecision,
@@ -401,6 +454,7 @@ def _write_decision(
         record_source_verified_play_result,
     )
 
+    actioned_id = str(actioned["id"])
     definition = metric_definition(decision.metric_key) or {}
     unit = str(definition.get("unit") or "count")
     system, rtype, rid = candidate["system"], candidate["record_type"], candidate["record_id"]
@@ -453,10 +507,10 @@ def _write_decision(
         break
     if not success:
         summary.failed += 1
-        _emit_learning(client, org_id, row, success=False)
+        _emit_learning(client, org_id, row, success=False, actioned=actioned)
     elif counted:
         summary.verified += 1
-        _emit_learning(client, org_id, row, success=True)
+        _emit_learning(client, org_id, row, success=True, actioned=actioned)
     else:
         summary.assisted += 1
 
@@ -561,7 +615,7 @@ def measure_actioned_row(
                 )
             if decision.decision in {"success", "failure"}:
                 try:
-                    _write_decision(client, org_id, actioned_id, candidate, recipe, decision,
+                    _write_decision(client, org_id, row, candidate, recipe, decision,
                                     observed_at=observed_at, summary=summary)
                 except Exception as exc:  # noqa: BLE001
                     summary.errors += 1
@@ -594,7 +648,7 @@ def measure_actioned_row(
 def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: int, record: str | None = None) -> list[dict[str, Any]]:
     q = (
         client.table(LEDGER)
-        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, metadata, created_at")
+        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, metadata, created_at")
         .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
         .eq("metadata->>verification_state", "ACTIONED")
         .gte("created_at", since.isoformat())
@@ -604,6 +658,50 @@ def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: i
     if record:
         q = q.contains("metadata", {"source_record_keys": [record]})
     return list(q.order("created_at", desc=False).limit(max(1, min(int(limit), 1000))).execute().data or [])
+
+
+class MeasurementScopeUnavailable(ValueError):
+    """The run that made a write, or its environment or connector, can't be proven."""
+
+
+def originating_read_scope(client: Any, org_id: str, row: dict[str, Any]) -> tuple[str, str | None]:
+    """Environment and connector of the run that wrote an ACTIONED result (C02).
+
+    The default re-read must look where the write happened. The run is read by id and
+    organization; a row without one, or a run without an environment, is refused rather
+    than read in some default environment. A connector recorded on the row must still
+    belong to that organization and environment and not be deleted.
+    """
+    run_id = row.get("workflow_run_id")
+    if not run_id or str(row.get("org_id") or "") != str(org_id):
+        raise MeasurementScopeUnavailable("measurement requires the originating run")
+    runs = (
+        client.table("workflow_runs").select("environment").eq("org_id", org_id).eq("id", run_id)
+        .limit(2).execute().data or []
+    )
+    environment = runs[0].get("environment") if len(runs) == 1 else None
+    if not isinstance(environment, str) or not environment.strip():
+        raise MeasurementScopeUnavailable("originating run has no environment")
+    connector_id = row.get("connector_id")
+    if not connector_id:
+        return environment, None
+    connectors = (
+        client.table("connectors").select("id, deleted_at").eq("org_id", org_id)
+        .eq("id", str(connector_id)).eq("environment", environment).limit(2).execute().data or []
+    )
+    if len(connectors) != 1 or connectors[0].get("deleted_at") is not None:
+        raise MeasurementScopeUnavailable("originating connector unavailable in its environment")
+    return environment, str(connector_id)
+
+
+def _default_reader(
+    client: Any, org_id: str, row: dict[str, Any], settings: Any, cache: dict[tuple[str, str, str], RecordReader]
+) -> RecordReader:
+    environment, connector_id = originating_read_scope(client, org_id, row)
+    key = (org_id, environment, connector_id or "")
+    if key not in cache:
+        cache[key] = tool_reader(client, org_id, settings, environment_name=environment, connector_id=connector_id)
+    return cache[key]
 
 
 def measure_record_now(
@@ -623,12 +721,17 @@ def measure_record_now(
 
         now = now or _now()
         types = [record_type] if record_type else sorted({r.record_type for _, r in verification_recipes() if r.source_system == system})
-        reader = reader or tool_reader(client, org_id, settings)
         total = MeasurementSummary()
+        readers: dict[tuple[str, str, str], RecordReader] = {}
         for rtype in types:
             key = record_key(system, rtype, record_id)
             for row in _actioned_rows(client, org_id=org_id, since=now - timedelta(days=MAX_LOOKBACK_DAYS), limit=50, record=key):
-                total.merge(measure_actioned_row(client, org_id, row, reader=reader, now=now, only_record=key))
+                try:
+                    row_reader = reader or _default_reader(client, org_id, row, settings, readers)
+                    total.merge(measure_actioned_row(client, org_id, row, reader=row_reader, now=now, only_record=key))
+                except Exception as exc:  # noqa: BLE001
+                    total.errors += 1
+                    logger.warning("play_measurement_row_failed outcome_id=%s err=%s", row.get("id"), exc)
         return total.verified
     except Exception as exc:  # noqa: BLE001
         logger.warning("play_measure_record_now_failed org_id=%s system=%s err=%s", org_id, system, exc)
@@ -652,16 +755,13 @@ def measure_pending_play_results(
     except Exception as exc:  # noqa: BLE001
         logger.warning("play_measurement_scan_failed org_id=%s err=%s", org_id, exc)
         return {**total.as_dict(), "scanned": 0}
-    readers: dict[str, RecordReader] = {}
+    readers: dict[tuple[str, str, str], RecordReader] = {}
     for row in rows:
         row_org = str(row.get("org_id") or "")
         if not row_org:
             continue
-        if reader is not None:
-            row_reader = reader
-        else:
-            row_reader = readers.setdefault(row_org, tool_reader(client, row_org, settings))
         try:
+            row_reader = reader or _default_reader(client, row_org, row, settings, readers)
             total.merge(measure_actioned_row(client, row_org, row, reader=row_reader, now=now))
         except Exception as exc:  # noqa: BLE001
             total.errors += 1

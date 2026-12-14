@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
@@ -112,8 +113,19 @@ def reconcile_uncertain_write(
     ctx: Any,
     invoke_action: str,
     args: dict[str, Any] | None,
+    confirm_sealed_values: bool = False,
+    created_not_before: Any = None,
 ) -> ReconciliationResult:
-    """Decide whether an ambiguous write took effect. Never raises."""
+    """Decide whether an ambiguous write took effect. Never raises.
+
+    With ``confirm_sealed_values`` (stale-run recovery settling a write from its
+    bound recovery context), ``applied`` additionally requires the record read
+    back by id to hold every requested value: a record found by its natural key
+    is not enough, and a value the read omits or disagrees with is ``unknown``. A record found by
+    natural key (a create) must also be the only match, created by the provider's own clock at or after
+    ``created_not_before`` (the receipt's ``dispatch_committed_at``): several matches, an older record or
+    an unreadable creation time is ``unknown`` (Core 7686358689).
+    """
     action = str(invoke_action or "").strip().lower()
     parts = action.split(".")
     if len(parts) < 3 or ctx is None:
@@ -125,12 +137,32 @@ def reconcile_uncertain_write(
             (str(flat[k]).strip() for k in _ID_ARG_KEYS if isinstance(flat.get(k), (str, int)) and str(flat[k]).strip()),
             None,
         )
-        if record_id and any(v in verb for v in _IDEMPOTENT_VERBS):
-            return _reconcile_by_id(ctx, vendor, resource, action, record_id, args)
+        idempotent = any(v in verb for v in _IDEMPOTENT_VERBS)
+        if record_id and idempotent:
+            return _reconcile_by_id(ctx, vendor, resource, action, record_id, args,
+                                    require_all=confirm_sealed_values)
         natural = _natural_key(flat)
         if natural is None:
             return ReconciliationResult("unknown", "no_natural_key_to_search")
-        return _reconcile_by_lookup(ctx, vendor, resource, natural)
+        # The created-at floor proves a create made this record; an idempotent verb (an upsert by natural key)
+        # may rightly settle on a record that existed before the dispatch, so only uniqueness applies to it.
+        contact = flat.get("contact_id") or flat.get("contactId")
+        if confirm_sealed_values and action == "hubspot.deals.create" and contact:
+            found = _lookup_contact_bound_hubspot_create(ctx, natural, contact, created_not_before)
+        else:
+            found = _reconcile_by_lookup(ctx, vendor, resource, natural, strict=confirm_sealed_values,
+                                         created_not_before=created_not_before, require_created_floor=not idempotent)
+        if not confirm_sealed_values or found.state != "applied":
+            return found
+        if not found.resource_id:
+            return ReconciliationResult("unknown", "sealed_values_unconfirmed:no_record_id",
+                                        None, found.lookup_action, found.evidence)
+        by_id = _reconcile_by_id(ctx, vendor, resource, action, found.resource_id, args, require_all=True)
+        if by_id.state == "applied":
+            return by_id
+        return ReconciliationResult("unknown", f"sealed_values_unconfirmed:{by_id.detail}",
+                                    found.resource_id, by_id.lookup_action or found.lookup_action,
+                                    by_id.evidence or found.evidence)
     except Exception as exc:  # noqa: BLE001
         logger.info("reconcile_uncertain_write_failed action=%s err=%s", action, exc)
         return ReconciliationResult("unknown", f"reconcile_error:{type(exc).__name__}")
@@ -143,6 +175,8 @@ def _reconcile_by_id(
     action: str,
     record_id: str,
     args: dict[str, Any] | None,
+    *,
+    require_all: bool = False,
 ) -> ReconciliationResult:
     from app.services.outcome_verification import VerificationEvidence, _assert_requested_fields
 
@@ -153,7 +187,7 @@ def _reconcile_by_id(
     if not read_action:
         return ReconciliationResult("unknown", "no_read_action_for_record")
     base = VerificationEvidence(True, "entity_get", action=action, read_action=read_action, resource_id=record_id)
-    checked = _assert_requested_fields(base, ctx=ctx, request_params=args)
+    checked = _assert_requested_fields(base, ctx=ctx, request_params=args, require_all=require_all)
     if checked.verified and checked.detail == "follow_up_fields_confirmed":
         return ReconciliationResult(
             "applied", "requested_values_present", record_id, read_action, checked.as_dict()
@@ -166,11 +200,75 @@ def _reconcile_by_id(
     return ReconciliationResult("unknown", "record_values_not_comparable", record_id, read_action)
 
 
+def _created_at(node: dict[str, Any]) -> datetime | None:
+    """The provider's own creation time of a record, or None when absent or unreadable."""
+    props = node.get("properties") if isinstance(node.get("properties"), dict) else {}
+    for value in (node.get("createdAt"), node.get("created_at"), props.get("createdate"), props.get("hs_createdate")):
+        if value in (None, ""):
+            continue
+        text = str(value).strip()
+        try:
+            if text.isdigit():
+                return datetime.fromtimestamp(int(text) / 1000, tz=UTC)
+            parsed = datetime.fromisoformat(text)
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+        except (ValueError, OverflowError, OSError):
+            return None
+    return None
+
+
+def _as_time(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if value in (None, ""):
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _lookup_contact_bound_hubspot_create(
+    ctx: Any, natural: tuple[str, str], contact: Any, created_not_before: Any,
+) -> ReconciliationResult:
+    """Use the provider's exact title/contact lookup, never its generic list or keyword search."""
+    from app.services.sealed_read_execution import invoke_compiled_read
+
+    lookup = "hubspot.deals.search"
+    connector = getattr(ctx, "connector_id", None)
+    title_key, title = natural
+    contact_id = str(contact)
+    if title_key != "dealname" or not connector or not (contact_id.isascii() and contact_id.isdecimal()):
+        return ReconciliationResult("unknown", "contact_bound_search_unavailable", lookup_action=lookup)
+    out = invoke_compiled_read(ctx, lookup, {
+        "connector_id": connector,
+        "filter_groups": [{"filters": [
+            {"propertyName": "dealname", "operator": "EQ", "value": title},
+            {"propertyName": "associations.contact", "operator": "EQ", "value": contact_id},
+        ]}],
+        "properties": ["dealname", "createdate"],
+        "limit": 2,
+    })
+    payload = out.data if getattr(out, "success", False) and isinstance(getattr(out, "data", None), dict) else None
+    if payload is None or getattr(out, "connector_id", None) != connector:
+        return ReconciliationResult("unknown", "contact_bound_search_unavailable", lookup_action=lookup)
+    result = _strict_lookup_match(payload, title_key, title, lookup, created_not_before)
+    # Absence is not proof of a failed write: the provider search index can lag.
+    if result is None or result.state == "not_applied":
+        return ReconciliationResult("unknown", "contact_bound_search_not_proven", lookup_action=lookup)
+    return result
+
+
 def _reconcile_by_lookup(
     ctx: Any,
     vendor: str,
     resource: str,
     natural: tuple[str, str],
+    *,
+    strict: bool = False,
+    created_not_before: Any = None,
+    require_created_floor: bool = True,
 ) -> ReconciliationResult:
     from app.services.entity_get_verify import _dict_nodes, extract_entity_id
     from app.services.sealed_read_execution import invoke_compiled_read
@@ -189,6 +287,12 @@ def _reconcile_by_lookup(
             if not getattr(out, "success", False):
                 continue
             payload = out.data if isinstance(getattr(out, "data", None), dict) else {}
+            if strict:
+                strict_result = _strict_lookup_match(payload, key, value, lookup, created_not_before,
+                                                     require_created_floor=require_created_floor)
+                if strict_result is not None:
+                    return strict_result
+                continue
             for node in _dict_nodes(payload):
                 if _node_matches(node, key, value):
                     resource_id = extract_entity_id(node)
@@ -217,3 +321,51 @@ def _reconcile_by_lookup(
                     {"verified": False, "method": "reconcile_lookup", "read_action": lookup, "field": key, "expected": value},
                 )
     return ReconciliationResult("unknown", "lookup_inconclusive", None, lookups[0])
+
+
+def _strict_lookup_match(payload: dict[str, Any], key: str, value: str, lookup: str,
+                         created_not_before: Any, *, require_created_floor: bool = True) -> ReconciliationResult | None:
+    """Confirm-mode lookup (a write settled from its sealed values): the natural key must name exactly one
+    record; for a create (``require_created_floor``) it must also be created at or after the dispatch commit.
+    None when this read is not list-shaped (try the next)."""
+    from app.services.entity_get_verify import extract_entity_id
+
+    records = _records(payload)
+    if records is None:
+        return None
+    if any(not _node_matches(node, key, value) for node in records):
+        return None  # this read was not filtered by the key: it proves neither uniqueness nor absence
+    paging = payload.get("paging") if isinstance(payload.get("paging"), dict) else {}
+    total = payload.get("total")
+    if paging.get("next") or payload.get("truncated") is True or (
+        type(total) is int and total > len(records)
+    ):
+        return ReconciliationResult("unknown", "lookup_incomplete", None, lookup, {"field": key})
+    matches = {}
+    for node in records:
+        if _node_matches(node, key, value):
+            rid = extract_entity_id(node)
+            matches[str(rid) if rid else f"_anon{len(matches)}"] = node
+    if not matches:
+        return ReconciliationResult("not_applied", f"no_record_with_{key}", None, lookup,
+                                    {"verified": False, "method": "reconcile_lookup", "read_action": lookup,
+                                     "field": key, "expected": value})
+    if len(matches) != 1:
+        return ReconciliationResult("unknown", "natural_key_not_unique", None, lookup,
+                                    {"matches": len(matches), "field": key})
+    rid, node = next(iter(matches.items()))
+    if not require_created_floor:
+        return ReconciliationResult("applied", f"found_by_{key}", None if rid.startswith("_anon") else rid, lookup,
+                                    {"verified": True, "method": "reconcile_lookup", "read_action": lookup,
+                                     "resource_id": None if rid.startswith("_anon") else rid, "field": key,
+                                     "expected": value, "observed": value})
+    floor, created = _as_time(created_not_before), _created_at(node)
+    if floor is None or created is None:
+        return ReconciliationResult("unknown", "creation_time_unreadable", None, lookup, {"field": key})
+    if created < floor:
+        return ReconciliationResult("unknown", "record_predates_dispatch", None, lookup,
+                                    {"created_at": created.isoformat(), "dispatch_committed_at": floor.isoformat()})
+    return ReconciliationResult("applied", f"found_by_{key}", None if rid.startswith("_anon") else rid, lookup,
+                                {"verified": True, "method": "reconcile_lookup", "read_action": lookup,
+                                 "resource_id": None if rid.startswith("_anon") else rid, "field": key,
+                                 "expected": value, "observed": value, "created_at": created.isoformat()})

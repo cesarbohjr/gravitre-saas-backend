@@ -1,0 +1,66 @@
+"""Only evidence from the selected connection can support a reviewed opportunity."""
+import json
+
+import pytest
+
+from app.workflows.handlers import _analysis_selection_and_guard, _write_resolution
+
+
+@pytest.mark.parametrize(("case", "verdict"), [
+    ("valid", "accepted"), ("closed", "stage_closed"), ("unknown", "stage_open_state_unknown"),
+    ("other_connection", "stage_read_other_connection"), ("other_vendor", "write_other_vendor"),
+    ("missing_meeting", "opportunity_evidence_unqualified"),
+    ("wrong_title", "opportunity_payload_differs_from_evidence"),
+    ("ambiguous_text", "selection_missing"),
+])
+def test_opportunity_selection_depends_on_matching_open_stage_and_meeting(case, verdict):
+    step = {"metadata": {"select": ["proposal"], "select_stage": {
+        "field": "proposal", "stage": "dealstage", "pipeline": "pipeline",
+        "read": "stage-read", "write": "create", "evidence": "meeting",
+    }}}
+    proposal = {"pipeline": "p", "dealstage": "s", "dealname": "Fixture meeting"}
+    response = json.dumps({"proposal": {**proposal, "dealname": "Wrong"} if case == "wrong_title" else proposal})
+    if case == "ambiguous_text":
+        response += "\n" + response
+    read = {"stage_catalog": {"vendor": "hubspot", "connector_id": "connection-1", "pipelines": [
+        {"id": "p", "stages": [{"id": "s", "is_closed": {"closed": True, "unknown": None}.get(case, False)}]},
+    ]}}
+    evidence = {"opportunity_candidate": {
+        "vendor": "hubspot", "connector_id": "connection-1", "contact_id": "123",
+        "title": proposal["dealname"], "baseline_deals": 0,
+    }}
+    write = {"vendor": "hubspot", "connector_id": "connection-2" if case == "other_connection" else "connection-1",
+             "vendors": ["hubspot", "salesforce"] if case == "other_vendor" else ["hubspot"]}
+    result, guard = _analysis_selection_and_guard(
+        step, {"answer": response}, {"stage-read": read, "meeting": {} if case == "missing_meeting" else evidence},
+        lambda step_id: write if step_id == "create" else {"reason": "write_step_missing"},
+    )
+    assert guard["verdict"] == verdict
+    assert result == ({"proposal": proposal} if verdict == "accepted" else {})
+
+
+def test_resolved_connection_and_vendor_match_the_selected_write():
+    result = _write_resolution({"action": "capability.crm.deal.create"}, connected=["hubspot"], blocks=[],
+                               plan_vendors={}, connector_for=lambda vendor: "connection-1")
+    assert result == {"vendor": "hubspot", "vendors": ["hubspot"], "connector_id": "connection-1"}
+
+
+def test_meeting_play_links_exact_meeting_and_stage_reads_before_approval():
+    from app.marketplace.pack_prewiring import definition_with_sequential_graph
+    from app.outcome_packs.manifests.growth_pipeline import PLAYS
+    from app.workflows.binding_validation import validate_bindings
+
+    play, = [play for play in PLAYS if play["key"] == "meeting-to-opportunity"]
+    steps = play["workflow_steps"]
+    ids = [s["id"] for s in steps]
+    assert ids == ["read-meeting-context", "read-pipeline-stages", "meeting-to-opportunity-analyze",
+                   "approve-opportunity", "create-opportunity"]
+    assert all(step["config"]["require_records"] is True for step in steps[:2])
+    assert steps[2]["metadata"]["select_stage"]["evidence"] == ids[0]
+    assert steps[2]["metadata"]["select_stage"]["read"] == ids[1]
+    assert steps[-1]["config"]["param_sources"] == {
+        "properties": {"from_step": ids[2], "path": ["selection", "properties"]},
+        "contact_id": {"from_step": ids[0], "path": ["opportunity_candidate", "contact_id"]},
+        "connector_id": {"from_step": ids[0], "path": ["opportunity_candidate", "connector_id"]},
+    }
+    assert not validate_bindings(definition_with_sequential_graph(steps)).errors

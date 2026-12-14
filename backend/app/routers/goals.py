@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
 from pydantic import AwareDatetime, BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
@@ -227,6 +227,7 @@ class ObjectiveRequest(BaseModel):
     target: float | None = None
     period: str | None = Field(default=None, pattern="^(week|month|quarter|year)$")
     definition_confirmed: bool = Field(default=False, alias="definitionConfirmed")
+    continuation: Literal["unattended"] | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -276,6 +277,8 @@ def create_objective(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    background: BackgroundTasks = None,
+    reviewer: Annotated[Any, Depends(goal_recommendation_reviewer)] = None,
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import save_objective
     from app.services.objective_execution_scope import active_environment_id
@@ -291,7 +294,71 @@ def create_objective(
     if active_environment_id(client, org, environment_name) != environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace changed during planning")
     brief["contract"]["environmentId"] = environment_id
-    return save_objective(client, org, brief, status="active" if body.definition_confirmed else "draft")
+    if body.continuation is None:
+        return save_objective(client, org, brief, status="active" if body.definition_confirmed else "draft")
+
+    from postgrest.exceptions import APIError
+
+    from app.services.objective_capability_composer import save_continuing_objective
+    from app.services.objective_continuation import CONTINUATION_UNIQUE_INDEX, prepare_continuation_consent
+
+    consent, blockers = prepare_continuation_consent(
+        client, settings, org, environment_name, environment_id, str(_user.get("user_id") or ""),
+        brief, opted_in=True, member_confirmed=body.definition_confirmed, statement=body.statement,
+        period=body.period,
+    )
+    if consent is None:
+        if "continuation_member_not_eligible" in blockers or "continuation_member_or_workspace_unavailable" in blockers:
+            raise HTTPException(status_code=403, detail="Only an eligible workspace member can consent")
+        raise HTTPException(status_code=409, detail={"code": "continuation_not_ready", "reasons": blockers})
+    brief["contract"].update(definitionConfirmed=True, confirmedBy=consent["definitionConfirmedBy"])
+    try:
+        saved = save_continuing_objective(client, org, brief, consent)
+    except APIError as exc:
+        if exc.code == "23505" and CONTINUATION_UNIQUE_INDEX in str(exc.message or ""):
+            raise HTTPException(status_code=409, detail={"code": "conflicting_active_objective"}) from exc
+        if exc.code == "42501":
+            raise HTTPException(status_code=403, detail="Objective continuation scope is no longer eligible") from exc
+        raise
+    if background is not None and getattr(settings, "objective_initial_continuation_enabled", False):
+        background.add_task(
+            _start_initial_continuation, client, settings, org, environment_name,
+            saved["objectiveId"], saved["revisionId"], consent["actorId"], reviewer,
+        )
+        saved["continuation"]["state"] = "continuing"
+    return saved
+
+
+async def _start_initial_continuation(
+    client: Any, settings: Settings, org_id: str, environment_name: str, objective_id: str,
+    revision_id: str, actor_id: str, reviewer: Any,
+) -> None:
+    """Attempt the saved revision once; normal replay fencing handles duplicate delivery."""
+    from app.services.objective_continuation import current_execution_role
+    from app.workflows.audit import write_audit_event
+
+    verdict: dict[str, Any] = {"revisionId": revision_id}
+    if not settings.objective_initial_continuation_enabled:
+        verdict["outcome"] = "disabled"
+    else:
+        try:
+            role = current_execution_role(client, org_id, actor_id)
+            if role is None:
+                verdict["outcome"] = "member_no_longer_eligible"
+            else:
+                result = await _execute_objective(
+                    objective_id, ({"user_id": actor_id}, org_id, role), environment_name, settings,
+                    None, reviewer, None, initial_continuation_revision=revision_id,
+                )
+                verdict["started"] = list(result.get("started") or [])
+                verdict["outcome"] = "started" if verdict["started"] else "not_started"
+                verdict["steps"] = [{k: s[k] for k in ("playKey", "state", "runStatus") if k in s}
+                                    for s in result.get("steps") or []]
+        except HTTPException as exc:
+            verdict.update(outcome="refused", status=exc.status_code)
+        except Exception:  # transport/provider details do not belong in the audit event
+            verdict["outcome"] = "failed"
+    write_audit_event(client, org_id, actor_id, "objective.continuation", "goal", objective_id, verdict)
 
 
 class LegacyObjectiveResolutionRequest(BaseModel):
@@ -552,6 +619,16 @@ async def execute_objective(
     body: ObjectiveExecuteRequest | None = None,
 ) -> dict[str, Any]:
     """Start every runnable plan step through the canonical Play runtime (approval gates apply)."""
+    return await _execute_objective(
+        objective_id, member, environment_name, settings, idempotency_key, reviewer, body,
+    )
+
+
+async def _execute_objective(
+    objective_id: str, member: tuple[dict, str, str], environment_name: str, settings: Settings,
+    idempotency_key: str | None, reviewer: Any, body: ObjectiveExecuteRequest | None,
+    *, initial_continuation_revision: str | None = None,
+) -> dict[str, Any]:
     from app.routers.plays import RunPlayRequest, _run_play
     from app.services.objective_execution_scope import (
         ObjectiveClaimConflict, objective_claims, objective_environment_id,
@@ -574,6 +651,18 @@ async def execute_objective(
     if isinstance((goal.get("success_metrics") or {}).get("promotion"), dict):
         raise HTTPException(status_code=409, detail="Promoted Objective execution is unavailable")
     plan = goal.get("plan") or {}
+    if initial_continuation_revision is not None:
+        from app.services.objective_continuation import current_execution_role, read_continuation_consent
+
+        consent = read_continuation_consent(goal, environment_id=environment_id)
+        if consent is None or consent["actorId"] != user.get("user_id"):
+            raise HTTPException(status_code=403, detail="Objective continuation consent is unavailable")
+        current_role = current_execution_role(client, org, consent["actorId"])
+        if current_role is None:
+            raise HTTPException(status_code=403, detail="Objective continuation member is no longer eligible")
+        if plan.get("id") != initial_continuation_revision:
+            raise HTTPException(status_code=409, detail="Objective continuation revision changed")
+        member = (user, org, current_role)
     selected = body.revision_id if body else None
     prepared = (plan.get("estimated_impact") or {}).get("bindingDispatchable") is False
     if selected is not None and (not prepared or selected != plan.get("id")):
@@ -589,6 +678,18 @@ async def execute_objective(
     steps = plan.get("proposed_steps") or []
     installs = org_context(client, org, environment_name=environment_name)["playInstallations"]
     requests = execution_requests(steps, installs, objective_id)
+    if initial_continuation_revision is not None:
+        from app.services.objective_continuation import mark_member_input_steps
+
+        # Reapply preflight's classification on the current binding. A sibling
+        # that needs member-supplied input cannot hold up an independent Play.
+        # Any other refusal still stops before the first dispatch.
+        refusals = mark_member_input_steps(
+            client, settings, org, environment_name, requests, {"playInstallations": installs},
+        )
+        if refusals:
+            return {"objectiveId": objective_id, "started": [], "steps": requests,
+                    "continuationRefusals": refusals}
     started = []
     runnable = [request for request in requests if request["state"] == "runnable"]
     if prepared and len(runnable) != 1:
@@ -614,6 +715,7 @@ async def execute_objective(
                 settings=settings,
                 objective_claim=claim,
                 **({"prepared_revision": selected} if prepared else {}),
+                **({"continuation": True} if initial_continuation_revision is not None else {}),
                 reviewer=reviewer,
             )
             if result.get("objectiveReplay") is True:

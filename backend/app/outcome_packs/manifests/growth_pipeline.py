@@ -15,6 +15,7 @@ from app.outcome_packs.builders import (
     dashboard,
     play,
     runtime_profile_actions,
+    selected,
     tool_step,
 )
 
@@ -179,7 +180,7 @@ KPIS: list[dict[str, Any]] = [
         "source_record_type": "deal",
         "verification_recipe": "crm-deal-progress",
         "evidence_strategy": "Re-read the deal and resolve its stage outcome from pipeline metadata.",
-        "synonyms": ["opportunities", "deals created", "new deals", "opps"],
+        "synonyms": ["opportunities", "deals created", "new deals", "opps", "sales opportunities"],
     },
     {
         "key": "qualified_pipeline_value",
@@ -195,7 +196,7 @@ KPIS: list[dict[str, Any]] = [
         "source_record_type": "deal",
         "verification_recipe": "crm-deal-progress",
         "evidence_strategy": "Sum the CRM deal amount; deals without an amount are reported, never counted as zero.",
-        "synonyms": ["pipeline", "pipeline value", "qualified pipeline", "pipeline generated"],
+        "synonyms": ["pipeline", "pipeline value", "qualified pipeline", "pipeline generated", "sales pipeline"],
     },
     {
         "key": "meeting_to_opportunity_conversion",
@@ -240,7 +241,8 @@ KPIS: list[dict[str, Any]] = [
         "source_record_type": "deal",
         "verification_recipe": "crm-deal-progress",
         "evidence_strategy": "Sum CRM amount on deals whose stage resolves to closed won.",
-        "synonyms": ["revenue", "won revenue", "closed revenue", "bookings", "new revenue"],
+        "synonyms": ["revenue", "won revenue", "closed revenue", "bookings", "new revenue",
+                     "sales", "total sales", "sales revenue", "closed sales"],
     },
     {
         "key": "opportunity_to_won_conversion",
@@ -604,7 +606,7 @@ PLAYS: list[dict[str, Any]] = [
         trigger={"type": "event", "event": "crm.meeting.completed"},
         agent_seed=_SEED_STRATEGIST,
         task=(
-            "Summarize the meeting evidence, propose deal name, amount and stage with reasons, and flag "
+            "Use the verified meeting title as the deal name. Propose only pipeline and open stage, with reasons; flag "
             "missing qualification data."
         ),
         evidence_steps=[
@@ -612,7 +614,18 @@ PLAYS: list[dict[str, Any]] = [
                 "read-meeting-context",
                 "Read meeting context",
                 "capability.crm.meeting.read",
-                param_sources={"contact_id": "$CONTACT_ID"},
+                param_sources={"qualified_opportunity_evidence": True},
+                require_records=True,
+            ),
+            # The authorized CRM pipeline, read on the same connection before the analysis (owner,
+            # #638 7686472659 / 7686605693): the analysis may only propose a stage this read lists as
+            # open. A CRM with no stage read binding, or an empty or failed read, stops the run here.
+            tool_step(
+                "read-pipeline-stages",
+                "Read pipeline stages",
+                "capability.crm.pipeline.stages.read",
+                param_sources={},
+                require_records=True,
             ),
         ],
         action_steps_after=[
@@ -621,10 +634,17 @@ PLAYS: list[dict[str, Any]] = [
                 "create-opportunity",
                 "Create the opportunity",
                 "capability.crm.deal.create",
-                param_sources={"properties": "$DEAL_PROPERTIES"},
+                param_sources={
+                    "properties": selected("meeting-to-opportunity-analyze", "properties"),
+                    "contact_id": {"from_step": "read-meeting-context", "path": ["opportunity_candidate", "contact_id"]},
+                    "connector_id": {"from_step": "read-meeting-context", "path": ["opportunity_candidate", "connector_id"]},
+                },
             ),
         ],
-        capability_groups=[["crm.meeting.read"], ["crm.deal.create"]],
+        select=["properties"],
+        select_stage={"field": "properties", "pipeline": "pipeline", "stage": "dealstage",
+                      "read": "read-pipeline-stages", "write": "create-opportunity", "evidence": "read-meeting-context"},
+        capability_groups=[["crm.meeting.read"], ["crm.pipeline.stages.read"], ["crm.deal.create"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
         write_actions=[{"capability": "crm.deal.create", "approval": "always"}],
     ),

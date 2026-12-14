@@ -39,6 +39,7 @@ async def try_enqueue_workflow_run(
     org_id: str,
     workflow_id: str,
     run_id: str,
+    idempotency_key: str | None = None,
 ) -> bool:
     """Enqueue a workflow run when the durable queue is available."""
     if not _queue_enabled(settings):
@@ -51,7 +52,7 @@ async def try_enqueue_workflow_run(
                 org_id=org_id,
                 workflow_id=workflow_id,
                 region=region,
-                idempotency_key=run_id,
+                idempotency_key=idempotency_key or run_id,
             )
         )
     except RuntimeError:
@@ -68,6 +69,7 @@ def try_enqueue_workflow_run_sync(
     org_id: str,
     workflow_id: str,
     run_id: str,
+    idempotency_key: str | None = None,
 ) -> bool:
     """Enqueue from sync contexts (schedule dispatcher thread pool)."""
     if not _queue_enabled(settings):
@@ -80,6 +82,7 @@ def try_enqueue_workflow_run_sync(
             org_id=org_id,
             workflow_id=workflow_id,
             run_id=run_id,
+            idempotency_key=idempotency_key,
         )
 
     return run_coro_sync(_enqueue())

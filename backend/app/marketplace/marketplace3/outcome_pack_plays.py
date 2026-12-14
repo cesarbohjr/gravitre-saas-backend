@@ -1,0 +1,49 @@
+"""Catalog listings for the Plays of code-defined Outcome Packs.
+
+Each Play in these packs already carries its workflow steps in the pack manifest
+(``app.outcome_packs``). Listing it as a ``play`` asset lets an owner install it
+through the normal Marketplace route, which materializes and binds the workflow
+(``_install_play_asset``) and starts the installation in OBSERVE. No new store:
+these are catalog assets available for disposable qualification, not ordinary
+public seeding before release approval.
+
+The packs themselves are not listed: their certification is below the publish
+level, and the Plays do not depend on the pack asset to install.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any
+
+PENDING_RELEASE_PACKS = ("growth-pipeline", "sales-pipeline")
+
+
+def is_pending_release_play(slug: str) -> bool:
+    """Reserved catalog namespaces stay out of ordinary marketplace publication."""
+    return any(slug.startswith(f"{pack_id}-play-") for pack_id in PENDING_RELEASE_PACKS)
+
+
+def outcome_pack_play_assets() -> list[Any]:
+    # Lazy imports avoid a seed_catalog import cycle.
+    from app.marketplace.seed_catalog import CatalogAsset
+    from app.outcome_packs import registry
+
+    assets = []
+    for pack_id in PENDING_RELEASE_PACKS:
+        pack = registry.get_pack(pack_id)
+        listing = pack.marketplace
+        for play in pack.raw_config["plays"]:
+            assets.append(CatalogAsset(
+                slug=f"{pack_id}-play-{play['key']}",
+                title=str(play["name"]),
+                description=str(play["description"]),
+                asset_type="play",
+                category="play",
+                department=str(listing["department_label"]),
+                tags=[*[t for t in listing["tags"] if t != "outcome-pack"], "play", "marketplace-3"],
+                config=deepcopy(play),
+                required_connectors=deepcopy(listing["required_connectors"]),
+                business_outcome=str(play["outcome_events"][0]),
+                use_case=str(play["description"]),
+            ))
+    return assets

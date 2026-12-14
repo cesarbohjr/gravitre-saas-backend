@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from typing import Any
 
 from app.services.canvas_write_gate import EXTERNAL_WRITE_STEP_TYPES, _invoke_action_from_step, _iter_definition_steps
@@ -95,8 +96,15 @@ def block_invoke_by_approval_scope(
     run_parameters: dict[str, Any] | None,
     definition: dict[str, Any] | None,
     invoke_params: dict[str, Any] | None = None,
+    step_id: str | None = None,
+    seal_backed: Callable[[dict[str, Any]], bool] | None = None,
 ) -> dict[str, Any] | None:
-    """Return a block payload when a catalog write is outside the sealed approval scope."""
+    """Return a block payload when a catalog write is outside the sealed approval scope.
+
+    A gate seal (#638 option a) is considered only for a workflow step dispatching itself
+    (``step_id``) with a ``seal_backed`` check; callers without one (agent ReAct calls) never
+    use a seal.
+    """
     from app.services.catalog_write_authority import invoke_action_requires_write_approval
 
     if not invoke_action_requires_write_approval(invoke_action):
@@ -122,6 +130,9 @@ def block_invoke_by_approval_scope(
             "reason": "approval_scope_digest_mismatch",
             "action": invoke_action,
         }
+    seal_block = _gate_seal_decision(scope, definition, invoke_action, invoke_params, step_id, seal_backed)
+    if seal_block is not None:
+        return seal_block or None
     if not step_allowed_by_scope(
         step_type="invoke_tool",
         config={"action": invoke_action},
@@ -185,3 +196,33 @@ def step_allowed_by_scope(
     if not invoke_action_requires_write_approval(action):
         return True
     return action in allowed
+
+
+def _gate_seal_decision(scope: dict[str, Any], definition: dict[str, Any] | None, invoke_action: str,
+                        invoke_params: dict[str, Any] | None, step_id: str | None,
+                        seal_backed: Callable[[dict[str, Any]], bool] | None) -> dict[str, Any] | None:
+    """For a write its approval gate sealed (#638 option a): ``{}`` to admit, a block to refuse,
+    or None when no seal covers it, so the definition checks below decide as before.
+
+    The seal never widens the definition: its action must pass the allowlist, the definition's
+    step ``step_id`` must be that write, and the seal must be on the settled gate decision.
+    """
+    from app.services.gate_write_seal import matching_gate_seal
+
+    if seal_backed is None:
+        return None
+    seal = matching_gate_seal(scope, invoke_action, invoke_params if isinstance(invoke_params, dict) else {}, step_id)
+    if seal is None:
+        return None
+    sealed_action = str(seal.get("invoke_action") or "")
+    step = next((s for s in _iter_definition_steps(definition if isinstance(definition, dict) else {})
+                 if isinstance(s, dict) and str(s.get("id") or "") == step_id), None)
+    config = step.get("config") if isinstance(step, dict) and isinstance(step.get("config"), dict) else {}
+    if (not step_allowed_by_scope(step_type="invoke_tool", config={"action": sealed_action}, scope=scope)
+            or str(config.get("action") or config.get("tool_action") or "") != sealed_action):
+        return {"success": False, "error_code": "approval_scope_mismatch", "reason": "approval_scope_mismatch",
+                "action": invoke_action}
+    if not seal_backed(seal):
+        return {"success": False, "error_code": "approval_scope_seal_unverified",
+                "reason": "approval_scope_seal_unverified", "action": invoke_action}
+    return {}

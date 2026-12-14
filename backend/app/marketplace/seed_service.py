@@ -133,7 +133,24 @@ def upsert_catalog_asset(
     client: Any,
     publisher_id: str,
     asset: CatalogAsset,
+    *,
+    disposable_play_preview: bool = False,
 ) -> dict[str, Any]:
+    from app.marketplace.marketplace3.outcome_pack_plays import is_pending_release_play
+
+    if is_pending_release_play(asset.slug):
+        from urllib.parse import urlsplit
+
+        endpoint = urlsplit(str(getattr(client, "supabase_url", "")))
+        if not (
+            disposable_play_preview
+            and endpoint.scheme == "http"
+            and endpoint.hostname == "127.0.0.1"
+            and endpoint.port == 54321
+            and not endpoint.username and not endpoint.password
+        ):
+            raise PermissionError("Growth/Sales Play listings are not approved for public seeding")
+
     # Review previews use the install schema but are never publication-ready.
     # Fail before any DB access if a caller accidentally feeds them to seeding.
     metadata = asset.config.get("config")
@@ -240,7 +257,11 @@ def seed_marketplace_catalog(
     publisher_slug: str = "gravitre",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    assets = list_catalog_assets()
+    from app.marketplace.marketplace3.outcome_pack_plays import is_pending_release_play
+
+    # Keep draft release candidates in the source inventory but out of the
+    # write loop entirely, even when a previous slug/version exists.
+    assets = [asset for asset in list_catalog_assets() if not is_pending_release_play(asset.slug)]
     if dry_run:
         summary = validate_catalog_assets(assets)
         return {"dry_run": True, **summary}
