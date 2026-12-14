@@ -38,6 +38,18 @@ def _ucb_score(wins: int, losses: int, total_trials: int) -> float:
     return exploitation + exploration
 
 
+def _receipted_rows(rows: list[dict[str, Any]], provenance: str) -> list[dict[str, Any]]:
+    """Rows written from one learning source with a governed receipt, one per verified result."""
+    kept: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        result_id = str(meta.get("verified_result_id") or "")
+        if meta.get("learning_source") != provenance or not meta.get("governed_receipt_id") or not result_id:
+            continue
+        kept.setdefault(result_id, row)
+    return list(kept.values())
+
+
 class StrategyPerformanceLedger:
     """
     Records strategy outcomes for routing preferences.
@@ -117,6 +129,7 @@ class StrategyPerformanceLedger:
         *,
         segment_key: str | None = None,
         since_days: int = 30,
+        provenance: str | None = None,
     ) -> dict[str, Any]:
         since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
 
@@ -124,7 +137,7 @@ class StrategyPerformanceLedger:
             query = (
                 self._client()
                 .table(self.TABLE)
-                .select("outcome_polarity, latency_ms")
+                .select("outcome_polarity, latency_ms, metadata")
                 .eq("org_id", org_id)
                 .eq("strategy_key", strategy_key)
                 .gte("created_at", since)
@@ -139,6 +152,8 @@ class StrategyPerformanceLedger:
             rows = await run_io(_read)
         except Exception:  # noqa: BLE001
             rows = []
+        if provenance:
+            rows = _receipted_rows(rows, provenance)
         wins = sum(1 for r in rows if r.get("outcome_polarity") == "win")
         losses = sum(1 for r in rows if r.get("outcome_polarity") == "loss")
         decided = wins + losses
@@ -161,11 +176,13 @@ class StrategyPerformanceLedger:
         candidate_keys: list[str],
         *,
         segment_key: str = "default",
+        provenance: str | None = None,
     ) -> list[dict[str, Any]]:
         # Independent reads: run them together instead of one round trip each.
         ranked: list[dict[str, Any]] = list(
             await asyncio.gather(
-                *(self.get_strategy_stats(org_id, key, segment_key=segment_key) for key in candidate_keys)
+                *(self.get_strategy_stats(org_id, key, segment_key=segment_key, provenance=provenance)
+                  for key in candidate_keys)
             )
         )
         ranked.sort(

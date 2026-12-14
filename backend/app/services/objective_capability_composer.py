@@ -1166,7 +1166,8 @@ def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, set
         from app.services.strategy_performance_ledger import get_strategy_performance_ledger
 
         stats = run_coro_sync(
-            get_strategy_performance_ledger(settings).rank_strategies(org_id, sorted(set(keys.values())), segment_key=segment),
+            get_strategy_performance_ledger(settings).rank_strategies(
+                org_id, sorted(set(keys.values())), segment_key=segment, provenance=VERIFIED_PLAY_RESULT_SOURCE),
             timeout=3,
         )
     except Exception:  # noqa: BLE001
@@ -1178,6 +1179,10 @@ def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, set
         out[pk] = {"strategyKey": key, "segment": segment,
                    "decidedSamples": int(item.get("decided_samples") or 0), "winRate": item.get("win_rate")}
     return out
+
+
+# Planning reads only ledger rows written from a source-of-record verified, receipted Play result.
+VERIFIED_PLAY_RESULT_SOURCE = "source_of_record_verified_play_result"
 
 
 def _evidence_rank(evidence: dict[str, Any] | None) -> float:

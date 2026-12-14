@@ -296,12 +296,30 @@ def _is_unique_violation(exc: Exception) -> bool:
     return code == "23505" or "23505" in str(exc) or "duplicate key" in str(exc).lower()
 
 
+def learning_eligible(verified: dict[str, Any]) -> bool:
+    """Whether a verified result may teach planning: it needs the same proof Objective credit needs.
+
+    The result must carry the governed receipt of its own run, and where the receipt
+    names an approved measurement source the measured source must be that source.
+    """
+    meta = verified.get("metadata") if isinstance(verified.get("metadata"), dict) else {}
+    receipt = meta.get("governed_receipt") if isinstance(meta.get("governed_receipt"), dict) else {}
+    run_id = str(verified.get("workflow_run_id") or "")
+    if not receipt.get("receiptId") or not run_id or str(receipt.get("runId") or "") != run_id:
+        return False
+    if "source" in receipt or "measurement_source" in meta:
+        return bool(receipt.get("source")) and meta.get("measurement_source") == receipt.get("source")
+    return True
+
+
 def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool) -> None:
     """Route a source-of-record verified result into the canonical learning path.
 
     The row carries the Play's strategy key and the objective segment, and is then
     handed to the learning-signal aggregator, which credits the strategy ledger
     that objective planning ranks Plays from (NEXUS-DG-001 stages 8 and 11).
+    A result that is not ``learning_eligible`` is recorded without a strategy key
+    and is not routed, so it can never change a later plan.
     """
     from app.outcome_packs.registry import learning_signals
     from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
@@ -314,6 +332,8 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
         return
     now = _now().isoformat()
     receipt = meta.get("governed_receipt") if isinstance(meta.get("governed_receipt"), dict) else {}
+    eligible = learning_eligible(verified)
+    lineage = receipt.get("lineage") if isinstance(receipt.get("lineage"), dict) else {}
     payload = {
                 "org_id": org_id,
                 "outcome_event": event,
@@ -330,9 +350,11 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
                 "metadata": {
                     "metric_key": metric,
                     "play_key": meta.get("play_key"),
-                    "strategy_key": play_strategy_key(meta.get("play_key")),
+                    "strategy_key": play_strategy_key(meta.get("play_key")) if eligible else None,
                     "objective_id": meta.get("objective_id"),
-                    "governed_receipt_id": receipt.get("receiptId"),
+                    "governed_receipt_id": receipt.get("receiptId") if eligible else None,
+                    "plan_revision_id": lineage.get("planRevisionId") if eligible else None,
+                    "decision_id": lineage.get("decisionId") if eligible else None,
                     "verified_result_id": verified.get("id"),
                     "learning_source": "source_of_record_verified_play_result",
                 },
@@ -342,6 +364,8 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
         client.table(LEDGER).insert(payload).execute()
     except Exception as exc:  # noqa: BLE001
         logger.debug("play_measurement_learning_skipped org_id=%s error=%s", org_id, exc)
+        return
+    if not eligible:
         return
     try:
         from app.core.async_bridge import run_coro_sync

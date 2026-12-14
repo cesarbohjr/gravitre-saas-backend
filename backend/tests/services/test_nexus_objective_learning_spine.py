@@ -51,7 +51,8 @@ class _Ledger:
     async def record_from_signal(self, org_id, strategy_key, polarity, *, segment_key="default", metadata=None):
         self.records.append((org_id, strategy_key, polarity, segment_key))
 
-    async def rank_strategies(self, org_id, candidate_keys, *, segment_key="default"):
+    async def rank_strategies(self, org_id, candidate_keys, *, segment_key="default", provenance=None):
+        assert provenance == composer.VERIFIED_PLAY_RESULT_SOURCE  # planning reads verified Play results only
         out = []
         for key in candidate_keys:
             mine = [r for r in self.records if r[0] == org_id and r[1] == key and r[3] == segment_key]
@@ -87,7 +88,7 @@ def _verified(play_key: str, i: int = 0) -> dict[str, Any]:
     return {"id": f"ver-{play_key}-{i}", "entity_type": "deal", "entity_id": f"o-{i}", "workflow_run_id": f"run-{i}",
             "before_value": 100.0, "after_value": 150.0, "measured_at": "2026-12-01T00:00:00+00:00",
             "metadata": {"metric_key": "won_revenue", "play_key": play_key, "objective_id": "obj-1",
-                         "governed_receipt": {"receiptId": f"rcpt-{i}", "action": "crm.deals.update"}}}
+                         "governed_receipt": {"receiptId": f"rcpt-{i}", "runId": f"run-{i}", "action": "crm.deals.update"}}}
 
 
 def _resource(key: str, *, status: str = "ready", moves: bool = True) -> dict[str, Any]:
@@ -172,3 +173,49 @@ def test_verified_outcomes_change_the_next_plan(world):
     # Another tenant sees nothing.
     assert all(v["decidedSamples"] == 0 for v in composer.strategy_evidence(
         "00000000-0000-4000-8000-0000000000e2", "won_revenue", ["b-play"]).values())
+
+
+@pytest.mark.parametrize("change", ["no_receipt", "other_run", "source_mismatch", "receipt_without_source"])
+def test_result_without_its_own_receipt_or_source_is_recorded_but_never_routed(world, change):
+    """Ineligible for Objective credit means ineligible for learning (NEXUS-DG-001 stage 8)."""
+    ledger, signals = world
+    verified = _verified("deal-followup")
+    meta = verified["metadata"]
+    if change == "no_receipt":
+        meta["governed_receipt"] = None
+    elif change == "other_run":
+        meta["governed_receipt"]["runId"] = "run-other"
+    elif change == "source_mismatch":
+        meta["governed_receipt"]["source"] = {"account": "a"}
+        meta["measurement_source"] = {"account": "b"}
+    else:
+        meta["measurement_source"] = {"account": "a"}
+    client = _Client()
+    pom._emit_learning(client, ORG, verified, success=True)
+    (_table, row), = client.rows
+    assert row["metadata"]["strategy_key"] is None and row["metadata"]["governed_receipt_id"] is None
+    assert ledger.records == [] and signals.rows == []
+
+
+def test_matching_approved_source_is_eligible(world):
+    ledger, _ = world
+    verified = _verified("deal-followup")
+    verified["metadata"]["governed_receipt"]["source"] = {"account": "a"}
+    verified["metadata"]["measurement_source"] = {"account": "a"}
+    pom._emit_learning(_Client(), ORG, verified, success=True)
+    assert len(ledger.records) == 1
+
+
+def test_ledger_counts_one_row_per_verified_receipted_result():
+    rows = [
+        {"outcome_polarity": "win", "metadata": {"learning_source": "source_of_record_verified_play_result",
+                                                  "governed_receipt_id": "r1", "verified_result_id": "v1"}},
+        {"outcome_polarity": "win", "metadata": {"learning_source": "source_of_record_verified_play_result",
+                                                  "governed_receipt_id": "r1", "verified_result_id": "v1"}},
+        {"outcome_polarity": "win", "metadata": {"learning_source": "source_of_record_verified_play_result",
+                                                  "verified_result_id": "v2"}},
+        {"outcome_polarity": "win", "metadata": {"helpful": True}},
+        {"outcome_polarity": "win", "metadata": None},
+    ]
+    kept = spl._receipted_rows(rows, composer.VERIFIED_PLAY_RESULT_SOURCE)
+    assert [r["metadata"]["verified_result_id"] for r in kept] == ["v1"]
