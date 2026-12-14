@@ -162,6 +162,33 @@ def reduce_positive(root, sha, tree, bootstrap, process_code, denied, trace_path
             "positive_outcome": "NOT_RUN", "m1_certified": False}
 
 
+def signed_in_checkpoint(report, steps, expected):
+    """Reduce private fixture evidence to fixed checkpoint labels, booleans and HTTP statuses."""
+    install = report.get("marketplace_install_setup") or {}
+    mode = report.get("operating_mode_setup") or {}
+    slugs = {"growth-pipeline-play-meeting-to-opportunity", "sales-pipeline-play-meeting-to-opportunity"}
+    blocked, bindings = install.get("blocked") or {}, install.get("workflow_bindings_after_install") or {}
+    code = next((blocked[slug].get("status") for slug in sorted(slugs)
+                 if isinstance(blocked.get(slug), dict)), None)
+    binding_count = bindings.get("meeting-to-opportunity")
+    checkpoint = expected.get("checkpoint")
+    labels = {"before_gate", "missing_or_ambiguous_play_binding", "qualified_preview",
+              "in_run_approval_not_reached", "write_gate_reached"}
+    calls = report.get("calls") or []
+    objective_status = next((c.get("status") for c in calls
+                             if isinstance(c, dict) and c.get("call") == "G3-1 submit objective sentence"), None)
+    return {
+        "checkpoint": checkpoint if isinstance(checkpoint, str) and checkpoint in labels else "other",
+        "first_unmet_step": next((k for k in STEPS if (steps.get(k) or {}).get("status") != "done"), None),
+        "target_listing_installed": any(slug in slugs for slug in install.get("installed") or [] if isinstance(slug, str)),
+        "target_install_http": code if type(code) is int and 100 <= code <= 599 else None,
+        "target_binding_count": binding_count if type(binding_count) is int and 0 <= binding_count <= 20 else None,
+        "target_act_mode_ready": "meeting-to-opportunity" in (mode.get("switched") or []),
+        "objective_http": objective_status if type(objective_status) is int and 100 <= objective_status <= 599 else None,
+        "fixture_provider_writes": expected.get("provider_writes") if type(expected.get("provider_writes")) is int else None,
+    }
+
+
 def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
                            seed_dns, journey_dns, unproxied_packets, unproxied_dns):
     root = Path(root)
@@ -218,6 +245,7 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
         measurement_label = (measurement_result if measurement_result in
                              ("measured", "unexpected_actioned_count", "unexpected_receipt_count") else "not_run")
         summaries[arm] = {"qualified_preview": ok, "driver_exit": code, **checks, **counts,
+                          "first_checkpoint": signed_in_checkpoint(report, steps, expected),
                           "measurement": {"result": measurement_label, **measurement_checks,
                                           "pass": measurement_label == "measured" and all(measurement_checks.values())},
                           "run_status": status if isinstance(status, str) and status in states else "other",
@@ -255,7 +283,7 @@ def seed(config_path, backend):
     if not assets:
         raise SystemExit("No canonical S2 Play listings found")
     for asset in assets:
-        upsert_catalog_asset(client, pub, asset)
+        upsert_catalog_asset(client, pub, asset, disposable_play_preview=True)
 
 
 if __name__ == "__main__":
