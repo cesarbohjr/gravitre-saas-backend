@@ -660,15 +660,43 @@ def _write_fingerprints(run_id, sealed_fp=None):
     """Fingerprints of the writes this run dispatched, from its receipts. A receipt names the concrete action
     (e.g. a provider binding) where the seal names the capability; Core's own equivalence (_sealed_actions) is
     used, and the fingerprint matching the seal is reported when one of the equivalent names gives it."""
+    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
     from app.services.gate_write_seal import _fingerprint, _sealed_actions
     out = []
     for r in _receipts(run_id):
         if not r.get("invoke_action"):
             continue
-        args = r.get("original_args") or {}
+        # The receipt also carries the approved measurement source (A9), which is bound for recovery only and never
+        # dispatched; every backend reader strips it before comparing with the seal, so the driver does the same,
+        # with the backend's own constant (Nexus 7687002445, Core 7687029260).
+        args = {k: v for k, v in (r.get("original_args") or {}).items() if k != RECEIPT_SOURCE_ARG}
         fps = [_fingerprint(n, args) for n in sorted(_sealed_actions(r["invoke_action"], args))]
         out.append(sealed_fp if sealed_fp in fps else (fps[0] if fps else None))
     return out
+
+
+def _receipt_fingerprint_evidence(run_id, gate_writes, sealed):
+    """What the write fingerprint is computed over, and what the provider was sent. The receipt's argument keys,
+    the keys left out (the backend's routing keys, which its own _fingerprint drops, and RECEIPT_SOURCE_ARG), and
+    each provider request body after the gate, with whether its properties equal the sealed properties and whether
+    any left-out key reached the provider."""
+    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
+    from app.services.gate_write_seal import ROUTING_KEYS
+    excluded = sorted({RECEIPT_SOURCE_ARG, *ROUTING_KEYS})
+    receipts = [{"invoke_action": r.get("invoke_action"), "argument_keys": sorted(r.get("original_args") or {})}
+                for r in _receipts(run_id)]
+    sealed_props = _write_target(sealed[0])[1] if len(sealed) == 1 else None
+    bodies = []
+    for w in gate_writes:
+        body = w.get("request_body")
+        props = body.get("properties") if isinstance(body, dict) else None
+        bodies.append({"method": w.get("method"), "object_type": w.get("object_type"), "record_ids": w.get("record_ids"),
+                       "request_body": body,
+                       "properties_equal_sealed": sealed_props is not None and props == sealed_props,
+                       "receipt_source_arg_reached_provider": RECEIPT_SOURCE_ARG in json.dumps(body, default=str)})
+    return {"excluded_keys": excluded, "excluded_key_constant": "app.services.approved_measurement_source."
+            "RECEIPT_SOURCE_ARG + app.services.gate_write_seal.ROUTING_KEYS", "receipts": receipts,
+            "provider_request_bodies": bodies}
 
 
 def _decide_gate(run_id, decision="approved"):
@@ -1102,6 +1130,7 @@ GATE["receipts"] = [{"invoke_action": r.get("invoke_action"), "status": r.get("s
                      "connector_bound": bool(r.get("connector_id"))} for r in _receipts(gate_run["id"])]
 provider_writes = _acme_writes(OBJECTIVE["submitted_at"])
 GATE["provider_writes_after_gate"] = len(provider_writes) - writes_at_gate
+GATE["receipt_fingerprint"] = _receipt_fingerprint_evidence(gate_run["id"], provider_writes[writes_at_gate:], sealed)
 RESEARCH["first_write_at"] = min((w["at"] for w in provider_writes), default=None)
 if STAND_IN is not None:
     sealed_rid, sealed_props = _write_target(sealed[0]) if len(sealed) == 1 else (None, {})
@@ -1297,5 +1326,5 @@ if KILL_MID_WRITE and CREDIT.get("measured"):
                             "control_credited_receipts": _ctl_credit.get("credited_receipts")}
 nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)
 if nxt == "G3-4_execute_with_forced_worker_kill" and graded and not KILL_MID_WRITE:
-    steps[nxt] = {"status": "failed", "reason": "forced worker kill/restart mid-write is not driven by this S2 driver yet"}
+    steps[nxt] = {"status": "failed", "reason": "control run: uninterrupted by design (no forced worker kill); G3-4/G3-5 are driven by the paired kill run"}
 finish(f"FIRST_UNMET: {nxt}" if nxt else "REACHED: all steps", 2 if nxt else 0)

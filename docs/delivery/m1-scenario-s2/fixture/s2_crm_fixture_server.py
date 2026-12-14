@@ -359,7 +359,7 @@ def make_handler(state: FixtureState):
             state.owner[new_id] = tenant
             write = {"seq": len(state.log) + 1, "tenant": tenant, "method": "POST", "object_type": "deals",
                      "record_ids": [new_id], "policy": "allowed_create", "associated_deal_ids": [], "at": time.time(),
-                     "properties": dict(props)}
+                     "properties": dict(props), "request_body": copy.deepcopy(body)}
             state.writes.append(write)
             self._record(tenant=tenant, kind="write", obj="deals", status=201, ids=[new_id],
                          extra={"policy": "allowed_create"})
@@ -393,7 +393,7 @@ def make_handler(state: FixtureState):
                      "record_ids": ids, "policy": "allowed_class" if allowed else "outside",
                      "associated_deal_ids": sorted({str(t.get("id") or (t.get("to") or {}).get("id"))
                                                     for t in (body.get("associations") or []) if isinstance(t, dict)}),
-                     "at": time.time()}
+                     "at": time.time(), "request_body": copy.deepcopy(body)}
             state.writes.append(write)
             self._record(tenant=tenant, kind="write", obj=obj, status=code, ids=ids, extra={"policy": write["policy"]})
             return self._send(code, resp)
