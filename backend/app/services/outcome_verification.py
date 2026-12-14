@@ -480,6 +480,9 @@ def verify_sealed_write_readback(
     action = str(invoke_action or "").strip().lower()
     if ctx is None:
         return VerificationEvidence(False, "entity_get+field_assert", action=action, detail="no_tool_context")
+    if not getattr(ctx, "connector_id", None):
+        # Unbound, the read could land on another account of the same vendor (Core 7686041451).
+        return VerificationEvidence(False, "entity_get+field_assert", action=action, detail="no_write_connector")
     try:
         from app.services.entity_get_verify import extract_entity_id, read_confirms_entity_id
         from app.services.outcome_reconciliation import reconcile_uncertain_write

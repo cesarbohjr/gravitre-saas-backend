@@ -31,9 +31,11 @@ class _Provider:
         self.records = records or {}
         self.readable = readable
         self.reads: list[tuple[str, dict[str, Any]]] = []
+        self.contexts: list[Any] = []
 
-    def read(self, _ctx: Any, action: str, params: dict[str, Any]) -> Any:
+    def read(self, ctx: Any, action: str, params: dict[str, Any]) -> Any:
         self.reads.append((action, dict(params)))
+        self.contexts.append(getattr(ctx, "connector_id", None))
         if not self.readable:
             return SimpleNamespace(success=False, data={"error": "unavailable"})
         if action == "hubspot.deals.get":
@@ -116,6 +118,13 @@ def test_no_tool_context_never_verifies() -> None:
     assert ev.verified is False and ev.detail == "no_tool_context"
 
 
+def test_a_readback_with_no_connector_never_verifies(provider) -> None:
+    p = provider(_Provider({"9001000": _deal("9001000", amount="16000")}))
+    ev = verify_sealed_write_readback(ctx=SimpleNamespace(connector_id=None), invoke_action=UPDATE,
+                                      sealed_args=SEALED_UPDATE, result_data={"deal": {"id": "9001000"}})
+    assert ev.verified is False and ev.detail == "no_write_connector" and p.reads == []
+
+
 def test_a_create_is_verified_only_on_the_record_its_response_returned(provider) -> None:
     created = _deal("777", dealname="Acme expansion", amount="5000")
     provider(_Provider({"777": created}))
@@ -153,37 +162,129 @@ def test_normal_and_recovered_paths_read_and_compare_the_same_inputs(provider) -
     assert recovered["compared"] == [dict(c) for c in normal.compared]
 
 
-def _step_context(sealed: bool) -> Any:
+# ---- The workflow step (Core 7686041451; #638 7686107925): the read-back runs on the connector the write ran on,
+# compares the committed receipt's sealed arguments, and stays closed when that identity is missing or disagrees.
+
+WRITE_CONNECTOR = "c-write"
+SOURCE = {"connector_id": WRITE_CONNECTOR, "environment": "production", "account": "40000000", "record_id": "9001000"}
+
+
+class _Query:
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.rows, self.filters = rows, {}
+
+    def select(self, *_a: Any) -> "_Query":
+        return self
+
+    def eq(self, key: str, value: Any) -> "_Query":
+        self.filters[key] = value
+        return self
+
+    def execute(self) -> Any:
+        return SimpleNamespace(data=[r for r in self.rows if all(str(r.get(k)) == str(v) for k, v in self.filters.items())])
+
+
+class _Ledger:
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.rows = rows
+
+    def table(self, _name: str) -> _Query:
+        return _Query(self.rows)
+
+
+def _receipt(connector: str = WRITE_CONNECTOR, source: dict[str, Any] | None = SOURCE,
+             args_connector: str | None = WRITE_CONNECTOR) -> dict[str, Any]:
+    args: dict[str, Any] = {"deal_id": "9001000", "properties": {"amount": "16000"},
+                            "_capability_resolved_from": "crm.deal.update"}
+    if args_connector is not None:
+        args["connector_id"] = args_connector
+    if source is not None:
+        args["_approved_measurement_source"] = dict(source)
+    return {"id": "r-1", "org_id": "org", "authority_run_id": "run-1", "invoke_action": UPDATE, "status": "completed",
+            "claim_generation": 1, "dispatch_claim_generation": 1, "dispatch_committed_at": "2026-12-14T00:00:00+00:00",
+            "connector_id": connector, "original_args": args}
+
+
+def _step_context(client: Any, *, sealed: bool = True) -> Any:
     from app.services.gate_write_seal import GATE_SEALS_KEY
     from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
+    from app.workflows.registry import StepContext
 
     seals = [{"node_id": "fix-deal", "invoke_action": "capability.crm.deal.update",
               "arguments": {"deal_id": "9001000", "properties": {"amount": "16000"}}}] if sealed else []
-    return SimpleNamespace(step_id="fix-deal", parameters={APPROVAL_SCOPE_KEY: {GATE_SEALS_KEY: seals}},
-                           client=None, org_id="org", settings=None, environment_name="production", run_id=None)
+    # A capability Play step: no connector in its config; the connector is resolved at dispatch.
+    return StepContext(settings=None, org_id="org", user_id="u", run_id="run-1", environment_name="production",
+                       step_id="fix-deal", step_type="invoke_tool", step_index=3, config={},
+                       parameters={APPROVAL_SCOPE_KEY: {GATE_SEALS_KEY: seals}}, step_outputs={},
+                       client=client, is_dry_run=False)
+
+
+def _attach(monkeypatch, client: Any, *, connector: str | None = WRITE_CONNECTOR, sealed: bool = True) -> dict[str, Any]:
+    from app.workflows import handlers
+
+    monkeypatch.setattr("app.services.write_success_verification.schedule_write_success_verification",
+                        lambda **_k: None)
+    result = SimpleNamespace(action=UPDATE, data={"deal": {"id": "9001000"}}, connector_id=connector)
+    # The step's own invoke params: deliberately not the sealed values, so only the receipt's can verify.
+    params = {"deal_id": "9001000", "properties": {"amount": "99999"}}
+    return handlers._attach_step_verification(_step_context(client, sealed=sealed), "capability.crm.deal.update",
+                                              params, result, {"invoke_action": UPDATE, "outcome_effect": "updated"})
 
 
 @pytest.mark.parametrize("value", ["16000", "15000"])
-def test_the_workflow_step_verifies_the_provider_action_that_ran_not_its_capability(provider, monkeypatch, value) -> None:
-    from app.workflows import handlers
-
-    provider(_Provider({"9001000": _deal("9001000", amount=value)}))
-    monkeypatch.setattr(handlers, "tool_context_from_step", lambda _c: CTX)
-    monkeypatch.setattr("app.services.write_success_verification.schedule_write_success_verification",
-                        lambda **_k: None)
-    result = SimpleNamespace(action=UPDATE, data={"deal": {"id": "9001000"}})
-    snapshot = {"invoke_action": UPDATE, "outcome_effect": "updated"}
-    out = handlers._attach_step_verification(_step_context(True), "capability.crm.deal.update",
-                                              dict(SEALED_UPDATE), result, snapshot)
+def test_the_step_verifies_the_action_that_ran_on_the_connector_it_ran_on(provider, monkeypatch, value) -> None:
+    p = provider(_Provider({"9001000": _deal("9001000", amount=value)}))
+    out = _attach(monkeypatch, _Ledger([_receipt()]))
     verified = value == "16000"
     assert out["verification"]["action"] == UPDATE
     assert out["outcome_verified"] is verified
     assert out["outcome_effect"] == ("updated" if verified else "unknown")
+    assert p.reads and set(p.contexts) == {WRITE_CONNECTOR}
+    assert all(params.get("connector_id") == WRITE_CONNECTOR for _a, params in p.reads)
+    if verified:
+        assert out["verification"]["compared"] == [{"field": "amount", "sealed": "16000", "observed": "16000", "match": True}]
+
+
+@pytest.mark.parametrize(
+    ("connector", "rows", "detail"),
+    [
+        (None, [_receipt()], "no_write_connector"),
+        (WRITE_CONNECTOR, [], "no_committed_receipt"),
+        (WRITE_CONNECTOR, [_receipt(connector="c-other")], "connector_disagrees_with_receipt"),
+        (WRITE_CONNECTOR, [_receipt(args_connector="c-other")], "connector_disagrees_with_receipt"),
+        (WRITE_CONNECTOR, [_receipt(source={**SOURCE, "connector_id": "c-other"})],
+         "connector_disagrees_with_approved_source"),
+        (WRITE_CONNECTOR, [_receipt(source={"connector_id": WRITE_CONNECTOR})],
+         "connector_disagrees_with_approved_source"),
+    ],
+)
+def test_a_missing_or_disagreeing_write_identity_stays_closed(provider, monkeypatch, connector, rows, detail) -> None:
+    p = provider(_Provider({"9001000": _deal("9001000", amount="16000")}))
+    out = _attach(monkeypatch, _Ledger(rows), connector=connector)
+    assert out["outcome_verified"] is False and out["verification"]["detail"] == detail
+    assert out["outcome_effect"] == "unknown" and p.reads == []
+
+
+def test_the_normal_and_recovered_read_backs_use_the_same_connector_and_inputs(provider, monkeypatch) -> None:
+    from app.services.stale_run_recovery import _reconcile_from_recovery_context
+
+    p = provider(_Provider({"9001000": _deal("9001000", amount="16000")}))
+    receipt = _receipt()
+    out = _attach(monkeypatch, _Ledger([receipt]))
+    normal_reads, normal_contexts = list(p.reads), list(p.contexts)
+    p.reads.clear()
+    p.contexts.clear()
+    recon = _reconcile_from_recovery_context({"id": "run-1", "org_id": "org", "environment": "production"},
+                                             {"step_type": "invoke_tool"}, receipt, _Ledger([receipt]), None)
+    recovered = _sealed_readback_evidence(recon, UPDATE)
+    assert out["outcome_verified"] is True and recovered["matched"] is True
+    assert p.reads == normal_reads and p.contexts == normal_contexts == [WRITE_CONNECTOR] * len(normal_reads)
+    assert recovered["record_id"] == out["verification"]["resource_id"]
+    assert recovered["read_action"] == out["verification"]["read_action"]
+    assert recovered["compared"] == out["verification"]["compared"]
 
 
 def test_an_unsealed_step_keeps_the_existing_verifier(monkeypatch) -> None:
-    from app.workflows import handlers
-
     calls: list[str] = []
 
     def fake_verify(**kw: Any) -> Any:
@@ -192,10 +293,5 @@ def test_an_unsealed_step_keeps_the_existing_verifier(monkeypatch) -> None:
         return VerificationEvidence(False, "none", action=kw["invoke_action"])
 
     monkeypatch.setattr("app.services.outcome_verification.verify_write_now", fake_verify)
-    monkeypatch.setattr(handlers, "tool_context_from_step", lambda _c: CTX)
-    monkeypatch.setattr("app.services.write_success_verification.schedule_write_success_verification",
-                        lambda **_k: None)
-    result = SimpleNamespace(action=UPDATE, data={"deal": {"id": "9001000"}})
-    out = handlers._attach_step_verification(_step_context(False), "capability.crm.deal.update",
-                                              dict(SEALED_UPDATE), result, {"outcome_effect": "updated"})
+    out = _attach(monkeypatch, _Ledger([_receipt()]), sealed=False)
     assert calls == ["capability.crm.deal.update"] and out["outcome_effect"] == "updated"

@@ -283,12 +283,7 @@ def _attach_step_verification(
     if sealed:
         # An approved write is proven the way recovery settles it: the provider action that ran,
         # read back by its approved record, every sealed changed value equal (#638 7684884629).
-        evidence = verify_sealed_write_readback(
-            ctx=tool_context_from_step(context),
-            invoke_action=concrete,
-            sealed_args=invoke_params,
-            result_data=data,
-        )
+        evidence = _sealed_write_evidence(context, concrete, result, data)
         action = concrete
     else:
         evidence = verify_write_now(
@@ -323,6 +318,49 @@ def _attach_step_verification(
         except Exception:  # noqa: BLE001
             pass
     return out
+
+
+def _sealed_write_evidence(context: StepContext, action: str, result: Any, data: dict[str, Any]) -> Any:
+    """The normal-path inputs recovery uses: the write's committed receipt, its connector and its sealed args.
+
+    The read-back runs on the connector the write ran on (``result.connector_id``), which must be the
+    receipt's connector and the approved measurement source's, and compares the receipt's sealed
+    ``original_args`` (as stale-run recovery does). A missing or disagreeing identity stays unverified
+    (Core 7686041451; #638 7686107925).
+    """
+    from dataclasses import replace
+
+    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, measurement_source
+    from app.services.objective_outcome_receipts import committed_receipt_row
+    from app.services.outcome_verification import VerificationEvidence, verify_sealed_write_readback
+
+    def closed(detail: str) -> VerificationEvidence:
+        return VerificationEvidence(False, "entity_get+field_assert", action=action, detail=detail)
+
+    connector = str(getattr(result, "connector_id", "") or "").strip()
+    if not connector:
+        return closed("no_write_connector")
+    if context.client is None or not context.run_id:
+        return closed("no_committed_receipt")
+    try:
+        row = committed_receipt_row(context.client, str(context.org_id), str(context.run_id), action)
+    except Exception:  # noqa: BLE001
+        row = None
+    args = row.get("original_args") if isinstance(row, dict) else None
+    if not isinstance(args, dict):
+        return closed("no_committed_receipt")
+    if str(row.get("connector_id") or "") != connector or str(args.get("connector_id") or connector) != connector:
+        return closed("connector_disagrees_with_receipt")
+    source = args.get(RECEIPT_SOURCE_ARG)
+    if source is not None and (measurement_source(source) or {}).get("connector_id") != connector:
+        return closed("connector_disagrees_with_approved_source")
+    bound = replace(context, config={**dict(context.config or {}), "connector_id": connector})
+    return verify_sealed_write_readback(
+        ctx=tool_context_from_step(bound),
+        invoke_action=action,
+        sealed_args={k: v for k, v in args.items() if k != RECEIPT_SOURCE_ARG},
+        result_data=data,
+    )
 
 
 WRITE_INPUT_UNRESOLVED = "WRITE_INPUT_UNRESOLVED"

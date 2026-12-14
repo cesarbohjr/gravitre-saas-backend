@@ -32,6 +32,29 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     A receipt is committed when its dispatch was recorded under the claim
     generation that completed it. Zero or several matches are not a binding.
     """
+    row = committed_receipt_row(client, org_id, run_id, action)
+    if row is None:
+        return None
+    args = row.get("original_args")
+    source = measurement_source(args.get(RECEIPT_SOURCE_ARG)) if isinstance(args, dict) else None
+    if source is not None and (
+        source["connector_id"] != row.get("connector_id")
+        or source["connector_id"] != args.get("connector_id")
+        or source["record_id"] != sealed_record_id(action, args)
+    ):
+        source = None
+    return {
+        "receiptId": str(row["id"]),
+        "runId": str(run_id),
+        "action": action,
+        "dispatchGeneration": row["dispatch_claim_generation"],
+        "committedAt": str(row["dispatch_committed_at"]),
+        **({"source": source} if source is not None else {}),
+    }
+
+
+def committed_receipt_row(client: Any, org_id: str, run_id: str, action: str) -> dict[str, Any] | None:
+    """The ledger row of the one committed, completed receipt for ``action`` on ``run_id``, else None."""
     rows = (
         client.table(RECEIPT_LEDGER)
         .select("id,org_id,invoke_action,status,claim_generation,dispatch_claim_generation,"
@@ -52,25 +75,7 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
         and str(row.get("authority_run_id")) == str(run_id)
         and str(row.get("org_id")) == str(org_id)
     ]
-    if len(committed) != 1:
-        return None
-    row = committed[0]
-    args = row.get("original_args")
-    source = measurement_source(args.get(RECEIPT_SOURCE_ARG)) if isinstance(args, dict) else None
-    if source is not None and (
-        source["connector_id"] != row.get("connector_id")
-        or source["connector_id"] != args.get("connector_id")
-        or source["record_id"] != sealed_record_id(action, args)
-    ):
-        source = None
-    return {
-        "receiptId": str(row["id"]),
-        "runId": str(run_id),
-        "action": action,
-        "dispatchGeneration": row["dispatch_claim_generation"],
-        "committedAt": str(row["dispatch_committed_at"]),
-        **({"source": source} if source is not None else {}),
-    }
+    return committed[0] if len(committed) == 1 else None
 
 
 def bound_record_ids(definition: Any, action: str) -> set[str] | None:
