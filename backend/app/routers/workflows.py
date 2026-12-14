@@ -3585,15 +3585,18 @@ def decide_run_approval_batch(
         str(d.item_key) for d in body.decisions if str(getattr(d, "decision", "") or "").lower() == "approved"]
     rejected_keys = [
         str(d.item_key) for d in body.decisions if str(getattr(d, "decision", "") or "").lower() == "rejected"]
-    # Refused before any decision is applied. An approved item is judged as approving the gate. A
-    # rejection is judged by what resuming would then do (Nexus 7683183061 M1, 7683618325 F2):
-    # all rejected follows on_reject; a mix reruns from the route node.
+    # Refused before any decision is applied. An approved item is judged as approving the gate.
+    # A call that resumes is judged by what resuming would then do, from every recorded item
+    # state plus this call's decisions, whatever this call decides itself (Nexus 7683183061 M1,
+    # 7683618325 F2, 7683740731): all approved releases the gate, all rejected follows
+    # on_reject, a mix reruns from the route node. A requester's rejection that leaves items
+    # pending, or does not resume, releases nothing and is recorded.
     if approved_keys:
         _refuse_requester_write_approval(run, current_user["user_id"], approved_keys)
-    if rejected_keys and body.resume:
+    if body.resume:
         outcome, route = _predicted_batch_decision(batch, body.decisions)
-        if outcome in {"rejected", "partial"}:
-            _refuse_requester_write_approval(run, current_user["user_id"], rejected_keys,
+        if outcome is not None:
+            _refuse_requester_write_approval(run, current_user["user_id"], approved_keys + rejected_keys,
                                              decision=outcome, route_node=route)
 
     try:

@@ -542,3 +542,57 @@ def test_a_batch_rejection_without_resume_releases_nothing(gate):
     with pytest.raises(_Reached):
         wfm.decide_run_approval_batch(uuid4(), body, {"user_id": REQUESTER}, "org-1", "production",
                                       SimpleNamespace(disable_execute=False, disable_connectors=False))
+
+
+def test_a_requester_approval_that_completes_a_partial_batch_judges_the_rerun(gate, monkeypatch):
+    """Nexus 7683740731: rejecting first with resume=false, then approving with resume=true,
+    must not reach a rerun of a write. The completing call is judged by the predicted outcome."""
+    import app.routers.workflows as wfm
+    from app.workflows import approval_batch_service
+
+    items = [{"item_key": "a", "status": "pending", "route_to_node_id": "src"},
+             {"item_key": "b", "status": "pending"}]
+    monkeypatch.setattr(approval_batch_service, "get_active_batch_for_run",
+                        lambda *a, **k: {"id": "batch-1", "items": [dict(i) for i in items]})
+    settings = SimpleNamespace(disable_execute=False, disable_connectors=False)
+    run = _route_run(_route_graph())  # approving releases only a read; the rerun from src runs the write
+
+    # 1. The requester's rejection without resume releases nothing and is recorded.
+    first = wfm.ApprovalBatchDecideRequest(decisions=[{"itemKey": "a", "decision": "rejected"}], resume=False)
+    gate.state["run"], gate.state["applied"] = run, None
+    with pytest.raises(_Reached):
+        wfm.decide_run_approval_batch(uuid4(), first, {"user_id": REQUESTER}, "org-1", "production", settings)
+    items[0]["status"] = "rejected"
+
+    # 2. The requester's approval that completes the batch and resumes reruns the write: refused.
+    with pytest.raises(HTTPException) as exc:
+        gate("batch", _route_run(_route_graph()), decisions=[{"itemKey": "b", "decision": "approved"}])
+    _requester_refused(exc)
+    assert exc.value.detail["items"] == ["b"] and gate.state["applied"] is None
+
+    # A separate eligible reviewer may complete it: that reviewer authorizes the resume.
+    with pytest.raises(_Reached):
+        gate("batch", _route_run(_route_graph()), user="reviewer-2",
+             decisions=[{"itemKey": "b", "decision": "approved"}])
+    # Without a write in the rerun, the requester's completing approval stays allowed.
+    with pytest.raises(_Reached):
+        gate("batch", _route_run(_route_graph(write_upstream=False)),
+             decisions=[{"itemKey": "b", "decision": "approved"}])
+
+
+def test_a_completing_call_is_judged_on_every_recorded_state_not_only_its_own(gate, monkeypatch):
+    """A requester's resume that completes a batch an earlier call already partly rejected, under
+    ``skip``, is judged as the all-rejected outcome it completes."""
+    from app.workflows import approval_batch_service
+    from app.workflows.execution_engine_runtime import (
+        paused_gate_rejection_releases_write,
+    )
+
+    run = _gate_run(_with_on_reject(WRITE_GRAPH, "skip"))
+    assert paused_gate_rejection_releases_write(run) is True
+    monkeypatch.setattr(approval_batch_service, "get_active_batch_for_run", lambda *a, **k: {
+        "id": "batch-1", "items": [{"item_key": "a", "status": "rejected"}, {"item_key": "b", "status": "pending"}]})
+    with pytest.raises(HTTPException) as exc:
+        gate("batch", run, decisions=[{"itemKey": "b", "decision": "rejected"}])
+    _requester_refused(exc)
+    assert gate.state["applied"] is None
