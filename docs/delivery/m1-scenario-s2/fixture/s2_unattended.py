@@ -206,27 +206,63 @@ def backend_sha():
 
 
 JOURNEY_STARTED = time.time()
+CHILD_PROXIES: list = []  # (HTTPS_PROXY, https_proxy) of every child process this journey started
 
 
-def _denied_egress():
-    """Nexus 7684154220 follow-up: per journey, every request the deny-all proxy refused while this journey ran.
-
-    S2_DENY_LOG names the proxy's log (one JSON line per refused request, with its time). Without it, egress is
-    unverified (None), never zero."""
+def _deny_log_rows():
     path = os.environ.get("S2_DENY_LOG")
-    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
-    if not path or not Path(path).exists():
-        return {"verified": False, "deny_log": path, "proxy": proxy, "denied_egress_attempts": None}
-    mine = []
-    for line in Path(path).read_text().splitlines():
+    rows = []
+    for line in (Path(path).read_text().splitlines() if path and Path(path).exists() else []):
         try:
             row = json.loads(line)
         except ValueError:
             continue
         if isinstance(row, dict) and float(row.get("t") or 0) >= JOURNEY_STARTED:
-            mine.append(row)
-    return {"verified": True, "deny_log": path, "proxy": proxy, "window_started": JOURNEY_STARTED,
-            "denied_egress_attempts": len(mine), "requests": [r.get("request") for r in mine][:50]}
+            rows.append(row)
+    return rows
+
+
+def _egress_canary():
+    """Journey start: one HTTPS request to a host nothing allows, through the environment's proxy. The deny-all
+    proxy must refuse it and log it; that proves this journey's traffic goes through the proxy we count."""
+    host = f"s2-egress-canary-{uuid4().hex[:12]}.invalid"
+    refused, error = False, None
+    try:
+        with httpx.Client(trust_env=True, timeout=10) as c:
+            c.get(f"https://{host}/")
+    except httpx.ProxyError as exc:
+        refused, error = "403" in str(exc), type(exc).__name__
+    except httpx.HTTPError as exc:
+        error = type(exc).__name__
+    time.sleep(0.5)
+    logged = any(host in " ".join(map(str, r.get("request") or [])) for r in _deny_log_rows())
+    return {"host": host, "refused_by_proxy": refused, "in_deny_log": logged, "error": error}
+
+
+EGRESS_CANARY = _egress_canary()
+
+
+def _denied_egress():
+    """Nexus (#638, egress): per journey, every request the deny-all proxy refused while this journey ran,
+    the journey-start canary excluded. Verified only when HTTPS_PROXY points at the deny proxy (S2_DENY_PROXY)
+    in this process and in every child it started, and the canary was refused and logged. Otherwise the count
+    is None (unverified), never zero."""
+    path, deny_proxy = os.environ.get("S2_DENY_LOG"), os.environ.get("S2_DENY_PROXY")
+    parent = (os.environ.get("HTTPS_PROXY"), os.environ.get("https_proxy"))
+    checks = {
+        "deny_log_present": bool(path) and Path(path).exists(),
+        "parent_https_proxy_is_deny_proxy": bool(deny_proxy) and parent == (deny_proxy, deny_proxy),
+        "every_child_https_proxy_is_deny_proxy": bool(deny_proxy) and all(c == (deny_proxy, deny_proxy)
+                                                                           for c in CHILD_PROXIES),
+        "canary_refused": bool(EGRESS_CANARY.get("refused_by_proxy")),
+        "canary_in_deny_log": bool(EGRESS_CANARY.get("in_deny_log")),
+    }
+    verified = all(checks.values())
+    mine = [r for r in _deny_log_rows() if EGRESS_CANARY["host"] not in " ".join(map(str, r.get("request") or []))]
+    return {"verified": verified, "checks": checks, "deny_log": path, "deny_proxy": deny_proxy,
+            "children": len(CHILD_PROXIES), "canary": EGRESS_CANARY, "window_started": JOURNEY_STARTED,
+            "denied_egress_attempts": len(mine) if verified else None,
+            "requests": [r.get("request") for r in mine][:50] if verified else None}
 
 
 def finish(message, code=0):
@@ -733,6 +769,7 @@ def _child(*args):
         args = args[:k]
     env = {**os.environ, **extra, "S2_HUBSPOT_FIXTURE": fixture_base,
            "PYTHONPATH": os.pathsep.join([str(HERE), str(Path.cwd()), os.environ.get("PYTHONPATH", "")])}
+    CHILD_PROXIES.append((env.get("HTTPS_PROXY"), env.get("https_proxy")))
     with open(logfile, "w") as fh:  # the child keeps its own copy of the descriptor
         proc = subprocess.Popen([sys.executable, str(HERE / "s2_child.py"), *args], env=env, cwd=str(Path.cwd()),
                                 stdout=fh, stderr=subprocess.STDOUT, text=True)
