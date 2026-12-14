@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Dedicated GitHub-hosted S2 case N paired diagnostic. No use of managed project credentials.
+set -euo pipefail
+test "${RUNNER_ENVIRONMENT:?}" = github-hosted
+test "${GITHUB_REF:?}" = refs/heads/qualification/m1-registered-evidence-20261213
+test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
+work=$PWD
+candidate="$work/candidate"
+bootstrap="$work/bootstrap"
+test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
+test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
+boot_sha=$(git -C "$bootstrap" rev-parse HEAD)
+test "$boot_sha" = "${S2_BOOTSTRAP:?}"
+# This immutable pin is a verified historical development head, not the current branch.
+git -C "$bootstrap" switch --quiet -c development
+boot_ref=$(git -C "$bootstrap" symbolic-ref HEAD)
+test "$boot_ref" = refs/heads/development
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = \
+    "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" || {
+    echo 'STOP: candidate and bootstrap migration trees differ'; exit 2; }
+
+scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
+state="$scratch/bootstrap-state"
+service=m1fixture
+chain=M1FIXTURE
+stack=
+cleanup() {
+    if id "$service" >/dev/null 2>&1; then sudo pkill -u "$service" >/dev/null 2>&1 || true; fi
+    if [[ -n "$stack" && -x "$stack/bin/supabase" ]]; then
+        "$stack/bin/supabase" stop --no-backup --workdir "$stack/stack" >/dev/null 2>&1 || true
+    fi
+    sudo rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+chmod 755 "$scratch"
+# These values are the actual checked-out development branch and commit, not
+# the signed-in candidate. The original bootstrap guard remains unchanged.
+(cd "$bootstrap" && GITHUB_REF="$boot_ref" GITHUB_SHA="$boot_sha" MSP_BOOTSTRAP_ONLY=1 \
+    MSP_BOOTSTRAP_STATE="$state" bash scripts/ci/qualify-msp-first-client.sh)
+handoff_stack=$(cat "$state")
+[[ "$handoff_stack" =~ ^/tmp/msp-qualification\.[[:alnum:]]+$ ]]
+stack="$handoff_stack"
+test -f "$stack/config/local.json"
+python scripts/ci/m1-isolated-evidence.py check-local "$stack/config/local.json"
+
+echo 'Installing candidate backend requirements before isolation'
+install -d "$scratch/src"
+git -C "$candidate" archive HEAD backend docs/delivery/m1-scenario-s2/fixture |
+    tar xf - -C "$scratch/src"
+# Supply immutable source identity to the driver without copying Git credentials/config.
+git -C "$scratch/src" init -q
+cp -a "$candidate/.git/objects/." "$scratch/src/.git/objects/"
+git -C "$scratch/src" update-ref --no-deref HEAD "$M1_CANDIDATE"
+test "$(git -C "$scratch/src" rev-parse HEAD^{tree})" = "$M1_TREE"
+python -m venv --copies "$scratch/venv"
+"$scratch/venv/bin/pip" install -q --no-cache-dir -r "$scratch/src/backend/requirements.txt" \
+    'psycopg[binary]==3.2.9'
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$service"
+uid=$(id -u "$service")
+sudo install -d -m 700 -o "$service" "$scratch/home"
+sudo install -m 600 -o "$service" "$stack/config/local.json" "$scratch/home/config.json"
+
+# Allow only the two local Supabase ports and the pinned candidate API/fixture
+# sockets. The conntrack exceptions mirror the existing MSP Docker isolation.
+for fw in iptables ip6tables; do
+    sudo "$fw" -N "$chain"
+    sudo "$fw" -I OUTPUT 1 -m owner --uid-owner "$uid" -j "$chain"
+done
+read -r ephemeral_low ephemeral_high </proc/sys/net/ipv4/ip_local_port_range
+[[ "$ephemeral_low" =~ ^[0-9]+$ && "$ephemeral_high" =~ ^[0-9]+$ ]]
+(( ephemeral_low >= 1024 && ephemeral_high <= 65535 && ephemeral_low < ephemeral_high ))
+for port in 54321 54322 "$ephemeral_low:$ephemeral_high"; do
+    sudo iptables -A "$chain" -o lo -d 127.0.0.1/32 -p tcp --dport "$port" -j ACCEPT
+    sudo iptables -A "$chain" -o lo -s 127.0.0.1/32 -p tcp --sport "$port" \
+        -m conntrack --ctstate ESTABLISHED -j ACCEPT
+done
+for port in 54321 54322; do
+    sudo iptables -A "$chain" -p tcp -m conntrack --ctorigdst 127.0.0.1 --ctorigdstport "$port" -j ACCEPT
+done
+for fw in iptables ip6tables; do sudo "$fw" -A "$chain" -j REJECT; done
+
+denied_count() {
+    local fw count total=0
+    for fw in iptables ip6tables; do
+        count=$(sudo "$fw" -L "$chain" -vxn | awk '$3=="REJECT" {n++; packets+=$1} END {if(n!=1)exit 2; print packets+0}')
+        total=$((total + count))
+    done
+    printf '%s\n' "$total"
+}
+as_fixture() {
+    sudo -u "$service" env -i PATH="$scratch/venv/bin:/usr/bin:/bin" HOME="$scratch/home" \
+        PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$scratch/src/backend" \
+        MSP_LOCAL_CONFIG="$scratch/home/config.json" "$@"
+}
+before=$(denied_count)
+# Reserved TEST-NET destination: the firewall must reject before packets leave.
+as_fixture "$scratch/venv/bin/python" -c 'import errno,socket,sys
+try: socket.create_connection(("192.0.2.1",443),2)
+except OSError as exc: sys.exit(0 if exc.errno in {errno.ECONNREFUSED, errno.EPERM, errno.EACCES, errno.EHOSTUNREACH} else 2)
+sys.exit(2)'
+start=$(denied_count)
+test "$start" -gt "$before"
+
+
+driver="$scratch/src/docs/delivery/m1-scenario-s2/fixture/s2_restart_graded.py"
+test -f "$driver"
+out="$work/m1-s2-evidence"
+test ! -e "$out"
+mkdir "$out"
+status=0
+(
+    cd "$scratch/src/backend"
+    as_fixture "$scratch/venv/bin/python" -I "$work/scripts/ci/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend" || exit 3
+    as_fixture env S2_STAND_IN_MODEL=1 S2_CASE=N S2_OBSERVE_SECONDS=180 \
+        S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
+        S2_EVIDENCE="$scratch/home/case-N.json" \
+        "$scratch/venv/bin/python" "$driver"
+) >"$scratch/private-run.log" 2>&1 || status=$?
+end=$(denied_count)
+test "$end" -ge "$start"
+# Raw files are never uploaded. Reducer emits IDs/counts/booleans/fixed labels only.
+sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
+    "$work/scripts/ci/m1-s2-evidence.py" reduce "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
+    "$status" "$((end-start))" >"$out/result.json"
+cat "$out/result.json"
+python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["paired_mechanics_pass"])' "$out/result.json"
