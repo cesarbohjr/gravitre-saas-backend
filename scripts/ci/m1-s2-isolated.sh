@@ -24,7 +24,16 @@ state="$scratch/bootstrap-state"
 service=m1fixture
 chain=M1FIXTURE
 stack=
+out="$work/m1-s2-evidence"
+test ! -e "$out"
+mkdir "$out"
+phase=bootstrap
 cleanup() {
+    local rc=$?
+    if [[ ! -s "$out/result.json" ]]; then
+        printf '{"checkout":"%s","tree":"%s","phase":"%s","runner_exit":%d,"paired_mechanics_pass":false,"m1_certified":false}\n' \
+            "$M1_CANDIDATE" "$M1_TREE" "$phase" "$rc" >"$out/result.json"
+    fi
     if id "$service" >/dev/null 2>&1; then sudo pkill -u "$service" >/dev/null 2>&1 || true; fi
     if [[ -n "$stack" && -x "$stack/bin/supabase" ]]; then
         "$stack/bin/supabase" stop --no-backup --workdir "$stack/stack" >/dev/null 2>&1 || true
@@ -43,6 +52,7 @@ stack="$handoff_stack"
 test -f "$stack/config/local.json"
 python scripts/ci/m1-isolated-evidence.py check-local "$stack/config/local.json"
 
+phase=prepare_fixture
 echo 'Installing candidate backend requirements before isolation'
 install -d "$scratch/src"
 git -C "$candidate" archive HEAD backend docs/delivery/m1-scenario-s2/fixture |
@@ -59,6 +69,11 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$service"
 uid=$(id -u "$service")
 sudo install -d -m 700 -o "$service" "$scratch/home"
 sudo install -m 600 -o "$service" "$stack/config/local.json" "$scratch/home/config.json"
+# The disposable service user cannot traverse the GitHub runner home.
+# Copy only the approved scripts (no credentials or source config), with runner-owned read-only bits.
+install -m 644 "$work/scripts/ci/m1-s2-evidence.py" "$scratch/m1-s2-evidence.py"
+install -m 644 "$work/scripts/ci/m1-isolated-evidence.py" "$scratch/m1-isolated-evidence.py"
+phase=egress_preflight
 
 # Allow only the two local Supabase ports and the pinned candidate API/fixture
 # sockets. The conntrack exceptions mirror the existing MSP Docker isolation.
@@ -90,7 +105,8 @@ denied_count() {
 as_fixture() {
     sudo -u "$service" env -i PATH="$scratch/venv/bin:/usr/bin:/bin" HOME="$scratch/home" \
         PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$scratch/src/backend" \
-        MSP_LOCAL_CONFIG="$scratch/home/config.json" "$@"
+        MSP_LOCAL_CONFIG="$scratch/home/config.json" \
+        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$scratch/src" "$@"
 }
 before=$(denied_count)
 # Reserved TEST-NET destination: the firewall must reject before packets leave.
@@ -100,17 +116,19 @@ except OSError as exc: sys.exit(0 if exc.errno in {errno.ECONNREFUSED, errno.EPE
 sys.exit(2)'
 start=$(denied_count)
 test "$start" -gt "$before"
+phase=worker_preflight
+test "$(as_fixture git -C "$scratch/src" rev-parse HEAD)" = "$M1_CANDIDATE"
+as_fixture test -r "$scratch/m1-s2-evidence.py"
+as_fixture test -r "$scratch/m1-isolated-evidence.py"
 
 
 driver="$scratch/src/docs/delivery/m1-scenario-s2/fixture/s2_restart_graded.py"
 test -f "$driver"
-out="$work/m1-s2-evidence"
-test ! -e "$out"
-mkdir "$out"
+phase=run_driver
 status=0
 (
     cd "$scratch/src/backend"
-    as_fixture "$scratch/venv/bin/python" -I "$work/scripts/ci/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend" || exit 3
+    as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend" || exit 3
     as_fixture env S2_STAND_IN_MODEL=1 S2_CASE=N S2_OBSERVE_SECONDS=180 \
         S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
         S2_EVIDENCE="$scratch/home/case-N.json" \
@@ -118,9 +136,13 @@ status=0
 ) >"$scratch/private-run.log" 2>&1 || status=$?
 end=$(denied_count)
 test "$end" -ge "$start"
+phase=reduce_evidence
 # Raw files are never uploaded. Reducer emits IDs/counts/booleans/fixed labels only.
 sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
-    "$work/scripts/ci/m1-s2-evidence.py" reduce "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
-    "$status" "$((end-start))" >"$out/result.json"
+    "$scratch/m1-s2-evidence.py" reduce "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
+    "$status" "$((end-start))" >"$scratch/result.json"
+test -s "$scratch/result.json"
+mv "$scratch/result.json" "$out/result.json"
+phase=check_result
 cat "$out/result.json"
 python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["paired_mechanics_pass"])' "$out/result.json"
