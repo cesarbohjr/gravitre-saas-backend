@@ -7,8 +7,11 @@ test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
 work=$PWD
 candidate="$work/candidate"
 bootstrap="$work/bootstrap"
+fixture="$work/fixture"
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
 test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
+test "$(git -C "$fixture" rev-parse HEAD)" = "${S2_FIXTURE:?}"
+test "$(git -C "$fixture" rev-parse HEAD:docs/delivery/m1-scenario-s2/fixture)" = 0ab00e85a3abe596865c048dcb04236a0232cc90
 boot_sha=$(git -C "$bootstrap" rev-parse HEAD)
 test "$boot_sha" = "${S2_BOOTSTRAP:?}"
 # This immutable pin is a verified historical development head, not the current branch.
@@ -17,7 +20,7 @@ boot_ref=$(git -C "$bootstrap" symbolic-ref HEAD)
 test "$boot_ref" = refs/heads/development
 # The runtime and fixture are pinned separately from the trusted base bootstrap.
 # Require one reviewed append-only suffix; never accept a modified base migration.
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 04669abc233c62a94a22f252ec93adef02c7c991
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = f9caa5707aa99529bac165096115fcba10e257a0
 test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = ee0861906ef72bcb18fc48554295400c91f7511d
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
@@ -67,12 +70,9 @@ old = {p.name: p for p in local.glob("*.sql")}
 new = {p.name: p for p in candidate.glob("*.sql")}
 additions = {
     "20261212110000_objective_actioned_observed_recommendation.sql",
-    "20261213120000_confirm_objective_governed_write_binding.sql",
     "20261213130000_workflow_steps_service_role_writes.sql",
-    "20261213140000_agent_execution_interrupts_service_role_writes.sql",
-    "20261213150000_run_write_dispatch_authority_fence.sql",
-    "20261213160000_workflow_runs_schedule_window_unique.sql",
     "20261214040000_write_receipt_verified_create_record.sql",
+    "20261214140000_objective_continuation_unique_active.sql",
 }
 if (set(new) - set(old) != additions or set(old) - set(new)
         or any(new[key].read_bytes() != file.read_bytes() for key, file in old.items())
@@ -102,8 +102,8 @@ PY_LEDGER
 phase=prepare_fixture
 echo 'Installing candidate backend requirements before isolation'
 install -d "$scratch/src"
-git -C "$candidate" archive HEAD backend docs/delivery/m1-scenario-s2/fixture |
-    tar xf - -C "$scratch/src"
+git -C "$candidate" archive HEAD backend | tar xf - -C "$scratch/src"
+git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -C "$scratch/src"
 # Supply immutable source identity to the driver without copying Git credentials/config.
 git -C "$scratch/src" init -q
 cp -a "$candidate/.git/objects/." "$scratch/src/.git/objects/"
@@ -233,7 +233,7 @@ for arm in approve reject crash; do
         as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
             NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
             S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P \
-            S2_P_ARM="$arm" S2_P_SCHEDULER=1 S2_OBSERVE_SECONDS=90 \
+            S2_P_ARM="$arm" S2_P_SCHEDULER=1 OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
             S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
             S2_EVIDENCE="$scratch/home/case-P-$arm.json" \
             "$scratch/venv/bin/python" "$driver"

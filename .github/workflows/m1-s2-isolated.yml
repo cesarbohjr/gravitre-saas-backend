@@ -14,8 +14,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 8048b76ad5fca2fb20a947794065469d0c4b210f
-      M1_TREE: 8b0a2b1a921b9473f28299f224bf5006836dc8ea
+      M1_CANDIDATE: 9d726df6040e192cab607ed95e6d8c590a88037d
+      M1_TREE: fb4486fe5d359c5dcdaf2cc20983d42087b2a866
+      S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -30,6 +31,11 @@ jobs:
         with:
           ref: ${{ env.S2_BOOTSTRAP }}
           path: bootstrap
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.S2_FIXTURE }}
+          path: fixture
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
