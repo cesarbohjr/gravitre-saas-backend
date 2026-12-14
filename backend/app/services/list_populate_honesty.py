@@ -366,11 +366,13 @@ def apply_connector_run_honesty(
         )
         # Each payload is judged under its own step's action. A provider read returns stored
         # records, whose shared values (archived=false, one pipeline) are not a degenerate
-        # output, so read outputs are not assessed (#638 7683533657).
-        payloads: list[tuple[Any, str | None]] = []
+        # output, so read outputs are not assessed (#638 7683533657). Only a payload's own
+        # label exempts it: an unlabelled payload never inherits a read's exemption through the
+        # fallback action (Nexus 7683652173).
+        payloads: list[tuple[Any, str | None]] = []  # (payload, its own action label)
         for ref in output_refs or []:
             if isinstance(ref, dict):
-                action = str(ref.get("invoke_action") or "") or fallback
+                action = str(ref.get("invoke_action") or "") or None
                 payloads.append((ref, action))
                 nested = ref.get("structured") or ref.get("data") or ref.get("result")
                 if nested is not None:
@@ -379,10 +381,11 @@ def apply_connector_run_honesty(
             if isinstance(step, dict):
                 snap = step.get("output_snapshot")
                 if isinstance(snap, dict):
-                    payloads.append((snap, str(snap.get("invoke_action") or "") or fallback))
-        for payload, invoke in payloads:
-            if not degeneracy_applies_to_action(invoke):
+                    payloads.append((snap, str(snap.get("invoke_action") or "") or None))
+        for payload, own in payloads:
+            if own and not degeneracy_applies_to_action(own):
                 continue
+            invoke = own or fallback
             flagged_status, deg = apply_batch_degeneracy_to_status(
                 status=coerced,
                 invoke_action=invoke,
