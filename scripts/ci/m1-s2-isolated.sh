@@ -293,8 +293,10 @@ m=arm.get("measurement") or {}
 checks={key:m.get(key) is True for key in ("product_ticks_completed","same_action_and_receipt",
     "independent_provider_read","original_recommendation_readback","later_revision_saved_in_exact_scope",
     "later_saved_order_uses_measured_play","replay_leaves_revision_unchanged","no_provider_writes","no_duplicate_credit")}
+d=m.get("lineage_diagnostics")
+lineage_diagnostics={key:d.get(key) is True for key in ["receipt_lookup_returned_id","sole_actioned_and_success","actioned_has_recommendation","verified_has_recommendation","actioned_has_policy_basis","verified_has_policy_basis","actioned_matches_lookup","verified_matches_lookup"]} if isinstance(d,dict) else {}
 passed=bool(arm.get("pass") is True and arm.get("provider_mutations")==1 and arm.get("receipt_count")==1 and all(checks.values()) and int(egress)==0)
-print(json.dumps(dict(checkout=product,tree=tree,joined_attestation_probe=checks,
+print(json.dumps(dict(checkout=product,tree=tree,joined_attestation_probe=checks,lineage_diagnostics=lineage_diagnostics,
     first_unproved=next((k for k,v in checks.items() if not v),None),passed=passed,
     targeted_rank_advance=checks["later_saved_order_uses_measured_play"],m1_certified=False,denied_during_test=int(egress)),sort_keys=True))
 sys.exit(0 if passed else 1)
