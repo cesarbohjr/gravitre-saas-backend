@@ -93,6 +93,8 @@ class ToolContext:
     autonomous_write_guarded: bool = False
     # Server-only source constraint for receipt-bound outcome reads.
     expected_measurement_source: dict[str, str] | None = None
+    # Server-derived workspace pin for read-only Goals planning.
+    planning_environment_id: str | None = None
 
 
 @dataclass

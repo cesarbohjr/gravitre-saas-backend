@@ -260,7 +260,7 @@ def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environme
                 planning_context = ToolContext(
                     settings=settings, client=client, org_id=org_id,
                     actor_id=actor, environment_name=environment_name,
-                    batch_environment_id=settings.objective_verified_reuse_qualification_environment_id,
+                    planning_environment_id=settings.objective_verified_reuse_qualification_environment_id,
                 )
 
     brief = plan_objective(

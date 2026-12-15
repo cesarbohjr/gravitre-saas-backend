@@ -79,7 +79,7 @@ def _invoke_planning_read(ctx: Any, action: str, params: dict[str, Any]):
         return NormalizedResult(success=False, action=action, error_code="PLANNING_READ_NOT_ALLOWED")
     from app.services.objective_execution_scope import active_environment_id
 
-    expected = ctx.batch_environment_id
+    expected = ctx.planning_environment_id
     if not expected or active_environment_id(ctx.client, ctx.org_id, ctx.environment_name) != expected:
         return NormalizedResult(success=False, action=action, error_code="PLANNING_WORKSPACE_CHANGED")
     return invoke_compiled_read(ctx, action, params)
