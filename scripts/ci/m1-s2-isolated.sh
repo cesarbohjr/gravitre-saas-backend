@@ -125,7 +125,7 @@ git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -
 helper="$work/scripts/ci/m1-targeted-crm"
 fixdir="$scratch/src/docs/delivery/m1-scenario-s2/fixture"
 python "$helper/prepare_m1_targeted_carrier.py" "$fixdir"
-for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fixture_staging_scope.py prepare_serial_driver.py verified_play_installation.py goal_submission_boundary.py fixture_history_scope.py observe_history.py cohort_inputs.py pending_history.py; do
+for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fixture_staging_scope.py prepare_serial_driver.py verified_play_installation.py goal_submission_boundary.py fixture_history_scope.py observe_history.py admitted_readback.py rival_state.py cohort_inputs.py pending_history.py; do
     install -m 644 "$helper/$file" "$fixdir/$file"
 done
 # Supply immutable source identity to the driver without copying Git credentials/config.
@@ -374,9 +374,24 @@ handoff["execution_steps"]=[{"play":v["play"],"state":v["state"],
     for v in execution[:12] if isinstance(v,dict) and isinstance(v.get("play"),str)
     and v["play"] in keys and isinstance(v.get("state"),str) and v["state"] in states] if isinstance(execution,list) else []
 checks["only_intended_action_started"]=any(v["play"]=="meeting-to-opportunity" and v["state"]=="started" for v in handoff["execution_steps"]) and all(v["state"] not in {"started","existing_execution"} or v["play"]=="meeting-to-opportunity" for v in handoff["execution_steps"])
+try:
+    with (base/"history-planner-ledger.json").open() as marker:
+        ledger=json.loads(marker.read(2048))
+except (OSError,ValueError):
+    ledger={}
+if not isinstance(ledger,dict): ledger={}
+count=ledger.get("runtime_decided_samples")
+rival=ledger.get("comparable_rival")
+allowed_rivals={"missing_or_ambiguous_selection","selected_not_ready_primary","no_equal_ready_primary_rival",
+                "already_first","first_not_equal_tier","equal_tier_rival_ranked_ahead"}
+planner=dict(exact_scope=ledger.get("exact_scope") is True,exact_coexistence=ledger.get("exact_coexistence") is True,
+             runtime_decided_samples=count if type(count) is int and 0<=count<=5000 else None,
+             comparable_rival=rival if isinstance(rival,str) and rival in allowed_rivals else None)
+checks["two_verified_results_reach_same_planner_ledger"]=planner["exact_scope"] and planner["exact_coexistence"] and planner["runtime_decided_samples"]==2
+checks["usable_ranking_control_exists"]=planner["comparable_rival"]=="equal_tier_rival_ranked_ahead"
 ok=all(checks.values()) and first is None and int(egress)==0 and driver_exit==0
 print(json.dumps(dict(checkout=product,tree=tree,two_case_serial_only=True,checks=checks,
-    slots=slots,handoff=handoff,approval_probe_only=False,first_unproved_slot=first,diagnostic_class=exc if isinstance(exc,str) and exc in status_codes else None,
+    slots=slots,handoff=handoff,planner=planner,approval_probe_only=False,first_unproved_slot=first,diagnostic_class=exc if isinstance(exc,str) and exc in status_codes else None,
     denied_during_test=int(egress),passed=ok,ranking_not_run=True,m1_certified=False),sort_keys=True))
 sys.exit(0 if ok else 1)
 PY_JOIN

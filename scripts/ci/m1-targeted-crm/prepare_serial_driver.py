@@ -249,6 +249,38 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                 if slot==2 and "original_execute" in globals():
                     fixture_goals._execute_objective=original_execute
                 _fixture_module.CONTACT_ID,_fixture_module.MEETING_ID,_fixture_module.MEETING_TITLE=original
+    from admitted_readback import read_exact
+    from rival_state import rival_state
+    from app.services.objective_capability_composer import load_objective, strategy_evidence
+    from app.services.learning_strategy_keys import objective_segment_key,play_strategy_key
+    org,eid,metric,play_key=candidate_scope
+    scoped_client=ns["_svc"]()
+    goal=load_objective(scoped_client,org,ns["oid"]) or {}
+    plan=goal.get("plan") or {}
+    contract=(goal.get("success_metrics") or {}).get("contract") or {}
+    scope_matches=(goal.get("org_id")==org and goal.get("status")=="active"
+        and contract.get("environmentId")==eid and contract.get("metricKey")==metric
+        and plan.get("id")==ns["created"].get("revisionId")
+        and (plan.get("estimated_impact") or {}).get("environmentId")==eid)
+    steps=plan.get("proposed_steps") or [] if scope_matches else []
+    keys=[step.get("playKey") for step in steps if isinstance(step,dict)]
+    unique=bool(keys and len(keys)==len(steps)==len(set(keys)) and all(isinstance(k,str) and k for k in keys))
+    installed_evidence=(strategy_evidence(org,metric,keys,environment_name="staging",
+                        environment_id=eid,settings=fixture_settings()) if unique else {})
+    count=(installed_evidence.get(play_key) or {}).get("decidedSamples")
+    receipts={(v["receipt"],v["result"],v["recommendation"]) for v in history.values()}
+    try:
+        exact=read_exact(scoped_client,org=org,environment_id=eid,environment="staging",metric=metric,play=play_key,
+                         segment=objective_segment_key(metric),strategy=play_strategy_key(play_key),
+                         at=datetime.now(timezone.utc),expected=receipts)
+        exact_coexistence=len(exact)==len(receipts)==len(history)==2
+    except ValueError:
+        exact_coexistence=False
+    status=rival_state(steps,play_key) if unique else "missing_or_ambiguous_selection"
+    with open(os.path.join(os.environ["HOME"],"history-planner-ledger.json"),"x") as fh:
+        json.dump(dict(exact_scope=bool(scope_matches), exact_coexistence=exact_coexistence,
+                       runtime_decided_samples=count if type(count) is int and 0<=count<=5000 else None,
+                       comparable_rival=status),fh)
     with open(os.path.join(os.environ["HOME"],"serial-history.json"),"x") as fh:
         json.dump({"observed_slots":len(history),"same_scope":all(p["scope"]==candidate_scope for p in history.values()),
                    "exact_readback":all(p["independent_read"] for p in history.values()),"m1_certified":False},fh)

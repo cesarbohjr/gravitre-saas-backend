@@ -33,7 +33,7 @@ def observe(client, *, scope, run, expected_record, contact, meeting, observed_w
         ver["id"],receipt_id,environment,ver["recommendation_id"],expected_record):
         raise ValueError("wrong measured lineage")
     return dict(scope=scope,run=run,record=expected_record,receipt=receipt_id,result=ver["id"],
-                contact=contact,meeting=meeting,credit=1,writes=observed_write_count,
+                contact=contact,meeting=meeting,credit=1,writes=observed_write_count,recommendation=ver["recommendation_id"],
                 admitted_at=datetime.fromisoformat(vote["created_at"]),
                 separate_approval=separate_approval,independent_read=independent_read,
                 replay_unchanged=replay_unchanged)
