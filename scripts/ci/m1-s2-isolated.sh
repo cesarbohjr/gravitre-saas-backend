@@ -129,7 +129,11 @@ assert s.count(flag) == 1
 s = s.replace(flag, '    "HUBSPOT_SANDBOX_CLIENT_ID": "s2-staging-fixture", "HUBSPOT_SANDBOX_CLIENT_SECRET": "s2-staging-fixture-only",\n' + flag)
 old = 'for label, hdrs, tenant in (("requester", requester, "acme"), ("second tenant", other, "other")):'
 assert s.count(old) == 1
-s = s[:s.index(old)] + r'''
+s = s[:s.index(old)]
+entitlement = 'json={"client_org_id": requester_org, "plan_code": "node"}'
+assert s.count(entitlement) == 1
+s = s.replace(entitlement, 'json={"client_org_id": requester_org, "plan_code": "control"}')
+s += r'''
 # Stop at the real API and persistence boundary. No Objectives, approvals,
 # provider mutations, plan changes, receipt generation, or M1 grading.
 from app.config import get_settings
@@ -141,12 +145,30 @@ from uuid import UUID
 report = {
     "stage": "owner_creates_staging", "signed_in": True, "workspace_created": False,
     "workspace_readback": False, "owner_scope_eligible": False, "outside_scope_denied": False,
+    "fixture_entitlement_granted": False, "node_staging_refused": False,
     "connector_oauth_completed": False, "connector_persisted_staging_only": False,
     "approved_write_attempted": False, "m1_certified": False,
 }
 out = Path(os.environ["S2_EVIDENCE"])
 def save():
     out.write_text(json.dumps(report, sort_keys=True))
+save()
+c = create_client(base, config["SERVICE_ROLE_KEY"])
+report["stage"] = "local_fixture_entitlement"
+settings = get_settings()
+billing = (c.table("org_billing").select("plan_code,billing_source,billed_by_org_id,billing_status")
+           .eq("org_id", requester_org).limit(2).execute().data or [])
+report["fixture_entitlement_granted"] = (
+    not settings.stripe_secret_key and len(billing) == 1 and billing[0].get("plan_code") == "control"
+    and billing[0].get("billing_source") == "msp" and billing[0].get("billed_by_org_id") == approver_org
+    and billing[0].get("billing_status") == "trialing"
+)
+report["node_staging_refused"] = http.post(
+    "/api/environments", headers=other, json={"name":"staging"}).status_code == 402
+save()
+if not (report["fixture_entitlement_granted"] and report["node_staging_refused"]):
+    sys.exit(3)
+report["stage"] = "owner_creates_staging"
 save()
 resp = http.post("/api/environments", headers=requester, json={"name":"staging"})
 report["workspace_http"] = resp.status_code
@@ -332,10 +354,10 @@ from pathlib import Path
 src,commit,tree,status,denied = sys.argv[1:]
 p = Path(src)
 raw = json.loads(p.read_text()) if p.is_file() else {}
-flags = ("signed_in","workspace_created","workspace_readback","owner_scope_eligible","outside_scope_denied",
+flags = ("signed_in","fixture_entitlement_granted","node_staging_refused","workspace_created","workspace_readback","owner_scope_eligible","outside_scope_denied",
          "connector_oauth_completed","connector_persisted_staging_only")
 report = {key:raw.get(key) is True for key in flags}
-stages = {"owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","complete"}
+stages = {"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","complete"}
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
               workspace_http=raw.get("workspace_http") if type(raw.get("workspace_http")) is int else None,
               checkout=commit, tree=tree, runner_exit=int(status), blocked_egress_delta=int(denied),
