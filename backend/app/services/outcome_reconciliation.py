@@ -197,7 +197,11 @@ def _reconcile_by_id(
         return ReconciliationResult(
             "not_applied", "requested_values_absent", record_id, read_action, checked.as_dict()
         )
-    return ReconciliationResult("unknown", "record_values_not_comparable", record_id, read_action)
+    reason = checked.detail or ""
+    if (not reason.startswith("postcondition_read_refused:")
+            and reason not in {"requested_field_unobserved", "entity_id_mismatch:readback"}):
+        reason = "record_values_not_comparable"
+    return ReconciliationResult("unknown", reason, record_id, read_action, checked.as_dict())
 
 
 def _created_at(node: dict[str, Any]) -> datetime | None:
