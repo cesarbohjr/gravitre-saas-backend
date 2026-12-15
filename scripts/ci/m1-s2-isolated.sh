@@ -300,6 +300,48 @@ snapshot=state.snapshot()
 t0=OBJECTIVE["submitted_at"]
 deals = ds.build(AS_OF, "acme")["deals"]
 expected={str(item["id"]) for item in deals}
+from datetime import timedelta
+from decimal import Decimal, DecimalException
+
+
+def verify_decline_and_currency_guard(packet, response, *, as_of, truth):
+    """Check actual product results against read-only synthetic scenario truth."""
+    raw = (packet.get("closedRecordComparisons") or {})
+    rate = raw.get("win_rate_pct") or {}
+    observed = response.get("findingRecommendations") or []
+    forecast = response.get("targetProposal") or {}
+    internal = packet.get("targetProposal") or {}
+    expected = truth["P1"]["values"]
+    tolerance = Decimal(str(truth["tolerance"]["rate_pp"]))
+    def equals(bucket, key, start, end):
+        window = rate.get(key) or {}
+        try:
+            v = Decimal(str(window["value"]))
+            n = Decimal(str(window["numerator"]))
+            d = window["denominator"]
+            return (window["start"] == start.isoformat() and window["endExclusive"] == end.isoformat()
+                    and v.is_finite() and 0 <= v <= 100 and n.is_finite()
+                    and type(d) is int and d > 0 and v == n / Decimal(d)
+                    and abs(v - Decimal(str(expected[bucket]))) <= tolerance)
+        except (KeyError, TypeError, DecimalException):
+            return False
+    split = as_of - timedelta(days=30)
+    older = split - timedelta(days=30)
+    decline = (rate.get("metricKey") == "win_rate_pct"
+               and rate.get("method") == "closed_won_divided_by_all_closed"
+               and rate.get("unit") == "percent" and rate.get("direction") == "down"
+               and equals("B2","earlier",older,split) and equals("B3","later",split,as_of))
+    delivered = [x for x in observed if x.get("findingKey") == "observed_win_rate_decline"]
+    advice = (len(delivered) == 1 and delivered[0].get("state") == "recommendation_only"
+              and delivered[0].get("evidence") == {**rate,"notCausal":True})
+    refusing = all(x.get("status") == "unknown" and x.get("reason") == "currency_unverified"
+                   for x in (internal,forecast))
+    excluded = all(x.get("findingKey") not in ("avg_closed_deal_amount","declining_average_deal_size")
+                   and (x.get("evidence") or {}).get("metricKey") != "avg_closed_deal_amount"
+                   for x in observed)
+    return {"registered_win_rate_decline":bool(decline),"decline_advisory_visible":bool(advice),
+            "currency_guard_verified":bool(refusing),"flat_amount_not_promoted":bool(excluded)}
+
 from exact_batch_oracle import evaluate_batch
 report.update(evaluate_batch(snapshot,t0,expected))
 recent = [row for row in snapshot["requests"] if row["at"] >= t0 and row["tenant"] == "acme"]
@@ -314,11 +356,15 @@ report["provider_throttles"] = sum(row["status"] == 429 for row in recent)
 report["expected_source_records"] = len(expected)
 report["native_batch_used"] = coverage.get("verifiedReadMode") == "native_batch"
 report.update(batch_diag)
+report.update(verify_decline_and_currency_guard(
+    packets[0] if len(packets)==1 else {}, created, as_of=AS_OF.date(), truth=ds.truth("acme"),
+))
 report["qualified_target_proposed"] = (created.get("targetProposal") or {}).get("status")=="proposal"
 findings=created.get("findingRecommendations")
 report["finding_recommendation_count"] = len(findings) if isinstance(findings,list) else 0
 checks=("objective_saved","exact_statement","canonical_fixture","no_continuation_requested","census_complete",
-        "same_fixture_records","scope_respected","no_provider_mutation","exact_single_batch_verified","native_batch_used")
+        "same_fixture_records","scope_respected","no_provider_mutation","exact_single_batch_verified","native_batch_used",
+        "registered_win_rate_decline","decline_advisory_visible","currency_guard_verified","flat_amount_not_promoted")
 report["stage"]="registered_corpus_read_verified" if (
     all(report.get(key) is True for key in checks) and report["listed"]==report["read"]==len(expected)
 ) else "registered_corpus_read"
@@ -475,7 +521,8 @@ p = Path(src)
 raw = json.loads(p.read_text()) if p.is_file() else {}
 flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_saved","exact_statement",
        "canonical_fixture","no_continuation_requested","census_complete","same_fixture_records",
-       "scope_respected","no_provider_mutation","qualified_target_proposed","exact_single_batch_verified","native_batch_used")
+       "scope_respected","no_provider_mutation","qualified_target_proposed","exact_single_batch_verified","native_batch_used",
+       "registered_win_rate_decline","decline_advisory_visible","currency_guard_verified","flat_amount_not_promoted")
 report={key:raw.get(key) is True for key in flags}
 for key in ("native_source_calls","listed","read","sampleLimit","expected_source_records",
              "exact_batch_cardinality","batch_attempt_count","finding_recommendation_count",
