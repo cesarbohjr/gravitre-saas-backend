@@ -11,7 +11,7 @@ fixture="$work/fixture"
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
 test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
 test "$(git -C "$fixture" rev-parse HEAD)" = "${S2_FIXTURE:?}"
-test "$(git -C "$fixture" rev-parse HEAD:docs/delivery/m1-scenario-s2/fixture)" = b7bf26b88f258d3061e14df2c6ec7036f7139ecd
+test "$(git -C "$fixture" rev-parse HEAD:docs/delivery/m1-scenario-s2/fixture)" = 69dcb3ee115de6fd0394e9740937b606347a07ee
 boot_sha=$(git -C "$bootstrap" rev-parse HEAD)
 test "$boot_sha" = "${S2_BOOTSTRAP:?}"
 # This immutable pin is a verified historical development head, not the current branch.
@@ -288,7 +288,10 @@ s += tail + r'''
 report["stage"] = "registered_corpus_read"
 report["objective_saved"] = bool(oid)
 report["exact_statement"] = STATEMENT == "Increase sales next month"
-report["canonical_fixture"] = CASE == "N"
+report["currency_qualified_fixture"] = (
+    CASE == "N" and ds.SCHEMA == "gravitre.m1.s2.crm-fixture/v2-unit-qualified"
+    and ds.manifest(AS_OF,"acme").get("declared_deal_currency") == "CAD"
+)
 report["no_continuation_requested"] = CONTINUATION is None
 coverage = packets[0].get("coverage", {}) if len(packets) == 1 and isinstance(packets[0],dict) else {}
 report["native_source_calls"] = len(packets)
@@ -340,7 +343,7 @@ def verify_decline_and_currency_guard(packet, response, *, as_of, truth):
                    and (x.get("evidence") or {}).get("metricKey") != "avg_closed_deal_amount"
                    for x in observed)
     return {"registered_win_rate_decline":bool(decline),"decline_advisory_visible":bool(advice),
-            "currency_guard_verified":bool(refusing),"flat_amount_not_promoted":bool(excluded)}
+            "flat_amount_decoy_measured":bool(refusing),"flat_amount_not_promoted":bool(excluded)}
 
 from exact_batch_oracle import evaluate_batch
 report.update(evaluate_batch(snapshot,t0,expected))
@@ -369,7 +372,9 @@ report["dormant_deal_ids_exact"] = (recency.get("citedRecordIds") == sorted(expe
     and recency.get("method") == "verified_open_record_last_activity" and recency.get("daysWithoutActivity") == 30)
 report["dormant_deal_advisory_visible"] = (len(related_advice) == 1
     and related_advice[0].get("state") == "recommendation_only" and related_advice[0].get("evidence") == recency)
-report["dormant_money_refuses_unknown_currency"] = recency.get("amount") == {"status":"unknown"}
+report["dormant_money_matches_cited_records"] = recency.get("amount") == {
+    "status":"verified","currency":"CAD","value":str(expected_dormant["total_amount"])
+}
 contacts = source_packet.get("qualifiedContactTrend") or {}
 truth_contacts = ds.truth("acme")["P2"]["values"]
 requested_day = AS_OF.date()
@@ -391,14 +396,22 @@ report["qualified_contact_advisory_visible"] = (
     len(lead_kinds) == 1 and lead_kinds[0].get("state") == "recommendation_only"
     and lead_kinds[0].get("evidence") == {**contacts,"notCausal":True}
 )
-report["qualified_target_proposed"] = (created.get("targetProposal") or {}).get("status")=="proposal"
+from exact_money_variant_oracle import qualify_dated_target, qualify_flat_amount
+report["qualified_target_proposed"] = qualify_dated_target(
+    created.get("targetProposal"),as_of=AS_OF.date(),fixture_rows=deals,currency="CAD",
+) and source_packet.get("targetProposal") == created.get("targetProposal")
+comparison = (source_packet.get("closedRecordComparisons") or {}).get("avg_closed_deal_amount")
+report["flat_amount_decoy_measured"] = qualify_flat_amount(
+    comparison,truth=ds.truth("acme"),as_of=AS_OF.date(),currency="CAD",
+)
 findings=created.get("findingRecommendations")
 report["finding_recommendation_count"] = len(findings) if isinstance(findings,list) else 0
-checks=("objective_saved","exact_statement","canonical_fixture","no_continuation_requested","census_complete",
+checks=("objective_saved","exact_statement","currency_qualified_fixture","no_continuation_requested","census_complete",
         "same_fixture_records","scope_respected","no_provider_mutation","exact_single_batch_verified","native_batch_used",
-        "registered_win_rate_decline","decline_advisory_visible","currency_guard_verified","flat_amount_not_promoted",
+        "registered_win_rate_decline","decline_advisory_visible","flat_amount_decoy_measured","flat_amount_not_promoted",
         "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
-        "dormant_money_refuses_unknown_currency","qualified_contact_evidence_exact","qualified_contact_advisory_visible")
+        "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible",
+        "qualified_target_proposed")
 report["stage"]="registered_corpus_read_verified" if (
     all(report.get(key) is True for key in checks) and report["listed"]==report["read"]==len(expected)
 ) else "registered_corpus_read"
@@ -554,11 +567,11 @@ src,commit,tree,status,denied = sys.argv[1:]
 p = Path(src)
 raw = json.loads(p.read_text()) if p.is_file() else {}
 flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_saved","exact_statement",
-       "canonical_fixture","no_continuation_requested","census_complete","same_fixture_records",
+       "currency_qualified_fixture","no_continuation_requested","census_complete","same_fixture_records",
        "scope_respected","no_provider_mutation","qualified_target_proposed","exact_single_batch_verified","native_batch_used",
-       "registered_win_rate_decline","decline_advisory_visible","currency_guard_verified","flat_amount_not_promoted",
+       "registered_win_rate_decline","decline_advisory_visible","flat_amount_decoy_measured","flat_amount_not_promoted",
         "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
-        "dormant_money_refuses_unknown_currency","qualified_contact_evidence_exact","qualified_contact_advisory_visible")
+        "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible")
 report={key:raw.get(key) is True for key in flags}
 for key in ("native_source_calls","listed","read","sampleLimit","expected_source_records",
              "exact_batch_cardinality","batch_attempt_count","finding_recommendation_count",
@@ -573,7 +586,7 @@ stages={"local_fixture_entitlement","owner_creates_staging","workspace_readback"
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
               checkout=commit,tree=tree,runner_exit=int(status),blocked_egress_delta=int(denied),
               m1_certified=False,registered_research_p1_p4_qualified=False)
-report["passed"]=all(report[key] for key in flags if key!="qualified_target_proposed") and status=="0" and denied=="0"
+report["passed"]=all(report[key] for key in flags) and status=="0" and denied=="0"
 print(json.dumps(report,sort_keys=True,indent=2))
 sys.exit(not report["passed"])
 PY_RESULT
