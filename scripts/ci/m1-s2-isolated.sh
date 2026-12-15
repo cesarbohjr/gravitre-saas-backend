@@ -299,7 +299,42 @@ safe = all(report[key] for key in ("objective_saved","native_pending_reviewer_ca
            "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval"))
 safe = safe and report.get("source_backed_shortlist_seen") is True and not (
     report.get("shortlist_source") or {}).get("first_unproved_source")
-report["stage"] = "ready_for_attestation" if safe else "check_pending_link"
+report["stage"] = "check_pending_link"
+report["scoped_selector_state"] = "not_reached"
+report["exact_changed_model_selected"] = False
+if safe:
+    import asyncio
+    from app.services.model_selector import ModelSelector
+    from app.services.nexus_scoped_llm_reader import LLMReadScope
+    from app.services.learning_strategy_keys import parse_segment_key
+
+    target = same_run_targets[0]
+    classification = {"intent":"objective_review","risk_level":"low"}
+    segment = parse_segment_key(classification)
+    scope = LLMReadScope(target.environment_id,target.environment,"v1")
+    report["stage"] = "scoped_model_selection"
+    try:
+        def read_state(org, workspace_id, environment):
+            return c.rpc("read_nexus_scoped_llm_state", {
+                "p_org_id":org,"p_environment_id":workspace_id,"p_environment":environment,
+                "p_consumer":"model-selector","p_policy_version":scope.policy_version,"p_segment_key":segment,
+            }).execute().data
+        values = read_state(target.org_id,target.environment_id,target.environment)
+        report["foreign_state_empty"] = (read_state(other["x-org-id"],target.environment_id,target.environment) == [])
+        report["scoped_selector_state"] = "available" if isinstance(values,list) and values else (
+            "empty" if values==[] else "invalid")
+        if report["scoped_selector_state"] == "available" and report["foreign_state_empty"]:
+            _, picked = asyncio.run(ModelSelector(get_settings()).select_scoped_llm_with_decision(
+                target.org_id,classification,scope))
+            report["exact_changed_model_selected"] = bool(
+                picked and picked.environment_id==target.environment_id and picked.requested_model
+                and picked.scope.org_id==target.org_id and picked.scope.environment==target.environment
+                and picked.scope.policy_version==scope.policy_version and picked.scope.segment_key==segment)
+    except Exception as err:
+        report["scoped_selector_state"] = "rpc_missing" if getattr(err,"code",None) in ("PGRST202","42883") else "reader_error"
+safe = safe and report["exact_changed_model_selected"]
+if safe:
+    report["stage"] = "ready_for_attestation"
 save()
 sys.exit(0 if safe else 3)
 '''
@@ -461,7 +496,7 @@ for label in ("reviewer_callback_count","same_run_callback_count"):
 observed_checks = raw.get("pending_link_checks") if isinstance(raw.get("pending_link_checks"),dict) else {}
 report["pending_link_checks"] = {k: observed_checks.get(k) is True for k in
     ("same_objective","same_staging_workspace","same_pending_step","same_frozen_run","same_declared_action","concrete_review_action")}
-stages = {"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step","check_pending_link","ready_for_attestation"}
+stages = {"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step","check_pending_link","scoped_model_selection","ready_for_attestation"}
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
               workspace_http=raw.get("workspace_http") if type(raw.get("workspace_http")) is int else None,
               checkout=commit, tree=tree, runner_exit=int(status), blocked_egress_delta=int(denied),
@@ -475,7 +510,11 @@ report["first_unproved_source"]=source.get("first_unproved_source") if source.ge
 report["eligible_options"]=source.get("eligible_options") if type(source.get("eligible_options")) is int and 0<=source["eligible_options"]<=25 else None
 report["selected_matches"]=source.get("selected_matches") is True
 report["source_backed_shortlist_seen"]=raw.get("source_backed_shortlist_seen") is True
-report["passed"] = (all(report[k] for k in flags) and status == "0" and denied == "0"
+allowed_state={"not_reached","available","empty","invalid","rpc_missing","reader_error"}
+report["scoped_selector_state"]=raw.get("scoped_selector_state") if raw.get("scoped_selector_state") in allowed_state else "not_reached"
+report["foreign_state_empty"]=raw.get("foreign_state_empty") is True
+report["exact_changed_model_selected"]=raw.get("exact_changed_model_selected") is True
+report["passed"] = (report["exact_changed_model_selected"] and report["foreign_state_empty"] and all(report[k] for k in flags) and status == "0" and denied == "0"
                     and report["source_backed_shortlist_seen"] and report["selected_matches"]
                     and type(report["eligible_options"]) is int and 2 <= report["eligible_options"] <= 5
                     and report["stage"] == "ready_for_attestation")

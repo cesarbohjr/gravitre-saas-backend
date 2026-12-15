@@ -1,4 +1,4 @@
-name: M1 supplemental signed-in pending recommendation source
+name: M1 supplemental exact scoped Nexus selector
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-pending-recommendation-source
+          name: m1-s2-exact-scoped-selector
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
