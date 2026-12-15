@@ -218,6 +218,8 @@ report["connector_persisted_staging_only"] = (
 save()
 if not report["connector_persisted_staging_only"]:
     sys.exit(3)
+# TestClient shares this app and fixture process. Never set a deployed origin.
+api.state.objective_market_fixture_origin = f"http://127.0.0.1:{server.server_port}"
 from app.services import objective_source_evidence as original_source
 real_source = original_source.source_evidence
 packets = []
@@ -400,6 +402,17 @@ report["qualified_contact_advisory_visible"] = (
     and lead_kinds[0].get("evidence") == {**contacts,"notCausal":True}
 )
 from exact_money_variant_oracle import qualify_dated_target, qualify_flat_amount
+market = created.get("marketResearch") or {}
+fixture_market_reads = [row for row in snapshot["requests"] if row["at"]>=t0 and row.get("kind")=="market"]
+expected_market = [{"ref":r["id"],"topic":r["topic"],"observation":r["fact"],"notCausal":True} for r in ds.MARKET_FACTS]
+report["market_fixture_independently_observed"] = (
+    market.get("status")=="hypotheses_observed" and market.get("kind")=="synthetic_public_research_fixture"
+    and market.get("sourceOfRecord") is False and market.get("hypotheses")==expected_market
+    and len(fixture_market_reads)==1 and fixture_market_reads[0].get("tenant") is None
+    and fixture_market_reads[0].get("path")=="/market/v1/search" and fixture_market_reads[0].get("status")==200
+    and fixture_market_reads[0].get("record_ids")==[r["ref"] for r in expected_market]
+)
+report["market_live_research_claimed"] = market.get("sourceOfRecord") is not False
 report["qualified_target_proposed"] = qualify_dated_target(
     created.get("targetProposal"),as_of=AS_OF.date(),fixture_rows=deals,currency="CAD",
 ) and source_packet.get("targetProposal") == created.get("targetProposal")
@@ -414,7 +427,7 @@ checks=("objective_saved","exact_statement","currency_qualified_fixture","no_con
         "registered_win_rate_decline","decline_advisory_visible","flat_amount_decoy_measured","flat_amount_not_promoted",
         "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
         "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible",
-        "qualified_target_proposed")
+        "qualified_target_proposed","market_fixture_independently_observed")
 report["stage"]="registered_corpus_read_verified" if (
     all(report.get(key) is True for key in checks) and report["listed"]==report["read"]==len(expected)
 ) else "registered_corpus_read"
@@ -574,7 +587,7 @@ flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_save
        "scope_respected","no_provider_mutation","qualified_target_proposed","exact_single_batch_verified","native_batch_used",
        "registered_win_rate_decline","decline_advisory_visible","flat_amount_decoy_measured","flat_amount_not_promoted",
         "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
-        "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible")
+        "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible","market_fixture_independently_observed")
 report={key:raw.get(key) is True for key in flags}
 for key in ("native_source_calls","listed","read","sampleLimit","expected_source_records",
              "exact_batch_cardinality","batch_attempt_count","finding_recommendation_count",
@@ -588,7 +601,7 @@ stages={"local_fixture_entitlement","owner_creates_staging","workspace_readback"
         "registered_corpus_read","registered_corpus_read_verified"}
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
               checkout=commit,tree=tree,runner_exit=int(status),blocked_egress_delta=int(denied),
-              m1_certified=False,registered_research_p1_p4_qualified=False)
+              m1_certified=False,registered_research_p1_p4_qualified=False,market_live_research_claimed=raw.get("market_live_research_claimed") is True)
 report["passed"]=all(report[key] for key in flags) and status=="0" and denied=="0"
 print(json.dumps(report,sort_keys=True,indent=2))
 sys.exit(not report["passed"])

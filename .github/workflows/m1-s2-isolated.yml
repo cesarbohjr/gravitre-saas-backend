@@ -1,4 +1,4 @@
-name: M1 dated recovery target and flat amount on explicit CAD fixture
+name: M1 signed-in isolated market hypotheses
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: b71cdb629d8d4941f3a8e7bd9903dfd7efdc77c0
-      M1_TREE: a385db72e0ecb986423689b5d0cddb60fd4c0268
+      M1_CANDIDATE: 1c52bbbe1a04d31b24b5313e9c1745fd81bea750
+      M1_TREE: 09fff22c8d37cbd4cf63d5f95437f8d32d3ab3ee
       S2_FIXTURE: 75538f3e38ef564e527e3422ebb4beb97bf86831
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-registered-crm-unit-numeric-compare
+          name: m1-registered-synthetic-market
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
