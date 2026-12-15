@@ -1,4 +1,4 @@
-name: M1 canonical sales read-only planning probe
+name: M1 combined signed-in read-only planning
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: f18c33c5c7a246415208897e3e0fdb972b428d07
-      M1_TREE: 0152a2b84600cc813360029c7bd46b5dbe52ad6e
+      M1_CANDIDATE: a47b1e7e26fb99d08c72de1e24edaeef8f4d11e3
+      M1_TREE: 316f018d61d85a46207287e5074491644c84ea0b
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-canonical-sales-planning
+          name: m1-s2-combined-goals-planning
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
