@@ -5,8 +5,20 @@ from pathlib import Path
 START='OBJECTIVE["submitted_at"] = time.time()'
 END='    finish("Case P disposable signed-in arm", 0 if local_pass else 2)'
 
+def duplicate_scope_refused(status, body):
+    if status != 409 or not isinstance(body,dict):
+        return False
+    detail=body.get("detail")
+    if not isinstance(detail,dict):
+        return False
+    if detail.get("code")=="conflicting_active_objective":
+        return True
+    return (detail.get("code")=="continuation_not_ready"
+            and type(detail.get("reasons")) is list
+            and detail["reasons"]==["conflicting_active_objective"])
+
 def prepare(driver, *, limit=2):
-    if type(limit) is not int or limit not in (2,4) or driver.count(START)!=1 or driver.count(END)!=1:
+    if type(limit) is not int or limit != 2 or driver.count(START)!=1 or driver.count(END)!=1:
         raise ValueError("unexpected serial cohort source")
     i=driver.index(START); j=driver.index(END)
     case=driver[i:j]+'''    if not local_pass:
@@ -79,6 +91,25 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                     with open(stagefile,"w") as trace:
                         trace.write(stage)
                 ns=dict(globals(),HISTORY_SLOT=slot,_note_stage=_note_stage)
+                if slot==2:
+                    from prepare_serial_driver import duplicate_scope_refused
+                    # Test the policy, don't replace it: a second active Goal for the
+                    # exact same workspace, metric and period must still be refused.
+                    before_conflict=len(state.snapshot()["writes"])
+                    duplicate=http.post("/api/goals/objectives",headers=requester,
+                        json={"statement":STATEMENT,"continuation":"unattended"})
+                    try:
+                        duplicate_body=duplicate.json()
+                    except ValueError:
+                        duplicate_body=None
+                    refusal=duplicate_scope_refused(duplicate.status_code,duplicate_body)
+                    refused_without_write=refusal and len(state.snapshot()["writes"])==before_conflict
+                    with open(os.path.join(os.environ["HOME"],"history-duplicate-policy.json"),"x") as marker:
+                        json.dump({"exact_duplicate_refused_without_write":refused_without_write},marker)
+                    if not refused_without_write:
+                        raise RuntimeError("duplicate objective policy check failed")
+                    # Historical synthetic case only; the registered final prompt stays verbatim.
+                    ns["STATEMENT"]="Increase sales next quarter"
                 for name in ("OBJECTIVE","OBSERVED","RESEARCH","PLAN","SAFETY_EXTRA","SET_ASIDE_MARKS","ANSWER","APPROVALS","GATE"):
                     ns[name]=dict(globals().get(name) or {})
                 exec(registered,ns)

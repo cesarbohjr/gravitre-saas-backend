@@ -320,6 +320,12 @@ try:
     driver_exit=int((base/"exit-approve").read_text())
 except (OSError, ValueError):
     driver_exit=None
+try:
+    with (base/"history-duplicate-policy.json").open() as marker:
+        policy=json.loads(marker.read(256))
+except (OSError,ValueError):
+    policy={}
+checks["exact_duplicate_refused_without_write"]=isinstance(policy,dict) and policy.get("exact_duplicate_refused_without_write") is True
 ok=all(checks.values()) and first is None and int(egress)==0 and driver_exit==0
 print(json.dumps(dict(checkout=product,tree=tree,two_case_serial_only=True,checks=checks,
     slots=slots,first_unproved_slot=first,diagnostic_class=exc if isinstance(exc,str) and exc in status_codes else None,
