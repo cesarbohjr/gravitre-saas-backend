@@ -1344,7 +1344,9 @@ def _exec_hubspot_deals_list(ctx: ToolContext, params: dict[str, Any]) -> Normal
                 active_workspace=lambda: active_environment_id(ctx.client, ctx.org_id, ctx.environment_name),
                 fetch=fetch_batch,
             )
-        except (HubSpotAPIError, ToolError):
+        except (HubSpotAPIError, RateLimitError, ToolError):
+            # A refusal of the independent reread must not rerun the admitted
+            # list or expose unverified evidence as a batch result.
             records_for_planning = None
     if result_url:
         payload["result_url"] = result_url
