@@ -254,24 +254,30 @@ s += tail + r'''
 report["stage"] = "check_pending_link"
 report["approval_request_seen"] = bool(first and first_kind == RUN_APPROVAL)
 report["no_crm_before_approval"] = not _acme_reads(OBJECTIVE["submitted_at"]) and not _acme_writes(OBJECTIVE["submitted_at"])
-if len(seen) == 1 and first:
-    target = seen[0]
+same_run_targets = [target for target in seen if first and target.run_id == first.get("id")]
+report["reviewer_callback_count"] = len(seen)
+report["same_run_callback_count"] = len(same_run_targets)
+report["pending_link_checks"] = {}
+if first and len(same_run_targets) == 1:
+    target = same_run_targets[0]
     rows = (c.table("workflow_steps").select("id,step_id,step_type,status").eq("org_id", requester_org)
             .eq("run_id", target.run_id).eq("id", target.step_row_id).limit(2).execute().data or [])
     frozen = (c.table("workflow_runs").select("workflow_version_id,run_hash,definition_snapshot,environment_id,status,approval_status")
               .eq("org_id", requester_org).eq("id", target.run_id).limit(2).execute().data or [])
     definitions = (frozen[0].get("definition_snapshot") or {}).get("steps") if len(frozen) == 1 else []
     exact = [x for x in (definitions or []) if isinstance(x,dict) and x.get("id")==target.step_key]
-    report["exact_registered_pending_step"] = bool(
-        target.run_id == first.get("id") and target.objective_id == oid and target.environment_id == env_id
-        and len(rows) == 1 and rows[0].get("step_id") == target.step_key
-        and rows[0].get("status") == "pending" and rows[0].get("step_type") == "invoke_tool"
-        and len(frozen) == 1 and frozen[0].get("environment_id") == env_id
-        and frozen[0].get("workflow_version_id") == target.workflow_version_id
-        and frozen[0].get("run_hash") == target.run_hash
-        and frozen[0].get("status") == "pending_approval" and frozen[0].get("approval_status") == "pending_approval"
-        and len(exact) == 1 and (exact[0].get("config") or {}).get("action") == target.action_key
-    )
+    report["pending_link_checks"] = checks = {
+        "same_objective": target.objective_id == oid,
+        "same_staging_workspace": target.environment_id == env_id,
+        "same_pending_step": len(rows) == 1 and rows[0].get("step_id") == target.step_key
+            and rows[0].get("status") == "pending" and rows[0].get("step_type") == "invoke_tool",
+        "same_frozen_run": len(frozen) == 1 and frozen[0].get("environment_id") == env_id
+            and frozen[0].get("workflow_version_id") == target.workflow_version_id
+            and frozen[0].get("run_hash") == target.run_hash
+            and frozen[0].get("status") == "pending_approval" and frozen[0].get("approval_status") == "pending_approval",
+        "same_declared_action": len(exact) == 1 and (exact[0].get("config") or {}).get("action") == target.action_key,
+    }
+    report["exact_registered_pending_step"] = all(checks.values())
 safe = all(report[key] for key in ("objective_saved","native_pending_reviewer_called",
            "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval"))
 report["stage"] = "ready_for_attestation" if safe else "check_pending_link"
@@ -430,6 +436,12 @@ flags = ("signed_in","fixture_entitlement_granted","node_staging_refused","works
          "connector_oauth_completed","connector_persisted_staging_only","objective_saved","native_pending_reviewer_called",
          "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval")
 report = {key:raw.get(key) is True for key in flags}
+for label in ("reviewer_callback_count","same_run_callback_count"):
+    val=raw.get(label)
+    report[label]=val if type(val) is int and 0 <= val <= 100 else None
+observed_checks = raw.get("pending_link_checks") if isinstance(raw.get("pending_link_checks"),dict) else {}
+report["pending_link_checks"] = {k: observed_checks.get(k) is True for k in
+    ("same_objective","same_staging_workspace","same_pending_step","same_frozen_run","same_declared_action")}
 stages = {"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step","check_pending_link","ready_for_attestation"}
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
               workspace_http=raw.get("workspace_http") if type(raw.get("workspace_http")) is int else None,
