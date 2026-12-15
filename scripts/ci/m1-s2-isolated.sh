@@ -221,6 +221,42 @@ if not report["connector_persisted_staging_only"]:
 from app.services import objective_source_evidence as original_source
 real_source = original_source.source_evidence
 packets = []
+from app.services import tool_service as observed_tools
+from app.services import planning_batch_scope as observed_scope
+from app.connectors import hubspot_evidence as observed_evidence
+batch_diag = dict.fromkeys(("quota_refusal", "scope_calls", "scope_returned_evidence",
+                           "adapter_calls", "adapter_returned_evidence", "import_fault", "argument_fault",
+                           "other_tool_fault"), 0)
+def _instrument_optional(module, name, entered, returned):
+    original = getattr(module,name)
+    def wrapped(*args, **kwargs):
+        batch_diag[entered] += 1
+        value = original(*args,**kwargs)
+        if value is not None:
+            batch_diag[returned] += 1
+        return value
+    setattr(module,name,wrapped)
+_instrument_optional(observed_scope, "collect_deal_planning_batch", "scope_calls", "scope_returned_evidence")
+_instrument_optional(observed_evidence, "fetch_deal_planning_evidence_batch", "adapter_calls", "adapter_returned_evidence")
+original_quota = observed_tools._enforce_tool_rate_limit
+def watch_quota(ctx, vendor, connector):
+    try:
+        return original_quota(ctx, vendor, connector)
+    except observed_tools.RateLimitError:
+        if getattr(ctx, "planning_batch_scope", None) is not None:
+            batch_diag["quota_refusal"] += 1
+        raise
+observed_tools._enforce_tool_rate_limit = watch_quota
+classify = observed_tools._classify_error
+def record_error_family(exc):
+    if isinstance(exc, ImportError):
+        batch_diag["import_fault"] += 1
+    elif isinstance(exc, (TypeError, AttributeError, NameError)):
+        batch_diag["argument_fault"] += 1
+    elif not isinstance(exc, observed_tools.RateLimitError):
+        batch_diag["other_tool_fault"] += 1
+    return classify(exc)
+observed_tools._classify_error = record_error_family
 def record_real_source(*args, **kwargs):
     result = real_source(*args, **kwargs)
     if (len(args) >= 3 and args[1] == requester_org and args[2] == "won_revenue"
@@ -277,6 +313,7 @@ report["provider_throttles"] = sum(row["status"] == 429 for row in recent)
 
 report["expected_source_records"] = len(expected)
 report["native_batch_used"] = coverage.get("verifiedReadMode") == "native_batch"
+report.update(batch_diag)
 report["qualified_target_proposed"] = (created.get("targetProposal") or {}).get("status")=="proposal"
 findings=created.get("findingRecommendations")
 report["finding_recommendation_count"] = len(findings) if isinstance(findings,list) else 0
@@ -442,7 +479,9 @@ flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_save
 report={key:raw.get(key) is True for key in flags}
 for key in ("native_source_calls","listed","read","sampleLimit","expected_source_records",
              "exact_batch_cardinality","batch_attempt_count","finding_recommendation_count",
-            "provider_deal_list_reads","largest_provider_list_size","provider_stage_metadata_reads","provider_throttles"):
+             "provider_deal_list_reads","largest_provider_list_size","provider_stage_metadata_reads","provider_throttles",
+            "quota_refusal","scope_calls","scope_returned_evidence","adapter_calls","adapter_returned_evidence",
+            "import_fault","argument_fault","other_tool_fault"):
     value=raw.get(key)
     report[key]=value if type(value) is int and 0<=value<=1000 else None
 stages={"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate",

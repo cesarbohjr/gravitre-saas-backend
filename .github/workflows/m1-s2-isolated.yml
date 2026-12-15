@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: fae07221817eeb2672ac5dbd69a9c7d8e2ff7387
-      M1_TREE: 21d62bbe392df48810bc2e01e915a02e09a44d9b
+      M1_CANDIDATE: 5a5a2ec61b1c15db976db709787ccc0e532688cc
+      M1_TREE: e1541267cc73a214ebc47d5b99aca00ad70242c8
       S2_FIXTURE: 5a4b159ee306b9abbcff347c0c9f5fde091dca59
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-registered-crm-single-list
+          name: m1-registered-crm-batch-checkpoints
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
