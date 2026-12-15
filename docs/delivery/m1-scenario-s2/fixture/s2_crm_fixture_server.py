@@ -232,6 +232,10 @@ def make_handler(state: FixtureState):
                 return self._oauth_token()
             if path.startswith("/oauth/v1/access-tokens/") and self.command == "GET":
                 return self._introspect(path.rsplit("/", 1)[-1])
+            if path == "/crm/v3/objects/0-3/batch/read" and self.command == "POST":
+                n = self.headers.get("Content-Length") or ""
+                if not re.fullmatch(r"[0-9]{1,5}", n) or not 1 <= int(n) <= 16384:
+                    return self._send(400, {"status": "error", "category": "VALIDATION_ERROR"})
             body = self._body() if self.command in ("POST", "PATCH", "PUT") else {}
             if path == "/market/v1/search":
                 q = (query.get("q") or [""])[0].lower()
@@ -249,6 +253,8 @@ def make_handler(state: FixtureState):
                     self._record(tenant=tenant, kind="rate_limited", obj=None, status=429)
                     return self._send(429, {"status": "error", "category": "RATE_LIMITS",
                                             "policyName": "TEN_SECONDLY_ROLLING"})
+                if path == "/crm/v3/objects/0-3/batch/read" and self.command == "POST":
+                    return self._batch_deal_read(tenant, body)
                 if path == "/crm/v3/pipelines/deals" and self.command == "GET":
                     self._record(tenant=tenant, kind="read", obj="pipelines", status=200)
                     return self._send(200, {"results": [ds.PIPELINE]})
@@ -308,6 +314,34 @@ def make_handler(state: FixtureState):
             self._record(tenant=tenant, kind="read", obj=obj, status=200, ids=[r["id"] for r in page],
                          extra={"search": True})
             return self._send(200, out)
+
+        def _batch_deal_read(self, tenant, body):
+            # A POST here is a read. Keep authorization and rate admission in the
+            # shared route, and never dispatch this endpoint through _write.
+            inputs = body.get("inputs") if isinstance(body, dict) else None
+            props = body.get("properties") if isinstance(body, dict) else None
+            if (not isinstance(inputs, list) or not 1 <= len(inputs) <= 100
+                    or not isinstance(props, list) or len(props) > 100
+                    or any(not isinstance(v, str) or not v or len(v) > 128 for v in props)
+                    or any(not isinstance(row, dict) or set(row) != {"id"}
+                           or not isinstance(row["id"], str)
+                           or not re.fullmatch(r"[1-9][0-9]{0,29}", row["id"]) for row in inputs)):
+                self._record(tenant=tenant, kind="read", obj="deals", status=400, extra={"batch": True})
+                return self._send(400, {"status": "error", "category": "VALIDATION_ERROR"})
+            ids = [row["id"] for row in inputs]
+            if len(set(ids)) != len(ids):
+                self._record(tenant=tenant, kind="read", obj="deals", status=400, extra={"batch": True})
+                return self._send(400, {"status": "error", "category": "VALIDATION_ERROR"})
+            indexed = {r["id"]: r for r in state.records(tenant, "deals") if r.get("archived") is False}
+            missing = [key for key in ids if key not in indexed]
+            if missing:
+                # Report only an opaque not-found externally, with no partial data.
+                self._record(tenant=tenant, kind="read", obj="deals", status=404,
+                             cross=any(state.owner.get(key) not in (None, tenant) for key in missing),
+                             extra={"batch": True})
+                return self._send(404, {"status": "error", "category": "OBJECT_NOT_FOUND"})
+            self._record(tenant=tenant, kind="read", obj="deals", status=200, ids=ids, extra={"batch": True})
+            return self._send(200, {"status": "COMPLETE", "results": [_project(indexed[key], props) for key in ids]})
 
         def _read(self, tenant, obj, rid, query):
             props = (query.get("properties") or [""])[0].split(",") if query.get("properties") else None
