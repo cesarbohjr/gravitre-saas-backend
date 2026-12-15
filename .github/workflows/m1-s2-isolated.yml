@@ -1,4 +1,4 @@
-name: M1 governed CRM comparable windows
+name: M1 dormant open-deal evidence
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 26db6ea4c3eeb356bba17fea764edeee6f2b9fb7
-      M1_TREE: a71bf206499f7861e1303f21b3adeafca03ff043
+      M1_CANDIDATE: dba6671a6d2ee46ee88a4d98cc7d69af7adddaf8
+      M1_TREE: f97dc0b9cd62d361058ab528b2dc3c295abf31e1
       S2_FIXTURE: 5a4b159ee306b9abbcff347c0c9f5fde091dca59
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-registered-crm-closed-windows
+          name: m1-registered-crm-dormancy
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7

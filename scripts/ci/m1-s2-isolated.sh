@@ -359,12 +359,25 @@ report.update(batch_diag)
 report.update(verify_decline_and_currency_guard(
     packets[0] if len(packets)==1 else {}, created, as_of=AS_OF.date(), truth=ds.truth("acme"),
 ))
+source_packet = packets[0] if len(packets)==1 else {}
+recency = source_packet.get("openRecordRecency") or {}
+expected_dormant = ds.truth("acme")["P3"]
+related_advice = [item for item in (created.get("findingRecommendations") or [])
+                  if item.get("findingKey") == "verified_dormant_open_deals"]
+report["dormant_deal_count_exact"] = recency.get("quietRecords") == expected_dormant["count"]
+report["dormant_deal_ids_exact"] = (recency.get("citedRecordIds") == sorted(expected_dormant["deal_ids"])
+    and recency.get("method") == "verified_open_record_last_activity" and recency.get("daysWithoutActivity") == 30)
+report["dormant_deal_advisory_visible"] = (len(related_advice) == 1
+    and related_advice[0].get("state") == "recommendation_only" and related_advice[0].get("evidence") == recency)
+report["dormant_money_refuses_unknown_currency"] = recency.get("amount") == {"status":"unknown"}
 report["qualified_target_proposed"] = (created.get("targetProposal") or {}).get("status")=="proposal"
 findings=created.get("findingRecommendations")
 report["finding_recommendation_count"] = len(findings) if isinstance(findings,list) else 0
 checks=("objective_saved","exact_statement","canonical_fixture","no_continuation_requested","census_complete",
         "same_fixture_records","scope_respected","no_provider_mutation","exact_single_batch_verified","native_batch_used",
-        "registered_win_rate_decline","decline_advisory_visible","currency_guard_verified","flat_amount_not_promoted")
+        "registered_win_rate_decline","decline_advisory_visible","currency_guard_verified","flat_amount_not_promoted",
+        "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
+        "dormant_money_refuses_unknown_currency")
 report["stage"]="registered_corpus_read_verified" if (
     all(report.get(key) is True for key in checks) and report["listed"]==report["read"]==len(expected)
 ) else "registered_corpus_read"
@@ -522,7 +535,9 @@ raw = json.loads(p.read_text()) if p.is_file() else {}
 flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_saved","exact_statement",
        "canonical_fixture","no_continuation_requested","census_complete","same_fixture_records",
        "scope_respected","no_provider_mutation","qualified_target_proposed","exact_single_batch_verified","native_batch_used",
-       "registered_win_rate_decline","decline_advisory_visible","currency_guard_verified","flat_amount_not_promoted")
+       "registered_win_rate_decline","decline_advisory_visible","currency_guard_verified","flat_amount_not_promoted",
+        "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
+        "dormant_money_refuses_unknown_currency")
 report={key:raw.get(key) is True for key in flags}
 for key in ("native_source_calls","listed","read","sampleLimit","expected_source_records",
              "exact_batch_cardinality","batch_attempt_count","finding_recommendation_count",
