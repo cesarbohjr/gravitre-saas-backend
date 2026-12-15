@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dedicated GitHub-hosted S2 Case N signed-in read-only checkpoint. No use of managed project credentials.
+# Dedicated GitHub-hosted S2 Case N signed-in read-only checkpoint with paced Core admission. No use of managed project credentials.
 set -euo pipefail
 test "${RUNNER_ENVIRONMENT:?}" = github-hosted
 test "${GITHUB_REF:?}" = refs/heads/qualification/m1-registered-evidence-20261213
