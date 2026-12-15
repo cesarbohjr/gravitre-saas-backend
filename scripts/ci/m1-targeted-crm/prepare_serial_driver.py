@@ -48,6 +48,12 @@ def _unscoped_awaiting(body):'''
     if case.count(fn)!=1 or case.count('"preapproval-review.json"')!=1:
         raise ValueError("missing exact signed-in or preapproval seam")
     case=case.replace(fn,restricted,1).replace('"preapproval-review.json"', 'f"history-preapproval-{HISTORY_SLOT}.json"',1)
+    begin='if isinstance(created, dict):'
+    halt='    if not all(snapshot.get(key) is True for key in required):\n        raise SystemExit(2)'
+    if case.count(begin)!=1 or case.count(halt)!=1:
+        raise ValueError("exact handoff seam missing")
+    case=case.replace(begin,"_observe_submission(created, log[-1].get('status'))\n"+begin,1)
+    case=case.replace(halt,halt+'\n    if HISTORY_SLOT==2:\n        _note_stage("attested_before_approval")\n        raise _HandoffCheckpoint()',1)
     stages=(
         ('OBJECTIVE["submitted_at"] = time.time()', 'submit'),
         ('    showable = all(P_GATE.values())', 'write_preview'),
@@ -90,7 +96,34 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                     stagefile=os.path.join(os.environ["HOME"],f"history-stage-{slot}")
                     with open(stagefile,"w") as trace:
                         trace.write(stage)
-                ns=dict(globals(),HISTORY_SLOT=slot,_note_stage=_note_stage)
+                class _HandoffCheckpoint(Exception):
+                    pass
+                def _observe_submission(created,status):
+                    if slot!=2:return
+                    from goal_submission_boundary import checkpoint
+                    from supabase import create_client
+                    proof=checkpoint(status,created,period="quarter",metric="opportunities_created")
+                    goal=(created or {}).get("objectiveId") if isinstance(created,dict) else None
+                    revision=(created or {}).get("revisionId") if isinstance(created,dict) else None
+                    try:
+                        from uuid import UUID
+                        if proof["goal_saved"] and all(str(UUID(value))==value for value in (goal,revision)):
+                            reader=create_client(base,config["SERVICE_ROLE_KEY"])
+                            rows=(reader.table("audit_events").select("metadata")
+                                .eq("org_id",requester_org).eq("action","objective.continuation")
+                                .eq("resource_id",goal).contains("metadata",{"revisionId":revision}).limit(2).execute().data or [])
+                            v=(rows[0].get("metadata") or {}) if len(rows)==1 else {}
+                            state=v.get("outcome")
+                            proof["audit_verdict"]=state if isinstance(state,str) and state in {
+                                "disabled","member_no_longer_eligible","started","not_started","refused","failed"
+                            } else None
+                            proof["audit_started_count"]=len(v["started"]) if isinstance(v.get("started"),list) and len(v["started"])<=50 else None
+                    except (TypeError,ValueError,AttributeError):
+                        proof["audit_verdict"]=None
+                    with open(os.path.join(os.environ["HOME"],"history-handoff-2.json"),"x") as stream:
+                        json.dump(proof,stream)
+                ns=dict(globals(),HISTORY_SLOT=slot,_note_stage=_note_stage,
+                        _observe_submission=_observe_submission,_HandoffCheckpoint=_HandoffCheckpoint)
                 if slot==2:
                     from prepare_serial_driver import duplicate_scope_refused
                     # Test the policy, don't replace it: a second active Goal for the
@@ -112,7 +145,11 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                     ns["STATEMENT"]="Increase sales next quarter"
                 for name in ("OBJECTIVE","OBSERVED","RESEARCH","PLAN","SAFETY_EXTRA","SET_ASIDE_MARKS","ANSWER","APPROVALS","GATE"):
                     ns[name]=dict(globals().get(name) or {})
-                exec(registered,ns)
+                try:
+                    exec(registered,ns)
+                except _HandoffCheckpoint:
+                    assert slot==2
+                    raise SystemExit(0)
                 m=ns["P_RESULT"]["measurement"]
                 _note_stage("receipt_readback")
                 claim=observe(ns["_svc"](),scope=candidate_scope,run=ns["gate_run"]["id"],

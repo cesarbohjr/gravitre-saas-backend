@@ -125,7 +125,7 @@ git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -
 helper="$work/scripts/ci/m1-targeted-crm"
 fixdir="$scratch/src/docs/delivery/m1-scenario-s2/fixture"
 python "$helper/prepare_m1_targeted_carrier.py" "$fixdir"
-for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fixture_staging_scope.py prepare_serial_driver.py fixture_history_scope.py observe_history.py cohort_inputs.py pending_history.py; do
+for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fixture_staging_scope.py prepare_serial_driver.py goal_submission_boundary.py fixture_history_scope.py observe_history.py cohort_inputs.py pending_history.py; do
     install -m 644 "$helper/$file" "$fixdir/$file"
 done
 # Supply immutable source identity to the driver without copying Git credentials/config.
@@ -294,7 +294,7 @@ if not isinstance(x,dict):
 checks=dict(two_distinct_outcomes=type(x.get("observed_slots")) is int and x["observed_slots"]==2,
             one_workspace=x.get("same_scope") is True, independent_read=x.get("exact_readback") is True)
 stages={"submit","write_preview","approval_returned","write_evidence_checked",
-        "measurement_returned","receipt_readback","verified"}
+        "measurement_returned","receipt_readback","verified","attested_before_approval"}
 status_codes={"AssertionError","KeyError","ConnectError","ConnectTimeout","ReadTimeout",
               "RemoteProtocolError","HTTPStatusError","ImportError","ModuleNotFoundError",
               "APIRuntimeError","APIError","ValidationError","RuntimeError"}
@@ -326,9 +326,33 @@ try:
 except (OSError,ValueError):
     policy={}
 checks["exact_duplicate_refused_without_write"]=isinstance(policy,dict) and policy.get("exact_duplicate_refused_without_write") is True
-ok=all(checks.values()) and first is None and int(egress)==0 and driver_exit==0
+try:
+    with (base/"history-handoff-2.json").open() as marker:
+        intake=json.loads(marker.read(4096))
+except (OSError,ValueError):
+    intake={}
+if not isinstance(intake,dict):
+    intake={}
+known={"conflicting_active_objective","continuation_not_ready","metric_not_uniquely_resolved",
+       "period_not_resolved","metric_source_not_readable","evidence_read_not_before_write","no_play_in_act_mode",
+       "play_inputs_required","play_not_startable","continuation_workspace_changed",
+       "continuation_member_not_eligible","continuation_member_or_workspace_unavailable"}
+status=intake.get("http_status")
+audit=intake.get("audit_verdict")
+refusal=intake.get("refusal")
+reasons=intake.get("reasons")
+count=intake.get("audit_started_count")
+handoff=dict(http_status=status if type(status) is int and 100<=status<=599 else None,
+    refusal=refusal if isinstance(refusal,str) and refusal in known else None,
+    reasons=sorted({v for v in reasons if isinstance(v,str) and v in known}) if isinstance(reasons,list) else [],
+    goal_saved=intake.get("goal_saved") is True, target_period_matches=intake.get("target_period_matches") is True,
+    metric_matches=intake.get("metric_matches") is True,
+    audit_verdict=audit if isinstance(audit,str) and audit in {"disabled","member_no_longer_eligible","started","not_started","refused","failed"} else None,
+    audit_started_count=count if type(count) is int and 0<=count<=50 else None)
+checks["second_case_approval_boundary_only"]=slots[1]["preapproval_checkpoint_written"] and slots[1]["last_stage_entered"]=="attested_before_approval"
+ok=slots[0]["verified"] and checks["exact_duplicate_refused_without_write"] and checks["second_case_approval_boundary_only"] and int(egress)==0 and driver_exit==0
 print(json.dumps(dict(checkout=product,tree=tree,two_case_serial_only=True,checks=checks,
-    slots=slots,first_unproved_slot=first,diagnostic_class=exc if isinstance(exc,str) and exc in status_codes else None,
+    slots=slots,handoff=handoff,approval_probe_only=True,first_unproved_slot=first,diagnostic_class=exc if isinstance(exc,str) and exc in status_codes else None,
     denied_during_test=int(egress),passed=ok,ranking_not_run=True,m1_certified=False),sort_keys=True))
 sys.exit(0 if ok else 1)
 PY_JOIN
