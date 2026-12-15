@@ -81,6 +81,15 @@ def describe_finding_recommendations(contract, packet):
             {k:trend[k] for k in ("earlier","latest","unit","direction","notCausal")},
             "Review which underlying records contributed to the measured change before choosing an action.",
         ))
+    comparisons = packet.get("closedRecordComparisons") or {}
+    rate = comparisons.get("win_rate_pct")
+    if (source["system"] == "hubspot" and isinstance(rate,dict) and rate.get("metricKey") == "win_rate_pct"
+            and rate.get("unit") == "percent" and rate.get("method") == "closed_won_divided_by_all_closed"
+            and rate.get("direction") == "down"):
+        options.append(advisory(
+            "observed_win_rate_decline", {**rate, "notCausal": True},
+            "Compare the mix and reasons for recently lost deals before changing qualification or follow-up.",
+        ))
     if counts[2]:
         options.append(advisory(
             "verified_failed_records", {"observed":counts[0], "records":counts[2]},

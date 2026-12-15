@@ -574,6 +574,18 @@ def _source_evidence(
         finding = verified_findings(source, observations, complete=packet["coverage"]["complete"], connector=listed.get("connector"))
         if finding is not None:
             packet["verifiedFindings"] = finding
+        if finding is not None and batch_enabled:
+            from app.services.objective_closed_record_windows import ClosedRecordShape, compare_closed_records
+
+            compared = compare_closed_records(
+                observations, complete=packet["coverage"]["complete"], scope=f"{org_id}/{expected}",
+                system=source["system"], connector=listed.get("connector"), record_type=source["recordType"],
+                as_of=now.astimezone(UTC).date(),
+                shape=ClosedRecordShape("stage_outcome","closedate","amount","currency","won","lost","open"),
+                days=30,
+            )
+            if compared:
+                packet["closedRecordComparisons"] = compared
         if proposal_contract is not None:
             packet["targetProposal"] = verified_baseline_proposal(
                 source=source, observations=observations, complete=packet["coverage"]["complete"],
