@@ -39,16 +39,21 @@ def _ucb_score(wins: int, losses: int, total_trials: int) -> float:
 
 
 def _receipted_rows(rows: list[dict[str, Any]], provenance: str, environment: str | None = None) -> list[dict[str, Any]]:
-    """Rows written from one learning source with a governed receipt, one per verified result."""
+    """Decisive evidence gets at most one vote per verified result and receipt."""
     kept: dict[str, dict[str, Any]] = {}
+    receipts: set[str] = set()
     for row in rows:
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
         result_id = str(meta.get("verified_result_id") or "")
-        if meta.get("learning_source") != provenance or not meta.get("governed_receipt_id") or not result_id:
+        receipt_id = str(meta.get("governed_receipt_id") or "")
+        if meta.get("learning_source") != provenance or not receipt_id or not result_id:
             continue
         if environment is not None and meta.get("measurement_environment") != environment:
             continue
-        kept.setdefault(result_id, row)
+        if result_id in kept or receipt_id in receipts:
+            continue
+        kept[result_id] = row
+        receipts.add(receipt_id)
     return list(kept.values())
 
 

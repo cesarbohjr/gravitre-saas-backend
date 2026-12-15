@@ -1271,7 +1271,8 @@ def save_continuing_objective(
     }
 
 
-def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) -> dict[str, Any]:
+def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str,
+                          planned_at: datetime | None = None) -> dict[str, Any]:
     plan = brief.get("plan") or {}
     connectors = sorted({v for s in plan.get("steps") or [] for v in s["capabilityVendors"].values() if v and v != "gravitre"})
     return {
@@ -1285,19 +1286,20 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
             **({"environmentId": brief["contract"]["environmentId"]}
                if (brief.get("contract") or {}).get("environmentId") else {}),
             "reason": reason,
-            "planned_at": _now().isoformat(),
+            "planned_at": (planned_at or _now()).isoformat(),
         },
     }
 
 
 def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
-               revision: int, reason: str, promotion_root_id: str | None = None) -> str | None:
+               revision: int, reason: str, promotion_root_id: str | None = None,
+               planned_at: datetime | None = None) -> str | None:
     """Insert one plan revision and return its id: the ``revisionId`` clients confirm against.
 
     ``None`` when the store returned no row; callers then report the revision as
     unknown rather than guessing it from a later read that may be another writer's.
     """
-    fields = objective_plan_fields(brief, revision=revision, reason=reason)
+    fields = objective_plan_fields(brief, revision=revision, reason=reason, planned_at=planned_at)
     if promotion_root_id:
         fields["estimated_impact"]["promotionRootId"] = promotion_root_id
     rows = client.table("goal_plans").insert({"org_id": org_id, "goal_id": goal_id, **fields}).execute().data or []
@@ -1403,6 +1405,7 @@ def replan_objective(
     reason: str = "scheduled",
     force: bool = False,
     require_workspace_binding: bool = False,
+    planned_at: datetime | None = None,
 ) -> dict[str, Any] | None:
     """Re-resolve resources against current availability; save a new plan revision when it changed."""
     goal = load_objective(client, org_id, objective_id)
@@ -1455,7 +1458,7 @@ def replan_objective(
     if changes or force:
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
         revision_id = _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
-                                 promotion_root_id=promotion.get("revisionId"))
+                                 promotion_root_id=promotion.get("revisionId"), planned_at=planned_at)
     return {"objectiveId": objective_id, "changed": bool(changes), "changes": changes,
             "revision": revision + (1 if changes or force else 0), **public_brief(brief), "revisionId": revision_id}
 
@@ -1510,6 +1513,7 @@ def replan_due_objectives(
                 result = replan_objective(
                     client, goal_org, str(goal["id"]), environment_name=environment_name, settings=settings,
                     reason="provider_unavailable" if uses_blocked else "scheduled", force=stale,
+                    planned_at=now,
                 )
                 replanned += 1 if result and result.get("revisionId") and (result["changed"] or stale) else 0
         except Exception as exc:  # noqa: BLE001

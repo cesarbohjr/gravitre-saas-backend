@@ -342,9 +342,12 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
             uncredited += 1
             continue
         key = str(meta.get("metric_key") or "")
-        # The outcome ledger's claim index already allows one counted result
-        # per metric and source record, so a replay cannot add credit here.
-        credited.add((str(receipt["receiptId"]), key))
+        # Preserve receipt/metric identity even when a result is re-delivered
+        # or pagination surfaces the same counted measurement twice.
+        credit_key = (str(receipt["receiptId"]), key)
+        if credit_key in credited:
+            continue
+        credited.add(credit_key)
         attributed[key] = attributed.get(key, 0.0) + float(meta["delta_value"])
 
     awaiting_actions = awaiting_measurements = 0
