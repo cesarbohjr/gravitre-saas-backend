@@ -268,7 +268,8 @@ def fetch_deal_planning_evidence_batch(
     if remaining <= 0:
         return None
     records = hubspot.batch_read_deals(
-        access_token, deal_ids, properties=DEAL_EVIDENCE_PROPERTIES, request_timeout=remaining,
+        access_token, deal_ids, properties=[*DEAL_EVIDENCE_PROPERTIES,"notes_last_updated"],
+        request_timeout=remaining,
     )
     if records is None:
         return None
@@ -281,6 +282,8 @@ def fetch_deal_planning_evidence_batch(
         evidence = _normalize_deal_evidence(record, key, pipelines)
         # Batch read does not verify associations. Never claim an empty set.
         evidence.pop("associated_contact_ids", None)
+        evidence["last_activity_at"] = evidence["properties"].get("notes_last_updated")
+        evidence["closed_status_verified"] = _truthy(evidence["properties"].get("hs_is_closed"))
         observed[key] = evidence
     return observed
 

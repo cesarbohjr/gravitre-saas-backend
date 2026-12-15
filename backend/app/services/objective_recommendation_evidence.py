@@ -90,6 +90,13 @@ def describe_finding_recommendations(contract, packet):
             "observed_win_rate_decline", {**rate, "notCausal": True},
             "Compare the mix and reasons for recently lost deals before changing qualification or follow-up.",
         ))
+    recency = packet.get("openRecordRecency")
+    if (isinstance(recency,dict) and recency.get("method")=="verified_open_record_last_activity"
+            and type(recency.get("quietRecords")) is int and recency["quietRecords"]>0):
+        options.append(advisory(
+            "verified_dormant_open_deals", recency,
+            "Review the cited open deals with no recent activity and prioritize those that qualify for an approved follow-up.",
+        ))
     if counts[2]:
         options.append(advisory(
             "verified_failed_records", {"observed":counts[0], "records":counts[2]},

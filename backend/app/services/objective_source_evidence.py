@@ -586,6 +586,15 @@ def _source_evidence(
             )
             if compared:
                 packet["closedRecordComparisons"] = compared
+            from app.services.objective_open_record_recency import verified_open_record_recency
+
+            recency = verified_open_record_recency(
+                observations, complete=packet["coverage"]["complete"], system=source["system"],
+                connector=listed.get("connector"), record_type=source["recordType"],
+                as_of=now.astimezone(UTC).date(), idle_days=30,
+            )
+            if recency is not None:
+                packet["openRecordRecency"] = recency
         if proposal_contract is not None:
             packet["targetProposal"] = verified_baseline_proposal(
                 source=source, observations=observations, complete=packet["coverage"]["complete"],
