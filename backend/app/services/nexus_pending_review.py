@@ -32,3 +32,34 @@ def bind_pending_review(target, decision, selected, shortlist, *, reviewer, rout
         return replace(decision, _observation=observation)
 
     return review
+
+
+def build_pending_goal_reviewer(*, resolve_decision, resolve_shortlist, reviewer, router, attestor_client):
+    """Compose already-authorized server dependencies for the persisted Goal step.
+
+    The scope decision and shortlist must come from existing product readers.
+    Missing eligibility or a scoped attestor is not permission to guess a decision.
+    """
+    if attestor_client is None:
+        return None
+
+    async def review(target):
+        decision = await resolve_decision(target)
+        if (
+            decision is None or decision.scope.org_id != target.org_id
+            or decision.scope.environment != target.environment
+            or decision.environment_id != target.environment_id
+        ):
+            return None
+        evidence = await resolve_shortlist(target)
+        if evidence is None:
+            return None
+        options, selected = evidence
+        if not isinstance(options, tuple) or not 2 <= len(options) <= 5:
+            return None
+        return await bind_pending_review(
+            target, decision, selected, options,
+            reviewer=reviewer, router=router, attestor_client=attestor_client,
+        )(target)
+
+    return review
