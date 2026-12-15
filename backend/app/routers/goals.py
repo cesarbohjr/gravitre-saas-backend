@@ -238,8 +238,30 @@ def _objective_org(org_id: str | None) -> str:
     return org_id
 
 
-def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environment_name: str, settings: Settings) -> dict[str, Any]:
+def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environment_name: str, settings: Settings,
+                     *, requester_id: str | None = None) -> dict[str, Any]:
     from app.services.objective_capability_composer import plan_objective
+
+    planning_context = None
+    # This intake enables source reads only on the existing disposable profile.
+    if requester_id and environment_name == "staging":
+        from app.services.objective_execution_scope import active_environment_id
+        from app.services.objective_qualification_scope import allows_verified_reuse
+        from app.services.sealed_read_execution import attributable_read_actor_id
+        from app.services.tool_types import ToolContext
+
+        actor = attributable_read_actor_id(requester_id)
+        if actor and allows_verified_reuse(
+            client, org_id, environment_name, settings, active_environment=active_environment_id,
+        ):
+            from app.services.objective_continuation import current_execution_role
+
+            if current_execution_role(client, org_id, actor):
+                planning_context = ToolContext(
+                    settings=settings, client=client, org_id=org_id,
+                    actor_id=actor, environment_name=environment_name,
+                    batch_environment_id=settings.objective_verified_reuse_qualification_environment_id,
+                )
 
     brief = plan_objective(
         client,
@@ -250,6 +272,7 @@ def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environme
         period=body.period,
         environment_name=environment_name,
         settings=settings,
+        planning_context=planning_context,
     )
     if body.definition_confirmed and isinstance(brief.get("contract"), dict):
         brief["contract"]["definitionConfirmed"] = True
@@ -267,7 +290,9 @@ def preview_objective_plan(
     from app.services.objective_capability_composer import public_brief
 
     client = shared_service_client(settings, create_client)
-    return public_brief(_objective_brief(body, client, _objective_org(org_id), environment_name, settings))
+    return public_brief(_objective_brief(
+        body, client, _objective_org(org_id), environment_name, settings, requester_id=_user.get("user_id"),
+    ))
 
 
 @router.post("/objectives")
@@ -288,7 +313,7 @@ def create_objective(
     environment_id = active_environment_id(client, org, environment_name)
     if not environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace is unavailable")
-    brief = _objective_brief(body, client, org, environment_name, settings)
+    brief = _objective_brief(body, client, org, environment_name, settings, requester_id=_user.get("user_id"))
     if not brief.get("plan"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=brief.get("summary") or "Objective needs a metric")
     if active_environment_id(client, org, environment_name) != environment_id:

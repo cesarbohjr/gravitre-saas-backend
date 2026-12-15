@@ -863,13 +863,33 @@ def _evidence_rank(evidence: dict[str, Any] | None) -> float:
 
 
 def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
-                   evidence: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+                   evidence: dict[str, dict[str, Any]] | None = None,
+                   source_evidence: dict[str, Any] | None = None) -> dict[str, Any]:
     """Strongest achievable plan: direct, ready Plays first; no evidence overrides readiness."""
     order = {"ready": 0, "degraded": 1, "blocked": 2}
     include_evidence = evidence is not None
     evidence = evidence or {}
-    ranked = sorted(resources, key=lambda r: (order[r["status"]], 0 if r["movesPrimary"] else 1,
-                                              -_evidence_rank(evidence.get(r["playKey"])), r["playKey"]))
+    packet = source_evidence or {}
+    source = packet.get("source") or {}
+    coverage = packet.get("coverage") or {}
+    read = coverage.get("read")
+    adequate = (
+        packet.get("status") == "ok" and type(read) is int and read > 0
+        and source.get("metricKey") == contract.get("metricKey")
+        and source.get("recipe") and source.get("system")
+        and any(f.get("recordIds") for f in packet.get("facts") or [])
+    )
+
+    def grounded(resource: dict[str, Any]) -> bool:
+        return bool(adequate and contract["metricKey"] in resource.get("kpiKeys", []) and any(
+            m.get("recipe") == source["recipe"] and m.get("sourceSystem") == source["system"]
+            for m in resource.get("measurement") or []
+        ))
+
+    ranked = sorted(resources, key=lambda r: (
+        order[r["status"]], 0 if r["movesPrimary"] else 1,
+        -_evidence_rank(evidence.get(r["playKey"])), not grounded(r), r["playKey"],
+    ))
     steps = []
     unlocks = []
     for resource in ranked:
@@ -898,6 +918,11 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
         "capabilityLedger": capability_ledger(resources),
         "cadence": {"measure": "daily", "replanEveryDays": REPLAN_EVERY.days},
         "requiresApproval": any(a["approval"] == "always" for s in steps for a in s["approvals"]),
+        **({"sourceGrounding": {
+            "status": packet.get("status"), "metricKey": contract.get("metricKey"),
+            "rankedPlayKeys": [r["playKey"] for r in ranked if r["status"] != "blocked" and grounded(r)],
+            "completeSurvey": coverage.get("complete") is True,
+        }} if source_evidence is not None else {}),
         **({"strategySelection": {"source": "strategy_performance_ledger", "evidenceUsed": any(
             _evidence_rank(evidence.get(s["playKey"])) != 0.5 for s in steps)}} if include_evidence else {}),
     }
@@ -914,6 +939,7 @@ def plan_objective(
     environment_name: str = "production",
     settings: Any = None,
     constraints: dict[str, Any] | None = None,
+    planning_context: Any = None,
 ) -> dict[str, Any]:
     contract = build_objective_contract(
         client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints
@@ -932,12 +958,24 @@ def plan_objective(
     qualification = allows_verified_reuse(
         client, org_id, environment_name, settings, active_environment=active_environment_id
     )
+    source_packet = None
+    if qualification and environment_name == "staging" and planning_context is not None:
+        from app.services.objective_source_evidence import source_evidence
+
+        if planning_context.environment_name == environment_name:
+            source_packet = source_evidence(
+                client, org_id, contract.get("metricKey"),
+                connected=context["connected"], planning_context=planning_context, settings=settings,
+            )
     if qualification:
         evidence = strategy_evidence(
             org_id, contract.get("metricKey"), [r["playKey"] for r in resources],
             environment_name=environment_name, settings=settings,
         )
-        plan = recommend_plan(contract, resources, evidence=evidence)
+        if source_packet is None:
+            plan = recommend_plan(contract, resources, evidence=evidence)
+        else:
+            plan = recommend_plan(contract, resources, evidence=evidence, source_evidence=source_packet)
     else:
         plan = recommend_plan(contract, resources)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
