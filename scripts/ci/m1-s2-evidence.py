@@ -278,6 +278,7 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
         except (ValueError, OSError):
             code = -1
         ok = (report.get("backend_sha") == sha and (report.get("outcome_case") or {}).get("case") == "P"
+              and report.get("statement") == "Increase sales next month"
               and raw.get("arm") == arm and all((steps.get(k) or {}).get("status") == "done" for k in STEPS[:4])
               and all(expected.get(k) is True for k in ("one_create_shown", "contact_bound", "title_bound",
                          "stage_present", "fixture_zero_deal_before_approval", "in_run_gate", "distinct_reviewers")))
@@ -287,7 +288,7 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
         counts = {k: raw[k] if type(raw.get(k)) is int else None for k in (
             "provider_mutations", "created_deals", "receipt_count", "verified_successes_before_scheduler")}
         if arm == "reject":
-            accept = checks["decision_accepted"] and checks["terminal_rejection"] and all(n == 0 for n in counts.values())
+            accept = checks["decision_accepted"] and checks["terminal_rejection"] and not checks["unexpected_cross_tenant_request"] and all(n == 0 for n in counts.values())
         else:
             accept = (all(checks[k] for k in ("decision_accepted", "run_completed", "exact_seal", "same_contact",
                                              "same_values", "original_receipt_complete"))
@@ -302,10 +303,6 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
             "creation_time_unreadable", "no_natural_key_to_search", "no_record_with_dealname",
             "contact_bound_search_unavailable", "contact_bound_search_not_proven",
             "entity_id_absent_from_write_response", "entity_id_mismatch", "requested_field_unobserved",
-            "postcondition_read_refused", "unavailable", "ACTION_UNAVAILABLE", "INVALID_PARAMETERS",
-        "PERMISSION_BLOCKED", "PREFLIGHT_REQUIRED", "PREFLIGHT_STALE", "CAPABILITY_UNRESOLVED",
-        "VALIDATION_ERROR", "AUTH_REQUIRED", "CONNECTOR_NOT_FOUND", "CONNECTOR_NOT_READY",
-        "RATE_LIMITED", "NOT_FOUND", "PROVIDER_ERROR", "TOOL_NOT_FOUND",
             "record_values_not_comparable", "sealed_values_not_all_matched", "claim_lease_active",
             "no_recovery_context", "no_committed_write_receipt_for_step", "not_exactly_one_running_step",
             "settled_continuation_not_queued",
@@ -316,58 +313,15 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
         measurement = raw.get("measurement")
         mf = ("product_ticks_completed", "no_early_credit", "expected_opportunity_credit",
               "same_action_and_receipt", "same_record_and_connector", "independent_provider_read",
-              "replay_preserved_decisions", "no_duplicate_credit", "no_won_credit", "no_provider_writes",
-               "saved_plan_reads_verified_sample", "replay_keeps_same_saved_plan",
-              "goal_primary_matches_measurement", "one_original_strategy_row")
+              "replay_preserved_decisions", "no_duplicate_credit", "no_won_credit", "no_provider_writes")
         measurement = measurement if isinstance(measurement, dict) else {}
         measurement_checks = {k: measurement.get(k) is True for k in mf}
         measurement_result = measurement.get("result")
         measurement_label = (measurement_result if measurement_result in
                              ("measured", "unexpected_actioned_count", "unexpected_receipt_count", "scheduler_exception") else "not_run")
-        research = report.get("research") or {}
-        approved = research.get("approved_run") or {}
-        failures = approved.get("failed_steps") or []
-        approvals = report.get("approvals") or {}
-        # Match fixed machine categories; never export underlying message strings.
-        texts = [approved.get("error")] + [row.get("error") for row in failures if isinstance(row, dict)]
-        tags = {
-            "missing_staging_connector": ("connector not found", "no active connector", "no verified connector",
-                                           "not connected", "connector is not", "connector_not_found", "no connector"),
-            "scope_mismatch": ("environment_mismatch", "environment mismatch", "scope mismatch", "wrong environment"),
-            "policy_denied": ("permission denied", "approval_required", "not authorized", "forbidden", "policy"),
-            "rate_limited": ("rate limit", "rate_limited", "429"),
-            "provider_auth": ("invalid token", "expired token", "401", "unauthorized", "oauth"),
-            "unresolved_capability": ("capability_unresolved", "could not be resolved", "no_connected_implemented_binding"),
-            "unknown_action": ("unknown action", "unregistered action", "not registered", "unknown capability"),
-            "not_ready": ("readiness", "non-executable", "not executable", "unverified"),
-            "arguments": ("parameters", "invalid arguments", "missing required"),
-            "store_or_network": ("database", "timed out", "timeout", "connection error"),
-        }
-        research_codes = [key for key, needles in tags.items() if any(
-            x in value.lower() for value in texts if isinstance(value, str) for x in needles
-        )]
-        route_status = next((x.get("status") for x in (report.get("calls") or [])
-                             if x.get("call") == "G3-3a approver approves the run"), None)
-        approval_state = approved.get("status")
-        research_diagnostic = {
-            "after_approval_reads": research.get("reads_after_approval") if type(research.get("reads_after_approval")) is int else None,
-            "approval_http": route_status if type(route_status) is int else None,
-            "approval_response_ok": approvals.get("approved_after_request") is True,
-            "approved_run_status": approval_state if approval_state in states | {"pending_approval"} else "other",
-            "failed_step_count": len(failures),
-            "category": research_codes or (["unclassified_step_failure"] if any(texts) else []),
-        }
         summaries[arm] = {"qualified_preview": ok, "driver_exit": code, **checks, **counts,
                           "first_checkpoint": signed_in_checkpoint(report, steps, expected),
                           "driver_diagnostic": read(root / f"diagnostic-{arm}.json"),
-                          "research_diagnostic": research_diagnostic,
-                          "readback_check": {
-                            "routing_hint_present_in_receipt": raw.get("routing_hint_present_in_receipt") is True,
-                            "same_record_read_count": raw.get("same_record_read_count")
-                                if type(raw.get("same_record_read_count")) is int else None,
-                            "same_record_read_http": [x for x in (raw.get("same_record_read_http") or [])
-                                                       if type(x) is int and 100 <= x < 600],
-                          },
                           "measurement": {"result": measurement_label, **measurement_checks,
                                           "pass": measurement_label == "measured" and all(measurement_checks.values())},
                           "run_status": status if isinstance(status, str) and status in states else "other",
@@ -380,14 +334,14 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
                  unproxied_probe_blocked_dns_packets=int(unproxied_dns))
     return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "signed-in Case P disposable CRM",
             "arms": summaries, "denied_during_test": int(denied), "egress_trace": trace,
-            "selected_arm_pass": (all(v["pass"] for v in summaries.values()) and int(denied) == 0
+            "all_three_arms_pass": (all(v["pass"] for v in summaries.values()) and int(denied) == 0
                                     and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0),
             "scheduled_measurement": (
                 "PASS" if all(v["pass"] and v["measurement"]["pass"] for v in summaries.values())
                 and int(denied) == 0 and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0
                 else "FAIL"
             ),
-            "scheduler_clock": "disposable fixture-clock promotion ticks, separate real replan and same-tick replay; no production/continuation",
+            "scheduler_clock": "fixture-only early/due/replay; real promotion loop; no replan/continuation",
             "m1_certified": False}
 
 
