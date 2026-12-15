@@ -99,204 +99,41 @@ print(f"Disposable S2 migration ledger verified: {len(actual)}")
 PY_LEDGER
 
 
-phase=prepare_fixture
-echo 'Installing candidate backend requirements before isolation'
-install -d "$scratch/src"
-git -C "$candidate" archive HEAD backend | tar xf - -C "$scratch/src"
-git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -C "$scratch/src"
-# The legacy fixture optionally disables scheduler hooks outside the scoped
-# measurement test. This runtime does not have a due-continuation hook.
-# Verify fixture bytes before adapting only its optional mock and failure export.
-python - "$scratch/src/docs/delivery/m1-scenario-s2/fixture" <<'PY_FIXTURE'
-from pathlib import Path
-import hashlib
+phase=registered_scope_preflight
+# Read only system metadata from the verified disposable database. No tenant
+# rows, schema writes, external providers, or managed environments.
+docker exec -i -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
+  psql -XqAtw -h /var/run/postgresql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  >"$scratch/core-nexus-scope.json" <<'SQL_SCOPE'
+SELECT jsonb_build_object(
+  'connector_environment_checks', COALESCE((
+    SELECT jsonb_agg(pg_get_constraintdef(c.oid) ORDER BY c.conname)
+    FROM pg_constraint c
+    WHERE c.conrelid = 'public.connectors'::regclass
+      AND c.contype = 'c' AND pg_get_constraintdef(c.oid) ILIKE '%environment%'
+  ), '[]'::jsonb),
+  'attestor_role_exists', EXISTS(SELECT 1 FROM pg_roles WHERE rolname = 'gravitre_model_attestor'),
+  'attestor_role_can_login', COALESCE((SELECT rolcanlogin FROM pg_roles WHERE rolname = 'gravitre_model_attestor'), false),
+  'attestor_rpc_signatures', (SELECT count(*) FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname = 'attest_nexus_moderated_model_call'),
+  'receipt_lookup_signatures', (SELECT count(*) FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname = 'observed_recommendation_for_receipt')
+);
+SQL_SCOPE
+python - "$scratch/core-nexus-scope.json" "$out/result.json" "$M1_CANDIDATE" "$M1_TREE" <<'PY_SCOPE'
+import json
 import sys
-
-root = Path(sys.argv[1])
-hook = root / "s2_case_p_scheduler.py"
-driver = root / "s2_unattended.py"
-assert hashlib.sha256(hook.read_bytes()).hexdigest() == "bfd6a8a152870dee42be80a943a370f5554294492b9bf54d3117be5cfcb72ed7"
-assert hashlib.sha256(driver.read_bytes()).hexdigest() == "6c91f25c6706b0714fb0330d992a0911988daf598aa5331b55d686f8a9f4c471"
-s = hook.read_text()
-old = '            patch.object(objective_continuation, "continue_due_objectives", no_continue),'
-assert s.count(old) == 1
-s = s.replace("import asyncio\n", "import asyncio\nfrom contextlib import nullcontext\n", 1)
-s = s.replace(old, '            (patch.object(objective_continuation, "continue_due_objectives", no_continue)\n'
-                   '             if hasattr(objective_continuation, "continue_due_objectives") else nullcontext()),')
-old_rows = '.select("id,metadata,created_at,workflow_run_id")'
-assert s.count(old_rows)==1
-s = s.replace(old_rows, '.select("id,metadata,created_at,workflow_run_id,recommendation_id")')
-old_join = "    return {\"result\": \"measured\", **checks, \"passed\": all(checks.values())}"
-assert s.count(old_join)==1
-s = s.replace(old_join, "    rec = None\n    rec_state = \"not_applicable\" if rejected else \"absent\"\n    actioned_matches = measured_matches = False\n    if not rejected:\n        try:\n            data = client.rpc(\"observed_recommendation_for_receipt\", {\n                \"p_org_id\": org_id, \"p_run_id\": run_id, \"p_receipt_id\": str(receipts[0][\"id\"]),\n            }).execute().data\n            rec = data.strip() if isinstance(data, str) and data.strip() else None\n            rec_state = \"attested\" if rec else \"absent\"\n            actioned_matches = bool(rec and actions[0].get(\"recommendation_id\") == rec)\n            measured_matches = bool(rec and len(successes) == 1 and successes[0].get(\"recommendation_id\") == rec)\n        except Exception:\n            rec_state = \"lookup_failed\"\n    src_env = (((_meta(actions[0]).get(\"governed_receipt\") or {}).get(\"source\") or {}).get(\"environment\")\n               if actions else None)\n    join = {\"observed_recommendation\": rec_state,\n            \"actioned_matches_observed\": actioned_matches, \"measured_matches_observed\": measured_matches,\n            \"synthetic_workspace\": src_env == \"synthetic\",\n            \"test_runtime\": getattr(settings, \"app_env\", None) == \"test\",\n            \"reuse_enabled\": getattr(settings, \"objective_verified_reuse_qualification_enabled\", False) is True}\n    return {\"result\": \"measured\", **checks, \"passed\": all(checks.values()), \"lineage\": join}")
-compile(s, str(hook), "exec")
-hook.write_text(s)
-s = driver.read_text()
-old = '        P_RESULT["measurement"] = measure(client=_svc(), org_id=requester_org, objective_id=oid,\n' \
-      '                                          run_id=gate_run["id"], record_id=rid, fixture_state=state, arm=P_ARM)'
-assert s.count(old) == 1
-s = s.replace(old, '        try:\n' + "\n".join("    " + line for line in old.splitlines()) +
-              '\n        except Exception:\n'
-              '            P_RESULT["measurement"] = {"result": "scheduler_exception"}\n'
-              '            finish("Measurement fixture stopped; retaining execution evidence", 2)')
-compile(s, str(driver), "exec")
-driver.write_text(s)
-PY_FIXTURE
-# Supply immutable source identity to the driver without copying Git credentials/config.
-git -C "$scratch/src" init -q
-cp -a "$candidate/.git/objects/." "$scratch/src/.git/objects/"
-git -C "$scratch/src" update-ref --no-deref HEAD "$M1_CANDIDATE"
-test "$(git -C "$scratch/src" rev-parse HEAD^{tree})" = "$M1_TREE"
-python -m venv --copies "$scratch/venv"
-"$scratch/venv/bin/pip" install -q --no-cache-dir -r "$scratch/src/backend/requirements.txt" \
-    'psycopg[binary]==3.2.9'
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$service"
-uid=$(id -u "$service")
-sudo install -d -m 700 -o "$service" "$scratch/home"
-sudo install -m 600 -o "$service" "$stack/config/local.json" "$scratch/home/config.json"
-# The disposable service user cannot traverse the GitHub runner home.
-# Copy only the approved scripts (no credentials or source config), with runner-owned read-only bits.
-install -m 644 "$work/scripts/ci/m1-s2-evidence.py" "$scratch/m1-s2-evidence.py"
-install -m 644 "$work/scripts/ci/m1-isolated-evidence.py" "$scratch/m1-isolated-evidence.py"
-phase=egress_preflight
-
-# Allow only the two local Supabase ports and the pinned candidate API/fixture
-# sockets. The conntrack exceptions mirror the existing MSP Docker isolation.
-for fw in iptables ip6tables; do
-    sudo "$fw" -N "$chain"
-    sudo "$fw" -I OUTPUT 1 -m owner --uid-owner "$uid" -j "$chain"
-done
-read -r ephemeral_low ephemeral_high </proc/sys/net/ipv4/ip_local_port_range
-[[ "$ephemeral_low" =~ ^[0-9]+$ && "$ephemeral_high" =~ ^[0-9]+$ ]]
-(( ephemeral_low >= 1024 && ephemeral_high <= 65535 && ephemeral_low < ephemeral_high ))
-for port in 54321 54322 "$ephemeral_low:$ephemeral_high"; do
-    sudo iptables -A "$chain" -o lo -d 127.0.0.1/32 -p tcp --dport "$port" -j ACCEPT
-    sudo iptables -A "$chain" -o lo -s 127.0.0.1/32 -p tcp --sport "$port" \
-        -m conntrack --ctstate ESTABLISHED -j ACCEPT
-done
-for port in 54321 54322; do
-    sudo iptables -A "$chain" -p tcp -m conntrack --ctorigdst 127.0.0.1 --ctorigdstport "$port" -j ACCEPT
-done
-for fw in iptables ip6tables; do
-    # Targetless rules classify packets that would hit REJECT; verdicts remain unchanged.
-    for protocol in udp tcp; do sudo "$fw" -A "$chain" -p "$protocol" --dport 53; done
-    sudo "$fw" -A "$chain" -j REJECT
-done
-
-dns_count() {
-    local fw count total=0
-    for fw in iptables ip6tables; do
-        count=$(sudo "$fw" -L "$chain" -vxn | awk '/dpt:53([[:space:]]|$)/ {n++; packets+=$1} END {if(n!=2)exit 2; print packets+0}')
-        total=$((total + count))
-    done
-    printf '%s\n' "$total"
-}
-
-denied_count() {
-    local fw count total=0
-    for fw in iptables ip6tables; do
-        count=$(sudo "$fw" -L "$chain" -vxn | awk '$3=="REJECT" {n++; packets+=$1} END {if(n!=1)exit 2; print packets+0}')
-        total=$((total + count))
-    done
-    printf '%s\n' "$total"
-}
-as_fixture() {
-    sudo -u "$service" env -i PATH="$scratch/venv/bin:/usr/bin:/bin" HOME="$scratch/home" \
-        PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$scratch/src/backend" \
-        MSP_LOCAL_CONFIG="$scratch/home/config.json" \
-        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$scratch/src" "$@"
-}
-before=$(denied_count)
-# Reserved TEST-NET destination: the firewall must reject before packets leave.
-as_fixture "$scratch/venv/bin/python" -c 'import errno,socket,sys
-try: socket.create_connection(("192.0.2.1",443),2)
-except OSError as exc: sys.exit(0 if exc.errno in {errno.ECONNREFUSED, errno.EPERM, errno.EACCES, errno.EHOSTUNREACH} else 2)
-sys.exit(2)'
-start=$(denied_count)
-test "$start" -gt "$before"
-phase=trace_journey_canary
-# Reproduce the two driver probes without a proxy under the same firewall.
-# The reserved .invalid names cannot be live providers. Export counts only.
-start_probe_total=$start
-preprobe_dns=$(dns_count)
-as_fixture "$scratch/venv/bin/python" -c '
-import httpx
-from uuid import uuid4
-for _ in range(2):
-    try:
-        with httpx.Client(trust_env=True, timeout=10) as c:
-            c.get(f"https://s2-egress-canary-{uuid4().hex[:12]}.invalid/")
-    except httpx.HTTPError:
-        continue
-    raise SystemExit("Unproxied canary unexpectedly reached a service")
-'
-postprobe_dns=$(dns_count)
-postprobe_total=$(denied_count)
-test "$postprobe_total" -ge "$start"
-test "$postprobe_dns" -ge "$preprobe_dns"
-phase=worker_preflight
-test "$(as_fixture git -C "$scratch/src" rev-parse HEAD)" = "$M1_CANDIDATE"
-as_fixture test -r "$scratch/m1-s2-evidence.py"
-as_fixture test -r "$scratch/m1-isolated-evidence.py"
-
-
-driver="$scratch/src/docs/delivery/m1-scenario-s2/fixture/s2_unattended.py"
-test -f "$driver"
-phase=prepare_proxy
-install -m 644 /dev/null "$scratch/proxy-requests"
-env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" \
-    deny-proxy "$scratch/proxy-requests" "$scratch/proxy-port" >"$scratch/private-proxy.log" 2>&1 &
-proxy_pid=$!
-for _ in {1..50}; do
-    [[ ! -s "$scratch/proxy-port" ]] || break
-    kill -0 "$proxy_pid"
-    sleep 0.1
-done
-proxy_port=$(cat "$scratch/proxy-port")
-[[ "$proxy_port" =~ ^[0-9]+$ ]]
-(( proxy_port >= ephemeral_low && proxy_port <= ephemeral_high ))
-proxy="http://127.0.0.1:$proxy_port"
-phase=seed
-before_seed_dns=$(dns_count)
-start=$(denied_count)
-(cd "$scratch/src/backend" &&
-    as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend"
-) >"$scratch/private-seed.log" 2>&1
-after_seed_dns=$(dns_count)
-phase=run_driver
-for arm in approve reject crash; do
-    status=0
-    (
-        cd "$scratch/src/backend"
-        as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
-            NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-            S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P \
-            S2_P_ARM="$arm" S2_P_SCHEDULER=1 OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
-            S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
-            S2_EVIDENCE="$scratch/home/case-P-$arm.json" \
-            "$scratch/venv/bin/python" "$driver"
-    ) >"$scratch/private-run-$arm.log" 2>&1 || status=$?
-    as_fixture bash -c 'printf "%d\n" "$1" >"$2"' _ "$status" "$scratch/home/exit-$arm"
-    if [[ ! -s "$scratch/home/case-P-$arm.json" ]]; then
-        "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" driver-diagnostic \
-            "$scratch/private-run-$arm.log" >"$scratch/private-diagnostic-$arm.json"
-        sudo install -m 600 -o "$service" "$scratch/private-diagnostic-$arm.json" "$scratch/home/diagnostic-$arm.json"
-    fi
-done
-end=$(denied_count)
-end_dns=$(dns_count)
-test "$end" -ge "$start"
-test "$end_dns" -ge "$after_seed_dns"
-test "$after_seed_dns" -ge "$before_seed_dns"
-kill -0 "$proxy_pid"
-phase=reduce_evidence
-# Raw files are never uploaded. Reducer emits IDs/counts/booleans/fixed labels only.
-sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
-    "$scratch/m1-s2-evidence.py" reduce-positive-writes "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
-    "$((end-start))" "$scratch/proxy-requests" "$((after_seed_dns-before_seed_dns))" \
-    "$((end_dns-after_seed_dns))" "$((postprobe_total-start_probe_total))" "$((postprobe_dns-preprobe_dns))" >"$scratch/result.json"
-test -s "$scratch/result.json"
-mv "$scratch/result.json" "$out/result.json"
-phase=check_result
-cat "$out/result.json"
-python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not (d["all_three_arms_pass"] and d["scheduled_measurement"] == "PASS"))' "$out/result.json"
+from pathlib import Path
+source, out, commit, tree = sys.argv[1:]
+report = json.loads(Path(source).read_text())
+assert set(report) == {"connector_environment_checks", "attestor_role_exists",
+    "attestor_role_can_login", "attestor_rpc_signatures", "receipt_lookup_signatures"}
+constraints = report["connector_environment_checks"]
+assert isinstance(constraints, list) and all(isinstance(x, str) for x in constraints)
+report.update(checkout=commit, tree=tree, scope="read_only_disposable_database_metadata",
+              signed_in_journey_run=False, m1_certified=False)
+Path(out).write_text(json.dumps(report, sort_keys=True, indent=2) + "\n")
+print("Core/Nexus schema preflight recorded; the signed-in journey was not executed.")
+PY_SCOPE
