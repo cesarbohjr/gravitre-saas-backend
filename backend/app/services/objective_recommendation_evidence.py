@@ -49,3 +49,46 @@ def describe_recommendations(contract, plan, packet):
             "limitation":"Counts describe the records observed, not a trend, forecast, causal effect or permission to run.",
         })
     return {"status":"survey_basis_available" if options else "no_distinct_eligible_option", "options":options}
+
+
+def describe_finding_recommendations(contract, packet):
+    """Return diagnostic next steps, never an execution or approval grant."""
+    packet = packet or {}
+    source = packet.get("source") or {}
+    metric = contract.get("metricKey")
+    if (packet.get("status") != "ok" or (packet.get("coverage") or {}).get("complete") is not True
+            or not metric or source.get("metricKey") != metric or not source.get("recipe")
+            or not source.get("system")):
+        return []
+    finding = packet.get("verifiedFindings") or {}
+    counts = [finding.get(key) for key in ("observed", "metMetricRule", "metFailureRule", "notDecided")]
+    if any(type(n) is not int or n < 0 for n in counts) or counts[0] != sum(counts[1:]):
+        return []
+
+    def advisory(key, evidence, next_step):
+        return {"findingKey":key, "metricKey":metric, "state":"recommendation_only",
+                "sourceSystem":source["system"], "measurementRecipe":source["recipe"],
+                "evidence":evidence, "nextStep":next_step}
+
+    options = []
+    trend = (packet.get("targetProposal") or {}).get("observedChange")
+    if (isinstance(trend, dict) and trend.get("metricKey") == metric
+            and trend.get("sourceSystem") == source["system"]
+            and trend.get("measurementRecipe") == source["recipe"]
+            and trend.get("direction") in ("up","down") and trend.get("notCausal") is True):
+        options.append(advisory(
+            "observed_metric_change",
+            {k:trend[k] for k in ("earlier","latest","unit","direction","notCausal")},
+            "Review which underlying records contributed to the measured change before choosing an action.",
+        ))
+    if counts[2]:
+        options.append(advisory(
+            "verified_failed_records", {"observed":counts[0], "records":counts[2]},
+            "Review the records that missed the metric rule for recurring reasons before changing the process.",
+        ))
+    if counts[3]:
+        options.append(advisory(
+            "verified_unresolved_records", {"observed":counts[0], "records":counts[3]},
+            "Review still-unresolved records for a concrete follow-up; count no result until independently verified.",
+        ))
+    return options

@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 import re
 
-from app.services.objective_comparable_windows import Slice
+from app.services.objective_comparable_windows import Slice, compare_windows
 from app.services.objective_target_proposal import propose_recovery_target
 
 # Data contracts for metric recipes, not separate planning or execution flows.
@@ -28,6 +28,28 @@ def _day(value):
         return ts.astimezone(timezone.utc).date() if ts.utcoffset() is not None else None
     except ValueError:
         return None
+
+
+def comparison_advisory(older: Slice, latest: Slice) -> dict | None:
+    """Separate independently observed change from a governed execution offer."""
+    result = compare_windows(older, latest)
+    if result["status"] != "observed" or result["direction"] == "flat":
+        return None
+    return {
+        "kind": "observed_metric_change",
+        "state": "recommendation_only",
+        "metricKey": latest.metric,
+        "sourceSystem": latest.source,
+        "measurementRecipe": latest.method,
+        "unit": latest.unit,
+        "earlier": {"start": older.start.isoformat(), "endExclusive": older.end_exclusive.isoformat(),
+                    "value": result["earlier"]},
+        "latest": {"start": latest.start.isoformat(), "endExclusive": latest.end_exclusive.isoformat(),
+                   "value": result["later"]},
+        "direction": result["direction"],
+        "nextStep": "Review which underlying records contributed to the change before choosing an action.",
+        "notCausal": True,
+    }
 
 
 def verified_baseline_proposal(*, source, observations, complete, scope, connector, contract, as_of):
@@ -102,8 +124,9 @@ def verified_baseline_proposal(*, source, observations, complete, scope, connect
     proposal = propose_recovery_target(older, baseline, scope=scope, metric=metric, measurement=recipe,
         direction=str(contract.get("direction") or ""), target_start=first,
         target_end_exclusive=last+timedelta(days=1), as_of=as_of)
+    comparative = comparison_advisory(older, baseline)
     if proposal.get("status") != "proposal":
-        return proposal
+        return {**proposal, **({"observedChange": comparative} if comparative else {})}
 
     def public_window(window):
         value = Decimal(window["numerator"]) / Decimal(window["denominator"])
@@ -117,4 +140,5 @@ def verified_baseline_proposal(*, source, observations, complete, scope, connect
         "referencePeriod":{"start":proposal["target"]["evidenceStart"],
                            "endExclusive":proposal["target"]["evidenceEndExclusive"]},
         "requiresConfirmation":True,"notAForecast":True,
+        **({"observedChange": comparative} if comparative else {}),
     }

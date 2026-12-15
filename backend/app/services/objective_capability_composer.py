@@ -1011,10 +1011,12 @@ def plan_objective(
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
     summary = summarize(contract, feasibility, plan)
     option_evidence = None
+    finding_recommendations = []
     if source_packet is not None:
-        from app.services.objective_recommendation_evidence import describe_recommendations
+        from app.services.objective_recommendation_evidence import describe_finding_recommendations, describe_recommendations
 
         option_evidence = describe_recommendations(contract, plan, source_packet)
+        finding_recommendations = describe_finding_recommendations(contract, source_packet)
         if option_evidence["status"] == "survey_basis_available":
             count = len(option_evidence["options"])
             steps = {row["playKey"]: row for row in plan.get("steps") or []}
@@ -1045,7 +1047,8 @@ def plan_objective(
         "plan": plan,
         "summary": summary,
         **({"targetProposal": plan_target_proposal} if plan_target_proposal is not None else {}),
-        **({"recommendationEvidence": option_evidence} if option_evidence is not None else {}),
+        **({"recommendationEvidence": option_evidence,
+            "findingRecommendations": finding_recommendations} if option_evidence is not None else {}),
     }
 
 
