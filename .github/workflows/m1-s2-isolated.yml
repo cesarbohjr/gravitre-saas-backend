@@ -1,4 +1,4 @@
-name: M1 supplemental verified workspace strategy admission
+name: M1 signed-in missing and empty CRM negative controls
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -16,7 +16,7 @@ jobs:
     env:
       M1_CANDIDATE: e242288be2de87b7ce79dfabec809037ea70e37c
       M1_TREE: aec1394acc9b649fc120b2e448cb6c05f2e9745b
-      S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
+      S2_FIXTURE: 75538f3e38ef564e527e3422ebb4beb97bf86831
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-nexus-postgrest-scope-evidence
+          name: m1-registered-same-build-research-controls
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
