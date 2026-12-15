@@ -6,9 +6,9 @@ declared writes, resolved by the same catalogue as Core, can be proposed.
 from uuid import UUID, uuid5
 
 
-def build_review_shortlist(*, target, saved_goal, selected_play, runnable_keys,
+def _build_shortlist(*, target, saved_goal, selected_play, runnable_keys,
                            play_writes, option_type, canonical_action, is_governed_write,
-                           diagnostics=None):
+                           diagnostics=None, minimum_options):
     counts = dict(ready_runnable=0, mapped_writes=0, eligible_options=0, selected_matches=False)
     if diagnostics is not None:
         diagnostics.update(counts)
@@ -72,6 +72,20 @@ def build_review_shortlist(*, target, saved_goal, selected_play, runnable_keys,
     counts["eligible_options"] = len(options)
     picked = options.get(selected_play)
     counts["selected_matches"] = bool(picked and picked.action_key == target.action_key)
-    if not 2 <= len(options) <= 5 or not counts["selected_matches"]:
+    if not minimum_options <= len(options) <= 5 or not counts["selected_matches"]:
         return None
     return tuple(options.values()), picked
+
+
+def build_review_shortlist(**server_inputs):
+    """Learned comparative review still needs two or more eligible options."""
+    return _build_shortlist(**server_inputs, minimum_options=2)
+
+
+def build_policy_default_shortlist(**server_inputs):
+    """Bind an existing card even when the prepared Goal has one runnable Play.
+
+    One option is identity confirmation, never proof of comparative review.
+    """
+    return _build_shortlist(**server_inputs, minimum_options=1)
+

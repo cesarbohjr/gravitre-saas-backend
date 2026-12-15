@@ -51,6 +51,8 @@ logger = get_logger(__name__)
 LEDGER = "intelligence_outcome_events"
 MEASUREMENT_ACTOR = "outcome-measurement"
 MAX_LOOKBACK_DAYS = 400
+_RECOMMENDATION_BASIS = "recommendation_selection_basis"
+_POLICY_DEFAULT = "policy_default"
 
 # A reader returns {"current": <read data or None>, "baseline": <read data or None>}.
 RecordReader = Callable[[VerificationRecipeConfig, str, dict[str, Any]], dict[str, Any]]
@@ -378,6 +380,10 @@ def _credited_recommendation_id(
     meta = verified.get("metadata")
     if not isinstance(meta, dict) or meta.get("verification_state") != "VERIFIED SUCCESS":
         return None
+    original_meta = actioned.get("metadata") if isinstance(actioned.get("metadata"), dict) else {}
+    basis = meta.get(_RECOMMENDATION_BASIS)
+    if basis != original_meta.get(_RECOMMENDATION_BASIS) or basis not in (None, _POLICY_DEFAULT):
+        return None
     if meta.get("counted_in_total") is not True:
         return None
     return vid
@@ -410,6 +416,18 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
     credited_recommendation = (
         _credited_recommendation_id(verified, actioned or {}, org_id) if eligible and success else None
     )
+    original_meta = (actioned or {}).get("metadata") or {}
+    basis = meta.get(_RECOMMENDATION_BASIS)
+    original_basis = original_meta.get(_RECOMMENDATION_BASIS)
+    if basis is not None or original_basis is not None:
+        # Default advisory data must begin and end as default advisory data.
+        # An uncredited positive cannot silently affect later strategy ranking.
+        eligible = bool(eligible and basis == original_basis == _POLICY_DEFAULT and (
+            credited_recommendation if success else verified.get("recommendation_id")
+            and verified.get("recommendation_id") == (actioned or {}).get("recommendation_id")
+        ))
+        if not eligible:
+            credited_recommendation = None
     payload = {
                 "org_id": org_id,
                 "outcome_event": event,
@@ -434,6 +452,7 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
                     "plan_revision_id": lineage.get("planRevisionId") if eligible else None,
                     "decision_id": lineage.get("decisionId") if eligible else None,
                     "verified_recommendation_id": credited_recommendation,
+                    **({_RECOMMENDATION_BASIS: basis} if eligible and basis == _POLICY_DEFAULT else {}),
                     "verified_result_id": verified.get("id"),
                     "learning_source": "source_of_record_verified_play_result",
                 },
@@ -818,4 +837,5 @@ def measure_pending_play_results(
             total.errors += 1
             logger.warning("play_measurement_row_failed outcome_id=%s err=%s", row.get("id"), exc)
     return {**total.as_dict(), "scanned": len(rows)}
+
 
