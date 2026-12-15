@@ -926,10 +926,11 @@ def plan_objective(
     feasibility = assess_feasibility(contract, resources, composition)
     # Offline qualification only. No live/customer environment is eligible until
     # the consent and Nexus admission policy are independently qualified.
-    qualification = (
-        environment_name == "synthetic"
-        and getattr(settings, "app_env", "") == "test"
-        and getattr(settings, "objective_verified_reuse_qualification_enabled", False) is True
+    from app.services.objective_execution_scope import active_environment_id
+    from app.services.objective_qualification_scope import allows_verified_reuse
+
+    qualification = allows_verified_reuse(
+        client, org_id, environment_name, settings, active_environment=active_environment_id
     )
     if qualification:
         evidence = strategy_evidence(
