@@ -157,9 +157,7 @@ CREATE FUNCTION public.policy_default_recommendation_for_receipt(
     AND pr.metadata#>'{objective_execution,version}'='1'::jsonb
     AND pr.metadata#>>'{objective_execution,environment_id}'=r.environment_id::text
     AND pr.metadata#>>'{objective_execution,revision}'=o.revision_id::text
-    AND (SELECT count(*) FROM jsonb_array_elements(
-           CASE WHEN jsonb_typeof(pr.workflow_run_ids)='array' THEN pr.workflow_run_ids
-                ELSE '[]'::jsonb END) AS x(id) WHERE x.id=to_jsonb(r.id::text))=1
+    AND cardinality(pg_catalog.array_positions(pr.workflow_run_ids, r.id))=1
     AND (SELECT count(*) FROM jsonb_array_elements(
            CASE WHEN jsonb_typeof(r.definition_snapshot->'steps')='array'
                 THEN r.definition_snapshot->'steps' ELSE '[]'::jsonb END) AS x(step)
