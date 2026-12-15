@@ -259,7 +259,7 @@ for arm in approve; do
         as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
             NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
             S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P \
-            S2_TARGET_RECOMMENDATION_CHAIN=1 S2_SCHEDULED_SAVE_ONLY=1 M1_TEST_REF="$GITHUB_REF" M1_TEST_RUNNER="$RUNNER_ENVIRONMENT" \
+            S2_TARGET_RECOMMENDATION_CHAIN=1 S2_COHORT_READ_ONLY=1 M1_TEST_REF="$GITHUB_REF" M1_TEST_RUNNER="$RUNNER_ENVIRONMENT" \
             S2_P_ARM="$arm" S2_P_SCHEDULER=1 OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
             S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
             S2_EVIDENCE="$scratch/home/case-P-$arm.json" \
@@ -283,14 +283,14 @@ as_fixture "$scratch/venv/bin/python" -I - "$scratch/home" "$M1_CANDIDATE" "$M1_
 from pathlib import Path
 import json,sys
 root,product,tree,egress=sys.argv[1:]
-f=Path(root)/"scheduled-save.json"
+f=Path(root)/"causal-preflight.json"
 raw=json.loads(f.read_text()) if f.is_file() else {}
-names=("pending_unapproved","goal_active","initial_scope_exact","saved_clock_valid","not_due_kept_revision",
-       "due_replan_scanned","due_replan_reported_save","persisted_new_revision","later_scope_exact",
-       "replay_kept_revision","no_provider_writes")
+names=("pending_play_bound","scope_exact","unique_play_set","comparable_rival_ranked_ahead","four_prior","no_provider_writes")
 checks={k:raw.get(k) is True for k in names}
+n=raw.get("prior_decided_samples")
 ok=all(checks.values()) and int(egress)==0
-print(json.dumps(dict(checkout=product,tree=tree,scheduled_save_only=True,checks=checks,
+print(json.dumps(dict(checkout=product,tree=tree,cohort_preflight_only=True,checks=checks,
+    prior_decided_samples=n if type(n) is int and 0<=n<=5000 else None,
     first_unproved=next((k for k,v in checks.items() if not v),None),
     denied_during_test=int(egress),passed=ok,m1_certified=False),sort_keys=True))
 sys.exit(0 if ok else 1)

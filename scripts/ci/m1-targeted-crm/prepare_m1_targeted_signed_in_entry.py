@@ -51,42 +51,21 @@ if os.environ.get("S2_TARGET_RECOMMENDATION_CHAIN") == "1":
                     has_pending_boundary=first_kind in (RUN_APPROVAL, IN_RUN_GATE))
     with open(os.path.join(os.environ["HOME"],"preapproval-review.json"),"x") as stream:
         json.dump(snapshot,stream)
-    if os.environ.get("S2_SCHEDULED_SAVE_ONLY") == "1":
-        from datetime import datetime,timedelta
+    if os.environ.get("S2_COHORT_READ_ONLY") == "1":
         from app.services import objective_capability_composer as composer
         service = _svc()
+        scoped = (service.table("workflow_runs").select("parameters")
+            .eq("org_id",requester_org).eq("id",run_id)
+            .eq("environment_id",qualification_environment_id).eq("approval_status","pending_approval")
+            .limit(2).execute().data or [])
+        play = ((scoped[0].get("parameters") or {}).get("play") or {}) if len(scoped)==1 else {}
+        selected = play.get("key") if play.get("objective_id")==oid else None
         goal = composer.load_objective(service,requester_org,oid) or {}
-        before = goal.get("plan") or {}
-        impact = before.get("estimated_impact") or {}
-        contract = (goal.get("success_metrics") or {}).get("contract") or {}
-        result = {"pending_unapproved":first_kind in (RUN_APPROVAL,IN_RUN_GATE),
-                  "goal_active":goal.get("status")=="active",
-                  "initial_scope_exact":impact.get("environmentId")==contract.get("environmentId")==qualification_environment_id}
-        try:
-            planned = datetime.fromisoformat(impact.get("planned_at") or "")
-            result["saved_clock_valid"] = planned.utcoffset() is not None
-        except (ValueError,TypeError):
-            result["saved_clock_valid"] = False
-        def read_saved():
-            item = composer.load_objective(service,requester_org,oid) or {}
-            return item.get("plan") or {}
-        if all(result.values()) and before.get("id"):
-            settled = composer.replan_due_objectives(service,settings=fixture_settings(),
-               org_id=requester_org,now=planned+composer.REPLAN_EVERY-timedelta(seconds=2))
-            result["not_due_kept_revision"] = settled.get("replanned")==0 and read_saved().get("id")==before["id"]
-            due = planned+composer.REPLAN_EVERY+timedelta(seconds=2)
-            swept = composer.replan_due_objectives(service,settings=fixture_settings(),
-               org_id=requester_org,now=due)
-            later = read_saved()
-            result["due_replan_scanned"] = swept.get("scanned",0)>0
-            result["due_replan_reported_save"] = swept.get("replanned",0)>0
-            result["persisted_new_revision"] = bool(later.get("id") and later["id"]!=before["id"])
-            result["later_scope_exact"] = (later.get("estimated_impact") or {}).get("environmentId")==qualification_environment_id
-            composer.replan_due_objectives(service,settings=fixture_settings(),
-               org_id=requester_org,now=due+timedelta(seconds=1))
-            result["replay_kept_revision"] = bool(later.get("id") and read_saved().get("id")==later["id"])
+        result = read_preflight(composer,goal=goal,org_id=requester_org,
+            environment_id=qualification_environment_id,play=selected,settings=fixture_settings())
+        result["pending_play_bound"] = bool(selected)
         result["no_provider_writes"] = not _acme_writes(OBJECTIVE["submitted_at"])
-        with open(os.path.join(os.environ["HOME"],"scheduled-save.json"),"x") as stream:
+        with open(os.path.join(os.environ["HOME"],"causal-preflight.json"),"x") as stream:
             json.dump(result,stream)
         raise SystemExit(0)
     if os.environ.get("S2_PREFLIGHT_REVIEW_ONLY") == "1":
@@ -97,6 +76,7 @@ if os.environ.get("S2_TARGET_RECOMMENDATION_CHAIN") == "1":
     if not all(snapshot.get(key) is True for key in required):
         raise SystemExit(2)
 ''')
+    s=change_once(s,'run_id = first["id"]', "\"\"\"Read-only qualification preflight for the registered causal ranking case.\"\"\"\ndef read_preflight(composer, *, goal, org_id, environment_id, play, settings):\n    plan = goal.get(\"plan\") or {}\n    meta = plan.get(\"estimated_impact\") or {}\n    contract = (goal.get(\"success_metrics\") or {}).get(\"contract\") or {}\n    steps = plan.get(\"proposed_steps\") or []\n    metric = contract.get(\"metricKey\")\n    if not (goal.get(\"org_id\")==org_id and goal.get(\"status\")==\"active\" and plan.get(\"id\")\n            and environment_id and meta.get(\"environmentId\")==contract.get(\"environmentId\")==environment_id\n            and isinstance(metric,str) and metric):\n        return {\"scope_exact\":False}\n    names = [s.get(\"playKey\") for s in steps]\n    if not all(isinstance(k,str) and k for k in names) or len(set(names))!=len(names):\n        return {\"scope_exact\":True,\"unique_play_set\":False}\n    by_key = dict(zip(names,steps))\n    comparable = lambda row: row.get(\"status\")==\"ready\" and row.get(\"movesPrimary\") is True\n    selected = by_key.get(play) or {}\n    rival = bool(names and names[0]!=play and comparable(selected) and comparable(steps[0]))\n    actual = composer.strategy_evidence(org_id,metric,names,environment_name=\"staging\",\n                                        environment_id=environment_id,settings=settings)\n    observed = (actual.get(play) or {}).get(\"decidedSamples\")\n    count = observed if type(observed) is int and observed >= 0 else None\n    return {\"scope_exact\":True,\"unique_play_set\":True,\"comparable_rival_ranked_ahead\":rival,\n            \"prior_decided_samples\":count,\"four_prior\":count==4}\n\n" + 'run_id = first["id"]')
     compile(s,"s2_unattended.py","exec")
     return s
 
