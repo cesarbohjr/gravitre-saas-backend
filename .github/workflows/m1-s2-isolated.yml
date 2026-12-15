@@ -1,4 +1,4 @@
-name: M1 combined signed-in read-only planning
+name: M1 signed-in Goals terminal CRM coverage
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: a47b1e7e26fb99d08c72de1e24edaeef8f4d11e3
-      M1_TREE: 316f018d61d85a46207287e5074491644c84ea0b
+      M1_CANDIDATE: 60b15ab36ee036c1b88fcde90426d11b2ac0eb7d
+      M1_TREE: 76d85ff9916ef761589f6c72de0bc21355fb6082
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
