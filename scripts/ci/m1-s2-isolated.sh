@@ -266,6 +266,15 @@ deals = ds.build(AS_OF, "acme")["deals"]
 expected={str(item["id"]) for item in deals}
 from exact_batch_oracle import evaluate_batch
 report.update(evaluate_batch(snapshot,t0,expected))
+recent = [row for row in snapshot["requests"] if row["at"] >= t0 and row["tenant"] == "acme"]
+terminal_list = [row for row in recent if row["path"] == "/crm/v3/objects/deals"
+                 and row["method"] == "GET" and row["status"] == 200 and row["kind"] == "read"]
+report["provider_deal_list_reads"] = len(terminal_list)
+report["largest_provider_list_size"] = max((len(row.get("record_ids") or []) for row in terminal_list), default=0)
+report["provider_stage_metadata_reads"] = sum(row["path"] == "/crm/v3/pipelines/deals"
+                                              and row["status"] == 200 for row in recent)
+report["provider_throttles"] = sum(row["status"] == 429 for row in recent)
+
 report["expected_source_records"] = len(expected)
 report["native_batch_used"] = coverage.get("verifiedReadMode") == "native_batch"
 report["qualified_target_proposed"] = (created.get("targetProposal") or {}).get("status")=="proposal"
@@ -432,7 +441,8 @@ flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_save
        "scope_respected","no_provider_mutation","qualified_target_proposed","exact_single_batch_verified","native_batch_used")
 report={key:raw.get(key) is True for key in flags}
 for key in ("native_source_calls","listed","read","sampleLimit","expected_source_records",
-            "exact_batch_cardinality","batch_attempt_count","finding_recommendation_count"):
+             "exact_batch_cardinality","batch_attempt_count","finding_recommendation_count",
+            "provider_deal_list_reads","largest_provider_list_size","provider_stage_metadata_reads","provider_throttles"):
     value=raw.get(key)
     report[key]=value if type(value) is int and 0<=value<=1000 else None
 stages={"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate",
