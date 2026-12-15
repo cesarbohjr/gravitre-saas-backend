@@ -1,4 +1,4 @@
-name: M1 signed-in Goals terminal CRM coverage
+name: M1 signed-in Goals evidence-linked recommendations
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 60b15ab36ee036c1b88fcde90426d11b2ac0eb7d
-      M1_TREE: 76d85ff9916ef761589f6c72de0bc21355fb6082
+      M1_CANDIDATE: ed174c01a469f2851981d9fa25a7b3b1a0d61449
+      M1_TREE: 38105625098b60bf4e12a3ae914afc66a9325fe0
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-combined-goals-planning
+          name: m1-s2-finding-advice
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
