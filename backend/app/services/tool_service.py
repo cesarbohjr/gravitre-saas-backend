@@ -1323,6 +1323,29 @@ def _exec_hubspot_deals_list(ctx: ToolContext, params: dict[str, Any]) -> Normal
         object_type="deals",
         records=records,
     )
+    # Provider payload cannot assert server-verified census evidence.
+    payload.pop("planningVerifiedDeals", None)
+    records_for_planning = None
+    if ctx.planning_batch_scope is not None and max_records is None:
+        from app.connectors.hubspot_evidence import fetch_deal_planning_evidence_batch
+        from app.services.objective_execution_scope import active_environment_id
+        from app.services.planning_batch_scope import collect_deal_planning_batch
+
+        def fetch_batch(ids):
+            # Keep rate accounting for the native object and pipeline reads.
+            _enforce_tool_rate_limit(ctx, "hubspot", cid)
+            _enforce_tool_rate_limit(ctx, "hubspot", cid)
+            return fetch_deal_planning_evidence_batch(token, ids)
+
+        try:
+            records_for_planning = collect_deal_planning_batch(
+                ctx=ctx, page=data, limit=limit, resolved_connector=cid,
+                requested_connector=params.get("connector_id") or ctx.connector_id,
+                active_workspace=lambda: active_environment_id(ctx.client, ctx.org_id, ctx.environment_name),
+                fetch=fetch_batch,
+            )
+        except (HubSpotAPIError, ToolError):
+            records_for_planning = None
     if result_url:
         payload["result_url"] = result_url
     try:
@@ -1338,7 +1361,10 @@ def _exec_hubspot_deals_list(ctx: ToolContext, params: dict[str, Any]) -> Normal
         )
     except Exception:  # noqa: BLE001
         pass
-    return NormalizedResult(success=True, action="hubspot.deals.list", connector_id=cid, data=payload)
+    return NormalizedResult(
+        success=True, action="hubspot.deals.list", connector_id=cid,
+        data=payload, planning_verified_deals=records_for_planning,
+    )
 
 
 def _exec_hubspot_companies_get(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:

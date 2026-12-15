@@ -1016,6 +1016,36 @@ def search_crm_objects_all(
     return {"results": results, "total": total, "pages": pages, "truncated": truncated}
 
 
+def batch_read_deals(
+    access_token: str,
+    deal_ids: tuple[str, ...],
+    *,
+    properties: list[str],
+) -> dict[str, dict[str, Any]] | None:
+    """Bounded native read only; a partial or ambiguous response is not evidence."""
+    if (not isinstance(deal_ids,tuple) or not 1 <= len(deal_ids) <= 100
+            or any(not isinstance(key,str) or not 0 < len(key) <= 30
+                   or not key.isascii() or not key.isdecimal() or key.startswith("0") for key in deal_ids)
+            or len(set(deal_ids)) != len(deal_ids)):
+        return None
+    result = _request("POST","/crm/v3/objects/0-3/batch/read",access_token,
+                      json_body={"inputs":[{"id":key} for key in deal_ids],"properties":properties})
+    if (not isinstance(result,dict) or result.get("status")!="COMPLETE"
+            or result.get("errors") or (type(result.get("numErrors",0)) is not int or result.get("numErrors",0)!=0)
+            or not isinstance(result.get("results"),list)):
+        return None
+    exact = set(deal_ids)
+    found = {}
+    for row in result["results"]:
+        if not isinstance(row,dict) or not isinstance(row.get("id"),str) or row["id"] not in exact:
+            return None
+        key = row["id"]
+        if key in found or row.get("archived") is not False or not isinstance(row.get("properties"),dict):
+            return None
+        found[key] = row
+    return {key:found[key] for key in deal_ids} if set(found)==exact else None
+
+
 def get_crm_object(
     access_token: str,
     object_type: str,

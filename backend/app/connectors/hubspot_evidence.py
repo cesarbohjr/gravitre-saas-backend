@@ -219,12 +219,16 @@ def fetch_deal_evidence(
         raise
     if not record:
         return None
-    props = record.get("properties") or {}
     if pipelines is None:
         try:
             pipelines = hubspot.list_deal_pipelines(access_token)
         except HubSpotAPIError:
             pipelines = None
+    return _normalize_deal_evidence(record, deal_id, pipelines)
+
+
+def _normalize_deal_evidence(record, deal_id, pipelines):
+    props = record.get("properties") or {}
     stage = props.get("dealstage")
     pipeline = props.get("pipeline")
     outcome = resolve_stage_outcome(pipelines, pipeline, stage)
@@ -250,6 +254,27 @@ def fetch_deal_evidence(
         }
     )
     return ev
+
+
+def fetch_deal_planning_evidence_batch(
+    access_token: str,
+    deal_ids: tuple[str, ...],
+) -> dict[str, dict[str, Any]] | None:
+    """Planning-only record evidence, never a substitute for post-write readback."""
+    records = hubspot.batch_read_deals(access_token,deal_ids,properties=DEAL_EVIDENCE_PROPERTIES)
+    if records is None:
+        return None
+    try:
+        pipelines = hubspot.list_deal_pipelines(access_token)
+    except HubSpotAPIError:
+        pipelines = None
+    observed = {}
+    for key, record in records.items():
+        evidence = _normalize_deal_evidence(record, key, pipelines)
+        # Batch read does not verify associations. Never claim an empty set.
+        evidence.pop("associated_contact_ids",None)
+        observed[key] = evidence
+    return observed
 
 
 def fetch_contact_evidence(access_token: str, contact_id: str) -> dict[str, Any] | None:

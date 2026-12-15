@@ -5,8 +5,9 @@ says what it found. Everything this module reads comes from the metric's
 definition and verification recipe, never from provider-specific code:
 
 * the census read is the source system's catalog ``<record_type>s.list`` read action;
-* each listed record is re-read through the recipe's read action, on the same
-  governed F1 path outcome measurement uses (``invoke_compiled_read``);
+* listed records are independently re-read through Core: an eligible native
+  batch uses the same admitted read and connector; other recipes retain their
+  individual ``invoke_compiled_read`` path;
 * each record is scored with the recipe's own contribution rule for the metric
   (``evaluate_contribution``), so planning and measurement count the same way.
 
@@ -85,9 +86,19 @@ def _invoke_planning_read(ctx: Any, action: str, params: dict[str, Any]):
     return invoke_compiled_read(ctx, action, params)
 
 
-def governed_list_reader(client: Any, org_id: str, settings: Any = None, *, planning_context: Any = None) -> ListReader:
+def governed_list_reader(
+    client: Any, org_id: str, settings: Any = None, *,
+    planning_context: Any = None, batch_deadline: float | None = None,
+) -> ListReader:
     """List reads through the canonical compiled-read path (audited, rate limited)."""
     ctx = _require_planning_context(client, org_id, planning_context)
+    if batch_deadline is not None:
+        from dataclasses import replace
+        from app.services.planning_batch_scope import PlanningBatchScope
+
+        ctx = replace(ctx, planning_batch_scope=PlanningBatchScope(
+            ctx.org_id, ctx.actor_id, ctx.environment_name, ctx.planning_environment_id, batch_deadline,
+        ))
 
     def read(action: str, params: dict[str, Any]) -> dict[str, Any]:
         result = _invoke_planning_read(ctx, action, params)
@@ -95,6 +106,7 @@ def governed_list_reader(client: Any, org_id: str, settings: Any = None, *, plan
             "success": bool(result.success),
             "data": result.data if result.success else None,
             "connector": getattr(result, "connector_id", None),
+            "verified_deals": getattr(result, "planning_verified_deals", None) if result.success else None,
             "error": None if result.success else "read refused",
         }
 
@@ -313,6 +325,32 @@ def source_evidence(
         return _packet({"metricKey": metric_key}, "error", unknowns=["The source system could not be read for this plan."])
 
 
+def _supports_governed_deal_batch(action: str, recipe: Any) -> bool:
+    """Only reuse a batch where the registered read needs normalized deal evidence."""
+    return (action == "hubspot.deals.list"
+            and recipe.read_action == "hubspot.deals.get"
+            and recipe.record_id_param == "deal_id"
+            and recipe.verification_method == "crm_deal_stage_reread"
+            and recipe.read_params == {"include_evidence": True}
+            and not recipe.baseline_read)
+
+
+def _batch_evidence_reader(listed: dict[str, Any], ids: list[str]):
+    connector = listed.get("connector")
+    observations = listed.get("verified_deals")
+    if (not isinstance(connector, str) or not connector or not ids
+            or not isinstance(observations,dict) or observations.keys() != set(ids)
+            or any(not isinstance(v,dict) or v.get("system") != "hubspot"
+                   or v.get("record_type") != "deal" or v.get("record_id") != k
+                   for k,v in observations.items())):
+        return None
+    def read(_recipe, record_id, _windows):
+        evidence = observations.get(record_id)
+        return {"current": {"evidence":evidence} if evidence is not None else None,
+                "baseline": None, "connector": connector}
+    return read
+
+
 def _source_evidence(
     client: Any,
     org_id: str,
@@ -365,7 +403,11 @@ def _source_evidence(
             return _packet(source, "read_failed", unknowns=["No authorized planning read context was available."])
     deadline = time.monotonic() + time_budget_s
     native_list = list_reader is None
-    list_reader = list_reader or governed_list_reader(client, org_id, settings, planning_context=planning_context)
+    batch_enabled = native_list and record_reader is None and _supports_governed_deal_batch(action, recipe)
+    list_reader = list_reader or governed_list_reader(
+        client, org_id, settings, planning_context=planning_context,
+        batch_deadline=deadline if batch_enabled else None,
+    )
     limit = max(1, int(sample_limit))
     listed = list_reader(action, {"limit": limit})
     if not listed.get("success"):
@@ -382,7 +424,9 @@ def _source_evidence(
             "The source system returned no records, so there is no history to plan from."
         ])
 
-    record_reader = record_reader or governed_record_reader(
+    batch_reader = _batch_evidence_reader(listed, ids) if batch_enabled and complete is True else None
+    # Keep the original governed fallback and deadline; never score from unseen list rows.
+    record_reader = record_reader or batch_reader or governed_record_reader(
         client, org_id, settings, planning_context=planning_context, connector_id=listed.get("connector"))
     now = now or datetime.now(UTC)
     windows = measurement_windows(now - timedelta(days=recipe.measure_window_days), now, recipe)
@@ -497,6 +541,7 @@ def _source_evidence(
             "listed": len(rows),
             "read": len(scored),
             "sampleLimit": limit,
+            **({"verifiedReadMode": "native_batch"} if batch_reader is not None else {}),
             "complete": bool(complete) and not budget_hit and len(ids) >= len(rows) and not unread,
         },
         facts=facts,
