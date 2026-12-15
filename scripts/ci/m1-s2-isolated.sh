@@ -259,7 +259,7 @@ for arm in approve; do
         as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
             NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
             S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P \
-            S2_TARGET_RECOMMENDATION_CHAIN=1 S2_COHORT_READ_ONLY=1 M1_TEST_REF="$GITHUB_REF" M1_TEST_RUNNER="$RUNNER_ENVIRONMENT" \
+            S2_TARGET_RECOMMENDATION_CHAIN=1 M1_TEST_REF="$GITHUB_REF" M1_TEST_RUNNER="$RUNNER_ENVIRONMENT" \
             S2_P_ARM="$arm" S2_P_SCHEDULER=1 OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
             S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
             S2_EVIDENCE="$scratch/home/case-P-$arm.json" \
@@ -278,20 +278,32 @@ test "$end" -ge "$start"
 test "$end_dns" -ge "$after_seed_dns"
 test "$after_seed_dns" -ge "$before_seed_dns"
 kill -0 "$proxy_pid"
-phase=reduce_joined_evidence
+phase=reduce_historical_case
 as_fixture "$scratch/venv/bin/python" -I - "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$((end-start))" > "$out/result.json" <<'PY_JOIN'
 from pathlib import Path
 import json,sys
 root,product,tree,egress=sys.argv[1:]
-f=Path(root)/"causal-preflight.json"
-raw=json.loads(f.read_text()) if f.is_file() else {}
-names=("pending_play_bound","scope_exact","unique_play_set","comparable_rival_ranked_ahead","four_prior","no_provider_writes")
-checks={k:raw.get(k) is True for k in names}
-n=raw.get("prior_decided_samples")
-ok=all(checks.values()) and int(egress)==0
-print(json.dumps(dict(checkout=product,tree=tree,cohort_preflight_only=True,checks=checks,
-    prior_decided_samples=n if type(n) is int and 0<=n<=5000 else None,
-    first_unproved=next((k for k,v in checks.items() if not v),None),
-    denied_during_test=int(egress),passed=ok,m1_certified=False),sort_keys=True))
-sys.exit(0 if ok else 1)
+base=Path(root)
+f=base/"case-P-approve.json"
+report=json.loads(f.read_text()) if f.is_file() else {}
+checkpoint=base/"preapproval-review.json"
+before=json.loads(checkpoint.read_text()) if checkpoint.is_file() else {}
+pre={k:before.get(k) is True for k in ("has_pending_boundary","no_provider_writes","review_invoked","route_resolved",
+           "scoped_inputs_loaded","shortlist_reached_model","single_option",
+           "moderated_response","attestation_requested","attestation_committed")}
+pre_ok=all(pre.values())
+arm=report.get("positive_arm") or {}
+if not isinstance(arm, dict):
+    arm={}
+m=arm.get("measurement") or {}
+checks={key:m.get(key) is True for key in ("product_ticks_completed","same_action_and_receipt",
+    "independent_provider_read","original_recommendation_readback","no_provider_writes","no_duplicate_credit")}
+d=m.get("lineage_diagnostics")
+lineage_diagnostics={key:d.get(key) is True for key in ["receipt_lookup_returned_id","sole_actioned_and_success","actioned_has_recommendation","verified_has_recommendation","actioned_has_policy_basis","verified_has_policy_basis","actioned_matches_lookup","verified_matches_lookup"]} if isinstance(d,dict) else {}
+passed=bool(pre_ok and arm.get("pass") is True and arm.get("provider_mutations")==1 and arm.get("receipt_count")==1 and all(checks.values()) and int(egress)==0)
+print(json.dumps(dict(checkout=product,tree=tree,joined_attestation_probe=checks,preapproval_checks=pre,lineage_diagnostics=lineage_diagnostics,
+    first_unproved=next((k for k,v in {**pre,**checks}.items() if not v),None),passed=passed,
+    historical_slot=1,ranking_not_run=True,m1_certified=False,denied_during_test=int(egress)),sort_keys=True))
+sys.exit(0 if passed else 1)
 PY_JOIN
+

@@ -5,7 +5,27 @@ import sys
 from prepare_m1_targeted_replan import prepare
 from prepare_m1_targeted_signed_in_entry import adapt_driver, adapt_model
 
+PIN_HISTORICAL_SOURCE="5fc9bee5f8cf333e77fa08469185c62001f8cf4c02ff4f4457a186d8383e618f"
 root=Path(sys.argv[1])
+# Only input records differ; leave the original checked-out fixture unchanged.
+prior = root/"s2_crm_dataset_p.py"
+prior_raw=prior.read_bytes()
+if hashlib.sha256(prior_raw).hexdigest()!=PIN_HISTORICAL_SOURCE:
+    raise ValueError("wrong original Case P dataset")
+prior_source=prior_raw.decode()
+for old,new in (
+    ('CONTACT_ID = "9300001"','CONTACT_ID = "9310001"'),
+    ('MEETING_ID = "9400001"','MEETING_ID = "9410001"'),
+    ('MEETING_TITLE = "SYNTHETIC Northwind Logistics discovery call"','MEETING_TITLE = "SYNTHETIC discovery meeting cohort 1"'),
+    ('MEETING_DAYS_AGO = 2','MEETING_DAYS_AGO = 4'),
+    ('SCHEMA = "gravitre.m1.s2.crm-fixture.case-p/v1"','SCHEMA = "gravitre.m1.s2.crm-fixture.history-1/v1"'),
+):
+    if prior_source.count(old)!=1:
+        raise ValueError("unexpected historical input seam")
+    prior_source=prior_source.replace(old,new,1)
+compile(prior_source,str(prior),"exec")
+prior.write_text(prior_source)
+
 driver=root/"s2_unattended.py"
 model=root/"s2_stand_in_model.py"
 hook=root/"s2_case_p_scheduler.py"
