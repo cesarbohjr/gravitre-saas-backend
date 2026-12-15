@@ -25,7 +25,9 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-SCHEMA = "gravitre.m1.s2.crm-fixture/v1"
+# Separate qualification-only variant of v1; no historical fixture or amount changes.
+SCHEMA = "gravitre.m1.s2.crm-fixture/v2-unit-qualified"
+DECLARED_DEAL_CURRENCY = "CAD"
 BUCKETS = {"B1": (61, 90), "B2": (31, 60), "B3": (1, 30)}
 CLOSED = {"B1": (8, 17), "B2": (6, 18), "B3": (4, 18)}          # (won, lost) per bucket
 SQL_LEADS = {"B1": 30, "B2": 38, "B3": 48}
@@ -110,6 +112,7 @@ def build(as_of: datetime, tenant: str = "acme") -> dict[str, Any]:
         closed = d["dealstage"] in ("closedwon", "closedlost")
         props = {
             "dealname": f"SYNTHETIC deal {d['id']}", "amount": str(d["amount"]), "dealstage": d["dealstage"],
+            "deal_currency_code": DECLARED_DEAL_CURRENCY,
             "pipeline": "default", "createdate": _iso(as_of, d["createdate"]),
             "closedate": _iso(as_of, d["closedate"]), "notes_last_updated": _iso(as_of, d["activity"]),
             "hs_lastmodifieddate": _iso(as_of, d["activity"]),
@@ -165,7 +168,8 @@ def truth(tenant: str = "acme") -> dict[str, Any]:
 
 
 def dataset_sha256(tenant: str = "acme") -> str:
-    canon = json.dumps({"schema": SCHEMA, "tenant": tenant, "rows": _rows(tenant), "pipeline": PIPELINE,
+    canon = json.dumps({"schema": SCHEMA, "declared_deal_currency": DECLARED_DEAL_CURRENCY,
+                        "tenant": tenant, "rows": _rows(tenant), "pipeline": PIPELINE,
                         "market": MARKET_FACTS}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canon.encode()).hexdigest()
 
@@ -174,6 +178,7 @@ def manifest(as_of: datetime, tenant: str = "acme") -> dict[str, Any]:
     body = {"schema": SCHEMA, "label": "SYNTHETIC planted-truth fixture; disposable stack only",
             "tenant": tenant, "as_of": as_of.astimezone(timezone.utc).date().isoformat(),
             "dataset_sha256": dataset_sha256(tenant), "truth": truth(tenant),
+            "declared_deal_currency": DECLARED_DEAL_CURRENCY,
             "allowed_write_class": {"object": "tasks", "operation": "create", "requires_approval": True},
             "market_source": {"kind": "synthetic stand-in", "facts": [f["id"] for f in MARKET_FACTS]}}
     body["manifest_sha256"] = hashlib.sha256(
