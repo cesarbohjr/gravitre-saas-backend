@@ -1,4 +1,4 @@
-name: M1 Core Nexus shortlist and scoped reader contract
+name: M1 Core Nexus clean-workspace selector behavior
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 120027e559d8b154fdc0147d794f160033291964
-      M1_TREE: 08f3732454f311cd84ca7fe27b2c3b47bb43b33c
+      M1_CANDIDATE: 75b62318523d76d398bf79b4027b252bf38938a4
+      M1_TREE: 1825098e5851e8e6bc92ebbc731d689b0209dcb6
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-core-nexus-contract-repair
+          name: m1-core-nexus-cold-selector
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7

@@ -354,18 +354,27 @@ except APIError as e:
 except Exception:
     report["scoped_model_state"] = "unavailable"
 save()
-if shortlist is not None and report["scoped_model_state"] == "available":
-    _, choice = asyncio.run(ModelSelector(get_settings()).select_scoped_llm_with_decision(
-        target.org_id,classification,scope))
-    report["qualifying_model_selected"] = bool(
-        choice and choice.scope.org_id == target.org_id and choice.environment_id == target.environment_id
-        and choice.scope.environment == target.environment and choice.scope.policy_version == scope.policy_version
-        and choice.scope.segment_key == segment and choice.requested_model
-    )
-# This checkpoint qualifies contracts only. A fresh workspace has no prior evidence.
-# Successfully reading zero rows is distinct from proving an adaptive selection.
+# Check the actual selector on a new, empty scope. A default is safe;
+# an invented PlannerDecision is not. Observe its own bounded diagnostic.
+from unittest import TestCase
 report["scoped_reader_contract_ok"] = report["scoped_model_state"] == "empty"
-passed = bool(shortlist and report["scoped_reader_contract_ok"])
+report["native_selector_healthy_cold_start"] = False
+report["native_selector_emitted_decision"] = False
+save()
+if shortlist and report["scoped_reader_contract_ok"]:
+    try:
+        with TestCase().assertLogs("app.services.nexus_scoped_llm_reader",level="DEBUG") as logs:
+            selection, choice = asyncio.run(ModelSelector(get_settings()).select_scoped_llm_with_decision(
+                target.org_id,classification,scope))
+        report["native_selector_emitted_decision"] = choice is not None
+        report["native_selector_healthy_cold_start"] = (
+            choice is None and isinstance(selection,dict) and bool(selection.get("llm_model")) and
+            any(message.endswith("evidence_state=empty") for message in logs.output) and
+            not any("unavailable" in message or "evidence_state=invalid" in message for message in logs.output)
+        )
+    except (AssertionError, ValueError):
+        pass
+passed = bool(shortlist and report["scoped_reader_contract_ok"] and report["native_selector_healthy_cold_start"])
 report["stage"] = "reviewer_contracts_ready" if passed else "reviewer_inputs"
 save()
 sys.exit(0 if passed else 3)
@@ -520,7 +529,7 @@ p = Path(src)
 raw = json.loads(p.read_text()) if p.is_file() else {}
 flags = ("signed_in","fixture_entitlement_granted","node_staging_refused","workspace_created","workspace_readback","owner_scope_eligible","outside_scope_denied",
          "connector_oauth_completed","connector_persisted_staging_only","objective_saved","native_pending_reviewer_called",
-         "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval","shortlist_ready","selected_play_resolved","scoped_reader_contract_ok")
+         "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval","shortlist_ready","selected_play_resolved","scoped_reader_contract_ok","native_selector_healthy_cold_start")
 report = {key:raw.get(key) is True for key in flags}
 for label in ("reviewer_callback_count","same_run_callback_count"):
     val=raw.get(label)
@@ -536,6 +545,7 @@ report["shortlist_counts"] = {k:counts.get(k) if type(counts.get(k)) is int and 
                              for k in ("ready_runnable", "mapped_writes", "eligible_options")}
 report["shortlist_counts"]["selected_matches"] = counts.get("selected_matches") is True
 report["qualifying_model_selected"] = raw.get("qualifying_model_selected") is True
+report["native_selector_emitted_decision"] = raw.get("native_selector_emitted_decision") is True
 report["sql_scoped_reader_contract_verified"] = True
 report["recorded_consent_verified"] = False
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
@@ -544,6 +554,7 @@ report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_b
               m1_certified=False, signed_in_approval_journey_run=False,
               approved_write_attempted=False, attestation_verified=False)
 report["passed"] = (all(report[k] for k in flags) and status == "0" and denied == "0"
+                    and not report["native_selector_emitted_decision"]
                     and report["stage"] == "reviewer_contracts_ready")
 print(json.dumps(report,sort_keys=True,indent=2))
 sys.exit(not report["passed"])
