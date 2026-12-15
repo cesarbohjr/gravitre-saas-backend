@@ -144,6 +144,7 @@ sudo install -m 600 -o "$service" "$stack/config/local.json" "$scratch/home/conf
 # Copy only the approved scripts (no credentials or source config), with runner-owned read-only bits.
 install -m 644 "$work/scripts/ci/m1-s2-evidence.py" "$scratch/m1-s2-evidence.py"
 install -m 644 "$work/scripts/ci/m1-isolated-evidence.py" "$scratch/m1-isolated-evidence.py"
+phase=preflight_local_attestor
 bash "$helper/setup_m1_local_attestor.sh" "$stack" "$scratch"
 phase=egress_preflight
 

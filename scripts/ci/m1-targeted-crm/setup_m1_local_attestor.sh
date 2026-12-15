@@ -19,7 +19,7 @@ case "$ctx" in default|setup-docker-action) ;; *) exit 2 ;; esac
 [[ "${DOCKER_HOST:-unix:///var/run/docker.sock}" =~ ^unix:///[^[:space:]]+$ ]]
 [[ "$(docker inspect --format '{{.Name}} {{.State.Running}}' supabase_db_stack)" == "/supabase_db_stack true" ]]
 dst="$scratch/home/nexus-attestor-password"
-test ! -e "$dst"
+sudo -u m1fixture test ! -e "$dst"
 secret=$(python -c 'import secrets; print(secrets.token_hex(32))')
 [[ "$secret" =~ ^[0-9a-f]{64}$ ]]
 trap 'unset secret' EXIT
@@ -32,6 +32,6 @@ test "$(docker exec supabase_db_stack psql -XqAtw -h /var/run/postgresql -U post
        and not pg_has_role('m1_fixture_nexus_attestor','service_role','MEMBER')
        and not has_table_privilege('m1_fixture_nexus_attestor','public.model_calls','INSERT')")" = t
 printf '%s\n' "$secret" | sudo -u m1fixture sh -c 'umask 077; cat >"$1"' _ "$dst"
-test "$(stat -c %a "$dst")" = 600
+test "$(sudo -u m1fixture stat -c '%a:%U' "$dst")" = 600:m1fixture
 unset secret
 
