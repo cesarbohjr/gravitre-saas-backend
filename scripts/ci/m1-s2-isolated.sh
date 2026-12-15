@@ -218,6 +218,16 @@ report["connector_persisted_staging_only"] = (
 save()
 if not report["connector_persisted_staging_only"]:
     sys.exit(3)
+from app.services import objective_source_evidence as original_source
+real_source = original_source.source_evidence
+packets = []
+def record_real_source(*args, **kwargs):
+    result = real_source(*args, **kwargs)
+    if (len(args) >= 3 and args[1] == requester_org and args[2] == "won_revenue"
+            and getattr(kwargs.get("planning_context"), "planning_environment_id", None) == env_id):
+        packets.append(result)
+    return result
+original_source.source_evidence = record_real_source
 report.update(stage="install_and_submit_objective", objective_saved=False,
               native_pending_reviewer_called=False, same_scope_at_native_consumer=False,
               exact_registered_pending_step=False, approval_request_seen=False,
@@ -239,40 +249,41 @@ assert tail.count('oid = created.get("objectiveId")') == 1
 tail = tail.replace('oid = created.get("objectiveId")',
                     'oid = created.get("objectiveId")\nreport.update(stage="await_exact_pending_step", objective_saved=bool(oid))\nsave()')
 s += tail + r'''
-report["stage"] = "readiness_read"
+report["stage"] = "registered_corpus_read"
 report["objective_saved"] = bool(oid)
-if not oid:
-    save()
-    sys.exit(3)
-from app.services.objective_capability_composer import load_objective
-persisted = load_objective(c,requester_org,oid)
-revision = ((persisted or {}).get("plan") or {}).get("id")
-route=f"/api/goals/objectives/{oid}/execution-readiness"
-owned=http.get(route, headers=requester)
-other_org=http.get(route, headers={**other,"x-environment":"staging"})
-wrong_environment=http.get(route, headers={**requester,"x-environment":"production"})
-auth_missing=http.get(route)
-body=owned.json() if owned.status_code==200 else {}
-rows=body.get("steps")
-allowed_steps={"not_started","needs_setup","needs_action_mode","runnable"}
-report["same_saved_revision"] = bool(revision) and body.get("revisionId")==revision and body.get("objectiveId")==oid
-report["owned_header_no_store"] = owned.headers.get("Cache-Control")=="private, no-store"
-report["only_public_fields"] = (set(body)=={"objectiveId","revisionId","status","steps"} and isinstance(rows,list)
-    and all(isinstance(row,dict) and set(row)=={"playKey","state"} and isinstance(row["playKey"],str)
-            and row["state"] in allowed_steps for row in rows))
-report["separate_tenant_denied"] = other_org.status_code in (403,404) and "steps" not in other_org.json()
-report["wrong_workspace_denied"] = wrong_environment.status_code in (403,404) and "steps" not in wrong_environment.json()
-report["unauthenticated_denied"] = auth_missing.status_code in (401,403)
-report["no_provider_mutation"] = not any(r.get("at",0)>=OBJECTIVE["submitted_at"] for r in state.snapshot()["writes"])
+report["exact_statement"] = STATEMENT == "Increase sales next month"
+report["canonical_fixture"] = CASE == "N"
 report["no_continuation_requested"] = CONTINUATION is None
-report["actual_ready_step"] = body.get("status")=="available" and isinstance(rows,list) and any(
-    isinstance(row,dict) and row.get("state")=="runnable" for row in rows)
-report["readiness_http"] = owned.status_code
-flags=("same_saved_revision","owned_header_no_store","only_public_fields","separate_tenant_denied",
-       "wrong_workspace_denied","unauthenticated_denied","no_provider_mutation","no_continuation_requested","actual_ready_step")
-report["stage"] = "readiness_verified" if all(report.get(k) is True for k in flags) else "readiness_read"
+coverage = packets[0].get("coverage", {}) if len(packets) == 1 and isinstance(packets[0],dict) else {}
+report["native_source_calls"] = len(packets)
+report["census_complete"] = coverage.get("complete") is True
+for count in ("listed","read","sampleLimit"):
+    val=coverage.get(count)
+    report[count] = val if type(val) is int and 0 <= val <= 1000 else None
+snapshot=state.snapshot()
+t0=OBJECTIVE["submitted_at"]
+deals = ds.build(AS_OF, "acme")["deals"]
+expected={str(item["id"]) for item in deals}
+reads=[req for req in snapshot["requests"] if req.get("at",0) >= t0 and req.get("kind")=="read"]
+deal_reads=[r for r in reads if r.get("tenant")=="acme" and r.get("object_type")=="deals"
+            and r.get("method")=="GET" and r.get("status")==200
+            and "/crm/v3/objects/deals/" in (r.get("path") or "")]
+verified_ids={str(v) for r in deal_reads for v in (r.get("record_ids") or [])}
+report["expected_source_records"] = len(expected)
+report["individually_read_source_records"] = len(verified_ids)
+report["same_fixture_records"] = bool(expected) and expected == verified_ids
+report["scope_respected"] = all(r.get("tenant") in (None,"acme") and not r.get("cross_tenant") for r in reads)
+report["no_provider_mutation"] = not any(r.get("at",0)>=t0 for r in snapshot["writes"])
+report["qualified_target_proposed"] = (created.get("targetProposal") or {}).get("status")=="proposal"
+findings=created.get("findingRecommendations")
+report["finding_recommendation_count"] = len(findings) if isinstance(findings,list) else 0
+checks=("objective_saved","exact_statement","canonical_fixture","no_continuation_requested","census_complete",
+        "same_fixture_records","scope_respected","no_provider_mutation")
+report["stage"]="registered_corpus_read_verified" if (
+    all(report.get(key) is True for key in checks) and report["listed"]==report["read"]==len(expected)
+) else "registered_corpus_read"
 save()
-sys.exit(0 if report["stage"]=="readiness_verified" else 3)
+sys.exit(0 if report["stage"]=="registered_corpus_read_verified" else 3)
 '''
 
 compile(s, str(driver), "exec")
@@ -407,7 +418,7 @@ status=0
     cd "$scratch/src/backend"
     as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
         NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P S2_P_ARM=approve \
+        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=N \
         OBJECTIVE_INITIAL_CONTINUATION_ENABLED=false S2_CONTINUATION= S2_OBSERVE_SECONDS=90 \
         S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
         S2_EVIDENCE="$scratch/home/staging-checkpoint.json" \
@@ -422,19 +433,21 @@ from pathlib import Path
 src,commit,tree,status,denied = sys.argv[1:]
 p = Path(src)
 raw = json.loads(p.read_text()) if p.is_file() else {}
-flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_saved",
-       "same_saved_revision","owned_header_no_store","only_public_fields","separate_tenant_denied",
-       "wrong_workspace_denied","unauthenticated_denied","no_provider_mutation","no_continuation_requested","actual_ready_step")
+flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_saved","exact_statement",
+       "canonical_fixture","no_continuation_requested","census_complete","same_fixture_records",
+       "scope_respected","no_provider_mutation","qualified_target_proposed")
 report={key:raw.get(key) is True for key in flags}
+for key in ("native_source_calls","listed","read","sampleLimit","expected_source_records",
+            "individually_read_source_records","finding_recommendation_count"):
+    value=raw.get(key)
+    report[key]=value if type(value) is int and 0<=value<=1000 else None
 stages={"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate",
         "connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step",
-        "readiness_read","readiness_verified"}
-code=raw.get("readiness_http")
+        "registered_corpus_read","registered_corpus_read_verified"}
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
-              readiness_http=code if type(code) is int and 100<=code<=599 else None,
               checkout=commit,tree=tree,runner_exit=int(status),blocked_egress_delta=int(denied),
-              m1_certified=False,front_browser_qualified=False)
-report["passed"]=all(report[key] for key in flags) and status=="0" and denied=="0"
+              m1_certified=False,registered_research_p1_p4_qualified=False)
+report["passed"]=all(report[key] for key in flags if key!="qualified_target_proposed") and status=="0" and denied=="0"
 print(json.dumps(report,sort_keys=True,indent=2))
 sys.exit(not report["passed"])
 PY_RESULT
