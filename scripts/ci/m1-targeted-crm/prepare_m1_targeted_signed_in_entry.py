@@ -51,6 +51,44 @@ if os.environ.get("S2_TARGET_RECOMMENDATION_CHAIN") == "1":
                     has_pending_boundary=first_kind in (RUN_APPROVAL, IN_RUN_GATE))
     with open(os.path.join(os.environ["HOME"],"preapproval-review.json"),"x") as stream:
         json.dump(snapshot,stream)
+    if os.environ.get("S2_SCHEDULED_SAVE_ONLY") == "1":
+        from datetime import datetime,timedelta
+        from app.services import objective_capability_composer as composer
+        service = _svc()
+        goal = composer.load_objective(service,requester_org,oid) or {}
+        before = goal.get("plan") or {}
+        impact = before.get("estimated_impact") or {}
+        contract = (goal.get("success_metrics") or {}).get("contract") or {}
+        result = {"pending_unapproved":first_kind in (RUN_APPROVAL,IN_RUN_GATE),
+                  "goal_active":goal.get("status")=="active",
+                  "initial_scope_exact":impact.get("environmentId")==contract.get("environmentId")==qualification_environment_id}
+        try:
+            planned = datetime.fromisoformat(impact.get("planned_at") or "")
+            result["saved_clock_valid"] = planned.utcoffset() is not None
+        except (ValueError,TypeError):
+            result["saved_clock_valid"] = False
+        def read_saved():
+            item = composer.load_objective(service,requester_org,oid) or {}
+            return item.get("plan") or {}
+        if all(result.values()) and before.get("id"):
+            settled = composer.replan_due_objectives(service,settings=fixture_settings(),
+               org_id=requester_org,now=planned+composer.REPLAN_EVERY-timedelta(seconds=2))
+            result["not_due_kept_revision"] = settled.get("replanned")==0 and read_saved().get("id")==before["id"]
+            due = planned+composer.REPLAN_EVERY+timedelta(seconds=2)
+            swept = composer.replan_due_objectives(service,settings=fixture_settings(),
+               org_id=requester_org,now=due)
+            later = read_saved()
+            result["due_replan_scanned"] = swept.get("scanned",0)>0
+            result["due_replan_reported_save"] = swept.get("replanned",0)>0
+            result["persisted_new_revision"] = bool(later.get("id") and later["id"]!=before["id"])
+            result["later_scope_exact"] = (later.get("estimated_impact") or {}).get("environmentId")==qualification_environment_id
+            composer.replan_due_objectives(service,settings=fixture_settings(),
+               org_id=requester_org,now=due+timedelta(seconds=1))
+            result["replay_kept_revision"] = bool(later.get("id") and read_saved().get("id")==later["id"])
+        result["no_provider_writes"] = not _acme_writes(OBJECTIVE["submitted_at"])
+        with open(os.path.join(os.environ["HOME"],"scheduled-save.json"),"x") as stream:
+            json.dump(result,stream)
+        raise SystemExit(0)
     if os.environ.get("S2_PREFLIGHT_REVIEW_ONLY") == "1":
         raise SystemExit(0)
     required=("has_pending_boundary","no_provider_writes","review_invoked","route_resolved",
