@@ -125,7 +125,7 @@ git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -
 helper="$work/scripts/ci/m1-targeted-crm"
 fixdir="$scratch/src/docs/delivery/m1-scenario-s2/fixture"
 python "$helper/prepare_m1_targeted_carrier.py" "$fixdir"
-for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fixture_staging_scope.py prepare_serial_driver.py goal_submission_boundary.py fixture_history_scope.py observe_history.py cohort_inputs.py pending_history.py; do
+for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fixture_staging_scope.py prepare_serial_driver.py verified_play_installation.py goal_submission_boundary.py fixture_history_scope.py observe_history.py cohort_inputs.py pending_history.py; do
     install -m 644 "$helper/$file" "$fixdir/$file"
 done
 # Supply immutable source identity to the driver without copying Git credentials/config.
@@ -350,6 +350,18 @@ handoff=dict(http_status=status if type(status) is int and 100<=status<=599 else
     audit_verdict=audit if isinstance(audit,str) and audit in {"disabled","member_no_longer_eligible","started","not_started","refused","failed"} else None,
     audit_started_count=count if type(count) is int and 0<=count<=50 else None)
 checks["historical_metric_and_period_bound"]=handoff["goal_saved"] and handoff["metric_matches"] and handoff["target_period_matches"]
+try:
+    with (base/"history-preflight-2.json").open() as marker:
+        observed=json.loads(marker.read(2048))
+except (OSError,ValueError):
+    observed=[]
+keys={"meeting-to-opportunity","pipeline-progression","deal-risk-review","forecast-hygiene",
+      "meeting-next-step-coach","stalled-deal-recovery"}
+codes={"missing_active_definition","not_ready","no_bound_workflow","approval_required",
+       "not_authorized_mode","objective_inputs_required","objective_evidence_read_required","other_refusal"}
+handoff["start_refusals"]=[{"play":v["play"],"reason":v["reason"]}
+    for v in observed[:8] if isinstance(v,dict) and isinstance(v.get("play"),str)
+    and v["play"] in keys and isinstance(v.get("reason"),str) and v["reason"] in codes] if isinstance(observed,list) else []
 ok=all(checks.values()) and first is None and int(egress)==0 and driver_exit==0
 print(json.dumps(dict(checkout=product,tree=tree,two_case_serial_only=True,checks=checks,
     slots=slots,handoff=handoff,approval_probe_only=False,first_unproved_slot=first,diagnostic_class=exc if isinstance(exc,str) and exc in status_codes else None,

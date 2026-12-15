@@ -20,6 +20,16 @@ def duplicate_scope_refused(status, body):
 def prepare(driver, *, limit=2):
     if type(limit) is not int or limit != 2 or driver.count(START)!=1 or driver.count(END)!=1:
         raise ValueError("unexpected serial cohort source")
+    boundary='        r = http.put(f"/api/plays/{key}/installation", headers=requester,'
+    if driver.count(boundary)!=1:
+        raise ValueError("setup action-mode seam changed")
+    driver=driver.replace(boundary,'''        if P_JOURNEY and os.environ.get("S2_SERIAL_HISTORY") == "1" and TARGET_MODE=="ACT WITH APPROVAL":
+            from verified_play_installation import allow_action_mode
+            binding_response=http.get(f"/api/plays/{key}/workflow-bindings",headers=requester)
+            if not binding_response.is_success or not allow_action_mode(binding_response.json()):
+                not_earned.append(key)
+                continue
+'''+boundary,1)
     i=driver.index(START); j=driver.index(END)
     case=driver[i:j]+'''    if not local_pass:
         raise RuntimeError("historic write verification failed")
@@ -32,9 +42,16 @@ def prepare(driver, *, limit=2):
     fn="def _awaiting(body):"
     restricted = '''def _awaiting(body):
     from pending_history import pending_workflow
-    revision = (progress or {}).get("revisionId")
-    if not revision:
+    from uuid import UUID
+    created_revision = (created or {}).get("revisionId")
+    visible_revision = (progress or {}).get("revisionId")
+    if not visible_revision:
         return []
+    if not isinstance(created_revision,str) or created_revision != visible_revision:
+        raise RuntimeError("approval observation differs from submitted revision")
+    if str(UUID(created_revision)) != created_revision or not UUID(created_revision).int:
+        raise RuntimeError("approval observation requires a canonical revision")
+    revision = created_revision
     from supabase import create_client as _read_client
     scoped_run = pending_workflow(_read_client(base, config["SERVICE_ROLE_KEY"]),org=requester_org,environment=qualification_environment_id,
         objective=oid,revision=revision,play="meeting-to-opportunity",workflow_id=next(iter(P_WORKFLOW_IDS)))
@@ -153,6 +170,29 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                         raise RuntimeError("duplicate objective policy check failed")
                     # Historical synthetic case only; the registered final prompt stays verbatim.
                     ns["STATEMENT"]="Increase opportunities next quarter"
+                    from app.routers import plays as fixture_plays
+                    from verified_play_installation import categorize_start_error
+                    from fastapi import HTTPException
+                    original_preflight=fixture_plays.play_start_preflight
+                    allowed_plays={"meeting-to-opportunity","pipeline-progression","deal-risk-review",
+                                   "forecast-hygiene","meeting-next-step-coach","stalled-deal-recovery"}
+                    refusal_trace=[]
+                    def _wrapped_preflight(*args,**kwargs):
+                        try:
+                            return original_preflight(*args,**kwargs)
+                        except HTTPException as error:
+                            key=getattr(kwargs.get("play"),"key",None)
+                            if (kwargs.get("org_id")==requester_org and kwargs.get("environment_name")=="staging"
+                                and key in allowed_plays):
+                                event={"play":key,"reason":categorize_start_error(error.detail)}
+                                if event not in refusal_trace and len(refusal_trace)<8:
+                                    refusal_trace.append(event)
+                                    dest=os.path.join(os.environ["HOME"],"history-preflight-2.json")
+                                    with open(dest+".tmp","w") as fp:
+                                        json.dump(refusal_trace,fp)
+                                    os.replace(dest+".tmp",dest)
+                            raise
+                    fixture_plays.play_start_preflight=_wrapped_preflight
                 for name in ("OBJECTIVE","OBSERVED","RESEARCH","PLAN","SAFETY_EXTRA","SET_ASIDE_MARKS","ANSWER","APPROVALS","GATE"):
                     ns[name]=dict(globals().get(name) or {})
                 try:
@@ -172,6 +212,8 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                 history[slot]=claim
                 _note_stage("verified")
             finally:
+                if slot==2 and "original_preflight" in globals():
+                    fixture_plays.play_start_preflight=original_preflight
                 _fixture_module.CONTACT_ID,_fixture_module.MEETING_ID,_fixture_module.MEETING_TITLE=original
     with open(os.path.join(os.environ["HOME"],"serial-history.json"),"x") as fh:
         json.dump({"observed_slots":len(history),"same_scope":all(p["scope"]==candidate_scope for p in history.values()),
