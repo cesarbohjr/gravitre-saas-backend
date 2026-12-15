@@ -276,6 +276,7 @@ if first and len(same_run_targets) == 1:
             and frozen[0].get("run_hash") == target.run_hash
             and frozen[0].get("status") == "pending_approval" and frozen[0].get("approval_status") == "pending_approval",
         "same_declared_action": len(exact) == 1 and (exact[0].get("config") or {}).get("action") == target.action_key,
+        "concrete_review_action": bool(target.action_key and not target.action_key.startswith("capability.")),
     }
     report["exact_registered_pending_step"] = all(checks.values())
 safe = all(report[key] for key in ("objective_saved","native_pending_reviewer_called",
@@ -441,7 +442,7 @@ for label in ("reviewer_callback_count","same_run_callback_count"):
     report[label]=val if type(val) is int and 0 <= val <= 100 else None
 observed_checks = raw.get("pending_link_checks") if isinstance(raw.get("pending_link_checks"),dict) else {}
 report["pending_link_checks"] = {k: observed_checks.get(k) is True for k in
-    ("same_objective","same_staging_workspace","same_pending_step","same_frozen_run","same_declared_action")}
+    ("same_objective","same_staging_workspace","same_pending_step","same_frozen_run","same_declared_action","concrete_review_action")}
 stages = {"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step","check_pending_link","ready_for_attestation"}
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
               workspace_http=raw.get("workspace_http") if type(raw.get("workspace_http")) is int else None,
