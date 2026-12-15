@@ -1,0 +1,87 @@
+"""Build serial history from the already-qualified signed-in Case P driver."""
+import ast
+from pathlib import Path
+
+START='OBJECTIVE["submitted_at"] = time.time()'
+END='    finish("Case P disposable signed-in arm", 0 if local_pass else 2)'
+
+def prepare(driver, *, limit=2):
+    if type(limit) is not int or limit not in (2,4) or driver.count(START)!=1 or driver.count(END)!=1:
+        raise ValueError("unexpected serial cohort source")
+    i=driver.index(START); j=driver.index(END)
+    case=driver[i:j]+'''    if not local_pass:
+        raise RuntimeError("historic write verification failed")
+    matched=P_RESULT.get("measurement") or {}
+    required=("product_ticks_completed","independent_provider_read","same_action_and_receipt",
+              "original_recommendation_readback","no_duplicate_credit","no_provider_writes")
+    if not all(matched.get(k) is True for k in required):
+        raise RuntimeError("historic outcome proof failed")
+'''
+    fn="def _awaiting(body):"
+    restricted = '''def _awaiting(body):
+    from pending_history import pending_workflow
+    revision = (progress or {}).get("revisionId")
+    if not revision:
+        return []
+    from supabase import create_client as _read_client
+    scoped_run = pending_workflow(_read_client(base, config["SERVICE_ROLE_KEY"]),org=requester_org,environment=qualification_environment_id,
+        objective=oid,revision=revision,play="meeting-to-opportunity",workflow_id=next(iter(P_WORKFLOW_IDS)))
+    if scoped_run is None:
+        return []
+    return [r for r in ((body or {}).get("runs") or [])
+            if r.get("id")==scoped_run["id"] and (r.get("status") in ("awaiting_approval","pending_approval")
+                or r.get("approval_status") in ("pending","awaiting","required"))]
+
+def _unscoped_awaiting(body):'''
+    if case.count(fn)!=1 or case.count('"preapproval-review.json"')!=1:
+        raise ValueError("missing exact signed-in or preapproval seam")
+    case=case.replace(fn,restricted,1).replace('"preapproval-review.json"', 'f"history-preapproval-{HISTORY_SLOT}.json"',1)
+    compile(case,"signed_in_history_case.py","exec")
+    # Driver setup (server, signed in parties, trusted ledger and catalog) is
+    # executed once. Each journey starts after setup and stops at its own result.
+    harness=r'''
+if os.environ.get("S2_SERIAL_HISTORY") == "1":
+    from types import SimpleNamespace
+    from datetime import timezone
+    from fixture_history_scope import historical_input
+    from observe_history import observe
+    from cohort_inputs import inputs
+    import s2_crm_dataset_p as _fixture_module
+
+    history={}
+    candidate_scope=(requester_org,qualification_environment_id,"opportunities_created","meeting-to-opportunity")
+    if CASE!="P" or P_ARM!="approve" or requester_id==approver_id:
+        raise RuntimeError("invalid signed-in cohort context")
+    original=(_fixture_module.CONTACT_ID,_fixture_module.MEETING_ID,_fixture_module.MEETING_TITLE)
+    registered=compile(CASE_SOURCE,"signed_in_history_case.py","exec")
+    for slot in range(1, CASE_LIMIT+1):
+        with historical_input(state,slot) as (contact,meeting):
+            row=inputs(slot,state.as_of)["meetings"][0]
+            try:
+                _fixture_module.CONTACT_ID=contact
+                _fixture_module.MEETING_ID=meeting
+                _fixture_module.MEETING_TITLE=row["properties"]["hs_meeting_title"]
+                ns=dict(globals(),HISTORY_SLOT=slot)
+                for name in ("OBJECTIVE","OBSERVED","RESEARCH","PLAN","SAFETY_EXTRA","SET_ASIDE_MARKS","ANSWER","APPROVALS","GATE"):
+                    ns[name]=dict(globals().get(name) or {})
+                exec(registered,ns)
+                m=ns["P_RESULT"]["measurement"]
+                claim=observe(ns["_svc"](),scope=candidate_scope,run=ns["gate_run"]["id"],
+                    expected_record=ns["rid"],contact=contact,meeting=meeting,observed_write_count=ns["P_RESULT"]["provider_mutations"],
+                    separate_approval=requester_id!=approver_id and ns["P_RESULT"]["decision_accepted"],
+                    independent_read=m["independent_provider_read"],replay_unchanged=m["no_duplicate_credit"] and m["no_provider_writes"])
+                for key in ("receipt","result","record","run"):
+                    if claim[key] in {v[key] for v in history.values()}:
+                        raise RuntimeError("cohort receipt, result, record or run repeated")
+                history[slot]=claim
+            finally:
+                _fixture_module.CONTACT_ID,_fixture_module.MEETING_ID,_fixture_module.MEETING_TITLE=original
+    with open(os.path.join(os.environ["HOME"],"serial-history.json"),"x") as fh:
+        json.dump({"observed_slots":len(history),"same_scope":all(p["scope"]==candidate_scope for p in history.values()),
+                   "exact_readback":all(p["independent_read"] for p in history.values()),"m1_certified":False},fh)
+    raise SystemExit(0)
+'''
+    harness=harness.replace("CASE_SOURCE",repr(case)).replace("CASE_LIMIT",str(limit))
+    out=driver[:i]+harness+"\n"+driver[i:]
+    compile(out,"s2_serial_cohort_driver.py","exec")
+    return out
