@@ -133,56 +133,6 @@ s = s.replace(old, '        try:\n' + "\n".join("    " + line for line in old.sp
               '\n        except Exception:\n'
               '            P_RESULT["measurement"] = {"result": "scheduler_exception"}\n'
               '            finish("Measurement fixture stopped; retaining execution evidence", 2)')
-# The canonical control must approve the gate on the same previously approved run.
-# Keep deliberate sibling-only negative controls and the Case P workflow binding unchanged.
-edits = (
-    ('def _wait_pending(kind, since_ids=(), seconds=WAIT_S):',
-     'def _wait_pending(kind, since_ids=(), seconds=WAIT_S, *, required_run_id=None):'),
-    ('if (r.get("status") == kind and r.get("id") not in since_ids\n',
-     'if (r.get("status") == kind and r.get("id") not in since_ids\n'
-     '                    and (required_run_id is None or r.get("id") == required_run_id)\n'),
-    ('                return r\n        time.sleep(3)\n    return None',
-     '                return r\n        if required_run_id is not None and any(\n'
-     '            r.get("id") == required_run_id and r.get("status") in {"failed", "completed", "cancelled", "partial_success", "flagged_for_review"}\n'
-     '            for r in (body or {}).get("runs") or [] if isinstance(r, dict)\n'
-     '        ):\n            return None\n        time.sleep(3)\n    return None'),
-    ('gate_run = first if first_kind == IN_RUN_GATE else _wait_pending(IN_RUN_GATE)',
-     'gate_run = first if first_kind == IN_RUN_GATE else _wait_pending(IN_RUN_GATE, required_run_id=run_id)\n'
-     'GATE["same_as_run_approved"] = bool(gate_run and gate_run.get("id") == run_id)'),
-)
-# Read only structured fields already returned on the disposable run detail.
-edits += (
-    ('"error": str(st.get("errorMessage") or "")[:200]}',
-     '"error": str(st.get("errorMessage") or "")[:200], '
-     '"step_type": st.get("stepType"), '
-     '"log_error_code": _safe_step_log_code(st.get("logs")), '
-     '"action": (((st.get("inputSnapshot") or {}).get("config") or {}).get("action"))}'),
-    ('_approved = _run_detail(run_id)',
-     'def _safe_step_log_code(value):\n'
-     '    if not isinstance(value, str) or len(value) > 8000:\n'
-     '        return None\n'
-     '    try:\n'
-     '        obj = json.loads(value)\n'
-     '    except (ValueError, TypeError):\n'
-     '        return None\n'
-     '    return obj.get("error_code") if isinstance(obj, dict) else None\n\n'
-     '_approved = _run_detail(run_id)\n'
-     'RESEARCH["approved_workflow_name"] = first.get("workflow_name")'),
-)
-# Pin which canonical qualification run the reviewer observes, not the Objective's planner.
-edits += (
-    ('P_WORKFLOW_IDS = set()\nif P_JOURNEY:\n    bound = http.get("/api/plays/meeting-to-opportunity/workflow-bindings", headers=requester)',
-     'P_WORKFLOW_IDS = set()\nif P_JOURNEY or CASE == "N":\n    play_key = "meeting-to-opportunity" if P_JOURNEY else "forecast-hygiene"\n'
-     '    bound = http.get(f"/api/plays/{play_key}/workflow-bindings", headers=requester)'),
-    ('finish("Case P cannot identify the intended installed workflow; nothing was written", 2)',
-     'finish("Cannot identify the intended installed workflow; nothing was written", 2)'),
-    ('and (not P_JOURNEY or str(r.get("workflow_id")) in P_WORKFLOW_IDS)]',
-     'and (not (P_JOURNEY or CASE == "N") or str(r.get("workflow_id")) in P_WORKFLOW_IDS)]'),
-)
-edits += (('final = _run_detail(gate_run["id"])\nshown_actions = ', 'final = _run_detail(gate_run["id"])\nGATE["after_decision"] = {\n    "run_status": _run_status(final),\n    "decision_status": _run_status(decided) if isinstance(decided, dict) else None,\n    "failed_steps": [\n        {"step_type": st.get("stepType"), "error": st.get("errorMessage"),\n         "log_error_code": _safe_step_log_code(st.get("logs")),\n         "action": (((st.get("inputSnapshot") or {}).get("config") or {}).get("action"))}\n        for st in (final.get("steps") or []) if isinstance(st, dict) and st.get("status") == "failed"\n    ],\n    "run_reason": (final.get("run") or final).get("errorMessage"),\n    "receipt_results": [\n        (r.get("result") or {}).get("error_code")\n        for r in (_svc().table("write_invoke_idempotency").select("result")\n                  .eq("authority_run_id", gate_run["id"]).limit(8).execute().data or [])\n        if isinstance(r.get("result"), dict)\n    ],\n    "mutating_requests_seen": sum(\n        isinstance(req, dict) and req.get("method") in ("POST", "PATCH", "PUT", "DELETE")\n        and req.get("kind") in ("write", "unknown", "auth", "rate_limited")\n        for req in _approval_capture["requests"][fixture_cursor_at_gate:]\n    ),\n}\nshown_actions = '),)
-for before, after in edits:
-    assert s.count(before) == 1
-    s = s.replace(before, after)
 compile(s, str(driver), "exec")
 driver.write_text(s)
 PY_FIXTURE
@@ -307,43 +257,26 @@ start=$(denied_count)
     as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend"
 ) >"$scratch/private-seed.log" 2>&1
 after_seed_dns=$(dns_count)
-phase=redis_preflight
-# This socket is private to the fixture user. No TCP listener or egress-rule changes.
-redis_socket="$scratch/home/recovery.redis.sock"
-as_fixture redis-server --port 0 --unixsocket "$redis_socket" --unixsocketperm 700 \
-    --dir "$scratch/home" --pidfile "$scratch/home/redis.pid" \
-    --logfile "$scratch/home/redis.log" --save '' --appendonly no --daemonize yes
-ready=false
-for ((i=0; i<20; i++)); do
-    if [[ "$(as_fixture redis-cli -s "$redis_socket" ping 2>/dev/null)" == PONG ]]; then
-        ready=true; break
-    fi
-    sleep 1
-done
-test "$ready" == true
-phase=run_canonical_pair
-run_n() {
-    local arm="$1" status=0
-    shift
+phase=run_driver
+for arm in approve reject crash; do
+    status=0
     (
         cd "$scratch/src/backend"
         as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
             NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-            S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=N \
-            OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
+            S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P \
+            S2_P_ARM="$arm" S2_P_SCHEDULER=1 OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
             S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
-            S2_EVIDENCE="$scratch/home/$arm.json" "$@" "$scratch/venv/bin/python" "$driver"
-    ) >"$scratch/private-$arm.log" 2>&1 || status=$?
-    as_fixture bash -c 'printf "%d\n" "$1" >"$2"' _ "$status" "$scratch/home/$arm.exit"
-}
-run_n control
-# Follow the grader's paired control contract. A missing/failed control is no recovery verdict.
-# The private evidence directory is mode 0700; only the fixture UID can inspect it.
-if as_fixture "$scratch/venv/bin/python" -I \
-    "$scratch/m1-s2-evidence.py" control-ready "$scratch/home/control.json" "$M1_CANDIDATE"; then
-    run_n recovered S2_KILL_MID_WRITE=1 S2_CONTROL_EVIDENCE="$scratch/home/control.json" \
-        S2_RESTART_CONTINUATION=queue S2_QUEUE_REDIS_URL="unix://$redis_socket?db=15"
-fi
+            S2_EVIDENCE="$scratch/home/case-P-$arm.json" \
+            "$scratch/venv/bin/python" "$driver"
+    ) >"$scratch/private-run-$arm.log" 2>&1 || status=$?
+    as_fixture bash -c 'printf "%d\n" "$1" >"$2"' _ "$status" "$scratch/home/exit-$arm"
+    if [[ ! -s "$scratch/home/case-P-$arm.json" ]]; then
+        "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" driver-diagnostic \
+            "$scratch/private-run-$arm.log" >"$scratch/private-diagnostic-$arm.json"
+        sudo install -m 600 -o "$service" "$scratch/private-diagnostic-$arm.json" "$scratch/home/diagnostic-$arm.json"
+    fi
+done
 end=$(denied_count)
 end_dns=$(dns_count)
 test "$end" -ge "$start"
@@ -353,11 +286,11 @@ kill -0 "$proxy_pid"
 phase=reduce_evidence
 # Raw files are never uploaded. Reducer emits IDs/counts/booleans/fixed labels only.
 sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
-    "$scratch/m1-s2-evidence.py" reduce-forecast-pair "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
+    "$scratch/m1-s2-evidence.py" reduce-positive-writes "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
     "$((end-start))" "$scratch/proxy-requests" "$((after_seed_dns-before_seed_dns))" \
     "$((end_dns-after_seed_dns))" "$((postprobe_total-start_probe_total))" "$((postprobe_dns-preprobe_dns))" >"$scratch/result.json"
 test -s "$scratch/result.json"
 mv "$scratch/result.json" "$out/result.json"
 phase=check_result
 cat "$out/result.json"
-python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not d["paired_recovery_proven"])' "$out/result.json"
+python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not (d["all_three_arms_pass"] and d["scheduled_measurement"] == "PASS"))' "$out/result.json"

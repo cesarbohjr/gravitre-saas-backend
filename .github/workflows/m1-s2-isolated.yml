@@ -1,4 +1,4 @@
-name: M1 S2 Forecast Hygiene queued restart
+name: M1 S2 isolated signed-in scheduled measurement
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -44,16 +44,12 @@ jobs:
         with:
           version: v28.5.1
           set-host: true
-      - name: Install disposable Redis binaries
-        run: |
-          sudo apt-get update -y -q
-          sudo apt-get install -y -q redis-server
-          if systemctl is-active --quiet redis-server; then sudo systemctl stop redis-server; fi
       - run: bash scripts/ci/m1-s2-isolated.sh
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-forecast-queue-recovery
+          name: m1-s2-case-p-scheduler
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
+

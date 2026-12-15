@@ -38,32 +38,20 @@ def arm(ev, sha, recovered):
     phase = {n: (stages.get(n) or {}).get("status") for n in STEPS}
     n_control = (credit.get("case") == "N" and type(credit.get("credited_receipts")) is int
                  and credit["credited_receipts"] == 0 and credit.get("case_met") is True)
-    worker = restart.get("queue_worker") or {}
-    queued_resume = (restart.get("continuation_path") == "queue"
-                     and worker.get("dequeued") is True and worker.get("ok") is True
-                     and bool(outcome.get("run_id")) and worker.get("run_id") == outcome.get("run_id"))
     recovered_ok = (all(phase[n] == "done" for n in STEPS[5:7])
                     and restart.get("killed_mid_write") is True and restart.get("resumed") is True
-                    and queued_resume and restart.get("duplicate_audit_rows") == 0 and restart.get("duplicate_credit_rows") == 0)
+                    and restart.get("duplicate_audit_rows") == 0 and restart.get("duplicate_credit_rows") == 0)
     arm_ok = (ev.get("backend_sha") == sha and bool(ev.get("stand_in_model")) and f4 == "PASS"
               and all(phase[n] == "done" for n in STEPS[:5])
               and outcome.get("status") == "completed" and outcome.get("engine_finalized") is True
               and outcome.get("provider_writes") == 1 and outcome.get("receipts") == ["completed"]
               and n_control and (recovered_ok if recovered else not restart))
-    statuses = {"completed", "failed", "partial_success", "flagged_for_review",
-                "verification_inconclusive", "awaiting_approval", "running", "queued", "cancelled"}
-    reasons = outcome.get("reasons") or []
-    gate = ev.get("in_run_gate") or {}
     return {"record_present": bool(ev), "source_match": ev.get("backend_sha") == sha,
-            "run_status": outcome.get("status") if outcome.get("status") in statuses else "not_recorded",
-            "finalized": outcome.get("engine_finalized") is True,
-            "batch_review_flag": any(isinstance(v, str) and "batch_degeneracy:" in v for v in reasons),
-            "readback": (gate.get("readback") or {}).get("pass") is True,
             "steps": {n: s if s in ("done", "failed", "not_reached") else "not_reached" for n, s in phase.items()},
             "approval_request_proof": f4 if f4 in ("PASS", "FAIL", "NOT_RUN") else "NOT_RUN",
             "completed": outcome.get("status") == "completed",
             "one_effect": outcome.get("provider_writes") == 1, "one_completed_receipt": outcome.get("receipts") == ["completed"],
-            "negative_credit_control": n_control, "queue_worker_resumed_same_run": queued_resume, "recovery_verified": recovered_ok, "arm_pass": arm_ok}
+            "negative_credit_control": n_control, "recovery_verified": recovered_ok, "arm_pass": arm_ok}
 
 
 CANARY = re.compile(r"(s2-egress-canary-[0-9a-f]{12}\.invalid):443")
@@ -373,194 +361,6 @@ def seed(config_path, backend):
         upsert_catalog_asset(client, pub, asset, disposable_play_preview=True)
 
 
-def failed_step_categories(approved_run):
-    # Output fixed labels only. Never surface an error string, node ID, title,
-    # field value, credential, hostname, record or provider response.
-    def classify(value):
-        value = str(value or "")[:220].lower()
-        checks = (
-            ("unresolved_gate_inputs", ("no write after this gate has resolved inputs", "approval_not_requested_no_resolved_writes")),
-            ("missing_qualified_records", ("no qualifying records", "no records returned", "no usable records", "required records", "no eligible records")),
-            ("capability_binding_missing", ("no eligible connector", "missing capability binding", "no connected", "no executable connector")),
-            ("provider_read_refused", ("upstream read refused", "http 401", "http 403", "permission denied", "authorization failed")),
-            ("rate_limit", ("rate limit", "http 429")),
-            ("structured_validation", ("validation_error", "unresolved parameters", "missing required", "missing parameters")),
-            ("analysis_unavailable", ("no llm provider", "analysis failed", "no model", "model unavailable")),
-        )
-        return next((tag for tag, matches in checks if any(x in value for x in matches)), "unclassified")
-
-    failed = approved_run.get("failed_steps") or []
-    output = []
-    for row in failed[:10]:
-        if not isinstance(row, dict):
-            continue
-        node = str(row.get("step") or "")[:100].lower()
-        step = "research_read" if node.startswith("read-") else (
-            "analysis" if node.endswith("-analyze") else (
-                "approval_gate" if node.startswith("approve-") else (
-                    "governed_write" if node.startswith(("fix-", "advance-", "create-", "update-")) else "unknown"
-                )
-            )
-        )
-        kinds = {"invoke_tool", "agent_task", "approval", "approval_gate", "condition", "verify"}
-        typed_codes = {"step_failed", "validation_error", "rate_limited", "timeout", "rag_unavailable",
-                       "canvas_write_authority_blocked", "outcome_uncertain", "evidence_read_empty"}
-        tool_reasons = {"evidence_read_empty", "connector_not_found", "connector_not_connected",
-                        "not_found", "provider_unavailable", "connector_unavailable", "invalid_response",
-                        "invalid_arguments", "invalid_input", "forbidden", "unauthorized", "rate_limited",
-                        "provider_error", "provider_http_error", "missing_required_scope"}
-        actions = {"capability.crm.meeting.read", "capability.crm.pipeline.stages.read",
-                   "capability.crm.pipeline.read", "capability.crm.deal.update", "capability.crm.deal.create",
-                   "hubspot.meetings.search", "hubspot.deals.update", "hubspot.deals.create"}
-        match = re.fullmatch(r"Step execution failed \(([A-Za-z_]{1,64})\)", str(row.get("error") or ""))
-        reason = match.group(1).lower() if match else None
-        output.append({"step_kind": row.get("step_type") if row.get("step_type") in kinds else step,
-                       "reason": reason if reason in tool_reasons else classify(row.get("error")),
-                       "engine_code": row.get("log_error_code") if row.get("log_error_code") in typed_codes else None,
-                       "action": row.get("action") if row.get("action") in actions else None})
-    return {"steps": output, "run_reason": classify(approved_run.get("error"))}
-
-
-def reduce_canonical_control(root, sha, tree, bootstrap, process_code, denied, trace_path,
-                             seed_dns, journey_dns, unproxied_packets, unproxied_dns):
-    root = Path(root)
-    ev = read(root / "canonical-control.json")
-    steps = ev.get("steps") or {}
-    statuses = {k: (steps.get(k) or {}).get("status") for k in STEPS[:5]}
-    statuses = {k: v if v in ("done", "failed", "not_reached") else "not_reached" for k, v in statuses.items()}
-    research = ev.get("research") or {}
-    approval = ev.get("approvals") or {}
-    gate = ev.get("in_run_gate") or {}
-    rid = approval.get("approver_id")
-    requestor = approval.get("submitter_id")
-    trace = proxy_summary(trace_path, ev)
-    trace.update(seed_blocked_dns_packets=int(seed_dns), journey_blocked_dns_packets=int(journey_dns),
-                 unproxied_probe_blocked_packets=int(unproxied_packets),
-                 unproxied_probe_blocked_dns_packets=int(unproxied_dns))
-    before_read = research.get("reads_before_request")
-    before_write = research.get("writes_before_request")
-    after_read = research.get("reads_after_approval")
-    first_read = research.get("first_read_after_approval_at")
-    first_write = research.get("first_write_at")
-    check = {
-        "exact_runtime": ev.get("backend_sha") == sha,
-        "synthetic_canonical_control": (ev.get("outcome_case") or {}).get("case") == "N" and bool(ev.get("stand_in_model")),
-        "same_run_as_initial_approval": gate.get("same_as_run_approved") is True,
-        "expected_bound_workflow": research.get("approved_workflow_name") == "Forecast Hygiene",
-        "verified_exact_update_receipt_and_readback": gate.get("stand_in_mechanics") == "PASS",
-        "preapproval_quiet": type(before_read) is int and before_read == 0 and type(before_write) is int and before_write == 0,
-        "distinct_approved_reviewer": bool(rid and requestor and rid != requestor
-            and gate.get("approver_id") == rid and approval.get("approved_after_request") is True),
-        "research_preceded_write": type(after_read) is int and after_read > 0
-            and type(first_read) in (int, float) and type(first_write) in (int, float) and first_read < first_write,
-        "source_report_contains_all_five_passes": all(s == "done" for s in statuses.values()),
-        "zero_later_prompts": (ev.get("prompts") or {}).get("user_messages_after_objective") == 0,
-        "egress_fenced": int(denied) == 0 and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0,
-        "expected_control_exit": int(process_code) in (0, 2),
-    }
-    diagnostic = read(root / "canonical-diagnostic.json")
-    approved_run = research.get("approved_run") or {}
-    failed = approved_run.get("failed_steps") or []
-    receipts = gate.get("receipts") or []
-    allowed_status = {"pending", "queued", "running", "completed", "failed", "partial_success",
-                      "flagged_for_review", "awaiting_approval", "awaiting_step_approval", "cancelled"}
-    status = approved_run.get("status")
-    post = gate.get("after_decision") or {}
-    receipt_codes = {"rate_limited", "workflow_approval_invalid", "workflow_claim_lost",
-                     "write_idempotency_blocked", "write_idempotency_unavailable",
-                     "outcome_uncertain", "connector_timeout", "provider_http_error",
-                     "connector_not_connected", "missing_required_scope",
-                     "prepared_binding_action_mismatch", "validation_error"}
-    safe_status = lambda v: v if isinstance(v, str) and v in allowed_status else None
-    post_report = {
-        "run_status": safe_status(post.get("run_status")),
-        "decision_status": safe_status(post.get("decision_status")),
-        "failure": failed_step_categories({"failed_steps": post.get("failed_steps") or [],
-                                            "error": post.get("run_reason")}),
-        "receipt_statuses": [r.get("status") if r.get("status") in {
-            "in_progress", "completed", "failed", "uncertain"} else "other" for r in receipts[:8]],
-        "dispatch_committed": sum(r.get("dispatch_committed") is True for r in receipts[:8]),
-        "recovery_context_bound": sum(r.get("recovery_context_bound") is True for r in receipts[:8]),
-        "connector_bound": sum(r.get("connector_bound") is True for r in receipts[:8]),
-        "receipt_error_codes": [x if isinstance(x, str) and x in receipt_codes else "other"
-                                for x in (post.get("receipt_results") or [])[:8]],
-        "mutating_requests_seen": post.get("mutating_requests_seen")
-                                  if type(post.get("mutating_requests_seen")) is int else None,
-    }
-    stage3c_reason = ((steps.get(STEPS[4]) or {}).get("reason") or "")
-    shown = gate.get("shown_fingerprint")
-    sealed = gate.get("sealed_fingerprint")
-    milestone = {
-        "in_run_gate_observed": bool(gate.get("requested_at")) or "shown_count" in gate,
-        "post_decision": post_report,
-        "checkpoint_reason": "no_in_run_gate" if stage3c_reason.startswith("no in-run gate within ")
-                             else "gate_disposition" if "shown_count" in gate else "not_recorded",
-        "approved_run_status": status if status in allowed_status else "other" if status else "not_recorded",
-        "approved_run_failed_step_count": len(failed),
-        "approved_run_failure_categories": failed_step_categories(approved_run),
-        "known_workflow": research.get("approved_workflow_name") if research.get("approved_workflow_name") in (
-            "Meeting to Opportunity", "Forecast Hygiene", "Pipeline Progression", "Deal Risk Review",
-            "Meeting Next-Step Coach", "Stalled Deal Recovery") else None,
-        "research_read_count": after_read if type(after_read) is int else None,
-        "shown_proposal_count": gate.get("shown_count") if type(gate.get("shown_count")) is int else None,
-        "gate_approval_accepted": bool(gate.get("approved_at")),
-        "sealed_exactly_as_shown": bool(shown and sealed and shown == sealed),
-        "provider_write_count": gate.get("provider_writes_after_gate")
-                                if type(gate.get("provider_writes_after_gate")) is int else None,
-        "receipt_count": len(receipts),
-        "all_receipts_completed": bool(receipts) and all(x.get("status") == "completed" for x in receipts),
-        "independent_readback_passed": (gate.get("readback") or {}).get("pass") is True,
-    }
-    return {
-        "checkout": sha, "tree": tree, "bootstrap": bootstrap, "driver_exit": int(process_code),
-        "scope": "canonical S2 control through exact approval; synthetic providers and model",
-        "steps": statuses, "checks": check, "gate_disposition": milestone, "egress_trace": trace,
-        "first_unmet_step": next((k for k, v in statuses.items() if v != "done"), None),
-        "early_driver_checkpoint": {k: diagnostic[k] for k in (
-            "last_observed_phase", "last_observed_http", "fixture_frame", "fixture_line", "exception_class"
-        ) if k in diagnostic},
-        "graded_through_approval": all(check.values()),
-        "gate3_full_unattended": "NOT_RUN", "m1_certified": False
-    }
-
-
-def scoped_n_arm(ev, sha, recovered):
-    passed = arm(ev, sha, recovered)["arm_pass"]
-    gate = ev.get("in_run_gate") or {}
-    research = ev.get("research") or {}
-    return bool(passed and gate.get("same_as_run_approved") is True
-                and gate.get("stand_in_mechanics") == "PASS"
-                and research.get("approved_workflow_name") == "Forecast Hygiene")
-
-
-def reduce_forecast_pair(root, sha, tree, bootstrap, denied, trace_path,
-                         seed_dns, journey_dns, unproxied_packets, unproxied_dns):
-    root = Path(root)
-    normal, crash = [read(root / (arm_name + ".json")) for arm_name in ("control", "recovered")]
-    exits = []
-    for name in ("control", "recovered"):
-        try:
-            exits.append(int((root / (name + ".exit")).read_text()))
-        except (OSError, ValueError):
-            exits.append(None)
-    trace = proxy_summary(trace_path, normal, crash)
-    trace.update(seed_blocked_dns_packets=int(seed_dns), journey_blocked_dns_packets=int(journey_dns),
-                 unproxied_probe_blocked_packets=int(unproxied_packets),
-                 unproxied_probe_blocked_dns_packets=int(unproxied_dns))
-    control_pass = scoped_n_arm(normal, sha, False)
-    crash_pass = scoped_n_arm(crash, sha, True)
-    control_id = (normal.get("gated_run_outcome") or {}).get("run_id")
-    crash_id = (crash.get("gated_run_outcome") or {}).get("run_id")
-    distinct_runs = bool(control_id and crash_id and control_id != crash_id)
-    valid_trace = trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0 and int(denied) == 0
-    return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "Case N same-run paired Redis worker recovery",
-            "control": arm(normal, sha, False), "recovered": arm(crash, sha, True),
-            "egress_trace": trace, "exit_codes": exits, "distinct_runs": distinct_runs,
-            "paired_recovery_proven": control_pass and crash_pass and distinct_runs and valid_trace
-                                      and all(code in (0, 2) for code in exits),
-            "later_measurement_and_learning": "NOT_RUN", "m1_certified": False}
-
-
 if __name__ == "__main__":
     action, *args = sys.argv[1:]
     if action == "seed":
@@ -569,12 +369,6 @@ if __name__ == "__main__":
         print(json.dumps(early_driver_diagnostic(*args), sort_keys=True))
     elif action == "deny-proxy":
         deny_proxy(*args)
-    elif action == "control-ready":
-        sys.exit(not scoped_n_arm(read(Path(args[0])), args[1], False))
-    elif action == "reduce-forecast-pair":
-        print(json.dumps(reduce_forecast_pair(*args), sort_keys=True))
-    elif action == "reduce-canonical-control":
-        print(json.dumps(reduce_canonical_control(*args), sort_keys=True))
     elif action == "reduce-positive-writes":
         print(json.dumps(reduce_positive_writes(*args), sort_keys=True))
     elif action == "reduce-positive":
