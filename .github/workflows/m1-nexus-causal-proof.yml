@@ -1,4 +1,4 @@
-name: M1 Nexus original recommendation and saved replan
+name: M1 Nexus Goals route registration boundary
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      NEXUS_PRODUCT: e242288be2de87b7ce79dfabec809037ea70e37c
-      NEXUS_TREE: aec1394acc9b649fc120b2e448cb6c05f2e9745b
+      NEXUS_PRODUCT: bb561c3e61eca021ba02733dd4524777bacb8111
+      NEXUS_TREE: 65db5077676db4c6600e25147b13fbfcdfb8ff40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -28,12 +28,12 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12.16'
-      - name: Prove exact-once attested recommendation changes later saved plan
+      - name: Verify observed recommendation and role scope on the pending Goals route
         run: bash scripts/ci/m1-nexus-causal-proof.sh
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-nexus-original-recommendation-causal-proof
+          name: m1-nexus-goal-route-registration-evidence
           path: nexus-causal-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
