@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from app.config import Settings, get_settings
@@ -20,6 +21,8 @@ from app.services.domain_routing_policy import apply_model_selection_policy
 from app.services.nexus_planner_decision import PlannerDecision, issue_planner_decision
 from app.services.nexus_scoped_llm_reader import LLMReadScope, read_scoped_llm_choice
 from app.workflows.repository import get_supabase_client
+
+logger = logging.getLogger(__name__)
 
 ML_TASK_MAP: dict[str, str] = {
     "data_analysis": "workflow_anomaly_detector",
@@ -67,6 +70,7 @@ class ModelSelector:
         try:
             client = get_supabase_client(self.settings)
         except Exception:
+            logger.warning("nexus_model_scope evidence_state=client_unavailable")
             return baseline, None
         default = f"llm:{baseline['llm_tier']}"
         choice = await read_scoped_llm_choice(client, scope, org_id=org_id,
