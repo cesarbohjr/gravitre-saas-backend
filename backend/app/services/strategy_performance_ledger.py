@@ -158,6 +158,15 @@ class StrategyPerformanceLedger:
             )
             if segment_key:
                 query = query.eq("segment_key", segment_key)
+            # Apply the verified-result scope before the bounded read. Unrelated
+            # workspace or feedback rows must not fill the response page and
+            # hide eligible outcomes. Keep receipt validation after the read.
+            if provenance:
+                query = query.eq("metadata->>learning_source", provenance)
+                if environment is not None:
+                    query = query.eq("metadata->>measurement_environment", environment)
+                if environment_id is not None:
+                    query = query.eq("metadata->>measurement_environment_id", environment_id)
             return query.limit(5000).execute().data or []
 
         try:
