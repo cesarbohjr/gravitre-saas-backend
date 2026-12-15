@@ -895,7 +895,7 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
     coverage = packet.get("coverage") or {}
     read = coverage.get("read")
     adequate = (
-        packet.get("status") == "ok" and type(read) is int and read > 0
+        packet.get("status") == "ok" and coverage.get("complete") is True and type(read) is int and read > 0
         and source.get("metricKey") == contract.get("metricKey")
         and source.get("recipe") and source.get("system")
         and any(f.get("recordIds") for f in packet.get("facts") or [])

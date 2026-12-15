@@ -131,17 +131,38 @@ def _rows(data: Any) -> list[dict[str, Any]]:
 
 
 def _coverage_complete(data: Any, listed: int) -> bool | None:
-    if not isinstance(data, dict):
+    """Never treat an unbounded sample, more pages or contradictory totals as a census."""
+    if not isinstance(data, dict) or type(listed) is not int or listed < 0:
         return None
+    if data.get("truncated") is True or data.get("has_more") is True or data.get("hasMore") is True:
+        return False
+    if data.get("next") or data.get("next_cursor") or data.get("nextCursor"):
+        return False
+    paging = data.get("paging")
+    if paging is not None:
+        if not isinstance(paging, dict):
+            return None
+        if paging.get("next"):
+            return False
     coverage = data.get("coverage")
-    if isinstance(coverage, dict) and "complete" in coverage:
-        return bool(coverage.get("complete"))
+    if coverage is not None and not isinstance(coverage, dict):
+        return None
+    coverage = coverage or {}
+    if coverage.get("truncated") is True or coverage.get("complete") is False:
+        return False
     total = data.get("total")
-    if isinstance(total, (int, float)):
-        return int(total) <= listed
-    if data.get("truncated") is not None:
-        return not bool(data.get("truncated"))
-    return None
+    if total is not None:
+        if type(total) is not int or total < 0:
+            return None
+        if total != listed:
+            return False
+    if "complete" in coverage and type(coverage["complete"]) is not bool:
+        return None
+    if any(key in data and type(data[key]) is not bool for key in ("truncated", "has_more", "hasMore")):
+        return None
+    if "truncated" in coverage and type(coverage["truncated"]) is not bool:
+        return None
+    return True if coverage.get("complete") is True or total == listed else None
 
 
 def _record_ids(rows: list[dict[str, Any]], fields: list[str], limit: int) -> list[str]:
@@ -397,7 +418,7 @@ def _source_evidence(
         unknowns.append(f"{len(missing_value)} records have no value in the field this metric counts.")
     if len(currencies) > 1:
         unknowns.append("Records use more than one currency, so the total is not comparable across them.")
-    if budget_hit or len(ids) < len(rows) or complete is False:
+    if budget_hit or len(ids) < len(rows) or complete is not True:
         unknowns.append("Only a sample of records was read, so totals describe that sample, not every record.")
     unknowns.append("The survey read is not limited to a date range, so it shows current state rather than a trend.")
     if not decided:
