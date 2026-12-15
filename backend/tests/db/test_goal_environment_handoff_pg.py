@@ -46,6 +46,68 @@ def registration_dependencies():
     )
 
 
+_REVIEW_CASES = {"observed", "unmapped_attestor", "different_recommendation"}
+
+
+def install_disposable_reviewer(app, db, client, change):
+    """Bind the real reviewer/receiver to synthetic inputs in this isolated SQL fixture."""
+    from app.services.decision_intelligence_service import DecisionIntelligenceService, ScopedRecommendationOption
+    from app.services.nexus_pending_review import build_pending_goal_reviewer
+    from app.services.nexus_planner_decision import DecisionScope, PlannerDecision
+    from app.services.providers.provider_tool_router import resolve_provider_for_model
+    from uuid import uuid4
+
+    decision_id, call_id = str(uuid4()), str(uuid4())
+    model = "gpt-4.1-mini"
+    provider = resolve_provider_for_model(model)
+    assert provider
+    segment, policy = "sales:objective_review", "v1"
+    recommendation = "original-observed-recommendation"
+    action = "hubspot.contacts.create"
+    db.execute("INSERT INTO organizations VALUES (%s)", (ORG,))
+    db.execute("INSERT INTO nexus_exact_learning_consent(grant_id,org_id,environment_id,consumer,"
+               "policy_version,segment_key,granted_at,expires_at) "
+               "VALUES(%s,%s,%s,'model-selector',%s,%s,clock_timestamp()-interval '1 minute',"
+               "clock_timestamp()+interval '1 hour')", (uuid4(),ORG,ENV,policy,segment))
+    scope = DecisionScope(ORG, "synthetic", "model-selector", policy, segment, "llm:fast")
+    selected = ScopedRecommendationOption(ORG,recommendation,action,"Eligible pending CRM create")
+    other = ScopedRecommendationOption(ORG,"alternative","hubspot.contacts.update","Eligible alternative")
+    def invoke(role, allowed):
+        def rpc(name, kwargs):
+            assert name == allowed
+            def execute():
+                query = sql.SQL("SELECT public.{}({})").format(sql.Identifier(name), sql.SQL(",").join(
+                    sql.SQL("{}=>%s").format(sql.Identifier(k)) for k in kwargs))
+                try:
+                    with db.transaction():
+                        db.execute("SET LOCAL request.jwt.claim.role='service_role'")
+                        db.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(role)))
+                        value=db.execute(query,tuple(kwargs.values())).fetchone()[0]
+                    return SimpleNamespace(data=value)
+                except psycopg.errors.InsufficientPrivilege:
+                    raise APIError({"message":"role not mapped","code":"42501","details":None,"hint":None})
+            return SimpleNamespace(execute=execute)
+        return rpc
+    client.rpc = invoke("service_role","register_nexus_observed_handoff")
+    role = "service_role" if change == "unmapped_attestor" else "gravitre_model_attestor"
+    attestor = SimpleNamespace(rpc=invoke(role,"attest_nexus_moderated_model_call"))
+    async def decide(target):
+        assert (target.org_id,target.environment_id,target.action_key)==(ORG,ENV,action)
+        return PlannerDecision(decision_id,ENV,scope,model)
+    async def shortlist(_target):
+        return (selected,other),selected
+    async def complete(*args, **kwargs):
+        assert kwargs["org_id"] == ORG and kwargs["model_override"] == model and kwargs["use_cache"] is False
+        db.execute("INSERT INTO model_calls(id,org_id,task_type,provider,model_name) "
+                   "VALUES(%s,%s,'decision_reasoning',%s,%s)", (call_id,ORG,provider,model))
+        return SimpleNamespace(cache_hit=False,model_call_id=call_id,model=model,provider=provider,
+                               parsed={"recommendation_id": "alternative" if change=="different_recommendation" else recommendation})
+    app.state.goal_recommendation_reviewer = build_pending_goal_reviewer(
+        resolve_decision=decide,resolve_shortlist=shortlist,reviewer=DecisionIntelligenceService(SimpleNamespace()),
+        router=SimpleNamespace(complete=complete),attestor_client=attestor)
+    return call_id,recommendation
+
+
 class Query:
     def __init__(self, db, table, before_insert):
         self.db, self.table, self.before_insert = db, sql.Identifier(table), before_insert
@@ -87,7 +149,7 @@ class Query:
 
 
 @requires_pg
-@pytest.mark.parametrize("change", ["none", "client_evidence", "review_unavailable", "deleted", "replaced", "foreign"])
+@pytest.mark.parametrize("change", ["none", "client_evidence", "review_unavailable", "deleted", "replaced", "foreign", *sorted(_REVIEW_CASES)])
 def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, change):
     with pg_cluster(DDL, *registration_dependencies(), (MIGRATIONS / "20261210004000_observed_pending_step_registration.sql").read_text(), (MIGRATIONS/"20261206202000_bind_workflow_run_environment_at_insert.sql").read_text()) as pg, psycopg.connect(
         host=pg.host,port=pg.port,dbname="postgres",user="postgres",autocommit=True) as db:
@@ -97,7 +159,7 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
         db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps) VALUES (%s,%s,%s,%s,%s)",
                    (PLAN,ORG,GOAL,Jsonb({"environmentId":ENV}),Jsonb([{"playKey":"sla-rescue"}])))
         def before_insert():
-            if change not in ("none", "client_evidence", "review_unavailable"):
+            if change not in ({"none", "client_evidence", "review_unavailable"} | _REVIEW_CASES):
                 db.execute("DELETE FROM environments WHERE id=%s",(ENV,))
                 if change != "deleted":
                     db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)",
@@ -156,7 +218,9 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
             if change == "review_unavailable":
                 raise ConnectionError("fixture reviewer unavailable")
             return None
-        if change != "client_evidence":
+        if change in _REVIEW_CASES:
+            call_id,recommendation=install_disposable_reviewer(app,db,client,change)
+        elif change != "client_evidence":
             app.state.goal_recommendation_reviewer = no_observation
         app.include_router(goals.router)
         app.dependency_overrides.update({goals.require_org_member:lambda:({"user_id":ACTOR},ORG,"admin"),
@@ -166,13 +230,21 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
             payload.update(decision_id=OTHER, recommendation_id="untrusted", environment_id=OTHER)
         response=TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute",
                                      json=payload)
-        assert db.execute("""
+        review_counts=db.execute("""
             SELECT (SELECT count(*) FROM model_calls), (SELECT count(*) FROM core_planner_step_handoffs),
                    (SELECT count(*) FROM nexus_exact_learning_consent), (SELECT count(*) FROM nexus_step_consent_pins)
-        """).fetchone() == (0,0,0,0)
+        """).fetchone()
+        if change in _REVIEW_CASES:
+            observed_handoff=(change=="observed")
+            assert review_counts==(1,int(observed_handoff),1,int(observed_handoff))
+            records=db.execute("SELECT observed_model_call_id::text,observed_recommendation_id,action_key,"
+                               "environment_id::text FROM core_planner_step_handoffs").fetchall()
+            assert records==([(call_id,recommendation,"hubspot.contacts.create",ENV)] if observed_handoff else [])
+        else:
+            assert review_counts==(0,0,0,0)
         assert rpc_calls == []
         assert response.status_code==200,response.text
-        if change in ("none", "client_evidence", "review_unavailable"):
+        if change in ({"none", "client_evidence", "review_unavailable"} | _REVIEW_CASES):
             assert len(observed) == 1
             run, step, step_run, *scope = observed[0]
             if change in ("none", "review_unavailable"):
