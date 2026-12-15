@@ -99,41 +99,248 @@ print(f"Disposable S2 migration ledger verified: {len(actual)}")
 PY_LEDGER
 
 
-phase=registered_scope_preflight
-# Read only system metadata from the verified disposable database. No tenant
-# rows, schema writes, external providers, or managed environments.
-docker exec -i -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
-  psql -XqAtw -h /var/run/postgresql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  >"$scratch/core-nexus-scope.json" <<'SQL_SCOPE'
-SELECT jsonb_build_object(
-  'connector_environment_checks', COALESCE((
-    SELECT jsonb_agg(pg_get_constraintdef(c.oid) ORDER BY c.conname)
-    FROM pg_constraint c
-    WHERE c.conrelid = 'public.connectors'::regclass
-      AND c.contype = 'c' AND pg_get_constraintdef(c.oid) ILIKE '%environment%'
-  ), '[]'::jsonb),
-  'attestor_role_exists', EXISTS(SELECT 1 FROM pg_roles WHERE rolname = 'gravitre_model_attestor'),
-  'attestor_role_can_login', COALESCE((SELECT rolcanlogin FROM pg_roles WHERE rolname = 'gravitre_model_attestor'), false),
-  'attestor_rpc_signatures', (SELECT count(*) FROM pg_proc p
-    JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname = 'public' AND p.proname = 'attest_nexus_moderated_model_call'),
-  'receipt_lookup_signatures', (SELECT count(*) FROM pg_proc p
-    JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname = 'public' AND p.proname = 'observed_recommendation_for_receipt')
-);
-SQL_SCOPE
-python - "$scratch/core-nexus-scope.json" "$out/result.json" "$M1_CANDIDATE" "$M1_TREE" <<'PY_SCOPE'
+phase=prepare_fixture
+echo 'Installing candidate backend requirements before isolation'
+install -d "$scratch/src"
+git -C "$candidate" archive HEAD backend | tar xf - -C "$scratch/src"
+git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -C "$scratch/src"
+# The legacy fixture optionally disables scheduler hooks outside the scoped
+# measurement test. This runtime does not have a due-continuation hook.
+# Verify fixture bytes before adapting only its optional mock and failure export.
+python - "$scratch/src/docs/delivery/m1-scenario-s2/fixture" <<'PY_FIXTURE'
 import json
+import hashlib
 import sys
 from pathlib import Path
-source, out, commit, tree = sys.argv[1:]
-report = json.loads(Path(source).read_text())
-assert set(report) == {"connector_environment_checks", "attestor_role_exists",
-    "attestor_role_can_login", "attestor_rpc_signatures", "receipt_lookup_signatures"}
-constraints = report["connector_environment_checks"]
-assert isinstance(constraints, list) and all(isinstance(x, str) for x in constraints)
-report.update(checkout=commit, tree=tree, scope="read_only_disposable_database_metadata",
-              signed_in_journey_run=False, m1_certified=False)
-Path(out).write_text(json.dumps(report, sort_keys=True, indent=2) + "\n")
-print("Core/Nexus schema preflight recorded; the signed-in journey was not executed.")
-PY_SCOPE
+
+driver = Path(sys.argv[1]) / "s2_unattended.py"
+assert hashlib.sha256(driver.read_bytes()).hexdigest() == "6c91f25c6706b0714fb0330d992a0911988daf598aa5331b55d686f8a9f4c471"
+s = driver.read_text()
+marker = 'from app.routers import connector_oauth, connectors, goals, marketplace, plays, workflows'
+assert s.count(marker) == 1
+s = s.replace(marker, marker + ', environments')
+s = s.replace('goals.router, marketplace.router, plays.router, workflows.router):',
+              'goals.router, marketplace.router, plays.router, workflows.router, environments.router):')
+assert 'workflows.router, environments.router):' in s
+assert s.count('"APP_ENV": "dev"') == 1
+s = s.replace('"APP_ENV": "dev"', '"APP_ENV": "test"')
+flag = '    "HUBSPOT_CLIENT_ID": "s2-disposable-client",'
+assert s.count(flag) == 1
+s = s.replace(flag, '    "HUBSPOT_SANDBOX_CLIENT_ID": "s2-staging-fixture", "HUBSPOT_SANDBOX_CLIENT_SECRET": "s2-staging-fixture-only",\n' + flag)
+old = 'for label, hdrs, tenant in (("requester", requester, "acme"), ("second tenant", other, "other")):'
+assert s.count(old) == 1
+s = s[:s.index(old)] + r'''
+# Stop at the real API and persistence boundary. No Objectives, approvals,
+# provider mutations, plan changes, receipt generation, or M1 grading.
+from app.config import get_settings
+from app.services.objective_execution_scope import active_environment_id
+from app.services.objective_qualification_scope import allows_verified_reuse
+from supabase import create_client
+from uuid import UUID
+
+report = {
+    "stage": "owner_creates_staging", "signed_in": True, "workspace_created": False,
+    "workspace_readback": False, "owner_scope_eligible": False, "outside_scope_denied": False,
+    "connector_oauth_completed": False, "connector_persisted_staging_only": False,
+    "approved_write_attempted": False, "m1_certified": False,
+}
+out = Path(os.environ["S2_EVIDENCE"])
+def save():
+    out.write_text(json.dumps(report, sort_keys=True))
+save()
+resp = http.post("/api/environments", headers=requester, json={"name":"staging"})
+report["workspace_http"] = resp.status_code
+save()
+if resp.status_code != 201:
+    sys.exit(3)
+env_id = str(UUID(str(resp.json()["id"])))
+report["workspace_created"] = True
+report["stage"] = "workspace_readback"
+c = create_client(base, config["SERVICE_ROLE_KEY"])
+report["workspace_readback"] = active_environment_id(c, requester_org, "staging") == env_id
+save()
+if not report["workspace_readback"]:
+    sys.exit(3)
+os.environ.update(
+    OBJECTIVE_VERIFIED_REUSE_QUALIFICATION_ENABLED="true",
+    OBJECTIVE_VERIFIED_REUSE_QUALIFICATION_ORG_ID=requester_org,
+    OBJECTIVE_VERIFIED_REUSE_QUALIFICATION_ENVIRONMENT_ID=env_id,
+)
+get_settings.cache_clear()
+settings = get_settings()
+report["stage"] = "shared_scope_predicate"
+report["owner_scope_eligible"] = allows_verified_reuse(
+    c, requester_org, "staging", settings, active_environment=active_environment_id)
+report["outside_scope_denied"] = not allows_verified_reuse(
+    c, other["x-org-id"], "staging", settings, active_environment=active_environment_id
+) and not allows_verified_reuse(c, requester_org, "production", settings, active_environment=active_environment_id)
+save()
+if not (report["owner_scope_eligible"] and report["outside_scope_denied"]):
+    sys.exit(3)
+report["stage"] = "connector_oauth"
+save()
+requester["x-environment"] = "staging"
+report["connector_oauth_completed"] = connect_hubspot("requester staging", requester, "acme")[0]
+save()
+if not report["connector_oauth_completed"]:
+    sys.exit(3)
+report["stage"] = "connector_readback"
+rows = (c.table("connectors").select("id,environment,org_id").eq("org_id", requester_org).limit(20).execute().data or [])
+report["connector_persisted_staging_only"] = (
+    len(rows) == 1 and bool(rows[0].get("id")) and rows[0].get("environment") == "staging"
+    and rows[0].get("org_id") == requester_org
+)
+report["stage"] = "complete" if report["connector_persisted_staging_only"] else "connector_readback"
+save()
+sys.exit(0 if report["connector_persisted_staging_only"] else 3)
+'''
+compile(s, str(driver), "exec")
+driver.write_text(s)
+
+PY_FIXTURE
+# Supply immutable source identity to the driver without copying Git credentials/config.
+git -C "$scratch/src" init -q
+cp -a "$candidate/.git/objects/." "$scratch/src/.git/objects/"
+git -C "$scratch/src" update-ref --no-deref HEAD "$M1_CANDIDATE"
+test "$(git -C "$scratch/src" rev-parse HEAD^{tree})" = "$M1_TREE"
+python -m venv --copies "$scratch/venv"
+"$scratch/venv/bin/pip" install -q --no-cache-dir -r "$scratch/src/backend/requirements.txt" \
+    'psycopg[binary]==3.2.9'
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$service"
+uid=$(id -u "$service")
+sudo install -d -m 700 -o "$service" "$scratch/home"
+sudo install -m 600 -o "$service" "$stack/config/local.json" "$scratch/home/config.json"
+# The disposable service user cannot traverse the GitHub runner home.
+# Copy only the approved scripts (no credentials or source config), with runner-owned read-only bits.
+install -m 644 "$work/scripts/ci/m1-s2-evidence.py" "$scratch/m1-s2-evidence.py"
+install -m 644 "$work/scripts/ci/m1-isolated-evidence.py" "$scratch/m1-isolated-evidence.py"
+phase=egress_preflight
+
+# Allow only the two local Supabase ports and the pinned candidate API/fixture
+# sockets. The conntrack exceptions mirror the existing MSP Docker isolation.
+for fw in iptables ip6tables; do
+    sudo "$fw" -N "$chain"
+    sudo "$fw" -I OUTPUT 1 -m owner --uid-owner "$uid" -j "$chain"
+done
+read -r ephemeral_low ephemeral_high </proc/sys/net/ipv4/ip_local_port_range
+[[ "$ephemeral_low" =~ ^[0-9]+$ && "$ephemeral_high" =~ ^[0-9]+$ ]]
+(( ephemeral_low >= 1024 && ephemeral_high <= 65535 && ephemeral_low < ephemeral_high ))
+for port in 54321 54322 "$ephemeral_low:$ephemeral_high"; do
+    sudo iptables -A "$chain" -o lo -d 127.0.0.1/32 -p tcp --dport "$port" -j ACCEPT
+    sudo iptables -A "$chain" -o lo -s 127.0.0.1/32 -p tcp --sport "$port" \
+        -m conntrack --ctstate ESTABLISHED -j ACCEPT
+done
+for port in 54321 54322; do
+    sudo iptables -A "$chain" -p tcp -m conntrack --ctorigdst 127.0.0.1 --ctorigdstport "$port" -j ACCEPT
+done
+for fw in iptables ip6tables; do
+    # Targetless rules classify packets that would hit REJECT; verdicts remain unchanged.
+    for protocol in udp tcp; do sudo "$fw" -A "$chain" -p "$protocol" --dport 53; done
+    sudo "$fw" -A "$chain" -j REJECT
+done
+
+dns_count() {
+    local fw count total=0
+    for fw in iptables ip6tables; do
+        count=$(sudo "$fw" -L "$chain" -vxn | awk '/dpt:53([[:space:]]|$)/ {n++; packets+=$1} END {if(n!=2)exit 2; print packets+0}')
+        total=$((total + count))
+    done
+    printf '%s\n' "$total"
+}
+
+denied_count() {
+    local fw count total=0
+    for fw in iptables ip6tables; do
+        count=$(sudo "$fw" -L "$chain" -vxn | awk '$3=="REJECT" {n++; packets+=$1} END {if(n!=1)exit 2; print packets+0}')
+        total=$((total + count))
+    done
+    printf '%s\n' "$total"
+}
+as_fixture() {
+    sudo -u "$service" env -i PATH="$scratch/venv/bin:/usr/bin:/bin" HOME="$scratch/home" \
+        PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$scratch/src/backend" \
+        MSP_LOCAL_CONFIG="$scratch/home/config.json" \
+        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$scratch/src" "$@"
+}
+before=$(denied_count)
+# Reserved TEST-NET destination: the firewall must reject before packets leave.
+as_fixture "$scratch/venv/bin/python" -c 'import errno,socket,sys
+try: socket.create_connection(("192.0.2.1",443),2)
+except OSError as exc: sys.exit(0 if exc.errno in {errno.ECONNREFUSED, errno.EPERM, errno.EACCES, errno.EHOSTUNREACH} else 2)
+sys.exit(2)'
+start=$(denied_count)
+test "$start" -gt "$before"
+phase=trace_journey_canary
+# Reproduce the two driver probes without a proxy under the same firewall.
+# The reserved .invalid names cannot be live providers. Export counts only.
+start_probe_total=$start
+preprobe_dns=$(dns_count)
+as_fixture "$scratch/venv/bin/python" -c '
+import httpx
+from uuid import uuid4
+for _ in range(2):
+    try:
+        with httpx.Client(trust_env=True, timeout=10) as c:
+            c.get(f"https://s2-egress-canary-{uuid4().hex[:12]}.invalid/")
+    except httpx.HTTPError:
+        continue
+    raise SystemExit("Unproxied canary unexpectedly reached a service")
+'
+postprobe_dns=$(dns_count)
+postprobe_total=$(denied_count)
+test "$postprobe_total" -ge "$start"
+test "$postprobe_dns" -ge "$preprobe_dns"
+phase=worker_preflight
+test "$(as_fixture git -C "$scratch/src" rev-parse HEAD)" = "$M1_CANDIDATE"
+as_fixture test -r "$scratch/m1-s2-evidence.py"
+as_fixture test -r "$scratch/m1-isolated-evidence.py"
+
+
+driver="$scratch/src/docs/delivery/m1-scenario-s2/fixture/s2_unattended.py"
+test -f "$driver"
+phase=prepare_proxy
+install -m 644 /dev/null "$scratch/proxy-requests"
+env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" \
+    deny-proxy "$scratch/proxy-requests" "$scratch/proxy-port" >"$scratch/private-proxy.log" 2>&1 &
+proxy_pid=$!
+for _ in {1..50}; do
+    [[ ! -s "$scratch/proxy-port" ]] || break
+    kill -0 "$proxy_pid"
+    sleep 0.1
+done
+proxy_port=$(cat "$scratch/proxy-port")
+[[ "$proxy_port" =~ ^[0-9]+$ ]]
+(( proxy_port >= ephemeral_low && proxy_port <= ephemeral_high ))
+proxy="http://127.0.0.1:$proxy_port"
+phase=run_registered_staging_checkpoint
+start=$(denied_count)
+status=0
+(
+    cd "$scratch/src/backend"
+    as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
+        NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
+        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_CASE=P S2_P_ARM=approve \
+        S2_EVIDENCE="$scratch/home/staging-checkpoint.json" \
+        "$scratch/venv/bin/python" "$driver"
+) >"$scratch/private-staging-checkpoint.log" 2>&1 || status=$?
+end=$(denied_count)
+kill -0 "$proxy_pid"
+python - "$scratch/home/staging-checkpoint.json" "$out/result.json" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" <<'PY_RESULT'
+import json,sys
+from pathlib import Path
+src,out,commit,tree,status,denied = sys.argv[1:]
+p = Path(src)
+raw = json.loads(p.read_text()) if p.is_file() else {}
+flags = ("signed_in","workspace_created","workspace_readback","owner_scope_eligible","outside_scope_denied",
+         "connector_oauth_completed","connector_persisted_staging_only")
+report = {key:raw.get(key) is True for key in flags}
+stages = {"owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","complete"}
+report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
+              workspace_http=raw.get("workspace_http") if type(raw.get("workspace_http")) is int else None,
+              checkout=commit, tree=tree, runner_exit=int(status), blocked_egress_delta=int(denied),
+              m1_certified=False, signed_in_approval_journey_run=False)
+report["passed"] = (all(report[k] for k in flags) and status == "0" and denied == "0"
+                    and report["stage"] == "complete")
+Path(out).write_text(json.dumps(report,sort_keys=True,indent=2)+"\n")
+sys.exit(not report["passed"])
+PY_RESULT
