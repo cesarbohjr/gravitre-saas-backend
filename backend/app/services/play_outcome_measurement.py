@@ -361,6 +361,28 @@ def _verified_run_workspace_id(client: Any, org_id: str, verified: dict, receipt
     except Exception:  # noqa: BLE001 - absent scope never contributes to learning
         return None
 
+def _credited_recommendation_id(
+    verified: dict[str, Any], actioned: dict[str, Any], org_id: str,
+) -> str | None:
+    """Read the original identity after the shared receipt/workspace gate passed."""
+    vid = verified.get("recommendation_id")
+    if (
+        not isinstance(vid, str)
+        or not 0 < len(vid) <= 120
+        or vid != vid.strip()
+        or actioned.get("recommendation_id") != vid
+        or actioned.get("org_id") != org_id
+        or verified.get("org_id") != org_id
+    ):
+        return None
+    meta = verified.get("metadata")
+    if not isinstance(meta, dict) or meta.get("verification_state") != "VERIFIED SUCCESS":
+        return None
+    if meta.get("counted_in_total") is not True:
+        return None
+    return vid
+
+
 def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool, actioned: dict[str, Any] | None = None) -> None:
     """Route a source-of-record verified result into the canonical learning path.
 
@@ -385,6 +407,9 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
     environment_id = _verified_run_workspace_id(client, org_id, verified, receipt)
     eligible = bool(receipt and environment_id)
     lineage = receipt.get("lineage") if isinstance(receipt.get("lineage"), dict) else {}
+    credited_recommendation = (
+        _credited_recommendation_id(verified, actioned or {}, org_id) if eligible and success else None
+    )
     payload = {
                 "org_id": org_id,
                 "outcome_event": event,
@@ -408,6 +433,7 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
                     "measurement_environment_id": environment_id,
                     "plan_revision_id": lineage.get("planRevisionId") if eligible else None,
                     "decision_id": lineage.get("decisionId") if eligible else None,
+                    "verified_recommendation_id": credited_recommendation,
                     "verified_result_id": verified.get("id"),
                     "learning_source": "source_of_record_verified_play_result",
                 },
@@ -673,7 +699,7 @@ def measure_actioned_row(
 def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: int, record: str | None = None) -> list[dict[str, Any]]:
     q = (
         client.table(LEDGER)
-        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, metadata, created_at")
+        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, recommendation_id, metadata, created_at")
         .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
         .eq("metadata->>verification_state", "ACTIONED")
         .gte("created_at", since.isoformat())
