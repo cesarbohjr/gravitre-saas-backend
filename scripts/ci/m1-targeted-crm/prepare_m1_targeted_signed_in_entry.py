@@ -45,13 +45,19 @@ if os.environ.get("S2_TARGET_RECOMMENDATION_CHAIN") == "1":
     reviewer["x-environment"] = requester["x-environment"]''')
     anchor = 'run_id = first["id"]'
     s=change_once(s,anchor,anchor+'''
-if os.environ.get("S2_PREFLIGHT_REVIEW_ONLY") == "1":
+if os.environ.get("S2_TARGET_RECOMMENDATION_CHAIN") == "1":
     flags = review_trace.get(run_id,{})
     snapshot = dict(flags, no_provider_writes=not _acme_writes(OBJECTIVE["submitted_at"]),
                     has_pending_boundary=first_kind in (RUN_APPROVAL, IN_RUN_GATE))
     with open(os.path.join(os.environ["HOME"],"preapproval-review.json"),"x") as stream:
         json.dump(snapshot,stream)
-    raise SystemExit(0)
+    if os.environ.get("S2_PREFLIGHT_REVIEW_ONLY") == "1":
+        raise SystemExit(0)
+    required=("has_pending_boundary","no_provider_writes","review_invoked","route_resolved",
+           "scoped_inputs_loaded","shortlist_reached_model","single_option",
+           "moderated_response","attestation_requested","attestation_committed")
+    if not all(snapshot.get(key) is True for key in required):
+        raise SystemExit(2)
 ''')
     compile(s,"s2_unattended.py","exec")
     return s
