@@ -5139,18 +5139,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     from app.capability_ontology.resolver import resolve_capability_invoke_action
     from app.connectors.action_catalog.tool_aliases import resolve_registry_action
 
-    connected_hint = [
-        str(v).strip().lower()
-        for v in (params.pop("_connected_integrations", None) or params.pop("connected_integrations", None) or [])
-        if str(v).strip()
-    ]
-    if not connected_hint and ctx.client and ctx.org_id:
-        try:
-            from app.services.tool_registry import get_tool_registry
+    from app.services.capability_availability import scoped_connected_hint
 
-            connected_hint = get_tool_registry().list_connected_integrations(ctx.client, ctx.org_id)
-        except Exception:  # noqa: BLE001
-            connected_hint = []
+    connected_hint = scoped_connected_hint(ctx, params)
 
     # Catalog F1 WRITE keys (e.g. email.send) collide with capability ids — do not re-resolve.
     cap_resolution = None if f1_write else resolve_capability_invoke_action(
