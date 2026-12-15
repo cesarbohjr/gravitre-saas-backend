@@ -63,10 +63,12 @@ def observe_market_context(contract: dict[str, Any], read):
     for item in rows[:12]:
         if not isinstance(item, dict):
             continue
-        ref, topic = item.get("id"), item.get("topic")
+        ref, topic, fact = item.get("id"), item.get("topic"), item.get("fact")
         if (isinstance(ref,str) and isinstance(topic,str) and _SAFE_REF.fullmatch(ref)
-                and _SAFE_TOPIC.fullmatch(topic) and ref not in {r["ref"] for r in refs}):
-            refs.append({"ref":ref,"topic":topic})
+                and _SAFE_TOPIC.fullmatch(topic) and ref not in {r["ref"] for r in refs}
+                and isinstance(fact,str) and 12 <= len(fact) <= 240 and fact.startswith("SYNTHETIC: ")
+                and fact.isprintable() and "<" not in fact and ">" not in fact):
+            refs.append({"ref":ref,"topic":topic,"observation":fact,"notCausal":True})
         if len(refs)==3:
             break
     return {"status":"hypotheses_observed" if refs else "no_usable_hypotheses",

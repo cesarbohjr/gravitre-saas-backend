@@ -305,6 +305,7 @@ def preview_objective_plan(
 
 @router.post("/objectives")
 def create_objective(
+    request: Request,
     body: ObjectiveRequest,
     _user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
@@ -316,12 +317,17 @@ def create_objective(
     from app.services.objective_capability_composer import save_objective
     from app.services.objective_execution_scope import active_environment_id
 
+    from app.services.objective_public_research import qualified_reader
+
     org = _objective_org(org_id)
     client = shared_service_client(settings, create_client)
     environment_id = active_environment_id(client, org, environment_name)
     if not environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace is unavailable")
-    brief = _objective_brief(body, client, org, environment_name, settings, requester_id=_user.get("user_id"))
+    brief = _objective_brief(
+        body, client, org, environment_name, settings, requester_id=_user.get("user_id"),
+        market_reader=qualified_reader(request) if environment_name == "staging" else None,
+    )
     if not brief.get("plan"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=brief.get("summary") or "Objective needs a metric")
     if active_environment_id(client, org, environment_name) != environment_id:
