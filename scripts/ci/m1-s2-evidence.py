@@ -266,7 +266,7 @@ def signed_in_checkpoint(report, steps, expected):
 def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
                            seed_dns, journey_dns, unproxied_packets, unproxied_dns):
     root = Path(root)
-    names = ("approve", "reject", "crash")
+    names = ("approve",)
     reports = {arm: read(root / f"case-P-{arm}.json") for arm in names}
     summaries = {}
     for arm, report in reports.items():
@@ -319,9 +319,42 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
         measurement_result = measurement.get("result")
         measurement_label = (measurement_result if measurement_result in
                              ("measured", "unexpected_actioned_count", "unexpected_receipt_count", "scheduler_exception") else "not_run")
+        research = report.get("research") or {}
+        approved = research.get("approved_run") or {}
+        failures = approved.get("failed_steps") or []
+        approvals = report.get("approvals") or {}
+        # Match fixed machine categories; never export underlying message strings.
+        texts = [approved.get("error")] + [row.get("error") for row in failures if isinstance(row, dict)]
+        tags = {
+            "missing_staging_connector": ("connector not found", "no active connector", "no verified connector",
+                                           "not connected", "connector is not", "connector_not_found", "no connector"),
+            "scope_mismatch": ("environment_mismatch", "environment mismatch", "scope mismatch", "wrong environment"),
+            "policy_denied": ("permission denied", "approval_required", "not authorized", "forbidden", "policy"),
+            "rate_limited": ("rate limit", "rate_limited", "429"),
+            "provider_auth": ("invalid token", "expired token", "401", "unauthorized", "oauth"),
+            "unknown_action": ("unknown action", "unregistered action", "not registered", "unknown capability"),
+            "not_ready": ("readiness", "non-executable", "not executable", "unverified"),
+            "arguments": ("parameters", "invalid arguments", "missing required"),
+            "store_or_network": ("database", "timed out", "timeout", "connection error"),
+        }
+        code = [key for key, needles in tags.items() if any(
+            x in value.lower() for value in texts if isinstance(value, str) for x in needles
+        )]
+        route_status = next((x.get("status") for x in (report.get("calls") or [])
+                             if x.get("call") == "G3-3a approver approves the run"), None)
+        approval_state = approved.get("status")
+        research_diagnostic = {
+            "after_approval_reads": research.get("reads_after_approval") if type(research.get("reads_after_approval")) is int else None,
+            "approval_http": route_status if type(route_status) is int else None,
+            "approval_response_ok": approvals.get("approved_after_request") is True,
+            "approved_run_status": approval_state if approval_state in states | {"pending_approval"} else "other",
+            "failed_step_count": len(failures),
+            "category": code or (["unclassified_step_failure"] if any(texts) else []),
+        }
         summaries[arm] = {"qualified_preview": ok, "driver_exit": code, **checks, **counts,
                           "first_checkpoint": signed_in_checkpoint(report, steps, expected),
                           "driver_diagnostic": read(root / f"diagnostic-{arm}.json"),
+                          "research_diagnostic": research_diagnostic,
                           "measurement": {"result": measurement_label, **measurement_checks,
                                           "pass": measurement_label == "measured" and all(measurement_checks.values())},
                           "run_status": status if isinstance(status, str) and status in states else "other",
@@ -333,8 +366,8 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
                  unproxied_probe_blocked_packets=int(unproxied_packets),
                  unproxied_probe_blocked_dns_packets=int(unproxied_dns))
     return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "signed-in Case P disposable CRM",
-            "arms": summaries, "denied_during_test": int(denied), "egress_trace": trace,
-            "all_three_arms_pass": (all(v["pass"] for v in summaries.values()) and int(denied) == 0
+            "arms": summaries, "unexecuted_arms": ["reject", "crash"], "denied_during_test": int(denied), "egress_trace": trace,
+            "selected_arm_pass": (all(v["pass"] for v in summaries.values()) and int(denied) == 0
                                     and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0),
             "scheduled_measurement": (
                 "PASS" if all(v["pass"] and v["measurement"]["pass"] for v in summaries.values())

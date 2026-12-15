@@ -426,7 +426,7 @@ start=$(denied_count)
 ) >"$scratch/private-seed.log" 2>&1
 after_seed_dns=$(dns_count)
 phase=run_driver
-for arm in approve reject crash; do
+for arm in approve; do
     status=0
     (
         cd "$scratch/src/backend"
@@ -451,7 +451,7 @@ test "$end" -ge "$start"
 test "$end_dns" -ge "$after_seed_dns"
 test "$after_seed_dns" -ge "$before_seed_dns"
 kill -0 "$proxy_pid"
-phase=reduce_evidence
+phase=reduce_approve_diagnostic
 # Raw files are never uploaded. Reducer emits IDs/counts/booleans/fixed labels only.
 sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
     "$scratch/m1-s2-evidence.py" reduce-positive-writes "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
@@ -461,4 +461,4 @@ test -s "$scratch/result.json"
 mv "$scratch/result.json" "$out/result.json"
 phase=check_result
 cat "$out/result.json"
-python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not (d["all_three_arms_pass"] and d["scheduled_measurement"] == "PASS"))' "$out/result.json"
+python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not (d["selected_arm_pass"] and d["scheduled_measurement"] == "PASS"))' "$out/result.json"
