@@ -1257,6 +1257,26 @@ def _exec_hubspot_deals_search(ctx: ToolContext, params: dict[str, Any]) -> Norm
     return NormalizedResult(success=True, action="hubspot.deals.search", connector_id=cid, data=data)
 
 
+def _annotate_hubspot_planning_list_coverage(page: Any, requested_limit: int) -> Any:
+    """Qualify a short terminal page from the trusted HubSpot list adapter only."""
+    if not isinstance(page, dict) or type(requested_limit) is not int:
+        return page
+    # Leave explicit provider indicators untouched; don't invent counts or interpret malformed cursors.
+    if any(key in page for key in ("coverage", "total", "next", "nextCursor", "next_cursor",
+                                   "has_more", "hasMore", "truncated")):
+        return page
+    if "paging" in page and page["paging"] != {}:
+        return page
+    records = page.get("results")
+    cap = min(max(requested_limit, 1), 100)
+    if not isinstance(records, list) or not 0 < len(records) < cap:
+        return page
+    ids = [r.get("id") if isinstance(r, dict) else None for r in records]
+    if not all(isinstance(rid, str) and rid.strip() for rid in ids) or len(set(ids)) != len(ids):
+        return page
+    return {**page, "coverage": {"complete": True, "returned": len(records)}}
+
+
 def _exec_hubspot_deals_list(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     cid, token = _hubspot_connector_and_token(ctx, params)
     max_records = _hubspot_max_records(params)
@@ -1283,7 +1303,10 @@ def _exec_hubspot_deals_list(ctx: ToolContext, params: dict[str, Any]) -> Normal
                 },
             }
         else:
-            data = list_deals(token, limit=int(params.get("limit") or 25))
+            limit = int(params.get("limit") or 25)
+            data = list_deals(token, limit=limit)
+            if ctx.planning_environment_id is not None:
+                data = _annotate_hubspot_planning_list_coverage(data, limit)
     except HubSpotAPIError as exc:
         raise _handle_hubspot_error(exc) from exc
     from app.services.hubspot_urls import resolve_search_or_list_result_url
