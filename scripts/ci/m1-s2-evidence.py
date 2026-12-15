@@ -313,7 +313,8 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
         measurement = raw.get("measurement")
         mf = ("product_ticks_completed", "no_early_credit", "expected_opportunity_credit",
               "same_action_and_receipt", "same_record_and_connector", "independent_provider_read",
-              "replay_preserved_decisions", "no_duplicate_credit", "no_won_credit", "no_provider_writes")
+              "replay_preserved_decisions", "no_duplicate_credit", "no_won_credit", "no_provider_writes",
+              "exact_workspace_ledger", "other_workspace_gets_no_vote", "wrong_metric_gets_no_vote")
         measurement = measurement if isinstance(measurement, dict) else {}
         measurement_checks = {k: measurement.get(k) is True for k in mf}
         measurement_result = measurement.get("result")

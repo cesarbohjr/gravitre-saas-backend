@@ -1,4 +1,4 @@
-name: M1 supplemental signed-in approval, rejection and recovery
+name: M1 supplemental verified workspace strategy admission
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 7a122fd69d36364600877c3bcc28cc539e276a2d
-      M1_TREE: 60949f20ecef9ade6e21961e31949389fb81ffc3
+      M1_CANDIDATE: 9ba51219b53afd3683f8ca6ea76d656c1ab61ba9
+      M1_TREE: 4fff417ff997645e2142caaf90b3e852126872b7
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-signed-in-binding
+          name: m1-s2-workspace-evidence
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
