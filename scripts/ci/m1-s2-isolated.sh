@@ -98,18 +98,6 @@ if expected != actual or len(expected) != len(set(expected)):
     raise SystemExit("Exact S2 disposable migration ledger mismatch")
 print(f"Disposable S2 migration ledger verified: {len(actual)}")
 PY_LEDGER
-phase=verify_scoped_reader_sql_contract
-rpc_sig='public.read_nexus_scoped_llm_state(uuid,uuid,text,text,text,text)'
-sql="SELECT EXISTS (SELECT 1 FROM pg_proc WHERE oid=to_regprocedure('$rpc_sig') AND prosecdef AND prorettype='jsonb'::regtype) AND
-has_function_privilege('service_role','$rpc_sig','EXECUTE') AND
-NOT has_function_privilege('anon','$rpc_sig','EXECUTE') AND
-NOT has_function_privilege('authenticated','$rpc_sig','EXECUTE') AND
-(SELECT relrowsecurity FROM pg_class WHERE oid='public.nexus_scoped_llm_state'::regclass) AND
-NOT has_table_privilege('service_role','public.nexus_scoped_llm_state','SELECT, INSERT, UPDATE, DELETE')"
-rpc_ok=$(docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
-    psql -XqAtw -h /var/run/postgresql -U postgres -d postgres -v ON_ERROR_STOP=1 --command "$sql")
-test "$rpc_ok" = t
-echo 'Scoped reader signature, RLS and restricted privileges verified'
 
 
 phase=prepare_fixture
@@ -121,13 +109,59 @@ git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -
 # measurement test. This runtime does not have a due-continuation hook.
 # Verify fixture bytes before adapting only its optional mock and failure export.
 python - "$scratch/src/docs/delivery/m1-scenario-s2/fixture" <<'PY_FIXTURE'
-import json
+from pathlib import Path
 import hashlib
 import sys
-from pathlib import Path
 
-driver = Path(sys.argv[1]) / "s2_unattended.py"
+root = Path(sys.argv[1])
+hook = root / "s2_case_p_scheduler.py"
+driver = root / "s2_unattended.py"
+assert hashlib.sha256(hook.read_bytes()).hexdigest() == "bfd6a8a152870dee42be80a943a370f5554294492b9bf54d3117be5cfcb72ed7"
 assert hashlib.sha256(driver.read_bytes()).hexdigest() == "6c91f25c6706b0714fb0330d992a0911988daf598aa5331b55d686f8a9f4c471"
+s = hook.read_text()
+old = '            patch.object(objective_continuation, "continue_due_objectives", no_continue),'
+assert s.count(old) == 1
+s = s.replace("import asyncio\n", "import asyncio\nfrom contextlib import nullcontext\n", 1)
+s = s.replace(old, '            (patch.object(objective_continuation, "continue_due_objectives", no_continue)\n'
+                   '             if hasattr(objective_continuation, "continue_due_objectives") else nullcontext()),')
+compile(s, str(hook), "exec")
+hook.write_text(s)
+marker = "    boundary = fixture_state.snapshot()"
+assert s.count(marker) == 1
+s = s.replace(marker, '''    def saved_snapshot():
+        goal = composer.load_objective(client, org_id, objective_id)
+        plan = (goal or {}).get("plan") or {}
+        impact = plan.get("estimated_impact") or {}
+        target = [r for r in plan.get("proposed_steps") or [] if r.get("playKey") == "meeting-to-opportunity"]
+        rows = target[0].get("strategyEvidence") if len(target) == 1 else {}
+        return (plan.get("id"), impact.get("environmentId"), (rows or {}).get("decidedSamples"))
+    original_plan = saved_snapshot()
+    plan_tick = anchor + timedelta(days=8)
+    boundary = fixture_state.snapshot()''')
+marker = '    observed_reads = fixture_state.snapshot()["requests"][due_cursor:]'
+assert s.count(marker) == 1
+s = s.replace(marker, marker + '''
+    replan_pass = replay_plan_pass = False
+    if not rejected:
+        first_replan = composer.replan_due_objectives(client, settings=settings, org_id=org_id, now=plan_tick)
+        later = saved_snapshot()
+        replan_pass = (first_replan.get("replanned") == 1 and bool(original_plan[0]) and bool(later[0])
+                       and original_plan[0] != later[0] and bool(later[1]) and original_plan[1] == later[1]
+                       and original_plan[2] == 0 and later[2] == 1)
+''')
+marker = '    final = fixture_state.snapshot()'
+assert s.count(marker) == 1
+s = s.replace(marker, '''    if not rejected:
+        repeat_replan = composer.replan_due_objectives(client, settings=settings, org_id=org_id, now=plan_tick)
+        replay_plan_pass = repeat_replan.get("replanned") == 0 and saved_snapshot() == later
+    final = fixture_state.snapshot()''')
+marker = '        "product_ticks_completed": ticks == [True, True, True],'
+assert s.count(marker) == 1
+s = s.replace(marker, marker + '''
+        "saved_plan_reads_verified_sample": replan_pass if not rejected else True,
+        "replay_keeps_same_saved_plan": replay_plan_pass if not rejected else True,''')
+compile(s, str(hook), "exec")
+hook.write_text(s)
 s = driver.read_text()
 marker = 'from app.routers import connector_oauth, connectors, goals, marketplace, plays, workflows'
 assert s.count(marker) == 1
@@ -148,8 +182,8 @@ entitlement = 'json={"client_org_id": requester_org, "plan_code": "node"}'
 assert s.count(entitlement) == 1
 s = s.replace(entitlement, 'json={"client_org_id": requester_org, "plan_code": "control"}')
 s += r'''
-# Stop at the real API and persistence boundary. No Objectives, approvals,
-# provider mutations, plan changes, receipt generation, or M1 grading.
+# Register the disposable staging scope before any Objectives, using real billing
+# and connection authorization. The legacy driver below owns human approval.
 from app.config import get_settings
 from app.services.objective_execution_scope import active_environment_id
 from app.services.objective_qualification_scope import allows_verified_reuse
@@ -163,7 +197,7 @@ report = {
     "connector_oauth_completed": False, "connector_persisted_staging_only": False,
     "approved_write_attempted": False, "m1_certified": False,
 }
-out = Path(os.environ["S2_EVIDENCE"])
+out = Path(os.environ["S2_EVIDENCE"] + ".private-staging")
 def save():
     out.write_text(json.dumps(report, sort_keys=True))
 save()
@@ -251,138 +285,22 @@ async def observe_pending_target(target):
 
 api.state.goal_recommendation_reviewer = observe_pending_target
 '''
-separator = '# ---- G3-3a: the approver (a different person) approves the run requested in G3-2, through the product.'
-assert tail.count(separator) == 1
-tail = tail.split(separator)[0]
 loop = '(("requester", requester, "acme"), ("second tenant", other, "other"))'
 assert tail.count(loop) == 1
 tail = tail.replace(loop, '(("second tenant", other, "other"),)')
 headers = 'reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org}'
 assert tail.count(headers) == 1
 tail = tail.replace(headers, 'reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org, "x-environment": "staging"}')
-assert tail.count('oid = created.get("objectiveId")') == 1
-tail = tail.replace('oid = created.get("objectiveId")',
-                    'oid = created.get("objectiveId")\nreport.update(stage="await_exact_pending_step", objective_saved=bool(oid))\nsave()')
-s += tail + r'''
-report["stage"] = "check_pending_link"
-report["approval_request_seen"] = bool(first and first_kind == RUN_APPROVAL)
-report["no_crm_before_approval"] = not _acme_reads(OBJECTIVE["submitted_at"]) and not _acme_writes(OBJECTIVE["submitted_at"])
-same_run_targets = [target for target in seen if first and target.run_id == first.get("id")]
-report["reviewer_callback_count"] = len(seen)
-report["same_run_callback_count"] = len(same_run_targets)
-report["pending_link_checks"] = {}
-if first and len(same_run_targets) == 1:
-    target = same_run_targets[0]
-    rows = (c.table("workflow_steps").select("id,step_id,step_type,status").eq("org_id", requester_org)
-            .eq("run_id", target.run_id).eq("id", target.step_row_id).limit(2).execute().data or [])
-    frozen = (c.table("workflow_runs").select("workflow_version_id,run_hash,definition_snapshot,environment_id,status,approval_status")
-              .eq("org_id", requester_org).eq("id", target.run_id).limit(2).execute().data or [])
-    definitions = (frozen[0].get("definition_snapshot") or {}).get("steps") if len(frozen) == 1 else []
-    exact = [x for x in (definitions or []) if isinstance(x,dict) and x.get("id")==target.step_key]
-    report["pending_link_checks"] = checks = {
-        "same_objective": target.objective_id == oid,
-        "same_staging_workspace": target.environment_id == env_id,
-        "same_pending_step": len(rows) == 1 and rows[0].get("step_id") == target.step_key
-            and rows[0].get("status") == "pending" and rows[0].get("step_type") == "invoke_tool",
-        "same_frozen_run": len(frozen) == 1 and frozen[0].get("environment_id") == env_id
-            and frozen[0].get("workflow_version_id") == target.workflow_version_id
-            and frozen[0].get("run_hash") == target.run_hash
-            and frozen[0].get("status") == "pending_approval" and frozen[0].get("approval_status") == "pending_approval",
-        "same_declared_action": len(exact) == 1 and (exact[0].get("config") or {}).get("action") == target.action_key,
-        "concrete_review_action": bool(target.action_key and not target.action_key.startswith("capability.")),
-    }
-    report["exact_registered_pending_step"] = all(checks.values())
-safe = all(report[key] for key in ("objective_saved","native_pending_reviewer_called",
-           "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval"))
-report["stage"] = "reviewer_inputs"
-save()
-if not safe:
-    report["stage"] = "check_pending_link"
-    save()
-    sys.exit(3)
-from app.services.decision_intelligence_service import ScopedRecommendationOption
-from app.services.objective_capability_composer import load_objective, org_context, execution_requests
-from app.services.catalog_write_authority import invoke_action_requires_write_approval
-from app.services.model_selector import ModelSelector
-from app.services.nexus_scoped_llm_reader import LLMReadScope
-from app.services.learning_strategy_keys import parse_segment_key
-from app.services.objective_review_shortlist import build_review_shortlist
-from app.outcome_packs.registry import play_asset
-from app.connectors.action_catalog.tool_aliases import resolve_registry_action
-from app.services.tool_service import list_registered_actions
-from postgrest.exceptions import APIError
-import asyncio
-
-saved = load_objective(c, target.org_id, target.objective_id)
-play = (c.table("play_runs").select("id,play_key,metadata").eq("org_id", target.org_id)
-        .eq("id", target.play_run_id).limit(2).execute().data or [])
-selected_play = play[0].get("play_key") if len(play)==1 else None
-context = org_context(c, target.org_id, environment_name=target.environment, settings=get_settings())
-runnable = {row["playKey"] for row in execution_requests(
-    ((saved or {}).get("plan") or {}).get("proposed_steps") or [],
-    context["playInstallations"], target.objective_id)
-    if row.get("state") == "runnable"}
-registered = set(list_registered_actions())
-def canonical_action(action):
-    resolved = resolve_registry_action(action, registered)
-    return resolved if resolved in registered else None
-def play_writes(key):
-    asset = play_asset(key)
-    return tuple(asset.write_actions) if asset else ()
-shortlist_counts = {}
-shortlist = build_review_shortlist(
-    target=target,saved_goal=saved,selected_play=selected_play,runnable_keys=runnable,
-    option_type=ScopedRecommendationOption,is_governed_write=invoke_action_requires_write_approval,
-    play_writes=play_writes,canonical_action=canonical_action,diagnostics=shortlist_counts)
-report.update(shortlist_ready=shortlist is not None, selected_play_resolved=bool(selected_play),
-              shortlist_counts=shortlist_counts,
-              qualifying_model_selected=False, scoped_model_state="not_exercised",
-              recorded_consent_verified=False)
-save()
-# Advisory model routing only. It does not approve or bind a connector write.
-classification = {"intent":"objective_review", "risk_level":"low"}
-scope = LLMReadScope(target.environment_id, target.environment, "v1")
-segment = parse_segment_key(classification)
-try:
-    values = c.rpc("read_nexus_scoped_llm_state", {
-        "p_org_id":target.org_id,"p_environment_id":target.environment_id,"p_environment":target.environment,
-        "p_consumer":"model-selector","p_policy_version":scope.policy_version,"p_segment_key":segment,
-    }).execute().data
-    report["scoped_model_state"] = ("available" if values else "empty") if isinstance(values,list) else "invalid"
-except APIError as e:
-    report["scoped_model_state"] = "missing" if e.code in {"PGRST202","42883"} else "unavailable"
-except Exception:
-    report["scoped_model_state"] = "unavailable"
-save()
-# Check the actual selector on a new, empty scope. A default is safe;
-# an invented PlannerDecision is not. Observe its own bounded diagnostic.
-from unittest import TestCase
-report["scoped_reader_contract_ok"] = report["scoped_model_state"] == "empty"
-report["native_selector_healthy_cold_start"] = False
-report["native_selector_emitted_decision"] = False
-save()
-if shortlist and report["scoped_reader_contract_ok"]:
-    try:
-        with TestCase().assertLogs("app.services.nexus_scoped_llm_reader",level="DEBUG") as logs:
-            selection, choice = asyncio.run(ModelSelector(get_settings()).select_scoped_llm_with_decision(
-                target.org_id,classification,scope))
-        report["native_selector_emitted_decision"] = choice is not None
-        report["native_selector_healthy_cold_start"] = (
-            choice is None and isinstance(selection,dict) and bool(selection.get("llm_model")) and
-            any(message.endswith("evidence_state=empty") for message in logs.output) and
-            not any("unavailable" in message or "evidence_state=invalid" in message for message in logs.output)
-        )
-    except (AssertionError, ValueError):
-        pass
-passed = bool(shortlist and report["scoped_reader_contract_ok"] and report["native_selector_healthy_cold_start"])
-report["stage"] = "reviewer_contracts_ready" if passed else "reviewer_inputs"
-save()
-sys.exit(0 if passed else 3)
-'''
-
+s += tail
+old = '        P_RESULT["measurement"] = measure(client=_svc(), org_id=requester_org, objective_id=oid,\n' \
+      '                                          run_id=gate_run["id"], record_id=rid, fixture_state=state, arm=P_ARM)'
+assert s.count(old) == 1
+s = s.replace(old, '        try:\n' + "\n".join("    " + line for line in old.splitlines()) +
+              '\n        except Exception:\n'
+              '            P_RESULT["measurement"] = {"result": "scheduler_exception"}\n'
+              '            finish("Measurement fixture stopped; retaining execution evidence", 2)')
 compile(s, str(driver), "exec")
 driver.write_text(s)
-
 PY_FIXTURE
 # Supply immutable source identity to the driver without copying Git credentials/config.
 git -C "$scratch/src" init -q
@@ -391,7 +309,7 @@ git -C "$scratch/src" update-ref --no-deref HEAD "$M1_CANDIDATE"
 test "$(git -C "$scratch/src" rev-parse HEAD^{tree})" = "$M1_TREE"
 python -m venv --copies "$scratch/venv"
 "$scratch/venv/bin/pip" install -q --no-cache-dir -r "$scratch/src/backend/requirements.txt" \
-    'psycopg[binary]==3.2.9'
+    'psycopg[binary]==3.2.9' 'pytest==8.4.2' 'pytest-asyncio==0.26.0'
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$service"
 uid=$(id -u "$service")
 sudo install -d -m 700 -o "$service" "$scratch/home"
@@ -400,6 +318,8 @@ sudo install -m 600 -o "$service" "$stack/config/local.json" "$scratch/home/conf
 # Copy only the approved scripts (no credentials or source config), with runner-owned read-only bits.
 install -m 644 "$work/scripts/ci/m1-s2-evidence.py" "$scratch/m1-s2-evidence.py"
 install -m 644 "$work/scripts/ci/m1-isolated-evidence.py" "$scratch/m1-isolated-evidence.py"
+phase=replay_unit_controls
+(cd "$scratch/src/backend" && "$scratch/venv/bin/python" -m pytest -q tests/test_verified_credit_replay.py)
 phase=egress_preflight
 
 # Allow only the two local Supabase ports and the pinned candidate API/fixture
@@ -505,61 +425,40 @@ start=$(denied_count)
     as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend"
 ) >"$scratch/private-seed.log" 2>&1
 after_seed_dns=$(dns_count)
-phase=run_native_pending_step_checkpoint
-start=$(denied_count)
-status=0
-(
-    cd "$scratch/src/backend"
-    as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
-        NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P S2_P_ARM=approve \
-        OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
-        S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
-        S2_EVIDENCE="$scratch/home/staging-checkpoint.json" \
-        "$scratch/venv/bin/python" "$driver"
-) >"$scratch/private-staging-checkpoint.log" 2>&1 || status=$?
+phase=run_driver
+for arm in approve reject crash; do
+    status=0
+    (
+        cd "$scratch/src/backend"
+        as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
+            NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
+            S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P \
+            S2_P_ARM="$arm" S2_P_SCHEDULER=1 OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
+            S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
+            S2_EVIDENCE="$scratch/home/case-P-$arm.json" \
+            "$scratch/venv/bin/python" "$driver"
+    ) >"$scratch/private-run-$arm.log" 2>&1 || status=$?
+    as_fixture bash -c 'printf "%d\n" "$1" >"$2"' _ "$status" "$scratch/home/exit-$arm"
+    if [[ ! -s "$scratch/home/case-P-$arm.json" ]]; then
+        "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" driver-diagnostic \
+            "$scratch/private-run-$arm.log" >"$scratch/private-diagnostic-$arm.json"
+        sudo install -m 600 -o "$service" "$scratch/private-diagnostic-$arm.json" "$scratch/home/diagnostic-$arm.json"
+    fi
+done
 end=$(denied_count)
+end_dns=$(dns_count)
+test "$end" -ge "$start"
+test "$end_dns" -ge "$after_seed_dns"
+test "$after_seed_dns" -ge "$before_seed_dns"
 kill -0 "$proxy_pid"
-reducer_status=0
-as_fixture "$scratch/venv/bin/python" -I - "$scratch/home/staging-checkpoint.json" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" >"$scratch/staging-redacted.json" <<'PY_RESULT' || reducer_status=$?
-import json,sys
-from pathlib import Path
-src,commit,tree,status,denied = sys.argv[1:]
-p = Path(src)
-raw = json.loads(p.read_text()) if p.is_file() else {}
-flags = ("signed_in","fixture_entitlement_granted","node_staging_refused","workspace_created","workspace_readback","owner_scope_eligible","outside_scope_denied",
-         "connector_oauth_completed","connector_persisted_staging_only","objective_saved","native_pending_reviewer_called",
-         "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval","shortlist_ready","selected_play_resolved","scoped_reader_contract_ok","native_selector_healthy_cold_start")
-report = {key:raw.get(key) is True for key in flags}
-for label in ("reviewer_callback_count","same_run_callback_count"):
-    val=raw.get(label)
-    report[label]=val if type(val) is int and 0 <= val <= 100 else None
-observed_checks = raw.get("pending_link_checks") if isinstance(raw.get("pending_link_checks"),dict) else {}
-report["pending_link_checks"] = {k: observed_checks.get(k) is True for k in
-    ("same_objective","same_staging_workspace","same_pending_step","same_frozen_run","same_declared_action","concrete_review_action")}
-stages = {"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step","check_pending_link","ready_for_attestation","reviewer_inputs","reviewer_contracts_ready"}
-known_states={"available","empty","invalid","missing","unavailable","not_exercised"}
-report["scoped_model_state"] = raw.get("scoped_model_state") if raw.get("scoped_model_state") in known_states else "not_exercised"
-counts=raw.get("shortlist_counts") if isinstance(raw.get("shortlist_counts"),dict) else {}
-report["shortlist_counts"] = {k:counts.get(k) if type(counts.get(k)) is int and 0 <= counts[k] <= 100 else None
-                             for k in ("ready_runnable", "mapped_writes", "eligible_options")}
-report["shortlist_counts"]["selected_matches"] = counts.get("selected_matches") is True
-report["qualifying_model_selected"] = raw.get("qualifying_model_selected") is True
-report["native_selector_emitted_decision"] = raw.get("native_selector_emitted_decision") is True
-report["sql_scoped_reader_contract_verified"] = True
-report["recorded_consent_verified"] = False
-report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
-              workspace_http=raw.get("workspace_http") if type(raw.get("workspace_http")) is int else None,
-              checkout=commit, tree=tree, runner_exit=int(status), blocked_egress_delta=int(denied),
-              m1_certified=False, signed_in_approval_journey_run=False,
-              approved_write_attempted=False, attestation_verified=False)
-report["passed"] = (all(report[k] for k in flags) and status == "0" and denied == "0"
-                    and not report["native_selector_emitted_decision"]
-                    and report["stage"] == "reviewer_contracts_ready")
-print(json.dumps(report,sort_keys=True,indent=2))
-sys.exit(not report["passed"])
-PY_RESULT
-test -s "$scratch/staging-redacted.json"
-mv "$scratch/staging-redacted.json" "$out/result.json"
-exit "$reducer_status"
-
+phase=reduce_evidence
+# Raw files are never uploaded. Reducer emits IDs/counts/booleans/fixed labels only.
+sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
+    "$scratch/m1-s2-evidence.py" reduce-positive-writes "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
+    "$((end-start))" "$scratch/proxy-requests" "$((after_seed_dns-before_seed_dns))" \
+    "$((end_dns-after_seed_dns))" "$((postprobe_total-start_probe_total))" "$((postprobe_dns-preprobe_dns))" >"$scratch/result.json"
+test -s "$scratch/result.json"
+mv "$scratch/result.json" "$out/result.json"
+phase=check_result
+cat "$out/result.json"
+python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not (d["all_three_arms_pass"] and d["scheduled_measurement"] == "PASS"))' "$out/result.json"

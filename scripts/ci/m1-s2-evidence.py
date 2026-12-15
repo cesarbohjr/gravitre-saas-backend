@@ -312,20 +312,16 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
         measurement = raw.get("measurement")
         mf = ("product_ticks_completed", "no_early_credit", "expected_opportunity_credit",
               "same_action_and_receipt", "same_record_and_connector", "independent_provider_read",
-              "replay_preserved_decisions", "no_duplicate_credit", "no_won_credit", "no_provider_writes")
+              "replay_preserved_decisions", "no_duplicate_credit", "no_won_credit", "no_provider_writes",
+              "saved_plan_reads_verified_sample", "replay_keeps_same_saved_plan")
         measurement = measurement if isinstance(measurement, dict) else {}
         measurement_checks = {k: measurement.get(k) is True for k in mf}
-        lineage = measurement.get("lineage") or {}
-        state = lineage.get("observed_recommendation")
-        lineage = {"observed_recommendation": state if state in ("attested", "absent", "lookup_failed", "not_applicable") else "not_run",
-                   **{k: lineage.get(k) is True for k in ("actioned_matches_observed", "measured_matches_observed", "synthetic_workspace", "test_runtime", "reuse_enabled")}}
         measurement_result = measurement.get("result")
         measurement_label = (measurement_result if measurement_result in
                              ("measured", "unexpected_actioned_count", "unexpected_receipt_count", "scheduler_exception") else "not_run")
         summaries[arm] = {"qualified_preview": ok, "driver_exit": code, **checks, **counts,
                           "first_checkpoint": signed_in_checkpoint(report, steps, expected),
                           "driver_diagnostic": read(root / f"diagnostic-{arm}.json"),
-                          "recommendation_lineage": lineage,
                           "measurement": {"result": measurement_label, **measurement_checks,
                                           "pass": measurement_label == "measured" and all(measurement_checks.values())},
                           "run_status": status if isinstance(status, str) and status in states else "other",
@@ -345,7 +341,7 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
                 and int(denied) == 0 and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0
                 else "FAIL"
             ),
-            "scheduler_clock": "fixture-only early/due/replay; real promotion loop; no replan/continuation",
+            "scheduler_clock": "disposable fixture-clock promotion ticks, separate real replan and same-tick replay; no production/continuation",
             "m1_certified": False}
 
 
