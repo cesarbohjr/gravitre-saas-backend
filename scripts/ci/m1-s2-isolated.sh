@@ -308,6 +308,7 @@ s = s.replace(record, '''    same_record_reads = [req for req in capture["reques
         and req.get("tenant") == "acme" and req.get("method") == "GET" and req.get("object_type") == "deals"
         and req.get("record_ids") == [str(rid)]]
     P_RESULT["same_record_read_count"] = len(same_record_reads)
+    P_RESULT["routing_hint_present_in_receipt"] = isinstance(original.get("preferred_vendor"), str) and bool(original["preferred_vendor"])
     P_RESULT["same_record_read_http"] = sorted({req["status"] for req in same_record_reads
                                                if type(req.get("status")) is int and 100 <= req["status"] < 600})
 ''' + record)

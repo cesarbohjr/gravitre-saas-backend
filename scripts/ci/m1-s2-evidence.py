@@ -361,6 +361,7 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
                           "driver_diagnostic": read(root / f"diagnostic-{arm}.json"),
                           "research_diagnostic": research_diagnostic,
                           "readback_check": {
+                            "routing_hint_present_in_receipt": raw.get("routing_hint_present_in_receipt") is True,
                             "same_record_read_count": raw.get("same_record_read_count")
                                 if type(raw.get("same_record_read_count")) is int else None,
                             "same_record_read_http": [x for x in (raw.get("same_record_read_http") or [])

@@ -1,4 +1,4 @@
-name: M1 S2 workspace-scoped sealed CRM readback
+name: M1 S2 sealed business-field readback and receipt plan
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 65babfeb46b1fbd7686d7cc57bb44e901e04bf9f
-      M1_TREE: fd92bc26b8d1ede18b8c8cb4ccfba230ec6bd7a6
+      M1_CANDIDATE: 4a774505f024b3bc974cfeb1855e334c52b962f4
+      M1_TREE: 34d9f62ab755a17095ccb3a43ad748b040718719
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-sealed-readback
+          name: m1-s2-business-field-readback
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
