@@ -125,7 +125,7 @@ git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -
 helper="$work/scripts/ci/m1-targeted-crm"
 fixdir="$scratch/src/docs/delivery/m1-scenario-s2/fixture"
 python "$helper/prepare_m1_targeted_carrier.py" "$fixdir"
-for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fixture_staging_scope.py prepare_serial_driver.py verified_play_installation.py goal_submission_boundary.py fixture_history_scope.py observe_history.py admitted_readback.py rival_state.py cohort_inputs.py pending_history.py; do
+for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fixture_staging_scope.py prepare_serial_driver.py verified_play_installation.py goal_submission_boundary.py fixture_history_scope.py observe_history.py admitted_readback.py rival_state.py goal_plan_anchor.py cohort_inputs.py pending_history.py; do
     install -m 644 "$helper/$file" "$fixdir/$file"
 done
 # Supply immutable source identity to the driver without copying Git credentials/config.
@@ -386,7 +386,9 @@ allowed_rivals={"missing_or_ambiguous_selection","selected_not_ready_primary","n
                 "already_first","first_not_equal_tier","equal_tier_rival_ranked_ahead"}
 planner=dict(exact_scope=ledger.get("exact_scope") is True,exact_coexistence=ledger.get("exact_coexistence") is True,
              runtime_decided_samples=count if type(count) is int and 0<=count<=5000 else None,
-             comparable_rival=rival if isinstance(rival,str) and rival in allowed_rivals else None)
+             comparable_rival=rival if isinstance(rival,str) and rival in allowed_rivals else None,
+    **{k:ledger.get(k) is True for k in ("goal_scope_matches","original_revision_found",
+        "original_revision_scope","latest_is_original")})
 checks["two_verified_results_reach_same_planner_ledger"]=planner["exact_scope"] and planner["exact_coexistence"] and planner["runtime_decided_samples"]==2
 checks["usable_ranking_control_exists"]=planner["comparable_rival"]=="equal_tier_rival_ranked_ahead"
 ok=all(checks.values()) and first is None and int(egress)==0 and driver_exit==0

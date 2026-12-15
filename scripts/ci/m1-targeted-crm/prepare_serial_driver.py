@@ -256,13 +256,10 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
     org,eid,metric,play_key=candidate_scope
     scoped_client=ns["_svc"]()
     goal=load_objective(scoped_client,org,ns["oid"]) or {}
-    plan=goal.get("plan") or {}
-    contract=(goal.get("success_metrics") or {}).get("contract") or {}
-    scope_matches=(goal.get("org_id")==org and goal.get("status")=="active"
-        and contract.get("environmentId")==eid and contract.get("metricKey")==metric
-        and plan.get("id")==ns["created"].get("revisionId")
-        and (plan.get("estimated_impact") or {}).get("environmentId")==eid)
-    steps=plan.get("proposed_steps") or [] if scope_matches else []
+    from goal_plan_anchor import read_saved_approval_plan
+    anchor,steps=read_saved_approval_plan(scoped_client,goal,org=org,environment=eid,metric=metric,objective=ns["oid"],
+                                           approved=ns["created"].get("revisionId"))
+    scope_matches=anchor["goal_scope_matches"] and anchor["original_revision_scope"]
     keys=[step.get("playKey") for step in steps if isinstance(step,dict)]
     unique=bool(keys and len(keys)==len(steps)==len(set(keys)) and all(isinstance(k,str) and k for k in keys))
     installed_evidence=(strategy_evidence(org,metric,keys,environment_name="staging",
@@ -278,7 +275,7 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
         exact_coexistence=False
     status=rival_state(steps,play_key) if unique else "missing_or_ambiguous_selection"
     with open(os.path.join(os.environ["HOME"],"history-planner-ledger.json"),"x") as fh:
-        json.dump(dict(exact_scope=bool(scope_matches), exact_coexistence=exact_coexistence,
+        json.dump(dict(exact_scope=bool(scope_matches), exact_coexistence=exact_coexistence, **anchor,
                        runtime_decided_samples=count if type(count) is int and 0<=count<=5000 else None,
                        comparable_rival=status),fh)
     with open(os.path.join(os.environ["HOME"],"serial-history.json"),"x") as fh:
