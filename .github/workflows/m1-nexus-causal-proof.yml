@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      NEXUS_PRODUCT: 4a93bd283232d7bd041ada4175486d7813dcf4b9
-      NEXUS_TREE: f938596867eb85d992316f6007df44f5b27fdf55
+      NEXUS_PRODUCT: e242288be2de87b7ce79dfabec809037ea70e37c
+      NEXUS_TREE: aec1394acc9b649fc120b2e448cb6c05f2e9745b
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
