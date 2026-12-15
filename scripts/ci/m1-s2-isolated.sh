@@ -129,6 +129,7 @@ assert s.count(flag) == 1
 s = s.replace(flag, '    "HUBSPOT_SANDBOX_CLIENT_ID": "s2-staging-fixture", "HUBSPOT_SANDBOX_CLIENT_SECRET": "s2-staging-fixture-only",\n' + flag)
 old = 'for label, hdrs, tenant in (("requester", requester, "acme"), ("second tenant", other, "other")):'
 assert s.count(old) == 1
+tail = s[s.index(old):]
 s = s[:s.index(old)]
 entitlement = 'json={"client_org_id": requester_org, "plan_code": "node"}'
 assert s.count(entitlement) == 1
@@ -212,10 +213,72 @@ report["connector_persisted_staging_only"] = (
     len(rows) == 1 and bool(rows[0].get("id")) and rows[0].get("environment") == "staging"
     and rows[0].get("org_id") == requester_org
 )
-report["stage"] = "complete" if report["connector_persisted_staging_only"] else "connector_readback"
 save()
-sys.exit(0 if report["connector_persisted_staging_only"] else 3)
+if not report["connector_persisted_staging_only"]:
+    sys.exit(3)
+report.update(stage="install_and_submit_objective", objective_saved=False,
+              native_pending_reviewer_called=False, same_scope_at_native_consumer=False,
+              exact_registered_pending_step=False, approval_request_seen=False,
+              no_crm_before_approval=False, approval_submitted=False, attestation_verified=False)
+save()
+seen = []
+async def observe_pending_target(target):
+    # Let the real Goal/Play dependency offer its pending step. No fabricated
+    # recommendation, decision, consent pin, model call, or receipt.
+    seen.append(target)
+    report["native_pending_reviewer_called"] = True
+    report["same_scope_at_native_consumer"] = (
+        target.org_id == requester_org and target.environment_id == env_id
+        and target.environment == "staging"
+        and allows_verified_reuse(c, requester_org, "staging", get_settings(),
+                                  active_environment=active_environment_id)
+    )
+    save()
+    return None
+
+api.state.goal_recommendation_reviewer = observe_pending_target
 '''
+separator = '# ---- G3-3a: the approver (a different person) approves the run requested in G3-2, through the product.'
+assert tail.count(separator) == 1
+tail = tail.split(separator)[0]
+loop = '(("requester", requester, "acme"), ("second tenant", other, "other"))'
+assert tail.count(loop) == 1
+tail = tail.replace(loop, '(("second tenant", other, "other"),)')
+headers = 'reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org}'
+assert tail.count(headers) == 1
+tail = tail.replace(headers, 'reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org, "x-environment": "staging"}')
+assert tail.count('oid = created.get("objectiveId")') == 1
+tail = tail.replace('oid = created.get("objectiveId")',
+                    'oid = created.get("objectiveId")\nreport.update(stage="await_exact_pending_step", objective_saved=bool(oid))\nsave()')
+s += tail + r'''
+report["stage"] = "check_pending_link"
+report["approval_request_seen"] = bool(first and first_kind == RUN_APPROVAL)
+report["no_crm_before_approval"] = not _acme_reads(OBJECTIVE["submitted_at"]) and not _acme_writes(OBJECTIVE["submitted_at"])
+if len(seen) == 1 and first:
+    target = seen[0]
+    rows = (c.table("workflow_steps").select("id,step_id,step_type,status").eq("org_id", requester_org)
+            .eq("run_id", target.run_id).eq("id", target.step_row_id).limit(2).execute().data or [])
+    frozen = (c.table("workflow_runs").select("workflow_version_id,run_hash,definition_snapshot,environment_id,status,approval_status")
+              .eq("org_id", requester_org).eq("id", target.run_id).limit(2).execute().data or [])
+    definitions = (frozen[0].get("definition_snapshot") or {}).get("steps") if len(frozen) == 1 else []
+    exact = [x for x in (definitions or []) if isinstance(x,dict) and x.get("id")==target.step_key]
+    report["exact_registered_pending_step"] = bool(
+        target.run_id == first.get("id") and target.objective_id == oid and target.environment_id == env_id
+        and len(rows) == 1 and rows[0].get("step_id") == target.step_key
+        and rows[0].get("status") == "pending" and rows[0].get("step_type") == "invoke_tool"
+        and len(frozen) == 1 and frozen[0].get("environment_id") == env_id
+        and frozen[0].get("workflow_version_id") == target.workflow_version_id
+        and frozen[0].get("run_hash") == target.run_hash
+        and frozen[0].get("status") == "pending_approval" and frozen[0].get("approval_status") == "pending_approval"
+        and len(exact) == 1 and (exact[0].get("config") or {}).get("action") == target.action_key
+    )
+safe = all(report[key] for key in ("objective_saved","native_pending_reviewer_called",
+           "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval"))
+report["stage"] = "ready_for_attestation" if safe else "check_pending_link"
+save()
+sys.exit(0 if safe else 3)
+'''
+
 compile(s, str(driver), "exec")
 driver.write_text(s)
 
@@ -334,14 +397,23 @@ proxy_port=$(cat "$scratch/proxy-port")
 [[ "$proxy_port" =~ ^[0-9]+$ ]]
 (( proxy_port >= ephemeral_low && proxy_port <= ephemeral_high ))
 proxy="http://127.0.0.1:$proxy_port"
-phase=run_registered_staging_checkpoint
+phase=seed
+before_seed_dns=$(dns_count)
+start=$(denied_count)
+(cd "$scratch/src/backend" &&
+    as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend"
+) >"$scratch/private-seed.log" 2>&1
+after_seed_dns=$(dns_count)
+phase=run_native_pending_step_checkpoint
 start=$(denied_count)
 status=0
 (
     cd "$scratch/src/backend"
     as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
         NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_CASE=P S2_P_ARM=approve \
+        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P S2_P_ARM=approve \
+        OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
+        S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
         S2_EVIDENCE="$scratch/home/staging-checkpoint.json" \
         "$scratch/venv/bin/python" "$driver"
 ) >"$scratch/private-staging-checkpoint.log" 2>&1 || status=$?
@@ -355,15 +427,17 @@ src,commit,tree,status,denied = sys.argv[1:]
 p = Path(src)
 raw = json.loads(p.read_text()) if p.is_file() else {}
 flags = ("signed_in","fixture_entitlement_granted","node_staging_refused","workspace_created","workspace_readback","owner_scope_eligible","outside_scope_denied",
-         "connector_oauth_completed","connector_persisted_staging_only")
+         "connector_oauth_completed","connector_persisted_staging_only","objective_saved","native_pending_reviewer_called",
+         "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval")
 report = {key:raw.get(key) is True for key in flags}
-stages = {"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","complete"}
+stages = {"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step","check_pending_link","ready_for_attestation"}
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
               workspace_http=raw.get("workspace_http") if type(raw.get("workspace_http")) is int else None,
               checkout=commit, tree=tree, runner_exit=int(status), blocked_egress_delta=int(denied),
-              m1_certified=False, signed_in_approval_journey_run=False)
+              m1_certified=False, signed_in_approval_journey_run=False,
+              approved_write_attempted=False, attestation_verified=False)
 report["passed"] = (all(report[k] for k in flags) and status == "0" and denied == "0"
-                    and report["stage"] == "complete")
+                    and report["stage"] == "ready_for_attestation")
 print(json.dumps(report,sort_keys=True,indent=2))
 sys.exit(not report["passed"])
 PY_RESULT
