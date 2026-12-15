@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
+from fastapi import Response, APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
 from pydantic import AwareDatetime, BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
@@ -616,6 +616,40 @@ def get_objective_progress(
             raise HTTPException(status_code=409, detail="Promoted Objective measurement is unavailable") from None
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found") from None
     return progress
+
+
+@router.get("/objectives/{objective_id}/execution-readiness")
+def get_objective_execution_readiness(
+    objective_id: str,
+    response: Response,
+    user: Annotated[dict, Depends(get_current_user)],
+    org_id: Annotated[str | None, Depends(get_org_context)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    """An actor-specific advisory snapshot, never a dispatch authorization."""
+    from app.services.objective_execution_readiness import public_execution_readiness
+    from app.services.objective_progress_read import (
+        MEASUREMENT_UNAVAILABLE, ObjectiveReadRefused, authorize_objective_read,
+    )
+
+    response.headers["Cache-Control"] = "private, no-store"
+    org = _objective_org(org_id)
+    client = shared_service_client(settings, create_client)
+    try:
+        goal = authorize_objective_read(client, org, environment_name, objective_id)
+    except ObjectiveReadRefused as refused:
+        if refused.code == MEASUREMENT_UNAVAILABLE:
+            raise HTTPException(status_code=409, detail="Promoted Objective execution is unavailable") from None
+        raise HTTPException(status_code=404, detail="Objective not found") from None
+
+    revision = (goal.get("plan") or {}).get("id")
+    if not isinstance(revision, str) or not revision:
+        return {"objectiveId": objective_id, "revisionId": None, "status": "unavailable",
+                "reason": "plan_unavailable", "steps": []}
+    readiness = public_execution_readiness(client, org_id=org, environment_name=environment_name,
+                                           objective_id=objective_id, goal=goal, actor_id=user.get("user_id"))
+    return {"objectiveId": objective_id, "revisionId": revision, **readiness}
 
 
 @router.post("/objectives/{objective_id}/replan")
