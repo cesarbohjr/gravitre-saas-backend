@@ -35,7 +35,7 @@ test "$boot_ref" = refs/heads/development
 # The runtime and fixture are pinned separately from the trusted base bootstrap.
 # Require one reviewed append-only suffix; never accept a modified base migration.
 phase=migration_identity
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 30ad6be33243abce34fae4703efbfa0ba926d820
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 87c03ff4903a1ef0320db06f383e0946608c321d
 test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = ee0861906ef72bcb18fc48554295400c91f7511d
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
