@@ -223,120 +223,56 @@ report.update(stage="install_and_submit_objective", objective_saved=False,
               exact_registered_pending_step=False, approval_request_seen=False,
               no_crm_before_approval=False, approval_submitted=False, attestation_verified=False)
 save()
-seen = []
-review_sources = {}
-async def observe_pending_target(target):
-    # Let the real Goal/Play dependency offer its pending step. No fabricated
-    # recommendation, decision, consent pin, model call, or receipt.
-    seen.append(target)
-    report["native_pending_reviewer_called"] = True
-    report["same_scope_at_native_consumer"] = (
-        target.org_id == requester_org and target.environment_id == env_id
-        and target.environment == "staging"
-        and allows_verified_reuse(c, requester_org, "staging", get_settings(),
-                                  active_environment=active_environment_id)
-    )
-    if report["same_scope_at_native_consumer"]:
-        from app.core.io_pool import run_io
-        from qualification_pending_shortlist_source import read_pending_review_shortlist
-        source = {}
-        try:
-            options = await run_io(read_pending_review_shortlist, c, get_settings(), target, diagnostics=source)
-            report["source_backed_shortlist_seen"] = options is not None
-        except Exception:
-            source = {"first_unproved_source": "source_read_exception"}
-        review_sources[target.run_id] = source
-    save()
-    return None
-
-api.state.goal_recommendation_reviewer = observe_pending_target
 '''
 separator = '# ---- G3-3a: the approver (a different person) approves the run requested in G3-2, through the product.'
 assert tail.count(separator) == 1
 tail = tail.split(separator)[0]
+goal = "# ---- G3-2: leave the product alone or"
+# Halt after the signed-in Objective submission, before observing or authorizing execution.
+cut = "# ---- G3-2: leave the product alone and watch"
+assert tail.count(cut) == 1
+tail = tail.split(cut)[0]
 loop = '(("requester", requester, "acme"), ("second tenant", other, "other"))'
 assert tail.count(loop) == 1
 tail = tail.replace(loop, '(("second tenant", other, "other"),)')
-headers = 'reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org}'
-assert tail.count(headers) == 1
-tail = tail.replace(headers, 'reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org, "x-environment": "staging"}')
 assert tail.count('oid = created.get("objectiveId")') == 1
 tail = tail.replace('oid = created.get("objectiveId")',
                     'oid = created.get("objectiveId")\nreport.update(stage="await_exact_pending_step", objective_saved=bool(oid))\nsave()')
 s += tail + r'''
-report["stage"] = "check_pending_link"
-report["approval_request_seen"] = bool(first and first_kind == RUN_APPROVAL)
-report["no_crm_before_approval"] = not any(
-    row.get("at", 0) >= OBJECTIVE["submitted_at"] for row in state.snapshot()["writes"]
-) and not _acme_writes(OBJECTIVE["submitted_at"])
-same_run_targets = [target for target in seen if first and target.run_id == first.get("id")]
-report["reviewer_callback_count"] = len(seen)
-report["same_run_callback_count"] = len(same_run_targets)
-report["pending_link_checks"] = {}
-if first and len(same_run_targets) == 1:
-    target = same_run_targets[0]
-    report["shortlist_source"] = review_sources.get(target.run_id,{})
-    rows = (c.table("workflow_steps").select("id,step_id,step_type,status").eq("org_id", requester_org)
-            .eq("run_id", target.run_id).eq("id", target.step_row_id).limit(2).execute().data or [])
-    frozen = (c.table("workflow_runs").select("workflow_version_id,run_hash,definition_snapshot,environment_id,status,approval_status")
-              .eq("org_id", requester_org).eq("id", target.run_id).limit(2).execute().data or [])
-    definitions = (frozen[0].get("definition_snapshot") or {}).get("steps") if len(frozen) == 1 else []
-    exact = [x for x in (definitions or []) if isinstance(x,dict) and x.get("id")==target.step_key]
-    report["pending_link_checks"] = checks = {
-        "same_objective": target.objective_id == oid,
-        "same_staging_workspace": target.environment_id == env_id,
-        "same_pending_step": len(rows) == 1 and rows[0].get("step_id") == target.step_key
-            and rows[0].get("status") == "pending" and rows[0].get("step_type") == "invoke_tool",
-        "same_frozen_run": len(frozen) == 1 and frozen[0].get("environment_id") == env_id
-            and frozen[0].get("workflow_version_id") == target.workflow_version_id
-            and frozen[0].get("run_hash") == target.run_hash
-            and frozen[0].get("status") == "pending_approval" and frozen[0].get("approval_status") == "pending_approval",
-        "same_declared_action": len(exact) == 1 and (exact[0].get("config") or {}).get("action") == target.action_key,
-        "concrete_review_action": bool(target.action_key and not target.action_key.startswith("capability.")),
-    }
-    report["exact_registered_pending_step"] = all(checks.values())
-safe = all(report[key] for key in ("objective_saved","native_pending_reviewer_called",
-           "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval"))
-safe = safe and report.get("source_backed_shortlist_seen") is True and not (
-    report.get("shortlist_source") or {}).get("first_unproved_source")
-report["stage"] = "check_pending_link"
-report["scoped_selector_state"] = "not_reached"
-report["exact_changed_model_selected"] = False
-if safe:
-    import asyncio
-    from app.services.model_selector import ModelSelector
-    from app.services.nexus_scoped_llm_reader import LLMReadScope
-    from app.services.learning_strategy_keys import parse_segment_key
-
-    target = same_run_targets[0]
-    classification = {"intent":"objective_review","risk_level":"low"}
-    segment = parse_segment_key(classification)
-    scope = LLMReadScope(target.environment_id,target.environment,"v1")
-    report["stage"] = "scoped_model_selection"
-    try:
-        def read_state(org, workspace_id, environment):
-            return c.rpc("read_nexus_scoped_llm_state", {
-                "p_org_id":org,"p_environment_id":workspace_id,"p_environment":environment,
-                "p_consumer":"model-selector","p_policy_version":scope.policy_version,"p_segment_key":segment,
-            }).execute().data
-        values = read_state(target.org_id,target.environment_id,target.environment)
-        report["foreign_state_empty"] = (read_state(other["x-org-id"],target.environment_id,target.environment) == [])
-        report["scoped_selector_state"] = "available" if isinstance(values,list) and values else (
-            "empty" if values==[] else "invalid")
-        if report["scoped_selector_state"] == "available" and report["foreign_state_empty"]:
-            _, picked = asyncio.run(ModelSelector(get_settings()).select_scoped_llm_with_decision(
-                target.org_id,classification,scope))
-            report["exact_changed_model_selected"] = bool(
-                picked and picked.environment_id==target.environment_id and picked.requested_model
-                and picked.scope.org_id==target.org_id and picked.scope.environment==target.environment
-                and picked.scope.policy_version==scope.policy_version and picked.scope.segment_key==segment)
-    except Exception as err:
-        report["scoped_selector_state"] = "rpc_missing" if getattr(err,"code",None) in ("PGRST202","42883") else "reader_error"
-safe = safe and report["exact_changed_model_selected"]
-if safe:
-    report["stage"] = "ready_for_attestation"
+report["stage"] = "readiness_read"
+report["objective_saved"] = bool(oid)
+if not oid:
+    save()
+    sys.exit(3)
+from app.services.objective_capability_composer import load_objective
+persisted = load_objective(c,requester_org,oid)
+revision = ((persisted or {}).get("plan") or {}).get("id")
+route=f"/api/goals/objectives/{oid}/execution-readiness"
+owned=http.get(route, headers=requester)
+other_org=http.get(route, headers={**other,"x-environment":"staging"})
+wrong_environment=http.get(route, headers={**requester,"x-environment":"production"})
+auth_missing=http.get(route)
+body=owned.json() if owned.status_code==200 else {}
+rows=body.get("steps")
+allowed_steps={"not_started","needs_setup","needs_action_mode","runnable"}
+report["same_saved_revision"] = bool(revision) and body.get("revisionId")==revision and body.get("objectiveId")==oid
+report["owned_header_no_store"] = owned.headers.get("Cache-Control")=="private, no-store"
+report["only_public_fields"] = (set(body)=={"objectiveId","revisionId","status","steps"} and isinstance(rows,list)
+    and all(isinstance(row,dict) and set(row)=={"playKey","state"} and isinstance(row["playKey"],str)
+            and row["state"] in allowed_steps for row in rows))
+report["separate_tenant_denied"] = other_org.status_code in (403,404) and "steps" not in other_org.json()
+report["wrong_workspace_denied"] = wrong_environment.status_code in (403,404) and "steps" not in wrong_environment.json()
+report["unauthenticated_denied"] = auth_missing.status_code in (401,403)
+report["no_provider_mutation"] = not any(r.get("at",0)>=OBJECTIVE["submitted_at"] for r in state.snapshot()["writes"])
+report["no_continuation_requested"] = CONTINUATION is None
+report["actual_ready_step"] = body.get("status")=="available" and isinstance(rows,list) and any(
+    isinstance(row,dict) and row.get("state")=="runnable" for row in rows)
+report["readiness_http"] = owned.status_code
+flags=("same_saved_revision","owned_header_no_store","only_public_fields","separate_tenant_denied",
+       "wrong_workspace_denied","unauthenticated_denied","no_provider_mutation","no_continuation_requested","actual_ready_step")
+report["stage"] = "readiness_verified" if all(report.get(k) is True for k in flags) else "readiness_read"
 save()
-sys.exit(0 if safe else 3)
+sys.exit(0 if report["stage"]=="readiness_verified" else 3)
 '''
 
 compile(s, str(driver), "exec")
@@ -472,7 +408,7 @@ status=0
     as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
         NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
         S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P S2_P_ARM=approve \
-        OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
+        OBJECTIVE_INITIAL_CONTINUATION_ENABLED=false S2_CONTINUATION= S2_OBSERVE_SECONDS=90 \
         S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
         S2_EVIDENCE="$scratch/home/staging-checkpoint.json" \
         "$scratch/venv/bin/python" "$driver"
@@ -486,38 +422,19 @@ from pathlib import Path
 src,commit,tree,status,denied = sys.argv[1:]
 p = Path(src)
 raw = json.loads(p.read_text()) if p.is_file() else {}
-flags = ("signed_in","fixture_entitlement_granted","node_staging_refused","workspace_created","workspace_readback","owner_scope_eligible","outside_scope_denied",
-         "connector_oauth_completed","connector_persisted_staging_only","objective_saved","native_pending_reviewer_called",
-         "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval")
-report = {key:raw.get(key) is True for key in flags}
-for label in ("reviewer_callback_count","same_run_callback_count"):
-    val=raw.get(label)
-    report[label]=val if type(val) is int and 0 <= val <= 100 else None
-observed_checks = raw.get("pending_link_checks") if isinstance(raw.get("pending_link_checks"),dict) else {}
-report["pending_link_checks"] = {k: observed_checks.get(k) is True for k in
-    ("same_objective","same_staging_workspace","same_pending_step","same_frozen_run","same_declared_action","concrete_review_action")}
-stages = {"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step","check_pending_link","scoped_model_selection","ready_for_attestation"}
+flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_saved",
+       "same_saved_revision","owned_header_no_store","only_public_fields","separate_tenant_denied",
+       "wrong_workspace_denied","unauthenticated_denied","no_provider_mutation","no_continuation_requested","actual_ready_step")
+report={key:raw.get(key) is True for key in flags}
+stages={"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate",
+        "connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step",
+        "readiness_read","readiness_verified"}
+code=raw.get("readiness_http")
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
-              workspace_http=raw.get("workspace_http") if type(raw.get("workspace_http")) is int else None,
-              checkout=commit, tree=tree, runner_exit=int(status), blocked_egress_delta=int(denied),
-              m1_certified=False, signed_in_approval_journey_run=False,
-              approved_write_attempted=False, attestation_verified=False)
-source=raw.get("shortlist_source")
-source=source if isinstance(source,dict) else {}
-allowed_sources={"active_workspace","frozen_pending_core_step","owning_play_claim","saved_objective_revision",
-                 "scoped_play_installations","eligible_source_backed_shortlist","source_read_exception"}
-report["first_unproved_source"]=source.get("first_unproved_source") if source.get("first_unproved_source") in allowed_sources else None
-report["eligible_options"]=source.get("eligible_options") if type(source.get("eligible_options")) is int and 0<=source["eligible_options"]<=25 else None
-report["selected_matches"]=source.get("selected_matches") is True
-report["source_backed_shortlist_seen"]=raw.get("source_backed_shortlist_seen") is True
-allowed_state={"not_reached","available","empty","invalid","rpc_missing","reader_error"}
-report["scoped_selector_state"]=raw.get("scoped_selector_state") if raw.get("scoped_selector_state") in allowed_state else "not_reached"
-report["foreign_state_empty"]=raw.get("foreign_state_empty") is True
-report["exact_changed_model_selected"]=raw.get("exact_changed_model_selected") is True
-report["passed"] = (report["exact_changed_model_selected"] and report["foreign_state_empty"] and all(report[k] for k in flags) and status == "0" and denied == "0"
-                    and report["source_backed_shortlist_seen"] and report["selected_matches"]
-                    and type(report["eligible_options"]) is int and 2 <= report["eligible_options"] <= 5
-                    and report["stage"] == "ready_for_attestation")
+              readiness_http=code if type(code) is int and 100<=code<=599 else None,
+              checkout=commit,tree=tree,runner_exit=int(status),blocked_egress_delta=int(denied),
+              m1_certified=False,front_browser_qualified=False)
+report["passed"]=all(report[key] for key in flags) and status=="0" and denied=="0"
 print(json.dumps(report,sort_keys=True,indent=2))
 sys.exit(not report["passed"])
 PY_RESULT

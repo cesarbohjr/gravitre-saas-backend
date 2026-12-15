@@ -1,4 +1,4 @@
-name: M1 supplemental exact scoped Nexus selector
+name: Front signed-in Goal execution readiness
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 9ba51219b53afd3683f8ca6ea76d656c1ab61ba9
-      M1_TREE: 4fff417ff997645e2142caaf90b3e852126872b7
+      M1_CANDIDATE: beeb1ec1700daa4474fcbd898391f8eb5eeb1a31
+      M1_TREE: 2d89bb0c744337c240a8e8c7f3f00d8fe006ed78
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-exact-scoped-selector
+          name: front-signed-in-goal-readiness
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
