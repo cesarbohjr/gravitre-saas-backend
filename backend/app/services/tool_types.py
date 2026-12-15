@@ -97,6 +97,7 @@ class ToolContext:
     planning_environment_id: str | None = None
     # Server-constructed request; never an ActionSpec or caller parameter.
     planning_batch_scope: Any = None
+    planning_contact_census: Any = None
 
 
 @dataclass
@@ -114,6 +115,7 @@ class NormalizedResult:
     measurement_source: dict[str, str] | None = None
     # Private result of the admitted planning read, excluded from public data.
     planning_verified_deals: dict[str, dict[str, Any]] | None = None
+    planning_contact_trend: dict[str, Any] | None = None
 
     @property
     def error_detail(self) -> str | None:

@@ -319,6 +319,8 @@ def write_retry_is_safe(exc: BaseException, tool_exc: ToolError | None = None) -
 
 def _invoke_attempt_budget(ctx: ToolContext, action: str) -> int:
     """Autonomous side effects have no automatic provider resend allowance."""
+    if action == "hubspot.contacts.search" and getattr(ctx, "planning_contact_census", None) is not None:
+        return 1
     if _is_write_invoke(action) and getattr(ctx, "autonomous_write_guarded", False):
         return 1
     return _MAX_RETRIES + 1
@@ -456,7 +458,9 @@ def _enforce_tool_rate_limit(
     enforce_rate_limit(ctx.client, ctx.org_id, step_type, connector_type, connector_id)
 
 
-def _hubspot_connector_and_token(ctx: ToolContext, params: dict[str, Any]) -> tuple[str, str]:
+def _hubspot_connector_and_token(
+    ctx: ToolContext, params: dict[str, Any], *, admit_read=None,
+) -> tuple[str, str]:
     if ctx.settings.disable_connectors:
         raise ToolValidationError("Connectors are disabled")
     connector_id = params.get("connector_id") or ctx.connector_id
@@ -470,7 +474,10 @@ def _hubspot_connector_and_token(ctx: ToolContext, params: dict[str, Any]) -> tu
 
         raise ToolConnectorNotConnectedError("No active HubSpot connector found for org")
     cid = str(conn["id"])
-    _enforce_tool_rate_limit(ctx, "hubspot", cid)
+    if admit_read is None:
+        _enforce_tool_rate_limit(ctx, "hubspot", cid)
+    elif not admit_read(cid):
+        raise ToolRateLimitedError("Scoped contact search admission unavailable")
     token, err = ensure_hubspot_access_token(
         ctx.client,
         ctx.org_id,
@@ -742,7 +749,66 @@ def _resolve_hubspot_search(
     return None
 
 
+def _exec_hubspot_planning_contacts(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    from app.connectors.dispatch import connector_capacity
+    from app.services.objective_execution_scope import active_environment_id
+    from app.services.objective_qualified_contact_trend import (
+        ContactCensusWindow, qualified_contact_filter, qualified_contact_trend, _FIELDS,
+    )
+    from app.services.planning_batch_scope import PlanningBatchScope, admit_planning_request
+
+    action = "hubspot.contacts.search"
+    scope = ctx.planning_batch_scope
+    request = ctx.planning_contact_census
+    def unavailable():
+        return NormalizedResult(success=False, action=action, error_code="PLANNING_CONTACT_EVIDENCE_UNAVAILABLE")
+    if (not isinstance(scope, PlanningBatchScope) or not scope.matches(ctx)
+            or not isinstance(request, tuple) or len(request) != 2
+            or not isinstance(request[0], ContactCensusWindow) or not isinstance(request[1], str)):
+        return unavailable()
+    window, pinned = request
+    limit = params.get("limit")
+    filters = qualified_contact_filter(window)
+    if (not pinned or params.get("connector_id") != pinned or _resolve_hubspot_search("contacts", params) != filters
+            or type(limit) is not int or not 1 <= limit <= 100):
+        return unavailable()
+
+    def workspace():
+        return active_environment_id(ctx.client,ctx.org_id,ctx.environment_name)
+
+    def admit(cid):
+        _, refill = connector_capacity("hubspot")
+        return (cid == pinned and refill > 0 and admit_planning_request(
+            scope,ctx,active_workspace=workspace,
+            debit=lambda: _enforce_tool_rate_limit(ctx,"hubspot",cid),
+            rate_denied=RateLimitError,retry_interval=1.0/refill,
+        ) > 0)
+
+    import time
+
+    try:
+        cid, token = _hubspot_connector_and_token(ctx,params,admit_read=admit)
+        if cid != pinned or workspace() != scope.workspace or not scope.matches(ctx):
+            return unavailable()
+        remaining = scope.deadline - time.monotonic()
+        if remaining <= 0:
+            return unavailable()
+        page = search_contacts(token,filter_groups=filters,properties=list(_FIELDS),
+                               limit=limit,request_timeout=remaining)
+        if workspace() != scope.workspace or not scope.matches(ctx):
+            return unavailable()
+    except (HubSpotAPIError, RateLimitError, ToolError):
+        return unavailable()
+    verified = qualified_contact_trend(page,window=window,scope=f"{ctx.org_id}/{scope.workspace}",
+                                       connector=pinned,returned_connector=cid,limit=limit)
+    if verified is None:
+        return unavailable()
+    return NormalizedResult(success=True,action=action,connector_id=cid,planning_contact_trend=verified)
+
+
 def _exec_hubspot_contacts_search(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    if ctx.planning_contact_census is not None:
+        return _exec_hubspot_planning_contacts(ctx,params)
     cid, token = _hubspot_connector_and_token(ctx, params)
     limit = int(params.get("limit") or 10)
     list_all = bool(params.get("list_all") or params.get("listAll"))

@@ -97,6 +97,14 @@ def describe_finding_recommendations(contract, packet):
             "verified_dormant_open_deals", recency,
             "Review the cited open deals with no recent activity and prioritize those that qualify for an approved follow-up.",
         ))
+    lead = packet.get("qualifiedContactTrend")
+    if (source["system"]=="hubspot" and isinstance(lead,dict) and lead.get("metricKey")=="sales_qualified_leads"
+            and lead.get("method")=="qualified_stage_entry_date" and lead.get("unit")=="contacts"
+            and lead.get("direction")=="up"):
+        options.append(advisory(
+            "verified_qualified_lead_increase", {**lead,"notCausal":True},
+            "Check whether the team can follow up promptly on the larger qualified-lead cohort before adding more lead volume.",
+        ))
     if counts[2]:
         options.append(advisory(
             "verified_failed_records", {"observed":counts[0], "records":counts[2]},

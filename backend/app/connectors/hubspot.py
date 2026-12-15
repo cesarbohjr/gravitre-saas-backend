@@ -251,11 +251,13 @@ def search_contacts(
     filter_groups: list[dict[str, Any]] | None = None,
     properties: list[str] | None = None,
     limit: int = 10,
+    request_timeout: float | None = None,
 ) -> dict[str, Any]:
     if not filter_groups:
         raise HubSpotAPIError("filter_groups is required for contact search")
     lim = min(max(int(limit), 1), 100)
     props = properties or ["email", "firstname", "lastname", "company"]
+    policy = {"retries":0,"request_timeout":min(request_timeout,TIMEOUT_SEC)} if request_timeout is not None else {}
     return _request(
         "POST",
         "/crm/v3/objects/contacts/search",
@@ -265,6 +267,7 @@ def search_contacts(
             "properties": props,
             "limit": lim,
         },
+        **policy,
     )
 
 

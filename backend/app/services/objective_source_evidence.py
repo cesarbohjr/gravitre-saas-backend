@@ -595,6 +595,35 @@ def _source_evidence(
             )
             if recency is not None:
                 packet["openRecordRecency"] = recency
+            if batch_reader is not None:
+                from dataclasses import replace
+                from app.services.objective_qualified_contact_trend import contact_census_window, qualified_contact_filter
+                from app.services.planning_batch_scope import PlanningBatchScope
+
+                contact_action = "hubspot.contacts.search"
+                pinned = listed.get("connector")
+                contact_limit = _batch_catalog_limit(contact_action)
+                window = contact_census_window(now.astimezone(UTC).date(),30)
+                if pinned and contact_limit and window and time.monotonic() < deadline:
+                    scoped = replace(
+                        context, preflight_result=None,
+                        planning_batch_scope=PlanningBatchScope(
+                            context.org_id,context.actor_id,context.environment_name,expected,deadline,
+                        ),
+                        planning_contact_census=(window,pinned),
+                    )
+                    try:
+                        extra = _invoke_planning_read(scoped,contact_action,{
+                            "limit": contact_limit, "connector_id":pinned,
+                            "filter_groups":qualified_contact_filter(window),
+                        })
+                    except Exception:  # A failed supplemental read cannot discredit scoped deal evidence.
+                        extra = None
+                    if active_environment_id(client,org_id,context.environment_name) != expected:
+                        return _packet(source,"read_failed",unknowns=["The planning workspace changed during source reads."])
+                    if (time.monotonic()<deadline and extra is not None and extra.success
+                            and extra.connector_id==pinned and extra.planning_contact_trend is not None):
+                        packet["qualifiedContactTrend"] = extra.planning_contact_trend
         if proposal_contract is not None:
             packet["targetProposal"] = verified_baseline_proposal(
                 source=source, observations=observations, complete=packet["coverage"]["complete"],
