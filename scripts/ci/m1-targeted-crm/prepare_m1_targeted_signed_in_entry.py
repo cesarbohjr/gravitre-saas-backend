@@ -37,12 +37,22 @@ def adapt_driver(raw):
         http, requester, supabase_url=base, org_id=requester_org,
         branch=os.environ.get("M1_TEST_REF"), runner=os.environ.get("M1_TEST_RUNNER"),
         environ=os.environ, reset_settings=fixture_settings.cache_clear)
-    install_fixture_review_entry(api, config, base, requester_org, qualification_environment_id)
+    review_trace = install_fixture_review_entry(api, config, base, requester_org, qualification_environment_id)
 '''+anchor)
     old='reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org}'
     s=change_once(s,old,old+'''
 if os.environ.get("S2_TARGET_RECOMMENDATION_CHAIN") == "1":
     reviewer["x-environment"] = requester["x-environment"]''')
+    anchor = 'run_id = first["id"]'
+    s=change_once(s,anchor,anchor+'''
+if os.environ.get("S2_PREFLIGHT_REVIEW_ONLY") == "1":
+    flags = review_trace.get(run_id,{})
+    snapshot = dict(flags, no_provider_writes=not _acme_writes(OBJECTIVE["submitted_at"]),
+                    has_pending_boundary=first_kind in (RUN_APPROVAL, IN_RUN_GATE))
+    with open(os.path.join(os.environ["HOME"],"preapproval-review.json"),"x") as stream:
+        json.dump(snapshot,stream)
+    raise SystemExit(0)
+''')
     compile(s,"s2_unattended.py","exec")
     return s
 

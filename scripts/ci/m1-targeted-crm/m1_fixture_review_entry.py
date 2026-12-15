@@ -2,6 +2,8 @@
 import asyncio
 import json
 import os
+from types import SimpleNamespace
+from contextvars import ContextVar
 from urllib.parse import urlsplit
 
 from fixture_nexus_attestor_transport import load_fixture_attestor
@@ -42,13 +44,39 @@ def install_fixture_review_entry(api, config, base, org_id, environment_id):
             allows_verified_reuse(client,target.org_id,target.environment,settings,
                                   active_environment=active_environment_id))
 
+    trace = {}
+    real_attestor = attestor
+
+    class TracedAttestor:
+        def rpc(self, name, args):
+            run = args.get("p_run") if isinstance(args,dict) else None
+            if run not in trace:
+                raise ValueError("attestor lacks scoped trace")
+            state = trace[run]
+            state["attestation_requested"] = True
+            def execute():
+                try:
+                    result = real_attestor.rpc(name,args).execute()
+                except Exception:
+                    state["attestation_error"] = True
+                    raise
+                # FixtureAttestor returns only after leaving the transaction.
+                state["attestation_committed"] = result.data is True
+                return result
+            return SimpleNamespace(execute=execute)
+
+    attestor = TracedAttestor()
+
     async def route(target):
+        state = trace[target.run_id]
+        state["review_invoked"] = True
         if not await asyncio.to_thread(eligible,target):
             return None
         model=router._resolve_model(TaskType.DECISION_REASONING)
         approved_provider=resolve_provider_for_model(model)
         if approved_provider!="openai":
             return None  # fixture only provides the explicitly configured loopback adapter
+        state["route_resolved"] = True
         return PendingReviewRoute(org_id,"staging",environment_id,model,approved_provider,model)
 
     def owned_inputs(target):
@@ -78,7 +106,9 @@ def install_fixture_review_entry(api, config, base, org_id, environment_id):
           is_governed_write=invoke_action_requires_write_approval)
 
     async def load(target):
-        return await asyncio.to_thread(owned_inputs,target)
+        result = await asyncio.to_thread(owned_inputs,target)
+        trace[target.run_id]["scoped_inputs_loaded"] = isinstance(result,dict)
+        return result
 
     async def complete(org,model,options):
         if len(options)!=1: return None
@@ -87,6 +117,30 @@ def install_fixture_review_entry(api, config, base, org_id, environment_id):
            system_prompt="Confirm the identity of the one eligible advisory option.",
            response_format=_ScopedRecommendationAnswer,org_id=org,model_override=model,use_cache=False,max_tokens=96)
 
-    api.state.goal_recommendation_reviewer=compose_goal_review(resolve_route=route,
-        load_shortlist_inputs=load,learned_review=_no_learned_review,complete_advisory=complete,attestor=attestor)
+    current_run = ContextVar("fixture_review_run")
+    async def traced_complete(org,model,options):
+        state = trace[current_run.get()]
+        state["shortlist_reached_model"] = True
+        state["single_option"] = len(options)==1
+        try:
+            result = await complete(org,model,options)
+        except Exception:
+            state["model_error"] = True
+            raise
+        state["moderated_response"] = bool(
+            getattr(result,"model_call_id",None) and isinstance(getattr(result,"parsed",None),dict))
+        return result
 
+    reviewer=compose_goal_review(resolve_route=route,load_shortlist_inputs=load,
+        learned_review=_no_learned_review,complete_advisory=traced_complete,attestor=attestor)
+
+    async def review(target):
+        trace.setdefault(target.run_id,{})
+        token=current_run.set(target.run_id)
+        try:
+            return await reviewer(target)
+        finally:
+            current_run.reset(token)
+
+    api.state.goal_recommendation_reviewer=review
+    return trace
