@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 02459d4a84818590992baab8cf10411160ded4e8
-      M1_TREE: c6f92a31e7513fed277ba96036a5602aa6b5f2b4
+      M1_CANDIDATE: 1de25cd1552c24104b41db650bf4e2c162de6042
+      M1_TREE: ba4312c4045b2e5e538201a740e51a597829c709
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
