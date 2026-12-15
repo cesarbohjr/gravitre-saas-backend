@@ -46,13 +46,13 @@ def registration_dependencies():
     )
 
 
-_REVIEW_CASES = {"observed", "unmapped_attestor", "different_recommendation"}
+_REVIEW_CASES = {"observed", "unmapped_attestor", "different_recommendation", "empty_scoped_state"}
 
 
-def install_disposable_reviewer(app, db, client, change):
+def install_disposable_reviewer(app, db, client, change, monkeypatch):
     """Bind the real reviewer/receiver to synthetic inputs in this isolated SQL fixture."""
     from app.services.decision_intelligence_service import DecisionIntelligenceService, ScopedRecommendationOption
-    from app.services.nexus_pending_review import build_pending_goal_reviewer
+    from app.services.nexus_pending_review import build_pending_goal_reviewer, scoped_pending_decision_resolver
     from app.services.nexus_planner_decision import DecisionScope, PlannerDecision
     from app.services.providers.provider_tool_router import resolve_provider_for_model
     from uuid import uuid4
@@ -102,10 +102,30 @@ def install_disposable_reviewer(app, db, client, change):
                    "VALUES(%s,%s,'decision_reasoning',%s,%s)", (call_id,ORG,provider,model))
         return SimpleNamespace(cache_hit=False,model_call_id=call_id,model=model,provider=provider,
                                parsed={"recommendation_id": "alternative" if change=="different_recommendation" else recommendation})
+    scope_reads = []
+    if change == "empty_scoped_state":
+        from app.config import Settings
+        from app.services import model_selector as selection
+        from app.services.nexus_scoped_llm_reader import LLMReadScope
+        reader_rpc=invoke("service_role","read_nexus_scoped_llm_state")
+        def read_only_rpc(name, args):
+            assert name=="read_nexus_scoped_llm_state"
+            assert (args["p_org_id"],args["p_environment_id"],args["p_environment"])==(ORG,ENV,"synthetic")
+            result=reader_rpc(name,args)
+            def execute():
+                data=result.execute().data
+                scope_reads.append(data)
+                return SimpleNamespace(data=data)
+            return SimpleNamespace(execute=execute)
+        monkeypatch.setattr(selection,"get_supabase_client",lambda _settings:SimpleNamespace(rpc=read_only_rpc))
+        async def load_scope(target):
+            assert (target.org_id,target.environment_id)==(ORG,ENV)
+            return LLMReadScope(ENV,"synthetic",policy),dict(intent="objective_review",risk_level="low")
+        decide=scoped_pending_decision_resolver(selection.ModelSelector(Settings()),load_scope)
     app.state.goal_recommendation_reviewer = build_pending_goal_reviewer(
         resolve_decision=decide,resolve_shortlist=shortlist,reviewer=DecisionIntelligenceService(SimpleNamespace()),
         router=SimpleNamespace(complete=complete),attestor_client=attestor)
-    return call_id,recommendation
+    return call_id,recommendation,scope_reads
 
 
 class Query:
@@ -151,7 +171,7 @@ class Query:
 @requires_pg
 @pytest.mark.parametrize("change", ["none", "client_evidence", "review_unavailable", "deleted", "replaced", "foreign", *sorted(_REVIEW_CASES)])
 def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, change):
-    with pg_cluster(DDL, *registration_dependencies(), (MIGRATIONS / "20261210004000_observed_pending_step_registration.sql").read_text(), (MIGRATIONS/"20261206202000_bind_workflow_run_environment_at_insert.sql").read_text()) as pg, psycopg.connect(
+    with pg_cluster(DDL, *registration_dependencies(), (MIGRATIONS / "20261210004000_observed_pending_step_registration.sql").read_text(), (MIGRATIONS/"20261206202000_bind_workflow_run_environment_at_insert.sql").read_text(), (MIGRATIONS/"20261215031000_nexus_exact_scope_state_reader.sql").read_text()) as pg, psycopg.connect(
         host=pg.host,port=pg.port,dbname="postgres",user="postgres",autocommit=True) as db:
         db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)",(ENV,ORG))
         db.execute("INSERT INTO goals VALUES (%s,%s,%s,%s,'planned')",
@@ -219,7 +239,7 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
                 raise ConnectionError("fixture reviewer unavailable")
             return None
         if change in _REVIEW_CASES:
-            call_id,recommendation=install_disposable_reviewer(app,db,client,change)
+            call_id,recommendation,scope_reads=install_disposable_reviewer(app,db,client,change,monkeypatch)
         elif change != "client_evidence":
             app.state.goal_recommendation_reviewer = no_observation
         app.include_router(goals.router)
@@ -236,7 +256,8 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
         """).fetchone()
         if change in _REVIEW_CASES:
             observed_handoff=(change=="observed")
-            assert review_counts==(1,int(observed_handoff),1,int(observed_handoff))
+            assert review_counts==(int(change!="empty_scoped_state"),int(observed_handoff),1,int(observed_handoff))
+            assert scope_reads==([[]] if change=="empty_scoped_state" else [])
             records=db.execute("SELECT observed_model_call_id::text,observed_recommendation_id,action_key,"
                                "environment_id::text FROM core_planner_step_handoffs").fetchall()
             assert records==([(call_id,recommendation,"hubspot.contacts.create",ENV)] if observed_handoff else [])
