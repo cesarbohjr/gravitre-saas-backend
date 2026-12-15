@@ -273,9 +273,49 @@ status=0
 ) >"$scratch/private-canonical.log" 2>&1 || status=$?
 phase=core_objective_approval_projection
 projection_exit=0
-as_fixture "$scratch/venv/bin/python" -m pytest -q -p no:cacheprovider --noconftest \
-  "$scratch/src/backend/tests/test_objective_approval_projection.py" \
-  >"$scratch/private-core-projection.log" 2>&1 || projection_exit=$?
+as_fixture "$scratch/venv/bin/python" - "$scratch/src/backend" "$M1_CANDIDATE" "$M1_TREE" \
+    >"$scratch/private-core-projection.json" 2>"$scratch/private-core-projection.log" <<'PY_CORE' || projection_exit=$?
+import io, json, sys, socket, unittest
+from pathlib import Path
+old_socket = socket.socket
+class LocalSocketsOnly(old_socket):
+    def __init__(self, family=-1, *args, **kwargs):
+        if family != socket.AF_UNIX:
+            raise RuntimeError("network socket forbidden in Core focused test")
+        super().__init__(family, *args, **kwargs)
+socket.socket = LocalSocketsOnly
+suite = unittest.defaultTestLoader.discover(
+    str(Path(sys.argv[1])/"tests"), pattern="test_objective_approval_projection.py"
+)
+result = unittest.TextTestRunner(stream=io.StringIO()).run(suite)
+def label(case):
+    method = case.id().split(".")[-1].split(" ", 1)[0]
+    allowed = {
+        "test_atomic_hold_is_not_success_and_has_no_dispatch",
+        "test_ineligible_member_rejected_before_record_or_dispatch",
+        "test_no_projection_when_reviewer_lost_eligibility_or_revision_changed",
+        "test_non_objective_workflow_unchanged",
+        "test_red_green_individual_result_does_not_misreport_quorum",
+        "test_rejection_stays_terminal",
+        "test_winning_claim_projects_and_dispatches_only_once",
+    }
+    return method if method in allowed else "collection_or_subtest"
+def kind(trace):
+    options = ("AssertionError", "AttributeError", "FileNotFoundError", "ImportError",
+               "ModuleNotFoundError", "NameError", "PermissionError", "RuntimeError", "TypeError")
+    return next((key for key in options if any(line.startswith(key + ":") for line in trace.splitlines())), "other")
+passed = result.wasSuccessful() and result.testsRun == 7 and not result.skipped
+summary = {"checkout": sys.argv[2], "tree": sys.argv[3],
+           "tests_run":result.testsRun, "core_projection_focused_pass":passed,
+           "failures":[[label(test),kind(trace)] for test, trace in result.failures + result.errors],
+           "skips":len(result.skipped), "registered_approval_journey_pass":False}
+print(json.dumps(summary,sort_keys=True))
+raise SystemExit(0 if passed else 2)
+PY_CORE
+# Transfer only the bounded result, not the focused test output or traceback.
+if [[ -s "$scratch/private-core-projection.json" ]]; then
+    sudo install -m 600 -o "$service" "$scratch/private-core-projection.json" "$scratch/home/core-projection.json"
+fi
 phase=reduce_canonical_sales
 denied=$(denied_count)
 kill -0 "$proxy_pid"
@@ -350,7 +390,18 @@ out["supplemental_target_reason"] = reason if isinstance(reason,str) and reason 
 } else "absent"
 out["core_projection_focused_pass"] = int(projection_exit) == 0
 out["core_projection_exit"] = int(projection_exit) if int(projection_exit) in (0,1,2,3,4,5,126,127) else -1
+core = load(source.with_name("core-projection.json"))
+out["core_projection_attempted"] = bool(core)
+out["core_projection_count"] = core.get("tests_run") if type(core.get("tests_run")) is int else None
+out["core_projection_focused_pass"] = bool(out["core_projection_focused_pass"] and core.get("checkout") == sha
+    and core.get("tree") == tree and core.get("core_projection_focused_pass") is True and out["core_projection_count"] == 7)
+out["core_projection_failure_classes"] = sorted({
+    x[1] for x in (core.get("failures") or []) if isinstance(x,list) and len(x) == 2 and x[1] in {
+        "AssertionError","AttributeError","FileNotFoundError","ImportError","ModuleNotFoundError","NameError",
+        "PermissionError","RuntimeError","TypeError","other"}
+})
 out["registered_approval_journey_pass"] = False
 print(json.dumps(out, sort_keys=True))
 sys.exit(0 if out["combined_planning_pass"] and out["core_projection_focused_pass"] else 2)
 PY_RESULT
+
