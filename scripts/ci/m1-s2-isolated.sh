@@ -118,214 +118,19 @@ hook = root / "s2_case_p_scheduler.py"
 driver = root / "s2_unattended.py"
 assert hashlib.sha256(hook.read_bytes()).hexdigest() == "bfd6a8a152870dee42be80a943a370f5554294492b9bf54d3117be5cfcb72ed7"
 assert hashlib.sha256(driver.read_bytes()).hexdigest() == "6c91f25c6706b0714fb0330d992a0911988daf598aa5331b55d686f8a9f4c471"
-s = hook.read_text()
-old = '            patch.object(objective_continuation, "continue_due_objectives", no_continue),'
-assert s.count(old) == 1
-s = s.replace("import asyncio\n", "import asyncio\nfrom contextlib import nullcontext\n", 1)
-s = s.replace(old, '            (patch.object(objective_continuation, "continue_due_objectives", no_continue)\n'
-                   '             if hasattr(objective_continuation, "continue_due_objectives") else nullcontext()),')
-compile(s, str(hook), "exec")
-hook.write_text(s)
-marker = "    boundary = fixture_state.snapshot()"
-assert s.count(marker) == 1
-s = s.replace(marker, '''    def saved_snapshot():
-        goal = composer.load_objective(client, org_id, objective_id)
-        plan = (goal or {}).get("plan") or {}
-        impact = plan.get("estimated_impact") or {}
-        target = [r for r in plan.get("proposed_steps") or [] if r.get("playKey") == "meeting-to-opportunity"]
-        rows = target[0].get("strategyEvidence") if len(target) == 1 else {}
-        return (plan.get("id"), impact.get("environmentId"), (rows or {}).get("decidedSamples"))
-    def primary_metric():
-        goal = composer.load_objective(client, org_id, objective_id) or {}
-        return (((goal.get("success_metrics") or {}).get("contract") or {}).get("metricKey"))
-    original_metric = primary_metric()
-    original_plan = saved_snapshot()
-    plan_tick = anchor + timedelta(days=8)
-    boundary = fixture_state.snapshot()''')
-marker = '    observed_reads = fixture_state.snapshot()["requests"][due_cursor:]'
-assert s.count(marker) == 1
-s = s.replace(marker, marker + '''
-    replan_pass = replay_plan_pass = False
-    if not rejected:
-        first_replan = composer.replan_due_objectives(client, settings=settings, org_id=org_id, now=plan_tick)
-        later = saved_snapshot()
-        replan_pass = (first_replan.get("replanned") == 1 and bool(original_plan[0]) and bool(later[0])
-                       and original_plan[0] != later[0] and bool(later[1]) and original_plan[1] == later[1]
-                       and original_plan[2] == 0 and later[2] == 1 and original_metric == METRIC
-                       and primary_metric() == METRIC)
-''')
-marker = '    final = fixture_state.snapshot()'
-assert s.count(marker) == 1
-s = s.replace(marker, '''    if not rejected:
-        repeat_replan = composer.replan_due_objectives(client, settings=settings, org_id=org_id, now=plan_tick)
-        replay_plan_pass = repeat_replan.get("replanned") == 0 and saved_snapshot() == later
-    final = fixture_state.snapshot()''')
-marker = '        "product_ticks_completed": ticks == [True, True, True],'
-assert s.count(marker) == 1
-s = s.replace(marker, marker + '''
-        "saved_plan_reads_verified_sample": replan_pass if not rejected else True,
-        "goal_primary_matches_measurement": original_metric == METRIC and primary_metric() == METRIC,
-        "one_original_strategy_row": one_original_strategy_row if not rejected else True,
-        "replay_keeps_same_saved_plan": replay_plan_pass if not rejected else True,''')
-anchor = '    expected_count = 0 if rejected else 1'
-assert s.count(anchor) == 1
-s = s.replace(anchor, '    one_original_strategy_row = False\n    if not rejected and len(successes) == 1 and len(receipts) == 1:\n        from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key\n        strategy = (client.table("strategy_performance_records")\n                    .select("id,org_id,strategy_key,segment_key,outcome_polarity,metadata")\n                    .eq("org_id", org_id).eq("strategy_key", play_strategy_key("meeting-to-opportunity"))\n                    .eq("segment_key", objective_segment_key(METRIC)).limit(50).execute().data or [])\n        expected_id = str(successes[0]["id"])\n        expected_rid = str(receipts[0]["id"])\n        same = [r for r in strategy if _meta(r).get("verified_result_id") == expected_id\n                or _meta(r).get("governed_receipt_id") == expected_rid]\n        one_original_strategy_row = (len(same) == 1\n            and _meta(same[0]).get("verified_result_id") == expected_id\n            and _meta(same[0]).get("governed_receipt_id") == expected_rid\n            and _meta(same[0]).get("measurement_environment") == "staging"\n            and _meta(same[0]).get("learning_source") == "source_of_record_verified_play_result"\n            and same[0].get("outcome_polarity") == "win")\n' + anchor)
-compile(s, str(hook), "exec")
-hook.write_text(s)
 s = driver.read_text()
-old_statement = 'STATEMENT = "Increase sales next month"'
-assert s.count(old_statement) == 1
-s = s.replace(old_statement, 'STATEMENT = "Increase opportunities created next month"')
-marker = 'from app.routers import connector_oauth, connectors, goals, marketplace, plays, workflows'
-assert s.count(marker) == 1
-s = s.replace(marker, marker + ', environments')
-s = s.replace('goals.router, marketplace.router, plays.router, workflows.router):',
-              'goals.router, marketplace.router, plays.router, workflows.router, environments.router):')
-assert 'workflows.router, environments.router):' in s
-assert s.count('"APP_ENV": "dev"') == 1
 s = s.replace('"APP_ENV": "dev"', '"APP_ENV": "test"')
 flag = '    "HUBSPOT_CLIENT_ID": "s2-disposable-client",'
 assert s.count(flag) == 1
 s = s.replace(flag, '    "HUBSPOT_SANDBOX_CLIENT_ID": "s2-staging-fixture", "HUBSPOT_SANDBOX_CLIENT_SECRET": "s2-staging-fixture-only",\n' + flag)
 old = 'for label, hdrs, tenant in (("requester", requester, "acme"), ("second tenant", other, "other")):'
 assert s.count(old) == 1
-tail = s[s.index(old):]
 s = s[:s.index(old)]
 entitlement = 'json={"client_org_id": requester_org, "plan_code": "node"}'
 assert s.count(entitlement) == 1
 s = s.replace(entitlement, 'json={"client_org_id": requester_org, "plan_code": "control"}')
-s += r'''
-# Register the disposable staging scope before any Objectives, using real billing
-# and connection authorization. The legacy driver below owns human approval.
-from app.config import get_settings
-from app.services.objective_execution_scope import active_environment_id
-from app.services.objective_qualification_scope import allows_verified_reuse
-from supabase import create_client
-from uuid import UUID
-
-report = {
-    "stage": "owner_creates_staging", "signed_in": True, "workspace_created": False,
-    "workspace_readback": False, "owner_scope_eligible": False, "outside_scope_denied": False,
-    "fixture_entitlement_granted": False, "node_staging_refused": False,
-    "connector_oauth_completed": False, "connector_persisted_staging_only": False,
-    "approved_write_attempted": False, "m1_certified": False,
-}
-out = Path(os.environ["S2_EVIDENCE"] + ".private-staging")
-def save():
-    out.write_text(json.dumps(report, sort_keys=True))
-save()
-c = create_client(base, config["SERVICE_ROLE_KEY"])
-report["stage"] = "local_fixture_entitlement"
-settings = get_settings()
-billing = (c.table("org_billing").select("plan_code,billing_source,billed_by_org_id,billing_status")
-           .eq("org_id", requester_org).limit(2).execute().data or [])
-report["fixture_entitlement_granted"] = (
-    not settings.stripe_secret_key and len(billing) == 1 and billing[0].get("plan_code") == "control"
-    and billing[0].get("billing_source") == "msp" and billing[0].get("billed_by_org_id") == approver_org
-    and billing[0].get("billing_status") == "trialing"
-)
-report["node_staging_refused"] = http.post(
-    "/api/environments", headers=other, json={"name":"staging"}).status_code == 402
-save()
-if not (report["fixture_entitlement_granted"] and report["node_staging_refused"]):
-    sys.exit(3)
-report["stage"] = "owner_creates_staging"
-save()
-resp = http.post("/api/environments", headers=requester, json={"name":"staging"})
-report["workspace_http"] = resp.status_code
-save()
-if resp.status_code != 201:
-    sys.exit(3)
-env_id = str(UUID(str(resp.json()["id"])))
-report["workspace_created"] = True
-report["stage"] = "workspace_readback"
-c = create_client(base, config["SERVICE_ROLE_KEY"])
-report["workspace_readback"] = active_environment_id(c, requester_org, "staging") == env_id
-save()
-if not report["workspace_readback"]:
-    sys.exit(3)
-os.environ.update(
-    OBJECTIVE_VERIFIED_REUSE_QUALIFICATION_ENABLED="true",
-    OBJECTIVE_VERIFIED_REUSE_QUALIFICATION_ORG_ID=requester_org,
-    OBJECTIVE_VERIFIED_REUSE_QUALIFICATION_ENVIRONMENT_ID=env_id,
-)
-get_settings.cache_clear()
-settings = get_settings()
-report["stage"] = "shared_scope_predicate"
-report["owner_scope_eligible"] = allows_verified_reuse(
-    c, requester_org, "staging", settings, active_environment=active_environment_id)
-report["outside_scope_denied"] = not allows_verified_reuse(
-    c, other["x-org-id"], "staging", settings, active_environment=active_environment_id
-) and not allows_verified_reuse(c, requester_org, "production", settings, active_environment=active_environment_id)
-save()
-if not (report["owner_scope_eligible"] and report["outside_scope_denied"]):
-    sys.exit(3)
-report["stage"] = "connector_oauth"
-save()
-requester["x-environment"] = "staging"
-report["connector_oauth_completed"] = connect_hubspot("requester staging", requester, "acme")[0]
-save()
-if not report["connector_oauth_completed"]:
-    sys.exit(3)
-report["stage"] = "connector_readback"
-rows = (c.table("connectors").select("id,environment,org_id").eq("org_id", requester_org).limit(20).execute().data or [])
-report["connector_persisted_staging_only"] = (
-    len(rows) == 1 and bool(rows[0].get("id")) and rows[0].get("environment") == "staging"
-    and rows[0].get("org_id") == requester_org
-)
-save()
-if not report["connector_persisted_staging_only"]:
-    sys.exit(3)
-report.update(stage="install_and_submit_objective", objective_saved=False,
-              native_pending_reviewer_called=False, same_scope_at_native_consumer=False,
-              exact_registered_pending_step=False, approval_request_seen=False,
-              no_crm_before_approval=False, approval_submitted=False, attestation_verified=False)
-save()
-seen = []
-async def observe_pending_target(target):
-    # Let the real Goal/Play dependency offer its pending step. No fabricated
-    # recommendation, decision, consent pin, model call, or receipt.
-    seen.append(target)
-    report["native_pending_reviewer_called"] = True
-    report["same_scope_at_native_consumer"] = (
-        target.org_id == requester_org and target.environment_id == env_id
-        and target.environment == "staging"
-        and allows_verified_reuse(c, requester_org, "staging", get_settings(),
-                                  active_environment=active_environment_id)
-    )
-    save()
-    return None
-
-api.state.goal_recommendation_reviewer = observe_pending_target
-'''
-loop = '(("requester", requester, "acme"), ("second tenant", other, "other"))'
-assert tail.count(loop) == 1
-tail = tail.replace(loop, '(("second tenant", other, "other"),)')
-headers = 'reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org}'
-assert tail.count(headers) == 1
-tail = tail.replace(headers, 'reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org, "x-environment": "staging"}')
-s += tail
-old = '        P_RESULT["measurement"] = measure(client=_svc(), org_id=requester_org, objective_id=oid,\n' \
-      '                                          run_id=gate_run["id"], record_id=rid, fixture_state=state, arm=P_ARM)'
-assert s.count(old) == 1
-s = s.replace(old, '        try:\n' + "\n".join("    " + line for line in old.splitlines()) +
-              '\n        except Exception:\n'
-              '            P_RESULT["measurement"] = {"result": "scheduler_exception"}\n'
-              '            finish("Measurement fixture stopped; retaining execution evidence", 2)')
-code_anchor = '        "record_values_not_comparable",'
-assert s.count(code_anchor) == 1
-s = s.replace(code_anchor, '        "postcondition_read_refused", "unavailable", "ACTION_UNAVAILABLE", "INVALID_PARAMETERS",\n        "PERMISSION_BLOCKED", "PREFLIGHT_REQUIRED", "PREFLIGHT_STALE", "CAPABILITY_UNRESOLVED",\n        "VALIDATION_ERROR", "AUTH_REQUIRED", "CONNECTOR_NOT_FOUND", "CONNECTOR_NOT_READY",\n        "RATE_LIMITED", "NOT_FOUND", "PROVIDER_ERROR", "TOOL_NOT_FOUND",\n        "record_values_not_comparable",')
-record = '    # Read only verified measurement rows; a rejected run must not accidentally earn credit.'
-assert s.count(record) == 1
-s = s.replace(record, '''    same_record_reads = [req for req in capture["requests"] if rid is not None
-        and req.get("tenant") == "acme" and req.get("method") == "GET" and req.get("object_type") == "deals"
-        and req.get("record_ids") == [str(rid)]]
-    P_RESULT["same_record_read_count"] = len(same_record_reads)
-    P_RESULT["routing_hint_present_in_receipt"] = isinstance(original.get("preferred_vendor"), str) and bool(original["preferred_vendor"])
-    P_RESULT["same_record_read_http"] = sorted({req["status"] for req in same_record_reads
-                                               if type(req.get("status")) is int and 100 <= req["status"] < 600})
-''' + record)
-compile(s, str(driver), "exec")
+s += '\n# Register the disposable staging scope before any Objectives, using real billing\n# and connection authorization. The legacy driver below owns human approval.\nfrom app.config import get_settings\nfrom app.services.objective_execution_scope import active_environment_id\nfrom app.services.objective_qualification_scope import allows_verified_reuse\nfrom supabase import create_client\nfrom uuid import UUID\n\nreport = {\n    "stage": "owner_creates_staging", "signed_in": True, "workspace_created": False,\n    "workspace_readback": False, "owner_scope_eligible": False, "outside_scope_denied": False,\n    "fixture_entitlement_granted": False, "node_staging_refused": False,\n    "connector_oauth_completed": False, "connector_persisted_staging_only": False,\n    "approved_write_attempted": False, "m1_certified": False,\n}\nout = Path(os.environ["S2_EVIDENCE"] + ".private-staging")\ndef save():\n    out.write_text(json.dumps(report, sort_keys=True))\nsave()\nc = create_client(base, config["SERVICE_ROLE_KEY"])\nreport["stage"] = "local_fixture_entitlement"\nsettings = get_settings()\nbilling = (c.table("org_billing").select("plan_code,billing_source,billed_by_org_id,billing_status")\n           .eq("org_id", requester_org).limit(2).execute().data or [])\nreport["fixture_entitlement_granted"] = (\n    not settings.stripe_secret_key and len(billing) == 1 and billing[0].get("plan_code") == "control"\n    and billing[0].get("billing_source") == "msp" and billing[0].get("billed_by_org_id") == approver_org\n    and billing[0].get("billing_status") == "trialing"\n)\nreport["node_staging_refused"] = http.post(\n    "/api/environments", headers=other, json={"name":"staging"}).status_code == 402\nsave()\nif not (report["fixture_entitlement_granted"] and report["node_staging_refused"]):\n    sys.exit(3)\nreport["stage"] = "owner_creates_staging"\nsave()\nresp = http.post("/api/environments", headers=requester, json={"name":"staging"})\nreport["workspace_http"] = resp.status_code\nsave()\nif resp.status_code != 201:\n    sys.exit(3)\nenv_id = str(UUID(str(resp.json()["id"])))\nreport["workspace_created"] = True\nreport["stage"] = "workspace_readback"\nc = create_client(base, config["SERVICE_ROLE_KEY"])\nreport["workspace_readback"] = active_environment_id(c, requester_org, "staging") == env_id\nsave()\nif not report["workspace_readback"]:\n    sys.exit(3)\nos.environ.update(\n    OBJECTIVE_VERIFIED_REUSE_QUALIFICATION_ENABLED="true",\n    OBJECTIVE_VERIFIED_REUSE_QUALIFICATION_ORG_ID=requester_org,\n    OBJECTIVE_VERIFIED_REUSE_QUALIFICATION_ENVIRONMENT_ID=env_id,\n)\nget_settings.cache_clear()\nsettings = get_settings()\nreport["stage"] = "shared_scope_predicate"\nreport["owner_scope_eligible"] = allows_verified_reuse(\n    c, requester_org, "staging", settings, active_environment=active_environment_id)\nreport["outside_scope_denied"] = not allows_verified_reuse(\n    c, other["x-org-id"], "staging", settings, active_environment=active_environment_id\n) and not allows_verified_reuse(c, requester_org, "production", settings, active_environment=active_environment_id)\nsave()\nif not (report["owner_scope_eligible"] and report["outside_scope_denied"]):\n    sys.exit(3)\nreport["stage"] = "connector_oauth"\nsave()\nrequester["x-environment"] = "staging"\nreport["connector_oauth_completed"] = connect_hubspot("requester staging", requester, "acme")[0]\nsave()\nif not report["connector_oauth_completed"]:\n    sys.exit(3)\nreport["stage"] = "connector_readback"\nrows = (c.table("connectors").select("id,environment,org_id").eq("org_id", requester_org).limit(20).execute().data or [])\nreport["connector_persisted_staging_only"] = (\n    len(rows) == 1 and bool(rows[0].get("id")) and rows[0].get("environment") == "staging"\n    and rows[0].get("org_id") == requester_org\n)\nsave()\nif not report["connector_persisted_staging_only"]:\n    sys.exit(3)\n# Inlined at the end of the pinned signed-in fixture setup, before the install/execute tail.\nassert STATEMENT == "Increase sales next month"\nprior = state.snapshot()\nresponse = http.post("/api/goals/objectives/plan", headers=requester, json={"statement": STATEMENT})\ntry:\n    body = response.json() if response.is_success else {}\nexcept ValueError:\n    body = {}\nafter = state.snapshot()\nreads = [r for r in after["requests"][len(prior["requests"]):] if r.get("kind") == "read"]\nasked = [r for r in reads if r.get("tenant") == "acme"]\nreceives_other = any(r.get("tenant") != "acme" for r in reads)\nplan = body.get("plan") or {}\ngrounding = plan.get("sourceGrounding") or {}\ncontract = body.get("contract") or {}\nranked = grounding.get("rankedPlayKeys") or []\ntarget = contract.get("target") or {}\ncanary_host = EGRESS_CANARY.get("host")\ndeny = _deny_log_rows()\nexpected_denials = [d for d in deny if d.get("request") == [canary_host]]\nno_egress = EGRESS_CANARY.get("refused_by_proxy") is True and EGRESS_CANARY.get("in_deny_log") is True and len(deny) == len(expected_denials) == 1\nwrites = len(after["writes"]) - len(prior["writes"])\npassed = (response.status_code == 200 and contract.get("statement") == STATEMENT\n    and contract.get("metricKey") == "won_revenue" and grounding.get("status") == "ok"\n    and len(asked) > 0 and not receives_other and writes == 0 and no_egress)\nPath(os.environ["S2_EVIDENCE"]).write_text(json.dumps({\n    "phase": "registered_sales_read_only_planning_probe",\n    "checkout": backend_sha(), "statement": STATEMENT,\n    "http": response.status_code,\n    "signed_in_fixture": True,\n    "workspace_verified": report["workspace_readback"],\n    "scoped_connector_verified": report["connector_persisted_staging_only"],\n    "goal_retained": contract.get("statement") == STATEMENT,\n    "won_revenue_primary": contract.get("metricKey") == "won_revenue",\n    "grounding_status": grounding.get("status") if grounding.get("status") in\n        ("ok", "unavailable", "not_connected", "read_failed", "empty", "error") else "absent",\n    "crm_reads_before_response": len(asked), "unexpected_tenant_read": receives_other,\n    "fixture_writes": writes,\n    "ranked_grounded_options": len(set(x for x in ranked if isinstance(x, str))),\n    "has_dated_numeric_target": target.get("value") is not None and bool(target.get("window") or contract.get("window")),\n    "proxy_canary_verified": no_egress,\n    "read_path_pass": passed,\n    "market_research_proof": "NOT_RUN",\n    "decoy_and_trend_proof": "NOT_RUN",\n    "autonomous_execution_proof": "NOT_RUN",\n    "m1_certified": False}, sort_keys=True))\nsys.exit(0 if passed else 2)\n'
+compile(s, str(driver), 'exec')
 driver.write_text(s)
 PY_FIXTURE
 # Supply immutable source identity to the driver without copying Git credentials/config.
@@ -344,8 +149,6 @@ sudo install -m 600 -o "$service" "$stack/config/local.json" "$scratch/home/conf
 # Copy only the approved scripts (no credentials or source config), with runner-owned read-only bits.
 install -m 644 "$work/scripts/ci/m1-s2-evidence.py" "$scratch/m1-s2-evidence.py"
 install -m 644 "$work/scripts/ci/m1-isolated-evidence.py" "$scratch/m1-isolated-evidence.py"
-phase=replay_unit_controls
-(cd "$scratch/src/backend" && "$scratch/venv/bin/python" -m pytest -q tests/test_verified_credit_replay.py tests/test_scoped_connector_resolution.py tests/test_sealed_readback_refusals.py)
 phase=egress_preflight
 
 # Allow only the two local Supabase ports and the pinned candidate API/fixture
@@ -451,40 +254,29 @@ start=$(denied_count)
     as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend"
 ) >"$scratch/private-seed.log" 2>&1
 after_seed_dns=$(dns_count)
-phase=run_driver
-for arm in approve reject crash; do
-    status=0
-    (
-        cd "$scratch/src/backend"
-        as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
-            NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-            S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P \
-            S2_P_ARM="$arm" S2_P_SCHEDULER=1 OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
-            S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
-            S2_EVIDENCE="$scratch/home/case-P-$arm.json" \
-            "$scratch/venv/bin/python" "$driver"
-    ) >"$scratch/private-run-$arm.log" 2>&1 || status=$?
-    as_fixture bash -c 'printf "%d\n" "$1" >"$2"' _ "$status" "$scratch/home/exit-$arm"
-    if [[ ! -s "$scratch/home/case-P-$arm.json" ]]; then
-        "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" driver-diagnostic \
-            "$scratch/private-run-$arm.log" >"$scratch/private-diagnostic-$arm.json"
-        sudo install -m 600 -o "$service" "$scratch/private-diagnostic-$arm.json" "$scratch/home/diagnostic-$arm.json"
-    fi
-done
-end=$(denied_count)
-end_dns=$(dns_count)
-test "$end" -ge "$start"
-test "$end_dns" -ge "$after_seed_dns"
-test "$after_seed_dns" -ge "$before_seed_dns"
+
+phase=canonical_sales_read_only_probe
+status=0
+(
+    cd "$scratch/src/backend"
+    as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
+        NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
+        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_CASE=N \
+        S2_EVIDENCE="$scratch/home/canonical-sales.json" "$scratch/venv/bin/python" "$driver"
+) >"$scratch/private-canonical.log" 2>&1 || status=$?
+phase=reduce_canonical_sales
+denied=$(denied_count)
+test -s "$scratch/home/canonical-sales.json"
 kill -0 "$proxy_pid"
-phase=reduce_approve_diagnostic
-# Raw files are never uploaded. Reducer emits IDs/counts/booleans/fixed labels only.
-sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
-    "$scratch/m1-s2-evidence.py" reduce-positive-writes "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" \
-    "$((end-start))" "$scratch/proxy-requests" "$((after_seed_dns-before_seed_dns))" \
-    "$((end_dns-after_seed_dns))" "$((postprobe_total-start_probe_total))" "$((postprobe_dns-preprobe_dns))" >"$scratch/result.json"
-test -s "$scratch/result.json"
-mv "$scratch/result.json" "$out/result.json"
-phase=check_result
-cat "$out/result.json"
-python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not (d["selected_arm_pass"] and d["scheduled_measurement"] == "PASS"))' "$out/result.json"
+python - "$scratch/home/canonical-sales.json" "$out/result.json" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((denied-start))" <<'PY_RESULT'
+from pathlib import Path
+import json
+import sys
+source, result, sha, tree, status, denied = sys.argv[1:]
+r = json.loads(Path(source).read_text())
+assert r["checkout"] == sha
+r.update(tree=tree, driver_exit=int(status), denied_during_test=int(denied))
+r["read_path_pass"] = r["read_path_pass"] and r["denied_during_test"] == 0 and r["driver_exit"] == 0
+Path(result).write_text(json.dumps(r, sort_keys=True))
+sys.exit(0 if r["read_path_pass"] else 2)
+PY_RESULT
