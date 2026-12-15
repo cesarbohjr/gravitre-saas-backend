@@ -837,7 +837,10 @@ def assess_feasibility(contract: dict[str, Any], resources: list[dict[str, Any]]
     }
 
 
-def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, environment_name: str = "production", settings: Any = None) -> dict[str, dict[str, Any]]:
+def strategy_evidence(
+    org_id: str, metric_key: Any, play_keys: list[str], *, environment_name: str = "production",
+    environment_id: str | None = None, settings: Any = None,
+) -> dict[str, dict[str, Any]]:
     """Verified-outcome record of each candidate Play on this metric, from the strategy ledger.
 
     Read-only and best-effort: an unreadable ledger yields no evidence, never a guess.
@@ -845,7 +848,7 @@ def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, env
     from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
 
     keys = {pk: play_strategy_key(pk) for pk in play_keys if play_strategy_key(pk)}
-    if not keys:
+    if not keys or not environment_id:
         return {}
     segment = objective_segment_key(metric_key)
     try:
@@ -855,7 +858,7 @@ def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, env
         stats = run_coro_sync(
             get_strategy_performance_ledger(settings).rank_strategies(
                 org_id, sorted(set(keys.values())), segment_key=segment, provenance=VERIFIED_PLAY_RESULT_SOURCE,
-                environment=environment_name),
+                environment=environment_name, environment_id=environment_id),
             timeout=3,
         )
     except Exception:  # noqa: BLE001
@@ -1000,7 +1003,8 @@ def plan_objective(
     if qualification:
         evidence = strategy_evidence(
             org_id, contract.get("metricKey"), [r["playKey"] for r in resources],
-            environment_name=environment_name, settings=settings,
+            environment_name=environment_name, environment_id=active_environment_id(client, org_id, environment_name),
+            settings=settings,
         )
         if source_packet is None:
             plan = recommend_plan(contract, resources, evidence=evidence)
@@ -1700,3 +1704,4 @@ def capability_resources_for_planner(brief: dict[str, Any]) -> dict[str, Any]:
         },
         "capability_resources": resources,
     }
+

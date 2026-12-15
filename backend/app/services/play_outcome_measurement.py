@@ -338,6 +338,29 @@ def _is_unique_violation(exc: Exception) -> bool:
     return code == "23505" or "23505" in str(exc) or "duplicate key" in str(exc).lower()
 
 
+
+def _verified_run_workspace_id(client: Any, org_id: str, verified: dict, receipt: dict) -> str | None:
+    """Strategy evidence can reuse only the exact workspace recorded for the verified run."""
+    from uuid import UUID
+
+    source = receipt.get("source") or {}
+    run_id = str(verified.get("workflow_run_id") or "")
+    if not run_id or not source.get("environment") or receipt.get("runId") != run_id:
+        return None
+    try:
+        rows = (client.table("workflow_runs").select("environment,environment_id,parameters")
+                .eq("org_id", org_id).eq("id", run_id).limit(2).execute().data or [])
+        if len(rows) != 1 or rows[0].get("environment") != source["environment"]:
+            return None
+        row = rows[0]
+        mark = (row.get("parameters") or {}).get("_core_objective_environment")
+        value = row.get("environment_id")
+        if not value or not mark or str(UUID(str(mark))) != str(UUID(str(value))):
+            return None
+        return str(UUID(str(value)))
+    except Exception:  # noqa: BLE001 - absent scope never contributes to learning
+        return None
+
 def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool, actioned: dict[str, Any] | None = None) -> None:
     """Route a source-of-record verified result into the canonical learning path.
 
@@ -359,7 +382,8 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
         return
     now = _now().isoformat()
     receipt = source_verified_action_receipt(verified, actioned or {}) or {}
-    eligible = bool(receipt)
+    environment_id = _verified_run_workspace_id(client, org_id, verified, receipt)
+    eligible = bool(receipt and environment_id)
     lineage = receipt.get("lineage") if isinstance(receipt.get("lineage"), dict) else {}
     payload = {
                 "org_id": org_id,
@@ -381,6 +405,7 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
                     "objective_id": meta.get("objective_id"),
                     "governed_receipt_id": receipt.get("receiptId") if eligible else None,
                     "measurement_environment": receipt["source"]["environment"] if eligible else None,
+                    "measurement_environment_id": environment_id,
                     "plan_revision_id": lineage.get("planRevisionId") if eligible else None,
                     "decision_id": lineage.get("decisionId") if eligible else None,
                     "verified_result_id": verified.get("id"),
@@ -767,3 +792,4 @@ def measure_pending_play_results(
             total.errors += 1
             logger.warning("play_measurement_row_failed outcome_id=%s err=%s", row.get("id"), exc)
     return {**total.as_dict(), "scanned": len(rows)}
+
