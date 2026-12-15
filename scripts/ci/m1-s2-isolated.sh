@@ -123,6 +123,12 @@ assert s.count(old) == 1
 s = s.replace("import asyncio\n", "import asyncio\nfrom contextlib import nullcontext\n", 1)
 s = s.replace(old, '            (patch.object(objective_continuation, "continue_due_objectives", no_continue)\n'
                    '             if hasattr(objective_continuation, "continue_due_objectives") else nullcontext()),')
+old_rows = '.select("id,metadata,created_at,workflow_run_id")'
+assert s.count(old_rows)==1
+s = s.replace(old_rows, '.select("id,metadata,created_at,workflow_run_id,recommendation_id")')
+old_join = "    return {\"result\": \"measured\", **checks, \"passed\": all(checks.values())}"
+assert s.count(old_join)==1
+s = s.replace(old_join, "    rec = None\n    rec_state = \"not_applicable\" if rejected else \"absent\"\n    actioned_matches = measured_matches = False\n    if not rejected:\n        try:\n            data = client.rpc(\"observed_recommendation_for_receipt\", {\n                \"p_org_id\": org_id, \"p_run_id\": run_id, \"p_receipt_id\": str(receipts[0][\"id\"]),\n            }).execute().data\n            rec = data.strip() if isinstance(data, str) and data.strip() else None\n            rec_state = \"attested\" if rec else \"absent\"\n            actioned_matches = bool(rec and actions[0].get(\"recommendation_id\") == rec)\n            measured_matches = bool(rec and len(successes) == 1 and successes[0].get(\"recommendation_id\") == rec)\n        except Exception:\n            rec_state = \"lookup_failed\"\n    src_env = (((_meta(actions[0]).get(\"governed_receipt\") or {}).get(\"source\") or {}).get(\"environment\")\n               if actions else None)\n    join = {\"observed_recommendation\": rec_state,\n            \"actioned_matches_observed\": actioned_matches, \"measured_matches_observed\": measured_matches,\n            \"synthetic_workspace\": src_env == \"synthetic\",\n            \"test_runtime\": getattr(settings, \"app_env\", None) == \"test\",\n            \"reuse_enabled\": getattr(settings, \"objective_verified_reuse_qualification_enabled\", False) is True}\n    return {\"result\": \"measured\", **checks, \"passed\": all(checks.values()), \"lineage\": join}")
 compile(s, str(hook), "exec")
 hook.write_text(s)
 s = driver.read_text()
