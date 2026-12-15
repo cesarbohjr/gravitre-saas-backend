@@ -114,9 +114,6 @@ print(f"Disposable S2 migration ledger verified: {len(actual)}")
 PY_LEDGER
 
 
-printf '{"checkout":"%s","tree":"%s","phase":"disposable_schema_only","migration_verified":true,"crm_not_run":true,"m1_certified":false}\n' "$M1_CANDIDATE" "$M1_TREE" > "$out/result.json"
-exit 0
-
 phase=prepare_fixture
 echo 'Installing candidate backend requirements before isolation'
 install -d "$scratch/src"
