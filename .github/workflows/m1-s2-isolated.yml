@@ -1,4 +1,4 @@
-name: M1 signed-in Goals evidence-linked recommendations
+name: M1 Goals and Core approval projection
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: ed174c01a469f2851981d9fa25a7b3b1a0d61449
-      M1_TREE: 38105625098b60bf4e12a3ae914afc66a9325fe0
+      M1_CANDIDATE: 7a122fd69d36364600877c3bcc28cc539e276a2d
+      M1_TREE: 60949f20ecef9ade6e21961e31949389fb81ffc3
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-finding-advice
+          name: m1-s2-core-approval-projection
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7

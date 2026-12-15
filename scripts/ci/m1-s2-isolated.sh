@@ -271,16 +271,21 @@ status=0
         S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_CASE=N \
         S2_EVIDENCE="$scratch/home/canonical-sales.json" "$scratch/venv/bin/python" "$driver"
 ) >"$scratch/private-canonical.log" 2>&1 || status=$?
+phase=core_objective_approval_projection
+projection_exit=0
+as_fixture "$scratch/venv/bin/python" -m pytest -q -p no:cacheprovider --noconftest \
+  "$scratch/src/backend/tests/test_objective_approval_projection.py" \
+  >"$scratch/home/core-projection.private.log" 2>&1 || projection_exit=$?
 phase=reduce_canonical_sales
 denied=$(denied_count)
 kill -0 "$proxy_pid"
 # Evidence is owned by the isolated fixture UID under a 0700 home.
 # Reduce as that same UID; write only typed evidence via runner-owned stdout.
-as_fixture "$scratch/venv/bin/python" -I - "$scratch/home/canonical-sales.json" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((denied-start))" >"$out/result.json" <<'PY_RESULT'
+as_fixture "$scratch/venv/bin/python" -I - "$scratch/home/canonical-sales.json" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((denied-start))" "$projection_exit" >"$out/result.json" <<'PY_RESULT'
 from pathlib import Path
 import json
 import sys
-source, sha, tree, status, denied = sys.argv[1:]
+source, sha, tree, status, denied, projection_exit = sys.argv[1:]
 source = Path(source)
 def load(p):
     try:
@@ -343,6 +348,8 @@ out["supplemental_target_reason"] = reason if isinstance(reason,str) and reason 
     "record_date_unverified","currency_unverified","two_comparable_observed_windows_required",
     "no_previously_observed_better_level","no_verified_comparable_baseline","none",
 } else "absent"
+out["core_projection_focused_pass"] = int(projection_exit) == 0
+out["registered_approval_journey_pass"] = False
 print(json.dumps(out, sort_keys=True))
-sys.exit(0 if out["combined_planning_pass"] else 2)
+sys.exit(0 if out["combined_planning_pass"] and out["core_projection_focused_pass"] else 2)
 PY_RESULT
