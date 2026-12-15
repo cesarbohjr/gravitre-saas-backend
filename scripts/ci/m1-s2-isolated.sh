@@ -275,7 +275,7 @@ phase=core_objective_approval_projection
 projection_exit=0
 as_fixture "$scratch/venv/bin/python" -m pytest -q -p no:cacheprovider --noconftest \
   "$scratch/src/backend/tests/test_objective_approval_projection.py" \
-  >"$scratch/home/core-projection.private.log" 2>&1 || projection_exit=$?
+  >"$scratch/private-core-projection.log" 2>&1 || projection_exit=$?
 phase=reduce_canonical_sales
 denied=$(denied_count)
 kill -0 "$proxy_pid"
@@ -349,6 +349,7 @@ out["supplemental_target_reason"] = reason if isinstance(reason,str) and reason 
     "no_previously_observed_better_level","no_verified_comparable_baseline","none",
 } else "absent"
 out["core_projection_focused_pass"] = int(projection_exit) == 0
+out["core_projection_exit"] = int(projection_exit) if int(projection_exit) in (0,1,2,3,4,5,126,127) else -1
 out["registered_approval_journey_pass"] = False
 print(json.dumps(out, sort_keys=True))
 sys.exit(0 if out["combined_planning_pass"] and out["core_projection_focused_pass"] else 2)
