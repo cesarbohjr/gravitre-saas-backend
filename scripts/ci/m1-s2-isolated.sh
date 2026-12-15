@@ -285,15 +285,44 @@ import json,sys
 root,product,tree,egress=sys.argv[1:]
 base=Path(root)
 f=base/"serial-history.json"
-x=json.loads(f.read_text()) if f.is_file() else {}
+try:
+    x=json.loads(f.read_text()) if f.is_file() else {}
+except (ValueError, OSError):
+    x={}
+if not isinstance(x,dict):
+    x={}
 checks=dict(two_distinct_outcomes=type(x.get("observed_slots")) is int and x["observed_slots"]==2,
             one_workspace=x.get("same_scope") is True, independent_read=x.get("exact_readback") is True)
-seen=[]
+stages={"submit","write_preview","approval_returned","write_evidence_checked",
+        "measurement_returned","receipt_readback","verified"}
+status_codes={"AssertionError","KeyError","ConnectError","ConnectTimeout","ReadTimeout",
+              "RemoteProtocolError","HTTPStatusError","ImportError","ModuleNotFoundError",
+              "APIRuntimeError","APIError","ValidationError","RuntimeError"}
+slots=[]
 for slot in (1,2):
- p=base/f"history-preapproval-{slot}.json"
- seen.append(p.is_file())
-ok=all(checks.values()) and seen==[True,True] and int(egress)==0
+    preapproval=(base/f"history-preapproval-{slot}.json").is_file()
+    try:
+        with (base/f"history-stage-{slot}").open() as marker:
+            value=marker.read(64)
+    except (OSError,UnicodeError):
+        value=""
+    slots.append({"slot":slot,"preapproval_checkpoint_written":preapproval,
+                  "last_stage_entered":value if value in stages else None,
+                  "verified": value=="verified" and preapproval})
+try:
+    with (base/"diagnostic-approve.json").open() as marker:
+        d=json.loads(marker.read(4096))
+except (OSError,ValueError):
+    d={}
+exc=d.get("exception_class") if isinstance(d,dict) else None
+first=next((s["slot"] for s in slots if not s["verified"]),None)
+try:
+    driver_exit=int((base/"exit-approve").read_text())
+except (OSError, ValueError):
+    driver_exit=None
+ok=all(checks.values()) and first is None and int(egress)==0 and driver_exit==0
 print(json.dumps(dict(checkout=product,tree=tree,two_case_serial_only=True,checks=checks,
-    slot_boundaries=seen,denied_during_test=int(egress),passed=ok,ranking_not_run=True,m1_certified=False),sort_keys=True))
+    slots=slots,first_unproved_slot=first,diagnostic_class=exc if isinstance(exc,str) and exc in status_codes else None,
+    denied_during_test=int(egress),passed=ok,ranking_not_run=True,m1_certified=False),sort_keys=True))
 sys.exit(0 if ok else 1)
 PY_JOIN

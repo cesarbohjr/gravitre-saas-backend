@@ -36,7 +36,20 @@ def _unscoped_awaiting(body):'''
     if case.count(fn)!=1 or case.count('"preapproval-review.json"')!=1:
         raise ValueError("missing exact signed-in or preapproval seam")
     case=case.replace(fn,restricted,1).replace('"preapproval-review.json"', 'f"history-preapproval-{HISTORY_SLOT}.json"',1)
+    stages=(
+        ('OBJECTIVE["submitted_at"] = time.time()', 'submit'),
+        ('    showable = all(P_GATE.values())', 'write_preview'),
+        ('    # Inspect the original provider event', 'approval_returned'),
+        ('    if local_pass and os.environ.get("S2_P_SCHEDULER") == "1":', 'write_evidence_checked'),
+        ('    matched=P_RESULT.get("measurement") or {}', 'measurement_returned'),
+    )
+    for anchor, stage in stages:
+        if case.count(anchor)!=1:
+            raise ValueError("serial stage seam changed")
+        indent=anchor[:len(anchor)-len(anchor.lstrip())]
+        case=case.replace(anchor,indent+f"_note_stage({stage!r})\n"+anchor,1)
     compile(case,"signed_in_history_case.py","exec")
+
     # Driver setup (server, signed in parties, trusted ledger and catalog) is
     # executed once. Each journey starts after setup and stops at its own result.
     harness=r'''
@@ -61,11 +74,16 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                 _fixture_module.CONTACT_ID=contact
                 _fixture_module.MEETING_ID=meeting
                 _fixture_module.MEETING_TITLE=row["properties"]["hs_meeting_title"]
-                ns=dict(globals(),HISTORY_SLOT=slot)
+                def _note_stage(stage):
+                    stagefile=os.path.join(os.environ["HOME"],f"history-stage-{slot}")
+                    with open(stagefile,"w") as trace:
+                        trace.write(stage)
+                ns=dict(globals(),HISTORY_SLOT=slot,_note_stage=_note_stage)
                 for name in ("OBJECTIVE","OBSERVED","RESEARCH","PLAN","SAFETY_EXTRA","SET_ASIDE_MARKS","ANSWER","APPROVALS","GATE"):
                     ns[name]=dict(globals().get(name) or {})
                 exec(registered,ns)
                 m=ns["P_RESULT"]["measurement"]
+                _note_stage("receipt_readback")
                 claim=observe(ns["_svc"](),scope=candidate_scope,run=ns["gate_run"]["id"],
                     expected_record=ns["rid"],contact=contact,meeting=meeting,observed_write_count=ns["P_RESULT"]["provider_mutations"],
                     separate_approval=requester_id!=approver_id and ns["P_RESULT"]["decision_accepted"],
@@ -74,6 +92,7 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                     if claim[key] in {v[key] for v in history.values()}:
                         raise RuntimeError("cohort receipt, result, record or run repeated")
                 history[slot]=claim
+                _note_stage("verified")
             finally:
                 _fixture_module.CONTACT_ID,_fixture_module.MEETING_ID,_fixture_module.MEETING_TITLE=original
     with open(os.path.join(os.environ["HOME"],"serial-history.json"),"x") as fh:
