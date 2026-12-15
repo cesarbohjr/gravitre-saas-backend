@@ -349,10 +349,10 @@ handoff=dict(http_status=status if type(status) is int and 100<=status<=599 else
     metric_matches=intake.get("metric_matches") is True,
     audit_verdict=audit if isinstance(audit,str) and audit in {"disabled","member_no_longer_eligible","started","not_started","refused","failed"} else None,
     audit_started_count=count if type(count) is int and 0<=count<=50 else None)
-checks["second_case_approval_boundary_only"]=slots[1]["preapproval_checkpoint_written"] and slots[1]["last_stage_entered"]=="attested_before_approval"
-ok=slots[0]["verified"] and checks["exact_duplicate_refused_without_write"] and checks["second_case_approval_boundary_only"] and int(egress)==0 and driver_exit==0
+checks["historical_metric_and_period_bound"]=handoff["goal_saved"] and handoff["metric_matches"] and handoff["target_period_matches"]
+ok=all(checks.values()) and first is None and int(egress)==0 and driver_exit==0
 print(json.dumps(dict(checkout=product,tree=tree,two_case_serial_only=True,checks=checks,
-    slots=slots,handoff=handoff,approval_probe_only=True,first_unproved_slot=first,diagnostic_class=exc if isinstance(exc,str) and exc in status_codes else None,
+    slots=slots,handoff=handoff,approval_probe_only=False,first_unproved_slot=first,diagnostic_class=exc if isinstance(exc,str) and exc in status_codes else None,
     denied_during_test=int(egress),passed=ok,ranking_not_run=True,m1_certified=False),sort_keys=True))
 sys.exit(0 if ok else 1)
 PY_JOIN

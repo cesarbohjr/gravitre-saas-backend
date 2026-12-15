@@ -53,7 +53,6 @@ def _unscoped_awaiting(body):'''
     if case.count(begin)!=1 or case.count(halt)!=1:
         raise ValueError("exact handoff seam missing")
     case=case.replace(begin,"_observe_submission(created, log[-1].get('status'))\n"+begin,1)
-    case=case.replace(halt,halt+'\n    if HISTORY_SLOT==2:\n        _note_stage("attested_before_approval")\n        raise _HandoffCheckpoint()',1)
     stages=(
         ('OBJECTIVE["submitted_at"] = time.time()', 'submit'),
         ('    showable = all(P_GATE.values())', 'write_preview'),
@@ -103,6 +102,13 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                     from goal_submission_boundary import checkpoint
                     from supabase import create_client
                     proof=checkpoint(status,created,period="quarter",metric="opportunities_created")
+                    final=os.path.join(os.environ["HOME"],"history-handoff-2.json")
+                    def persist():
+                        temp=final+".tmp"
+                        with open(temp,"w") as stream:
+                            json.dump(proof,stream)
+                        os.replace(temp,final)
+                    persist()
                     goal=(created or {}).get("objectiveId") if isinstance(created,dict) else None
                     revision=(created or {}).get("revisionId") if isinstance(created,dict) else None
                     try:
@@ -118,10 +124,14 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                                 "disabled","member_no_longer_eligible","started","not_started","refused","failed"
                             } else None
                             proof["audit_started_count"]=len(v["started"]) if isinstance(v.get("started"),list) and len(v["started"])<=50 else None
-                    except (TypeError,ValueError,AttributeError):
+                    except Exception:
+                        # The readback must not drop the signed-in HTTP receipt
+                        # or turn an unavailable audit service into a failed Goal.
                         proof["audit_verdict"]=None
-                    with open(os.path.join(os.environ["HOME"],"history-handoff-2.json"),"x") as stream:
-                        json.dump(proof,stream)
+                        proof["audit_read_unavailable"]=True
+                    persist()
+                    if not (proof["goal_saved"] and proof["target_period_matches"] and proof["metric_matches"]):
+                        raise RuntimeError("historical Goal metric or period did not match")
                 ns=dict(globals(),HISTORY_SLOT=slot,_note_stage=_note_stage,
                         _observe_submission=_observe_submission,_HandoffCheckpoint=_HandoffCheckpoint)
                 if slot==2:
@@ -142,7 +152,7 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                     if not refused_without_write:
                         raise RuntimeError("duplicate objective policy check failed")
                     # Historical synthetic case only; the registered final prompt stays verbatim.
-                    ns["STATEMENT"]="Increase sales next quarter"
+                    ns["STATEMENT"]="Increase opportunities next quarter"
                 for name in ("OBJECTIVE","OBSERVED","RESEARCH","PLAN","SAFETY_EXTRA","SET_ASIDE_MARKS","ANSWER","APPROVALS","GATE"):
                     ns[name]=dict(globals().get(name) or {})
                 try:
