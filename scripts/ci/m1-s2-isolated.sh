@@ -370,6 +370,27 @@ report["dormant_deal_ids_exact"] = (recency.get("citedRecordIds") == sorted(expe
 report["dormant_deal_advisory_visible"] = (len(related_advice) == 1
     and related_advice[0].get("state") == "recommendation_only" and related_advice[0].get("evidence") == recency)
 report["dormant_money_refuses_unknown_currency"] = recency.get("amount") == {"status":"unknown"}
+contacts = source_packet.get("qualifiedContactTrend") or {}
+truth_contacts = ds.truth("acme")["P2"]["values"]
+requested_day = AS_OF.date()
+split_day = requested_day - timedelta(days=30)
+earliest_day = split_day - timedelta(days=30)
+lead_kinds = [item for item in (created.get("findingRecommendations") or [])
+              if item.get("findingKey") == "verified_qualified_lead_increase"]
+contact_reads = [row for row in snapshot["requests"] if row["at"] >= t0
+    and row.get("tenant") == "acme" and row.get("path") == "/crm/v3/objects/contacts/search"
+    and row.get("status") == 200 and row.get("kind") == "read" and not row.get("cross_tenant")]
+report["qualified_contact_evidence_exact"] = (
+    contacts.get("metricKey") == "sales_qualified_leads" and contacts.get("method") == "qualified_stage_entry_date"
+    and contacts.get("direction") == "up"
+    and contacts.get("earlier") == {"start":earliest_day.isoformat(),"endExclusive":split_day.isoformat(),"count":truth_contacts["B2"]}
+    and contacts.get("later") == {"start":split_day.isoformat(),"endExclusive":requested_day.isoformat(),"count":truth_contacts["B3"]}
+    and len(contact_reads) == 1 and len(set(contact_reads[0].get("record_ids") or [])) == sum(truth_contacts[b] for b in ("B2","B3"))
+)
+report["qualified_contact_advisory_visible"] = (
+    len(lead_kinds) == 1 and lead_kinds[0].get("state") == "recommendation_only"
+    and lead_kinds[0].get("evidence") == {**contacts,"notCausal":True}
+)
 report["qualified_target_proposed"] = (created.get("targetProposal") or {}).get("status")=="proposal"
 findings=created.get("findingRecommendations")
 report["finding_recommendation_count"] = len(findings) if isinstance(findings,list) else 0
@@ -377,7 +398,7 @@ checks=("objective_saved","exact_statement","canonical_fixture","no_continuation
         "same_fixture_records","scope_respected","no_provider_mutation","exact_single_batch_verified","native_batch_used",
         "registered_win_rate_decline","decline_advisory_visible","currency_guard_verified","flat_amount_not_promoted",
         "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
-        "dormant_money_refuses_unknown_currency")
+        "dormant_money_refuses_unknown_currency","qualified_contact_evidence_exact","qualified_contact_advisory_visible")
 report["stage"]="registered_corpus_read_verified" if (
     all(report.get(key) is True for key in checks) and report["listed"]==report["read"]==len(expected)
 ) else "registered_corpus_read"
@@ -537,7 +558,7 @@ flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_save
        "scope_respected","no_provider_mutation","qualified_target_proposed","exact_single_batch_verified","native_batch_used",
        "registered_win_rate_decline","decline_advisory_visible","currency_guard_verified","flat_amount_not_promoted",
         "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
-        "dormant_money_refuses_unknown_currency")
+        "dormant_money_refuses_unknown_currency","qualified_contact_evidence_exact","qualified_contact_advisory_visible")
 report={key:raw.get(key) is True for key in flags}
 for key in ("native_source_calls","listed","read","sampleLimit","expected_source_records",
              "exact_batch_cardinality","batch_attempt_count","finding_recommendation_count",
