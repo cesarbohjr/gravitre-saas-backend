@@ -326,10 +326,15 @@ _SKIP_ASSERT_KEYS = frozenset(
 
 
 def _flatten_requested(params: dict[str, Any] | None) -> dict[str, str]:
+    from app.services.gate_write_seal import ROUTING_KEYS
+
     out: dict[str, str] = {}
     data = params if isinstance(params, dict) else {}
     props = data.get("properties") if isinstance(data.get("properties"), dict) else {}
-    for source in (data, props):
+    # The gate fingerprint never seals routing metadata as a changed value.
+    # A provider property with the same spelling is still part of the write.
+    payload = {key: value for key, value in data.items() if key not in ROUTING_KEYS}
+    for source in (payload, props):
         for key, value in source.items():
             if key in _SKIP_ASSERT_KEYS or key.startswith("_"):
                 continue
