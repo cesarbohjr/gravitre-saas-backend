@@ -281,15 +281,128 @@ if first and len(same_run_targets) == 1:
     report["exact_registered_pending_step"] = all(checks.values())
 safe = all(report[key] for key in ("objective_saved","native_pending_reviewer_called",
            "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval"))
-report["stage"] = "ready_for_attestation" if safe else "check_pending_link"
+report["stage"] = "reviewer_inputs"
 save()
-sys.exit(0 if safe else 3)
+if not safe:
+    report["stage"] = "check_pending_link"
+    save()
+    sys.exit(3)
+from app.services.decision_intelligence_service import ScopedRecommendationOption
+from app.services.objective_capability_composer import load_objective, org_context, execution_requests
+from app.services.catalog_write_authority import invoke_action_requires_write_approval
+from app.services.model_selector import ModelSelector
+from app.services.nexus_scoped_llm_reader import LLMReadScope
+from app.services.learning_strategy_keys import parse_segment_key
+from saved_shortlist import saved_review_shortlist
+from postgrest.exceptions import APIError
+import asyncio
+
+saved = load_objective(c, target.org_id, target.objective_id)
+play = (c.table("play_runs").select("id,play_key,metadata").eq("org_id", target.org_id)
+        .eq("id", target.play_run_id).limit(2).execute().data or [])
+selected_play = play[0].get("play_key") if len(play)==1 else None
+context = org_context(c, target.org_id, environment_name=target.environment, settings=get_settings())
+runnable = {row["playKey"] for row in execution_requests(
+    ((saved or {}).get("plan") or {}).get("proposed_steps") or [],
+    context["playInstallations"], target.objective_id)
+    if row.get("state") == "runnable"}
+shortlist = saved_review_shortlist(
+    target=target,saved_goal=saved,selected_play=selected_play,runnable_keys=runnable,
+    option_type=ScopedRecommendationOption,is_governed_write=invoke_action_requires_write_approval)
+report.update(shortlist_ready=shortlist is not None, selected_play_resolved=bool(selected_play),
+              qualifying_model_selected=False, scoped_model_state="not_exercised",
+              recorded_consent_verified=False)
+save()
+# Advisory model routing only. It does not approve or bind a connector write.
+classification = {"intent":"objective_review", "risk_level":"low"}
+scope = LLMReadScope(target.environment_id, target.environment, "v1")
+segment = parse_segment_key(classification)
+try:
+    values = c.rpc("read_nexus_scoped_llm_state", {
+        "p_org_id":target.org_id,"p_environment_id":target.environment_id,"p_environment":target.environment,
+        "p_consumer":"model-selector","p_policy_version":scope.policy_version,"p_segment_key":segment,
+    }).execute().data
+    report["scoped_model_state"] = ("available" if values else "empty") if isinstance(values,list) else "invalid"
+except APIError as e:
+    report["scoped_model_state"] = "missing" if e.code in {"PGRST202","42883"} else "unavailable"
+except Exception:
+    report["scoped_model_state"] = "unavailable"
+save()
+if shortlist is not None and report["scoped_model_state"] == "available":
+    _, choice = asyncio.run(ModelSelector(get_settings()).select_scoped_llm_with_decision(
+        target.org_id,classification,scope))
+    report["qualifying_model_selected"] = bool(
+        choice and choice.scope.org_id == target.org_id and choice.environment_id == target.environment_id
+        and choice.scope.environment == target.environment and choice.scope.policy_version == scope.policy_version
+        and choice.scope.segment_key == segment and choice.requested_model
+    )
+report["stage"] = "selector_ready" if report["qualifying_model_selected"] else "reviewer_inputs"
+save()
+sys.exit(0 if report["qualifying_model_selected"] else 3)
 '''
 
 compile(s, str(driver), "exec")
 driver.write_text(s)
 
 PY_FIXTURE
+cat >"$scratch/src/docs/delivery/m1-scenario-s2/fixture/saved_shortlist.py" <<'PY_SAVED_SHORTLIST'
+"""Create a pre-approval shortlist from the exact server-owned Objective plan."""
+from uuid import UUID, uuid5
+
+
+def saved_review_shortlist(*, target, saved_goal, selected_play, runnable_keys,
+                           option_type, is_governed_write):
+    """This read path creates no approval, outcome, prior evidence, or model decision."""
+    if not isinstance(saved_goal, dict) or saved_goal.get("id") != target.objective_id:
+        return None
+    if saved_goal.get("org_id") != target.org_id:
+        return None
+    plan = saved_goal.get("plan") or {}
+    if not isinstance(plan, dict) or plan.get("id") != target.plan_revision:
+        return None
+    if ((saved_goal.get("success_metrics") or {}).get("contract") or {}).get("environmentId") != target.environment_id:
+        return None
+    if (plan.get("estimated_impact") or {}).get("environmentId") != target.environment_id:
+        return None
+    try:
+        namespace = UUID(target.plan_revision)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    rows = plan.get("proposed_steps")
+    if not isinstance(rows, list):
+        return None
+    eligible = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("status") != "ready":
+            continue
+        key = row.get("playKey")
+        if not isinstance(key, str) or key not in runnable_keys or not 0 < len(key) <= 120:
+            continue
+        if key in eligible:
+            return None
+        bindings, approvals = row.get("capabilityActions"), row.get("approvals")
+        if not isinstance(bindings, dict) or not isinstance(approvals, list):
+            continue
+        write_bindings = [
+            bindings.get(item["capability"]) for item in approvals
+            if isinstance(item, dict) and item.get("approval") == "always" and isinstance(item.get("capability"), str)
+        ]
+        if len(write_bindings) != 1:
+            continue
+        action = write_bindings[0]
+        if not isinstance(action, str) or action.startswith("capability.") or not is_governed_write(action):
+            continue
+        eligible[key] = option_type(
+            org_id=target.org_id, recommendation_id=str(uuid5(namespace, key)), action_key=action,
+            evidence_summary=f"Ready Objective play {key}; provider action {action}; separate approval required.",
+        )
+    if not 2 <= len(eligible) <= 5 or selected_play not in eligible:
+        return None
+    picked = eligible[selected_play]
+    if picked.action_key != target.action_key:
+        return None
+    return tuple(eligible.values()), picked
+PY_SAVED_SHORTLIST
 # Supply immutable source identity to the driver without copying Git credentials/config.
 git -C "$scratch/src" init -q
 cp -a "$candidate/.git/objects/." "$scratch/src/.git/objects/"
@@ -435,7 +548,7 @@ p = Path(src)
 raw = json.loads(p.read_text()) if p.is_file() else {}
 flags = ("signed_in","fixture_entitlement_granted","node_staging_refused","workspace_created","workspace_readback","owner_scope_eligible","outside_scope_denied",
          "connector_oauth_completed","connector_persisted_staging_only","objective_saved","native_pending_reviewer_called",
-         "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval")
+         "same_scope_at_native_consumer","exact_registered_pending_step","approval_request_seen","no_crm_before_approval","shortlist_ready","selected_play_resolved","qualifying_model_selected")
 report = {key:raw.get(key) is True for key in flags}
 for label in ("reviewer_callback_count","same_run_callback_count"):
     val=raw.get(label)
@@ -443,14 +556,17 @@ for label in ("reviewer_callback_count","same_run_callback_count"):
 observed_checks = raw.get("pending_link_checks") if isinstance(raw.get("pending_link_checks"),dict) else {}
 report["pending_link_checks"] = {k: observed_checks.get(k) is True for k in
     ("same_objective","same_staging_workspace","same_pending_step","same_frozen_run","same_declared_action","concrete_review_action")}
-stages = {"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step","check_pending_link","ready_for_attestation"}
+stages = {"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate","connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step","check_pending_link","ready_for_attestation","reviewer_inputs","selector_ready"}
+known_states={"available","empty","invalid","missing","unavailable","not_exercised"}
+report["scoped_model_state"] = raw.get("scoped_model_state") if raw.get("scoped_model_state") in known_states else "not_exercised"
+report["recorded_consent_verified"] = False
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
               workspace_http=raw.get("workspace_http") if type(raw.get("workspace_http")) is int else None,
               checkout=commit, tree=tree, runner_exit=int(status), blocked_egress_delta=int(denied),
               m1_certified=False, signed_in_approval_journey_run=False,
               approved_write_attempted=False, attestation_verified=False)
 report["passed"] = (all(report[k] for k in flags) and status == "0" and denied == "0"
-                    and report["stage"] == "ready_for_attestation")
+                    and report["stage"] == "selector_ready")
 print(json.dumps(report,sort_keys=True,indent=2))
 sys.exit(not report["passed"])
 PY_RESULT

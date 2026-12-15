@@ -1,4 +1,4 @@
-name: M1 Core Nexus concrete approved-action checkpoint
+name: M1 Core Nexus saved-plan and scoped selector readiness
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-core-nexus-concrete-review
+          name: m1-core-nexus-selector-readiness
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7
