@@ -202,9 +202,60 @@ report["outside_scope_denied"] = not allows_verified_reuse(
 save()
 if not (report["owner_scope_eligible"] and report["outside_scope_denied"]):
     sys.exit(3)
+"""Independent review of missing/empty Goals previews, with no claimed execution."""
+def check_no_verified_claim(body, *, wanted_status):
+    if not isinstance(body,dict):
+        return False
+    target=body.get("targetProposal") or {}
+    plan=body.get("plan") or {}
+    grounding=plan.get("sourceGrounding") or {}
+    evidence=body.get("recommendationEvidence") or {}
+    return (
+        grounding.get("status")==wanted_status and grounding.get("completeSurvey") is False
+        and grounding.get("rankedPlayKeys")==[]
+        and target.get("status")=="unknown" and "target" not in target and "baseline" not in target
+        and not evidence.get("options") and not body.get("findingRecommendations")
+        and not body.get("started") and body.get("continuation") is None
+        and bool(str(body.get("summary") or "").strip())
+    )
+
+
+def check_missing_connector_refusal(http_status, body):
+    detail=(body.get("detail") or {}) if isinstance(body,dict) else {}
+    return (http_status==409 and isinstance(detail,dict)
+            and detail.get("code")=="continuation_not_ready"
+            and "metric_source_not_readable" in (detail.get("reasons") or [])
+            and not body.get("objectiveId") and not body.get("started"))
+
+
+report["stage"] = "missing_connector_control"
+requester["x-environment"] = "staging"
+negative_t0 = time.time()
+def objective_write_counts():
+    # Count both records on the signed-in fixture org before and after each control.
+    return tuple(
+        c.table(name).select("id",count="exact").eq("org_id",requester_org).limit(1).execute().count
+        for name in ("goals","workflow_runs")
+    )
+counts_before = objective_write_counts()
+no_connector = http.post("/api/goals/objectives/plan",headers=requester,json={"statement":STATEMENT})
+declined = http.post("/api/goals/objectives",headers=requester,
+                     json={"statement":STATEMENT,"continuation":"unattended"})
+negative_trace = state.snapshot()
+report["missing_crm_safe_preview"] = (
+    no_connector.status_code==200
+    and check_no_verified_claim(no_connector.json(),wanted_status="not_connected")
+    and not any(event["at"]>=negative_t0 and event.get("kind") in ("read","write")
+                for event in negative_trace["requests"])
+    and not any(event["at"]>=negative_t0 for event in negative_trace["writes"])
+)
+report["missing_crm_unattended_refused"] = (
+    declined.status_code==409 and check_missing_connector_refusal(declined.status_code,declined.json())
+    and all(type(value) is int for value in counts_before) and objective_write_counts()==counts_before
+)
+save()
 report["stage"] = "connector_oauth"
 save()
-requester["x-environment"] = "staging"
 report["connector_oauth_completed"] = connect_hubspot("requester staging", requester, "acme")[0]
 save()
 if not report["connector_oauth_completed"]:
@@ -428,6 +479,32 @@ checks=("objective_saved","exact_statement","currency_qualified_fixture","no_con
         "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
         "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible",
         "qualified_target_proposed","market_fixture_independently_observed")
+# Empty CRM is exercised only after the frozen rich run, then restored.
+report["stage"] = "empty_crm_control"
+save()
+negative_t1 = time.time()
+with state.lock:
+    prior_mode=state.mode["acme"]
+    state.mode["acme"]="empty"
+try:
+    before_empty = objective_write_counts()
+    empty_brief = http.post("/api/goals/objectives/plan",headers=requester,json={"statement":STATEMENT})
+    empty_observed = state.snapshot()
+    empty_reads = [x for x in empty_observed["requests"] if x["at"]>=negative_t1
+        and x.get("kind")=="read" and x.get("object_type")=="deals" and x.get("tenant")=="acme"
+        and x.get("status")==200 and x.get("path")=="/crm/v3/objects/deals"]
+    report["empty_crm_safe_preview"] = (
+        empty_brief.status_code==200 and check_no_verified_claim(empty_brief.json(),wanted_status="empty")
+        and len(empty_reads)==1 and empty_reads[0].get("record_ids")==[]
+        and not any(x["at"]>=negative_t1 for x in empty_observed["writes"])
+        and all(type(value) is int for value in before_empty) and objective_write_counts()==before_empty
+    )
+finally:
+    with state.lock:
+        state.mode["acme"]=prior_mode
+report["empty_crm_mode_restored"] = state.mode["acme"]=="normal"
+checks += ("missing_crm_safe_preview","missing_crm_unattended_refused",
+           "empty_crm_safe_preview","empty_crm_mode_restored")
 report["stage"]="registered_corpus_read_verified" if (
     all(report.get(key) is True for key in checks) and report["listed"]==report["read"]==len(expected)
 ) else "registered_corpus_read"
@@ -587,7 +664,8 @@ flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_save
        "scope_respected","no_provider_mutation","qualified_target_proposed","exact_single_batch_verified","native_batch_used",
        "registered_win_rate_decline","decline_advisory_visible","flat_amount_decoy_measured","flat_amount_not_promoted",
         "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
-        "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible","market_fixture_independently_observed")
+        "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible","market_fixture_independently_observed",
+        "missing_crm_safe_preview","missing_crm_unattended_refused","empty_crm_safe_preview","empty_crm_mode_restored")
 report={key:raw.get(key) is True for key in flags}
 for key in ("native_source_calls","listed","read","sampleLimit","expected_source_records",
              "exact_batch_cardinality","batch_attempt_count","finding_recommendation_count",
@@ -598,7 +676,7 @@ for key in ("native_source_calls","listed","read","sampleLimit","expected_source
     report[key]=value if type(value) is int and 0<=value<=1000 else None
 stages={"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate",
         "connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step",
-        "registered_corpus_read","registered_corpus_read_verified"}
+        "registered_corpus_read","registered_corpus_read_verified","missing_connector_control","empty_crm_control"}
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
               checkout=commit,tree=tree,runner_exit=int(status),blocked_egress_delta=int(denied),
               m1_certified=False,registered_research_p1_p4_qualified=False,market_live_research_claimed=raw.get("market_live_research_claimed") is True)
