@@ -49,9 +49,13 @@ def compose_goal_review(*, resolve_route, load_shortlist_inputs, learned_review,
             evidence = build_policy_default_shortlist(target=target, **inputs)
             if evidence is None:
                 return None
-            options, _selected = evidence
+            _options, selected = evidence
+            # The policy-default path confirms the identity Core already chose.
+            # It does not rank competing recommendations: keep the full scoped
+            # shortlist in the attestation inputs but send only the selected
+            # advisory identity to the confirmation adapter.
             moderated = await complete_advisory(
-                target.org_id, route.approved_default_model, options,
+                target.org_id, route.approved_default_model, (selected,),
             )
             await asyncio.to_thread(
                 attest_default_review, attestor, target=target,
