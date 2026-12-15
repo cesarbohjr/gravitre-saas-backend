@@ -3017,13 +3017,16 @@ async def approve_run(
     emit_execute_approval_recorded(client, org_id, current_user["user_id"], run_id_str, "approved")
     from app.services.approval_record_service import finalize_contract_approval
 
-    finalize_contract_approval(
-        client,
-        org_id=org_id,
-        run_id=run_id_str,
-        status="approved",
-        reviewed_by=current_user["user_id"],
-    )
+    # For a governed Objective, an individual decision is not the effective
+    # approval. Project only the final result of Core's atomic claim.
+    if not objective_run:
+        finalize_contract_approval(
+            client,
+            org_id=org_id,
+            run_id=run_id_str,
+            status="approved",
+            reviewed_by=current_user["user_id"],
+        )
     try:
         from app.services.transparency_service import record_human_override
 
@@ -3115,6 +3118,14 @@ async def approve_run(
                 "approvals_received": approved_count,
                 "message": "Run already started or resolved",
             }
+        if objective_run:
+            finalize_contract_approval(
+                client,
+                org_id=org_id,
+                run_id=run_id_str,
+                status="approved",
+                reviewed_by=current_user["user_id"],
+            )
         emit_execute_approved(client, org_id, current_user["user_id"], run_id_str)
         emit_execute_started(client, org_id, current_user["user_id"], run_id_str)
         definition = run.get("definition_snapshot") or {}
