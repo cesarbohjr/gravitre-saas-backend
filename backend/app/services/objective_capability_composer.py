@@ -23,6 +23,8 @@ from app.core.safe_dict import safe_normalize_stored_dict
 
 logger = get_logger(__name__)
 
+_WINDOW_UNSET = object()
+
 
 RESOURCE_KINDS = frozenset(
     {"connector", "agent", "workflow", "play", "knowledge", "dataset", "internet"}
@@ -374,6 +376,7 @@ def build_objective_contract(
     target: float | None = None,
     period: str | None = None,
     constraints: dict[str, Any] | None = None,
+    target_window: Any = _WINDOW_UNSET,
 ) -> dict[str, Any]:
     parsed = parse_objective(statement)
     key = (metric_key or (parsed["candidates"][0]["metricKey"] if parsed["candidates"] else "")).strip().lower()
@@ -388,7 +391,16 @@ def build_objective_contract(
             ),
         }
     definition = _definition_for(client, org_id, key)
+    from app.services.objective_target_window import explicit_calendar_window
+    from app.outcome_packs.registry import get_recipe
+
+    window = explicit_calendar_window(parsed["statement"], _now()) if target_window is _WINDOW_UNSET else target_window
     period = period or parsed["period"] or "month"
+    if window and window.get("period") != period:
+        window = None  # explicit API period conflicts with the stated horizon
+    recipe_key = definition.get("verification_recipe")
+    registered_recipe = get_recipe(str(recipe_key)) if recipe_key else None
+    recipe = registered_recipe[1] if registered_recipe else None
     target_value = target if target is not None else parsed["target"]
     direction = str(definition.get("direction") or "increase")
     baseline = _baseline(client, org_id, key, period)
@@ -428,8 +440,17 @@ def build_objective_contract(
             "requested": target_value,
             "relative": parsed["relative"],
             "period": period,
+            **({"window": window} if window else {}),
+            "numericStatus": "specified" if absolute is not None else
+                ("needs_verified_baseline" if parsed["relative"] else "not_established"),
         },
         "baseline": baseline,
+        **({"measurement": {
+            "method": "registered_verification_recipe",
+            "recipe": recipe.key,
+            "sourceSystem": recipe.source_system,
+            "recordType": recipe.record_type,
+        }} if recipe else {}),
         "gap": gap,
         "successMetrics": [key, *_supporting_metrics(key)],
         "alternatives": [c for c in parsed["candidates"] if c["metricKey"] != key],
@@ -940,9 +961,10 @@ def plan_objective(
     settings: Any = None,
     constraints: dict[str, Any] | None = None,
     planning_context: Any = None,
+    target_window: Any = _WINDOW_UNSET,
 ) -> dict[str, Any]:
     contract = build_objective_contract(
-        client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints
+        client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints, target_window=target_window
     )
     if contract.get("status") == "needs_metric":
         return {"contract": contract, "resources": [], "feasibility": None, "plan": None, "summary": contract["question"]}
@@ -1078,7 +1100,10 @@ def revise_objective(
     settings: Any = None,
 ) -> dict[str, Any]:
     """Apply a correction to the active objective, preserving everything it does not name."""
+    from app.services.objective_target_window import explicit_calendar_window
+
     parsed = parse_objective(text)
+    stated_window = explicit_calendar_window(text, _now())
     prior_constraints = safe_normalize_stored_dict(active.get("constraints"))
     merged = {**prior_constraints, **parsed["constraints"]}
     prior_target = active.get("target") or {}
@@ -1096,6 +1121,8 @@ def revise_objective(
         environment_name=environment_name,
         settings=settings,
         constraints=merged,
+        target_window=stated_window if stated_window is not None else
+            (prior_target.get("window") if not parsed["period"] or parsed["period"] == prior_target.get("period") else None),
     )
     before = {"constraints": prior_constraints, "target": prior_target}
     change = _describe_change(before, brief.get("contract") or {})
@@ -1218,6 +1245,9 @@ def summarize(contract: dict[str, Any], feasibility: dict[str, Any], plan: dict[
         lines = [f"Goal: a {better} {label}, measured over each {period}."]
     else:
         lines = [f"Goal: {more} {label} per {period}."]
+    window = tgt.get("window") or {}
+    if window.get("start") and window.get("end"):
+        lines.append(f"Measurement window: {window['start']} through {window['end']} (UTC).")
     who = describe_constraints(contract.get("constraints"))
     if who:
         lines.append(f"Who: {who}.")
@@ -1474,6 +1504,7 @@ def replan_objective(
         environment_name=environment_name,
         settings=settings,
         constraints=contract.get("constraints"),
+        target_window=target.get("window"),
     )
     if bound_environment:
         # Recheck after resolving dynamic connectors; never label a replaced
