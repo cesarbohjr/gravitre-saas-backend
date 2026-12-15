@@ -16,6 +16,7 @@ Contract (see shared CONTRACT.md, "Interface A -> B"):
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -259,20 +260,27 @@ def _normalize_deal_evidence(record, deal_id, pipelines):
 def fetch_deal_planning_evidence_batch(
     access_token: str,
     deal_ids: tuple[str, ...],
+    *,
+    admit: Callable[[], float],
 ) -> dict[str, dict[str, Any]] | None:
-    """Planning-only record evidence, never a substitute for post-write readback."""
-    records = hubspot.batch_read_deals(access_token,deal_ids,properties=DEAL_EVIDENCE_PROPERTIES)
+    """Each planning-only provider request spends its own existing token."""
+    remaining = admit()
+    if remaining <= 0:
+        return None
+    records = hubspot.batch_read_deals(
+        access_token, deal_ids, properties=DEAL_EVIDENCE_PROPERTIES, request_timeout=remaining,
+    )
     if records is None:
         return None
-    try:
-        pipelines = hubspot.list_deal_pipelines(access_token)
-    except HubSpotAPIError:
-        pipelines = None
+    remaining = admit()
+    if remaining <= 0:
+        return None
+    pipelines = hubspot.list_deal_pipelines(access_token, request_timeout=remaining)
     observed = {}
     for key, record in records.items():
         evidence = _normalize_deal_evidence(record, key, pipelines)
         # Batch read does not verify associations. Never claim an empty set.
-        evidence.pop("associated_contact_ids",None)
+        evidence.pop("associated_contact_ids", None)
         observed[key] = evidence
     return observed
 

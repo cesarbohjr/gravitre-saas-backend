@@ -31,6 +31,7 @@ def _request(
     json_body: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
     retries: int = MAX_RETRIES,
+    request_timeout: float = TIMEOUT_SEC,
 ) -> dict[str, Any]:
     url = f"{HUBSPOT_API_BASE}{path}"
     headers = {
@@ -40,7 +41,7 @@ def _request(
     last_error: Exception | None = None
     for attempt in range(retries + 1):
         try:
-            with httpx.Client(timeout=TIMEOUT_SEC) as client:
+            with httpx.Client(timeout=request_timeout) as client:
                 response = client.request(method, url, headers=headers, json=json_body, params=params)
             if response.status_code in {429, 500, 502, 503} and attempt < retries:
                 time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
@@ -635,8 +636,9 @@ def list_tickets(
     )
 
 
-def list_deal_pipelines(access_token: str) -> dict[str, Any]:
-    return _request("GET", "/crm/v3/pipelines/deals", access_token)
+def list_deal_pipelines(access_token: str, *, request_timeout: float | None = None) -> dict[str, Any]:
+    policy = {"retries":0,"request_timeout":min(request_timeout,TIMEOUT_SEC)} if request_timeout is not None else {}
+    return _request("GET", "/crm/v3/pipelines/deals", access_token, **policy)
 
 
 def create_ticket(access_token: str, properties: dict[str, Any]) -> dict[str, Any]:
@@ -1021,6 +1023,7 @@ def batch_read_deals(
     deal_ids: tuple[str, ...],
     *,
     properties: list[str],
+    request_timeout: float | None = None,
 ) -> dict[str, dict[str, Any]] | None:
     """Bounded native read only; a partial or ambiguous response is not evidence."""
     if (not isinstance(deal_ids,tuple) or not 1 <= len(deal_ids) <= 100
@@ -1028,8 +1031,9 @@ def batch_read_deals(
                    or not key.isascii() or not key.isdecimal() or key.startswith("0") for key in deal_ids)
             or len(set(deal_ids)) != len(deal_ids)):
         return None
+    policy = {"retries":0,"request_timeout":min(request_timeout,TIMEOUT_SEC)} if request_timeout is not None else {}
     result = _request("POST","/crm/v3/objects/0-3/batch/read",access_token,
-                      json_body={"inputs":[{"id":key} for key in deal_ids],"properties":properties})
+                      json_body={"inputs":[{"id":key} for key in deal_ids],"properties":properties},**policy)
     if (not isinstance(result,dict) or result.get("status")!="COMPLETE"
             or result.get("errors") or (type(result.get("numErrors",0)) is not int or result.get("numErrors",0)!=0)
             or not isinstance(result.get("results"),list)):

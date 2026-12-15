@@ -1329,19 +1329,29 @@ def _exec_hubspot_deals_list(ctx: ToolContext, params: dict[str, Any]) -> Normal
     if ctx.planning_batch_scope is not None and max_records is None:
         from app.connectors.hubspot_evidence import fetch_deal_planning_evidence_batch
         from app.services.objective_execution_scope import active_environment_id
-        from app.services.planning_batch_scope import collect_deal_planning_batch
+        from app.connectors.dispatch import connector_capacity
+        from app.services.planning_batch_scope import admit_planning_request, collect_deal_planning_batch
+
+        def workspace():
+            return active_environment_id(ctx.client, ctx.org_id, ctx.environment_name)
 
         def fetch_batch(ids):
-            # Keep rate accounting for the native object and pipeline reads.
-            _enforce_tool_rate_limit(ctx, "hubspot", cid)
-            _enforce_tool_rate_limit(ctx, "hubspot", cid)
-            return fetch_deal_planning_evidence_batch(token, ids)
+            _, refill_per_sec = connector_capacity("hubspot")
+            if refill_per_sec <= 0:
+                return None
+            def admit():
+                return admit_planning_request(
+                    ctx.planning_batch_scope, ctx, active_workspace=workspace,
+                    debit=lambda: _enforce_tool_rate_limit(ctx, "hubspot", cid),
+                    rate_denied=RateLimitError, retry_interval=1.0 / refill_per_sec,
+                )
+            return fetch_deal_planning_evidence_batch(token, ids, admit=admit)
 
         try:
             records_for_planning = collect_deal_planning_batch(
                 ctx=ctx, page=data, limit=limit, resolved_connector=cid,
                 requested_connector=params.get("connector_id") or ctx.connector_id,
-                active_workspace=lambda: active_environment_id(ctx.client, ctx.org_id, ctx.environment_name),
+                active_workspace=workspace,
                 fetch=fetch_batch,
             )
         except (HubSpotAPIError, RateLimitError, ToolError):

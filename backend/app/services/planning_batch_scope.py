@@ -63,3 +63,24 @@ def collect_deal_planning_batch(
                    or row.get("record_type") != "deal" for key, row in result.items())):
         return None
     return {key:result[key] for key in ids}
+
+
+def admit_planning_request(
+    scope: PlanningBatchScope, ctx: Any, *, active_workspace: Callable[[], str | None],
+    debit: Callable[[], None], rate_denied: type[Exception], retry_interval: float,
+) -> float:
+    """Debit immediately before one request, waiting only for existing refill."""
+    # Retries here concern local admission only; no provider request is retried.
+    for attempt in range(3):
+        if not scope.matches(ctx) or active_workspace() != scope.workspace or not scope.matches(ctx):
+            return 0.0
+        try:
+            debit()
+        except rate_denied:
+            remaining = scope.deadline - time.monotonic()
+            if attempt == 2 or not 0 < retry_interval < remaining:
+                return 0.0
+            time.sleep(retry_interval)
+        else:
+            return max(0.0,scope.deadline-time.monotonic()) if scope.matches(ctx) else 0.0
+    return 0.0
