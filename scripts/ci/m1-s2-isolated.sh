@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 # Dedicated GitHub-hosted S2 case P signed-in read-only checkpoint. No use of managed project credentials.
 set -euo pipefail
+out="$PWD/m1-s2-evidence"
+test ! -e "$out"
+mkdir "$out"
+phase=runner_identity
+record_early_failure() {
+    local rc=$?
+    if [[ ! -s "$out/result.json" ]]; then
+        printf '{"phase":"%s","runner_exit":%d,"m1_certified":false}\n' "$phase" "$rc" >"$out/result.json"
+    fi
+}
+trap record_early_failure EXIT
 test "${RUNNER_ENVIRONMENT:?}" = github-hosted
 test "${GITHUB_REF:?}" = refs/heads/qualification/m1-registered-evidence-20261213
 test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
@@ -8,10 +19,13 @@ work=$PWD
 candidate="$work/candidate"
 bootstrap="$work/bootstrap"
 fixture="$work/fixture"
+phase=product_identity
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
 test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
+phase=fixture_identity
 test "$(git -C "$fixture" rev-parse HEAD)" = "${S2_FIXTURE:?}"
 test "$(git -C "$fixture" rev-parse HEAD:docs/delivery/m1-scenario-s2/fixture)" = 0ab00e85a3abe596865c048dcb04236a0232cc90
+phase=bootstrap_identity
 boot_sha=$(git -C "$bootstrap" rev-parse HEAD)
 test "$boot_sha" = "${S2_BOOTSTRAP:?}"
 # This immutable pin is a verified historical development head, not the current branch.
@@ -20,7 +34,8 @@ boot_ref=$(git -C "$bootstrap" symbolic-ref HEAD)
 test "$boot_ref" = refs/heads/development
 # The runtime and fixture are pinned separately from the trusted base bootstrap.
 # Require one reviewed append-only suffix; never accept a modified base migration.
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = f9caa5707aa99529bac165096115fcba10e257a0
+phase=migration_identity
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 1d02ecd9bbafaf63da862ea9a6024454e26907ca
 test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = ee0861906ef72bcb18fc48554295400c91f7511d
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
@@ -29,9 +44,6 @@ service=m1fixture
 chain=M1FIXTURE
 stack=
 proxy_pid=
-out="$work/m1-s2-evidence"
-test ! -e "$out"
-mkdir "$out"
 phase=bootstrap
 cleanup() {
     local rc=$?
@@ -73,6 +85,7 @@ additions = {
     "20261213130000_workflow_steps_service_role_writes.sql",
     "20261214040000_write_receipt_verified_create_record.sql",
     "20261214140000_objective_continuation_unique_active.sql",
+    "20261215031000_nexus_exact_scope_state_reader.sql",
 }
 if (set(new) - set(old) != additions or set(old) - set(new)
         or any(new[key].read_bytes() != file.read_bytes() for key, file in old.items())
