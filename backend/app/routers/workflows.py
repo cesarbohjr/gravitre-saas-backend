@@ -1833,6 +1833,23 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 "execution_authority": "canonical_workflow_runtime",
             },
         }
+    # A recommendation must review the same concrete action the receipt records.
+    # In the disposable qualification scope only, compile the plan-selected write
+    # before hashing the snapshot or requesting approval. Prepared Objectives
+    # already carry a separately verified exact definition and are not changed.
+    if (objective_claim is not None and reviewer is not None and play_binding is not None
+            and prepared_objective_scope is None):
+        from app.services.objective_execution_scope import active_environment_id
+        from app.services.objective_qualification_scope import allows_verified_reuse
+        if allows_verified_reuse(client, org_id, environment_name, settings,
+                                 active_environment=active_environment_id):
+            from app.services.objective_concrete_write import ObjectiveWriteBindingError, compile_objective_write
+            try:
+                definition = compile_objective_write(definition, parameters["play"].get("capability_vendors") or {})
+                definition = validate_definition(definition)
+                validate_execute_steps(definition)
+            except (ObjectiveWriteBindingError, WorkflowValidationError, ValueError) as exc:
+                raise HTTPException(status_code=409, detail="Could not freeze the Objective write for review") from exc
     schema_version = active.get("schema_version") or definition.get("schema_version") or SCHEMA_VERSION
     run_hash = compute_run_hash(definition, parameters, schema_version)
 
