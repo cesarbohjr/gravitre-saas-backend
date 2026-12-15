@@ -169,6 +169,19 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                     if not refused_without_write:
                         raise RuntimeError("duplicate objective policy check failed")
                     # Historical synthetic case only; the registered final prompt stays verbatim.
+                    # Isolate the historical outcome-producing action without uninstalling
+                    # ranking rivals. Recommendation eligibility is not execution authority.
+                    target_key="meeting-to-opportunity"
+                    for alt in sorted(set(MODE_SETUP.get("switched") or [])-{target_key}):
+                        listed=next((item for item in (plays.get("plays") or [])
+                                     if (item.get("play") or {}).get("key")==alt),None)
+                        if not listed or not (listed.get("readiness") or {}).get("recommend_ready"):
+                            raise RuntimeError("historical alternative cannot be recommendation-only")
+                        play_version=(listed.get("play") or {}).get("version") or "1"
+                        change=http.put(f"/api/plays/{alt}/installation",headers=requester,
+                            json={"playVersion":play_version,"operatingMode":"RECOMMEND","status":"ready"})
+                        if not change.is_success:
+                            raise RuntimeError("historical alternative mode transition refused")
                     ns["STATEMENT"]="Increase opportunities next quarter"
                     from app.routers import plays as fixture_plays
                     from verified_play_installation import categorize_start_error
@@ -193,6 +206,25 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                                     os.replace(dest+".tmp",dest)
                             raise
                     fixture_plays.play_start_preflight=_wrapped_preflight
+                    from app.routers import goals as fixture_goals
+                    original_execute=fixture_goals._execute_objective
+                    async def _trace_execution(*args,**kwargs):
+                        result=await original_execute(*args,**kwargs)
+                        if kwargs.get("initial_continuation_revision") and isinstance(result,dict):
+                            safe=[]
+                            states={"started","existing_execution","not_started","needs_action_mode","needs_setup",
+                                    "needs_member_input","clarification_required","not_replayed","runnable"}
+                            for step in (result.get("steps") or []):
+                                if not isinstance(step,dict):continue
+                                key,state=step.get("playKey"),step.get("state")
+                                if isinstance(key,str) and key in allowed_plays and isinstance(state,str) and state in states:
+                                    safe.append({"play":key,"state":state,
+                                        "reason":categorize_start_error(step.get("reason")) if step.get("reason") else None})
+                            dest=os.path.join(os.environ["HOME"],"history-execution-2.json")
+                            with open(dest+".tmp","w") as fp:json.dump(safe[:12],fp)
+                            os.replace(dest+".tmp",dest)
+                        return result
+                    fixture_goals._execute_objective=_trace_execution
                 for name in ("OBJECTIVE","OBSERVED","RESEARCH","PLAN","SAFETY_EXTRA","SET_ASIDE_MARKS","ANSWER","APPROVALS","GATE"):
                     ns[name]=dict(globals().get(name) or {})
                 try:
@@ -214,6 +246,8 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
             finally:
                 if slot==2 and "original_preflight" in globals():
                     fixture_plays.play_start_preflight=original_preflight
+                if slot==2 and "original_execute" in globals():
+                    fixture_goals._execute_objective=original_execute
                 _fixture_module.CONTACT_ID,_fixture_module.MEETING_ID,_fixture_module.MEETING_TITLE=original
     with open(os.path.join(os.environ["HOME"],"serial-history.json"),"x") as fh:
         json.dump({"observed_slots":len(history),"same_scope":all(p["scope"]==candidate_scope for p in history.values()),

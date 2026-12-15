@@ -362,6 +362,18 @@ codes={"missing_active_definition","not_ready","no_bound_workflow","approval_req
 handoff["start_refusals"]=[{"play":v["play"],"reason":v["reason"]}
     for v in observed[:8] if isinstance(v,dict) and isinstance(v.get("play"),str)
     and v["play"] in keys and isinstance(v.get("reason"),str) and v["reason"] in codes] if isinstance(observed,list) else []
+try:
+    with (base/"history-execution-2.json").open() as marker:
+        execution=json.loads(marker.read(4096))
+except (OSError,ValueError):
+    execution=[]
+states={"started","existing_execution","not_started","needs_action_mode","needs_setup",
+        "needs_member_input","clarification_required","not_replayed","runnable"}
+handoff["execution_steps"]=[{"play":v["play"],"state":v["state"],
+    "reason":v.get("reason") if isinstance(v.get("reason"),str) and v["reason"] in codes else None}
+    for v in execution[:12] if isinstance(v,dict) and isinstance(v.get("play"),str)
+    and v["play"] in keys and isinstance(v.get("state"),str) and v["state"] in states] if isinstance(execution,list) else []
+checks["only_intended_action_started"]=any(v["play"]=="meeting-to-opportunity" and v["state"]=="started" for v in handoff["execution_steps"]) and all(v["state"] not in {"started","existing_execution"} or v["play"]=="meeting-to-opportunity" for v in handoff["execution_steps"])
 ok=all(checks.values()) and first is None and int(egress)==0 and driver_exit==0
 print(json.dumps(dict(checkout=product,tree=tree,two_case_serial_only=True,checks=checks,
     slots=slots,handoff=handoff,approval_probe_only=False,first_unproved_slot=first,diagnostic_class=exc if isinstance(exc,str) and exc in status_codes else None,
