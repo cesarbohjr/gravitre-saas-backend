@@ -96,7 +96,8 @@ for key in sorted(additions):
     shutil.copyfile(new[key], local / key)
 PY_SCHEMA
 (cd "$stack/stack" && "$stack/bin/supabase" migration up --local) >"$scratch/private-migrations.log" 2>&1 || {
-    echo 'STOP: exact S2 disposable migration suffix failed'; exit 2; }
+    python "$work/scripts/ci/m1-targeted-crm/redact_m1_migration_error.py" "$scratch/private-migrations.log" "$M1_CANDIDATE" "$M1_TREE" > "$out/result.json"
+    exit 2; }
 docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
     psql -XqAtw -h /var/run/postgresql -U postgres -d postgres -v ON_ERROR_STOP=1 \
     -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version COLLATE "C"' \
@@ -112,6 +113,9 @@ if expected != actual or len(expected) != len(set(expected)):
 print(f"Disposable S2 migration ledger verified: {len(actual)}")
 PY_LEDGER
 
+
+printf '{"checkout":"%s","tree":"%s","phase":"disposable_schema_only","migration_verified":true,"crm_not_run":true,"m1_certified":false}\n' "$M1_CANDIDATE" "$M1_TREE" > "$out/result.json"
+exit 0
 
 phase=prepare_fixture
 echo 'Installing candidate backend requirements before isolation'
