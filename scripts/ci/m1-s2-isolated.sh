@@ -135,6 +135,10 @@ s = s.replace(marker, '''    def saved_snapshot():
         target = [r for r in plan.get("proposed_steps") or [] if r.get("playKey") == "meeting-to-opportunity"]
         rows = target[0].get("strategyEvidence") if len(target) == 1 else {}
         return (plan.get("id"), impact.get("environmentId"), (rows or {}).get("decidedSamples"))
+    def primary_metric():
+        goal = composer.load_objective(client, org_id, objective_id) or {}
+        return (((goal.get("success_metrics") or {}).get("contract") or {}).get("metricKey"))
+    original_metric = primary_metric()
     original_plan = saved_snapshot()
     plan_tick = anchor + timedelta(days=8)
     boundary = fixture_state.snapshot()''')
@@ -147,7 +151,8 @@ s = s.replace(marker, marker + '''
         later = saved_snapshot()
         replan_pass = (first_replan.get("replanned") == 1 and bool(original_plan[0]) and bool(later[0])
                        and original_plan[0] != later[0] and bool(later[1]) and original_plan[1] == later[1]
-                       and original_plan[2] == 0 and later[2] == 1)
+                       and original_plan[2] == 0 and later[2] == 1 and original_metric == METRIC
+                       and primary_metric() == METRIC)
 ''')
 marker = '    final = fixture_state.snapshot()'
 assert s.count(marker) == 1
@@ -159,10 +164,18 @@ marker = '        "product_ticks_completed": ticks == [True, True, True],'
 assert s.count(marker) == 1
 s = s.replace(marker, marker + '''
         "saved_plan_reads_verified_sample": replan_pass if not rejected else True,
+        "goal_primary_matches_measurement": original_metric == METRIC and primary_metric() == METRIC,
+        "one_original_strategy_row": one_original_strategy_row if not rejected else True,
         "replay_keeps_same_saved_plan": replay_plan_pass if not rejected else True,''')
+anchor = '    expected_count = 0 if rejected else 1'
+assert s.count(anchor) == 1
+s = s.replace(anchor, '    one_original_strategy_row = False\n    if not rejected and len(successes) == 1 and len(receipts) == 1:\n        from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key\n        strategy = (client.table("strategy_performance_records")\n                    .select("id,org_id,strategy_key,segment_key,outcome_polarity,metadata")\n                    .eq("org_id", org_id).eq("strategy_key", play_strategy_key("meeting-to-opportunity"))\n                    .eq("segment_key", objective_segment_key(METRIC)).limit(50).execute().data or [])\n        expected_id = str(successes[0]["id"])\n        expected_rid = str(receipts[0]["id"])\n        same = [r for r in strategy if _meta(r).get("verified_result_id") == expected_id\n                or _meta(r).get("governed_receipt_id") == expected_rid]\n        one_original_strategy_row = (len(same) == 1\n            and _meta(same[0]).get("verified_result_id") == expected_id\n            and _meta(same[0]).get("governed_receipt_id") == expected_rid\n            and _meta(same[0]).get("measurement_environment") == "staging"\n            and _meta(same[0]).get("learning_source") == "source_of_record_verified_play_result"\n            and same[0].get("outcome_polarity") == "win")\n' + anchor)
 compile(s, str(hook), "exec")
 hook.write_text(s)
 s = driver.read_text()
+old_statement = 'STATEMENT = "Increase sales next month"'
+assert s.count(old_statement) == 1
+s = s.replace(old_statement, 'STATEMENT = "Increase opportunities created next month"')
 marker = 'from app.routers import connector_oauth, connectors, goals, marketplace, plays, workflows'
 assert s.count(marker) == 1
 s = s.replace(marker, marker + ', environments')
@@ -439,7 +452,7 @@ start=$(denied_count)
 ) >"$scratch/private-seed.log" 2>&1
 after_seed_dns=$(dns_count)
 phase=run_driver
-for arm in approve; do
+for arm in approve reject crash; do
     status=0
     (
         cd "$scratch/src/backend"

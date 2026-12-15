@@ -1,4 +1,4 @@
-name: M1 S2 sealed business-field readback and receipt plan
+name: M1 S2 same-metric CRM outcome and saved-plan reuse
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-business-field-readback
+          name: m1-s2-same-metric-outcome
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7

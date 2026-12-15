@@ -266,7 +266,7 @@ def signed_in_checkpoint(report, steps, expected):
 def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
                            seed_dns, journey_dns, unproxied_packets, unproxied_dns):
     root = Path(root)
-    names = ("approve",)
+    names = ("approve", "reject", "crash")
     reports = {arm: read(root / f"case-P-{arm}.json") for arm in names}
     summaries = {}
     for arm, report in reports.items():
@@ -317,7 +317,8 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
         mf = ("product_ticks_completed", "no_early_credit", "expected_opportunity_credit",
               "same_action_and_receipt", "same_record_and_connector", "independent_provider_read",
               "replay_preserved_decisions", "no_duplicate_credit", "no_won_credit", "no_provider_writes",
-              "saved_plan_reads_verified_sample", "replay_keeps_same_saved_plan")
+               "saved_plan_reads_verified_sample", "replay_keeps_same_saved_plan",
+              "goal_primary_matches_measurement", "one_original_strategy_row")
         measurement = measurement if isinstance(measurement, dict) else {}
         measurement_checks = {k: measurement.get(k) is True for k in mf}
         measurement_result = measurement.get("result")
@@ -378,7 +379,7 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
                  unproxied_probe_blocked_packets=int(unproxied_packets),
                  unproxied_probe_blocked_dns_packets=int(unproxied_dns))
     return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "signed-in Case P disposable CRM",
-            "arms": summaries, "unexecuted_arms": ["reject", "crash"], "denied_during_test": int(denied), "egress_trace": trace,
+            "arms": summaries, "denied_during_test": int(denied), "egress_trace": trace,
             "selected_arm_pass": (all(v["pass"] for v in summaries.values()) and int(denied) == 0
                                     and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0),
             "scheduled_measurement": (
