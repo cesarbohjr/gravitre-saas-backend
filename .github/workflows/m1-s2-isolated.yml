@@ -1,4 +1,4 @@
-name: M1 registered CRM source corpus qualification
+name: M1 governed CRM native batch verification
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,9 +14,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 0dc8d33877a8cc04fd0c14fdc01acf2ad8cc48a3
-      M1_TREE: 1b6d25ff3dc9fad12329e4bac26b40fe91433b76
-      S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
+      M1_CANDIDATE: b335d5265d844f420afc0c7be0fdf43e9d849aba
+      M1_TREE: ce2d13b428fb2d383f42946aa4cad976d3eac226
+      S2_FIXTURE: 5a4b159ee306b9abbcff347c0c9f5fde091dca59
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-registered-crm-corpus
+          name: m1-registered-crm-batch
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7

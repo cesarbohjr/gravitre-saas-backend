@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dedicated GitHub-hosted S2 case P signed-in read-only checkpoint. No use of managed project credentials.
+# Dedicated GitHub-hosted S2 Case N signed-in read-only checkpoint. No use of managed project credentials.
 set -euo pipefail
 test "${RUNNER_ENVIRONMENT:?}" = github-hosted
 test "${GITHUB_REF:?}" = refs/heads/qualification/m1-registered-evidence-20261213
@@ -11,7 +11,7 @@ fixture="$work/fixture"
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
 test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
 test "$(git -C "$fixture" rev-parse HEAD)" = "${S2_FIXTURE:?}"
-test "$(git -C "$fixture" rev-parse HEAD:docs/delivery/m1-scenario-s2/fixture)" = 0ab00e85a3abe596865c048dcb04236a0232cc90
+test "$(git -C "$fixture" rev-parse HEAD:docs/delivery/m1-scenario-s2/fixture)" = b7bf26b88f258d3061e14df2c6ec7036f7139ecd
 boot_sha=$(git -C "$bootstrap" rev-parse HEAD)
 test "$boot_sha" = "${S2_BOOTSTRAP:?}"
 # This immutable pin is a verified historical development head, not the current branch.
@@ -264,21 +264,15 @@ snapshot=state.snapshot()
 t0=OBJECTIVE["submitted_at"]
 deals = ds.build(AS_OF, "acme")["deals"]
 expected={str(item["id"]) for item in deals}
-reads=[req for req in snapshot["requests"] if req.get("at",0) >= t0 and req.get("kind")=="read"]
-deal_reads=[r for r in reads if r.get("tenant")=="acme" and r.get("object_type")=="deals"
-            and r.get("method")=="GET" and r.get("status")==200
-            and "/crm/v3/objects/deals/" in (r.get("path") or "")]
-verified_ids={str(v) for r in deal_reads for v in (r.get("record_ids") or [])}
+from exact_batch_oracle import evaluate_batch
+report.update(evaluate_batch(snapshot,t0,expected))
 report["expected_source_records"] = len(expected)
-report["individually_read_source_records"] = len(verified_ids)
-report["same_fixture_records"] = bool(expected) and expected == verified_ids
-report["scope_respected"] = all(r.get("tenant") in (None,"acme") and not r.get("cross_tenant") for r in reads)
-report["no_provider_mutation"] = not any(r.get("at",0)>=t0 for r in snapshot["writes"])
+report["native_batch_used"] = coverage.get("verifiedReadMode") == "native_batch"
 report["qualified_target_proposed"] = (created.get("targetProposal") or {}).get("status")=="proposal"
 findings=created.get("findingRecommendations")
 report["finding_recommendation_count"] = len(findings) if isinstance(findings,list) else 0
 checks=("objective_saved","exact_statement","canonical_fixture","no_continuation_requested","census_complete",
-        "same_fixture_records","scope_respected","no_provider_mutation")
+        "same_fixture_records","scope_respected","no_provider_mutation","exact_single_batch_verified","native_batch_used")
 report["stage"]="registered_corpus_read_verified" if (
     all(report.get(key) is True for key in checks) and report["listed"]==report["read"]==len(expected)
 ) else "registered_corpus_read"
@@ -435,10 +429,10 @@ p = Path(src)
 raw = json.loads(p.read_text()) if p.is_file() else {}
 flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_saved","exact_statement",
        "canonical_fixture","no_continuation_requested","census_complete","same_fixture_records",
-       "scope_respected","no_provider_mutation","qualified_target_proposed")
+       "scope_respected","no_provider_mutation","qualified_target_proposed","exact_single_batch_verified","native_batch_used")
 report={key:raw.get(key) is True for key in flags}
 for key in ("native_source_calls","listed","read","sampleLimit","expected_source_records",
-            "individually_read_source_records","finding_recommendation_count"):
+            "exact_batch_cardinality","batch_attempt_count","finding_recommendation_count"):
     value=raw.get(key)
     report[key]=value if type(value) is int and 0<=value<=1000 else None
 stages={"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate",
