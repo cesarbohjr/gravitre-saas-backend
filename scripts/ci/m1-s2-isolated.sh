@@ -299,6 +299,18 @@ s = s.replace(old, '        try:\n' + "\n".join("    " + line for line in old.sp
               '\n        except Exception:\n'
               '            P_RESULT["measurement"] = {"result": "scheduler_exception"}\n'
               '            finish("Measurement fixture stopped; retaining execution evidence", 2)')
+code_anchor = '        "record_values_not_comparable",'
+assert s.count(code_anchor) == 1
+s = s.replace(code_anchor, '        "postcondition_read_refused", "unavailable", "ACTION_UNAVAILABLE", "INVALID_PARAMETERS",\n        "PERMISSION_BLOCKED", "PREFLIGHT_REQUIRED", "PREFLIGHT_STALE", "CAPABILITY_UNRESOLVED",\n        "VALIDATION_ERROR", "AUTH_REQUIRED", "CONNECTOR_NOT_FOUND", "CONNECTOR_NOT_READY",\n        "RATE_LIMITED", "NOT_FOUND", "PROVIDER_ERROR", "TOOL_NOT_FOUND",\n        "record_values_not_comparable",')
+record = '    # Read only verified measurement rows; a rejected run must not accidentally earn credit.'
+assert s.count(record) == 1
+s = s.replace(record, '''    same_record_reads = [req for req in capture["requests"] if rid is not None
+        and req.get("tenant") == "acme" and req.get("method") == "GET" and req.get("object_type") == "deals"
+        and req.get("record_ids") == [str(rid)]]
+    P_RESULT["same_record_read_count"] = len(same_record_reads)
+    P_RESULT["same_record_read_http"] = sorted({req["status"] for req in same_record_reads
+                                               if type(req.get("status")) is int and 100 <= req["status"] < 600})
+''' + record)
 compile(s, str(driver), "exec")
 driver.write_text(s)
 PY_FIXTURE
@@ -319,7 +331,7 @@ sudo install -m 600 -o "$service" "$stack/config/local.json" "$scratch/home/conf
 install -m 644 "$work/scripts/ci/m1-s2-evidence.py" "$scratch/m1-s2-evidence.py"
 install -m 644 "$work/scripts/ci/m1-isolated-evidence.py" "$scratch/m1-isolated-evidence.py"
 phase=replay_unit_controls
-(cd "$scratch/src/backend" && "$scratch/venv/bin/python" -m pytest -q tests/test_verified_credit_replay.py tests/test_scoped_connector_resolution.py)
+(cd "$scratch/src/backend" && "$scratch/venv/bin/python" -m pytest -q tests/test_verified_credit_replay.py tests/test_scoped_connector_resolution.py tests/test_sealed_readback_refusals.py)
 phase=egress_preflight
 
 # Allow only the two local Supabase ports and the pinned candidate API/fixture
