@@ -335,6 +335,14 @@ def _supports_governed_deal_batch(action: str, recipe: Any) -> bool:
             and not recipe.baseline_read)
 
 
+def _batch_catalog_limit(action: str) -> int | None:
+    from app.connectors.action_catalog.registry import get_action_spec
+
+    constraints = getattr(get_action_spec(action), "provider_constraints", None)
+    cap = constraints.get("limit_max") if isinstance(constraints, dict) else None
+    return min(cap, 100) if type(cap) is int and cap > 1 else None
+
+
 def _batch_evidence_reader(listed: dict[str, Any], ids: list[str]):
     connector = listed.get("connector")
     observations = listed.get("verified_deals")
@@ -403,18 +411,22 @@ def _source_evidence(
             return _packet(source, "read_failed", unknowns=["No authorized planning read context was available."])
     deadline = time.monotonic() + time_budget_s
     native_list = list_reader is None
-    batch_enabled = native_list and record_reader is None and _supports_governed_deal_batch(action, recipe)
+    batch_eligible = native_list and record_reader is None and _supports_governed_deal_batch(action, recipe)
+    batch_limit = _batch_catalog_limit(action) if batch_eligible else None
+    batch_enabled = batch_limit is not None
     list_reader = list_reader or governed_list_reader(
         client, org_id, settings, planning_context=planning_context,
         batch_deadline=deadline if batch_enabled else None,
     )
-    limit = max(1, int(sample_limit))
+    # The native census uses one initial catalog-authorized read, not a
+    # 20-row probe followed by another compile and token resolution.
+    limit = batch_limit if batch_enabled else max(1, int(sample_limit))
     listed = list_reader(action, {"limit": limit})
     if not listed.get("success"):
         return _packet(source, "read_failed", unknowns=[
             f"The source system refused the survey read ({listed.get('error') or 'no reason given'}), so current numbers are unknown."
         ])
-    if native_list:
+    if native_list and not batch_enabled:
         listed, limit = _expand_incomplete_native_sample(action,list_reader,listed,limit,deadline=deadline)
     rows = _rows(listed.get("data"))
     complete = _coverage_complete(listed.get("data"), len(rows))
