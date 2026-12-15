@@ -1,4 +1,4 @@
-name: M1 S2 isolated post-approval research diagnostic
+name: M1 S2 workspace-scoped CRM read and receipt-to-plan proof
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 4317ae865e5d0de2b45d78e5cbf4265e0556a871
-      M1_TREE: 79693fe12434d377a57d956e83eab7d93fbbcb2c
+      M1_CANDIDATE: fdf1076f696a5e79b8d8f47e56068111dbdd15c0
+      M1_TREE: a45ed0963417abc6e9c44c69d013a9e87e62ff24
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
@@ -48,7 +48,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: m1-s2-approve-research-diagnostic
+          name: m1-s2-scoped-read-receipt-plan
           path: m1-s2-evidence/result.json
           if-no-files-found: ignore
           retention-days: 7

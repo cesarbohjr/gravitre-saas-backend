@@ -332,12 +332,13 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
             "policy_denied": ("permission denied", "approval_required", "not authorized", "forbidden", "policy"),
             "rate_limited": ("rate limit", "rate_limited", "429"),
             "provider_auth": ("invalid token", "expired token", "401", "unauthorized", "oauth"),
+            "unresolved_capability": ("capability_unresolved", "could not be resolved", "no_connected_implemented_binding"),
             "unknown_action": ("unknown action", "unregistered action", "not registered", "unknown capability"),
             "not_ready": ("readiness", "non-executable", "not executable", "unverified"),
             "arguments": ("parameters", "invalid arguments", "missing required"),
             "store_or_network": ("database", "timed out", "timeout", "connection error"),
         }
-        code = [key for key, needles in tags.items() if any(
+        research_codes = [key for key, needles in tags.items() if any(
             x in value.lower() for value in texts if isinstance(value, str) for x in needles
         )]
         route_status = next((x.get("status") for x in (report.get("calls") or [])
@@ -349,7 +350,7 @@ def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
             "approval_response_ok": approvals.get("approved_after_request") is True,
             "approved_run_status": approval_state if approval_state in states | {"pending_approval"} else "other",
             "failed_step_count": len(failures),
-            "category": code or (["unclassified_step_failure"] if any(texts) else []),
+            "category": research_codes or (["unclassified_step_failure"] if any(texts) else []),
         }
         summaries[arm] = {"qualified_preview": ok, "driver_exit": code, **checks, **counts,
                           "first_checkpoint": signed_in_checkpoint(report, steps, expected),

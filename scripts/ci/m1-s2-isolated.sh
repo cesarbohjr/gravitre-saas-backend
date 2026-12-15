@@ -319,7 +319,7 @@ sudo install -m 600 -o "$service" "$stack/config/local.json" "$scratch/home/conf
 install -m 644 "$work/scripts/ci/m1-s2-evidence.py" "$scratch/m1-s2-evidence.py"
 install -m 644 "$work/scripts/ci/m1-isolated-evidence.py" "$scratch/m1-isolated-evidence.py"
 phase=replay_unit_controls
-(cd "$scratch/src/backend" && "$scratch/venv/bin/python" -m pytest -q tests/test_verified_credit_replay.py)
+(cd "$scratch/src/backend" && "$scratch/venv/bin/python" -m pytest -q tests/test_verified_credit_replay.py tests/test_scoped_connector_resolution.py)
 phase=egress_preflight
 
 # Allow only the two local Supabase ports and the pinned candidate API/fixture
