@@ -101,21 +101,26 @@ def governed_list_reader(client: Any, org_id: str, settings: Any = None, *, plan
     return read
 
 
-def governed_record_reader(client: Any, org_id: str, settings: Any = None, *, planning_context: Any = None):
+def governed_record_reader(client: Any, org_id: str, settings: Any = None, *, planning_context: Any = None, connector_id: str | None = None):
     """Per-record re-read on the measurement path, under the planning actor."""
     from app.services.play_outcome_measurement import read_params
     ctx = _require_planning_context(client, org_id, planning_context)
 
     def read(recipe: Any, record_id: str, windows: dict[str, Any]) -> dict[str, Any]:
-        current = _invoke_planning_read(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=False))
-        baseline = None
-        if recipe.baseline_read:
-            baseline = _invoke_planning_read(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=True))
-        return {
-            "current": current.data if current.success else None,
-            "connector": getattr(current, "connector_id", None),
-            "baseline": (baseline.data if baseline.success else None) if baseline is not None else None,
-        }
+        def exact_read(baseline: bool):
+            params = read_params(recipe, record_id, windows, baseline=baseline)
+            if connector_id:
+                params = {**params, "connector_id": connector_id}
+            result = _invoke_planning_read(ctx, recipe.read_action, params)
+            if not result.success or (connector_id and getattr(result,"connector_id",None) != connector_id):
+                return None
+            return result
+
+        current = exact_read(False)
+        baseline = exact_read(True) if current is not None and recipe.baseline_read else None
+        return {"current": current.data if current is not None else None,
+                "connector": getattr(current,"connector_id",None),
+                "baseline": baseline.data if baseline is not None else None}
 
     return read
 
@@ -165,6 +170,45 @@ def _coverage_complete(data: Any, listed: int) -> bool | None:
     if "truncated" in coverage and type(coverage["truncated"]) is not bool:
         return None
     return True if coverage.get("complete") is True or total == listed else None
+
+
+def _expand_incomplete_native_sample(action, read, first, limit, *, deadline):
+    """Ask Core for one bounded larger read from the same resolved connector.
+
+    Never follow a caller-supplied cursor. Do not use an incomplete or
+    inconsistent replacement as stronger evidence than the first sample.
+    """
+    from app.connectors.action_catalog.registry import get_action_spec
+
+    connector = first.get("connector")
+    if not isinstance(connector, str) or not connector or time.monotonic() >= deadline:
+        return first, limit
+    payload = first.get("data")
+    original_rows = _rows(payload)
+    if not original_rows or _coverage_complete(payload, len(original_rows)) is not False:
+        return first, limit
+    action_spec = get_action_spec(action)
+    constraints = getattr(action_spec, "provider_constraints", None)
+    if not isinstance(constraints, dict):
+        return first, limit
+    declared_cap = constraints.get("limit_max")
+    if type(declared_cap) is not int:
+        return first, limit
+    expanded_limit = min(declared_cap, 100)
+    if expanded_limit <= limit:
+        return first, limit
+    try:
+        candidate = read(action, {"limit": expanded_limit, "connector_id": connector})
+    except Exception:  # Preserve the usable original sample if the second read fails.
+        return first, limit
+    if (time.monotonic() >= deadline or not isinstance(candidate, dict)
+            or candidate.get("success") is not True or candidate.get("connector") != connector):
+        return first, limit
+    replacement = _rows(candidate.get("data"))
+    if (not len(original_rows) <= len(replacement) <= expanded_limit
+            or _coverage_complete(candidate.get("data"), len(replacement)) is not True):
+        return first, limit
+    return candidate, expanded_limit
 
 
 def _record_ids(rows: list[dict[str, Any]], fields: list[str], limit: int) -> list[str]:
@@ -319,31 +363,36 @@ def _source_evidence(
             _require_planning_context(client, org_id, planning_context)
         except ValueError:
             return _packet(source, "read_failed", unknowns=["No authorized planning read context was available."])
+    deadline = time.monotonic() + time_budget_s
+    native_list = list_reader is None
     list_reader = list_reader or governed_list_reader(client, org_id, settings, planning_context=planning_context)
-    listed = list_reader(action, {"limit": max(1, int(sample_limit))})
+    limit = max(1, int(sample_limit))
+    listed = list_reader(action, {"limit": limit})
     if not listed.get("success"):
         return _packet(source, "read_failed", unknowns=[
             f"The source system refused the survey read ({listed.get('error') or 'no reason given'}), so current numbers are unknown."
         ])
+    if native_list:
+        listed, limit = _expand_incomplete_native_sample(action,list_reader,listed,limit,deadline=deadline)
     rows = _rows(listed.get("data"))
     complete = _coverage_complete(listed.get("data"), len(rows))
-    ids = _record_ids(rows, list(recipe.record_id_fields), max(1, int(sample_limit)))
+    ids = _record_ids(rows, list(recipe.record_id_fields), limit)
     if not ids:
         return _packet(source, "empty", coverage={"listed": len(rows), "read": 0, "complete": complete}, unknowns=[
             "The source system returned no records, so there is no history to plan from."
         ])
 
-    record_reader = record_reader or governed_record_reader(client, org_id, settings, planning_context=planning_context)
+    record_reader = record_reader or governed_record_reader(
+        client, org_id, settings, planning_context=planning_context, connector_id=listed.get("connector"))
     now = now or datetime.now(UTC)
     windows = measurement_windows(now - timedelta(days=recipe.measure_window_days), now, recipe)
     direction = str(definition.get("direction") or "increase")
-    started = time.monotonic()
     scored: list[dict[str, Any]] = []
     observations = []
     unread: list[str] = []
     budget_hit = False
     for record_id in ids:
-        if time.monotonic() - started > time_budget_s:
+        if time.monotonic() >= deadline:
             budget_hit = True
             break
         try:
@@ -351,7 +400,11 @@ def _source_evidence(
         except Exception:  # noqa: BLE001
             logger.debug("objective_source_record_read_failed")
             record = {"current": None, "baseline": None}
-        if not isinstance(record, dict) or record.get("current") is None:
+        if time.monotonic() >= deadline:
+            budget_hit = True
+            break
+        if (not isinstance(record, dict) or record.get("current") is None
+                or native_list and listed.get("connector") and record.get("connector") != listed["connector"]):
             unread.append(record_id)
             continue
         decision = evaluate_contribution(contribution, record, direction=direction)
@@ -443,7 +496,7 @@ def _source_evidence(
         coverage={
             "listed": len(rows),
             "read": len(scored),
-            "sampleLimit": int(sample_limit),
+            "sampleLimit": limit,
             "complete": bool(complete) and not budget_hit and len(ids) >= len(rows) and not unread,
         },
         facts=facts,
