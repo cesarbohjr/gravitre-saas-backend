@@ -325,10 +325,11 @@ status=0
 ) >"$scratch/private-staging-checkpoint.log" 2>&1 || status=$?
 end=$(denied_count)
 kill -0 "$proxy_pid"
-python - "$scratch/home/staging-checkpoint.json" "$out/result.json" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" <<'PY_RESULT'
+reducer_status=0
+as_fixture "$scratch/venv/bin/python" -I - "$scratch/home/staging-checkpoint.json" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" >"$scratch/staging-redacted.json" <<'PY_RESULT' || reducer_status=$?
 import json,sys
 from pathlib import Path
-src,out,commit,tree,status,denied = sys.argv[1:]
+src,commit,tree,status,denied = sys.argv[1:]
 p = Path(src)
 raw = json.loads(p.read_text()) if p.is_file() else {}
 flags = ("signed_in","workspace_created","workspace_readback","owner_scope_eligible","outside_scope_denied",
@@ -341,6 +342,9 @@ report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_b
               m1_certified=False, signed_in_approval_journey_run=False)
 report["passed"] = (all(report[k] for k in flags) and status == "0" and denied == "0"
                     and report["stage"] == "complete")
-Path(out).write_text(json.dumps(report,sort_keys=True,indent=2)+"\n")
+print(json.dumps(report,sort_keys=True,indent=2))
 sys.exit(not report["passed"])
 PY_RESULT
+test -s "$scratch/staging-redacted.json"
+mv "$scratch/staging-redacted.json" "$out/result.json"
+exit "$reducer_status"
