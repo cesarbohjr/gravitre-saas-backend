@@ -94,6 +94,7 @@ def governed_list_reader(client: Any, org_id: str, settings: Any = None, *, plan
         return {
             "success": bool(result.success),
             "data": result.data if result.success else None,
+            "connector": getattr(result, "connector_id", None),
             "error": None if result.success else "read refused",
         }
 
@@ -112,6 +113,7 @@ def governed_record_reader(client: Any, org_id: str, settings: Any = None, *, pl
             baseline = _invoke_planning_read(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=True))
         return {
             "current": current.data if current.success else None,
+            "connector": getattr(current, "connector_id", None),
             "baseline": (baseline.data if baseline.success else None) if baseline is not None else None,
         }
 
@@ -253,12 +255,14 @@ def source_evidence(
     sample_limit: int = DEFAULT_SAMPLE_LIMIT,
     time_budget_s: float = DEFAULT_TIME_BUDGET_S,
     now: datetime | None = None,
+    proposal_contract: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Read the metric's system of record and return a cited evidence packet. Never raises."""
     try:
         return _source_evidence(
             client, org_id, metric_key, connected=connected, settings=settings, list_reader=list_reader,
             record_reader=record_reader, planning_context=planning_context, sample_limit=sample_limit, time_budget_s=time_budget_s, now=now,
+            proposal_contract=proposal_contract,
         )
     except Exception:  # noqa: BLE001
         logger.warning("objective_source_evidence_failed")
@@ -278,6 +282,7 @@ def _source_evidence(
     sample_limit: int,
     time_budget_s: float,
     now: datetime | None,
+    proposal_contract: dict[str, Any] | None,
 ) -> dict[str, Any]:
     from app.outcome_packs.registry import metric_definition
     from app.outcome_packs.predicates import evaluate_value
@@ -334,6 +339,7 @@ def _source_evidence(
     direction = str(definition.get("direction") or "increase")
     started = time.monotonic()
     scored: list[dict[str, Any]] = []
+    observations = []
     unread: list[str] = []
     budget_hit = False
     for record_id in ids:
@@ -356,6 +362,13 @@ def _source_evidence(
             outcome, reason = "failure", "another rule in this recipe marks the record as failed"
         elif outcome == "undecided":
             potential = evaluate_value(contribution.value, record) if contribution.value.field else None
+        if planning_context is not None:
+            current = record["current"]
+            evidence = current.get("evidence") if isinstance(current, dict) else None
+            observations.append({
+                "record":record_id, "connector":record.get("connector"), "evidence":evidence if isinstance(evidence,dict) else {},
+                "decision":outcome, "value":decision.value,
+            })
         scored.append({
             "recordId": record_id,
             "decision": outcome,
@@ -424,7 +437,7 @@ def _source_evidence(
     if not decided:
         unknowns.append("No record has been decided yet, so there is no conversion history to compare against.")
 
-    return _packet(
+    packet = _packet(
         source,
         "ok",
         coverage={
@@ -438,6 +451,26 @@ def _source_evidence(
         unknowns=unknowns,
         records=scored[:MAX_CITED_RECORDS],
     )
+
+    if planning_context is not None:
+        from app.services.objective_execution_scope import active_environment_id
+        from app.services.objective_recommendation_evidence import verified_findings
+        from app.services.objective_observed_baseline import verified_baseline_proposal
+
+        context = _require_planning_context(client, org_id, planning_context)
+        expected = context.planning_environment_id
+        if not expected or active_environment_id(client, org_id, context.environment_name) != expected:
+            return _packet(source, "read_failed", unknowns=["The planning workspace changed during source reads."])
+        finding = verified_findings(source, observations, complete=packet["coverage"]["complete"], connector=listed.get("connector"))
+        if finding is not None:
+            packet["verifiedFindings"] = finding
+        if proposal_contract is not None:
+            packet["targetProposal"] = verified_baseline_proposal(
+                source=source, observations=observations, complete=packet["coverage"]["complete"],
+                scope=f"{org_id}/{expected}", connector=listed.get("connector"),
+                contract=proposal_contract, as_of=now.astimezone(UTC).date(),
+            )
+    return packet
 
 
 def evidence_lines(packet: dict[str, Any] | None) -> list[str]:

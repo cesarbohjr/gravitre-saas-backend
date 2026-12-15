@@ -898,7 +898,7 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
         packet.get("status") == "ok" and coverage.get("complete") is True and type(read) is int and read > 0
         and source.get("metricKey") == contract.get("metricKey")
         and source.get("recipe") and source.get("system")
-        and any(f.get("recordIds") for f in packet.get("facts") or [])
+        and bool(packet.get("verifiedFindings"))
     )
 
     def grounded(resource: dict[str, Any]) -> bool:
@@ -981,14 +981,22 @@ def plan_objective(
         client, org_id, environment_name, settings, active_environment=active_environment_id
     )
     source_packet = None
+    plan_target_proposal = None
     if qualification and environment_name == "staging" and planning_context is not None:
         from app.services.objective_source_evidence import source_evidence
 
         if planning_context.environment_name == environment_name:
+            target = contract.get("target") or {}
+            can_propose = target.get("value") is None and target.get("requested") is None
             source_packet = source_evidence(
                 client, org_id, contract.get("metricKey"),
                 connected=context["connected"], planning_context=planning_context, settings=settings,
+                proposal_contract=contract if can_propose else None, now=_now(),
             )
+            if can_propose:
+                plan_target_proposal = source_packet.get("targetProposal") or {
+                    "status": "unknown", "reason": "no_verified_comparable_baseline",
+                }
     if qualification:
         evidence = strategy_evidence(
             org_id, contract.get("metricKey"), [r["playKey"] for r in resources],
@@ -1001,6 +1009,26 @@ def plan_objective(
     else:
         plan = recommend_plan(contract, resources)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
+    summary = summarize(contract, feasibility, plan)
+    option_evidence = None
+    if source_packet is not None:
+        from app.services.objective_recommendation_evidence import describe_recommendations
+
+        option_evidence = describe_recommendations(contract, plan, source_packet)
+        if option_evidence["status"] == "survey_basis_available":
+            count = len(option_evidence["options"])
+            steps = {row["playKey"]: row for row in plan.get("steps") or []}
+            names = ", ".join(str(steps[item["playKey"]]["name"]) for item in option_evidence["options"][:3])
+            summary += f"\nSource evidence supports reviewing {count} distinct ready option(s): {names}. This is not an impact forecast."
+    if (plan_target_proposal or {}).get("status") == "proposal":
+        item = plan_target_proposal
+        summary += (
+            f"\nSuggested target: {item['currency']} {item['target']['value']}. "
+            f"The latest verified baseline was {item['currency']} {item['baseline']['value']}, "
+            "and the target matches a previously verified period. Confirm before using it."
+        )
+    elif plan_target_proposal is not None:
+        summary += "\nNo numeric target suggested: there is no verified comparable baseline."
     return {
         "_context": context,
         "contract": contract,
@@ -1015,7 +1043,9 @@ def plan_objective(
         "resources": resources,
         "feasibility": feasibility,
         "plan": plan,
-        "summary": summarize(contract, feasibility, plan),
+        "summary": summary,
+        **({"targetProposal": plan_target_proposal} if plan_target_proposal is not None else {}),
+        **({"recommendationEvidence": option_evidence} if option_evidence is not None else {}),
     }
 
 
@@ -1523,6 +1553,17 @@ def replan_objective(
             changes.append({"playKey": key, "change": "added"})
         elif before[key] != after[key]:
             changes.append({"playKey": key, "change": "providers", "before": before[key], "after": after[key]})
+    before_order = [step["playKey"] for step in previous]
+    after_order = [step["playKey"] for step in new_steps]
+    selection = (brief.get("plan") or {}).get("strategySelection") or {}
+    if (
+        not changes
+        and before_order != after_order
+        and len(before_order) == len(after_order) == len(before) == len(after)
+        and selection.get("source") == "strategy_performance_ledger"
+        and selection.get("evidenceUsed") is True
+    ):
+        changes.append({"change": "verified_evidence_order", "before": before_order, "after": after_order})
     revision_id = _revision_id(goal.get("plan"))
     if changes or force:
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}

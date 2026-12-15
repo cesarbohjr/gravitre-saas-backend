@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
 from pydantic import AwareDatetime, BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
@@ -239,7 +239,7 @@ def _objective_org(org_id: str | None) -> str:
 
 
 def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environment_name: str, settings: Settings,
-                     *, requester_id: str | None = None) -> dict[str, Any]:
+                     *, requester_id: str | None = None, market_reader: Any = None) -> dict[str, Any]:
     from app.services.objective_capability_composer import plan_objective
 
     planning_context = None
@@ -276,11 +276,17 @@ def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environme
     )
     if body.definition_confirmed and isinstance(brief.get("contract"), dict):
         brief["contract"]["definitionConfirmed"] = True
+    if market_reader is not None and planning_context is not None:
+        from app.services.objective_public_research import observe_market_context
+
+        if active_environment_id(client, org_id, environment_name) == planning_context.planning_environment_id:
+            brief["marketResearch"] = observe_market_context(brief.get("contract") or {}, market_reader)
     return brief
 
 
 @router.post("/objectives/plan")
 def preview_objective_plan(
+    request: Request,
     body: ObjectiveRequest,
     _user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
@@ -288,10 +294,12 @@ def preview_objective_plan(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import public_brief
+    from app.services.objective_public_research import qualified_reader
 
     client = shared_service_client(settings, create_client)
     return public_brief(_objective_brief(
         body, client, _objective_org(org_id), environment_name, settings, requester_id=_user.get("user_id"),
+        market_reader=qualified_reader(request) if environment_name == "staging" else None,
     ))
 
 
