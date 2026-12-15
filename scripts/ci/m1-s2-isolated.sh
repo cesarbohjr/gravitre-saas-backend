@@ -372,9 +372,12 @@ report["dormant_deal_ids_exact"] = (recency.get("citedRecordIds") == sorted(expe
     and recency.get("method") == "verified_open_record_last_activity" and recency.get("daysWithoutActivity") == 30)
 report["dormant_deal_advisory_visible"] = (len(related_advice) == 1
     and related_advice[0].get("state") == "recommendation_only" and related_advice[0].get("evidence") == recency)
-report["dormant_money_matches_cited_records"] = recency.get("amount") == {
-    "status":"verified","currency":"CAD","value":str(expected_dormant["total_amount"])
-}
+from exact_money_variant_oracle import _money
+dormant_amount = recency.get("amount") or {}
+report["dormant_money_matches_cited_records"] = (
+    dormant_amount.get("status") == "verified" and dormant_amount.get("currency") == "CAD"
+    and _money(dormant_amount.get("value")) == _money(expected_dormant["total_amount"])
+)
 contacts = source_packet.get("qualifiedContactTrend") or {}
 truth_contacts = ds.truth("acme")["P2"]["values"]
 requested_day = AS_OF.date()
