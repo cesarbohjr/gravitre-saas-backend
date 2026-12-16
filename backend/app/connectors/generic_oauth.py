@@ -27,6 +27,7 @@ from app.connectors.oauth_provider_registry import (
 )
 from app.public_urls import connector_oauth_callback_url, is_legacy_platform_host
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.connectors.provider_adapter_authority import MANAGED_AUTH_UNAVAILABLE, shopify_store_slug
 
 logger = logging.getLogger(__name__)
 
@@ -274,6 +275,8 @@ def generic_authorize_url(
     instance_url: str = "",
     code_challenge: str | None = None,
 ) -> str:
+    if spec.vendor == "shopify":
+        subdomain = shopify_store_slug({"config": {"subdomain": subdomain}})
     authorize_url = resolve_url_template(
         spec.authorize_url,
         subdomain=subdomain,
@@ -320,6 +323,8 @@ def persist_generic_oauth_connector_config(
     config["oauth_provider"] = vendor
     config["auth_type"] = "oauth"
     if subdomain:
+        if vendor == "shopify":
+            subdomain = shopify_store_slug({"config": {"subdomain": subdomain}})
         config["subdomain"] = subdomain.strip()
         if vendor == "zendesk":
             config["zendesk_subdomain"] = subdomain.strip()
@@ -332,7 +337,7 @@ def persist_generic_oauth_connector_config(
     client.table("connectors").update({"config": config}).eq("id", connector_id).eq("org_id", org_id).execute()
 
 
-def _connector_context(client: Any, org_id: str, connector_id: str) -> dict[str, str]:
+def _connector_context(client: Any, org_id: str, connector_id: str, *, vendor: str | None = None) -> dict[str, str]:
     row = (
         client.table("connectors")
         .select("config")
@@ -341,12 +346,18 @@ def _connector_context(client: Any, org_id: str, connector_id: str) -> dict[str,
         .limit(1)
         .execute()
     )
-    config = safe_normalize_stored_dict((row.data or [{}])[0], key="config")
-    return provider_context_from_connector_config(config)
+    connector = (row.data or [{}])[0]
+    config = safe_normalize_stored_dict(connector, key="config")
+    context = provider_context_from_connector_config(config)
+    if vendor == "shopify":
+        context["subdomain"] = shopify_store_slug(connector)
+    return context
 
 
 def _resolved_spec(vendor: str, *, subdomain: str, instance_url: str) -> OAuthProviderSpec:
     base = OAUTH_PROVIDER_REGISTRY[vendor]
+    if vendor == "shopify":
+        subdomain = shopify_store_slug({"config": {"subdomain": subdomain}})
     return OAuthProviderSpec(
         vendor=base.vendor,
         authorize_url=resolve_url_template(base.authorize_url, subdomain=subdomain, instance_url=instance_url),
@@ -372,6 +383,8 @@ def validate_generic_oauth_prerequisites(
 ) -> None:
     if spec.requires_subdomain and not (subdomain or "").strip():
         raise ValueError(f"{spec.vendor} requires subdomain before OAuth")
+    if spec.vendor == "shopify":
+        shopify_store_slug({"config": {"subdomain": subdomain}})
     if spec.requires_instance_url and not (instance_url or "").strip():
         raise ValueError(f"{spec.vendor} requires instanceUrl before OAuth")
 
@@ -394,7 +407,7 @@ def complete_generic_oauth_connection(
     if not client_id or not client_secret:
         raise ValueError(f"{vendor} OAuth is not configured")
 
-    ctx = _connector_context(client, org_id, connector_id)
+    ctx = _connector_context(client, org_id, connector_id, vendor=vendor)
     spec = _resolved_spec(vendor, subdomain=ctx["subdomain"], instance_url=ctx["instance_url"])
     if spec.requires_pkce and not code_verifier:
         raise ValueError(f"{vendor} PKCE code_verifier missing from OAuth state")
@@ -458,6 +471,36 @@ def complete_generic_oauth_connection(
     )
 
 
+def _managed_generic_session(
+    client: Any,
+    org_id: str,
+    connector_id: str,
+    settings: Settings,
+    *,
+    vendor: str,
+    environment_name: str,
+) -> tuple[str | None, str | None] | None:
+    """None means native route only; a managed failure is not native authority."""
+    from app.connectors.managed_oauth import managed_oauth_row, managed_oauth_tokens
+
+    try:
+        # Discover the confirmed route independently of the requested environment.
+        # Otherwise a wrong environment could make a managed row look native.
+        row = managed_oauth_row(client, org_id, connector_id)
+        if row is None:
+            return None
+        tokens = managed_oauth_tokens(
+            client, org_id, connector_id, settings,
+            environment_name=environment_name, expected_vendor=vendor,
+        )
+        if not tokens:
+            return None, MANAGED_AUTH_UNAVAILABLE
+        access = str(tokens.get("access_token") or "").strip()
+        return (access, None) if access else (None, MANAGED_AUTH_UNAVAILABLE)
+    except ValueError:
+        return None, MANAGED_AUTH_UNAVAILABLE
+
+
 def ensure_generic_session(
     client: Any,
     org_id: str,
@@ -468,12 +511,22 @@ def ensure_generic_session(
     environment_name: str | None = None,
 ) -> tuple[str | None, str | None]:
     env = environment_name or _connector_environment(client, org_id, connector_id)
+    managed = _managed_generic_session(
+        client, org_id, connector_id, settings, vendor=vendor, environment_name=env,
+    )
+    if managed is not None:
+        return managed
     tokens = load_oauth_tokens(client, connector_id, settings, org_id=org_id)
     if not tokens:
         return None, f"{vendor} OAuth not connected"
 
-    ctx = _connector_context(client, org_id, connector_id)
-    spec = _resolved_spec(vendor, subdomain=ctx["subdomain"], instance_url=ctx["instance_url"])
+    try:
+        ctx = _connector_context(client, org_id, connector_id, vendor=vendor)
+        spec = _resolved_spec(vendor, subdomain=ctx["subdomain"], instance_url=ctx["instance_url"])
+    except ValueError:
+        if vendor != "shopify":
+            raise
+        return None, "Reconnect Shopify with a valid store subdomain"
 
     if token_needs_refresh(tokens, TOKEN_REFRESH_BUFFER_SEC) and tokens.get("refresh_token"):
         client_id, client_secret = generic_credentials(settings, vendor)
@@ -520,6 +573,12 @@ def generic_connection_auth_status(
     environment_name: str | None = None,
 ) -> str:
     env = environment_name or _connector_environment(client, org_id, connector_id)
+    managed = _managed_generic_session(
+        client, org_id, connector_id, settings, vendor=vendor, environment_name=env,
+    )
+    if managed is not None:
+        token, err = managed
+        return "connected" if token and not err else "auth_expired"
     if not generic_oauth_configured(settings, vendor, env):
         return "misconfigured"
     tokens = load_oauth_tokens(client, connector_id, settings, org_id=org_id)
