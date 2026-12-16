@@ -9,8 +9,8 @@ concurrency:
   group: m1-core-front-isolated
   cancel-in-progress: false
 env:
-  M1_CANDIDATE: aa4d1fd1ac5d7c3147d672106597a4c4d7b671ea
-  M1_TREE: 98ea63a108c6716cf94be60b1c0734a51217cf1c
+  M1_CANDIDATE: f634cf336317a240f344fe972473a707612bb90d
+  M1_TREE: 62e610403826d81509b882befa70fbcec7d92bfd
 jobs:
   core-postgres:
     runs-on: ubuntu-24.04

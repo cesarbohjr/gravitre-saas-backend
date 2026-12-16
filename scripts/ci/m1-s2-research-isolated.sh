@@ -373,6 +373,40 @@ for count in ("listed","read","sampleLimit"):
     report[count] = val if type(val) is int and 0 <= val <= 1000 else None
 snapshot=state.snapshot()
 t0=OBJECTIVE["submitted_at"]
+if report["unattended_requested"]:
+    report["stage"] = "observe_unattended_approval"
+    report["goal_submission_http"] = log[-1]["status"]
+    report["plan_has_multiple_steps"] = len((created.get("plan") or {}).get("steps") or []) >= 2
+    report["zero_crm_before_approval_request"] = not any(
+        event["at"] >= t0 and event.get("tenant") == "acme" and event.get("kind") in ("read", "write")
+        for event in snapshot["requests"])
+    save()
+    from registered_preapproval import approve_research_run, observe_approval
+    reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org, "x-environment": "staging"}
+    boundary = observe_approval(client=c, http=http, requester=requester, reviewer=reviewer,
+                                relationship=(requester_id, approver_id), org=requester_org,
+                                environment=env_id, created=created, objective_id=oid)
+    pending = boundary.pop("pending_workflows", {})
+    report.update(boundary)
+    save()
+    if report.get("zero_crm_before_approval_request") and report.get("distinct_approver") and pending:
+        report.update(approve_research_run(http, requester=requester, reviewer=reviewer,
+                                           pending=pending, source_state=state, submitted_at=t0))
+    after = state.snapshot()
+    report["tenant_isolation_observed"] = not any(
+        event["at"] >= t0 and (event.get("cross_tenant") or event.get("tenant") == "other")
+        for event in after["requests"])
+    report["no_provider_mutation"] = not any(event["at"] >= t0 for event in after["writes"])
+    checks = ("signed_in", "owner_scope_eligible", "outside_scope_denied", "objective_saved", "exact_statement",
+              "unattended_requested", "plan_has_multiple_steps", "zero_crm_before_approval_request",
+              "active_workspace_goal", "first_approval_request_seen", "distinct_approver", "registered_play_approval_seen",
+              "submitter_approval_refused", "zero_crm_before_approval", "separate_approver_approved",
+              "approved_run_triggers_crm_research", "exact_write_gate_pending", "tenant_isolation_observed",
+              "no_provider_mutation", "missing_crm_safe_preview", "missing_crm_unattended_refused")
+    passed = all(report.get(key) is True for key in checks)
+    report["stage"] = "approved_research_write_gate_verified" if passed else "observe_unattended_approval"
+    save()
+    raise SystemExit(0 if passed else 3)
 deals = ds.build(AS_OF, "acme")["deals"]
 expected={str(item["id"]) for item in deals}
 from datetime import timedelta
@@ -498,27 +532,6 @@ checks=("objective_saved","exact_statement","currency_qualified_fixture","census
         "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
         "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible",
         "qualified_target_proposed","market_fixture_independently_observed")
-if report["unattended_requested"]:
-    report["stage"] = "observe_unattended_approval"
-    save()
-    from registered_preapproval import observe_approval
-    reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org, "x-environment": "staging"}
-    report.update(observe_approval(client=c, http=http, requester=requester, reviewer=reviewer,
-                                  relationship=(requester_id, approver_id), org=requester_org,
-                                  environment=env_id, created=created, objective_id=oid))
-    after = state.snapshot()
-    report["tenant_isolation_observed"] = not any(
-        event["at"] >= t0 and (event.get("cross_tenant") or event.get("tenant") == "other")
-        for event in after["requests"])
-    report["no_provider_mutation"] = not any(event["at"] >= t0 for event in after["writes"])
-    checks += ("unattended_requested", "active_workspace_goal", "first_approval_request_seen",
-               "distinct_approver", "tenant_isolation_observed", "missing_crm_safe_preview",
-               "missing_crm_unattended_refused")
-    passed = all(report.get(key) is True for key in checks) and report["listed"] == report["read"] == len(expected)
-    if passed:
-        report["stage"] = "unattended_approval_verified"
-    save()
-    raise SystemExit(0 if passed else 3)
 # Empty CRM is exercised only after the frozen rich run, then restored.
 report["stage"] = "empty_crm_control"
 save()
@@ -707,8 +720,12 @@ flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_save
         "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible","market_fixture_independently_observed",
         "missing_crm_safe_preview","missing_crm_unattended_refused")
 if mode == "unattended_approval":
-    flags += ("unattended_requested", "active_workspace_goal", "first_approval_request_seen",
-              "distinct_approver", "tenant_isolation_observed")
+    flags = ("signed_in", "owner_scope_eligible", "outside_scope_denied", "objective_saved", "exact_statement",
+             "unattended_requested", "plan_has_multiple_steps", "zero_crm_before_approval_request",
+             "active_workspace_goal", "first_approval_request_seen", "distinct_approver", "registered_play_approval_seen",
+             "submitter_approval_refused", "zero_crm_before_approval", "separate_approver_approved",
+             "approved_run_triggers_crm_research", "exact_write_gate_pending", "tenant_isolation_observed",
+             "no_provider_mutation", "missing_crm_safe_preview", "missing_crm_unattended_refused")
 else:
     flags += ("no_continuation_requested", "empty_crm_safe_preview", "empty_crm_mode_restored")
 report={key:raw.get(key) is True for key in flags}
@@ -722,13 +739,14 @@ for key in ("native_source_calls","listed","read","sampleLimit","expected_source
 stages={"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate",
         "connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step",
         "registered_corpus_read","registered_corpus_read_verified","missing_connector_control","empty_crm_control",
-        "unattended_goal_refused", "observe_unattended_approval", "unattended_approval_verified"}
+        "unattended_goal_refused", "observe_unattended_approval", "approved_research_write_gate_verified"}
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
               checkout=commit,tree=tree,runner_exit=int(status),blocked_egress_delta=int(denied),
               scope=mode,
               m1_certified=False,registered_research_p1_p4_qualified=False,market_live_research_claimed=raw.get("market_live_research_claimed") is True)
 if mode == "unattended_approval":
-    keys = ("goal_submission_http", "scoped_pending_play_count", "reviewer_http")
+    keys = ("goal_submission_http", "scoped_pending_play_count", "reviewer_http", "run_approval_http",
+            "approved_crm_read_count")
     for key in keys:
         value = raw.get(key)
         report[key] = value if type(value) is int and 0 <= value <= 599 else None

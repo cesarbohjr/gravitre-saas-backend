@@ -71,7 +71,36 @@ def observe_approval(client, http, *, requester, reviewer, relationship, org, en
     response = http.get("/api/workflows/runs", headers=reviewer)
     result["reviewer_http"] = response.status_code
     runs = (response.json().get("runs") or []) if response.is_success else []
-    result["first_approval_request_seen"] = any(
-        row.get("id") in scoped and row.get("status") == "pending_approval" for row in runs
+    visible = {row["id"] for row in runs if row.get("id") in scoped and row.get("status") == "pending_approval"}
+    result["first_approval_request_seen"] = bool(visible)
+    result["pending_workflows"] = {run_id: candidate_ids[run_id][2] for run_id in visible}
+    return result
+
+
+def approve_research_run(http, *, requester, reviewer, pending, source_state, submitted_at):
+    """Approve one declared Play's run; leave its separate exact-write gate pending."""
+    runs = [run_id for run_id, play in pending.items() if play == "pipeline-progression"]
+    result = {"registered_play_approval_seen": len(runs) == 1}
+    if len(runs) != 1:
+        return result
+    run_url = f"/api/workflows/runs/{runs[0]}"
+    own_attempt = http.post(f"{run_url}/approve", headers=requester, json={})
+    result["submitter_approval_refused"] = own_attempt.status_code == 403
+    before = source_state.snapshot()
+    result["zero_crm_before_approval"] = not any(
+        event["at"] >= submitted_at and event.get("tenant") == "acme" and event.get("kind") in ("read", "write")
+        for event in before["requests"]
     )
+    if not result["submitter_approval_refused"] or not result["zero_crm_before_approval"]:
+        return result
+    allowed = http.post(f"{run_url}/approve", headers=reviewer, json={})
+    result["run_approval_http"] = allowed.status_code
+    result["separate_approver_approved"] = allowed.is_success
+    details = http.get(run_url, headers=reviewer)
+    data = details.json() if details.is_success else {}
+    result["exact_write_gate_pending"] = (data.get("run") or data).get("status") == "awaiting_approval"
+    trace = source_state.snapshot()
+    scope = [event for event in trace["requests"][len(before["requests"]):] if event.get("tenant") == "acme"]
+    result["approved_crm_read_count"] = sum(event.get("kind") == "read" and event.get("status") == 200 for event in scope)
+    result["approved_run_triggers_crm_research"] = result["approved_crm_read_count"] > 0
     return result

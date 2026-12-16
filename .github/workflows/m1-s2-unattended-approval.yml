@@ -1,4 +1,4 @@
-name: M1 unattended S2 research to signed-in approval checkpoint
+name: M1 unattended S2 run approval and research before write
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -15,8 +15,8 @@ jobs:
     timeout-minutes: 50
     env:
       S2_RESEARCH_MODE: unattended_approval
-      M1_CANDIDATE: aa4d1fd1ac5d7c3147d672106597a4c4d7b671ea
-      M1_TREE: 98ea63a108c6716cf94be60b1c0734a51217cf1c
+      M1_CANDIDATE: f634cf336317a240f344fe972473a707612bb90d
+      M1_TREE: 62e610403826d81509b882befa70fbcec7d92bfd
       S2_FIXTURE: 75538f3e38ef564e527e3422ebb4beb97bf86831
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
