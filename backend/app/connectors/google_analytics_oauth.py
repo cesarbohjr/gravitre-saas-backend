@@ -82,7 +82,8 @@ def refresh_google_analytics_tokens_if_needed(
 ) -> tuple[dict[str, Any] | None, str | None]:
     from app.connectors.managed_oauth import managed_oauth_tokens
     try:
-        managed = managed_oauth_tokens(client, org_id, connector_id, settings, environment_name=environment_name)
+        managed = managed_oauth_tokens(client, org_id, connector_id, settings,
+                                       environment_name=environment_name, expected_vendor="google_analytics")
     except ValueError:
         return None, "Managed authorization unavailable; reconnect this account"
     if managed is not None:
