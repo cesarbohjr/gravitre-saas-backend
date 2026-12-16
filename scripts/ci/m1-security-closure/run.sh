@@ -6,7 +6,7 @@ candidate="$work/candidate"
 output="$work/m1-security-evidence"
 mkdir -p "$output"
 test "${RUNNER_ENVIRONMENT:?}" = github-hosted
-test "${GITHUB_REF:?}" = refs/heads/qualification/m1-registered-evidence-20261213
+test "${GITHUB_REF:?}" = refs/heads/checkpoint/m1-unified-security-qa-20261216
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
 test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
 scratch=$(mktemp -d /tmp/m1-security.XXXXXX)
@@ -69,7 +69,7 @@ u=urlsplit(c['DB_URL'])
 assert (u.hostname,u.port,u.path)==('127.0.0.1',54322,'/postgres')
 assert c['API_URL']=='http://127.0.0.1:54321'
 os.environ['MSP_TEST_DATABASE_URL']=c['DB_URL']
-os.execv(sys.executable,[sys.executable,'-m','pytest','--noconftest','-p','no:cacheprovider','--tb=no','-q','--junitxml='+os.path.join(os.environ['HOME'],'security.xml'),
+os.execv(sys.executable,[sys.executable,'-m','pytest','--noconftest','-p','no:cacheprovider','--tb=short','-q','--junitxml='+os.path.join(os.environ['HOME'],'security.xml'),
  'tests/integration/test_msp_owner_create.py','tests/integration/test_workspace_creation_registered.py','tests/integration/test_msp_database_security.py','tests/integration/test_msp_rest_isolation.py','tests/integration/test_msp_live_acceptance.py'])
 PY
 chmod 644 "$scratch/launch.py"
