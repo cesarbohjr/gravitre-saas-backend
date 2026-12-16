@@ -49,7 +49,7 @@ def _ok_result(integration: str) -> ExecutionResult:
     )
 
 
-def _finalize(plan: ConnectorActionPlan, result: ExecutionResult):
+def _finalize(plan: ConnectorActionPlan, result: ExecutionResult, *, account="conn-1", environment="production", with_context=True):
     """Run the real chat finalize path and expose lifecycle write spies."""
     service = ChatConnectorExecutionService()
     scheduler = MagicMock()
@@ -57,12 +57,12 @@ def _finalize(plan: ConnectorActionPlan, result: ExecutionResult):
     update_run = MagicMock()
     merge_params = MagicMock()
     tool_ctx = MagicMock()
-    tool_ctx.connector_id = "conn-1"
-    tool_ctx.environment_name = "production"
+    tool_ctx.connector_id = account
+    tool_ctx.environment_name = environment
 
     with patch(
         "app.workflows.repository.create_run", return_value={"id": "run-1"}
-    ), patch("app.workflows.repository.create_step", MagicMock()), patch(
+    ) as create_run, patch("app.workflows.repository.create_step", MagicMock()), patch(
         "app.workflows.repository.update_step", MagicMock()
     ), patch(
         "app.workflows.repository.update_run", update_run
@@ -81,14 +81,16 @@ def _finalize(plan: ConnectorActionPlan, result: ExecutionResult):
             conversation_id="conv-1",
             plan=plan,
             result=result,
-            tool_ctx=tool_ctx,
-            connector_id="conn-1",
+            tool_ctx=tool_ctx if with_context else None,
+            connector_id=account,
+            environment_name=environment,
         )
     return {
         "scheduler": scheduler,
         "terminalizer": terminalizer,
         "update_run": update_run,
         "merge_params": merge_params,
+        "create_run": create_run,
     }
 
 
@@ -379,3 +381,19 @@ def test_terminal_chat_callback_resumes_only_bound_committed_proof(overrides, ac
             assert finalize.call_args.kwargs["require_chat_election"] is True
         else:
             finalize.assert_not_called()
+
+
+def test_record_identity_is_not_a_connector_account_for_verification():
+    plan = _plan("hubspot.contacts.create", "hubspot", {"email": "a@example.invalid"})
+    spies = _finalize(plan, _ok_result("hubspot"), account=None)
+    spies["scheduler"].assert_not_called()
+    assert spies["terminalizer"].call_args.kwargs["status"] == "verification_inconclusive"
+
+
+def test_pre_dispatch_failure_run_keeps_requested_workspace():
+    plan = _plan("hubspot.contacts.create", "hubspot", {"email": "a@example.invalid"})
+    from dataclasses import replace
+    spies = _finalize(plan, replace(_ok_result("hubspot"), success=False),
+                      account=None, environment="staging", with_context=False)
+    assert spies["create_run"].call_args.kwargs["environment_name"] == "staging"
+    spies["scheduler"].assert_not_called()

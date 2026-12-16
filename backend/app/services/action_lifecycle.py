@@ -198,7 +198,7 @@ def claim_pending_write(
     blob = dict(pending) if isinstance(pending, dict) else {}
     bound = str(blob.get("actor_id") or "").strip()
     requester = str(actor_id or "").strip()
-    if bound and requester and bound != requester:
+    if bound and bound != requester:
         return "unauthorized", blob
     status = str(blob.get("status") or "").strip().lower()
     if status in _DONE:

@@ -724,3 +724,31 @@ def test_cancel_recovered_write_requires_attributable_proof(verified: bool) -> N
     report = h.spoken_client_text()
     assert ("already gone through" in report) is verified
     assert ("can't confirm" in report) is (not verified)
+
+
+@pytest.mark.parametrize("status,kind", [
+    ("verifying", recovery.IN_PROGRESS),
+    ("verification_inconclusive", recovery.UNKNOWN),
+])
+def test_reconnect_does_not_report_unverified_write_completed(status, kind):
+    outcome = recovery.classify_recovery({"pending_task": {"status": status, "label": "Create contact"}})
+    assert outcome.kind == kind and outcome.should_announce
+    assert not outcome.outcome_verified
+    assert "won't send it again" in recovery.recovery_line(outcome)
+
+
+def test_reconnect_does_not_clear_newer_outcome_marker():
+    h = _Harness(True, conversation_id=CONV)
+    state = _FakeStateService({"pending_task": {"status": "executed", "label": "Send email"}, **_marker()})
+    replacement = recovery.undelivered_marker(status="verified", label="New task", connection="B")
+
+    async def reconnect():
+        with patch("app.services.pipecat_voice.speculative_generation.load_revision_task_state",
+                   new=AsyncMock(return_value=dict(state.state))):
+            await h.service.prepare_connection_recovery()
+        state.state[recovery.UNDELIVERED_KEY] = replacement
+        await h.turn("did it go out?")
+
+    with patch("app.services.conversation_state_service.get_conversation_state_service", return_value=state):
+        h.run(reconnect)
+    assert state.state[recovery.UNDELIVERED_KEY] == replacement

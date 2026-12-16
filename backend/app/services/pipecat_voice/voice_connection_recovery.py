@@ -58,7 +58,7 @@ _DONE = frozenset({"executed", "completed", "verified"})
 _FAILED = frozenset({"failed"})
 _AWAITING = frozenset({"awaiting_confirm", "awaiting_params", "awaiting_admin_approval", "awaiting_user"})
 _CLAIMED = frozenset({"executing", "claimed"})
-_UNCERTAIN = frozenset({"outcome_uncertain", "awaiting_reconciliation"})
+_UNCERTAIN = frozenset({"outcome_uncertain", "awaiting_reconciliation", "verification_inconclusive", "flagged_for_review"})
 _CANCELLED = frozenset({"cancelled", "canceled", "withdrawn", "rejected"})
 
 
@@ -323,6 +323,7 @@ class RecoveredOutcome:
     #: True when the user has not been told yet (announce once).
     undelivered: bool = False
     outcome_verified: bool = False
+    verification_pending: bool = False
 
     @property
     def should_announce(self) -> bool:
@@ -333,7 +334,8 @@ class RecoveredOutcome:
 
 def _parse_ts(value: Any) -> datetime | None:
     try:
-        return datetime.fromisoformat(str(value))
+        parsed = datetime.fromisoformat(str(value))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     except (TypeError, ValueError):
         return None
 
@@ -379,11 +381,15 @@ def classify_recovery(
         return RecoveredOutcome(PENDING, label, "", undelivered)
     if status in _CANCELLED:
         return RecoveredOutcome(CANCELLED, label, "", undelivered)
+    if status == "verifying":
+        return RecoveredOutcome(IN_PROGRESS, label, "", True, verification_pending=True)
     if status in _UNCERTAIN:
         return RecoveredOutcome(UNKNOWN, label, "", True)
     if status in _CLAIMED:
         claimed = _parse_ts(pending.get("claimed_at"))
         clock = now or datetime.now(UTC)
+        if clock.tzinfo is None:
+            clock = clock.replace(tzinfo=UTC)
         if claimed is not None and (clock - claimed).total_seconds() < IN_PROGRESS_MAX_AGE_S:
             return RecoveredOutcome(IN_PROGRESS, label, "", True)
         return RecoveredOutcome(UNKNOWN, label, "", True)
@@ -406,6 +412,8 @@ def recovery_line(outcome: RecoveredOutcome) -> str:
         return f"The task was marked failed. I can't confirm whether {what} went through."
     if outcome.kind == CANCELLED:
         return f"{what} was marked cancelled. I can't confirm whether it had already gone through."
+    if outcome.kind == IN_PROGRESS and outcome.verification_pending:
+        return f"The provider accepted {what}, but independent confirmation is pending. I won't send it again."
     if outcome.kind == IN_PROGRESS:
         return f"{what[0].upper()}{what[1:]} is still going out. Ask me in a moment and I'll confirm it."
     if outcome.kind == UNKNOWN:

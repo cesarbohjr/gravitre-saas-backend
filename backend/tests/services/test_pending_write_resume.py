@@ -147,6 +147,7 @@ async def test_resume_frozen_write_calls_process_turn_confirm() -> None:
     assert turn == executed
     kwargs = svc.process_turn.await_args.kwargs
     assert kwargs["pending_reply_intent"] == "confirm"
+    assert kwargs["connected_integrations"] == []
 
 
 def test_verified_observation_clears_frozen_write_pending() -> None:

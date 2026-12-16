@@ -517,6 +517,8 @@ async def test_duplicate_confirm_skips_second_invoke() -> None:
     )
     assert result is not None
     assert result.structured.get("replayed") is True
+    assert result.outcome_verified is False
+    assert result.structured["verification_status"] == "unverified"
     svc._registry.execute_invoke_action.assert_not_called()
 
 
@@ -547,3 +549,7 @@ def test_a_resend_after_a_send_with_no_provider_id_is_not_its_replay() -> None:
         "invokeAction": "microsoft365.mail.send", "success": True,
         "structured": {"to_recipients": ["mike@acme.example"]}}}}}
     assert existing_successful_write({**done, "pending_task": resend}, invoke_action="microsoft365.mail.send")
+
+
+def test_missing_actor_cannot_claim_actor_bound_approval():
+    assert claim_pending_write({"status": "awaiting_confirm", "actor_id": "owner"})[0] == "unauthorized"

@@ -258,6 +258,76 @@ READ_ACTION_HINTS = frozenset(
 )
 
 
+def _bind_approved_write_connector(
+    ctx: ToolContext,
+    *,
+    client: Any,
+    org_id: str,
+    environment_name: str,
+    integration: str,
+    args: dict[str, Any],
+) -> ToolContext:
+    """Bind the provider account selected by a verified native/catalog executor.
+
+    Only enable vendors whose actual executor uses this same tenant-scoped
+    connector repository lookup. Other vendors remain subject to the
+    fail-closed recovery-binding gate until their account selection is traced.
+    This does not create a second connector-selection or credential system.
+    """
+    from app.connectors.repository import get_connector, get_connector_by_type
+    from app.services.tool_types import ToolConnectorNotConnectedError
+
+    connector_types = {
+        "hubspot": "hubspot",  # _hubspot_connector_and_token
+        "gmail": "gmail",      # _google_vendor_token
+        "asana": "asana",      # catalog_http.executor profile
+    }
+    provider = str(integration or "").strip().lower()
+    connector_type = connector_types.get(provider)
+    if connector_type is None:
+        return ctx  # Never infer identity for an unverified executor family.
+
+    explicit_id = str(args.get("connector_id") or "").strip()
+    selected = (
+        get_connector(client, org_id, explicit_id, environment_name=environment_name)
+        if explicit_id else
+        get_connector_by_type(client, org_id, connector_type, environment_name=environment_name)
+    )
+    if not isinstance(selected, dict) or not selected.get("id"):
+        raise ToolConnectorNotConnectedError(
+            f"No tenant-owned {provider} connection is available for this approved write"
+        )
+    selected_vendor = str(selected.get("vendor") or "").strip().lower()
+    selected_type = str(selected.get("type") or "").strip().lower()
+    if (selected_vendor and selected_vendor != provider) or (
+        not selected_vendor and selected_type != connector_type
+    ):
+        raise ToolConnectorNotConnectedError(
+            f"Approved connector does not belong to the {provider} provider"
+        )
+    from app.connectors.constants import normalize_environment_name
+
+    if str(selected.get("org_id") or "") != str(org_id):
+        raise ToolConnectorNotConnectedError("Connector tenant mismatch")
+    if not selected.get("environment") or normalize_environment_name(selected["environment"]) != normalize_environment_name(environment_name):
+        raise ToolConnectorNotConnectedError("Connector workspace mismatch")
+    if explicit_id and str(selected["id"]) != explicit_id:
+        raise ToolConnectorNotConnectedError("Connector account mismatch")
+    if ctx.connector_id and str(ctx.connector_id) != str(selected["id"]):
+        raise ToolConnectorNotConnectedError("Connector account mismatch")
+    # An explicit connector row can exist before OAuth has been completed.
+    # The provider's live auth/scopes are still enforced at execution; this
+    # pre-claim check only rejects statuses that unambiguously forbid dispatch.
+    row_status = str(selected.get("status") or "").strip().lower()
+    if row_status in {
+        "needs_connection", "pending_auth", "pending", "disconnected",
+        "inactive", "disabled", "revoked",
+    }:
+        raise ToolConnectorNotConnectedError(
+            f"Selected {provider} account is not connected"
+        )
+    return replace(ctx, connector_id=str(selected["id"]))
+
 class ChatConnectorExecutionService:
     """Maps chat requests to cataloged connector tools with governed execution."""
 
@@ -1441,6 +1511,7 @@ class ChatConnectorExecutionService:
                 conversation_id=conversation_id,
                 plan=plan,
                 result=failed,
+                environment_name=environment_name,
             )
             return self._turn_from_execution(failed, task_state, plan)
 
@@ -2107,6 +2178,7 @@ class ChatConnectorExecutionService:
                         conversation_id=conversation_id,
                         plan=plan,
                         result=blocked,
+                        environment_name=environment_name,
                     )
                 return blocked
             from app.services.sync_back_policy_service import (
@@ -2162,6 +2234,7 @@ class ChatConnectorExecutionService:
                             conversation_id=conversation_id,
                             plan=plan,
                             result=deferred,
+                            environment_name=environment_name,
                         )
                     return deferred
             from app.connectors.action_catalog.f1_write_slice import is_f1_write_action
@@ -2207,6 +2280,7 @@ class ChatConnectorExecutionService:
                             conversation_id=conversation_id,
                             plan=plan,
                             result=failed,
+                            environment_name=environment_name,
                         )
                     return failed
                 ctx = replace(ctx, preflight_result=proof)
@@ -2263,6 +2337,11 @@ class ChatConnectorExecutionService:
                         task_label=plan.label,
                         error_code="WRITE_COMMIT_INTERRUPTED",
                     )
+            if plan.kind == "write":
+                ctx = _bind_approved_write_connector(
+                    ctx, client=client, org_id=org_id, environment_name=environment_name,
+                    integration=plan.integration, args=dict(plan.args or {}),
+                )
             if plan.kind == "write" and own_terminal_outcome:
                 claim_gate = await self._claim_write_before_invoke(
                     conversation_id,
@@ -2306,6 +2385,7 @@ class ChatConnectorExecutionService:
                     conversation_id=conversation_id,
                     plan=plan,
                     result=failed,
+                    environment_name=environment_name,
                 )
             await self._persist_recent_connector_invocation(
                 conversation_id=conversation_id,
@@ -2362,6 +2442,7 @@ class ChatConnectorExecutionService:
                     conversation_id=conversation_id,
                     plan=plan,
                     result=failed,
+                    environment_name=environment_name,
                 )
             await self._persist_recent_connector_invocation(
                 conversation_id=conversation_id,
@@ -2372,8 +2453,13 @@ class ChatConnectorExecutionService:
             )
             return failed
 
+        reported_connector = str(observation.get("connector_id") or "")
+        bound_connector = str(ctx.connector_id or "")
+        if plan.kind == "write" and bound_connector and reported_connector and reported_connector != bound_connector:
+            observation = {"success": False, "outcome_uncertain": True,
+                           "error_code": "outcome_uncertain", "connector_id": bound_connector}
         success = bool(observation.get("success"))
-        connector_id = str(observation.get("connector_id") or "")
+        connector_id = str(observation.get("connector_id") or bound_connector or "")
         result_data = observation.get("result") if isinstance(observation.get("result"), dict) else {}
         from app.services.action_lifecycle import provider_record_id
         provider_id = provider_record_id(result_data)
@@ -2435,6 +2521,7 @@ class ChatConnectorExecutionService:
                     conversation_id=conversation_id,
                     plan=plan,
                     result=uncertain_result,
+                    environment_name=environment_name,
                 )
             await self._persist_recent_connector_invocation(
                 conversation_id=conversation_id,
@@ -2479,6 +2566,7 @@ class ChatConnectorExecutionService:
                     conversation_id=conversation_id,
                     plan=plan,
                     result=failed,
+                    environment_name=environment_name,
                 )
             await self._persist_recent_connector_invocation(
                 conversation_id=conversation_id,
@@ -2588,6 +2676,7 @@ class ChatConnectorExecutionService:
                         conversation_id=conversation_id,
                         plan=plan,
                         result=failed,
+                        environment_name=environment_name,
                     )
                 await self._persist_recent_connector_invocation(
                     conversation_id=conversation_id,
@@ -2609,11 +2698,12 @@ class ChatConnectorExecutionService:
                 result=result,
                 tool_ctx=ctx,
                 connector_id=connector_id,
+                environment_name=environment_name,
             )
 
         awaiting_durable_completion = False
+        durable_status = None
         if own_terminal_outcome and result.success and plan.kind == "write":
-            durable_status = None
             if finalize_run_id:
                 try:
                     rows = (client.table("workflow_runs").select("status")
@@ -2623,8 +2713,10 @@ class ChatConnectorExecutionService:
                 except Exception:
                     logger.warning("Chat write status unavailable run_id=%s", finalize_run_id)
             if durable_status != "completed":
-                awaiting_durable_completion = True
+                awaiting_durable_completion = durable_status in {None, "running", "verifying"}
                 result = replace(result, notification_type="system", outcome_verified=False)
+            if durable_status in {"failed", "verification_inconclusive", "flagged_for_review"}:
+                result = replace(result, body="The provider accepted the request, but independent confirmation did not establish success. I did not retry it.")
             if durable_status in {None, "running", "verifying"}:
                 result = replace(
                     result, body="The provider accepted the request. Run confirmation is pending.",
@@ -2681,6 +2773,7 @@ class ChatConnectorExecutionService:
                 client=client,
                 ctx=ctx,
                 awaiting_durable_completion=awaiting_durable_completion,
+                durable_status=durable_status,
                 pending_at_start=pending_at_start,
             )
             await self._record_outcomes(
@@ -2742,6 +2835,10 @@ class ChatConnectorExecutionService:
         structured = replay.get("structured") if isinstance(replay.get("structured"), dict) else {}
         if not structured and isinstance(replay, dict):
             structured = dict(replay)
+        from app.services.outcome_verification import evidence_from, evidence_is_verified
+
+        evidence = evidence_from(replay) or evidence_from(structured)
+        verified = evidence_is_verified(evidence)
         record_id = provider_record_id(structured)
         result = ExecutionResult(
             success=True,
@@ -2749,17 +2846,22 @@ class ChatConnectorExecutionService:
             entity_id=str(record_id or ""),
             result_url=f"/ai?c={conversation_id}" if conversation_id else "/ai",
             title=plan.label,
-            body=str(replay.get("summary") or "This action already completed. I did not run it again."),
+            body=("This action already completed. I did not run it again." if verified else
+                  "A previous request was accepted, but independent confirmation is unavailable. I did not run it again."),
+            outcome_verified=verified,
+            notification_type="task_completed" if verified else "system",
             integration=plan.integration,
             task_label=plan.label,
-            structured={**structured, "replayed": True},
+            structured={**structured, "replayed": True, "verification_status": "verified" if verified else "unverified"},
         )
-        if own_terminal_outcome:
+        if own_terminal_outcome and verified:
             prior = task_state if isinstance(task_state, dict) else {}
             if not prior.get("execution_observations"):
 
                 def build_replay_patch(state: dict[str, Any]) -> dict[str, Any] | None:
-                    if state.get("execution_observations"):
+                    if (state.get("execution_observations")
+                            or state.get("pending_task") != prior.get("pending_task")
+                            or existing_successful_write(state, invoke_action=plan.invoke_action) != replay):
                         return None
                     return persist_write_outcome_patch(
                         task_state=state,
@@ -2770,7 +2872,7 @@ class ChatConnectorExecutionService:
                         pending_task=(
                             state.get("pending_task") if isinstance(state.get("pending_task"), dict) else None
                         ),
-                        verification={"verified": bool(record_id), "detail": "replay_from_session"},
+                        verification=evidence,
                     )
 
                 await self._state.update_task_state_from(
@@ -2859,16 +2961,21 @@ class ChatConnectorExecutionService:
                 error_code="WRITE_CLAIM_UNAUTHORIZED",
             )
         if outcome == "already_done":
+            from app.services.outcome_verification import evidence_is_verified
+            verified = evidence_is_verified(pending.get("result"))
             return ExecutionResult(
                 success=True,
                 entity_type="connector",
                 entity_id="",
                 result_url=f"/ai?c={conversation_id}" if conversation_id else "/ai",
                 title=plan.label,
-                body="This action already completed. I did not run it again.",
+                body=("This action already completed. I did not run it again." if verified else
+                      "I cannot independently confirm the earlier result. I did not run it again."),
                 integration=plan.integration,
                 task_label=plan.label,
-                structured={"replayed": True, "verification_status": "verified"},
+                outcome_verified=verified,
+                notification_type="task_completed" if verified else "system",
+                structured={"replayed": True, "verification_status": "verified" if verified else "unverified"},
             )
         if outcome == "already_claimed":
             return ExecutionResult(
@@ -3067,13 +3174,29 @@ class ChatConnectorExecutionService:
         client: Any,
         ctx: ToolContext,
         awaiting_durable_completion: bool = False,
+        durable_status: str | None = None,
         pending_at_start: dict[str, Any] | None = None,
     ) -> None:
         from app.services.action_lifecycle import persist_write_outcome_patch
 
         verification: dict[str, Any] | None = None
-        if result.success and plan.kind == "write":
+        if result.success and plan.kind == "write" and durable_status in {
+            "failed", "verification_inconclusive", "flagged_for_review", "partial_success", "cancelled",
+        }:
+            verification = {"verified": False, "detail": "durable_run_not_completed",
+                            "terminal_inconclusive": True}
+        elif result.success and plan.kind == "write":
+            from app.connectors.sdk.registry import get_public_partner_action
+            from app.connectors.sdk.verification import bind_partner_verification_context
+            partner = get_public_partner_action(plan.invoke_action)
+            verify_ctx = (
+                bind_partner_verification_context(ctx, plan.invoke_action, connector_id)
+                if partner is not None else
+                replace(ctx, connector_id=connector_id) if connector_id and not ctx.connector_id else ctx
+            )
             try:
+                if verify_ctx is None or not verify_ctx.connector_id:
+                    raise ValueError("No bound connector account for verification")
                 from app.services.write_success_verification import resolve_success_verification
 
                 verification_spec = resolve_success_verification(plan.invoke_action)
@@ -3083,7 +3206,7 @@ class ChatConnectorExecutionService:
                     verification = verify_entity_get(
                         invoke_action=plan.invoke_action,
                         result_data=structured,
-                        ctx=ctx,
+                        ctx=verify_ctx,
                         settle=False,
                     ).as_dict()
                 elif verification_spec.mode == "follow_up_field_assert":
@@ -3093,7 +3216,7 @@ class ChatConnectorExecutionService:
                         invoke_action=plan.invoke_action,
                         result_data=structured,
                         request_params=dict(plan.args or {}),
-                        ctx=ctx,
+                        ctx=verify_ctx,
                         settle=False,
                     ).as_dict()
                 elif verification_spec.mode == "follow_up_membership":
@@ -3208,6 +3331,7 @@ class ChatConnectorExecutionService:
         result: ExecutionResult,
         tool_ctx: ToolContext | None = None,
         connector_id: str | None = None,
+        environment_name: str | None = None,
     ) -> str | None:
         """Route single-connector chat terminals through finalize_execution_outcome().
 
@@ -3230,6 +3354,7 @@ class ChatConnectorExecutionService:
             result=result,
             tool_ctx=tool_ctx,
             connector_id=connector_id,
+            environment_name=environment_name,
         ):
             # Speculative (unconfirmed) voice run: the run row, audit,
             # notification and learning fan-out happen only if it is adopted.
@@ -3410,7 +3535,7 @@ class ChatConnectorExecutionService:
                 },
                 run_hash=f"chat-connector-{uuid4().hex[:16]}",
                 workflow_id=None,
-                environment_name=(getattr(tool_ctx, "environment_name", None) or "production"),
+                environment_name=(getattr(tool_ctx, "environment_name", None) or environment_name or "production"),
                 # workflow_runs_trigger_type_check allows manual/schedule/rollback/webhook/api/hubspot
                 trigger_type="api",
                 run_type="execute",
@@ -3493,8 +3618,9 @@ class ChatConnectorExecutionService:
         partner = get_public_partner_action(plan.invoke_action)
         sdk_verify_ctx = bind_partner_verification_context(
             tool_ctx, plan.invoke_action, getattr(result, "connector_id", None))
+        native_connector_id = str(connector_id or getattr(tool_ctx, "connector_id", None) or "").strip()
         can_schedule_verification = bool(
-            (partner is None or sdk_verify_ctx is not None)
+            (bool(native_connector_id) if partner is None else sdk_verify_ctx is not None)
             and result.success
             and plan.kind == "write"
             and schedule_async_verification
@@ -3616,22 +3742,13 @@ class ChatConnectorExecutionService:
         # attaches source proof and terminalizes it.
         if can_schedule_verification and run_id and tool_ctx is not None:
             try:
-                from app.services.tool_types import ToolContext as _TC
                 from app.services.write_success_verification import (
                     schedule_write_success_verification,
                 )
 
                 verify_ctx = sdk_verify_ctx if partner is not None else tool_ctx
-                cid = str(connector_id or result.entity_id or "").strip()
-                if partner is None and cid and not getattr(verify_ctx, "connector_id", None):
-                    verify_ctx = _TC(
-                        settings=tool_ctx.settings,
-                        client=tool_ctx.client,
-                        org_id=tool_ctx.org_id,
-                        actor_id=tool_ctx.actor_id,
-                        environment_name=tool_ctx.environment_name,
-                        connector_id=cid,
-                    )
+                if partner is None and not getattr(verify_ctx, "connector_id", None):
+                    verify_ctx = replace(tool_ctx, connector_id=native_connector_id)
                 schedule_write_success_verification(
                     client=client,
                     org_id=org_id,

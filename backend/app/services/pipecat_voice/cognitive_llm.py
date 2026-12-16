@@ -523,6 +523,7 @@ class GravitreCognitiveLLMService(LLMService):
         # What a previous connection's work did while the user was away
         # (voice_connection_recovery), said once at the start of the next turn.
         self._recovery_line: str | None = None
+        self._recovery_marker: dict[str, Any] | None = None
         #: Set by the pipeline on connect: prepare_connection_recovery() running.
         self.recovery_task: asyncio.Task[Any] | None = None
         # This connection replaced an earlier one on the conversation (set by
@@ -1167,6 +1168,7 @@ class GravitreCognitiveLLMService(LLMService):
         """
         from app.services.pipecat_voice.speculative_generation import load_revision_task_state
         from app.services.pipecat_voice.voice_connection_recovery import (
+            UNDELIVERED_KEY,
             classify_recovery,
             recovery_line,
         )
@@ -1194,6 +1196,8 @@ class GravitreCognitiveLLMService(LLMService):
         if not line:
             return
         self._recovery_line = line
+        marker = state.get(UNDELIVERED_KEY) if isinstance(state, dict) else None
+        self._recovery_marker = dict(marker) if isinstance(marker, dict) else None
         with contextlib.suppress(Exception):
             await self.push_frame(
                 OutputTransportMessageUrgentFrame(
@@ -1204,13 +1208,15 @@ class GravitreCognitiveLLMService(LLMService):
     async def _say_recovery_line(self) -> str | None:
         """Say the recovered outcome once, before this turn's answer; clear its marker."""
         line, self._recovery_line = self._recovery_line, None
+        marker = getattr(self, "_recovery_marker", None)
+        self._recovery_marker = None
         if not line:
             return None
         await self._speak_narration_now(line, kind=ANSWER)
         from app.services.pipecat_voice.voice_connection_recovery import UNDELIVERED_KEY
 
         def _clear(state: dict[str, Any]) -> dict[str, Any] | None:
-            return {UNDELIVERED_KEY: None} if state.get(UNDELIVERED_KEY) else None
+            return {UNDELIVERED_KEY: None} if marker and state.get(UNDELIVERED_KEY) == marker else None
 
         with contextlib.suppress(Exception):
             from app.services.conversation_state_service import get_conversation_state_service
