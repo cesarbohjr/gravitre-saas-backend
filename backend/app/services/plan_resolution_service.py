@@ -55,6 +55,39 @@ def _tool_names_from_scoped(scoped_tools: Any) -> list[str]:
     return names
 
 
+def _delegated_tool_scope(agent: dict[str, Any], scoped: Any) -> list[str]:
+    """Intersect delegation with the agent's own scope; unknown scopes deny."""
+    from app.operators.react_engine import resolve_permitted_tools
+    from app.services.tool_registry import get_tool_registry
+
+    registry = get_tool_registry()
+    base = resolve_permitted_tools(agent)
+    allowed = [registry.EXACT_SCOPE]
+    for name in registry.list_tool_names():
+        spec = registry.get_spec(name)
+        if not spec or not registry._permitted(spec, base):
+            continue
+        # A tool with a parameter-dependent action cannot be sealed to one
+        # catalog operation using its static metadata alone.
+        if name == "salesforce_update_record":
+            continue
+        for entry in scoped if isinstance(scoped, list) else []:
+            if isinstance(entry, str):
+                match = entry == name or entry == spec.invoke_action
+            elif isinstance(entry, dict):
+                connector = str(entry.get("connectorType") or entry.get("connector_type") or "").lower()
+                action = str(entry.get("action") or entry.get("name") or entry.get("tool") or entry.get("toolName") or "")
+                # Legacy UI action aliases are registry names with the integration prefix stripped.
+                match = bool(action) and action in {name, spec.invoke_action, name.removeprefix(spec.integration + "_")}
+                match = match and (not connector or connector == spec.integration)
+            else:
+                match = False
+            if match:
+                allowed.append(name)
+                break
+    return allowed
+
+
 def _resolve_from_subtask(req: PlanResolutionRequest) -> ResolvedPlan:
     spec = req.subtask_spec or {}
     task = str(spec.get("task") or spec.get("task_prompt") or spec.get("taskPrompt") or req.task_text).strip()
@@ -69,7 +102,7 @@ def _resolve_from_subtask(req: PlanResolutionRequest) -> ResolvedPlan:
         mode=PlanResolutionMode.RESOLVE_EXISTING,
         task_text="\n".join(parts),
         agent=req.agent,
-        permitted_tools=_tool_names_from_scoped(scoped) or None,
+        permitted_tools=_delegated_tool_scope(req.agent, scoped),
         upstream_context=req.briefing,
         metadata={
             "surface": req.surface,

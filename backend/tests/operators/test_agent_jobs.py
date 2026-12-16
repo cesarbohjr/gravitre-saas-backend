@@ -127,10 +127,12 @@ def test_claim_and_complete():
 def test_fail_requeue_then_fail():
     c = FakeSupabase()
     j = jobs.create_job(c, "org-1", payload={"task": "x"})
-    j["attempts"] = 1  # under max(3) -> requeue
+    j = jobs.claim_job_by_id(c, j["id"])  # under max(3) -> requeue
     jobs.fail_or_requeue_job(c, j, "boom")
     assert jobs.get_job(c, "org-1", j["id"])["status"] == "queued"
-    j["attempts"] = 3  # at max -> failed
+    j = jobs.claim_job_by_id(c, j["id"])
+    jobs.fail_or_requeue_job(c, j, "boom")
+    j = jobs.claim_job_by_id(c, j["id"])  # at max -> failed
     jobs.fail_or_requeue_job(c, j, "boom")
     assert jobs.get_job(c, "org-1", j["id"])["status"] == "failed"
 

@@ -151,34 +151,6 @@ async def process_agent_execution_job(job_id: str) -> None:
     """Dequeue and execute a single agent job by database id."""
     from app.config import get_settings
     from app.operators import agent_jobs as jobs
-    from app.workflows.repository import get_supabase_client
 
-    settings = get_settings()
-    client = get_supabase_client(settings)
-    row = client.table("agent_jobs").select("*").eq("id", job_id).limit(1).execute().data
-    if not row:
-        logger.error("agent_execution_job_not_found job_id=%s", job_id)
-        return
-    job = row[0]
-    handler = jobs._HANDLERS.get(job.get("kind") or "")
-    timeout_s = int((job.get("payload") or {}).get("timeout_seconds") or 300)
-    try:
-        if handler is None:
-            raise ValueError(f"no handler for kind={job.get('kind')}")
-        result = await asyncio.wait_for(handler(settings, job), timeout=timeout_s)
-        await asyncio.to_thread(jobs.complete_job, client, job["id"], result)
-        try:
-            from app.marketplace.adoption import maybe_record_agent_adoption
-
-            await asyncio.to_thread(maybe_record_agent_adoption, client, job)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("marketplace adoption hook skipped job_id=%s error=%s", job_id, str(exc))
-        logger.info("agent_execution_completed job_id=%s kind=%s", job_id, job.get("kind"))
-    except TimeoutError:
-        await asyncio.to_thread(
-            jobs.fail_or_requeue_job, client, job, "execution_timeout"
-        )
-        logger.warning("agent_execution_timeout job_id=%s timeout_s=%s", job_id, timeout_s)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("agent_execution_failed job_id=%s error=%s", job_id, str(exc))
-        await asyncio.to_thread(jobs.fail_or_requeue_job, client, job, str(exc))
+    # Queue delivery is only a wakeup, never a grant to execute a job twice.
+    await jobs._process_job_id(get_settings(), job_id)

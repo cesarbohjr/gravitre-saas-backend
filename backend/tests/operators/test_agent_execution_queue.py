@@ -124,3 +124,24 @@ def test_queue_unavailable_without_redis():
     with patch("app.workers.queue.get_settings") as gs:
         gs.return_value = MagicMock(redis_url="")
         assert is_queue_available() is False
+
+
+@pytest.mark.asyncio
+async def test_queue_wakeup_uses_claim_path(monkeypatch):
+    from app.workers.queue import process_agent_execution_job
+    claimed = AsyncMock(return_value=False)
+    monkeypatch.setattr(jobs, "_process_job_id", claimed)
+    await process_agent_execution_job("already-claimed")
+    claimed.assert_awaited_once()
+    assert claimed.await_args.args[1] == "already-claimed"
+
+
+def test_stale_worker_cannot_overwrite_cancellation_or_retry_swarm():
+    c = FakeSupabase()
+    job = jobs.create_job(c, "org-1", kind="swarm_subtask")
+    claim = jobs.claim_job_by_id(c, job["id"])
+    assert jobs.cancel_job(c, "org-1", job["id"])
+    assert not jobs.complete_job(c, job["id"], {"ok": True}, claim=claim)
+    assert not jobs.fail_or_requeue_job(c, claim, "late error")
+    assert jobs.retry_job(c, "org-1", job["id"]) is None
+    assert jobs.get_job(c, "org-1", job["id"])["status"] == "cancelled"

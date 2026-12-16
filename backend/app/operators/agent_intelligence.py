@@ -1680,6 +1680,9 @@ class AgentIntelligence:
             task_id=task_id or run_id,
             agent_id=permission_agent_id,
             conversation_id=None,
+            swarm_delegated_tools=(tuple(resolved_plan.permitted_tools or ())
+                                   if resolved_plan.metadata.get("planSource") == "swarm_subtask" else None),
+            autonomous_write_guarded=resolved_plan.metadata.get("planSource") == "swarm_subtask",
         )
 
         react_result = await self.react_engine.run(

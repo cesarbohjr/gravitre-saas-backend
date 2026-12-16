@@ -1038,7 +1038,13 @@ class ToolRegistry:
             enriched.append("browser")
         return enriched
 
+    # Internal marker: an explicit delegated allowlist never expands to
+    # integration prefixes, always-available tools, or newly installed MCPs.
+    EXACT_SCOPE = "__exact_agent_tool_scope__"
+
     def _permitted(self, spec: AgentToolSpec, permitted_tools: list[str]) -> bool:
+        if self.EXACT_SCOPE in permitted_tools:
+            return spec.name in permitted_tools
         if spec.always_available:
             return True
         if not permitted_tools:
@@ -1126,6 +1132,8 @@ class ToolRegistry:
     ) -> list[dict[str, Any]]:
         """Native connector tools plus org MCP tools (native names win on collision)."""
         native_tools = self.get_tools_for_agent(permitted_tools, connected_integrations)
+        if self.EXACT_SCOPE in permitted_tools:
+            return native_tools
         from app.services.mcp_client_service import get_mcp_client_service
 
         mcp_tools = await get_mcp_client_service().get_enabled_tools_for_org(org_id)
@@ -1311,6 +1319,17 @@ class ToolRegistry:
 
         Returns a normalized dict suitable for injection into the LLM as a tool result.
         """
+        if getattr(ctx, "swarm_delegated_tools", None) is not None:
+            from app.services.swarm_coordinator_service import swarm_tool_dispatch_allowed
+            try:
+                permitted = (tool_name != self.EXACT_SCOPE and tool_name in ctx.swarm_delegated_tools
+                             and bool(ctx.task_id) and swarm_tool_dispatch_allowed(
+                                 ctx.client, ctx.org_id, str(ctx.task_id), ctx.environment_name))
+            except Exception:  # unavailable authority fails closed
+                permitted = False
+            if not permitted:
+                return {"success": False, "tool": tool_name, "error_code": "swarm_authority_blocked",
+                        "error": "Delegated tool scope or swarm execution authority is no longer valid."}
         spec = self._specs.get(tool_name)
         if not spec and tool_name.startswith("mcp_"):
             return await self._execute_mcp_tool(ctx, tool_name, args or {})

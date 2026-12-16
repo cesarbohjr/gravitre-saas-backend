@@ -1094,6 +1094,16 @@ class ReActEngine:
                 "error": "Tool is not permitted or not connected for this agent",
                 "error_code": "tool_not_available",
             }
+        if getattr(ctx, "swarm_delegated_tools", None) is not None:
+            from app.services.swarm_coordinator_service import swarm_tool_dispatch_allowed
+            try:
+                permitted = (tool_name in ctx.swarm_delegated_tools and bool(ctx.task_id)
+                             and swarm_tool_dispatch_allowed(ctx.client, ctx.org_id, str(ctx.task_id), ctx.environment_name))
+            except Exception:
+                permitted = False
+            if not permitted:
+                return {"success": False, "tool": tool_name, "error_code": "swarm_authority_blocked",
+                        "error": "Delegated execution authority is no longer valid."}
         from app.services.react_write_gate import (
             block_react_write_execution,
             tool_requires_user_write_approval,
@@ -1292,6 +1302,12 @@ class ReActEngine:
                 connected_integrations=connected,
             )
             if preflight is not None and not preflight.ok:
+                # A repaired action can differ from the delegated operation.
+                # A swarm must get an amended scope rather than broadening it.
+                if getattr(ctx, "swarm_delegated_tools", None) is not None:
+                    return {"success": False, "tool": tool_name, "action": target,
+                            "error_code": preflight.error_class, "error": preflight.user_message(),
+                            "provider_invoked": False, "observation_status": "preflight_blocked"}
                 from app.services.f2_read_repair import RepairBudget, repair_blocked_read
 
                 budget = getattr(plan_runtime, "repair_budget", None) if plan_runtime is not None else None

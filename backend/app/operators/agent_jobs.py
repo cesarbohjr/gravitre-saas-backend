@@ -59,12 +59,15 @@ def create_job(
     work_object_id: str | None = None,
     trusted_run_id: str | None = None,
     create_tracking_run: bool = False,
+    defer_dispatch: bool = False,
 ) -> dict[str, Any]:
     """Insert a queued agent job row.
 
     ``goal_id`` / ``work_object_id`` are written only when given, so callers
     that do not link keep working before migration 20261012050000 is applied.
     """
+    if defer_dispatch and (kind != "swarm_subtask" or create_tracking_run):
+        raise ValueError("Deferred dispatch is reserved for staged swarm children")
     now = datetime.now(timezone.utc)
     timeout_at = now + timedelta(seconds=timeout_seconds)
     row = {
@@ -73,7 +76,7 @@ def create_job(
         "session_id": session_id,
         "environment": environment,
         "payload": payload or {},
-        "status": "queued",
+        "status": "paused" if defer_dispatch else "queued",
         "created_by": created_by,
         "max_attempts": max_attempts,
         "queued_at": now.isoformat(),
@@ -114,7 +117,7 @@ def create_job(
         resp = client.table("agent_jobs").insert(row).execute()
         job = resp.data[0] if resp.data else row
     # Lifecycle notify on queue (claim path skipped to avoid double spam).
-    if created_by:
+    if created_by and not defer_dispatch:
         try:
             from app.services.agent_activity_notifications import notify_agent_started
 
@@ -237,35 +240,33 @@ def claim_next_job(client: Any) -> dict[str, Any] | None:
     return _legacy_claim_next_job(client)
 
 
-def complete_job(client: Any, job_id: str, result: dict[str, Any]) -> None:
-    client.table("agent_jobs").update(
+def complete_job(client: Any, job_id: str, result: dict[str, Any], *, claim: dict[str, Any] | None = None) -> bool:
+    query = client.table("agent_jobs").update(
         {"status": "completed", "result": result, "error": None, "finished_at": _now(), "updated_at": _now()}
-    ).eq("id", job_id).execute()
+    ).eq("id", job_id)
+    if claim is not None:
+        query = query.eq("org_id", claim["org_id"]).eq("status", "running").eq("attempts", claim["attempts"])
+        if claim.get("started_at"):
+            query = query.eq("started_at", claim["started_at"])
+    return bool(query.execute().data)
 
 
-def fail_or_requeue_job(client: Any, job: dict[str, Any], error: str) -> None:
+def fail_or_requeue_job(client: Any, job: dict[str, Any], error: str) -> bool:
     attempts = int(job.get("attempts") or 0)
     max_attempts = int(job.get("max_attempts") or 3)
     retry_count = int(job.get("retry_count") or 0) + 1
-    if attempts < max_attempts:
-        client.table("agent_jobs").update(
-            {
-                "status": "queued",
-                "error": error,
-                "retry_count": retry_count,
-                "updated_at": _now(),
-            }
-        ).eq("id", job["id"]).execute()
-    else:
-        client.table("agent_jobs").update(
-            {
-                "status": "failed",
-                "error": error,
-                "retry_count": retry_count,
-                "finished_at": _now(),
-                "updated_at": _now(),
-            }
-        ).eq("id", job["id"]).execute()
+    # A swarm may have dispatched a provider write before the failure. It
+    # requires reconciliation rather than automatically executing again.
+    retry = attempts < max_attempts and job.get("kind") != "swarm_subtask"
+    changes = {"status": "queued" if retry else "failed", "error": error,
+               "retry_count": retry_count, "updated_at": _now()}
+    if not retry:
+        changes["finished_at"] = _now()
+    query = (client.table("agent_jobs").update(changes).eq("id", job["id"])
+             .eq("org_id", job["org_id"]).eq("status", "running").eq("attempts", attempts))
+    if job.get("started_at"):
+        query = query.eq("started_at", job["started_at"])
+    return bool(query.execute().data)
 
 
 def pause_job(client: Any, org_id: str, job_id: str) -> dict[str, Any] | None:
@@ -293,6 +294,7 @@ def cancel_job(client: Any, org_id: str, job_id: str) -> dict[str, Any] | None:
         .update({"status": "cancelled", "finished_at": _now(), "updated_at": _now()})
         .eq("id", job_id)
         .eq("org_id", org_id)
+        .eq("status", job["status"])
         .execute()
     )
     return upd.data[0] if upd.data else None
@@ -301,7 +303,7 @@ def cancel_job(client: Any, org_id: str, job_id: str) -> dict[str, Any] | None:
 def retry_job(client: Any, org_id: str, job_id: str) -> dict[str, Any] | None:
     """Re-enqueue a failed/cancelled job for this org. Returns the row or None."""
     job = get_job(client, org_id, job_id)
-    if not job or job.get("status") not in ("failed", "cancelled", "paused"):
+    if not job or job.get("kind") == "swarm_subtask" or job.get("status") not in ("failed", "cancelled", "paused"):
         return None
     upd = (
         client.table("agent_jobs")
@@ -1020,6 +1022,8 @@ async def _notify_operator_job_finished(
     job: dict[str, Any],
     result: dict[str, Any],
 ) -> None:
+    if job.get("kind") == "swarm_subtask":
+        return  # parent owns completion and notification; a child is not an assignment
     user_id = str(job.get("created_by") or "").strip()
     org_id = str(job.get("org_id") or "").strip()
     if not user_id or not org_id:
@@ -1153,6 +1157,10 @@ async def _process_job_id(settings: Settings, job_id: str) -> bool:
     job = await asyncio.to_thread(claim_job_by_id, client, job_id)
     if not job:
         return False
+    return await _process_claimed_job(settings, client, job)
+
+
+async def _process_claimed_job(settings: Settings, client: Any, job: dict[str, Any]) -> bool:
     handler = _HANDLERS.get(job.get("kind") or "")
     timeout_s = int((job.get("payload") or {}).get("timeout_seconds") or 300)
     from app.services.agent_interrupt_service import AgentExecutionInterrupted
@@ -1162,7 +1170,10 @@ async def _process_job_id(settings: Settings, job_id: str) -> bool:
             raise ValueError(f"no handler for kind={job.get('kind')}")
         result = await asyncio.wait_for(handler(settings, job), timeout=timeout_s)
         await asyncio.to_thread(_assert_job_runnable, client, job["org_id"], str(job["id"]))
-        await asyncio.to_thread(complete_job, client, job["id"], result)
+        if not await asyncio.to_thread(complete_job, client, job["id"], result, claim=job):
+            return True  # stale worker must not publish approval or completion
+        from app.marketplace.adoption import maybe_record_agent_adoption
+        await asyncio.to_thread(maybe_record_agent_adoption, client, job)
         from app.services.approval_record_service import maybe_create_agent_job_approval
 
         await asyncio.to_thread(maybe_create_agent_job_approval, client, job, result)
@@ -1175,9 +1186,12 @@ async def _process_job_id(settings: Settings, job_id: str) -> bool:
             await asyncio.to_thread(pause_job, client, job["org_id"], str(job["id"]))
         else:
             await asyncio.to_thread(cancel_job, client, job["org_id"], str(job["id"]))
+            refreshed = get_job(client, job["org_id"], str(job["id"])) or job
+            await _notify_swarm_job_finished(settings, client, refreshed)
         logger.info("agent_job_interrupted id=%s signal=%s", job.get("id"), exc.signal)
     except TimeoutError:
-        await asyncio.to_thread(fail_or_requeue_job, client, job, "execution_timeout")
+        if not await asyncio.to_thread(fail_or_requeue_job, client, job, "execution_timeout"):
+            return True
         refreshed = get_job(client, job["org_id"], str(job["id"])) or job
         if refreshed.get("status") == "failed":
             await _notify_swarm_job_finished(settings, client, refreshed)
@@ -1187,7 +1201,8 @@ async def _process_job_id(settings: Settings, job_id: str) -> bool:
         logger.warning("agent_job_timeout id=%s timeout_s=%s", job.get("id"), timeout_s)
     except Exception as exc:  # noqa: BLE001
         logger.warning("agent_job_failed id=%s error=%s", job.get("id"), str(exc))
-        await asyncio.to_thread(fail_or_requeue_job, client, job, str(exc))
+        if not await asyncio.to_thread(fail_or_requeue_job, client, job, str(exc)):
+            return True
         refreshed = get_job(client, job["org_id"], str(job["id"])) or job
         if refreshed.get("status") == "failed":
             await _notify_swarm_job_finished(settings, client, refreshed)
@@ -1199,43 +1214,11 @@ async def _process_job_id(settings: Settings, job_id: str) -> bool:
 
 async def _process_one(settings: Settings) -> bool:
     """Claim and process a single job. Returns True if a job was handled."""
-    from app.services.agent_interrupt_service import AgentExecutionInterrupted
-
     client = get_supabase_client(settings)
     job = await asyncio.to_thread(claim_next_job, client)
     if not job:
         return False
-    handler = _HANDLERS.get(job.get("kind") or "")
-    try:
-        if handler is None:
-            raise ValueError(f"no handler for kind={job.get('kind')}")
-        result = await handler(settings, job)
-        await asyncio.to_thread(_assert_job_runnable, client, job["org_id"], str(job["id"]))
-        await asyncio.to_thread(complete_job, client, job["id"], result)
-        from app.services.approval_record_service import maybe_create_agent_job_approval
-
-        await asyncio.to_thread(maybe_create_agent_job_approval, client, job, result)
-        refreshed = get_job(client, job["org_id"], str(job["id"])) or job
-        await _notify_swarm_job_finished(settings, client, refreshed)
-        await _notify_operator_job_finished(settings, client, refreshed, result if isinstance(result, dict) else {})
-        logger.info("agent_job_completed id=%s kind=%s", job["id"], job.get("kind"))
-    except AgentExecutionInterrupted as exc:
-        if exc.signal == "pause":
-            await asyncio.to_thread(pause_job, client, job["org_id"], str(job["id"]))
-        else:
-            await asyncio.to_thread(cancel_job, client, job["org_id"], str(job["id"]))
-        logger.info("agent_job_interrupted id=%s signal=%s", job.get("id"), exc.signal)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("agent_job_failed id=%s error=%s", job.get("id"), str(exc))
-        await asyncio.to_thread(fail_or_requeue_job, client, job, str(exc))
-        refreshed = get_job(client, job["org_id"], str(job["id"])) or job
-        if refreshed.get("status") == "failed":
-            await _notify_swarm_job_finished(settings, client, refreshed)
-            await _notify_operator_job_finished(
-                settings, client, refreshed, {"error": str(exc)}
-            )
-    return True
-
+    return await _process_claimed_job(settings, client, job)
 
 async def _worker_loop(poll_seconds: int, settings: Settings) -> None:
     from app.workers.queue import dequeue_agent_execution_job

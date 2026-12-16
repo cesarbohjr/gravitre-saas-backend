@@ -31,7 +31,7 @@ def test_resolve_plan_swarm_subtask():
             subtask_spec={
                 "task": "Review connector latency",
                 "objective": "Reduce downtime",
-                "scopedTools": [{"name": "connector_status"}],
+                "scopedTools": [{"name": "assistant_connector_status"}],
                 "subtaskId": "sub-1",
             },
         )
@@ -39,7 +39,7 @@ def test_resolve_plan_swarm_subtask():
     assert resolved.mode == PlanResolutionMode.RESOLVE_EXISTING
     assert "Reduce downtime" in resolved.task_text
     assert "Review connector latency" in resolved.task_text
-    assert resolved.permitted_tools == ["connector_status"]
+    assert resolved.permitted_tools == ["__exact_agent_tool_scope__", "assistant_connector_status"]
     assert resolved.metadata["planSource"] == "swarm_subtask"
 
 
@@ -55,7 +55,9 @@ def test_resolve_plan_swarm_subtask_connector_type():
             },
         )
     )
-    assert resolved.permitted_tools == ["hubspot"]
+    assert "hubspot" not in resolved.permitted_tools
+    assert "hubspot_search_contacts" in resolved.permitted_tools
+    assert "hubspot_update_contact" not in resolved.permitted_tools
 
 
 def test_resolve_plan_workflow_step():
@@ -77,3 +79,21 @@ def test_resolve_plan_workflow_step():
     assert resolved.task_text == "Send follow-up email"
     assert resolved.permitted_tools == ["email_send"]
     assert resolved.upstream_context == {"step_outputs": {"step-1": {"summary": "Lead scored"}}}
+
+
+@pytest.mark.asyncio
+async def test_delegation_cannot_expand_agent_scope_or_admit_unlisted_tools():
+    from app.services.tool_registry import get_tool_registry
+    registry = get_tool_registry()
+    resolved = resolve_plan(PlanResolutionRequest(surface="swarm", task_text="Read",
+        agent={"systems": ["Slack"]}, subtask_spec={"task": "Read",
+            "scopedTools": [{"connectorType": "hubspot", "action": "search_contacts"}]}))
+    assert resolved.permitted_tools == [registry.EXACT_SCOPE]
+    assert await registry.get_available_tools("tenant", resolved.permitted_tools, ["hubspot", "slack"]) == []
+    empty = resolve_plan(PlanResolutionRequest(surface="swarm", task_text="Reason",
+        subtask_spec={"task": "Reason", "scopedTools": []}))
+    assert empty.permitted_tools == [registry.EXACT_SCOPE]
+    exact = resolve_plan(PlanResolutionRequest(surface="swarm", task_text="Read",
+        subtask_spec={"task": "Read", "scopedTools": [{"connectorType": "hubspot", "action": "search_contacts"}]}))
+    assert registry._permitted(registry.get_spec("hubspot_search_contacts"), exact.permitted_tools)
+    assert not registry._permitted(registry.get_spec("assistant_connector_status"), exact.permitted_tools)
