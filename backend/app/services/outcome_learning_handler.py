@@ -103,8 +103,9 @@ def learning_delivery_status(client: Any, settings: Any, *, org_id: str) -> dict
 def assignment_outcome_trace(client: Any, *, org_id: str, job_id: str) -> dict[str, Any]:
     """Read-only chain for one assignment: job, its outcome run, that run's outbox events.
 
-    A finished assignment gets a ``workflow_runs`` row (``parameters.job_id``); the
-    run's terminal status emits ``execution.outcome_finalized`` keyed by the run id.
+    A bound assignment uses its persisted run identity; legacy assignments use
+    ``parameters.job_id``. Terminal status emits ``execution.outcome_finalized``
+    keyed by the run id.
     ``learning_delivered`` means this handler took the event, not that a model
     improved. Every read is scoped to ``org_id``; payloads are not returned.
     """
@@ -114,7 +115,7 @@ def assignment_outcome_trace(client: Any, *, org_id: str, job_id: str) -> dict[s
         raise ValueError("Organization and job are required")
     jobs = (
         client.table("agent_jobs")
-        .select("id,status,finished_at")
+        .select("id,status,finished_at,bound_run_id,created_by,environment")
         .eq("org_id", org_id)
         .eq("id", job_id)
         .limit(1)
@@ -124,17 +125,25 @@ def assignment_outcome_trace(client: Any, *, org_id: str, job_id: str) -> dict[s
     )
     if not jobs:
         return {"found": False, "job": None, "runs": [], "events": []}
-    runs = (
-        client.table("workflow_runs")
-        .select("id,status,completed_at")
-        .eq("org_id", org_id)
-        .contains("parameters", {"source": "assignment", "job_id": job_id})
-        .order("created_at")
-        .limit(5)
-        .execute()
-        .data
-        or []
-    )
+    job = jobs[0]
+    query = client.table("workflow_runs").select("id,status,completed_at").eq("org_id", org_id)
+    if job.get("bound_run_id"):
+        # A persisted binding wins over legacy parameter attribution. If its
+        # identity is incomplete or mismatched, do not fall back to other runs.
+        if job.get("created_by") and job.get("environment"):
+            runs = (
+                query.eq("id", str(job["bound_run_id"]))
+                .eq("triggered_by", str(job["created_by"]))
+                .eq("environment", job["environment"])
+                .limit(1).execute().data or []
+            )
+        else:
+            runs = []
+    else:
+        runs = (
+            query.contains("parameters", {"source": "assignment", "job_id": job_id})
+            .order("created_at").limit(5).execute().data or []
+        )
     run_ids = [str(r["id"]) for r in runs if r.get("id")]
     events: list[dict[str, Any]] = []
     if run_ids:
@@ -160,7 +169,11 @@ def assignment_outcome_trace(client: Any, *, org_id: str, job_id: str) -> dict[s
                 "delivered_handlers": handlers,
                 "learning_delivered": row.get("status") == "delivered" and HANDLER_NAME in handlers,
             })
-    return {"found": True, "job": jobs[0], "runs": runs, "events": events}
+    return {
+        "found": True,
+        "job": {key: job.get(key) for key in ("id", "status", "finished_at")},
+        "runs": runs, "events": events,
+    }
 
 
 def _parse(ts: Any) -> datetime | None:

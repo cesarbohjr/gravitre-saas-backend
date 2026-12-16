@@ -129,3 +129,29 @@ def test_trace_route_is_registered_member_scoped():
 
     paths = {getattr(r, "path", "") for r in admin_intelligence.router.routes}
     assert any(p.endswith("/outcomes/trace") for p in paths)
+
+
+def test_persisted_binding_takes_precedence_over_legacy_parameters():
+    tables = _tables()
+    tables["agent_jobs"][0].update(bound_run_id="run-bound", created_by="actor", environment="qa")
+    tables["workflow_runs"].append({
+        "id": "run-bound", "org_id": "org-1", "triggered_by": "actor", "environment": "qa",
+        "status": "running", "parameters": {"assignment_tracking_only": True},
+    })
+    trace = assignment_outcome_trace(_Client(tables), org_id="org-1", job_id="job-1")
+    assert [r["id"] for r in trace["runs"]] == ["run-bound"]
+    assert trace["events"] == []
+
+
+@pytest.mark.parametrize("wrong_scope", [
+    {"org_id": "org-2"}, {"triggered_by": "other-actor"}, {"environment": "production"},
+])
+def test_invalid_persisted_binding_never_falls_back(wrong_scope):
+    tables = _tables()
+    tables["agent_jobs"][0].update(bound_run_id="run-bound", created_by="actor", environment="qa")
+    tables["workflow_runs"].append({
+        "id": "run-bound", "org_id": "org-1", "triggered_by": "actor", "environment": "qa",
+        "status": "completed", **wrong_scope,
+    })
+    trace = assignment_outcome_trace(_Client(tables), org_id="org-1", job_id="job-1")
+    assert trace["runs"] == [] and trace["events"] == []
