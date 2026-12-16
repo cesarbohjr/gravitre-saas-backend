@@ -167,6 +167,8 @@ def assistant_objective_progress(
         "current": progress["current"],
         "currentStatus": progress["currentStatus"],
         "measurementScope": progress.get("measurementScope"),
+        **{key: progress[key] for key in ("targetWindow", "supportingMetricScope", "currentCurrency",
+             "targetCurrency", "attributedCurrencies", "attributionUnavailable") if key in progress},
         "remaining": progress["remaining"],
         "metrics": progress["metrics"],
         "attributedToObjective": progress["attributedToObjective"],

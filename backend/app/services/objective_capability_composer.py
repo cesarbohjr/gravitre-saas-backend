@@ -124,6 +124,7 @@ def compose_capability_resources(
 PERIOD_RANGE = {"week": "7d", "month": "30d", "quarter": "90d", "year": "365d"}
 PERIOD_DAYS = {"week": 7, "month": 30, "quarter": 90, "year": 365}
 REPLAN_EVERY = timedelta(days=7)
+_WINDOW_UNSET = object()
 
 _PERIOD_PATTERNS = (
     (r"\b(per|a|each|every|this|next|in a)\s+week\b|\bweekly\b|/\s*w(ee)?k\b", "week"),
@@ -371,6 +372,7 @@ def _baseline(client: Any, org_id: str, metric_key: str, period: str | None, *,
         "status": row.get("status"),
         "reason": row.get("reason"),
         "range": range_key,
+        **({"currency": row.get("currency")} if row.get("unit") == "currency" else {}),
         "verifiedResultCount": row.get("verifiedResultCount", 0),
         **({"environmentId": workspace_id} if workspace_id else {}),
     }
@@ -401,7 +403,10 @@ def build_objective_contract(
     period: str | None = None,
     constraints: dict[str, Any] | None = None,
     environment_name: str | None = None,
+    target_window: Any = _WINDOW_UNSET,
 ) -> dict[str, Any]:
+    from app.services.objective_target_window import explicit_calendar_window
+
     parsed = parse_objective(statement)
     key = (metric_key or (parsed["candidates"][0]["metricKey"] if parsed["candidates"] else "")).strip().lower()
     if not key:
@@ -415,7 +420,10 @@ def build_objective_contract(
             ),
         }
     definition = _definition_for(client, org_id, key)
-    period = period or parsed["period"] or "month"
+    window = explicit_calendar_window(parsed["statement"], _now()) if target_window is _WINDOW_UNSET else target_window
+    period = period or (window or {}).get("period") or parsed["period"] or "month"
+    if window and window.get("period") != period:
+        window = None
     target_value = target if target is not None else parsed["target"]
     direction = str(definition.get("direction") or "increase")
     audience = constraints if constraints is not None else parsed["constraints"]
@@ -432,8 +440,12 @@ def build_objective_contract(
             absolute = None  # a % change needs a verified baseline before it becomes a number
     else:
         absolute = target_value
+    from app.outcome_packs.monetary import currency_code
+    target_currency = currency_code(baseline.get("currency")) if unit == "currency" and parsed["relative"] else None
+    if unit == "currency" and parsed["relative"] and target_currency is None:
+        absolute = None
     gap = None
-    if isinstance(absolute, (int, float)) and isinstance(baseline["value"], (int, float)):
+    if (unit != "currency" or target_currency is not None) and isinstance(absolute, (int, float)) and isinstance(baseline["value"], (int, float)):
         gap = (baseline["value"] - absolute) if direction == "decrease" else (absolute - baseline["value"])
         gap = max(gap, 0.0)
     definition_text = definition.get("definition_prompt") or definition.get("description") or definition.get("label")
@@ -456,6 +468,8 @@ def build_objective_contract(
             "requested": target_value,
             "relative": parsed["relative"],
             "period": period,
+            **({"window": window} if window else {}),
+            **({"currency": target_currency} if target_currency else {}),
         },
         "baseline": baseline,
         "gap": gap,
@@ -1013,11 +1027,12 @@ def plan_objective(
     settings: Any = None,
     constraints: dict[str, Any] | None = None,
     existing_contract: dict[str, Any] | None = None,
+    target_window: Any = _WINDOW_UNSET,
 ) -> dict[str, Any]:
     # A replan adjusts the approach, not the agreed metric/target/baseline.
     contract = deepcopy(existing_contract) if existing_contract is not None else build_objective_contract(
         client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints,
-        environment_name=environment_name,
+        environment_name=environment_name, target_window=target_window,
     )
     if contract.get("status") == "needs_metric":
         return {"contract": contract, "resources": [], "feasibility": None, "plan": None, "summary": contract["question"]}
@@ -1135,6 +1150,8 @@ def _describe_change(before: dict[str, Any], after: dict[str, Any]) -> str:
         parts.append(f"target is now {_fmt((after.get('target') or {}).get('value'), after.get('unit'))}")
     if (before.get("target") or {}).get("period") != (after.get("target") or {}).get("period"):
         parts.append(f"period is now per {(after.get('target') or {}).get('period')}")
+    if (before.get("target") or {}).get("window") != (after.get("target") or {}).get("window"):
+        parts.append("calendar horizon changed")
     return "; ".join(parts) or "no material change"
 
 
@@ -1148,7 +1165,10 @@ def revise_objective(
     settings: Any = None,
 ) -> dict[str, Any]:
     """Apply a correction to the active objective, preserving everything it does not name."""
+    from app.services.objective_target_window import explicit_calendar_window
+
     parsed = parse_objective(text)
+    stated_window = explicit_calendar_window(text, _now())
     prior_constraints = safe_normalize_stored_dict(active.get("constraints"))
     merged = {**prior_constraints, **parsed["constraints"]}
     prior_target = active.get("target") or {}
@@ -1162,10 +1182,12 @@ def revise_objective(
         str(active.get("statement") or ""),
         metric_key=active.get("metricKey"),
         target=target,
-        period=parsed["period"] or prior_target.get("period"),
+        period=(stated_window or {}).get("period") or parsed["period"] or prior_target.get("period"),
         environment_name=environment_name,
         settings=settings,
         constraints=merged,
+        target_window=stated_window if stated_window is not None else
+            (prior_target.get("window") if not parsed["period"] or parsed["period"] == prior_target.get("period") else None),
     )
     before = {"constraints": prior_constraints, "target": prior_target}
     change = _describe_change(before, brief.get("contract") or {})
@@ -1288,6 +1310,9 @@ def summarize(contract: dict[str, Any], feasibility: dict[str, Any], plan: dict[
         lines = [f"Goal: a {better} {label}, measured over each {period}."]
     else:
         lines = [f"Goal: {more} {label} per {period}."]
+    if tgt.get("window"):
+        window = tgt["window"]
+        lines[0] = lines[0].replace(f"per {period}", f"from {window['start']} through {window['end']} (UTC)").replace(f"over each {period}", f"from {window['start']} through {window['end']} (UTC)")
     who = describe_constraints(contract.get("constraints"))
     if who:
         lines.append(f"Who: {who}.")
@@ -1516,7 +1541,25 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     value = primary.get("value") if not audience_unverified else None
     from app.services.objective_baseline import progress_on_basis
 
-    measured = progress_on_basis(contract.get("baseline"), value, contract.get("direction"))
+    from app.outcome_packs.monetary import currency_code, finite_number
+
+    money = contract.get("unit") == "currency" or primary.get("unit") == "currency"
+    target_currency = currency_code((contract.get("target") or {}).get("currency"))
+    current_currency = currency_code(primary.get("currency"))
+    baseline_currency = currency_code((contract.get("baseline") or {}).get("currency"))
+    comparable = not money or (current_currency is not None and current_currency == target_currency)
+    window = (contract.get("target") or {}).get("window")
+    status = "scope_not_verified" if audience_unverified else primary.get("status")
+    if window:
+        # A rolling ledger read is not evidence of a dated target's achievement.
+        # Until business-date and receipt-scoped measurement are integrated, fail closed.
+        value = None
+        if not audience_unverified:
+            status = "not_started" if _now().date().isoformat() < window.get("start", "") else "dated_measurement_unavailable"
+    if not finite_number(value):
+        value = None
+    baseline_value = value if not money or (current_currency is not None and current_currency == baseline_currency) else None
+    measured = progress_on_basis(contract.get("baseline"), baseline_value, contract.get("direction"))
     return {
         "objectiveId": objective_id,
         "statement": goal.get("objective"),
@@ -1525,17 +1568,20 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         "target": target,
         "period": period,
         "current": value,
-        "currentStatus": "scope_not_verified" if audience_unverified else primary.get("status"),
+        "currentStatus": status,
+        **({"targetWindow": window, "supportingMetricScope": "rolling_not_dated_target"} if window else {}),
+        **({"currentCurrency": current_currency if not window else None, "targetCurrency": target_currency} if money else {}),
         "measurementScope": "workspace_aggregate_not_audience" if audience_unverified else (
-            "workspace" if workspace else "organization_legacy"),
+            "dated_measurement_unavailable" if window else ("workspace" if workspace else "organization_legacy")),
         "remaining": (max(float(target) - float(value), 0.0) if contract.get("direction") != "decrease" else max(float(value) - float(target), 0.0))
-        if isinstance(target, (int, float)) and isinstance(value, (int, float))
+        if comparable and finite_number(target) and finite_number(value)
         else None,
         "metrics": metrics,
         "baselineBasis": measured["basis"],
         "changeFromBaseline": measured["change"],
         "measuredAs": measured["measuredAs"],
         "attributedToObjective": credit["attributedToObjective"],
+        **{k: credit[k] for k in ("attributedCurrencies", "attributionUnavailable") if k in credit},
         "actionsAwaitingVerification": credit["actionsAwaitingVerification"],
         "measurementsAwaitingVerification": credit["measurementsAwaitingVerification"],
         "measurementsClosedWithoutCredit": credit["measurementsClosedWithoutCredit"],

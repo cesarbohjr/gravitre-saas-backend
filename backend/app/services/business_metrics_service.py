@@ -188,8 +188,10 @@ def _aggregate(definition: dict[str, Any], rows: list[dict[str, Any]], *,
             except (TypeError, ValueError, OverflowError):
                 return {**base, "value": None, "currency": None, "status": "insufficient_data",
                         "reason": "A counted result has a measurement time outside the verified reporting window."}
-    currencies = {str((r.get("metadata") or {}).get("currency") or "").strip().upper() for r in counted}
-    if definition.get("unit") == "currency" and (len(currencies) != 1 or "" in currencies):
+    from app.outcome_packs.monetary import currency_code
+
+    currencies = {currency_code((r.get("metadata") or {}).get("currency")) for r in counted}
+    if definition.get("unit") == "currency" and (len(currencies) != 1 or None in currencies):
         return {**base, "value": None, "currency": None, "status": "insufficient_data",
                 "reason": "Every counted monetary result must identify the same currency."}
     currency = next(iter(currencies)) if len(currencies) == 1 else None

@@ -318,6 +318,8 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
     Decisions for actions outside this Objective are ignored.
     """
     from app.plays.impact import counts_in_total
+    from app.outcome_packs.monetary import currency_code, finite_number
+    from app.outcome_packs.registry import metric_definition
 
     actions: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -327,6 +329,8 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
     actions.pop("", None)
 
     attributed: dict[str, float] = {}
+    monetary: dict[str, set[str | None]] = {}
+    unavailable: dict[str, str] = {}
     credited: set[tuple[str, str]] = set()
     decided: dict[str, set[str]] = {}
     uncredited = closed = 0
@@ -353,7 +357,7 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
         if decision in action_decisions:
             continue
         action_decisions.add(decision)
-        if state != "VERIFIED SUCCESS" or not counts_in_total(meta) or not isinstance(meta.get("delta_value"), (int, float)):
+        if state != "VERIFIED SUCCESS" or not counts_in_total(meta):
             closed += 1
             continue
         receipt = source_verified_action_receipt(row, action)
@@ -364,10 +368,29 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
         # The outcome ledger's claim index already allows one counted result
         # per metric and source record, so a replay cannot add credit here.
         identity = (str(receipt["receiptId"]), key)
+        if meta.get("unit") == "currency" or (metric_definition(key) or {}).get("unit") == "currency":
+            monetary.setdefault(key, set()).add(currency_code(meta.get("currency")))
+        if not finite_number(meta.get("delta_value")):
+            unavailable[key] = "missing_or_nonfinite_value"
+            continue
         if identity in credited:
             continue
         credited.add(identity)
         attributed[key] = attributed.get(key, 0.0) + float(meta["delta_value"])
+
+    currencies = {}
+    for key, codes in monetary.items():
+        if len(codes) != 1 or None in codes:
+            unavailable[key] = "missing_or_mixed_currency"
+        else:
+            currencies[key] = next(iter(codes))
+    for key, amount in attributed.items():
+        if not finite_number(amount):
+            unavailable[key] = "missing_or_nonfinite_value"
+    for key in unavailable:
+        attributed.pop(key, None)
+        currencies.pop(key, None)
+    credited = {entry for entry in credited if entry[1] not in unavailable}
 
     awaiting_actions = awaiting_measurements = 0
     for action_id, row in actions.items():
@@ -378,6 +401,8 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
             awaiting_measurements += due
     return {
         "attributedToObjective": attributed,
+        **({"attributedCurrencies": currencies} if currencies else {}),
+        **({"attributionUnavailable": unavailable} if unavailable else {}),
         "actionsAwaitingVerification": awaiting_actions,
         "measurementsAwaitingVerification": awaiting_measurements,
         "measurementsClosedWithoutCredit": closed,
