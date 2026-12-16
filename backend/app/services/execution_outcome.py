@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 from uuid import uuid4
 
+from app.core.durable_insert import insert_once, outcome_delivery_id
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.workflows.constants import (
@@ -533,7 +534,8 @@ def _record_learning(client: Any, event: ExecutionOutcomeEvent, status: Terminal
     workflow_id = event.workflow_id or ""
     run_id = event.run_id or ""
     payload = {
-        "id": str(uuid4()),
+        "id": (outcome_delivery_id(event.org_id, run_id, status, "learning")
+               if event.persist_run and run_id else str(uuid4())),
         "org_id": event.org_id,
         "outcome_event": learning_event,
         "entity_type": "workflow" if (workflow_id or run_id) else "execution",
@@ -561,7 +563,15 @@ def _record_learning(client: Any, event: ExecutionOutcomeEvent, status: Terminal
     }
 
     try:
-        client.table("intelligence_outcome_events").insert(payload).execute()
+        if event.persist_run and run_id:
+            acknowledged, _ = insert_once(client, "intelligence_outcome_events", payload,
+                identity=("org_id", "outcome_event", "workflow_run_id", "workflow_id", "entity_type", "entity_id"))
+            if not acknowledged:
+                return None
+        else:
+            response = client.table("intelligence_outcome_events").insert(payload).execute()
+            if not isinstance(response.data, list) or not response.data:
+                return None
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "execution_outcome_learning_skipped org_id=%s run_id=%s error=%s",
