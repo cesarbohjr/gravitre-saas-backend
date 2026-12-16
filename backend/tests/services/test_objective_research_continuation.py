@@ -95,6 +95,9 @@ def test_refuse_changed_receipt_role_or_eligibility(setup,monkeypatch):
     with pytest.raises(ResearchConfirmationBlocked,match="evidence_read_not_before_write"):
         invoke()
     monkeypatch.setattr(continuation,"_evidence_unguarded",lambda *_a,**_k: False)
+    # The real preflight returns a fresh list on every invocation. The mock
+    # previously reused a list mutated by the previous evidence-read refusal.
+    preflight.return_value=[]
     role.side_effect=["admin","viewer"]
     with pytest.raises(ResearchConfirmationBlocked,match="scope_changed"):
         invoke()
