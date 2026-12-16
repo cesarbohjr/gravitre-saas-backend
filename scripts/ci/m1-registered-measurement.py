@@ -1,7 +1,61 @@
 """Drive an isolated S2 measurement through the product scheduler's tick."""
 import asyncio
+from datetime import date, datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
+
+
+def plant_later_loss(fixture, record_id, target_window):
+    """Set only the synthetic CRM's later business result, after the approved write is settled."""
+    start = date.fromisoformat(target_window["start"])
+    end = date.fromisoformat(target_window["end"])
+    if end < start + timedelta(days=5) or target_window.get("timezone") != "UTC":
+        raise ValueError("The registered sales result needs the expected dated calendar window")
+    lost_on = start + timedelta(days=2)
+    with fixture.lock:
+        matches = [row for row in fixture.data["acme"]["deals"] if str(row["id"]) == str(record_id)]
+        if len(matches) != 1:
+            raise ValueError("Synthetic result did not identify the approved deal")
+        matches[0]["properties"].update(dealstage="closedlost", closedate=lost_on.isoformat())
+    return datetime.combine(start + timedelta(days=5), time(12), timezone.utc)
+
+
+def closed_loop_checks(original, revised, replayed, final):
+    """Require the stored approach and verdict, with an idempotent measurement replay."""
+    contract = (original.get("success_metrics") or {}).get("contract") or {}
+    scope = contract.get("environmentId")
+    first = original.get("plan") or {}
+    new, replay, last = (goal.get("plan") or {} for goal in (revised, replayed, final))
+    impact = new.get("estimated_impact") or {}
+    adaptation = impact.get("measuredVsTarget") or {}
+    last_impact = last.get("estimated_impact") or {}
+    latest = last_impact.get("measuredVsTarget") or {}
+
+    def ready_order(plan):
+        return [step.get("playKey") for step in plan.get("proposed_steps") or []
+                if step.get("status") == "ready" and step.get("movesPrimary") is True]
+
+    first_order, new_order = ready_order(first), ready_order(new)
+    preserved = all(goal.get("id") == original.get("id")
+                    and ((goal.get("success_metrics") or {}).get("contract") or {}).get("environmentId") == scope
+                    for goal in (revised, replayed, final))
+    return {
+        "changed_saved_revenue_plan": (
+            bool(scope and first.get("id") and new.get("id") and new["id"] != first["id"])
+            and preserved and impact.get("environmentId") == scope
+            and impact.get("reason") == "behind_proposed_target" and adaptation.get("metricKey") == "won_revenue"
+            and adaptation.get("targetAdvisory") is True and adaptation.get("measured") == 0
+            and adaptation.get("adjustment") == "prioritize_verified_alternative"
+            and bool(first_order and new_order and first_order[0] != new_order[0])
+        ),
+        "replay_kept_revenue_revision": bool(new.get("id")) and new.get("id") == replay.get("id"),
+        "revenue_verdict_recorded_at_window_end": (
+            preserved and last_impact.get("environmentId") == scope
+            and last_impact.get("reason") == "proposed_target_missed"
+            and latest.get("status") == "missed" and latest.get("verdict") == "inconclusive"
+            and latest.get("targetAdvisory") is True and bool(latest.get("evidenceFingerprint"))
+        ),
+    }
 
 
 def measurement_tick(client, settings, *, org_id, clock):

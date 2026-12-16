@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      M1_CANDIDATE: a07859b84a59145880de6153d68c7e8b6928c2e9
-      M1_TREE: 1dcb976001085484aa83c4fb1c03be8e53ca2b4d
+      M1_CANDIDATE: 629f01eff72acc4d6e6bb6bc62652883c52b9f07
+      M1_TREE: dc3ad2765290e96c8f965410a8a161655c066a54
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -41,6 +41,7 @@ jobs:
             tests/db/test_nexus_decision_genome_chain_pg.py \
             tests/services/test_objective_approved_research.py \
             tests/workflows/test_play_review_selection.py \
+            tests/services/test_objective_verified_pace.py \
             tests/services/test_objective_revision_contract.py \
             tests/db/test_objective_actioned_observed_recommendation_pg.py \
             tests/services/test_scheduled_attribution_handoff.py \

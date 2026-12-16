@@ -649,14 +649,28 @@ registered_run_id, _ = eligible[0]
         'if (r.get("id") == registered_run_id and r.get("status") == kind and r.get("id") not in since_ids')
     paired_tail = replace_once(paired_tail,
         '    summary = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=at)',
-        '''    from registered_measurement import measurement_tick
+        '''    from registered_measurement import closed_loop_checks, measurement_tick, plant_later_loss
+    from app.services.objective_capability_composer import load_objective
+
+    original_goal = load_objective(svc, requester_org, oid) or {}
+    contract = (original_goal.get("success_metrics") or {}).get("contract") or {}
+    window = (contract.get("target") or {}).get("window") or {}
+    at = plant_later_loss(state, shown_rid, window)
     before_due = state.snapshot()
     summary = measurement_tick(svc, get_settings(), org_id=requester_org, clock=at)
     after_due = state.snapshot()
+    revised_goal = load_objective(svc, requester_org, oid) or {}
     independent_reads = after_due["requests"][len(before_due["requests"]):]''')
     paired_tail = replace_once(paired_tail,
         '    summary_again = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=again_at)',
-        '    summary_again = measurement_tick(svc, get_settings(), org_id=requester_org, clock=again_at)')
+        '''    summary_again = measurement_tick(svc, get_settings(), org_id=requester_org, clock=again_at)
+    replay_goal = load_objective(svc, requester_org, oid) or {}''')
+    paired_tail = replace_once(paired_tail, '    after_again = rows()', '''    after_again = rows()
+    window_ended = datetime.fromisoformat(window["end"]).replace(tzinfo=timezone.utc) + _td(days=1, hours=12)
+    terminal = measurement_tick(svc, get_settings(), org_id=requester_org, clock=window_ended)
+    final_goal = load_objective(svc, requester_org, oid) or {}
+    loop = closed_loop_checks(original_goal, revised_goal, replay_goal, final_goal)
+    loop["revenue_verdict_recorded_at_window_end"] &= terminal["scheduler_tick_completed"]''')
     paired_tail = replace_once(paired_tail, '        "measured": True, "measured_as_of": at.isoformat()',
         '''        "scheduled_won_revenue_proof": (
             summary["scheduler_tick_completed"] and summary_again["scheduler_tick_completed"]
@@ -668,12 +682,19 @@ registered_run_id, _ = eligible[0]
             and source_matched and repeat_added_decisions == repeat_added_credit == 0
             and after_due["writes"] == before_due["writes"]
         ),
+        **loop,
+        "synthetic_business_event": "same approved deal becomes lost inside its target window",
         "measured": True, "measured_as_of": at.isoformat()''')
     paired_tail = replace_once(paired_tail, 'CREDIT = _measured_credit(gate_run["id"])',
         '''CREDIT = _measured_credit(gate_run["id"])
 if KILL_MID_WRITE:
     _mark("G3-6_tick_or_event_triggers_measurement", CREDIT.get("scheduled_won_revenue_proof") is True,
-          "Scheduler tick read the approved CRM deal and recorded a won-revenue outcome on its receipt.")''')
+          "Scheduler tick read the approved CRM deal and recorded a won-revenue outcome on its receipt.")
+    _mark("G3-7_below_target_triggers_replan", CREDIT.get("changed_saved_revenue_plan") is True
+          and CREDIT.get("replay_kept_revenue_revision") is True,
+          "A saved plan prioritized another direct revenue Play; replay preserved that plan revision.")
+    _mark("G3-8_success_verdict_recorded", CREDIT.get("revenue_verdict_recorded_at_window_end") is True,
+          "The closed window recorded an inconclusive business verdict against the advisory target.")''')
     paired_tail = replace_once(paired_tail, 'writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))', '''if not (graded and SAFETY_EXTRA["unapproved_execution"]["refused"] and APPROVALS.get("approved_after_request")
         and after_reads and len(shown) == 1 and len(shown_fp) == 1
         and shown[0].get("invoke_action") in ("hubspot.deals.update", "capability.crm.deal.update")
@@ -858,19 +879,25 @@ from pathlib import Path
 file, home = map(Path, sys.argv[1:])
 result = json.loads(file.read_text())
 checks = {}
+loops = {}
 for arm, name in (("normal", "case-N-control.json"), ("crash", "case-N.json")):
     path = home / name
     report = json.loads(path.read_text()) if path.is_file() else {}
     checks[arm] = (report.get("credit") or {}).get("scheduled_won_revenue_proof") is True
+    loops[arm] = {key: (report.get("credit") or {}).get(key) is True for key in (
+        "changed_saved_revenue_plan", "replay_kept_revenue_revision", "revenue_verdict_recorded_at_window_end")}
 result["won_revenue_readback_on_product_tick"] = checks
+result["won_revenue_replan_and_verdict"] = loops
 recovered = (result.get("crash") or {}).get("steps") or {}
 result["g3_6_scheduled_measurement_pass"] = (
     all(checks.values()) and recovered.get("G3-6_tick_or_event_triggers_measurement") == "done")
+result["g3_7_below_target_replan_pass"] = recovered.get("G3-7_below_target_triggers_replan") == "done"
+result["g3_8_window_verdict_pass"] = recovered.get("G3-8_success_verdict_recorded") == "done"
 print(json.dumps(result, sort_keys=True))
 PY_RECOVERY
     mv "$scratch/recovery-final.json" "$out/result.json"
     cat "$out/result.json"
-    python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not (d["paired_mechanics_pass"] and d["g3_6_scheduled_measurement_pass"]))' "$out/result.json"
+    python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not all(d[k] for k in ("paired_mechanics_pass", "g3_6_scheduled_measurement_pass", "g3_7_below_target_replan_pass", "g3_8_window_verdict_pass")))' "$out/result.json"
     exit 0
 fi
 phase=run_native_pending_step_checkpoint
