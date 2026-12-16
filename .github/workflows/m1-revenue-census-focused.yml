@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      M1_CANDIDATE: 71263ae8b5111f82c9e21c4377b9841df070569b
-      M1_TREE: 3b97eb5bbdafbb14144d60fe65fde0fc751ff819
+      M1_CANDIDATE: 987adb5ea1ce29f2a9ad7afbe2a303ad64a60e20
+      M1_TREE: ecfbf43f9a77f5a2c233ea1f0a295bb958ce4508
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
