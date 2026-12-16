@@ -31,8 +31,7 @@ def shared_router():
     router = object.__new__(IntelligenceRouter)
     router._understanding = SimpleNamespace(understand=AsyncMock(return_value={"goal": "context-marker", "temporal_references": ["temporal-marker"]}))
     router._task_classifier = SimpleNamespace(classify=AsyncMock(return_value={"requires_prediction": True, "requires_causal": True, "requires_graph": True, "department": "sales"}))
-    router._sentiment = Mock()
-    router._sentiment.analyze.return_value = {"label": "sentiment-marker"}
+    router._sentiment = SimpleNamespace(analyze=Mock(return_value={"label": "sentiment-marker"}))
     router._get_predictions = AsyncMock(return_value={"status": "available", "forecast": "predictive-marker"})
     router._get_causal_analysis = AsyncMock(return_value={"status": "available", "finding": "causal-marker", "causation_established": False})
     router._get_relational_context = AsyncMock(return_value={"status": "available", "relationships": ["relational-marker"]})
@@ -114,6 +113,7 @@ async def test_shared_adapter_capabilities_reach_consumers(capability, surface, 
         assert changed_bag["cognitiveIntelligenceStatus"][capability] == "not_supported"
         assert "changed-marker" not in changed_bag["cognitiveIntelligenceSection"]
         shared_router._sentiment.analyze.assert_not_called()
+        assert _prompt_slot(changed_bag["cognitiveIntelligenceSection"], capability) == _prompt_slot(bag["cognitiveIntelligenceSection"], capability)
     else:
         assert changed_bag["cognitiveIntelligenceSection"] != bag["cognitiveIntelligenceSection"]
         assert "changed-marker" in changed_bag["cognitiveIntelligenceSection"]

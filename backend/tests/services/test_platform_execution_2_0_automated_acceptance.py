@@ -208,10 +208,15 @@ async def test_k_unverified_business_event_cannot_bias_plan_but_explicit_feedbac
     assert "workflow_executed" not in notes
     assert "business_metric_improved" not in notes
     assert bias["weight_delta"] == 0
+    # Human feedback is advisory, not a verified improvement in a goal metric.
     rows.append({"outcome_event": "user_feedback_positive", "entity_id": "alpha", "recommendation_id": rec_id})
-    feedback = bias_from_outcomes(client, E2E_ORG_ID, "alpha", SimpleNamespace())
-    assert any("user_feedback_positive" in note for note in feedback["bias_notes"])
-    assert feedback["weight_delta"] > 0
+    bias = bias_from_outcomes(client, E2E_ORG_ID, "alpha", SimpleNamespace())
+    assert "user_feedback_positive" in " ".join(bias["bias_notes"])
+    assert "business_metric_improved" not in " ".join(bias["bias_notes"])
+    assert bias["weight_delta"] > 0
+    assert bias_from_outcomes(client, E2E_ORG_ID, "unrelated", SimpleNamespace()) == {
+        "bias_notes": [], "weight_delta": 0.0,
+    }
 
 
 def test_l_scorecard_mixed_states_no_customer_badge() -> None:

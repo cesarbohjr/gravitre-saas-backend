@@ -1,8 +1,9 @@
 """Verify opt-in goes through atomic persistence, without granting write approval."""
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from postgrest.exceptions import APIError
 
 from app.routers import goals
@@ -25,11 +26,12 @@ def call(monkeypatch):
 
     monkeypatch.setattr(goals, "shared_service_client", lambda *_: Client())
     monkeypatch.setattr(scope, "active_environment_id", lambda *_: "workspace-1")
-    monkeypatch.setattr(goals, "_objective_brief", lambda *_, **_kw: brief)
+    monkeypatch.setattr(goals, "_objective_brief", Mock(return_value=brief))
     monkeypatch.setattr(composer, "save_objective", lambda *_a, **_k: {"objectiveId": "manual-goal"})
 
     def invoke(mode=None):
-        return goals.create_objective(goals.ObjectiveRequest(statement="Increase opportunities", continuation=mode),
+        return goals.create_objective(Request({"type": "http", "headers": []}),
+                                      goals.ObjectiveRequest(statement="Increase opportunities", continuation=mode),
                                       {"user_id": "member-1"}, "org-1", "test", None)
     return invoke, calls, brief
 
@@ -38,6 +40,20 @@ def test_manual_creation_does_not_record_consent(call):
     invoke, calls, _ = call
     assert invoke()["objectiveId"] == "manual-goal"
     assert calls == []
+    assert call[2]["contract"]["environmentId"] == "workspace-1"
+    assert goals._objective_brief.call_args.kwargs["requester_id"] == "member-1"
+
+
+def test_workspace_changed_after_planning_refuses_all_persistence(call, monkeypatch):
+    invoke, calls, _ = call
+    monkeypatch.setattr(scope, "active_environment_id", Mock(side_effect=["workspace-1", "workspace-2"]))
+    save = Mock()
+    monkeypatch.setattr(composer, "save_objective", save)
+    with pytest.raises(HTTPException) as problem:
+        invoke()
+    assert problem.value.status_code == 409
+    assert calls == []
+    save.assert_not_called()
 
 
 def test_explicit_consent_and_plan_use_single_rpc(call, monkeypatch):

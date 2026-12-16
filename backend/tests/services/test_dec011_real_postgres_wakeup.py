@@ -240,7 +240,7 @@ async def test_real_listener_reconnect_and_missed_hint_replay(monkeypatch):
 @pytest.mark.asyncio
 async def test_migration_backed_ledger_commit_rollback_and_restart(monkeypatch):
     """Actual migration trigger + service-role SQL RPC + real Redis.
-    
+
     The Python RPC adapter replaces only PostgREST HTTP transport, not SQL
     results. This is a disposable CI database, never a deployed migration.
     """

@@ -107,12 +107,15 @@ def what_this_means(
     result: ExecutionResult,
 ) -> str:
     """One-line consequence of a completed action (Module D operator voice)."""
+    structured = result.structured if isinstance(result.structured, dict) else {}
+    if structured.get("durable_run_status") in {"verification_inconclusive", "failed"}:
+        return "The final source state could not be confirmed. Review the run before any retry."
     if not result.success:
         return "This action did not change vendor state — fix the blocker, then retry."
 
-    structured = result.structured if isinstance(result.structured, dict) else {}
+
     verification = structured.get("verification") if isinstance(structured.get("verification"), dict) else {}
-    if structured.get("durable_confirmation_pending") or (
+    if structured.get("durable_confirmation_pending") or structured.get("durable_run_status") in {"verification_inconclusive", "failed"} or (
         (plan and plan.kind == "write") and verification.get("required")
         and verification.get("verified") is not True
     ):
@@ -174,7 +177,7 @@ def build_post_action_recommendation(
         return None
     structured = result.structured if isinstance(result.structured, dict) else {}
     verification = structured.get("verification") if isinstance(structured.get("verification"), dict) else {}
-    if structured.get("durable_confirmation_pending") or (
+    if structured.get("durable_confirmation_pending") or structured.get("durable_run_status") in {"verification_inconclusive", "failed"} or (
         (plan and plan.kind == "write") and verification.get("required")
         and verification.get("verified") is not True
     ):
@@ -732,7 +735,8 @@ def enrich_execution_turn(
         "success": execution.success,
         "verified": execution.outcome_verified and not durable_pending,
         "status": "verification_pending" if durable_pending else (
-            "completed" if execution.success else "failed"
+            raw_structured["durable_run_status"] if raw_structured.get("durable_run_status") in {"verification_inconclusive", "failed"}
+            else ("completed" if execution.success else "failed")
         ),
     }
     if recommendation:

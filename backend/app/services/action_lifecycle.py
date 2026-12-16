@@ -867,6 +867,8 @@ def background_verification_patch(
     provider_record: str | None,
     terminal: str,
     verification: dict[str, Any],
+    run_id: str | None = None,
+    summary: str | None = None,
 ) -> dict[str, Any] | None:
     """Patch for a conversation whose write was still VERIFYING when the turn ended.
 
@@ -892,6 +894,32 @@ def background_verification_patch(
     if provider_record and stored_record and stored_record != str(provider_record).strip():
         return None
 
+    # Check the latest actual receipt, not just the action name. Consecutive
+    # writes to the same provider record may have different run IDs.
+    result = pending.get("result") if isinstance(pending.get("result"), dict) else {}
+    result_structured = safe_normalize_stored_dict(result, key="structured")
+    rows = state.get("execution_observations")
+    last = dict(rows[-1]) if isinstance(rows, list) and rows and isinstance(rows[-1], dict) else {}
+    structured = dict(safe_normalize_stored_dict(last, key="structured"))
+    observed_action = str(last.get("capability_id") or structured.get("invoke_action") or "")
+    if last and observed_action != stored_invoke:
+        return None
+    identities = {str(value) for value in (
+        result_structured.get("durable_run_id"), structured.get("durable_run_id"),
+    ) if value}
+    durable_pending = any(row.get("durable_confirmation_pending") is True
+                          for row in (result_structured, structured))
+    if identities or durable_pending:
+        if not run_id or identities != {run_id}:
+            return None
+    elif run_id and not (provider_record and stored_record == str(provider_record).strip()):
+        # Legacy sessions without a durable run ID are eligible only with an
+        # exact provider record match; a name-only callback is not identity.
+        return None
+    plan = ExecutionPlan.from_dict(state.get("execution_plan"))
+    if plan and plan.terminal_status in {"cancelled", "blocked", "failed", "completed"}:
+        return None
+
     from app.services.outcome_verification import evidence_is_verified
 
     verified = terminal == "completed" and evidence_is_verified(verification)
@@ -910,16 +938,41 @@ def background_verification_patch(
         lifecycle_out = "EXECUTED_UNVERIFIED"
 
     patch: dict[str, Any] = {"pending_task": new_pending, "action_lifecycle": lifecycle_out}
-    rows = state.get("execution_observations")
-    if isinstance(rows, list) and rows and isinstance(rows[-1], dict):
-        last = dict(rows[-1])
-        structured = dict(safe_normalize_stored_dict(last, key="structured"))
-        status_word = "verified" if verified else ("failed" if terminal == "failed" else "inconclusive")
-        structured["verification"] = {**verification, "verified": verified, "async": True}
-        structured["verification_status"] = status_word
-        last["structured"] = structured
-        last["verification_status"] = status_word
-        if terminal == "failed":
-            last["success"] = False
+    status_word = "verified" if verified else ("failed" if terminal == "failed" else "inconclusive")
+    settled_evidence = {**verification, "required": True, "verified": verified, "async": True}
+    structured.update(verification=settled_evidence, verification_status=status_word)
+    if identities:
+        structured.update(durable_confirmation_pending=False, durable_run_status=terminal)
+    last["structured"] = structured
+    last["verification_status"] = status_word
+    if summary:
+        last["summary"] = summary
+    if terminal == "failed":
+        last["success"] = False
+    if isinstance(rows, list) and rows and observed_action == stored_invoke:
         patch["execution_observations"] = [*rows[:-1], last]
+    if result:
+        updated_result = {**result, "outcome_verified": verified,
+                          "structured": {**result_structured, **structured}}
+        if summary:
+            updated_result["body"] = summary
+        updated_result["notification_type"] = "task_completed" if verified else "system"
+        if terminal == "failed":
+            updated_result["success"] = False
+        new_pending["result"] = updated_result
+    # The canonical plan and pending-task projection must agree. Only a
+    # directly bound running plan may move with the durable callback.
+    if (identities and plan and plan.terminal_status == "running" and last.get("plan_id") == plan.plan_id
+            and last.get("step_id") and any(step.step_id == last["step_id"] and step.action_key == stored_invoke
+                                           for step in plan.steps)):
+        matching_step = last["step_id"]
+        plan.steps = [replace(step, status="completed" if verified else ("failed" if terminal == "failed" else "running"))
+                      if step.step_id == matching_step else step for step in plan.steps]
+        if all(step.status == "completed" or step.kind in {"compose", "hypothesis"} for step in plan.steps):
+            plan.terminal_status = "completed"
+        elif terminal == "failed":
+            plan.terminal_status = "failed"
+        elif not verified:
+            plan.terminal_status = "verification_inconclusive"
+        patch.update(execution_plan_patch(plan))
     return patch

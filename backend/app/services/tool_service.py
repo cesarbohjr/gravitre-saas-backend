@@ -319,9 +319,13 @@ def write_retry_is_safe(exc: BaseException, tool_exc: ToolError | None = None) -
 
 def _invoke_attempt_budget(ctx: ToolContext, action: str) -> int:
     """Autonomous side effects have no automatic provider resend allowance."""
+    # Census reads own a fixed governed request budget; writes sealed for
+    # replay or autonomous dispatch must never acquire a resend allowance.
     if action == "hubspot.contacts.search" and getattr(ctx, "planning_contact_census", None) is not None:
         return 1
-    if _is_write_invoke(action) and (getattr(ctx, "autonomous_write_guarded", False) or getattr(ctx, "write_idempotency_required", False)):
+    if _is_write_invoke(action) and (
+        getattr(ctx, "autonomous_write_guarded", False) or getattr(ctx, "write_idempotency_required", False)
+    ):
         return 1
     return _MAX_RETRIES + 1
 

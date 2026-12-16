@@ -418,10 +418,12 @@ def _update_conversation_after_verification(
     client: Any,
     org_id: str,
     conversation_id: str | None,
+    run_id: str,
     invoke_action: str,
     provider_record: str | None,
     terminal: str,
     verification: dict[str, Any],
+    summary: str,
 ) -> None:
     """Carry a background read-back result into the conversation (never raises).
 
@@ -439,9 +441,11 @@ def _update_conversation_after_verification(
             return background_verification_patch(
                 state,
                 invoke_action=invoke_action,
+                run_id=run_id,
                 provider_record=provider_record,
                 terminal=terminal,
                 verification=verification,
+                summary=summary,
             )
 
         service = get_conversation_state_service()
@@ -483,6 +487,50 @@ def _verification_terminal_status(*, verified: bool, effect: str | None, detail:
     if normalized_effect == "unknown":
         return "failed"
     return "verification_inconclusive"
+
+
+def project_committed_chat_run(
+    *, client: Any, org_id: str, run_id: str, invoke_action: str,
+    conversation_id: str | None = None, row: dict[str, Any] | None = None,
+) -> None:
+    """Project only first-committed, scope-bound readback; never run a provider.
+
+    Called by both the verifier and the initial session writer, so their
+    ordering cannot strand an already acknowledged run in VERIFYING.
+    """
+    from app.services.outcome_verification import evidence_is_verified
+
+    try:
+        if row is None:
+            rows = (client.table("workflow_runs").select("status, triggered_by, parameters")
+                    .eq("id", run_id).eq("org_id", org_id).limit(1).execute().data)
+            if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+                return
+            row = rows[0]
+        params = row.get("parameters")
+        terminal = row.get("status")
+        if not isinstance(params, dict) or terminal not in {"completed", "failed", "verification_inconclusive"}:
+            return
+        bound_conversation = params.get("conversation_id")
+        proof = params.get("verification")
+        if (params.get("verification_owns_terminal") is not True
+                or params.get("terminal_outcome_version") != 2
+                or params.get("invoke_action") != invoke_action
+                or not bound_conversation or (conversation_id and bound_conversation != conversation_id)
+                or not params.get("outcome_actor_id") or params.get("outcome_actor_id") != row.get("triggered_by")
+                or not isinstance(proof, dict)
+                or (terminal == "completed" and not evidence_is_verified(proof))):
+            return
+        output = params.get("verified_output") if isinstance(params.get("verified_output"), dict) else {}
+        _update_conversation_after_verification(
+            client=client, org_id=org_id, conversation_id=bound_conversation, run_id=run_id,
+            invoke_action=invoke_action,
+            provider_record=str(proof.get("entity_id") or params.get("provider_record_id") or "").strip() or None,
+            terminal=terminal, verification=proof,
+            summary=str(output.get("summary") or params.get("summary") or ""),
+        )
+    except Exception:
+        logger.warning("committed_chat_run_projection_unavailable run_id=%s", run_id)
 
 
 def _finalize_verified_write_run(
@@ -532,7 +580,8 @@ def _finalize_verified_write_run(
                     "action_args", "outcome_effect", "verification",
                 ) if key in params},
             )
-            return
+        project_committed_chat_run(client=client, org_id=org_id, run_id=run_id,
+                                   invoke_action=invoke_action, row=data)
         logger.info(
             "write_verify_terminal_skip run_id=%s action=%s current_status=%s",
             run_id,
@@ -605,17 +654,7 @@ def _finalize_verified_write_run(
             },
         )
 
-        _update_conversation_after_verification(
-            client=client,
-            org_id=org_id,
-            conversation_id=str(params.get("conversation_id") or "").strip() or None,
-            invoke_action=invoke_action,
-            provider_record=str(
-                verification.get("entity_id") or params.get("provider_record_id") or ""
-            ).strip() or None,
-            terminal=terminal,
-            verification=verification_payload,
-        )
+
 
     if not owns_terminal:
         logger.info(
@@ -643,7 +682,7 @@ def _finalize_verified_write_run(
         body = f"{label} was accepted by the provider, but Gravitre could not independently verify the final source state."
         error_summary = detail or "Source-of-record verification was inconclusive."
 
-    finalize_execution_outcome(
+    settled = finalize_execution_outcome(
         client,
         org_id=org_id,
         status=terminal,
@@ -672,18 +711,12 @@ def _finalize_verified_write_run(
             "provider_acceptance_is_terminal_success": False,
         },
     )
-    if atomic_chat:
-        _update_conversation_after_verification(
-            client=client,
-            org_id=org_id,
-            conversation_id=str(params.get("conversation_id") or "").strip() or None,
-            invoke_action=invoke_action,
-            provider_record=str(
-                verification.get("entity_id") or params.get("provider_record_id") or ""
-            ).strip() or None,
-            terminal=terminal,
-            verification=verification_payload,
-        )
+    if (settled.run_id == run_id and settled.status == terminal
+            and settled.fanout.get("run_persisted") is True
+            and not settled.fanout.get("terminal_conflict")
+            and not settled.fanout.get("persistence_failed")):
+        project_committed_chat_run(client=client, org_id=org_id, run_id=run_id,
+                                   invoke_action=invoke_action)
 
 
 
