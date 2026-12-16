@@ -319,7 +319,7 @@ def write_retry_is_safe(exc: BaseException, tool_exc: ToolError | None = None) -
 
 def _invoke_attempt_budget(ctx: ToolContext, action: str) -> int:
     """Autonomous side effects have no automatic provider resend allowance."""
-    if _is_write_invoke(action) and getattr(ctx, "autonomous_write_guarded", False):
+    if _is_write_invoke(action) and (getattr(ctx, "autonomous_write_guarded", False) or getattr(ctx, "write_idempotency_required", False)):
         return 1
     return _MAX_RETRIES + 1
 
@@ -5111,6 +5111,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     """Invoke a registered connector tool with audit, rate limits, retries, and agent permissions."""
     from dataclasses import replace
 
+    if getattr(ctx, "write_idempotency_required", False) and not _is_write_invoke(action):
+        raise ToolValidationError("Queue-approved action must be classified as a write", code="WRITE_LEDGER_CLASSIFICATION_REQUIRED")
     params = dict(params or {})
     from app.connectors.action_catalog.f1_write_slice import is_f1_write_action
     from app.services.write_preflight import enforce_invoke_write_preflight
@@ -5305,6 +5307,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     elif is_f1_write_action(action):
         params = enforce_invoke_write_preflight(ctx, action, params)
 
+    if getattr(ctx, "write_idempotency_required", False) and not _is_write_invoke(action):
+        raise ToolValidationError("Queue-approved action must be classified as a write", code="WRITE_LEDGER_CLASSIFICATION_REQUIRED")
     executor = _resolve_tool_executor(action, ctx)
     if not executor:
         raise ToolNotFoundError(f"Unknown tool action: {action}")
@@ -5424,7 +5428,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         raise ToolValidationError("Prepared Objective requires observed step lineage", code="prepared_lineage_required")
     run_dispatch_committed = False
     idempotency_enabled = run_dispatch_required or (
-        _is_write_invoke(action) and bool(getattr(ctx.settings, "write_invoke_idempotency_enabled", False))
+        _is_write_invoke(action) and (getattr(ctx, "write_idempotency_required", False) or bool(getattr(ctx.settings, "write_invoke_idempotency_enabled", False)))
     )
     if idempotency_enabled:
         from app.services.write_invoke_idempotency import (
@@ -5746,17 +5750,27 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 result = _finalize_dispatched_write(
                     ctx, action, result, key=write_idempotency_key, token=write_claim_token, connector_id=cid,
                 )
-            elif result.success and write_idempotency_key and idempotency_enabled:
+            elif write_idempotency_key and idempotency_enabled and (
+                result.success or getattr(ctx, "write_idempotency_required", False)
+            ):
                 from app.services.write_invoke_idempotency import finalize_write_invoke
 
-                finalize_write_invoke(
+                final = finalize_write_invoke(
                     ctx.client,
                     org_id=ctx.org_id,
                     idempotency_key=write_idempotency_key,
                     claim_token=write_claim_token,
-                    status="completed",
-                    result=result,
+                    status="completed" if result.success else "uncertain",
+                    result=result if result.success else None,
                 )
+                if getattr(ctx, "write_idempotency_required", False) and (
+                    not result.success or final.outcome != "finalized"
+                ):
+                    result = NormalizedResult(
+                        success=False, action=action, connector_id=result.connector_id or cid,
+                        error_code="outcome_uncertain",
+                        error_message="Provider outcome or durable receipt is unconfirmed. Reconcile before retry.",
+                    )
             try:
                 from app.services.post_publish_marketing_metrics_service import (
                     maybe_record_post_publish_marketing_baseline,
@@ -5852,7 +5866,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             org_id=ctx.org_id,
             idempotency_key=write_idempotency_key,
             claim_token=write_claim_token,
-            status="uncertain" if isinstance(last_error, ToolOutcomeUncertainError) else "failed",
+            status="uncertain" if (isinstance(last_error, ToolOutcomeUncertainError) or getattr(ctx, "write_idempotency_required", False)) else "failed",
         )
 
     finish_write_effect(

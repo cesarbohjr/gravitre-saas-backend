@@ -121,3 +121,15 @@ async def test_prepare_turn_sets_awaiting_params_meta_intent():
     )
     assert interp.awaiting_params is True
     assert interp.awaiting_params_intent == "meta_clarify"
+
+
+def test_cleanup_retains_completed_connector_write_receipt():
+    from app.services.conversation_turn_controller import terminal_task_cleanup
+    pending = {
+        "status": "completed", "type": "connector_action",
+        "params": {"kind": "write"}, "result": {"success": True, "entity_id": "receipt"},
+    }
+    patch = terminal_task_cleanup({"pending_task": pending})
+    assert "pending_task" not in patch
+    assert patch["current_plan"] is None
+    assert terminal_task_cleanup({"pending_task": {**pending, "status": "cancelled"}})["pending_task"] is None

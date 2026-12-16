@@ -451,26 +451,13 @@ async def test_cas_second_claim_fails() -> None:
         }
     }
 
-    class _Rpc:
-        def __init__(self) -> None:
-            self.calls = 0
+    # Exercise the actual revision/status predicates instead of an RPC stub:
+    # the legacy RPC does not protect the approved draft revision.
+    from tests.services.fake_supabase_db import FakeSupabaseDB
 
-        def rpc(self, *args, **kwargs):
-            self.calls += 1
-            chain = MagicMock()
-            if self.calls == 1:
-                chain.execute.return_value = MagicMock(data={"pending_task": {"status": "executing"}})
-            else:
-                chain.execute.return_value = MagicMock(data=None)
-            return chain
-
-        def table(self, *args, **kwargs):
-            raise AssertionError("filtered update should not run when rpc returns")
-
-    db = _Rpc()
+    db = FakeSupabaseDB()
+    db.tables["conversations"] = [{"id": "c1", "org_id": "o1", "task_state": state}]
     svc._client = lambda client=None: db
-    # The claim reads state under the save lock, off the event loop.
-    svc._read_task_state_sync = lambda *_a, **_k: deepcopy(state)
     first = await svc.compare_and_set_pending_status(
         "c1",
         "o1",
@@ -487,7 +474,10 @@ async def test_cas_second_claim_fails() -> None:
     )
     assert first is True
     assert second is False
-    assert db.calls == 2
+    stored = db.tables["conversations"][0]["task_state"]
+    assert stored["pending_task"]["execution_claim_id"] == "a"
+    assert stored["task_revision"] == 1
+    assert len(db.writes) == 1
 
 
 @pytest.mark.asyncio

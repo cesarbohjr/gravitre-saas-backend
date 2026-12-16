@@ -96,3 +96,79 @@ async def test_revision_conflict_reloads_and_preserves_other_replica_patch(mock_
     assert db.state["other_replica"] == "preserved"
     assert db.state["task_revision"] == 8
     assert db.state["clarified_params"] == {"a": 1, "b": 2}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("race", ["unrelated", "draft", "plan", "ambiguous", "before_read"])
+async def test_claim_fences_concurrent_authority(mock_settings, race):
+    from copy import deepcopy
+    from tests.services.fake_supabase_db import FakeSupabaseDB, _Query as Query
+
+    pending = {"status": "awaiting_confirm", "actor_id": "u1", "params": {"args": {"name": "first"}}}
+
+    class RacingQuery(Query):
+        def execute(self):
+            if self._op == "update" and not self._db.raced:
+                self._db.raced = True
+                state = self._db.tables["conversations"][0]["task_state"]
+                if race == "ambiguous":
+                    super().execute()
+                    raise ConnectionError("ack lost")
+                if race == "draft":
+                    state["pending_task"] = {**pending, "params": {"args": {"name": "changed"}}}
+                if race == "plan":
+                    state["execution_plan"] = {"terminal_status": "cancelled"}
+                state.update(task_revision=9, topic="committed")
+            return super().execute()
+
+    class RacingDB(FakeSupabaseDB):
+        raced = False
+        def table(self, name):
+            return RacingQuery(self, name)
+
+    db = RacingDB()
+    db.tables["conversations"] = [
+        {"id": "c1", "org_id": "o1", "task_state": {"task_revision": 8, "pending_task": deepcopy(pending)}},
+        {"id": "c1", "org_id": "other", "task_state": {"task_revision": 1}},
+    ]
+    if race == "before_read":
+        db.tables["conversations"][0]["task_state"]["pending_task"]["params"] = {"args": {"name": "changed"}}
+    claimed = await ConversationStateService(mock_settings).compare_and_set_pending_status(
+        "c1", "o1", expected_status="awaiting_confirm", actor_id="u1",
+        expected_pending=pending, client=db,
+        updates={"pending_task": {**pending, "status": "executing", "execution_claim_id": "claim"}},
+    )
+    stored = db.tables["conversations"][0]["task_state"]
+    assert claimed is (race == "unrelated")
+    assert db.tables["conversations"][1]["task_state"] == {"task_revision": 1}
+    if race == "unrelated":
+        assert stored["topic"] == "committed" and stored["task_revision"] == 10
+        assert stored["pending_task"]["execution_claim_id"] == "claim"
+    elif race == "ambiguous":
+        assert len(db.writes) == 1 and stored["pending_task"]["execution_claim_id"] == "claim"
+    else:
+        assert stored["pending_task"]["status"] == "awaiting_confirm"
+
+
+def test_sync_writer_retries_conflict(mock_settings):
+    from tests.services.fake_supabase_db import FakeSupabaseDB, _Query as Query
+
+    class RaceQuery(Query):
+        def execute(self):
+            if self._op == "update" and not self._db.raced:
+                self._db.raced = True
+                self._db.tables["conversations"][0]["task_state"].update(task_revision=9, topic="new")
+            return super().execute()
+
+    class DB(FakeSupabaseDB):
+        raced = False
+        def table(self, name):
+            return RaceQuery(self, name)
+
+    db = DB()
+    db.tables["conversations"] = [{"id": "c1", "org_id": "o1", "task_state": {"task_revision": 8}}]
+    assert ConversationStateService(mock_settings).apply_task_state_change_sync(
+        "c1", "o1", lambda state: state.update(preferred_connector="gmail"), client=db,
+    )
+    stored = db.tables["conversations"][0]["task_state"]
+    assert (stored["topic"], stored["task_revision"], stored["preferred_connector"]) == ("new", 10, "gmail")

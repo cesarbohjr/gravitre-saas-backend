@@ -91,6 +91,8 @@ class ToolContext:
     capability_id: str | None = None
     cognitive_invoke: bool = False
     autonomous_write_guarded: bool = False
+    # Queue-approved writes must reserve a durable claim even with the feature flag off.
+    write_idempotency_required: bool = False
     # Server-only source constraint for receipt-bound outcome reads.
     expected_measurement_source: dict[str, str] | None = None
 

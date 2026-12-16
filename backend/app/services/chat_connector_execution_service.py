@@ -2050,6 +2050,7 @@ class ChatConnectorExecutionService:
         Module A fanout here — the orchestration run owns the single terminal
         outcome so Runs/Notifications/Audit do not double-write.
         """
+        queue_approval_id = str((approved_params or {}).get("_approval_queue_id") or "").strip()
         ctx = ToolContext(
             settings=self.settings,
             client=client,
@@ -2057,6 +2058,8 @@ class ChatConnectorExecutionService:
             actor_id=user_id,
             environment_name=environment_name,
             conversation_id=conversation_id or None,
+            turn_id=queue_approval_id or None,
+            write_idempotency_required=bool(queue_approval_id and plan.kind == "write"),
         )
         from app.services.approval_action_binding import (
             ApprovalActionMismatchError,
@@ -2209,25 +2212,40 @@ class ChatConnectorExecutionService:
                 ctx = replace(ctx, preflight_result=proof)
                 plan = replace(plan, args=dict(proof.compiled_parameters))
             prior_for_claim = await self._state.get_task_state(
-                conversation_id, org_id, client=client
+                conversation_id, org_id, client=client, **({"strict": True} if queue_approval_id else {})
             )
             # The pending task as this write found it: a different draft by the
             # time the outcome lands is newer work the outcome must not overwrite.
             pending_at_start = (
                 safe_normalize_stored_dict(prior_for_claim, key="pending_task") or None
             )
-            replayed = await self._replay_existing_write_result(
-                prior_for_claim,
-                plan=plan,
-                conversation_id=conversation_id,
-                org_id=org_id,
-                user_id=user_id,
-                client=client,
-                own_terminal_outcome=own_terminal_outcome,
-                classification=classification,
-            )
-            if replayed is not None:
-                return replayed
+            if queue_approval_id:
+                # A queue row may outlive its conversation draft. Never consume
+                # another draft or reuse its same-action receipt as this approval.
+                from app.services.approval_action_binding import digest_plan_args
+
+                latest_params = safe_normalize_stored_dict(pending_at_start or {}, key="params")
+                if (str(latest_params.get("approval_id") or "") != queue_approval_id
+                        or digest_plan_args(latest_params.get("args")) != (approved_params or {}).get("bound_args_digest")
+                        or (pending_at_start or {}).get("status") != "awaiting_admin_approval"):
+                    return ExecutionResult(
+                        success=False, entity_type="connector", entity_id="",
+                        title=plan.label, body="This approval no longer matches the current draft. Nothing was sent.",
+                        integration=plan.integration, error_code="APPROVAL_REVISION_STALE",
+                    )
+            else:
+                replayed = await self._replay_existing_write_result(
+                    prior_for_claim,
+                    plan=plan,
+                    conversation_id=conversation_id,
+                    org_id=org_id,
+                    user_id=user_id,
+                    client=client,
+                    own_terminal_outcome=own_terminal_outcome,
+                    classification=classification,
+                )
+                if replayed is not None:
+                    return replayed
             if plan.kind == "write":
                 from app.services.turn_cancellation import current_turn_cancelled
 
@@ -2890,6 +2908,7 @@ class ChatConnectorExecutionService:
                 updates={"pending_task": claimed},
                 client=client,
                 actor_id=actor_id,
+                expected_pending=pending,
             )
             if not ok:
                 return ExecutionResult(

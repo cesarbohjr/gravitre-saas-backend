@@ -1744,6 +1744,14 @@ class ToolRegistry:
                 "error": f"Backend action not implemented: {action}",
             }
 
+        if getattr(ctx, "write_idempotency_required", False):
+            from app.services.outcome_verification import is_write_action
+
+            if not is_write_action(action):
+                return {"success": False, "tool": telemetry_tool, "action": action,
+                        "error": "Queue-approved action must be classified as a write.",
+                        "error_code": "WRITE_LEDGER_CLASSIFICATION_REQUIRED"}
+
         read_cache_scope = _connector_read_cache_scope(ctx, invoke_params)
         is_connector_read = action not in _NATIVE_ACTIONS and is_read_invoke_action(action)
         if is_connector_read and read_cache_scope is not None:

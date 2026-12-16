@@ -14,7 +14,6 @@ import logging
 import re
 from typing import Any, Mapping, Sequence
 
-from app.core.safe_dict import safe_normalize_stored_dict
 
 logger = logging.getLogger(__name__)
 
@@ -407,21 +406,13 @@ def _persist_voice_expression_sync() -> None:
         # Always use the sync service-role client — request-scoped clients may be
         # async wrappers that silently no-op on .execute().
         sb = get_supabase_client(settings or get_settings())
-        rows = (
-            sb.table("conversations")
-            .select("task_state")
-            .eq("id", conversation_id)
-            .eq("org_id", org_id)
-            .limit(1)
-            .execute()
+        from app.services.conversation_state_service import get_conversation_state_service
+        saved = get_conversation_state_service(settings or get_settings()).apply_task_state_change_sync(
+            conversation_id, org_id,
+            lambda current: current.update({VOICE_EXPRESSION_STATE_KEY: snap}), client=sb,
         )
-        current = {}
-        if rows.data:
-            current = safe_normalize_stored_dict(rows.data[0], key="task_state")
-        current[VOICE_EXPRESSION_STATE_KEY] = snap
-        sb.table("conversations").update({"task_state": current}).eq(
-            "id", conversation_id
-        ).eq("org_id", org_id).execute()
+        if not saved:
+            logger.warning("voice_expression_last revision conflict conversation_id=%s", conversation_id)
     except Exception:  # noqa: BLE001
         logger.warning(
             "voice_expression_last sync persist failed conversation_id=%s",

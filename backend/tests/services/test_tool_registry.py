@@ -235,3 +235,27 @@ def test_list_connected_integrations(monkeypatch: pytest.MonkeyPatch):
     )
     connected = ToolRegistry.list_connected_integrations(MagicMock(), "org-1")
     assert set(connected) == {"github", "hubspot"}
+
+
+@pytest.mark.asyncio
+async def test_queue_write_cannot_use_read_cache_or_dispatch_read(registry, tool_ctx):
+    from dataclasses import replace
+    from app.services.tool_service import invoke_tool
+    from app.services.tool_types import ToolValidationError
+
+    ctx = replace(tool_ctx, write_idempotency_required=True, turn_id="queue-approval")
+    with patch("app.services.tool_service.invoke_tool") as invoke:
+        result = await registry.execute_invoke_action(ctx=ctx, invoke_action="hubspot.contacts.search", args={})
+        assert result["success"] is False
+        assert result["error_code"] == "WRITE_LEDGER_CLASSIFICATION_REQUIRED"
+        invoke.assert_not_called()
+    with pytest.raises(ToolValidationError) as error:
+        invoke_tool(ctx, "hubspot.contacts.search", {})
+    assert error.value.code == "WRITE_LEDGER_CLASSIFICATION_REQUIRED"
+
+
+def test_queue_write_has_one_attempt_even_if_feature_flag_off(tool_ctx):
+    from dataclasses import replace
+    from app.services.tool_service import _invoke_attempt_budget
+    ctx = replace(tool_ctx, write_idempotency_required=True, turn_id="queue-approval")
+    assert _invoke_attempt_budget(ctx, "gmail.messages.send") == 1
