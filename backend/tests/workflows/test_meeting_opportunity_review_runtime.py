@@ -3,6 +3,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+from tests.workflows.terminal_outcome_fixture import acknowledge_test_terminal
+
 import pytest
 
 from app.connectors.hubspot_evidence import stage_catalog
@@ -124,7 +126,7 @@ def run(monkeypatch):
             "try_transition_run": lambda *a, **k: True,
         }.items():
             monkeypatch.setattr(f"{_RUNTIME}.{name}", value)
-        monkeypatch.setattr("app.services.execution_outcome.finalize_execution_outcome", lambda *a, **k: None)
+        monkeypatch.setattr("app.services.execution_outcome.finalize_execution_outcome", acknowledge_test_terminal)
         definition = definition_with_sequential_graph(PLAY["workflow_steps"])
         nodes = _overlay_step_bindings_onto_graph_nodes(definition["graph"]["nodes"], definition["steps"])
         status, _, errors, _ = execute_workflow_graph(
