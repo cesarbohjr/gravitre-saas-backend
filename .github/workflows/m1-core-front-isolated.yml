@@ -9,8 +9,8 @@ concurrency:
   group: m1-core-front-isolated
   cancel-in-progress: false
 env:
-  M1_CANDIDATE: c447675b816b1aa6c8fa766f5431c315829403a0
-  M1_TREE: abbbd54eec8bf05e23d8b5aaea1ebf8a901500c2
+  M1_CANDIDATE: ed2551c89fe7cf5b456190c57f99365a944a8523
+  M1_TREE: 2b07a880f936ec7646e7663f688580d793399e79
 jobs:
   core-postgres:
     runs-on: ubuntu-24.04
@@ -114,6 +114,7 @@ jobs:
           set -euo pipefail
           pnpm exec vitest run \
             __tests__/lib/f01-governed-write-completion.test.ts \
+            __tests__/goals/objective-goal-page.test.tsx \
             __tests__/cross-client/shared-stage-consumers.test.ts \
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/m1-front-result.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
