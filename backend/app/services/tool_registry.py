@@ -1998,7 +1998,7 @@ class ToolRegistry:
 
 
 _tool_registry_singleton: ToolRegistry | None = None
-_tool_registry_fingerprint: tuple[object, int, int] | None = None
+_tool_registry_fingerprint: tuple[object, frozenset[str], frozenset[str]] | None = None
 
 
 def get_tool_registry() -> ToolRegistry:
