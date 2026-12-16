@@ -15,7 +15,6 @@ from sklearn.metrics import accuracy_score, mean_absolute_error, roc_auc_score, 
 
 from app.config import Settings, get_settings
 from app.ml.base import BaseMLModel, ModelMetrics, ModelStatus, ModelType
-from app.workflows.repository import get_supabase_client
 
 MIN_SLA_TICKET_SAMPLES = 60
 MIN_DEAL_LOSS_LABELS = 25
@@ -255,101 +254,80 @@ class CapacityForecaster(BaseMLModel):
     catalog_status = ModelStatus.TRAINED
     advisory_only = True
     MIN_TRAINING_EXAMPLES = MIN_CAPACITY_SERIES
+    ARTIFACT_VERSION = 2
 
     def __init__(self) -> None:
         self._series: list[float] = []
+        self._last_day = None
+        self._validation_mae = None
         self._fitted = False
 
-    async def train(
-        self,
-        X: np.ndarray | list[dict],
-        y: np.ndarray | list[float] | None = None,
-        *,
-        time_series: list[dict] | None = None,
-        **kwargs: Any,
-    ) -> ModelMetrics:
-        _ = kwargs
-        rows = time_series or (list(X) if isinstance(X, list) else [])
-        values = [float(r.get("value", r.get("metric_value", r.get("after_value", 0)))) for r in rows if r]
-        if y is not None and not values:
-            values = [float(v) for v in y]
-        if len(values) < self.MIN_TRAINING_EXAMPLES:
-            raise ValueError(f"Need at least {self.MIN_TRAINING_EXAMPLES} observations, got {len(values)}")
-        self._series = values
-        self._fitted = True
-        holdout = max(3, len(values) // 5)
-        train_vals = values[:-holdout]
-        test_vals = values[-holdout:]
-        baseline = sum(train_vals) / len(train_vals)
-        mae = mean_absolute_error(test_vals, [baseline] * len(test_vals))
-        return ModelMetrics(
-            mae=mae,
-            training_samples=len(train_vals),
-            validation_samples=len(test_vals),
-        )
+    @staticmethod
+    def _forecast(values: list[float], horizon: int) -> list[float]:
+        recent = values[-7:]
+        trend = (recent[-1] - recent[0]) / max(len(recent) - 1, 1)
+        return [max(0.0, recent[-1] + trend * day) for day in range(1, horizon + 1)]
 
-    async def predict(
-        self,
-        X: np.ndarray | list[dict],
-        return_probabilities: bool = False,
-        **kwargs: Any,
-    ) -> tuple[list[Any], list[dict[str, float]] | None]:
-        _ = X, return_probabilities, kwargs
-        structured = await self.predict_structured(**kwargs)
-        return [structured], None
+    async def train(self, X, y=None, *, time_series=None, **kwargs: Any) -> ModelMetrics:
+        from datetime import date, datetime, timedelta, timezone
+        from app.ml.capacity_series import valid_volume
+
+        rows = time_series if time_series is not None else X
+        if not isinstance(rows, list) or len(rows) < self.MIN_TRAINING_EXAMPLES or len(rows)>90:
+            raise ValueError("Need at least 21 and at most 90 consecutive daily observations")
+        if any(not isinstance(r,dict) or not isinstance(r.get("date"),str) or not valid_volume(r.get("value")) for r in rows):
+            raise ValueError("Explicit nonnegative daily ticket counts required")
+        days = [date.fromisoformat(r["date"]) for r in rows]
+        if any(b-a != timedelta(days=1) for a,b in zip(days,days[1:])) or days[-1]!=datetime.now(timezone.utc).date()-timedelta(days=1):
+            raise ValueError("Fresh, contiguous completed UTC dates required")
+        values = [float(r["value"]) for r in rows]
+        holdout = max(3, len(values)//5)
+        split = len(values)-holdout
+        # Walk-forward one-day evaluation uses only values available before the target day.
+        predictions = [self._forecast(values[:i],1)[0] for i in range(split,len(values))]
+        mae = float(mean_absolute_error(values[split:], predictions))
+        naive_mae = float(mean_absolute_error(values[split:],values[split-1:-1]))
+        self._series, self._last_day, self._validation_mae, self._fitted = values, days[-1], mae, True
+        return ModelMetrics(mae=mae, training_samples=split, validation_samples=holdout,
+                            custom_metrics={"one_day_naive_mae":naive_mae,"evaluation":"rolling_origin_one_day"})
+
+    async def predict(self, X, return_probabilities=False, **kwargs: Any):
+        return [await self.predict_structured(**kwargs)], None
 
     async def predict_structured(self, **kwargs: Any) -> dict[str, Any]:
-        org_id = str(kwargs.get("org_id") or "")
-        settings = kwargs.get("settings") or get_settings()
-        horizon = int(kwargs.get("horizon_days") or 7)
-        if not self._fitted or not self._series:
-            count = await self._count_capacity_series(org_id, settings) if org_id else 0
-            return {
-                "status": "not_trained",
-                "model": "capacity_forecaster",
-                "data_gate": {
-                    "current": count,
-                    "required": MIN_CAPACITY_SERIES,
-                    "met": count >= MIN_CAPACITY_SERIES,
-                },
-                "reason": f"Train after {MIN_CAPACITY_SERIES}+ daily capacity observations exist.",
-                "advisory_only": True,
-            }
-        recent = self._series[-7:] if len(self._series) >= 7 else self._series
-        baseline = sum(recent) / len(recent)
-        trend = (recent[-1] - recent[0]) / max(len(recent) - 1, 1)
-        forecast = [max(0.0, baseline + trend * day) for day in range(1, horizon + 1)]
-        return {
-            "status": "ok",
-            "model": "capacity_forecaster",
-            "forecast_values": [round(v, 2) for v in forecast],
-            "baseline_daily_volume": round(baseline, 2),
-            "confidence_interval": {
-                "low": round(baseline * 0.85, 2),
-                "high": round(baseline * 1.15, 2),
-            },
-            "risk_score": round(min(1.0, max(forecast) / max(baseline, 1.0) - 1.0), 4),
-            "advisory_only": True,
-        }
-
-    async def _count_capacity_series(self, org_id: str, settings: Settings) -> int:
-        client = get_supabase_client(settings)
-        try:
-            resp = (
-                client.table("agent_action_outcomes")
-                .select("id", count="exact")
-                .eq("org_id", org_id)
-                .eq("metric_name", "ticket_volume")
-                .execute()
-            )
-            return int(resp.count or 0)
-        except Exception:  # noqa: BLE001
-            return 0
+        from datetime import datetime, timedelta, timezone
+        horizon = kwargs.get("horizon_days",7)
+        if type(horizon) is not int or not 1<=horizon<=30:
+            raise ValueError("Forecast horizon must be 1–30 days")
+        if not self._fitted or self._last_day != datetime.now(timezone.utc).date()-timedelta(days=1):
+            return {"status":"not_trained" if not self._fitted else "not_available", "model":"capacity_forecaster",
+                    "reason":"fresh_dated_artifact_required", "advisory_only":True}
+        baseline = sum(self._series[-7:])/7
+        forecast = self._forecast(self._series,horizon)
+        return {"status":"ok","model":"capacity_forecaster","forecast_values":[round(v,2) for v in forecast],
+                "forecast_dates":[(self._last_day+timedelta(days=i)).isoformat() for i in range(1,horizon+1)],
+                "baseline_daily_volume":round(baseline,2),"sample_days":len(self._series),
+                "one_day_validation_mae":round(self._validation_mae,4),
+                "demand_growth_ratio":round(max(forecast)/baseline-1,4) if baseline>0 else None,
+                "estimate_method":"recent_elapsed_day_trend", "advisory_only":True,
+                "scope_note":"Ticket volume estimate, not a capacity breach probability or confidence interval."}
 
     def save(self) -> bytes:
-        return pickle.dumps({"series": self._series, "fitted": self._fitted})
+        return pickle.dumps({"version":self.ARTIFACT_VERSION,"series":self._series,"last_day":self._last_day.isoformat(),
+                             "validation_mae":self._validation_mae})
 
     def load(self, data: bytes) -> None:
-        loaded = pickle.loads(data)
-        self._series = loaded.get("series", [])
-        self._fitted = bool(loaded.get("fitted"))
+        from datetime import date, datetime, timedelta, timezone
+        from app.ml.capacity_series import valid_volume
+        from math import isfinite
+        loaded=pickle.loads(data)
+        if not isinstance(loaded,dict) or loaded.get("version")!=self.ARTIFACT_VERSION:
+            raise ValueError("Legacy undated capacity artifact requires retraining")
+        series=loaded.get("series")
+        error=loaded.get("validation_mae")
+        last=date.fromisoformat(loaded["last_day"])
+        if (not isinstance(series,list) or not self.MIN_TRAINING_EXAMPLES<=len(series)<=90
+            or any(not valid_volume(v) for v in series) or type(error) not in (float,int) or not isfinite(error) or error<0
+            or last!=datetime.now(timezone.utc).date()-timedelta(days=1)):
+            raise ValueError("Invalid or stale capacity artifact")
+        self._series,self._last_day,self._validation_mae,self._fitted=series,last,float(error),True

@@ -172,8 +172,8 @@ class BusinessSignalsEngine:
             for model_name, payload in (domain_predictions.get("predictions") or {}).items():
                 if payload.get("status") != "ok":
                     continue
-                risk = float(payload.get("risk_score") or 0.0)
-                if risk < 0.55:
+                risk = payload.get("risk_score")
+                if isinstance(risk,bool) or not isinstance(risk,(int,float)) or not 0.55<=risk<=1:
                     continue
                 prediction = payload.get("prediction") or {}
                 signals.append(
@@ -181,7 +181,7 @@ class BusinessSignalsEngine:
                         {
                             "title": f"{domain.title()} risk — {model_name}",
                             "summary": str(prediction.get("summary") or prediction.get("headline") or model_name),
-                            "confidence": risk,
+                            "risk_score": risk,
                             "estimated_impact": "high" if risk >= 0.75 else "medium",
                         },
                         source="predictive_operations",
@@ -197,7 +197,7 @@ class BusinessSignalsEngine:
                     {
                         "title": f"Early warning: {alert.get('model')}",
                         "summary": f"{alert.get('domain')} domain risk score {alert.get('riskScore')}",
-                        "confidence": alert.get("riskScore"),
+                        "risk_score": alert.get("riskScore"),
                         "estimated_impact": "high",
                     },
                     source="predictive_operations",
@@ -403,7 +403,7 @@ class BusinessSignalsEngine:
     @staticmethod
     def _normalize_signal(raw: dict[str, Any], *, source: str, signal_type: str) -> dict[str, Any]:
         raw_conf = raw.get("confidence")
-        if raw_conf is None:
+        if raw_conf is None and source != "predictive_operations":
             raw_conf = raw.get("risk_score")
         if raw_conf is None:
             labeled = label_confidence(None, source=CONFIDENCE_SOURCE_INSUFFICIENT)
@@ -418,6 +418,7 @@ class BusinessSignalsEngine:
             "title": str(raw.get("title") or raw.get("summary") or "Business signal")[:200],
             "summary": str(raw.get("summary") or raw.get("description") or raw.get("title") or "")[:500],
             **labeled,
+            **({"risk_score":raw["risk_score"]} if source=="predictive_operations" and isinstance(raw.get("risk_score"),(int,float)) and not isinstance(raw.get("risk_score"),bool) and 0<=raw["risk_score"]<=1 else {}),
             "estimated_impact": raw.get("estimated_impact") or raw.get("estimatedImpact"),
             "source": source,
             "signal_type": signal_type,

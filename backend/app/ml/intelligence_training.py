@@ -890,25 +890,15 @@ async def train_capacity_forecaster(
     client: Any | None = None,
 ) -> dict[str, Any]:
     from app.ml.predictive_ops_models import CapacityForecaster
+    from app.ml.capacity_series import load_daily_capacity_series
+    from app.ml.training_consent import training_is_approved
+    from app.core.io_pool import run_io
 
     active = settings or get_settings()
+    if not await training_is_approved(org_id, "capacity_forecaster", active):
+        return {"trained": False, "reason": "training_permission_inactive"}
     db = client or get_supabase_client(active)
-    rows = (
-        db.table("agent_action_outcomes")
-        .select("metric_value_after, measured_at")
-        .eq("org_id", org_id)
-        .eq("metric_name", "ticket_volume")
-        .not_.is_("measured_at", "null")
-        .order("measured_at")
-        .execute()
-        .data
-        or []
-    )
-    series = [
-        {"value": float(row["metric_value_after"])}
-        for row in rows
-        if row.get("metric_value_after") is not None
-    ]
+    series = await run_io(load_daily_capacity_series, db, org_id)
     forecaster = CapacityForecaster()
     if len(series) < forecaster.MIN_TRAINING_EXAMPLES:
         return {
@@ -918,6 +908,11 @@ async def train_capacity_forecaster(
             "required": forecaster.MIN_TRAINING_EXAMPLES,
         }
     metrics = await forecaster.train([], time_series=series)
+    if metrics.mae > metrics.custom_metrics["one_day_naive_mae"]:
+        return {"trained": False, "reason": "not_better_than_naive", "training_examples":len(series),
+                "validation_mae":metrics.mae, "naive_mae":metrics.custom_metrics["one_day_naive_mae"]}
+    if not await training_is_approved(org_id, "capacity_forecaster", active):
+        return {"trained": False, "reason": "training_permission_inactive"}
     registration = await register_trained_artifact_detailed(
         org_id,
         name=CATALOG_MODEL_NAMES["capacity_forecaster"],

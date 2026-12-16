@@ -236,7 +236,8 @@ async def test_revenue_trainer_selects_only_real_columns():
 @pytest.mark.asyncio
 async def test_capacity_trainer_selects_only_real_columns():
     client = _Client([{"metric_value_after": 5.0, "measured_at": "2026-10-01"}])
-    result = await it.train_capacity_forecaster("org-1", settings=MagicMock(), client=client)
+    with patch("app.ml.training_consent.training_is_approved", AsyncMock(return_value=True)):
+        result = await it.train_capacity_forecaster("org-1", settings=MagicMock(), client=client)
     assert result["trained"] is False
     assert result["reason"] == "insufficient_data"
     for entry in client.log:

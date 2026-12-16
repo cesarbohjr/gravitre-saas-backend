@@ -131,7 +131,7 @@ GRAVITRE_ML_CATALOG: dict[str, dict[str, Any]] = {
     "capacity_forecaster": {
         "status": ModelStatus.TRAINED,
         "use_cases": ["support_capacity_forecasting"],
-        "activation": "21+ daily ticket volume observations",
+        "activation": "21+ consecutive completed UTC days of organization-level ticket volume, ending yesterday; same-org nonconflicting observations; temporal evaluation against naive baseline",
         "fallback": "business_digital_twin support_capacity domain",
         "advisory_only": True,
     },
@@ -326,14 +326,12 @@ def _count_org_data_points(org_id: str, model_name: str, settings: Settings) -> 
             counts["provenance_bearing_bound_candidates"] = len(records)
             activation = {"min_bound_records": {"sla_breach_predictor": 60, "deal_loss_scorer": 25, "meta_learning": 20}.get(model_name, 100)}
         elif model_name == "capacity_forecaster":
-            rows = (
-                client.table("agent_action_outcomes")
-                .select("id", count="exact")
-                .eq("org_id", org_id)
-                .eq("metric_name", "ticket_volume")
-                .execute()
-            )
-            counts["capacity_observations"] = int(rows.count or 0)
+            from app.ml.capacity_series import load_daily_capacity_series
+            from app.ml.training_consent import load_training_consents, consent_is_approved
+            activation = {"consecutive_daily_observations": 21}
+            if consent_is_approved(load_training_consents(org_id, settings), model_name):
+                counts["capacity_observations"] = len(load_daily_capacity_series(client, org_id))
+
 
     except Exception as exc:  # noqa: BLE001
         logger.debug(
@@ -371,6 +369,12 @@ async def get_org_model_status(org_id: str, model_name: str, *, settings: Settin
         "live_inference_path": "heuristic" if status == ModelStatus.TRAINED else status.value,
         "runtime_status": "heuristic" if status == ModelStatus.TRAINED else status.value,
     }
+    if model_name == "capacity_forecaster":
+        from app.ml.training_consent import training_is_approved
+        if not await training_is_approved(org_id, model_name, active):
+            payload.update({"runtime_status":"dormant","live_inference_path":"training_permission_inactive",
+                            "reason":"training_permission_inactive"})
+            return payload
     if status == ModelStatus.TRAINED or model_name in ARTIFACT_ADVANCED_MODELS:
         payload.update(await run_io(_count_org_data_points, org_id, model_name, active))
         data_counts = payload.get("data_counts") if isinstance(payload.get("data_counts"), dict) else {}

@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import get_org_context, require_admin, require_org_member
+from app.auth.dependencies import get_environment_context, get_org_context, require_admin, require_org_member
 from app.config import Settings, get_settings
 from app.services.knowledge_intelligence_service import load_admin_intelligence_snapshot
 from app.services.response_evaluation_service import load_admin_response_evaluations
@@ -511,6 +511,18 @@ async def get_predictive_ops_domain(
     from app.services.predictive_operations_engine import get_predictive_operations_engine
 
     return await get_predictive_operations_engine(settings).run_domain_predictions(org_id, domain)
+
+
+@router.get("/predictive-ops/resource-plan")
+async def get_operational_resource_plan(
+    admin: Annotated[tuple, Depends(require_admin)],
+    environment: Annotated[str, Depends(get_environment_context)],
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    from app.services.predictive_operations_engine import get_predictive_operations_engine
+
+    _user, org_id = admin
+    return await get_predictive_operations_engine(settings).operational_resource_plan(org_id, environment)
 
 
 @router.get("/learning/bandit-status")

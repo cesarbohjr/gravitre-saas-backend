@@ -101,6 +101,8 @@ class PredictiveOperationsEngine:
             return await self._predict_workflow_runs(org_id, model_name)
 
         payload = await get_org_model_status(org_id, model_name, settings=self.settings)
+        if payload.get("runtime_status") == "dormant":
+            return {"status":"dormant","model":model_name,"reason":"training_permission_inactive","advisory_only":True}
         if payload.get("catalog_status") != ModelStatus.TRAINED.value:
             raise ModelNotTrainedError(model_name)
 
@@ -151,8 +153,8 @@ class PredictiveOperationsEngine:
             raise ModelNotTrainedError(model_name)
 
         risk_score = structured.get("risk_score")
-        if risk_score is None:
-            risk_score = structured.get("confidence")
+        if isinstance(risk_score, bool) or not isinstance(risk_score, (int, float)) or not 0 <= risk_score <= 1:
+            risk_score = None
         return {
             "status": "ok",
             "model": model_name,
@@ -221,6 +223,18 @@ class PredictiveOperationsEngine:
             "scope_note": SCOPE_NOTE,
         }
 
+    async def operational_resource_plan(self, org_id: str, environment: str) -> dict[str, Any]:
+        """Deterministic operational telemetry, separate from consent-bound ML inference."""
+        from app.core.io_pool import run_io
+        from app.workflows.repository import get_supabase_client
+        from app.services.operational_resource_forecast import operational_resource_plan
+
+        try:
+            return await run_io(lambda: operational_resource_plan(get_supabase_client(self.settings), org_id, environment))
+        except Exception:
+            logger.warning("operational_resource_plan_unavailable org_id=%s", org_id)
+            return {"status": "unavailable", "advisory_only": True, "environment": environment}
+
     async def generate_early_warning_alerts(
         self,
         org_id: str,
@@ -249,9 +263,9 @@ class PredictiveOperationsEngine:
                 if payload.get("status") != "ok":
                     continue
                 risk = payload.get("risk_score")
-                if risk is None:
+                if isinstance(risk,bool) or not isinstance(risk,(int,float)) or not 0<=risk<=1:
                     continue
-                if float(risk) >= self.RISK_THRESHOLD:
+                if risk >= self.RISK_THRESHOLD:
                     out.append(
                         {
                             "domain": domain,

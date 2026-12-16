@@ -255,11 +255,29 @@ def dispatch_single_schedule(
         return {"schedule_id": schedule_id, "status": "deferred", "reason": "dispatch_unconfirmed", "window": window_key}
 
 
-def _fair_order(due: list[dict[str, Any]]):
+def _fair_order(due: list[dict[str, Any]], *, client: Any = None, now: datetime | None = None):
     """Oldest window first per tenant, one tenant per round."""
     groups = defaultdict(deque)
     for row in sorted(due, key=lambda r: (str(r["next_run_at"]), str(r["id"]))):
         groups[str(row["org_id"])].append(row)
+    if client is not None and now is not None:
+        from app.services.operational_resource_forecast import adaptive_order, load_duration_estimates, scheduler_priorities
+
+        for tenant, queue in groups.items():
+            if len(queue) < 2:
+                continue
+            try:
+                priorities = scheduler_priorities(client, tenant)
+                if priorities is None:
+                    continue
+                estimates = {}
+                for env in {str(row["environment"]) for row in queue}:
+                    for workflow, estimate in load_duration_estimates(client, tenant, env, now).items():
+                        estimates[(env, workflow)] = estimate
+                groups[tenant] = deque(adaptive_order(list(queue), priorities, estimates, now))
+            except Exception:
+                # Operational estimates are never required for execution authority.
+                logger.warning("adaptive_schedule_order_unavailable org_id=%s", tenant)
     while groups:
         for tenant in list(groups):
             yield groups[tenant].popleft()
@@ -287,7 +305,7 @@ def dispatch_due_workflow_schedules(
         environment_name=environment_name,
     )
     outcomes: list[dict[str, Any]] = []
-    for schedule in _fair_order(due):
+    for schedule in _fair_order(due, client=client, now=now):
         try:
             outcomes.append(dispatch_single_schedule(client, settings, schedule, actor_id=actor_id, now=now))
         except Exception as exc:
