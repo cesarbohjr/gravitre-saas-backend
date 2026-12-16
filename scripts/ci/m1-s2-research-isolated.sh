@@ -649,7 +649,7 @@ registered_run_id, _ = eligible[0]
         'if (r.get("id") == registered_run_id and r.get("status") == kind and r.get("id") not in since_ids')
     paired_tail = replace_once(paired_tail,
         '    summary = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=at)',
-        '''    from registered_measurement import closed_loop_checks, measurement_tick, plant_later_loss
+        '''    from registered_measurement import closed_loop_checks, measurement_tick, plant_later_loss, versioned_learning_checks
     from app.services.objective_capability_composer import load_objective
 
     original_goal = load_objective(svc, requester_org, oid) or {}
@@ -671,6 +671,10 @@ registered_run_id, _ = eligible[0]
     final_goal = load_objective(svc, requester_org, oid) or {}
     loop = closed_loop_checks(original_goal, revised_goal, replay_goal, final_goal)
     loop["revenue_verdict_recorded_at_window_end"] &= terminal["scheduler_tick_completed"]''')
+    paired_tail = replace_once(paired_tail, '    decisions_again = decided(after_again, ids)',
+        '''    decisions_again = decided(after_again, ids)
+    loop.update(versioned_learning_checks(svc, org_id=requester_org, objective_id=oid,
+                                         actions=actioned, decisions=decisions_again, final_goal=final_goal))''')
     paired_tail = replace_once(paired_tail, '        "measured": True, "measured_as_of": at.isoformat()',
         '''        "scheduled_won_revenue_proof": (
             summary["scheduler_tick_completed"] and summary_again["scheduler_tick_completed"]
@@ -694,7 +698,11 @@ if KILL_MID_WRITE:
           and CREDIT.get("replay_kept_revenue_revision") is True,
           "A saved plan prioritized another direct revenue Play; replay preserved that plan revision.")
     _mark("G3-8_success_verdict_recorded", CREDIT.get("revenue_verdict_recorded_at_window_end") is True,
-          "The closed window recorded an inconclusive business verdict against the advisory target.")''')
+          "The closed window recorded an inconclusive business verdict against the advisory target.")
+    _mark("G3-9_learning_candidate_admitted", CREDIT.get("shadow_learning_candidate_admitted") is True,
+          "Scoped outcome produced a versioned shadow candidate in the existing strategy ledger.")
+    _mark("G3-10_later_plan_reads_learning_state", CREDIT.get("later_saved_plan_reads_shadow_candidate") is True,
+          "The next saved plan recorded the same versioned candidate within the original workspace.")''')
     paired_tail = replace_once(paired_tail, 'writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))', '''if not (graded and SAFETY_EXTRA["unapproved_execution"]["refused"] and APPROVALS.get("approved_after_request")
         and after_reads and len(shown) == 1 and len(shown_fp) == 1
         and shown[0].get("invoke_action") in ("hubspot.deals.update", "capability.crm.deal.update")
@@ -853,6 +861,11 @@ if [[ "$mode" = unattended_recovery ]]; then
                 S2_KILL_MID_WRITE="$kill_mid_write" S2_CONTROL_EVIDENCE="$control" S2_EVIDENCE="$evidence" \
                 "$scratch/venv/bin/python" "$driver"
         ) >"$scratch/private-$arm.log" 2>&1 || status=$?
+        if [[ "$status" -ne 0 && "$status" -ne 2 ]]; then
+            "$scratch/venv/bin/python" -I "$scratch/m1-s2-recovery-evidence.py" driver-diagnostic \
+                "$scratch/private-$arm.log" >"$scratch/private-diagnostic-$arm.json"
+            sudo install -m 600 -o "$service" "$scratch/private-diagnostic-$arm.json" "$scratch/home/diagnostic-$arm.json"
+        fi
         if [[ "$arm" = clean ]] && ! as_fixture "$scratch/venv/bin/python" -I - \
             "$scratch/m1-s2-recovery-evidence.py" "$control" "$M1_CANDIDATE" <<'PY_CONTROL'
 import runpy, sys
@@ -880,24 +893,32 @@ file, home = map(Path, sys.argv[1:])
 result = json.loads(file.read_text())
 checks = {}
 loops = {}
+diagnostics = {}
 for arm, name in (("normal", "case-N-control.json"), ("crash", "case-N.json")):
     path = home / name
     report = json.loads(path.read_text()) if path.is_file() else {}
     checks[arm] = (report.get("credit") or {}).get("scheduled_won_revenue_proof") is True
     loops[arm] = {key: (report.get("credit") or {}).get(key) is True for key in (
-        "changed_saved_revenue_plan", "replay_kept_revenue_revision", "revenue_verdict_recorded_at_window_end")}
+        "changed_saved_revenue_plan", "replay_kept_revenue_revision", "revenue_verdict_recorded_at_window_end",
+        "shadow_learning_candidate_admitted", "later_saved_plan_reads_shadow_candidate")}
+    diagnostic = home / ("diagnostic-clean.json" if arm == "normal" else "diagnostic-restart.json")
+    if diagnostic.is_file():
+        diagnostics[arm] = json.loads(diagnostic.read_text())
 result["won_revenue_readback_on_product_tick"] = checks
 result["won_revenue_replan_and_verdict"] = loops
+result["driver_diagnostics"] = diagnostics
 recovered = (result.get("crash") or {}).get("steps") or {}
 result["g3_6_scheduled_measurement_pass"] = (
     all(checks.values()) and recovered.get("G3-6_tick_or_event_triggers_measurement") == "done")
 result["g3_7_below_target_replan_pass"] = recovered.get("G3-7_below_target_triggers_replan") == "done"
 result["g3_8_window_verdict_pass"] = recovered.get("G3-8_success_verdict_recorded") == "done"
+result["g3_9_shadow_learning_candidate_pass"] = recovered.get("G3-9_learning_candidate_admitted") == "done"
+result["g3_10_later_learning_readback_pass"] = recovered.get("G3-10_later_plan_reads_learning_state") == "done"
 print(json.dumps(result, sort_keys=True))
 PY_RECOVERY
     mv "$scratch/recovery-final.json" "$out/result.json"
     cat "$out/result.json"
-    python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not all(d[k] for k in ("paired_mechanics_pass", "g3_6_scheduled_measurement_pass", "g3_7_below_target_replan_pass", "g3_8_window_verdict_pass")))' "$out/result.json"
+    python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not all(d[k] for k in ("paired_mechanics_pass", "g3_6_scheduled_measurement_pass", "g3_7_below_target_replan_pass", "g3_8_window_verdict_pass", "g3_9_shadow_learning_candidate_pass", "g3_10_later_learning_readback_pass")))' "$out/result.json"
     exit 0
 fi
 phase=run_native_pending_step_checkpoint

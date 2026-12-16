@@ -13,12 +13,16 @@ def select_evidence(before, actual, play, floor):
     if any(before[key] != actual[key] for key in before if key != play):
         return False
     old, new = before[play], actual[play]
+    old_ids, new_ids = (set(result.get("learningCandidateIds") or ()) for result in (old, new))
+    if (old_ids or new_ids) and (not old_ids <= new_ids or len(new_ids - old_ids) != 1):
+        return False
+    compared = {"decidedSamples", "learningCandidateIds"}
     return (
         old.get("decidedSamples") == floor - 1
         and new.get("decidedSamples") == floor
         and old.get("winRate") == new.get("winRate") == 1.0
-        and {k: v for k, v in old.items() if k != "decidedSamples"}
-        == {k: v for k, v in new.items() if k != "decidedSamples"}
+        and {k: v for k, v in old.items() if k not in compared}
+        == {k: v for k, v in new.items() if k not in compared}
     )
 
 

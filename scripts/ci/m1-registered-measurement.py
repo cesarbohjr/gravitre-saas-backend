@@ -58,6 +58,35 @@ def closed_loop_checks(original, revised, replayed, final):
     }
 
 
+def versioned_learning_checks(client, *, org_id, objective_id, actions, decisions, final_goal):
+    """Read the stored workspace candidate and the later saved plan that consumed it."""
+    contract = (final_goal.get("success_metrics") or {}).get("contract") or {}
+    workspace = contract.get("environmentId")
+    receipt = ((actions[0].get("metadata") or {}).get("governed_receipt") or {}) if len(actions) == 1 else {}
+    receipt_id = receipt.get("receiptId")
+    verified = {row.get("id") for row in decisions if (row.get("metadata") or {}).get("metric_key") == "won_revenue"
+                and (row.get("metadata") or {}).get("verification_state") in ("VERIFIED SUCCESS", "VERIFIED FAILURE")}
+    if not workspace or not receipt_id or not verified:
+        return {"shadow_learning_candidate_admitted": False, "later_saved_plan_reads_shadow_candidate": False}
+    rows = (client.table("strategy_performance_records").select("id,metadata").eq("org_id", org_id)
+            .eq("segment_key", "objective:won_revenue").eq("metadata->>objective_id", objective_id)
+            .eq("metadata->>measurement_environment_id", workspace).eq("metadata->>governed_receipt_id", receipt_id)
+            .limit(2).execute().data or [])
+    if len(rows) == 1:
+        meta = rows[0].get("metadata") or {}
+        shadow = meta.get("learning_candidate") or {}
+        candidate = shadow.get("id")
+        admitted = (bool(candidate) and candidate == rows[0].get("id") and meta.get("verified_result_id") in verified
+                    and shadow.get("state") == "shadow" and shadow.get("policy") == "verified-play-ranking/v1")
+    else:
+        candidate, admitted = None, False
+    impact = (final_goal.get("plan") or {}).get("estimated_impact") or {}
+    selection = impact.get("strategySelection") or {}
+    return {"shadow_learning_candidate_admitted": admitted,
+            "later_saved_plan_reads_shadow_candidate": admitted and impact.get("environmentId") == workspace
+            and candidate in (selection.get("learningCandidateIds") or [])}
+
+
 def measurement_tick(client, settings, *, org_id, clock):
     from app.schedulers import memory_promotion_scheduler as promotion
     from app.services import objective_capability_composer as composer, play_outcome_measurement
