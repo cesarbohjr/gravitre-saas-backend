@@ -226,6 +226,11 @@ class OutcomeAttributionService:
             logger.warning("play_results_measurement_failed org_id=%s error=%s", org_id, exc)
             return 0
         logger.info("play_results_measured org_id=%s summary=%s", org_id, {k: v for k, v in summary.items() if k != "exceptions"})
+        delivery = summary.get("learning_delivery") or {}
+        if (summary.get("measurement_scan_failed") or delivery.get("errors")
+                or delivery.get("pending") or summary.get("learning_pending")):
+            logger.warning("objective_replan_tick_deferred org_id=%s reason=measurement_or_learning_pending", org_id)
+            return int(summary.get("verified") or 0)
         try:
             # Measure, then replan: stale plans, provider availability and verified
             # shortfalls can trigger revision; qualified strategy changes can

@@ -29,11 +29,14 @@ async def _run_promotion_eval(settings: Settings) -> None:
     for org_id in org_ids:
         try:
             summary = await service.run_evaluation(org_id)
-            measured = await outcome_service.measure_outcomes_due(org_id)
-            summary["outcome_measurements_completed"] = measured
             logger.info("memory_promotion_eval org_id=%s summary=%s", org_id, summary)
         except Exception as exc:  # noqa: BLE001
             logger.warning("memory_promotion_eval_failed org_id=%s error=%s", org_id, exc)
+        try:
+            measured = await outcome_service.measure_outcomes_due(org_id)
+            logger.info("memory_outcome_measurements org_id=%s completed=%s", org_id, measured)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("memory_outcome_measurement_failed org_id=%s error=%s", org_id, exc)
 
 
 async def _run_expiration_check(settings: Settings) -> None:

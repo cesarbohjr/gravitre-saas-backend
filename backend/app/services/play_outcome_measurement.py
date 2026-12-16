@@ -18,9 +18,11 @@ Flow per ACTIONED Play result (``intelligence_outcome_events``):
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from typing import Any
 
 from app.core.logging import get_logger
@@ -51,6 +53,32 @@ logger = get_logger(__name__)
 LEDGER = "intelligence_outcome_events"
 MEASUREMENT_ACTOR = "outcome-measurement"
 MAX_LOOKBACK_DAYS = 400
+
+# Scheduling hints only, not execution authority. A restart begins another
+# scan; stored decisions and stable learning IDs make cycling safe.
+_SCAN_CURSORS: OrderedDict[tuple[str, str | None], str] = OrderedDict()
+_SCAN_LOCK = Lock()
+
+
+def _cursor(stream: str, org_id: str | None) -> str | None:
+    with _SCAN_LOCK:
+        return _SCAN_CURSORS.get((stream, org_id))
+
+
+def _advance(stream: str, org_id: str | None, previous: str | None,
+             rows: list[dict[str, Any]], limit: int) -> None:
+    key = (stream, org_id)
+    with _SCAN_LOCK:
+        if _SCAN_CURSORS.get(key) != previous:
+            return
+        if len(rows) < limit:
+            _SCAN_CURSORS.pop(key, None)
+        elif rows[-1].get("id"):
+            _SCAN_CURSORS[key] = str(rows[-1]["id"])
+            _SCAN_CURSORS.move_to_end(key)
+            while len(_SCAN_CURSORS) > 2048:
+                _SCAN_CURSORS.popitem(last=False)
+
 
 # A reader returns {"current": <read data or None>, "baseline": <read data or None>}.
 RecordReader = Callable[[VerificationRecipeConfig, str, dict[str, Any]], dict[str, Any]]
@@ -338,71 +366,16 @@ def _is_unique_violation(exc: Exception) -> bool:
     return code == "23505" or "23505" in str(exc) or "duplicate key" in str(exc).lower()
 
 
-def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool, actioned: dict[str, Any] | None = None) -> None:
-    """Route a source-of-record verified result into the canonical learning path.
+def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool,
+                   actioned: dict[str, Any] | None = None) -> str:
+    """Deliver from stored identity; the arguments cannot authorize or change a learned outcome."""
+    from app.services.verified_play_learning import deliver_verified_play_learning
 
-    The row carries the Play's strategy key and the objective segment, and is then
-    handed to the learning-signal aggregator, which credits the strategy ledger
-    that objective planning ranks Plays from (NEXUS-DG-001 stages 8 and 11).
-    A result without the same receipt proof as objective credit is recorded without a strategy key
-    and is not routed, so it can never change a later plan.
-    """
-    from app.outcome_packs.registry import learning_signals
-    from app.services.objective_outcome_receipts import source_verified_action_receipt
-    from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
-
-    meta = verified.get("metadata") if isinstance(verified.get("metadata"), dict) else {}
-    metric = str(meta.get("metric_key") or "")
-    signals = learning_signals().get(metric) or {}
-    event = signals.get("improved_event" if success else "declined_event")
-    if not event:
-        return
-    now = _now().isoformat()
-    receipt = source_verified_action_receipt(verified, actioned or {}) or {}
-    eligible = bool(receipt)
-    lineage = receipt.get("lineage") if isinstance(receipt.get("lineage"), dict) else {}
-    payload = {
-                "org_id": org_id,
-                "outcome_event": event,
-                "entity_type": verified.get("entity_type"),
-                "entity_id": verified.get("entity_id"),
-                "workflow_id": verified.get("workflow_id"),
-                "workflow_run_id": verified.get("workflow_run_id"),
-                "agent_id": verified.get("agent_id"),
-                "before_value": verified.get("before_value"),
-                "after_value": verified.get("after_value"),
-                "measured_at": verified.get("measured_at") or now,
-                "measurement_status": "recorded",
-                "department": objective_segment_key(metric),
-                "metadata": {
-                    "metric_key": metric,
-                    "play_key": meta.get("play_key"),
-                    "strategy_key": play_strategy_key(meta.get("play_key")) if eligible else None,
-                    "objective_id": meta.get("objective_id"),
-                    "governed_receipt_id": receipt.get("receiptId") if eligible else None,
-                    "measurement_environment": receipt["source"]["environment"] if eligible else None,
-                    "measurement_environment_id": ((actioned or {}).get("metadata") or {}).get("objective_environment_id") if eligible else None,
-                    "plan_revision_id": lineage.get("planRevisionId") if eligible else None,
-                    "decision_id": lineage.get("decisionId") if eligible else None,
-                    "verified_result_id": verified.get("id"),
-                    "learning_source": "source_of_record_verified_play_result",
-                },
-                "created_at": now,
-    }
     try:
-        client.table(LEDGER).insert(payload).execute()
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("play_measurement_learning_skipped org_id=%s error=%s", org_id, exc)
-        return
-    if not eligible:
-        return
-    try:
-        from app.core.async_bridge import run_coro_sync
-        from app.services.learning_signal_aggregator import get_learning_signal_aggregator
-
-        run_coro_sync(get_learning_signal_aggregator().ingest_outcome_event(payload), timeout=10)
-    except Exception as exc:  # noqa: BLE001 - learning routing never fails measurement
-        logger.debug("play_measurement_learning_route_skipped org_id=%s error=%s", org_id, exc)
+        return deliver_verified_play_learning(client, org_id, str(verified.get("id") or ""))
+    except Exception as exc:  # noqa: BLE001 - recovery retries stored decisions, never the provider
+        logger.warning("play_measurement_learning_pending org_id=%s error=%s", org_id, type(exc).__name__)
+        return "pending"
 
 
 # --------------------------------------------------------------------------- measurement
@@ -415,6 +388,7 @@ class MeasurementSummary:
     inconclusive: int = 0
     pending: int = 0
     errors: int = 0
+    learning_pending: int = 0
     exceptions: list[dict[str, Any]] = field(default_factory=list)
 
     def merge(self, other: MeasurementSummary) -> None:
@@ -424,6 +398,7 @@ class MeasurementSummary:
         self.inconclusive += other.inconclusive
         self.pending += other.pending
         self.errors += other.errors
+        self.learning_pending += other.learning_pending
         self.exceptions.extend(other.exceptions)
 
     def as_dict(self) -> dict[str, Any]:
@@ -434,6 +409,7 @@ class MeasurementSummary:
             "inconclusive": self.inconclusive,
             "pending": self.pending,
             "errors": self.errors,
+            "learning_pending": self.learning_pending,
             "exceptions": self.exceptions[:50],
         }
 
@@ -508,10 +484,10 @@ def _write_decision(
         break
     if not success:
         summary.failed += 1
-        _emit_learning(client, org_id, row, success=False, actioned=actioned)
+        summary.learning_pending += int(_emit_learning(client, org_id, row, success=False, actioned=actioned) == "pending")
     elif counted:
         summary.verified += 1
-        _emit_learning(client, org_id, row, success=True, actioned=actioned)
+        summary.learning_pending += int(_emit_learning(client, org_id, row, success=True, actioned=actioned) == "pending")
     else:
         summary.assisted += 1
 
@@ -646,7 +622,8 @@ def measure_actioned_row(
     return summary
 
 
-def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: int, record: str | None = None) -> list[dict[str, Any]]:
+def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: int, record: str | None = None,
+                   rotate: bool = False, after_id: str | None = None) -> list[dict[str, Any]]:
     q = (
         client.table(LEDGER)
         .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, metadata, created_at")
@@ -658,7 +635,9 @@ def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: i
         q = q.eq("org_id", org_id)
     if record:
         q = q.contains("metadata", {"source_record_keys": [record]})
-    return list(q.order("created_at", desc=False).limit(max(1, min(int(limit), 1000))).execute().data or [])
+    if rotate and after_id:
+        q = q.gt("id", after_id)
+    return list(q.order("id" if rotate else "created_at", desc=False).limit(max(1, min(int(limit), 1000))).execute().data or [])
 
 
 class MeasurementScopeUnavailable(ValueError):
@@ -739,6 +718,42 @@ def measure_record_now(
         return 0
 
 
+def recover_play_learning(client: Any, *, org_id: str | None, limit: int, now: datetime) -> dict[str, int]:
+    """Bounded reconciliation of durable decisions only; never re-read a provider."""
+    from app.services.verified_play_learning import deliver_verified_play_learning
+
+    limit = max(1, min(int(limit), 1000))
+    result = {"scanned": 0, "complete": 0, "pending": 0, "ineligible": 0, "errors": 0}
+    previous = _cursor("learning", org_id)
+    try:
+        query = (client.table(LEDGER).select("id,org_id")
+                 .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
+                 .eq("metadata->>source_of_record_verified", "true")
+                 .gte("created_at", (now - timedelta(days=MAX_LOOKBACK_DAYS)).isoformat()))
+        if org_id:
+            query = query.eq("org_id", org_id)
+        if previous:
+            query = query.gt("id", previous)
+        rows = list(query.order("id", desc=False).limit(limit).execute().data or [])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("play_learning_scan_failed org_id=%s error=%s", org_id, type(exc).__name__)
+        result["errors"] += 1
+        return result
+    result["scanned"] = len(rows)
+    for row in rows:
+        try:
+            row_org, row_id = str(row.get("org_id") or ""), str(row.get("id") or "")
+            if not row_org or not row_id or (org_id and row_org != org_id):
+                raise ValueError("invalid learning scan scope")
+            result[deliver_verified_play_learning(client, row_org, row_id)] += 1
+        except Exception as exc:  # noqa: BLE001
+            result["pending"] += 1
+            result["errors"] += 1
+            logger.warning("play_learning_recovery_pending org_id=%s error=%s", org_id, type(exc).__name__)
+    _advance("learning", org_id, previous, rows, limit)
+    return result
+
+
 def measure_pending_play_results(
     client: Any,
     *,
@@ -751,15 +766,20 @@ def measure_pending_play_results(
     """Scheduled job: measure every open ACTIONED result (all packs, all departments)."""
     now = now or _now()
     total = MeasurementSummary()
+    limit = max(1, min(int(limit), 1000))
+    previous = _cursor("measurement", org_id)
     try:
-        rows = _actioned_rows(client, org_id=org_id, since=now - timedelta(days=MAX_LOOKBACK_DAYS), limit=limit)
+        rows = _actioned_rows(client, org_id=org_id, since=now - timedelta(days=MAX_LOOKBACK_DAYS),
+                              limit=limit, rotate=True, after_id=previous)
     except Exception as exc:  # noqa: BLE001
         logger.warning("play_measurement_scan_failed org_id=%s err=%s", org_id, exc)
-        return {**total.as_dict(), "scanned": 0}
+        return {**total.as_dict(), "scanned": 0, "measurement_scan_failed": True,
+                "learning_delivery": recover_play_learning(client, org_id=org_id, limit=limit, now=now)}
     readers: dict[tuple[str, str, str], RecordReader] = {}
     for row in rows:
         row_org = str(row.get("org_id") or "")
-        if not row_org:
+        if not row_org or (org_id and row_org != org_id):
+            total.errors += 1
             continue
         try:
             row_reader = reader or _default_reader(client, row_org, row, settings, readers)
@@ -767,4 +787,6 @@ def measure_pending_play_results(
         except Exception as exc:  # noqa: BLE001
             total.errors += 1
             logger.warning("play_measurement_row_failed outcome_id=%s err=%s", row.get("id"), exc)
-    return {**total.as_dict(), "scanned": len(rows)}
+    _advance("measurement", org_id, previous, rows, limit)
+    return {**total.as_dict(), "scanned": len(rows), "measurement_scan_failed": False,
+            "learning_delivery": recover_play_learning(client, org_id=org_id, limit=limit, now=now)}

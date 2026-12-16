@@ -1,0 +1,136 @@
+"""Replay-safe learning delivery from the authoritative Play outcome ledger.
+
+The three existing append-only ledgers are the delivery receipts. A worker can
+restart between any two inserts; replay acknowledges an identical prior row,
+repairs only missing channels, and never repeats a provider action.
+"""
+from __future__ import annotations
+
+from typing import Any
+from uuid import NAMESPACE_URL, uuid5
+
+from app.core.durable_insert import insert_once
+from app.core.safe_dict import safe_normalize_stored_dict
+from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT
+
+SOURCE = "source_of_record_verified_play_result"
+EVENT_TABLE = "intelligence_outcome_events"
+SIGNAL_TABLE = "intelligence_learning_signals"
+STRATEGY_TABLE = "strategy_performance_records"
+
+
+def _event(client: Any, org_id: str, result_id: str) -> dict[str, Any] | None:
+    rows = (client.table(EVENT_TABLE).select("*").eq("org_id", org_id)
+            .eq("id", result_id).eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
+            .limit(2).execute().data or [])
+    if (len(rows) != 1 or str(rows[0].get("org_id")) != org_id
+            or str(rows[0].get("id")) != result_id
+            or rows[0].get("outcome_event") != PLAY_BUSINESS_RESULT_EVENT):
+        return None
+    return rows[0]
+
+
+def _deliver(client: Any, table: str, row: dict[str, Any], identity: tuple[str, ...]) -> bool:
+    """Recognize legacy random-ID deliveries as well as new stable-ID receipts.
+
+    A conflicting legacy row cannot be overwritten or supplemented with an
+    apparently independent signal. All channels retain the original event time.
+    """
+    meta = row["metadata"]
+    existing = (client.table(table).select("*").eq("org_id", row["org_id"])
+                .eq("metadata->>learning_source", SOURCE)
+                .eq("metadata->>verified_result_id", meta["verified_result_id"])
+                .limit(2).execute().data or [])
+    if existing:
+        return (len(existing) == 1 and str(existing[0].get("org_id")) == row["org_id"]
+                and all(existing[0].get(k) == row.get(k) for k in identity))
+    acknowledged, _ = insert_once(client, table, row, identity=("org_id", *identity))
+    return acknowledged
+
+
+def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> str:
+    """Return complete, pending or ineligible, derived only from stored decisions.
+
+    Do not use a caller's claimed polarity, parameters or receipt. A counted
+    source-verified success or a decisive source-verified failure is eligible.
+    Assisted successes, inconclusive results and foreign receipts never teach
+    strategy selection. Generic org profile deltas are intentionally excluded:
+    they are not receipt-idempotent or workspace-scoped.
+    """
+    from app.outcome_packs.registry import learning_signals
+    from app.plays.impact import counts_in_total
+    from app.services.learning_signal_aggregator import OUTCOME_EVENT_SIGNAL_MAP, SIGNAL_WEIGHTS
+    from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
+    from app.services.objective_outcome_receipts import source_verified_action_receipt
+
+    if not org_id or not result_id:
+        return "ineligible"
+    verified = _event(client, org_id, result_id)
+    if verified is None:
+        return "pending"
+    meta = safe_normalize_stored_dict(verified, key="metadata")
+    state = meta.get("verification_state")
+    if (meta.get("source_of_record_verified") is not True
+            or state not in {"VERIFIED SUCCESS", "VERIFIED FAILURE"}
+            or (state == "VERIFIED SUCCESS" and not counts_in_total(meta))):
+        return "ineligible"
+    owner_id = str(meta.get("verified_from_actioned_outcome_id") or "")
+    if not owner_id:
+        return "ineligible"
+    actioned = _event(client, org_id, owner_id)
+    if actioned is None:
+        return "pending"
+    owner = safe_normalize_stored_dict(actioned, key="metadata")
+    receipt = source_verified_action_receipt(verified, actioned)
+    metric = str(meta.get("metric_key") or "")
+    event = (learning_signals().get(metric) or {}).get(
+        "improved_event" if state == "VERIFIED SUCCESS" else "declined_event")
+    mapped = OUTCOME_EVENT_SIGNAL_MAP.get(event)
+    if not event:
+        return "ineligible"
+    workspace = owner.get("objective_environment_id")
+    strategy = play_strategy_key(meta.get("play_key")) if receipt and workspace else None
+    lineage = receipt.get("lineage") if receipt and isinstance(receipt.get("lineage"), dict) else {}
+    segment = objective_segment_key(metric)
+    timestamp = verified.get("measured_at") or verified.get("created_at")
+    if not timestamp:
+        return "ineligible"
+    metadata = {
+        "metric_key": metric, "play_key": meta.get("play_key"), "strategy_key": strategy,
+        "objective_id": meta.get("objective_id"),
+        "governed_receipt_id": receipt.get("receiptId") if strategy else None,
+        "measurement_environment": receipt["source"]["environment"] if strategy else None,
+        "measurement_environment_id": workspace if strategy else None,
+        "plan_revision_id": lineage.get("planRevisionId") if strategy else None,
+        "decision_id": lineage.get("decisionId") if strategy else None,
+        "verified_result_id": result_id, "learning_source": SOURCE,
+    }
+
+    def key(channel: str) -> str:
+        return str(uuid5(NAMESPACE_URL, f"gravitre:verified-play-learning:v1:{org_id}:{result_id}:{channel}"))
+
+    row = {"id": key("event"), "org_id": org_id, "outcome_event": event,
+           "entity_type": verified.get("entity_type"), "entity_id": verified.get("entity_id"),
+           "workflow_id": verified.get("workflow_id"), "workflow_run_id": verified.get("workflow_run_id"),
+           "agent_id": verified.get("agent_id"), "before_value": verified.get("before_value"),
+           "after_value": verified.get("after_value"), "measured_at": timestamp,
+           "measurement_status": "recorded", "department": segment,
+           "metadata": metadata, "created_at": timestamp}
+    if not _deliver(client, EVENT_TABLE, row, ("outcome_event", "workflow_run_id", "department", "metadata")):
+        return "pending"
+    if not strategy or not mapped:
+        return "complete"  # informational event only, never a learned preference
+    signal_type, polarity = mapped
+    signal_meta = {"outcome_event": event, **metadata}
+    signal = {"id": key("signal"), "org_id": org_id, "signal_type": signal_type,
+              "polarity": polarity, "weight": SIGNAL_WEIGHTS.get(signal_type, 0.5),
+              "department": segment, "strategy_key": strategy, "entity_type": verified.get("entity_type"),
+              "entity_id": str(verified.get("entity_id") or ""), "metadata": signal_meta, "created_at": timestamp}
+    if not _deliver(client, SIGNAL_TABLE, signal, ("signal_type", "polarity", "department", "strategy_key", "metadata")):
+        return "pending"
+    performance = {"id": key("strategy"), "org_id": org_id, "strategy_key": strategy,
+                   "strategy_family": "route", "segment_key": segment,
+                   "outcome_polarity": "win" if polarity == "positive" else "loss",
+                   "metadata": signal_meta, "created_at": timestamp}
+    return ("complete" if _deliver(client, STRATEGY_TABLE, performance,
+                                   ("strategy_key", "segment_key", "outcome_polarity", "metadata")) else "pending")

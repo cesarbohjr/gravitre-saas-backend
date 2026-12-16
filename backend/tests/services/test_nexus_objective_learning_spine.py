@@ -1,6 +1,6 @@
 """NEXUS-DG-001 stages 8 and 11 on the objective path: verified outcome -> strategy ledger -> later plan.
 
-Offline. The measurement emitter, the canonical learning-signal aggregator and the
+Offline. The measurement emitter, the durable learning delivery and the
 objective planner's ranking run for real; only the Supabase tables, the strategy
 ledger store and the org learning profile are in memory.
 """
@@ -21,26 +21,60 @@ ORG = "00000000-0000-4000-8000-0000000000e1"
 
 
 class _Table:
-    def __init__(self, sink: list, name: str, fail: bool):
-        self.sink, self.name, self.fail = sink, name, fail
+    def __init__(self, client, name):
+        self.client, self.name = client, name
+        self.filters = []
+        self.cap = 1000
+        self.new = None
 
+    def select(self, *_): return self
+    def eq(self, key, value):
+        self.filters.append((key, value))
+        return self
+    def limit(self, cap):
+        self.cap = cap
+        return self
     def insert(self, row):
-        if self.fail:
-            raise RuntimeError("insert refused")
-        self.sink.append((self.name, row))
+        self.new = deepcopy(row)
         return self
 
     def execute(self):
-        return type("R", (), {"data": []})()
+        client = self.client
+        sink = client.rows if self.name == pom.LEDGER else client.signals.rows if self.name == lsa.LearningSignalAggregator.TABLE else client.strategy_rows
+        if self.new is not None:
+            if client.fail or client.fail_table == self.name:
+                raise RuntimeError("insert refused")
+            sink.append((self.name, self.new))
+            if self.name == "strategy_performance_records":
+                row = self.new
+                client.ledger.records.append((row["org_id"], row["strategy_key"],
+                    "positive" if row["outcome_polarity"] == "win" else "negative", row["segment_key"]))
+            if client.ambiguous_table == self.name:
+                client.ambiguous_table = None
+                return type("R", (), {"data": []})()
+            return type("R", (), {"data": [self.new]})()
+        def get(row, key):
+            if "->>" in key:
+                field, nested = key.split("->>")
+                value = (row.get(field) or {}).get(nested)
+                return str(value).lower() if isinstance(value, bool) else value
+            return row.get(key)
+        rows = [r for name, r in [*client.stored, *sink] if name == self.name
+                and all(get(r, key) == value for key, value in self.filters)]
+        return type("R", (), {"data": deepcopy(rows[:self.cap])})()
 
 
 class _Client:
     def __init__(self, fail: bool = False):
         self.rows: list = []
+        self.stored: list = []
+        self.strategy_rows: list = []
         self.fail = fail
+        self.fail_table = None
+        self.ambiguous_table = None
 
     def table(self, name):
-        return _Table(self.rows, name, self.fail)
+        return _Table(self, name)
 
 
 class _Ledger:
@@ -72,6 +106,8 @@ class _Profile:
 @pytest.fixture()
 def world(monkeypatch):
     ledger, signals = _Ledger(), _Client()
+    monkeypatch.setattr(_Client, "signals", signals, raising=False)
+    monkeypatch.setattr(_Client, "ledger", ledger, raising=False)
     aggregator = lsa.LearningSignalAggregator.__new__(lsa.LearningSignalAggregator)
     aggregator.settings = None
     aggregator._client = lambda: signals
@@ -91,13 +127,21 @@ SOURCE = {"connector_id": "test-connector", "environment": "production", "accoun
 def _route(client, org_id, verified, *, success, actioned=None):
     if actioned is None:
         actioned = _actioned(verified)
-    pom._emit_learning(client, org_id, verified, success=success, actioned=actioned)
+    verified = deepcopy(verified)
+    actioned = deepcopy(actioned)
+    for row in (verified, actioned):
+        row.update(org_id=org_id, outcome_event="play_business_result")
+    verified["metadata"].update(source_of_record_verified=True,
+        verification_state="VERIFIED SUCCESS" if success else "VERIFIED FAILURE", counted_in_total=success)
+    client.stored.extend((pom.LEDGER, row) for row in (verified, actioned))
+    return pom._emit_learning(client, org_id, verified, success=success, actioned=actioned)
 
 
 def _actioned(verified):
     m = verified["metadata"]
     return {"id": m["verified_from_actioned_outcome_id"], "workflow_run_id": verified["workflow_run_id"],
             "metadata": {"verification_state": "ACTIONED", "objective_id": m["objective_id"],
+                         "objective_environment_id": "workspace-fixture",
                          "governed_receipt": deepcopy(m["governed_receipt"])}}
 
 
@@ -123,7 +167,7 @@ def test_keys_are_play_and_metric_scoped():
 
 
 @pytest.mark.parametrize("success,polarity", [(True, "positive"), (False, "negative")])
-def test_verified_result_reaches_the_strategy_ledger_through_the_aggregator(world, success, polarity):
+def test_verified_result_reaches_the_strategy_ledger_through_durable_delivery(world, success, polarity):
     ledger, signals = world
     client = _Client()
     _route(client, ORG, _verified("deal-followup"), success=success)
@@ -357,3 +401,34 @@ async def test_incomplete_or_mutating_cohort_never_becomes_a_ranking(monkeypatch
     assert await ledger.rank_strategies(ORG, ["play:a"], segment_key="objective:won_revenue",
                                        provenance=composer.VERIFIED_PLAY_RESULT_SOURCE,
                                        environment="synthetic", environment_id="workspace") == []
+
+
+@pytest.mark.parametrize("table", ["intelligence_outcome_events", "intelligence_learning_signals", "strategy_performance_records"])
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_partial_delivery_recovers_once_without_remeasuring(world, table, ambiguous):
+    ledger, signals = world
+    client = _Client()
+    if ambiguous:
+        client.ambiguous_table = table
+    else:
+        client.fail_table = table
+    verified = _verified("deal-followup")
+    assert _route(client, ORG, verified, success=True) == "pending"
+    client.fail_table = None
+    # Replay a stored decision, with contradictory caller hints.
+    assert pom._emit_learning(client, ORG, verified, success=False, actioned={}) == "complete"
+    assert pom._emit_learning(client, ORG, verified, success=False) == "complete"
+    assert len(client.rows) == len(signals.rows) == len(client.strategy_rows) == 1
+    assert ledger.records == [(ORG, "play:deal-followup", "positive", "objective:won_revenue")]
+    assert client.strategy_rows[0][1]["created_at"] == verified["measured_at"]
+
+
+def test_conflicting_legacy_delivery_does_not_create_another_signal(world):
+    client = _Client()
+    verified = _verified("deal-followup")
+    assert _route(client, ORG, verified, success=True) == "complete"
+    client.rows[0][1]["id"] = "legacy-random-id"
+    assert pom._emit_learning(client, ORG, verified, success=True) == "complete"
+    client.rows[0][1]["metadata"]["strategy_key"] = "play:other"
+    assert pom._emit_learning(client, ORG, verified, success=True) == "pending"
+    assert len(client.rows) == 1

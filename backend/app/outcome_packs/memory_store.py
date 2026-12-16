@@ -82,6 +82,10 @@ class _Query:
         self.filters.append(lambda r, c=column: str(_path_value(r, c)) in allowed)
         return self
 
+    def gt(self, column: str, value: Any) -> "_Query":
+        self.filters.append(lambda r, c=column, v=value: _path_value(r, c) is not None and str(_path_value(r, c)) > str(v))
+        return self
+
     def gte(self, column: str, value: Any) -> "_Query":
         self.filters.append(lambda r, c=column, v=value: _path_value(r, c) is not None and str(_path_value(r, c)) >= str(v))
         return self
@@ -119,9 +123,13 @@ class _Query:
             batch = self.payload if isinstance(self.payload, list) else [self.payload]
             prepared = []
             taken = {k for r in rows for k in _ledger_unique_keys(r)}
+            ids = {str(r.get("id")) for r in rows}
             for raw in batch:
                 row = copy.deepcopy(raw)
                 row.setdefault("id", str(uuid.uuid4()))
+                if str(row["id"]) in ids:
+                    raise MemoryStoreError("23505", "duplicate primary key")
+                ids.add(str(row["id"]))
                 for key in _ledger_unique_keys(row):
                     if key in taken:
                         raise MemoryStoreError("23505", f"duplicate key value violates unique constraint ({key[0]})")

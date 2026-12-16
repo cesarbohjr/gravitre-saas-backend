@@ -113,6 +113,12 @@ class LearningSignalAggregator:
             return
         signal_type, polarity = mapped
         meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        # Only the stored-result delivery authority may credit verified Play
+        # outcomes. Generic fanout must not re-credit them or update unscoped
+        # org profile weights on a replay.
+        from app.services.verified_play_learning import SOURCE
+        if meta.get("learning_source") == SOURCE:
+            return
         strategy_key = meta.get("strategy_key") or payload.get("strategy_key")
         await self.ingest(
             org_id=str(payload.get("org_id") or ""),
