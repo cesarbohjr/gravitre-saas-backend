@@ -11,6 +11,7 @@ from app.ml.model_catalog import GRAVITRE_ML_CATALOG, get_org_model_status
 from app.ml.registry import get_model_registry
 from app.services.learning_strategy_keys import (
     build_model_strategy_key,
+    enforce_query_cluster_consent,
     parse_base_segment_key,
     parse_segment_key,
 )
@@ -52,6 +53,7 @@ class ModelSelector:
         self, org_id: str, classification: dict[str, Any], scope: LLMReadScope,
     ) -> tuple[dict[str, Any], PlannerDecision | None]:
         """Return the actual selection and its internal lineage, when eligible."""
+        classification = await enforce_query_cluster_consent(classification, org_id, self.settings)
         task = str(classification.get("intent") or "question_answering")
         segment = parse_segment_key(classification)
         selection = self._llm_selection(task, classification)
@@ -102,6 +104,8 @@ class ModelSelector:
 
     async def select(self, org_id: str, classification: dict[str, Any]) -> dict[str, Any]:
         task_type = str(classification.get("intent") or "question_answering")
+        # Even a cached/pre-enriched classification cannot bypass consent revocation.
+        classification = await enforce_query_cluster_consent(classification, org_id, self.settings)
         segment_key = parse_segment_key(classification)
         fallback_segment_key = parse_base_segment_key(classification)
         ml_candidate = ML_TASK_MAP.get(task_type)

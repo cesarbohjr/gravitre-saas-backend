@@ -121,3 +121,18 @@ def parse_segment_key(classification: dict[str, Any] | None, department: str | N
     if cluster_id:
         return build_cluster_segment_key(str(cluster_id), cls, department)
     return parse_base_segment_key(cls, department)
+
+
+async def enforce_query_cluster_consent(
+    classification: dict[str, Any], org_id: str, settings: Any,
+) -> dict[str, Any]:
+    """Discard stale cluster attribution before any decision may consume it."""
+    if not classification.get("query_cluster_id"):
+        return classification
+    from app.ml.training_consent import training_is_approved
+
+    if await training_is_approved(org_id, "query_clusterer", settings):
+        return classification
+    return {k: v for k, v in classification.items() if k not in (
+        "query_cluster_id", "query_cluster_label", "cluster_match_method", "cluster_match_distance",
+    )}
