@@ -1,5 +1,5 @@
 """Only export exact test identifiers and outcomes, no tokens or raw failure bodies."""
-import json, sys
+import json, sys, re
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -23,7 +23,10 @@ for c in cases:
         continue
     issue = next((k for k in ('failure','error','skipped') if c.find(k) is not None),None)
     if issue:
-        nonpassing.append({'test':c.get('name'),'status':issue})
+        detail = c.find(issue).text or ''
+        # Capture only repository test path + source line, never exception values or raw response bodies.
+        locations = sorted(set(re.findall(r'(?:tests/integration/)?(test_msp_[a-z_]+\.py):(\d+)', detail)))
+        nonpassing.append({'test':c.get('name'),'status':issue,'locations':[{'file':f,'line':int(n)} for f,n in locations]})
     else:
         counts[module]+=1
 names = [(c.get('classname'),c.get('name')) for c in cases]
