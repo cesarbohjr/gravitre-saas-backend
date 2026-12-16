@@ -32,11 +32,13 @@ test "$boot_sha" = "${S2_BOOTSTRAP:?}"
 git -C "$bootstrap" switch --quiet -c development
 boot_ref=$(git -C "$bootstrap" symbolic-ref HEAD)
 test "$boot_ref" = refs/heads/development
-# The runtime and fixture are pinned separately from the trusted base bootstrap.
-# Require one reviewed append-only suffix; never accept a modified base migration.
+# The reviewed candidate bootstrap performs complete byte-identical replay, including
+# historical prerequisite boundaries. It must use the same candidate and migration tree.
 phase=migration_identity
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 87c03ff4903a1ef0320db06f383e0946608c321d
-test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = ee0861906ef72bcb18fc48554295400c91f7511d
+test "$S2_BOOTSTRAP" = "$M1_CANDIDATE"
+test "$(git -C "$bootstrap" rev-parse HEAD^{tree})" = "$M1_TREE"
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 87b4f656711ea4cfbff53f141b92dcb3f27972f0
+test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = 87b4f656711ea4cfbff53f141b92dcb3f27972f0
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
 state="$scratch/bootstrap-state"
@@ -70,34 +72,18 @@ stack="$handoff_stack"
 test -f "$stack/config/local.json"
 python scripts/ci/m1-isolated-evidence.py check-local "$stack/config/local.json"
 
-phase=extend_disposable_schema
+phase=verify_disposable_schema
 install -d "$scratch/schema"
 git -C "$candidate" archive HEAD supabase/migrations | tar xf - -C "$scratch/schema"
 python - "$scratch/schema/supabase/migrations" "$stack/stack/supabase/migrations" <<'PY_SCHEMA'
 from pathlib import Path
-import shutil
 import sys
 candidate, local = map(Path, sys.argv[1:])
-old = {p.name: p for p in local.glob("*.sql")}
-new = {p.name: p for p in candidate.glob("*.sql")}
-additions = {
-    "20261212110000_objective_actioned_observed_recommendation.sql",
-    "20261213130000_workflow_steps_service_role_writes.sql",
-    "20261214040000_write_receipt_verified_create_record.sql",
-    "20261214140000_objective_continuation_unique_active.sql",
-    "20261215031000_nexus_exact_scope_state_reader.sql",
-    "20261215182000_nexus_policy_default_receipt_lineage.sql",
-}
-if (set(new) - set(old) != additions or set(old) - set(new)
-        or any(new[key].read_bytes() != file.read_bytes() for key, file in old.items())
-        or min(additions) <= max(old)):
-    raise SystemExit("Unexpected disposable migration suffix")
-for key in sorted(additions):
-    shutil.copyfile(new[key], local / key)
+expected = {p.name: p.read_bytes() for p in candidate.glob("*.sql")}
+actual = {p.name: p.read_bytes() for p in local.glob("*.sql")}
+if actual != expected:
+    raise SystemExit("Disposable schema migration inventory or bytes differ from candidate")
 PY_SCHEMA
-(cd "$stack/stack" && "$stack/bin/supabase" migration up --local) >"$scratch/private-migrations.log" 2>&1 || {
-    python "$work/scripts/ci/m1-targeted-crm/redact_m1_migration_error.py" "$scratch/private-migrations.log" "$M1_CANDIDATE" "$M1_TREE" > "$out/result.json"
-    exit 2; }
 docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
     psql -XqAtw -h /var/run/postgresql -U postgres -d postgres -v ON_ERROR_STOP=1 \
     -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version COLLATE "C"' \
