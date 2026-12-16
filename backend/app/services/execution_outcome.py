@@ -1168,6 +1168,18 @@ def finalize_execution_outcome(
             event.run_id,
             exc,
         )
+        # A failed canonical write must not produce success-shaped downstream
+        # audit, notifications, learning, or positive Play credit.
+        if event.persist_run and event.run_id:
+            return FinalizeExecutionOutcomeResult(
+                status="verification_inconclusive" if terminal == "completed" else terminal,
+                run_id=event.run_id,
+                audit_action=None,
+                notification_event=None,
+                learning_event=None,
+                timestamp=ts,
+                fanout={**fanout, "run_persisted": False, "persistence_failed": True},
+            )
 
     fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
     try:
