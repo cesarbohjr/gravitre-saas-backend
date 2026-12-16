@@ -81,10 +81,51 @@ jobs:
           print(json.dumps(report, sort_keys=True))
           raise SystemExit(0 if passed else 1)
           PY
+      - name: Check historical capability coverage against the candidate registries
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i \
+            HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/nexus-frozen/bin:/usr/bin:/bin" \
+            PYTHONPATH="$PWD/candidate/backend" M1_CANDIDATE="$M1_CANDIDATE" M1_TREE="$M1_TREE" \
+            NEXUS_FIXTURE="$NEXUS_FIXTURE" "$RUNNER_TEMP/nexus-frozen/bin/python" \
+            - "$PWD/nexus-fixture/backend/app/ml" "$PWD/candidate/backend" \
+            "$RUNNER_TEMP/m1-historical-capability-coverage.json" <<'PY_COVERAGE'
+          import hashlib
+          import importlib.util
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          fixture, candidate, output = map(Path, sys.argv[1:])
+          spec = importlib.util.spec_from_file_location("m1_coverage", fixture / "genome_coverage.py")
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          module.BACKEND_ROOT = candidate
+          manifest = module.load_manifest()
+          registries = module.live_registries()
+          errors = module.validate(manifest, registries=registries)
+          result = {"checkout": os.environ["M1_CANDIDATE"], "tree": os.environ["M1_TREE"],
+                    "manifest_source": os.environ["NEXUS_FIXTURE"],
+                    "manifest_sha256": hashlib.sha256(module.MANIFEST_PATH.read_bytes()).hexdigest(),
+                    "registry_counts": {name: len(items) for name, items in registries.items()},
+                    "manifest_summary": module.summary(manifest), "coverage_errors": errors,
+                    "registry_coverage_pass": not errors, "m1_certified": False}
+          output.write_text(json.dumps(result, indent=2, sort_keys=True))
+          print(json.dumps(result, sort_keys=True))
+          raise SystemExit(bool(errors))
+          PY_COVERAGE
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: m1-nexus-frozen-ranking
           path: ${{ runner.temp }}/m1-nexus-frozen-ranking.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-historical-capability-coverage
+          path: ${{ runner.temp }}/m1-historical-capability-coverage.json
           if-no-files-found: ignore
           retention-days: 7
