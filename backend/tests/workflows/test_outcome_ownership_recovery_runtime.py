@@ -120,3 +120,38 @@ def test_graph_validation_error_is_importable_from_runtime() -> None:
     from app.workflows import execution_engine, execution_engine_runtime
 
     assert execution_engine_runtime.GraphValidationError is execution_engine.GraphValidationError
+
+
+def test_immediate_recovery_reads_only_the_exact_committed_receipt(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from app.services.outcome_reconciliation import ReconciliationResult
+    from app.workflows.execution_engine_runtime import _reconcile_step
+
+    action = "hubspot.contacts.update"
+    receipt = {"invoke_action": action, "status": "uncertain", "idempotency_key": "exact-key",
+               "dispatch_committed_at": "2026-12-15T01:00:00Z", "claim_generation": 2,
+               "dispatch_claim_generation": 2, "recovery_context_bound_at": "2026-12-15T00:59:00Z",
+               "original_args": {"contact_id": "sealed", "firstname": "Ada"}, "connector_id": "original-account"}
+    other = {**receipt, "idempotency_key": "other-key"}
+    monkeypatch.setattr("app.services.stale_run_recovery._run_receipts", lambda *a: [other, receipt])
+    read = Mock(return_value=ReconciliationResult("unknown", "fixture"))
+    monkeypatch.setattr("app.services.stale_run_recovery._reconcile_from_recovery_context", read)
+    ctx = SimpleNamespace(client=object(), settings=object(), org_id="org", run_id="run",
+                          user_id="user", environment_name="staging")
+    for key in (None, "missing"):
+        result = _reconcile_step(ctx, step_type="invoke_tool", config={"action": action},
+                                 exc=ToolOutcomeUncertainError("timeout", details={"action": action, "idempotency_key": key}))
+        assert result.state == "unknown"
+        read.assert_not_called()
+    _reconcile_step(ctx, step_type="invoke_tool", config={"action": action},
+                    exc=ToolOutcomeUncertainError("timeout", details={"action": action, "idempotency_key": "exact-key",
+                                                                     "params": {"contact_id": "forged"}}))
+    assert read.call_args.args[2] == receipt
+
+
+def test_uncertain_result_preserves_exact_recovery_identity_in_exception():
+    from app.services.tool_types import NormalizedResult
+    result = NormalizedResult(False, "hubspot.contacts.update", error_code="outcome_uncertain",
+                              recovery_key="exact-key")
+    assert result.to_exception().details["idempotency_key"] == "exact-key"

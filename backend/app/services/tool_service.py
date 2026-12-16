@@ -5103,6 +5103,7 @@ def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id,
             success=False, action=action, connector_id=result.connector_id or connector_id,
             error_code="outcome_uncertain",
             error_message="The write could not be verified or durably settled. Reconcile before any retry.",
+            recovery_key=key,
         )
     return result
 
@@ -5773,6 +5774,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                         success=False, action=action, connector_id=result.connector_id or cid,
                         error_code="outcome_uncertain",
                         error_message="Provider outcome or durable receipt is unconfirmed. Reconcile before retry.",
+                        recovery_key=write_idempotency_key,
                     )
             try:
                 from app.services.post_publish_marketing_metrics_service import (
@@ -5913,6 +5915,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         error_code=last_error.code,
         error_message=str(last_error),
         connector_id=str(connector_id) if connector_id else None,
+        recovery_key=write_idempotency_key if isinstance(last_error, ToolOutcomeUncertainError) else None,
     )
 
 

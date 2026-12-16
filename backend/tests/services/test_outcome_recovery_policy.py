@@ -29,3 +29,12 @@ def test_auth_problem_is_user_or_connection_blocked_not_retry_loop() -> None:
     d = decide_recovery(kind="write", error_code="auth_expired")
     assert d.action == "blocked"
     assert d.may_retry is False
+
+
+def test_uncertain_error_codes_block_mutation_retry_and_alternate_even_without_flag():
+    for kind in ("write", "workflow", "agent_delegation"):
+        for code in ("timeout", "connector_timeout", "outcome_uncertain", "native_outcome_uncertain",
+                     "verification_inconclusive", "reconciliation_required", "write_reconciliation_required"):
+            decision = decide_recovery(kind=kind, error_code=code, alternate_capability_available=True)
+            assert decision.action == "reconcile" and decision.requires_reconciliation
+            assert not decision.may_retry

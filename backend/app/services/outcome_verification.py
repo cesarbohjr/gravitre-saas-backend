@@ -411,6 +411,14 @@ def _assert_requested_fields(
             payload = out.data if isinstance(getattr(out, "data", None), dict) else {}
             if require_all:
                 from app.services.entity_get_verify import read_confirms_entity_id
+                from app.services.outcome_reconciliation import read_matches_recovery_source
+
+                if not read_matches_recovery_source(ctx, out, evidence.read_action):
+                    return VerificationEvidence(
+                        False, "entity_get+field_assert", action=evidence.action,
+                        read_action=evidence.read_action, resource_id=evidence.resource_id,
+                        detail="readback_source_mismatch", follow_up_attempted=True,
+                    )
 
                 if not read_confirms_entity_id(payload, evidence.resource_id):
                     # A read that does not return the approved record proves nothing about it.
@@ -530,7 +538,7 @@ def verify_sealed_write_readback(
         from app.services.entity_get_verify import extract_entity_id, read_confirms_entity_id
         from app.services.outcome_reconciliation import reconcile_uncertain_write
 
-        args = {k: v for k, v in dict(sealed_args or {}).items() if k != "connector_id"}
+        args = dict(sealed_args or {})
         recon = reconcile_uncertain_write(ctx=ctx, invoke_action=action, args=args, confirm_sealed_values=True,
                                           created_not_before=created_not_before)
         raw = dict(recon.evidence or {})

@@ -514,7 +514,8 @@ class InvokeToolHandler(StepHandler):
                 raise ToolOutcomeUncertainError(
                     str(result.error_message or "provider did not confirm the change"),
                     details={
-                        "action": str(resolved_action),
+                        "action": str(getattr(result, "action", None) or resolved_action),
+                        "idempotency_key": getattr(result, "recovery_key", None),
                         "params": dict(invoke_params or {}),
                         "requires_reconciliation": True,
                     },

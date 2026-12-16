@@ -12,7 +12,7 @@ from app.services.write_recovery_service import recover_uncertain_write
 def _ctx(status="uncertain", action="hubspot.contacts.create"):
     client = MagicMock()
     client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
-        {"status": status, "invoke_action": action, "original_args": {"email": "a@example.test"}, "connector_id": "connector-1", "recovery_lease_token": "lease-1"}
+        {"status": status, "invoke_action": action, "original_args": {"email": "a@example.test", "_gravitre_recovery_environment": "staging"}, "connector_id": "connector-1", "recovery_lease_token": "lease-1"}
     ]
     client.rpc.return_value.execute.return_value.data = {"outcome": "reconciled"}
     client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data[0]["recovery_lease_expires_at"] = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
@@ -23,7 +23,7 @@ def _ctx(status="uncertain", action="hubspot.contacts.create"):
 def _recover(ctx):
     return recover_uncertain_write(
         ctx=ctx, idempotency_key="chat:key",
-        invoke_action="hubspot.contacts.create", original_args={"email": "a@example.test"},
+        invoke_action="hubspot.contacts.create", original_args={"email": "a@example.test", "_gravitre_recovery_environment": "staging"},
         recovery_lease_token="lease-1",
     )
 
@@ -124,7 +124,7 @@ def test_unleased_recovery_cannot_read_provider_or_ledger():
             ctx=ctx,
             idempotency_key="chat:key",
             invoke_action="hubspot.contacts.create",
-            original_args={"email": "a@example.test"},
+            original_args={"email": "a@example.test", "_gravitre_recovery_environment": "staging"},
             recovery_lease_token=None,
         )
     assert outcome.state == "rejected"
@@ -140,7 +140,7 @@ def test_stale_recovery_lease_never_reads_provider_or_settles():
         {
             "status": "uncertain",
             "invoke_action": "hubspot.contacts.create",
-            "original_args": {"email": "a@example.test"},
+            "original_args": {"email": "a@example.test", "_gravitre_recovery_environment": "staging"},
             "connector_id": "connector-1",
             "recovery_lease_token": "newer-fenced-lease",
         },
@@ -201,10 +201,12 @@ def test_run_owned_receipt_does_not_reach_generic_provider_readback():
 
 
 @pytest.mark.parametrize("args,detail", [
+    ({"email": "a@example.test"}, "persisted_recovery_environment_missing"),
+    ({"email": "a@example.test", "_gravitre_recovery_environment": "staging", "connectorId": "wrong"}, "connector_identity_mismatch"),
     ({"email": "a@example.test", "_gravitre_recovery_environment": "production"}, "connector_environment_mismatch"),
-    ({"email": "a@example.test", "password": "[REDACTED]"}, "redacted_recovery_context"),
-    ({"email": "a@example.test", "connector_id": "wrong-connector"}, "connector_identity_mismatch"),
-    ({"email": "a@example.test", "_approved_measurement_source": {}}, "governed_source_requires_run_recovery"),
+    ({"email": "a@example.test", "_gravitre_recovery_environment": "staging", "password": "[REDACTED]"}, "redacted_recovery_context"),
+    ({"email": "a@example.test", "_gravitre_recovery_environment": "staging", "connector_id": "wrong-connector"}, "connector_identity_mismatch"),
+    ({"email": "a@example.test", "_gravitre_recovery_environment": "staging", "_approved_measurement_source": {}}, "governed_source_requires_run_recovery"),
 ])
 def test_invalid_sealed_recovery_source_never_reads_provider(args, detail):
     ctx = _ctx()

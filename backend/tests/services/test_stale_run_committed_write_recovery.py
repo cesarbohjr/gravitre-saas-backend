@@ -159,7 +159,7 @@ class _Provider:
             hook()
         if self.record is None:
             return SimpleNamespace(success=False, data={})
-        return SimpleNamespace(success=True, data={"id": self.record.get("id"), "properties": dict(self.record)})
+        return SimpleNamespace(success=True, action=action, connector_id=ctx.connector_id, data={"id": self.record.get("id"), "properties": dict(self.record)})
 
 
 def _fence(db: _DB):
@@ -293,8 +293,8 @@ def test_create_found_by_natural_key_settles_only_when_sealed_values_match_by_id
                     "createdAt": self.record.get("createdAt", AFTER_COMMIT)}
             nodes = [node] + [{**node, "id": f"c-{78 + i}"} for i in range(self.record.get("extra", 0))]
             if action.endswith(".search"):
-                return SimpleNamespace(success=True, data={"results": nodes})
-            return SimpleNamespace(success=True, data={"id": "c-77", "properties": node})
+                return SimpleNamespace(success=True, action=action, connector_id=ctx.connector_id, data={"results": nodes})
+            return SimpleNamespace(success=True, action=action, connector_id=ctx.connector_id, data={"id": "c-77", "properties": node})
 
     cases = (
         ({"firstname": "Ada"}, {"continued": 1}),
@@ -399,9 +399,9 @@ def test_settled_but_not_continued_is_flagged_with_the_settlement_kept():
 
 
 def test_crash_after_settlement_is_completed_by_the_next_sweep_without_a_readback():
-    receipt = _receipt(status="completed", result={
-        "success": True, "action": ACTION, "settlement": "reconciliation",
-        "data": {"reconciliation": {"detail": "follow_up_fields_confirmed"}}})
+    original_db, original_provider = _DB(_receipt()), _Provider(dict(SEALED))
+    _sweep(original_db, original_provider)
+    receipt = dict(original_db.receipt())
     db, provider = _DB(receipt), _Provider(dict(SEALED))
     out, enqueued, _ = _sweep(db, provider)
     assert out["by_outcome"] == {"continued": 1} and len(enqueued) == 1
@@ -594,7 +594,7 @@ def test_a_settled_write_keeps_the_record_its_play_result_is_measured_by():
     from app.services.connector_output_refs import extract_step_output_ref
     from app.services.play_outcome_measurement import source_record_candidates
 
-    sealed = {**SEALED, "contact_id": "c-9", "connector_id": "conn-hs", RECEIPT_SOURCE_ARG: {"record_id": "9"}}
+    sealed = {**SEALED, "contact_id": "c-9", "connector_id": "conn-hs", RECEIPT_SOURCE_ARG: {"record_id": "c-9", "connector_id": "conn-hs", "environment": "default", "account": "account-1"}}
     db, provider = _DB(_receipt(original_args=sealed)), _Provider(dict(SEALED))
     out, _enqueued, _ = _sweep(db, provider)
     assert out["by_outcome"] == {"continued": 1}
@@ -604,3 +604,28 @@ def test_a_settled_write_keeps_the_record_its_play_result_is_measured_by():
     ref = extract_step_output_ref(db.step())
     candidates = source_record_candidates(ACTION, output=ref, params=ref["params_ids"])
     assert candidates and {c["record_id"] for c in candidates} == {"c-9"}
+
+
+def test_incomplete_settled_receipt_cannot_continue():
+    receipt = _receipt(status="completed", result={
+        "success": True, "action": ACTION, "settlement": "reconciliation",
+        "data": {"reconciliation": {"detail": "follow_up_fields_confirmed"}}})
+    db, provider = _DB(receipt), _Provider(dict(SEALED))
+    out, enqueued, _ = _sweep(db, provider)
+    assert out["by_outcome"] == {"flagged_for_review": 1}
+    assert not enqueued and provider.reads == []
+    assert db.step()["status"] != "completed"
+
+
+@pytest.mark.parametrize("source", [
+    {"connector_id": "wrong", "environment": "default", "account": "a", "record_id": "c-9"},
+    {"connector_id": "conn-hs", "environment": "staging", "account": "a", "record_id": "c-9"},
+])
+def test_mismatched_approved_source_never_reads_or_continues(source):
+    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
+    db = _DB(_receipt(original_args={**SEALED, RECEIPT_SOURCE_ARG: source}))
+    provider = _Provider(dict(SEALED))
+    out, queued, _ = _sweep(db, provider)
+    assert out["by_outcome"] == {"flagged_for_review": 1}
+    assert not queued and not provider.reads
+    assert db.receipt()["status"] == "uncertain"

@@ -105,13 +105,15 @@ def recover_uncertain_write(
     # A natural-key match alone can belong to an unrelated older record.
     # New generic claims also seal their environment; never read in another one.
     expected_environment = original_args.get("_gravitre_recovery_environment")
-    if expected_environment is not None and expected_environment != getattr(ctx, "environment_name", None):
+    if not isinstance(expected_environment, str) or not expected_environment.strip():
+        return RecoveryResult("unknown", "persisted_recovery_environment_missing")
+    if expected_environment != getattr(ctx, "environment_name", None):
         return RecoveryResult("rejected", "connector_environment_mismatch")
     if _contains_redaction(original_args):
         return RecoveryResult("unknown", "redacted_recovery_context")
     read_args = {key: value for key, value in original_args.items()
                  if key != "_gravitre_recovery_environment"}
-    if read_args.get("connector_id") and str(read_args["connector_id"]) != str(ctx.connector_id):
+    if any(str(read_args[k]) != str(ctx.connector_id) for k in ("connector_id", "connectorId") if read_args.get(k) is not None):
         return RecoveryResult("rejected", "connector_identity_mismatch")
     # Provenance-bearing receipts are governed by the existing run recovery.
     if "_approved_measurement_source" in read_args:

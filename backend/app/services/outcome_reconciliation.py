@@ -89,6 +89,16 @@ def _registered(action: str) -> str | None:
     return resolved if resolved in registered else None
 
 
+def read_matches_recovery_source(ctx: Any, result: Any, action: str) -> bool:
+    """Require the actual normalized response to identify the bound account and read."""
+    expected = getattr(ctx, "connector_id", None)
+    actual = getattr(result, "action", None)
+    return bool(expected and actual
+                and str(getattr(result, "connector_id", "") or "") == str(expected)
+                and (actual == action or (_registered(actual) is not None
+                                          and _registered(actual) == _registered(action))))
+
+
 def _node_matches(node: dict[str, Any], key: str, value: str) -> bool:
     target = value.strip().lower()
     props = node.get("properties") if isinstance(node.get("properties"), dict) else {}
@@ -104,7 +114,7 @@ def _records(payload: dict[str, Any]) -> list[dict[str, Any]] | None:
     for key in ("results", "contacts", "companies", "deals", "items", "records", "data", "rows", "tickets"):
         value = payload.get(key)
         if isinstance(value, list):
-            return [row for row in value if isinstance(row, dict)]
+            return value if all(isinstance(row, dict) for row in value) else None
     return None
 
 
@@ -127,6 +137,13 @@ def reconcile_uncertain_write(
     an unreadable creation time is ``unknown`` (Core 7686358689).
     """
     action = str(invoke_action or "").strip().lower()
+    if confirm_sealed_values:
+        connector = getattr(ctx, "connector_id", None)
+        if not connector:
+            return ReconciliationResult("unknown", "no_write_connector")
+        if any(str((args or {}).get(k)) != str(connector)
+               for k in ("connector_id", "connectorId") if (args or {}).get(k) is not None):
+            return ReconciliationResult("unknown", "write_connector_mismatch")
     from app.connectors.sdk.registry import get_public_partner_action
 
     if get_public_partner_action(action) is not None:
@@ -262,7 +279,7 @@ def _lookup_contact_bound_hubspot_create(
         "limit": 2,
     })
     payload = out.data if getattr(out, "success", False) and isinstance(getattr(out, "data", None), dict) else None
-    if payload is None or getattr(out, "connector_id", None) != connector:
+    if payload is None or not read_matches_recovery_source(ctx, out, lookup):
         return ReconciliationResult("unknown", "contact_bound_search_unavailable", lookup_action=lookup)
     result = _strict_lookup_match(payload, title_key, title, lookup, created_not_before)
     # Absence is not proof of a failed write: the provider search index can lag.
@@ -298,6 +315,8 @@ def _reconcile_by_lookup(
             out = invoke_compiled_read(ctx, lookup, params)
             if not getattr(out, "success", False):
                 continue
+            if strict and not read_matches_recovery_source(ctx, out, lookup):
+                return ReconciliationResult("unknown", "lookup_source_mismatch", lookup_action=lookup)
             payload = out.data if isinstance(getattr(out, "data", None), dict) else {}
             # Empty generic results are never negative evidence, including when
             # sealed readback requests uniqueness/creation-time proof. Try other
@@ -351,7 +370,7 @@ def _strict_lookup_match(payload: dict[str, Any], key: str, value: str, lookup: 
         return None  # this read was not filtered by the key: it proves neither uniqueness nor absence
     paging = payload.get("paging") if isinstance(payload.get("paging"), dict) else {}
     total = payload.get("total")
-    if paging.get("next") or payload.get("truncated") is True or (
+    if paging.get("next") or any(payload.get(k) for k in ("truncated", "has_more", "hasMore", "next", "next_cursor", "nextPageToken")) or (
         type(total) is int and total > len(records)
     ):
         return ReconciliationResult("unknown", "lookup_incomplete", None, lookup, {"field": key})
@@ -359,7 +378,10 @@ def _strict_lookup_match(payload: dict[str, Any], key: str, value: str, lookup: 
     for node in records:
         if _node_matches(node, key, value):
             rid = extract_entity_id(node)
-            matches[str(rid) if rid else f"_anon{len(matches)}"] = node
+            match_key = str(rid) if rid else f"_anon{len(matches)}"
+            if match_key in matches and matches[match_key] != node:
+                return ReconciliationResult("unknown", "conflicting_lookup_record", None, lookup)
+            matches[match_key] = node
     if not matches:
         return ReconciliationResult("unknown", "empty_lookup_not_authoritative", None, lookup,
                                     {"verified": False, "method": "reconcile_lookup", "read_action": lookup,

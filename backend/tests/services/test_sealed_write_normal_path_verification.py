@@ -43,11 +43,11 @@ class _Provider:
             record = self.records.get(rid)
             if record is None:
                 return SimpleNamespace(success=False, data={"error": "not_found"})
-            return SimpleNamespace(success=True, data={"deal": dict(record)})
+            return SimpleNamespace(success=True, action=action, connector_id=getattr(ctx, "connector_id", None), data={"deal": dict(record)})
         if action == "hubspot.deals.search":
             name = str(params.get("dealname") or params.get("query") or "")
             rows = [r for r in self.records.values() if r.get("properties", {}).get("dealname") == name]
-            return SimpleNamespace(success=True, data={"results": rows})
+            return SimpleNamespace(success=True, action=action, connector_id=getattr(ctx, "connector_id", None), data={"results": rows})
         return SimpleNamespace(success=False, data={})
 
 
@@ -163,7 +163,7 @@ def test_a_create_is_verified_only_on_the_record_its_response_returned(provider)
         ({"777": _created("777", "2026-12-14T03:00:01Z", dealname="Acme expansion", amount="5000")},
          None, "creation_time_unreadable"),
         # Nothing was created: no record with the sealed natural key.
-        ({}, COMMIT, "sealed_readback_not_applied"),
+        ({}, COMMIT, "sealed_readback_unknown:empty_lookup_not_authoritative"),
     ],
 )
 def test_a_create_found_by_natural_key_must_be_the_one_this_write_made(provider, records, floor, detail) -> None:
@@ -197,7 +197,7 @@ class _UnfilteredSearch(_Provider):
     def read(self, ctx: Any, action: str, params: dict[str, Any]) -> Any:
         if action == "hubspot.deals.search":
             self.reads.append((action, dict(params)))
-            return SimpleNamespace(success=True, data={"results": list(self.records.values())})
+            return SimpleNamespace(success=True, action=action, connector_id=getattr(ctx, "connector_id", None), data={"results": list(self.records.values())})
         return super().read(ctx, action, params)
 
 
@@ -210,7 +210,7 @@ def test_an_unfiltered_read_proves_neither_uniqueness_nor_absence(provider) -> N
     assert any(a == "hubspot.deals.search" for a, _ in p.reads)
     p.records.clear()
     empty = _create({"deal": {"id": "777"}})
-    assert empty.verified is False and "not_applied" in empty.detail  # an empty list is filtered either way
+    assert empty.verified is False and empty.detail == "sealed_readback_unknown:empty_lookup_not_authoritative"
 
 
 def test_normal_and_recovered_paths_read_and_compare_the_same_inputs(provider) -> None:
@@ -384,7 +384,7 @@ def test_create_comparison_requires_its_own_exact_contact_readback(monkeypatch, 
 
     def read(_ctx, action, params):
         reads.append((action, params))
-        return SimpleNamespace(success=True, data={
+        return SimpleNamespace(success=True, action=action, connector_id="c-1", data={
             "deal": _deal("9001000", dealname="Acme expansion", amount="5000"),
             "evidence": {"system": "hubspot", "record_type": "deal", "record_id": observed_id,
                          "associated_contact_ids": contacts},
@@ -418,11 +418,11 @@ def test_contact_bound_create_uses_exact_provider_filters_and_compares_the_recor
             rows = [] if search_state == "absent" else [deal]
             if search_state == "duplicate":
                 rows = [deal, {**deal, "id": "778"}]
-            return SimpleNamespace(success=True,
+            return SimpleNamespace(success=True, action=action,
                                    connector_id="wrong" if search_state == "wrong_connector" else "c-1",
                                    data={"results": rows, "total": 4 if search_state == "truncated" else len(rows)})
         assert action == "hubspot.deals.get"
-        return SimpleNamespace(success=True, connector_id="c-1", data={
+        return SimpleNamespace(success=True, action=action, connector_id="c-1", data={
             "deal": deal, "evidence": {"system": "hubspot", "record_type": "deal", "record_id": "777",
                                        "associated_contact_ids": ["101"]},
         })
@@ -434,3 +434,26 @@ def test_contact_bound_create_uses_exact_provider_filters_and_compares_the_recor
     )
     assert recon.state == ("applied" if search_state == "one" else "unknown")
     assert len(calls) == (2 if search_state == "one" else 1)
+
+
+@pytest.mark.parametrize("wrong", ["connector", "action", "missing"])
+@pytest.mark.parametrize("write", [CREATE, UPDATE])
+def test_sealed_readback_rejects_misattributed_provider_response(provider, wrong, write):
+    class WrongSource(_Provider):
+        def read(self, ctx, action, params):
+            result = super().read(ctx, action, params)
+            if result.success:
+                if wrong == "connector":
+                    result.connector_id = "another-account"
+                elif wrong == "action":
+                    result.action = "hubspot.contacts.get"
+                else:
+                    del result.connector_id
+            return result
+    provider(WrongSource({"777": _created("777", "2026-12-14T03:00:01Z", dealname="Acme expansion", amount="5000"),
+                          "9001000": _deal("9001000", amount="16000")}))
+    result = outcome_reconciliation.reconcile_uncertain_write(
+        ctx=CTX, invoke_action=write, args=SEALED_CREATE if write == CREATE else SEALED_UPDATE,
+        confirm_sealed_values=True, created_not_before=COMMIT)
+    assert result.state == "unknown"
+    assert result.evidence.get("verified") is not True

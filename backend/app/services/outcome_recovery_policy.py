@@ -10,6 +10,13 @@ from dataclasses import dataclass
 from typing import Any
 
 
+# These codes carry uncertainty without requiring a separate caller flag.
+AMBIGUOUS_MUTATION_CODES = frozenset({
+    "timeout", "connector_timeout", "outcome_uncertain", "native_outcome_uncertain",
+    "verification_inconclusive", "reconciliation_required", "write_reconciliation_required",
+})
+
+
 @dataclass(frozen=True)
 class RecoveryDecision:
     action: str
@@ -30,7 +37,7 @@ def decide_recovery(
     mutating = str(kind or "").lower() in {"write", "workflow", "agent_delegation"}
     code = str(error_code or "").strip().lower()
 
-    if mutating and outcome_uncertain:
+    if mutating and (outcome_uncertain or code in AMBIGUOUS_MUTATION_CODES):
         return RecoveryDecision(
             "reconcile",
             False,

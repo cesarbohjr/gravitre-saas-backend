@@ -110,6 +110,8 @@ class NormalizedResult:
     latency_ms: int | None = None
     # Observed provenance stays separate from the connector payload.
     measurement_source: dict[str, str] | None = None
+    # Internal-only exact receipt identity, not provider data or a user envelope.
+    recovery_key: str | None = None
 
     @property
     def error_detail(self) -> str | None:
@@ -142,7 +144,7 @@ class NormalizedResult:
         if code == "validation_error":
             return ToolValidationError(msg, details={"action": self.action})
         if code == "outcome_uncertain":
-            return ToolOutcomeUncertainError(msg, details={"action": self.action, "requires_reconciliation": True})
+            return ToolOutcomeUncertainError(msg, details={"action": self.action, "requires_reconciliation": True, "idempotency_key": self.recovery_key})
         return ToolError(msg, code=code, details={"action": self.action})
 
 

@@ -319,12 +319,26 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
     from app.workflows.registry import StepContext
 
     try:
+        original = receipt.get("original_args")
+        environment = run.get("environment")
+        if not environment or not isinstance(original, dict) or not receipt.get("connector_id"):
+            return ReconciliationResult("unknown", "persisted_recovery_context_missing")
+        if original.get("_gravitre_recovery_environment", environment) != environment:
+            return ReconciliationResult("unknown", "connector_environment_mismatch")
+        source = original.get(RECEIPT_SOURCE_ARG)
+        if source is not None and (not isinstance(source, dict)
+                                   or source.get("environment") != environment
+                                   or str(source.get("connector_id")) != str(receipt["connector_id"])):
+            return ReconciliationResult("unknown", "approved_source_mismatch")
+        from app.services.write_recovery_service import _contains_redaction
+        if _contains_redaction(original):
+            return ReconciliationResult("unknown", "redacted_recovery_context")
         step_ctx = StepContext(
             settings=settings,
             org_id=str(run["org_id"]),
             user_id=str(run.get("triggered_by") or "system:stale_run_recovery"),
             run_id=str(run["id"]),
-            environment_name=str(run.get("environment") or "default"),
+            environment_name=str(environment),
             step_id="stale_run_reconcile",
             step_type=str(step.get("step_type") or ""),
             step_index=0,
@@ -339,7 +353,7 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
             invoke_action=str(receipt.get("invoke_action") or ""),
             # The approved measurement source is receipt provenance, never a provider argument: it is not a
             # sealed value to read back (A9, #638 7683610046).
-            args={k: v for k, v in dict(receipt.get("original_args") or {}).items() if k != RECEIPT_SOURCE_ARG},
+            args={k: v for k, v in dict(receipt.get("original_args") or {}).items() if k not in (RECEIPT_SOURCE_ARG, "_gravitre_recovery_environment")},
             confirm_sealed_values=True,
             # A create found by natural key must have been made at or after this write's dispatch commit.
             created_not_before=receipt.get("dispatch_committed_at"),
@@ -358,7 +372,8 @@ def _sealed_readback_evidence(recon: Any, invoke_action: str) -> dict[str, Any]:
     read-back's own keys are kept alongside (its method as ``verification_method``)."""
     raw = dict(recon.evidence or {})
     fields = [{"name": c.get("field"), "sealed": c.get("sealed"), "observed": c.get("observed"),
-               "match": c.get("match") is True}
+               "match": c.get("match") is True,
+               **({"observed_present": c.get("observed_present")} if "observed_present" in c else {})}
               for c in raw.get("compared") or [] if isinstance(c, dict) and c.get("field")]
     return {
         **raw,
@@ -371,8 +386,21 @@ def _sealed_readback_evidence(recon: Any, invoke_action: str) -> dict[str, Any]:
         "invoke_action": invoke_action,
         "method": RECONCILIATION_METHOD,
         "fields": fields,
-        "matched": bool(fields) and bool(recon.resource_id) and all(f["match"] for f in fields),
+        "matched": raw.get("verified") is True and bool(fields) and bool(recon.resource_id) and all(f["match"] for f in fields),
     }
+
+
+def _valid_settlement_evidence(evidence: dict[str, Any], action: str) -> bool:
+    fields = evidence.get("fields")
+    sdk = evidence.get("verification_method") == "sdk_field_assert"
+    return bool(evidence.get("verified") is True and evidence.get("matched") is True
+                and evidence.get("record_id") and evidence.get("record_id") == evidence.get("resource_id")
+                and evidence.get("invoke_action") == action and evidence.get("read_action")
+                and isinstance(fields, list) and fields
+                and all(isinstance(f, dict) and f.get("name") and f.get("match") is True
+                        and ((sdk and f.get("observed_present") is True)
+                             or (not sdk and f.get("sealed") is not None and f.get("observed") is not None))
+                        for f in fields))
 
 
 def _settle_committed_write(client: Any, run: dict[str, Any], steps: list[dict[str, Any]],
@@ -398,7 +426,7 @@ def _settle_committed_write(client: Any, run: dict[str, Any], steps: list[dict[s
     receipts = [r for r in _run_receipts(client, org_id, run_id)
                 if _committed_in_own_generation(r) and _same_action(r.get("invoke_action"), node_action)]
     open_receipts = [r for r in receipts if r.get("status") in ("in_progress", "uncertain")]
-    if len(open_receipts) > 1:
+    if len(receipts) > 1:
         return _Settlement("flag", "several_committed_writes")
     if not open_receipts:
         settled = [r for r in receipts if _settled_by_reconciliation(r)]
@@ -437,7 +465,7 @@ def _settle_committed_write(client: Any, run: dict[str, Any], steps: list[dict[s
     if recon.state != "applied":
         return _Settlement("flag", f"reconciliation_{recon.state}:{recon.detail}")
     evidence = _sealed_readback_evidence(recon, action)
-    if not evidence["matched"]:
+    if not _valid_settlement_evidence(evidence, action):
         return _Settlement("flag", "sealed_values_not_all_matched")
     verdict = settle_reconciled_run_write(
         client, org_id=org_id, run_id=run_id, invoke_action=action, evidence=evidence, idempotency_key=key,
@@ -446,6 +474,11 @@ def _settle_committed_write(client: Any, run: dict[str, Any], steps: list[dict[s
         current = _receipt(client, org_id, run_id, key) or {}
         if not _settled_by_reconciliation(current):
             return _Settlement("flag", f"settlement_{verdict}")
+        # A concurrent winner's durable evidence, not this worker's local read,
+        # is what may be replayed into the workflow step.
+        evidence = dict(((current.get("result") or {}).get("data") or {}).get("reconciliation") or {})
+        if not _valid_settlement_evidence(evidence, action):
+            return _Settlement("flag", "settled_receipt_evidence_incomplete")
     _record_recovered_create(client, org_id, receipt, recon)
     return _complete_and_continue(client, run, step, receipt, evidence, now, settings)
 
@@ -502,6 +535,10 @@ def _complete_and_continue(client: Any, run: dict[str, Any], step: dict[str, Any
     from app.workflows.audit import write_audit_event
 
     org_id, run_id = str(run["org_id"]), str(run["id"])
+    if settings is None:
+        return _Settlement("flag", "no_settings_to_continue")
+    if not _valid_settlement_evidence(evidence, receipt.get("invoke_action")):
+        return _Settlement("flag", "settled_receipt_evidence_incomplete")
     output = {
         "reconciled": True,
         "receipt_settlement": "settled",
@@ -528,6 +565,7 @@ def _complete_and_continue(client: Any, run: dict[str, Any], step: dict[str, Any
         .update({"status": "completed", "output_snapshot": output, "completed_at": now.isoformat(),
                  "error_code": None, "error_message": None})
         .eq("id", step["id"])
+        .eq("run_id", run_id)
         .eq("status", "running")
         .execute()
     ).data

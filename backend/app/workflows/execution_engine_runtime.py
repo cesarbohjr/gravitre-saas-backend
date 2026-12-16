@@ -175,8 +175,9 @@ def _recovery_kind(step_type: str, config: dict[str, Any]) -> str:
 
 def _is_ambiguous_failure(exc: Exception) -> bool:
     """The call may have reached the provider; its effect is unknown."""
-    code = str(getattr(exc, "code", "") or "").lower()
-    if code in {"outcome_uncertain", "connector_timeout"}:
+    from app.services.outcome_recovery_policy import AMBIGUOUS_MUTATION_CODES
+    code = str(getattr(exc, "code", None) or getattr(exc, "reason_code", "") or "").lower()
+    if code in AMBIGUOUS_MUTATION_CODES:
         return True
     if _is_receipt_reconciliation(exc):
         return True
@@ -209,7 +210,7 @@ def _recovery_decision_for_failure(
     uncertain = kind in {"write", "workflow", "agent_delegation"} and _is_ambiguous_failure(exc)
     return decide_recovery(
         kind=kind,
-        error_code=error_code,
+        error_code=getattr(exc, "reason_code", None) or getattr(exc, "code", None) or error_code,
         outcome_uncertain=uncertain,
         retries_used=retries_used,
         retry_budget=retry_budget,
@@ -225,36 +226,32 @@ def _reconcile_step(
     exc: Exception,
 ):
     """Settle an ambiguous write against the source of record (never raises)."""
-    from app.services.outcome_reconciliation import ReconciliationResult, reconcile_uncertain_write
+    from app.services.outcome_reconciliation import ReconciliationResult
     from app.services.outcome_verification import step_action
-    from app.services.tool_service import tool_context_from_step
 
     details = getattr(exc, "details", None) if isinstance(getattr(exc, "details", None), dict) else {}
     action = str(details.get("action") or step_action({"config": config}) or "")
-    args = (
-        safe_normalize_stored_dict(details, key="params")
-        if isinstance(details.get("params"), dict)
-        else safe_normalize_stored_dict(config, key="params")
-    )
     if not action:
         return ReconciliationResult("unknown", "no_action_to_reconcile")
     try:
-        step_ctx = StepContext(
-            settings=ctx.settings,
-            org_id=ctx.org_id,
-            user_id=ctx.user_id,
-            run_id=ctx.run_id,
-            environment_name=ctx.environment_name,
-            step_id="reconcile",
-            step_type=step_type,
-            step_index=0,
-            config=config,
-            parameters=ctx.parameters,
-            step_outputs={},
-            client=ctx.client,
-            is_dry_run=False,
+        # A create discovered by natural key needs the committed dispatch timestamp;
+        # exception/config arguments alone never prove a previous write. Use the
+        # run's durable recovery context, not a caller-supplied payload.
+        from app.services.stale_run_recovery import _committed_in_own_generation, _run_receipts, _reconcile_from_recovery_context
+        key = details.get("idempotency_key")
+        if not key:
+            return ReconciliationResult("unknown", "durable_recovery_key_missing")
+        matches = [row for row in _run_receipts(ctx.client, str(ctx.org_id), str(ctx.run_id))
+                   if row.get("invoke_action") == action and row.get("status") == "uncertain"
+                   and _committed_in_own_generation(row)
+                   and row.get("idempotency_key") == key]
+        if len(matches) != 1 or not matches[0].get("recovery_context_bound_at"):
+            return ReconciliationResult("unknown", "durable_recovery_context_unavailable")
+        return _reconcile_from_recovery_context(
+            {"id": ctx.run_id, "org_id": ctx.org_id, "triggered_by": ctx.user_id,
+             "environment": ctx.environment_name},
+            {"step_type": step_type}, matches[0], ctx.client, ctx.settings,
         )
-        return reconcile_uncertain_write(ctx=tool_context_from_step(step_ctx), invoke_action=action, args=args)
     except Exception as rec_exc:  # noqa: BLE001
         logger.info("workflow step reconcile failed run_id=%s err=%s", ctx.run_id, rec_exc)
         return ReconciliationResult("unknown", f"reconcile_error:{type(rec_exc).__name__}")
@@ -267,14 +264,30 @@ def _reconciled_step_output(ctx: Any, recon: Any, config: dict[str, Any], upstre
 
     details = getattr(exc, "details", None) if isinstance(getattr(exc, "details", None), dict) else {}
     action = str(details.get("action") or step_action({"config": config}) or config.get("action") or "")
-    params = details.get("params") if isinstance(details.get("params"), dict) else {}
+    from app.services.stale_run_recovery import _sealed_readback_evidence, _valid_settlement_evidence, _receipt, _record_recovered_create
+
+    evidence = _sealed_readback_evidence(recon, action)
+    if not _valid_settlement_evidence(evidence, action) or not details.get("idempotency_key"):
+        return {"receipt_settlement": "unconfirmed"}
+    # Derive result lineage from the same durable receipt that was read back,
+    # not exception details (which may contain stale or substituted parameters).
+    try:
+        bound = _receipt(ctx.client, str(ctx.org_id), str(ctx.run_id), str(details["idempotency_key"]))
+        if not bound or bound.get("invoke_action") != action:
+            return {"receipt_settlement": "unconfirmed"}
+    except Exception:
+        return {"receipt_settlement": "unconfirmed"}
     receipt = settle_reconciled_run_write(
         ctx.client, org_id=ctx.org_id, run_id=getattr(ctx, "run_id", None),
-        invoke_action=action, evidence=dict(recon.evidence or {}),
+        invoke_action=action, evidence=evidence,
         idempotency_key=str(details.get("idempotency_key") or "") or None,
     )
+    if receipt == "settled":
+        _record_recovered_create(ctx.client, str(ctx.org_id), bound, recon)
     output = {
         "reconciled": True,
+        "success": receipt == "settled",
+        "entity_id": recon.resource_id,
         "receipt_settlement": receipt,
         "invoke_action": (recon.evidence or {}).get("action") or action or config.get("action"),
         "resource_id": recon.resource_id,
@@ -287,7 +300,8 @@ def _reconciled_step_output(ctx: Any, recon: Any, config: dict[str, Any], upstre
     # Keep the request's record ids so outcome recipes can re-read the same record.
     from app.services.connector_output_refs import _param_record_ids
 
-    ids = _param_record_ids(params)
+    ids = _param_record_ids({k: v for k, v in safe_normalize_stored_dict(bound, key="original_args").items()
+                             if k not in ("connector_id", "connectorId", "_approved_measurement_source")})
     if ids:
         output["params_ids"] = ids
     return output
@@ -1093,7 +1107,7 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
             )
         except Exception as exc:
             last_exc = exc
-            if policy["on_failure"] == "skip":
+            if policy["on_failure"] == "skip" and not _is_ambiguous_failure(exc):
                 break
             recovery = _recovery_decision_for_failure(
                 step_type=step_type,
@@ -1112,9 +1126,8 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
                     recon.evidence.get("verified") is True and recon.evidence.get("authoritative_absence") is True
                 ):
                     recon = type(recon)("unknown", "absence_not_authoritative")
-                receipt_only = _is_receipt_reconciliation(exc)
                 output = _reconciled_step_output(ctx, recon, config, upstream, exc) if recon.state == "applied" else None
-                if receipt_only and (output or {}).get("receipt_settlement") != "settled":
+                if output is not None and output.get("receipt_settlement") != "settled":
                     # The blocked receipt succeeds only by settling it; anything
                     # less leaves it uncertain and the step fails closed below.
                     output = None
@@ -1243,7 +1256,7 @@ def _handle_node_failure(
     rate_limited: bool = False,
     policy: dict[str, Any],
 ) -> _NodeRunResult:
-    if policy["on_failure"] == "skip":
+    if policy["on_failure"] == "skip" and code != "outcome_uncertain":
         skipped_output = {"skipped": True, "reason": "on_failure_skip", "error": message, "upstream_outputs": upstream}
         with ctx.lock:
             ctx.skipped_nodes.append(node_id)
