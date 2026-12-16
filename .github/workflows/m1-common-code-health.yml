@@ -9,8 +9,8 @@ concurrency:
   group: m1-common-code-health
   cancel-in-progress: false
 env:
-  M1_CANDIDATE: ed2551c89fe7cf5b456190c57f99365a944a8523
-  M1_TREE: 2b07a880f936ec7646e7663f688580d793399e79
+  M1_CANDIDATE: 00c3b498dc874b0c0f020d7d191b067f0c7d4fd3
+  M1_TREE: b46428089019f557947e5f4c819f3187af39b54e
 jobs:
   web:
     runs-on: ubuntu-24.04
