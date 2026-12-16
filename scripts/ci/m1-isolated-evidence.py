@@ -13,6 +13,7 @@ TERMINAL_CLASSES = {
     "approved run ended": "approved_run_missing_receipt_or_write",
     "expected exactly one governed effect": "effect_or_receipt_count",
     "receipt is uncertain": "receipt_uncertain",
+    "receipt status=": "receipt_not_completed_or_uncommitted",
     "persisted Play claim": "play_claim_binding",
     "expected one ACTIONED row": "actioned_row_count",
     "credit not exactly one receipt": "measurement_not_credited",
@@ -103,7 +104,10 @@ def summary(root, scenario, sha, tree, code, denied, private_log=None):
               and verdict.get("assertions_pass") is True and all(gates.get(k) is True for k in required)
               and nexus.get("model_calls") == nexus.get("attestations") == 0
               and not evidence.get("selftest_switches"))
-    print(json.dumps({"candidate": sha, "tree": tree, "scenario": scenario, "scenario_pass": passed,
+    receipt_summary = re.fullmatch(r"8b receipt status=(in_progress|uncertain|completed|failed) committed=(True|False)", terminal)
+    print(json.dumps({"receipt_status": receipt_summary.group(1) if receipt_summary else None,
+                      "receipt_committed": receipt_summary.group(2) == "True" if receipt_summary else None,
+                      "candidate": sha, "tree": tree, "scenario": scenario, "scenario_pass": passed,
                       "exit_code": int(code), "denied_egress_attempts": int(denied),
                       "checkpoint": checkpoint.group() if checkpoint else None,
                       "http_status": int(terminal_status.group(1)) if terminal_status else None,

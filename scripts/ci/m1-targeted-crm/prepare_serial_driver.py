@@ -322,16 +322,21 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                         environment_id=eid,settings=fixture_settings()) if unique else {})
     count=(installed_evidence.get(play_key) or {}).get("decidedSamples")
     receipts={(v["receipt"],v["result"],v["recommendation"]) for v in history.values()}
+    coexistence_failure=None
     try:
         exact=read_exact(scoped_client,org=org,environment_id=eid,environment="staging",metric=metric,play=play_key,
                          segment=objective_segment_key(metric),strategy=play_strategy_key(play_key),
                          at=datetime.now(timezone.utc),expected=receipts)
         exact_coexistence=len(exact)==len(receipts)==len(history)==5
-    except ValueError:
+    except ValueError as error:
         exact_coexistence=False
+        allowed={"unexpected ranking rows","ineligible ranking row","out-of-window ranking row",
+                 "missing verified lineage","ranking readback does not match the verified cohort",
+                 "aware verification clock required","exact ranking scope required"}
+        coexistence_failure=str(error) if str(error) in allowed else "other_value_error"
     status=rival_state(steps,play_key) if unique else "missing_or_ambiguous_selection"
     with open(os.path.join(os.environ["HOME"],"history-planner-ledger.json"),"x") as fh:
-        json.dump(dict(exact_scope=bool(scope_matches), exact_coexistence=exact_coexistence, **anchor,
+        json.dump(dict(exact_scope=bool(scope_matches), exact_coexistence=exact_coexistence, coexistence_failure=coexistence_failure, **anchor,
                        runtime_decided_samples=count if type(count) is int and 0<=count<=5000 else None,
                        comparable_rival=status),fh)
     with open(os.path.join(os.environ["HOME"],"serial-history.json"),"x") as fh:

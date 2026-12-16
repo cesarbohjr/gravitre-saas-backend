@@ -387,7 +387,12 @@ count=ledger.get("runtime_decided_samples")
 rival=ledger.get("comparable_rival")
 allowed_rivals={"missing_or_ambiguous_selection","selected_not_ready_primary","no_equal_ready_primary_rival",
                 "already_first","first_not_equal_tier","equal_tier_rival_ranked_ahead"}
+allowed_coexistence={"unexpected ranking rows","ineligible ranking row","out-of-window ranking row",
+                     "missing verified lineage","ranking readback does not match the verified cohort",
+                     "aware verification clock required","exact ranking scope required","other_value_error"}
+failure=ledger.get("coexistence_failure")
 planner=dict(exact_scope=ledger.get("exact_scope") is True,exact_coexistence=ledger.get("exact_coexistence") is True,
+             coexistence_failure=failure if isinstance(failure,str) and failure in allowed_coexistence else None,
              runtime_decided_samples=count if type(count) is int and 0<=count<=5000 else None,
              comparable_rival=rival if isinstance(rival,str) and rival in allowed_rivals else None,
     **{k:ledger.get(k) is True for k in ("goal_scope_matches","original_revision_found",
