@@ -41,7 +41,7 @@ jobs:
           done
           python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
           python -m pip check
-      - name: Execute full selected database and shared safeguard suite (no network)
+      - name: Execute full selected database and shared safeguard suite including source-bound recovery (no network)
         shell: bash
         run: |
           set -euo pipefail

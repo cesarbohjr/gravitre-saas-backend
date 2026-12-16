@@ -93,10 +93,17 @@ def test_unsettled_receipt_survives_restart_and_settles_once(case, monkeypatch):
                 assert (taken["outcome"], taken.get("reason")) == ("blocked", "reconciliation_required")
             return worker.NormalizedResult(success=True, action=ACTION, data={"ticket": {"id": TICKET, "status": 4}})
 
+        # Independently modeled provider-account identity. Do not echo the
+        # requested connector into the observed response: wrong-source reads
+        # must be refused even when record ID and status match.
+        observed_connector = {"id": "qa-freshservice"}
         def read_ticket(ctx, read_action, params):
+            assert ctx.org_id == ORG and ctx.environment_name == "acceptance"
+            assert ctx.connector_id == WRITE["connector_id"]
+            assert read_action == "freshservice.tickets.get"
             status, = db.execute("SELECT status FROM fixture_tickets WHERE id=%s", (TICKET,)).fetchone()
             return worker.NormalizedResult(success=True, action=read_action,
-                                           data={"ticket": {"id": TICKET, "status": status}})
+                                           connector_id=observed_connector["id"], data={"ticket": {"id": TICKET, "status": status}})
         monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", read_ticket)
 
         def run_worker():
@@ -187,7 +194,14 @@ def test_unsettled_receipt_survives_restart_and_settles_once(case, monkeypatch):
         assert [r[:2] for r in rows()] == [(receipt_id, "uncertain")]
         assert committed_run_receipt(client, ORG, RUN, ACTION) is None
 
-        # 3. The runtime's reconciliation reads the ticket back and settles the same receipt.
+        # 3. A value-identical read from another account cannot settle the
+        # receipt. The correct independent source then settles it exactly once.
+        observed_connector["id"] = "wrong-freshservice-account"
+        assert reconcile(expect_applied=False)["receipt_settlement"] != "settled"
+        assert rows()[0][1] == "uncertain" and writes == [RUN]
+        assert committed_run_receipt(client, ORG, RUN, ACTION) is None
+        observed_connector["id"] = "qa-freshservice"
+        # The runtime's reconciliation reads the ticket back and settles the same receipt.
         assert reconcile()["receipt_settlement"] == "settled"
         assert db.execute("SELECT id::text, status, result->>'settlement' FROM write_invoke_idempotency"
                           ).fetchall() == [(receipt_id, "completed", "reconciliation")]
