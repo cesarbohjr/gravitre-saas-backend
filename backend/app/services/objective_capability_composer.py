@@ -1691,7 +1691,7 @@ def replan_objective(
             "revision": revision + (1 if changes or force else 0), **public_brief(brief), "revisionId": revision_id}
 
 
-def _verified_shortfall_signal(progress: dict[str, Any] | None, *, direction: str = "increase") -> str | None:
+def _verified_shortfall_signal(progress: dict[str, Any] | None, *, direction: str, unit: str, now: datetime) -> str | None:
     """Stable evidence identity: unknown, NaN, bool and stale payloads cannot trigger."""
     if not isinstance(progress, dict) or progress.get("currentStatus") != "verified":
         return None
@@ -1707,11 +1707,22 @@ def _verified_shortfall_signal(progress: dict[str, Any] | None, *, direction: st
                     if m.get("metricKey") == progress.get("metricKey")), {})
     count = primary.get("verifiedResultCount")
     if (primary.get("status") != "verified" or type(count) is not int or count <= 0
-            or not progress.get("metricKey") or not progress.get("period")):
+            or not progress.get("metricKey") or not progress.get("period")
+            or not unit or unit == "currency" or primary.get("unit") != unit
+            or not _finite_measurement(primary.get("value")) or primary["value"] != current):
+        return None
+    from app.plays.impact import RANGE_DAYS
+
+    try:
+        stamp = datetime.fromisoformat(str(primary.get("latestVerifiedAt")).replace("Z", "+00:00"))
+        days = RANGE_DAYS[PERIOD_RANGE[progress["period"]]]
+        if not stamp.tzinfo or not now - timedelta(days=days) <= stamp <= now:
+            return None
+    except (ValueError, TypeError, KeyError, OverflowError):
         return None
     evidence = [progress.get("metricKey"), progress.get("period"), float(target),
                 float(current), float(remaining), primary.get("verifiedResultCount"),
-                primary.get("latestVerifiedAt")]
+                primary.get("latestVerifiedAt")]  # retain persisted replay identity across upgrades
     return hashlib.sha256(json.dumps(evidence, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
@@ -1805,11 +1816,14 @@ def replan_due_objectives(
             progress = objective_progress(client, goal_org, str(goal["id"]))
             # A measurement read for a concurrently changed plan cannot trigger this revision.
             target = contract.get("target") or {}
-            same_progress = bool(not contract.get("constraints") and progress and progress.get("revisionId") == revision_id
+            same_progress = bool(contract.get("definitionConfirmed") and not contract.get("constraints")
+                                 and contract.get("unit") and contract.get("unit") != "currency"
+                                 and progress and progress.get("revisionId") == revision_id
                                  and progress.get("metricKey") == contract.get("metricKey")
                                  and progress.get("target") == target.get("value")
                                  and progress.get("period") == (target.get("period") or "month"))
-            signal = _verified_shortfall_signal(progress, direction=contract.get("direction") or "increase") if same_progress else None
+            signal = _verified_shortfall_signal(progress, direction=contract.get("direction") or "increase",
+                                                unit=contract["unit"], now=now) if same_progress else None
             below_target = bool(signal and signal != impact.get("shortfallSignal"))
             active_blocks = load_blocks(client, goal_org, now=now)
             blocked = {b.vendor for b in active_blocks if b.action == "*"}

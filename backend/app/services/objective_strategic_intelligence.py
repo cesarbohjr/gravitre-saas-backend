@@ -18,6 +18,10 @@ from app.services.business_metrics_service import _finite_measurement, compute_b
 from app.services.objective_capability_composer import PERIOD_RANGE
 
 
+def _digest(data: Any) -> str:
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
 def _metric_observation(metric: dict[str, Any], unit: str, period: str, now: datetime) -> dict[str, Any]:
     value, count = metric.get("value"), metric.get("verifiedResultCount")
     if metric.get("status") != "verified":
@@ -33,15 +37,17 @@ def _metric_observation(metric: dict[str, Any], unit: str, period: str, now: dat
     except (ValueError, KeyError, TypeError, OverflowError):
         return {"status": "measurement_time_unverified", "current": None}
     return {"status": "verified", "current": value, "verifiedResultCount": count,
-            "latestVerifiedAt": stamped.astimezone(timezone.utc).isoformat(), "currency": metric.get("currency")}
+            "latestVerifiedAt": stamped.astimezone(timezone.utc).isoformat(), "currency": metric.get("currency"),
+            "measurementDefinitionId": metric.get("measurementDefinitionId")}
 
 
 def _candidate(workspace: str, kind: str, entries: list[dict[str, Any]], evidence: dict[str, Any]) -> dict[str, Any]:
     revisions = sorted(({"objectiveId": e["objectiveId"], "revisionId": e["revisionId"]} for e in entries),
                        key=lambda r: r["objectiveId"])
-    digest = hashlib.sha256(json.dumps([workspace, kind, revisions, evidence], sort_keys=True,
-                                       separators=(",", ":"), allow_nan=False).encode()).hexdigest()
-    return {"opportunityId": "strategy:" + digest, "kind": kind, "objectives": revisions,
+    digest = _digest([workspace, kind, revisions, evidence])
+    family = _digest([workspace, kind, [r["objectiveId"] for r in revisions], evidence.get("provider")])
+    return {"opportunityId": "strategy:" + digest, "opportunityFamilyId": "strategy-family:" + family,
+            "kind": kind, "objectives": revisions,
             "evidence": evidence, "decisionAuthority": "review_only",
             "impactEstimate": None, "executionAuthorized": False}
 
@@ -107,7 +113,12 @@ def strategic_intelligence(client: Any, org_id: str, environment_name: str, *,
     grouped: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     for oid, entry in sorted(entries.items()):
         metric_id, period, unit = entry["metricKey"], entry["period"], entry["unit"]
-        evidence = {"metricKey": metric_id, "period": period, "unit": unit, "target": entry["target"] if _finite_measurement(entry["target"]) else None}
+        evidence = {"metricKey": metric_id, "period": period, "unit": unit, "target": entry["target"] if _finite_measurement(entry["target"]) else None,
+                    "direction": entry["direction"]}
+        # Revision-independent, but any measurement or target contract change
+        # invalidates a comparison with an older review.
+        evidence["contractDefinitionId"] = _digest([evidence, entry["definition"], entry["sourceSystem"],
+                                                   entry["verificationRecipe"], entry["audience"], entry["definitionConfirmed"]])
         if entry["reviewOnly"] or not entry["definitionConfirmed"]:
             kind, observed = "confirm_objective_definition", {"status": "not_authorized_for_measurement", "current": None}
         elif entry["audience"]:

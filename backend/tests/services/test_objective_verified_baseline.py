@@ -101,7 +101,7 @@ def test_real_ledger_workspace_baseline_ignores_other_workspace_and_unbound_resu
             "parameters": {"_core_objective_environment": workspace, "play": {"key": "lead-play"}}}).execute()
         store.table("intelligence_outcome_events").insert({"org_id": org, "outcome_event": "play_business_result",
             "workflow_run_id": run_id, "created_at": now, "measured_at": now,
-            "metadata": {"verification_state": "VERIFIED SUCCESS", "metric_key": "qualified_leads",
+            "metadata": {"verification_state": "VERIFIED SUCCESS", "source_of_record_verified": True, "metric_key": "qualified_leads",
                          "play_key": "lead-play", "counted_in_total": True, "claim_key": str(i),
                          "delta_value": delta, "unit": "count"}}).execute()
     baseline = composer._baseline(store, org, "qualified_leads", "month", environment_name="synthetic")
@@ -109,7 +109,18 @@ def test_real_ledger_workspace_baseline_ignores_other_workspace_and_unbound_resu
     assert baseline["verifiedResultCount"] == 1
     store.table("intelligence_outcome_events").insert({"org_id": org, "outcome_event": "play_business_result",
         "workflow_run_id": str(UUID(int=10)), "created_at": now, "measured_at": "2099-01-01T00:00:00Z",
-        "metadata": {"verification_state": "VERIFIED SUCCESS", "metric_key": "qualified_leads",
+        "metadata": {"verification_state": "VERIFIED SUCCESS", "source_of_record_verified": True, "metric_key": "qualified_leads",
                      "play_key": "lead-play", "counted_in_total": True, "claim_key": "future",
                      "delta_value": 7, "unit": "count"}}).execute()
     assert composer._baseline(store, org, "qualified_leads", "month", environment_name="synthetic")["value"] is None
+
+
+def test_scoped_metric_refuses_unproven_counted_result_instead_of_partial_value():
+    from datetime import datetime, timezone
+    from app.services.business_metrics_service import _aggregate
+    now = datetime.now(timezone.utc)
+    meta = {"counted_in_total": True, "delta_value": 4, "source_of_record_verified": True}
+    good = {"measured_at": now.isoformat(), "metadata": meta}
+    assert _aggregate({"unit": "count"}, [good], window=(None, now))["value"] == 4
+    bad = {**good, "metadata": {**meta, "source_of_record_verified": False}}
+    assert _aggregate({"unit": "count"}, [good, bad], window=(None, now))["value"] is None

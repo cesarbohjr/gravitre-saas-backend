@@ -7,6 +7,8 @@ verified evidence means ``value: null`` with a reason, never ``0``.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from datetime import datetime, timezone
 from typing import Any
@@ -170,6 +172,13 @@ def _aggregate(definition: dict[str, Any], rows: list[dict[str, Any]], *,
         return {**base, "value": None, "currency": None, "status": "insufficient_data",
                 "reason": "Counted results do not all use the metric's defined unit."}
     if window:
+        # Strategic reads require explicit canonical source verification, not
+        # a legacy success label or implicit counted flag. Reject the entire
+        # measurement rather than silently dropping an unproven contribution.
+        if any((r.get("metadata") or {}).get("source_of_record_verified") is not True
+               or (r.get("metadata") or {}).get("counted_in_total") is not True for r in counted):
+            return {**base, "value": None, "currency": None, "status": "insufficient_data",
+                    "reason": "A counted result lacks explicit independent source verification."}
         start, end = window
         for row in counted:
             try:
@@ -199,6 +208,23 @@ def _aggregate(definition: dict[str, Any], rows: list[dict[str, Any]], *,
         return {**base, "value": None, "currency": currency, "status": "insufficient_data",
                 "reason": "The aggregate exceeds the supported numeric range."}
     return {**base, "value": value, "currency": currency, "status": "verified", "reason": None}
+
+
+def _definition_identity(definitions: dict[str, Any], key: str, seen: tuple[str, ...] = ()) -> str | None:
+    """Fingerprint the actual aggregation semantics, including ratio dependencies."""
+    definition = definitions.get(key)
+    if not definition or key in seen:
+        return None
+    fields = ("metric_key", "aggregation", "unit", "formula", "source_system", "source_record_type",
+              "verification_recipe", "numerator", "denominator", "direction", "owner")
+    data = [definition.get(field) for field in fields]
+    if definition.get("aggregation") == "ratio":
+        for component in ("numerator", "denominator"):
+            child = _definition_identity(definitions, str(definition.get(component) or ""), (*seen, key))
+            if child is None:
+                return None
+            data.append(child)
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 def compute_business_metrics(
@@ -248,7 +274,7 @@ def compute_business_metrics(
                           "latestVerifiedAt": max(filter(None, [num["latestVerifiedAt"], den["latestVerifiedAt"]]), default=None)}
         else:
             result = _aggregate(definition, by_metric.get(key, []), window=window)
-        cache[key] = {"metricKey": key, "unit": unit, **result}
+        cache[key] = {"metricKey": key, "unit": unit, "measurementDefinitionId": _definition_identity(defs, key), **result}
         return cache[key]
 
     return {

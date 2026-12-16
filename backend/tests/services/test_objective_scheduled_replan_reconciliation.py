@@ -22,7 +22,8 @@ class Store:
     def __init__(self):
         self.goal = {"id": GOAL, "org_id": ORG, "status": "active", "objective": "Increase results",
                      "success_metrics": {"contract": {"environmentId": ENV, "metricKey": "tickets_resolved",
-                                                      "target": TARGET, "baseline": {"value": 0}}},
+                                                      "target": TARGET, "baseline": {"value": 0},
+                                                      "definitionConfirmed": True, "unit": "count"}},
                      "plan": {"id": FIRST, "proposed_steps": [step("a"), step("b")],
                               "estimated_impact": {"environmentId": ENV, "revision": 1,
                                                    "planned_at": NOW.isoformat()}}}
@@ -65,7 +66,7 @@ def setup(monkeypatch):
     progress = {"metricKey": "tickets_resolved", "period": "month", "currentStatus": "verified",
                 "current": 4, "remaining": 6, "target": 10,
                 "metrics": [{"metricKey": "tickets_resolved", "status": "verified", "verifiedResultCount": 4,
-                             "latestVerifiedAt": NOW.isoformat()}]}
+                             "latestVerifiedAt": NOW.isoformat(), "unit": "count", "value": 4}]}
     monkeypatch.setattr(c, "objective_progress", lambda *_: {**progress, "revisionId": db.goal["plan"]["id"]})
     calls = []
 
@@ -95,7 +96,7 @@ def test_fresh_verified_shortfall_replans_in_original_workspace_and_replay_is_no
     baseline_revision = db.goal["plan"]["id"]
     assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 0
     progress.update(current=5, remaining=5)
-    progress["metrics"][0]["verifiedResultCount"] = 5
+    progress["metrics"][0].update(verifiedResultCount=5, value=5)
     assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 1
     assert db.goal["plan"]["id"] != baseline_revision
     assert [s["playKey"] for s in db.goal["plan"]["proposed_steps"]] == ["b", "a"]
@@ -259,7 +260,7 @@ def test_actual_planner_ledger_scheduler_and_saved_successor_share_workspace(set
     assert previous["proposed_steps"][1]["strategyEvidence"]["decidedSamples"] == 4
     rows.append(outcome(4))
     progress.update(current=5, remaining=5)
-    progress["metrics"][0]["verifiedResultCount"] = 5
+    progress["metrics"][0].update(verifiedResultCount=5, value=5)
     assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 1
     current = db.goal["plan"]
     assert current["id"] != previous["id"]
@@ -359,3 +360,33 @@ def test_contradictory_shortfall_does_not_trigger_replan(setup):
     progress.update(remaining=90)
     assert c.replan_due_objectives(db, org_id=ORG, now=NOW) == {"scanned": 1, "replanned": 0}
     assert not calls and not db.inserts
+
+
+@pytest.mark.parametrize("patch", [
+    {"latestVerifiedAt": "2020-01-01T00:00:00Z"}, {"latestVerifiedAt": "2099-01-01T00:00:00Z"},
+    {"latestVerifiedAt": "2026-12-15"}, {"unit": "currency"}, {"value": 7},
+])
+def test_scheduler_refuses_incompatible_or_stale_primary_measurement(setup, patch):
+    db, progress, calls = setup
+    progress["metrics"][0].update(patch)
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 0
+    assert not calls and not db.inserts
+
+
+@pytest.mark.parametrize("contract", [{"definitionConfirmed": False}, {"unit": "currency"}])
+def test_scheduler_withholds_unconfirmed_or_currency_target(setup, contract):
+    db, _, calls = setup
+    db.goal["success_metrics"]["contract"].update(contract)
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 0
+    assert not calls and not db.inserts
+
+
+def test_existing_shortfall_receipt_is_not_replayed_after_validation_upgrade(setup):
+    import hashlib
+    import json
+    db, progress, calls = setup
+    legacy = ["tickets_resolved", "month", 10.0, 4.0, 6.0, 4, NOW.isoformat()]
+    db.goal["plan"]["estimated_impact"]["shortfallSignal"] = hashlib.sha256(
+        json.dumps(legacy, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 0
+    assert calls == [] and db.inserts == []
