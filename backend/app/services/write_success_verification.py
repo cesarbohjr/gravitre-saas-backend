@@ -127,6 +127,15 @@ def _infer_entity_get(action: str, all_ids: set[str]) -> str | None:
 
 def build_default_verification(action: str, *, all_ids: set[str] | None = None) -> SuccessVerification:
     key = str(action or "").strip().lower()
+    from app.connectors.sdk.registry import get_public_partner_action, get_public_partner_verification
+
+    if get_public_partner_action(key) is not None:
+        proof = get_public_partner_verification(key)
+        if proof is not None:
+            return SuccessVerification(key, "follow_up_field_assert",
+                                       read_action=f"{key.split('.', 1)[0]}.{proof.read_action}",
+                                       reason="SDK exact approved record and field readback")
+        return SuccessVerification(key, "accepted_async", reason="SDK has no explicit proof contract")
     ids = all_ids if all_ids is not None else {s.id.lower() for s in all_catalog_action_specs()}
     if key in POPULATION_ACTIONS or key in _MEMBERSHIP_FOLLOW_UPS:
         return SuccessVerification(
@@ -168,6 +177,10 @@ def success_verification_catalog() -> dict[str, dict[str, Any]]:
 
 def resolve_success_verification(action: str) -> SuccessVerification:
     key = str(action or "").strip().lower()
+    from app.connectors.sdk.registry import get_public_partner_action
+
+    if get_public_partner_action(key) is not None:
+        return build_default_verification(key)
     row = success_verification_catalog().get(key)
     if row:
         mode = str(row.get("mode") or "accepted_async")
@@ -209,9 +222,16 @@ def coverage_report() -> dict[str, Any]:
         "follow_up_entity_get": [],
         "accepted_async": [],
     }
+    from app.connectors.sdk.registry import get_public_partner_action, get_public_partner_verification
+
     for spec in specs:
         key = spec.id.lower()
-        if key not in cat:
+        if get_public_partner_action(key) is not None:
+            # An undeclared SDK write is safely inconclusive, not proof coverage.
+            if get_public_partner_verification(key) is None:
+                missing.append(key)
+            ver = resolve_success_verification(key)
+        elif key not in cat:
             missing.append(key)
             ver = build_default_verification(key)
         else:
@@ -271,6 +291,14 @@ def schedule_write_success_verification(
 ) -> None:
     """Fire-and-forget post-stream verification (must not block TTFT)."""
     if not run_id or ctx is None:
+        return
+    from app.connectors.sdk.registry import get_public_partner_action
+
+    if get_public_partner_action(invoke_action) is not None and (
+        getattr(ctx, "org_id", None) != org_id
+        or getattr(ctx, "environment_name", None) != environment_name
+        or not getattr(ctx, "connector_id", None)
+    ):
         return
     if not is_population_write_action(invoke_action):
         mode = resolve_success_verification(invoke_action).mode
@@ -651,12 +679,19 @@ def _schedule_field_assert_verification(
         try:
             from app.services.field_assert_verify import verify_field_assert
 
-            verify = verify_field_assert(
-                invoke_action=invoke_action,
-                result_data=result_data,
-                request_params=request_params,
-                ctx=ctx,
-            )
+            from app.connectors.sdk.registry import get_public_partner_action
+
+            if get_public_partner_action(invoke_action) is not None:
+                from app.connectors.sdk.verification import verify_partner_write
+                verify = verify_partner_write(action=invoke_action, ctx=ctx, request_params=request_params,
+                                             result_data=result_data)
+            else:
+                verify = verify_field_assert(
+                    invoke_action=invoke_action,
+                    result_data=result_data,
+                    request_params=request_params,
+                    ctx=ctx,
+                )
             from app.workflows.repository import merge_run_parameters
 
             merge_run_parameters(

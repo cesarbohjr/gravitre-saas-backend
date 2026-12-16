@@ -3389,7 +3389,7 @@ class ChatConnectorExecutionService:
                 },
                 run_hash=f"chat-connector-{uuid4().hex[:16]}",
                 workflow_id=None,
-                environment_name="production",
+                environment_name=(getattr(tool_ctx, "environment_name", None) or "production"),
                 # workflow_runs_trigger_type_check allows manual/schedule/rollback/webhook/api/hubspot
                 trigger_type="api",
                 run_type="execute",
@@ -3466,8 +3466,15 @@ class ChatConnectorExecutionService:
             if run_id and result.success
             else (result.result_url or (f"/runs/{run_id}" if run_id else None))
         )
+        from app.connectors.sdk.registry import get_public_partner_action
+        from app.connectors.sdk.verification import bind_partner_verification_context
+
+        partner = get_public_partner_action(plan.invoke_action)
+        sdk_verify_ctx = bind_partner_verification_context(
+            tool_ctx, plan.invoke_action, getattr(result, "connector_id", None))
         can_schedule_verification = bool(
-            result.success
+            (partner is None or sdk_verify_ctx is not None)
+            and result.success
             and plan.kind == "write"
             and schedule_async_verification
             and run_id
@@ -3593,9 +3600,9 @@ class ChatConnectorExecutionService:
                     schedule_write_success_verification,
                 )
 
-                verify_ctx = tool_ctx
+                verify_ctx = sdk_verify_ctx if partner is not None else tool_ctx
                 cid = str(connector_id or result.entity_id or "").strip()
-                if cid and not getattr(verify_ctx, "connector_id", None):
+                if partner is None and cid and not getattr(verify_ctx, "connector_id", None):
                     verify_ctx = _TC(
                         settings=tool_ctx.settings,
                         client=tool_ctx.client,

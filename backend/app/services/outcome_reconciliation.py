@@ -127,6 +127,15 @@ def reconcile_uncertain_write(
     an unreadable creation time is ``unknown`` (Core 7686358689).
     """
     action = str(invoke_action or "").strip().lower()
+    from app.connectors.sdk.registry import get_public_partner_action
+
+    if get_public_partner_action(action) is not None:
+        from app.connectors.sdk.verification import verify_partner_write
+        proof = verify_partner_write(action=action, ctx=ctx, request_params=args)
+        # A mismatch does not authorize retry: no provider-specific proof of
+        # absence or idempotency was established by the field read.
+        return ReconciliationResult("applied" if proof.verified else "unknown", proof.detail or "sdk_unverified",
+                                    proof.resource_id, proof.read_action, proof.as_dict())
     parts = action.split(".")
     if len(parts) < 3 or ctx is None:
         return ReconciliationResult("unknown", "unsupported_action_shape")
@@ -369,3 +378,4 @@ def _strict_lookup_match(payload: dict[str, Any], key: str, value: str, lookup: 
                                 {"verified": True, "method": "reconcile_lookup", "read_action": lookup,
                                  "resource_id": None if rid.startswith("_anon") else rid, "field": key,
                                  "expected": value, "observed": value, "created_at": created.isoformat()})
+

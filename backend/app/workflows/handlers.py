@@ -214,14 +214,24 @@ def _attach_step_verification(
     """
     from app.services.gate_write_seal import seal_for_node
     from app.services.outcome_verification import is_write_action, verify_write_now
+    from app.connectors.sdk.registry import get_public_partner_action
 
+    concrete = str(getattr(result, "action", "") or "")
+    if get_public_partner_action(concrete) is not None:
+        action = concrete
     if not is_write_action(action):
         return snapshot
     data = result.data if isinstance(getattr(result, "data", None), dict) else dict(snapshot)
-    concrete = str(getattr(result, "action", "") or "")
     if concrete.startswith("capability.") or not is_write_action(concrete):
         concrete = ""
     sealed = bool(concrete) and seal_for_node(context.parameters, context.step_id) is not None
+    from app.connectors.sdk.verification import bind_partner_verification_context
+
+    partner = get_public_partner_action(concrete or action)
+    verify_ctx = bind_partner_verification_context(
+        tool_context_from_step(context), concrete or action, getattr(result, "connector_id", None))
+    if partner is not None:
+        action = concrete or action
     if sealed:
         # An approved write is proven the way recovery settles it: the provider action that ran,
         # read back by its approved record, every sealed changed value equal (#638 7684884629).
@@ -232,7 +242,7 @@ def _attach_step_verification(
             invoke_action=action,
             result_data=data,
             request_params=invoke_params,
-            ctx=tool_context_from_step(context),
+            ctx=verify_ctx,
             client=context.client,
             org_id=context.org_id,
             settings=context.settings,
@@ -242,7 +252,9 @@ def _attach_step_verification(
     if sealed:
         # A provider acknowledgment alone never reads as a proven effect.
         out["outcome_effect"] = evidence.effect if evidence.verified else "unknown"
-    if not evidence.verified:
+    if not evidence.verified and not (sealed and partner is not None):
+        # A sealed SDK write may never fall back to an asynchronous check
+        # against unsealed arguments when the receipt or source disagrees.
         try:
             from app.services.write_success_verification import schedule_write_success_verification
 
@@ -253,7 +265,7 @@ def _attach_step_verification(
                 invoke_action=action,
                 result_data=data,
                 settings=context.settings,
-                ctx=tool_context_from_step(context),
+                ctx=verify_ctx,
                 environment_name=context.environment_name or "production",
                 request_params=invoke_params,
             )
@@ -1308,3 +1320,4 @@ def register_handlers() -> None:
 
 
 register_handlers()
+

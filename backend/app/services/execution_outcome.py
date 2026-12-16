@@ -627,12 +627,16 @@ def _enqueue_failure_alert_correlation(client: Any, event: ExecutionOutcomeEvent
 
 def _play_writes(event: ExecutionOutcomeEvent) -> list[dict[str, Any]]:
     """Consequential writes this run performed: one agent/tool action or every workflow write step."""
+    from app.connectors.sdk.registry import get_public_partner_action
     from app.outcome_packs.registry import recipes_for_action
     from app.services.connector_outcome_effects import is_mutating_action
 
     meta = dict(event.metadata or {})
     single = str(meta.get("invoke_action") or meta.get("action_type") or meta.get("tool_name") or "").strip()
     if single:
+        partner = get_public_partner_action(single)
+        if partner is not None and not partner.requires_approval:
+            return []
         output: dict[str, Any] = {}
         if event.verified_output and event.verified_output.entity_id:
             output["entity_id"] = event.verified_output.entity_id
@@ -647,7 +651,10 @@ def _play_writes(event: ExecutionOutcomeEvent) -> list[dict[str, Any]]:
         action = str(ref.get("invoke_action") or "").strip()
         if not action or action.startswith("capability."):
             continue
-        if not (is_mutating_action(action) or recipes_for_action(action)):
+        partner = get_public_partner_action(action)
+        consequential = (bool(partner.requires_approval) if partner is not None
+                         else bool(is_mutating_action(action) or recipes_for_action(action)))
+        if not consequential:
             continue
         writes.append({"action": action, "output": ref, "params": safe_normalize_stored_dict(ref, key="params_ids")})
     return writes

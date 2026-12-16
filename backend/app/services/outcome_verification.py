@@ -80,10 +80,19 @@ class VerificationEvidence:
 # ---------------------------------------------------------------------------
 
 
-@lru_cache(maxsize=4096)
 def is_write_action(invoke_action: str | None) -> bool:
-    """Catalog-driven write classification (shared with the approval gate)."""
+    """Catalog-driven classification, including registrations after cache warmup."""
+    from app.connectors.sdk.registry import get_public_partner_action, partner_registry_revision
+
     action = str(invoke_action or "").strip().lower()
+    partner = get_public_partner_action(action)
+    if partner is not None:
+        return bool(partner.requires_approval)
+    return _cached_write_classification(action, partner_registry_revision())
+
+
+@lru_cache(maxsize=4096)
+def _cached_write_classification(action: str, partner_revision: int) -> bool:
     if not action:
         return False
     try:
@@ -197,6 +206,11 @@ def verify_write_now(
     action = str(invoke_action or "").strip().lower()
     if not action:
         return VerificationEvidence(False, "none", detail="no_invoke_action")
+    from app.connectors.sdk.registry import get_public_partner_action
+
+    if get_public_partner_action(action) is not None:
+        from app.connectors.sdk.verification import verify_partner_write
+        return verify_partner_write(action=action, ctx=ctx, request_params=request_params, result_data=result_data)
     try:
         from app.services.collection_population_verify import (
             is_population_write_action,
@@ -502,6 +516,11 @@ def verify_sealed_write_readback(
     stays unverified. Never raises.
     """
     action = str(invoke_action or "").strip().lower()
+    from app.connectors.sdk.registry import get_public_partner_action
+
+    if get_public_partner_action(action) is not None:
+        from app.connectors.sdk.verification import verify_partner_write
+        return verify_partner_write(action=action, ctx=ctx, request_params=sealed_args, result_data=result_data)
     if ctx is None:
         return VerificationEvidence(False, "entity_get+field_assert", action=action, detail="no_tool_context")
     if not getattr(ctx, "connector_id", None):
@@ -654,3 +673,4 @@ def outcome_from_tool_calls(tool_calls: Iterable[dict[str, Any]] | None) -> Outc
     """
     children = (child_from_tool_call(call) for call in (tool_calls or []))
     return rollup(child for child in children if child["consequential"])
+

@@ -1,0 +1,182 @@
+"""SDK proof must be an independent, account-bound postcondition, never an ack."""
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pytest
+
+from app.connectors.sdk import clear_partner_registry, parse_manifest
+from app.connectors.sdk.registry import get_public_partner_executor, register_partner_connector
+from app.services.outcome_verification import (
+    is_write_action, verify_sealed_write_readback, verify_write_now,
+)
+from app.services.outcome_reconciliation import reconcile_uncertain_write
+from app.services.tool_types import NormalizedResult, ToolContext
+from app.services.write_success_verification import resolve_success_verification
+
+VENDOR = "proof_sdk"
+WRITE = VENDOR + ".records.change"
+READ = VENDOR + ".records.get"
+ARGS = {"record": "42", "status": "resolved", "priority": 2}
+ACCOUNT = {"id": "acct-1", "org_id": "org-1", "vendor": VENDOR,
+           "environment": "development", "status": "active"}
+
+
+@pytest.fixture(autouse=True)
+def clean():
+    clear_partner_registry()
+    yield
+    clear_partner_registry()
+
+
+def manifest(*, with_proof=True):
+    proof = {
+        "readAction": "records.get", "recordIdParam": "record", "readIdParam": "key",
+        "recordPath": "ticket", "recordIdField": "id",
+        "fields": {"status": "state", "priority": "priority"},
+    }
+    return parse_manifest({
+        "manifestVersion": "1.0", "id": "com.proof.sdk", "name": "Proof SDK",
+        "version": "1", "vendor": VENDOR, "auth": {"type": "apiKey"},
+        "actions": [
+            {"id": "records.get", "name": "Get", "kind": "read",
+             "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}},
+                             "required": ["key"], "additionalProperties": False}},
+            {"id": "records.change", "name": "Change", "kind": "write",
+             "inputSchema": {"type": "object", "properties": {"record": {"type": "string"},
+                             "status": {"type": "string"}, "priority": {"type": "integer"}},
+                             "required": ["record", "status"], "additionalProperties": False},
+             **({"writeVerification": proof} if with_proof else {})},
+            {"id": "records.send", "name": "Send", "kind": "write"},
+        ],
+    })
+
+
+def handler_map():
+    return {"records.get": Mock(), "records.change": Mock(), "records.send": Mock()}
+
+
+def ctx(**changes):
+    return ToolContext(**{"settings": SimpleNamespace(), "client": object(),
+        "org_id": "org-1", "actor_id": "user-1", "environment_name": "development",
+        "connector_id": "acct-1", **changes})
+
+
+def observed(*, connector="acct-1", record="42", state="resolved", priority=2):
+    return NormalizedResult(True, READ, {"ticket": {"id": record, "state": state,
+                            "priority": priority}}, connector_id=connector)
+
+
+def test_cached_pre_registration_classification_and_no_inferred_proof():
+    assert not is_write_action(WRITE)
+    register_partner_connector(manifest(with_proof=False), handler_map(), readiness=Mock(return_value=True))
+    assert is_write_action(WRITE)
+    assert resolve_success_verification(WRITE).mode == "accepted_async"
+    with patch("app.services.sealed_read_execution.invoke_compiled_read") as read:
+        evidence = verify_write_now(invoke_action=WRITE, result_data={"id": "42", "verified": True},
+                                    request_params=ARGS, ctx=ctx())
+        assert not evidence.verified
+        # A send-shaped action also cannot use the generic provider receipt shortcut.
+        assert not verify_write_now(invoke_action=VENDOR + ".records.send",
+            result_data={"message_id": "fake"}, request_params={}, ctx=ctx()).verified
+        assert reconcile_uncertain_write(ctx=ctx(), invoke_action=WRITE, args=ARGS).state == "unknown"
+        read.assert_not_called()
+    clear_partner_registry()
+    assert not is_write_action(WRITE)
+
+
+def test_proof_declaration_rejected_atomically_when_incomplete_or_mutating_read():
+    invalid = manifest()
+    invalid.actions[1].write_verification.fields.pop("priority")
+    with pytest.raises(ValueError):
+        register_partner_connector(invalid, handler_map())
+    invalid = manifest()
+    invalid.actions[1].write_verification.read_action = "records.send"
+    with pytest.raises(ValueError):
+        register_partner_connector(invalid, handler_map())
+    assert get_public_partner_executor(WRITE) is None
+
+
+def test_same_contract_normal_sealed_and_recovery_actual_guarded_read():
+    hs = handler_map()
+    hs["records.get"].return_value = observed()
+    ready = Mock(return_value=True)
+    register_partner_connector(manifest(), hs, readiness=ready)
+    assert resolve_success_verification(WRITE).mode == "follow_up_field_assert"
+    # Stub only the outer compiled-read boundary; dispatch through real SDK
+    # executor, which rechecks tenant, scope, readiness and result identity.
+    def compiled(bound, action, args):
+        return get_public_partner_executor(action)(bound, args)
+    with patch("app.services.sealed_read_execution.invoke_compiled_read", side_effect=compiled), \
+         patch("app.connectors.repository.get_connector", return_value=ACCOUNT), \
+         patch("app.connectors.rate_limit.enforce_rate_limit"):
+        normal = verify_write_now(invoke_action=WRITE, result_data={}, request_params=ARGS, ctx=ctx())
+        sealed = verify_sealed_write_readback(ctx=ctx(), invoke_action=WRITE, sealed_args=ARGS, result_data={})
+        recovery = reconcile_uncertain_write(ctx=ctx(), invoke_action=WRITE, args=ARGS, confirm_sealed_values=True)
+        assert normal.verified and sealed.verified and recovery.state == "applied"
+        assert len(normal.compared) == 2 and all(c["match"] for c in normal.compared)
+        assert hs["records.get"].call_count == 3
+        for call in hs["records.get"].call_args_list:
+            assert call.args[0].connector_id == "acct-1"
+            assert call.args[1] == {"key": "42", "connector_id": "acct-1"}
+        assert all(call.kwargs["force_live"] for call in ready.call_args_list)
+        hs["records.change"].assert_not_called()
+
+
+def test_mismatch_missing_extra_wrong_account_and_wrong_record_never_prove():
+    register_partner_connector(manifest(), handler_map(), readiness=Mock(return_value=True))
+    with patch("app.services.sealed_read_execution.invoke_compiled_read") as read:
+        read.return_value = observed(priority="2")
+        evidence = verify_write_now(invoke_action=WRITE, result_data={}, request_params=ARGS, ctx=ctx())
+        assert not evidence.verified and evidence.detail == "field_value_mismatch"
+        assert reconcile_uncertain_write(ctx=ctx(), invoke_action=WRITE, args=ARGS).state == "unknown"
+        read.return_value = observed(connector="other")
+        assert not verify_write_now(invoke_action=WRITE, result_data={}, request_params=ARGS, ctx=ctx()).verified
+        read.return_value = observed(record="43")
+        assert not verify_write_now(invoke_action=WRITE, result_data={}, request_params=ARGS, ctx=ctx()).verified
+        read.return_value = NormalizedResult(True, READ,
+            {"ticket": {"id": "42", "state": "resolved"}, "other": {"priority": 2}},
+            connector_id="acct-1")
+        assert not verify_write_now(invoke_action=WRITE, result_data={}, request_params=ARGS, ctx=ctx()).verified
+        read.reset_mock()
+        for args, bound in [({**ARGS, "extra": "unsafe"}, ctx()), (ARGS, ctx(connector_id=None)),
+                            ({**ARGS, "connector_id": "other"}, ctx())]:
+            assert not verify_write_now(invoke_action=WRITE, result_data={}, request_params=args, ctx=bound).verified
+        assert not verify_write_now(invoke_action=WRITE, result_data={"ticket": {"id": "43"}},
+                                    request_params=ARGS, ctx=ctx()).verified
+        read.assert_not_called()
+
+
+def test_async_verifier_uses_same_contract():
+    from app.services.write_success_verification import schedule_write_success_verification
+    register_partner_connector(manifest(), handler_map(), readiness=Mock(return_value=True))
+    with patch("app.services.sealed_read_execution.invoke_compiled_read", return_value=observed()), \
+         patch("app.services.write_success_verification._dispatch_background", side_effect=lambda work, name: work()), \
+         patch("app.workflows.repository.merge_run_parameters") as merge, \
+         patch("app.services.write_success_verification._finalize_verified_write_run") as finalize:
+        bound = ctx()
+        schedule_write_success_verification(client=bound.client, org_id=bound.org_id, run_id="run-1",
+            invoke_action=WRITE, result_data={}, settings=bound.settings, ctx=bound, request_params=ARGS,
+            environment_name="development")
+        assert merge.call_args.args[2]["field_assert_verify"]["verified"] is True
+        evidence = finalize.call_args.kwargs["verification"]
+        assert evidence["verified"] is True and len(evidence["compared"]) == 2
+
+
+def test_play_bridge_classifies_sdk_actions_not_suffixes():
+    from app.services.execution_outcome import _play_writes
+    register_partner_connector(manifest(), handler_map(), readiness=Mock(return_value=True))
+    event = SimpleNamespace(metadata={"connector_output_refs": [
+        {"success": True, "invoke_action": WRITE}, {"success": True, "invoke_action": READ},
+        {"success": False, "invoke_action": WRITE},
+    ]}, verified_output=None)
+    assert [row["action"] for row in _play_writes(event)] == [WRITE]
+    event.metadata = {"invoke_action": READ}
+    assert _play_writes(event) == []
+
+
+def test_result_account_binding_does_not_fallback_to_an_entity_id():
+    from app.connectors.sdk.verification import bind_partner_verification_context
+    register_partner_connector(manifest(), handler_map())
+    assert bind_partner_verification_context(ctx(connector_id=None), WRITE, "acct-1").connector_id == "acct-1"
+    assert bind_partner_verification_context(ctx(), WRITE, "other") is None
+    assert bind_partner_verification_context(ctx(), WRITE, None) is None

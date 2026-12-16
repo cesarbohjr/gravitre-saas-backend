@@ -228,3 +228,20 @@ New trusted server-side SDK packages register a fresh vendor namespace with `reg
 The readiness callback has signature `check(client, org_id, connector_row, settings, *, environment_name, force_live, action_key) -> bool`. It must verify the bound provider account and action grant; account discovery checks each advertised action separately. Returning exactly `True` is required. Registration without this callback is discoverable as catalog metadata but unavailable to agents and execution. Manifest fields, user arguments, or a healthy-looking database row never substitute for this check. Execution rechecks readiness, agent permission and exact tenant/environment/connector identity before the provider handler runs. New partner writes cannot use policy-only or shadow authority.
 
 `internal_legacy=True` is reserved for existing bundled server adapters with independent guards and sandbox demos. It is not a manifest field or a public connector onboarding option. New connectors should use the governed path above. Registration does not automatically provision OAuth clients or partner account credentials.
+
+### Source-of-record proof for SDK state changes
+
+A new SDK write is **accepted but unverified** unless it declares a trusted `writeVerification` contract. No sibling GET or message receipt is inferred from names. For a non-destructive state change, declare a closed object input schema (`additionalProperties: false`), an explicit required record identifier, and a mapping for every other effect parameter. At least one effect field must be required. The independent read must be a read-only action in the same package whose required input is its exact record ID. For example:
+
+```json
+{
+  "readAction": "tickets.get",
+  "recordIdParam": "ticket_id",
+  "readIdParam": "id",
+  "recordPath": "ticket",
+  "recordIdField": "id",
+  "fields": { "status": "state", "priority": "priority" }
+}
+```
+
+All supplied effect values must match exactly on the same returned record (no case folding, recursive search, type coercion, or accepting a matching value on another record). The write's actual account is pinned before the durable receipt and the verifier reuses it. Chat, sealed workflow verification and uncertain-write reconciliation share this contract. A mismatched or missing value does not permit a retry; no SDK create/deletion proof is inferred. Unsupported operations stay unverified. The Play ACTIONED bridge recognizes catalog-classified SDK writes; a postcondition is **not** evidence of business improvement. Objective metric credit still requires an eligible Outcome Pack recipe, provider account provenance, a governed receipt, and independent metric measurement.

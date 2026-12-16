@@ -36,6 +36,19 @@ class ApiKeyAuthConfig(BaseModel):
 AuthConfig = OAuthAuthConfig | ApiKeyAuthConfig
 
 
+class WriteVerificationDefinition(BaseModel):
+    """Exact record readback for a state-changing SDK action (not KPI proof)."""
+
+    read_action: str = Field(alias="readAction")
+    record_id_param: str = Field(alias="recordIdParam")
+    read_id_param: str = Field(alias="readIdParam")
+    record_path: str = Field(alias="recordPath")
+    record_id_field: str = Field(default="id", alias="recordIdField")
+    fields: dict[str, str]
+
+    model_config = {"populate_by_name": True, "extra": "forbid"}
+
+
 class ActionDefinition(BaseModel):
     """Declarative tool action exposed via invoke_tool."""
 
@@ -50,6 +63,7 @@ class ActionDefinition(BaseModel):
     # Missing kind is conservative: a handler is not read-only merely by name.
     kind: Literal["read", "write"] | None = None
     requires_approval: bool = Field(default=False, alias="requiresApproval")
+    write_verification: WriteVerificationDefinition | None = Field(default=None, alias="writeVerification")
 
     model_config = {"populate_by_name": True}
 

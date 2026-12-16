@@ -113,12 +113,15 @@ async def _settle_write_payload(
     if not verify:
         return payload
     data = payload.get("result") if isinstance(payload.get("result"), dict) else {}
+    from app.connectors.sdk.verification import bind_partner_verification_context
+
+    verify_ctx = bind_partner_verification_context(ctx, action, payload.get("connector_id"))
     evidence = await asyncio.to_thread(
         verify_write_now,
         invoke_action=action,
         result_data=data,
         request_params=params,
-        ctx=ctx,
+        ctx=verify_ctx,
         client=getattr(ctx, "client", None),
         org_id=getattr(ctx, "org_id", None),
         settings=getattr(ctx, "settings", None),

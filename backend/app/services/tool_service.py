@@ -5309,6 +5309,15 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     if not executor:
         raise ToolNotFoundError(f"Unknown tool action: {action}")
 
+    from app.connectors.sdk.registry import get_public_partner_action, resolve_public_partner_connector
+
+    partner = get_public_partner_action(action)
+    if partner is not None and partner.requires_approval:
+        # The receipt and approval scope must name the actual SDK account before
+        # dispatch commitment, not the account chosen later inside the handler.
+        account = resolve_public_partner_connector(ctx, action, params)
+        ctx = replace(ctx, connector_id=str(account["id"]))
+        params["connector_id"] = ctx.connector_id
     connector_id = params.get("connector_id") or ctx.connector_id
     connector_type = "platform" if action == "assistant.generate_image" or action in NATIVE_EXECUTORS else action.split(".", 1)[0] if "." in action else action
     cid = str(connector_id) if connector_id else None

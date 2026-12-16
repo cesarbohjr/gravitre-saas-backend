@@ -10,7 +10,7 @@ from threading import RLock
 from typing import Any
 
 from app.connectors.sdk.handlers import ToolExecutor
-from app.connectors.sdk.manifest import ConnectorManifest, parse_manifest
+from app.connectors.sdk.manifest import ConnectorManifest, WriteVerificationDefinition, parse_manifest
 from app.services.agent_tool_permissions import ACTION_REQUIRED_SCOPES
 from app.services.tool_types import (
     NormalizedResult, ToolAuthExpiredError, ToolContext, ToolPermissionDeniedError,
@@ -77,6 +77,42 @@ def _public_catalog(manifest: ConnectorManifest) -> Any:
         api_docs_url=manifest.homepage_url or "", v1=tuple(reads), v2=tuple(writes),
         v3=(), demo_workflows=(), shipped=bool(reads or writes),
     )
+
+
+def _validate_verification(manifest: ConnectorManifest, specs: dict[str, Any]) -> None:
+    """Reject incomplete/unsafe proof declarations before publishing anything."""
+    def valid_name(name: str) -> bool:
+        return bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name)) and name != "connector_id"
+
+    def valid_path(path: str) -> bool:
+        return bool(path) and all(valid_name(part) for part in path.split("."))
+
+    vendor = manifest.vendor
+    for action in manifest.actions:
+        proof = action.write_verification
+        if proof is None:
+            continue
+        write = specs[f"{vendor}.{action.id}"]
+        read = specs.get(f"{vendor}.{proof.read_action}")
+        if write.kind != "write" or write.destructive or read is None or read.kind != "read":
+            raise ValueError("writeVerification requires a non-destructive write and same-package read")
+        if (not valid_name(proof.record_id_param) or not valid_name(proof.read_id_param)
+                or not valid_path(proof.record_path) or not valid_name(proof.record_id_field)
+                or not proof.fields or any(not valid_name(a) or not valid_path(b) for a, b in proof.fields.items())
+                or proof.record_id_param in proof.fields
+                or proof.record_id_field in proof.fields.values()
+                or len(set(proof.fields.values())) != len(proof.fields)):
+            raise ValueError("invalid writeVerification record or assertion mapping")
+        write_schema = write.input_schema
+        read_schema = read.input_schema
+        props = set(write_schema.get("properties", {})) - {"connector_id"}
+        if (props != {proof.record_id_param, *proof.fields}
+                or proof.record_id_param not in write_schema.get("required", [])
+                or not set(proof.fields).intersection(write_schema.get("required", []))
+                or write_schema.get("additionalProperties") is not False
+                or proof.read_id_param not in read_schema.get("properties", {})
+                or set(read_schema.get("required", [])) != {proof.read_id_param}):
+            raise ValueError("writeVerification must cover the closed write schema and exact read ID")
 
 
 def _validate_new_namespace(manifest: ConnectorManifest, registered: set[str], catalog: dict) -> None:
@@ -155,6 +191,7 @@ def register_partner_connector(
             _validate_new_namespace(manifest, registered, catalog)
             vendor_spec = _public_catalog(manifest)
             specs = {spec.id: spec for spec in vendor_spec.all_actions()}
+            _validate_verification(manifest, specs)
 
         # Prepare all metadata, executors and scopes before publication. Legacy
         # bundled fallbacks must never replace built-in permission/schema owners.
@@ -211,6 +248,17 @@ def get_public_partner_action(action: str) -> Any | None:
     with _LOCK:
         spec = _PUBLIC_ACTIONS.get(action)
         return deepcopy(spec) if spec is not None else None
+
+
+def get_public_partner_verification(action: str) -> WriteVerificationDefinition | None:
+    with _LOCK:
+        if action not in _PUBLIC_ACTIONS:
+            return None
+        vendor = _VENDOR_BY_ACTION[action]
+        manifest = _PARTNER_MANIFESTS[vendor]
+        definition = next(item for item in manifest.actions if f"{vendor}.{item.id}" == action)
+        proof = definition.write_verification
+        return proof.model_copy(deep=True) if proof is not None else None
 
 
 def public_partner_has_readiness(action: str) -> bool | None:
@@ -315,6 +363,26 @@ def wrap_handler(manifest: ConnectorManifest, action_id: str, handler: ToolExecu
     return _wrapped
 
 
+def resolve_public_partner_connector(ctx: ToolContext, action: str, params: dict[str, Any]) -> dict:
+    """Resolve and pin an SDK account before approval scope and durable dispatch."""
+    from app.connectors.repository import get_connector, get_connector_by_type
+
+    vendor = action.split(".", 1)[0]
+    if get_public_partner_action(action) is None or ctx.client is None or not ctx.org_id:
+        raise ToolAuthExpiredError("Partner connector is not available")
+    if ctx.connector_id and params.get("connector_id") and str(params["connector_id"]) != str(ctx.connector_id):
+        raise ToolPermissionDeniedError("Partner action cannot override the bound connector")
+    requested = params.get("connector_id") or ctx.connector_id
+    if requested:
+        row = get_connector(ctx.client, ctx.org_id, str(requested), environment_name=ctx.environment_name)
+    else:
+        row = get_connector_by_type(ctx.client, ctx.org_id, vendor, environment_name=ctx.environment_name)
+    if (not _row_matches(row, vendor, ctx.org_id, ctx.environment_name)
+            or (requested and str(row["id"]) != str(requested))):
+        raise ToolAuthExpiredError("Partner connector is not available in this tenant/environment")
+    return row
+
+
 def _guarded_handler(
     manifest: ConnectorManifest, action_id: str, handler: ToolExecutor,
     spec: Any, readiness: PartnerReadinessCheck | None,
@@ -324,7 +392,6 @@ def _guarded_handler(
     wrapped = wrap_handler(manifest, action_id, handler)
 
     def _invoke(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
-        from app.connectors.repository import get_connector, get_connector_by_type
         from app.connectors.rate_limit import enforce_rate_limit
         from app.services.agent_tool_permissions import assert_agent_tool_permission
         from app.services.write_authority import current_write_authority
@@ -344,16 +411,7 @@ def _guarded_handler(
                                               run_id=ctx.run_id, authority_ref=authority.ref)
         if readiness is None or ctx.client is None or not ctx.org_id:
             raise ToolAuthExpiredError("Partner connector readiness is not verified")
-        if ctx.connector_id and params.get("connector_id") and str(params["connector_id"]) != str(ctx.connector_id):
-            raise ToolPermissionDeniedError("Partner action cannot override the bound connector")
-        requested = params.get("connector_id") or ctx.connector_id
-        if requested:
-            row = get_connector(ctx.client, ctx.org_id, str(requested), environment_name=ctx.environment_name)
-        else:
-            row = get_connector_by_type(ctx.client, ctx.org_id, vendor, environment_name=ctx.environment_name)
-        if (not _row_matches(row, vendor, ctx.org_id, ctx.environment_name)
-                or (requested and str(row["id"]) != str(requested))):
-            raise ToolAuthExpiredError("Partner connector is not available in this tenant/environment")
+        row = resolve_public_partner_connector(ctx, action, params)
         cid = str(row["id"])
         bound = replace(ctx, connector_id=cid)
         # Recheck against the resolved connector before provider readiness I/O.
