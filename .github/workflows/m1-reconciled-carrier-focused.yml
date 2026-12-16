@@ -29,6 +29,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
           test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
           test -x "$(pg_config --bindir)/initdb"
+          mkdir -p "$RUNNER_TEMP/m1-postgrest"
+          curl --fail --location --silent --show-error --retry 3 --max-time 90 \
+            https://github.com/PostgREST/postgrest/releases/download/v16.6/postgrest-v16.6-linux-static-x86-64.tar.xz \
+            -o "$RUNNER_TEMP/m1-postgrest/postgrest.tar.xz"
+          echo "335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1  $RUNNER_TEMP/m1-postgrest/postgrest.tar.xz" | sha256sum --check
+          tar -xJf "$RUNNER_TEMP/m1-postgrest/postgrest.tar.xz" -C "$RUNNER_TEMP/m1-postgrest"
+          "$RUNNER_TEMP/m1-postgrest/postgrest" --version
           python -m venv "$RUNNER_TEMP/m1-merge"
           "$RUNNER_TEMP/m1-merge/bin/pip" install -q --no-cache-dir -r backend/requirements-dev.txt
       - name: Isolate network and exercise restored reviewer and existing receipt guards
@@ -36,10 +43,13 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/m1-merge/bin:/usr/bin:/bin" \
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$2/m1-merge/bin:/usr/bin:/bin" \
             APP_ENV=test SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon SUPABASE_SERVICE_ROLE_KEY=fixture-service \
-            SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled GRAVITRE_PG_BIN="$(pg_config --bindir)" PYTHONPATH=. \
-            "$RUNNER_TEMP/m1-merge/bin/python" -m pytest -q --tb=short -rs --junitxml="$RUNNER_TEMP/m1-merge-results.xml" \
+            SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled GRAVITRE_PG_BIN="$3" GRAVITRE_POSTGREST_BIN="$2/m1-postgrest/postgrest" PYTHONPATH=. \
+            "$2/m1-merge/bin/python" -m pytest -q --tb=short -rs --junitxml="$2/m1-merge-results.xml" \
             tests/test_objective_review_shortlist.py \
             tests/services/test_pending_nexus_goal_reviewer.py \
             tests/services/test_nexus_original_recommendation_lineage.py \
@@ -47,7 +57,8 @@ jobs:
             tests/db/test_nexus_scoped_llm_state_pg.py \
             tests/db/test_receipt_finalization_restart_pg.py \
             tests/db/test_objective_actioned_observed_recommendation_pg.py \
-            tests/services/test_m1_dated_receipt_pace.py || status=$?
+            tests/services/test_m1_dated_receipt_pace.py
+          ' _ "$(id -un)" "$RUNNER_TEMP" "$(pg_config --bindir)" || status=$?
           python - "$status" <<'PY'
           import json,os,sys,xml.etree.ElementTree as ET
           from pathlib import Path
@@ -56,7 +67,7 @@ jobs:
           cases=list(ET.parse(xml).iter("testcase")) if xml.exists() else []
           issues=[{"test":t.get("name"),"status":k} for t in cases for k in ("failure","error","skipped") if t.find(k) is not None]
           result={"candidate":os.environ["M1_CANDIDATE"],"tree":os.environ["M1_TREE"],"tests":len(cases),"issues":issues,
-                  "passed":sys.argv[1]=="0" and bool(cases) and not issues,"m1_certified":False}
+                  "passed":sys.argv[1]=="0" and len(cases)==81 and not issues,"m1_certified":False}
           (out/"m1-merge-result.json").write_text(json.dumps(result,sort_keys=True))
           print(json.dumps(result,sort_keys=True))
           raise SystemExit(0 if result["passed"] else 1)
