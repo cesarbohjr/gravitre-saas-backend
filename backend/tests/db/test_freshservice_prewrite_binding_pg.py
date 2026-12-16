@@ -18,6 +18,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from app.config import Settings
 from app.services import managed_service_desk_tools as desk
 from tests.db import test_autonomous_full_dispatcher_pg as worker
 from tests.db import test_objective_freshservice_receipt_pg as receipt
@@ -112,7 +113,10 @@ def test_sealed_freshservice_write_is_reverified_before_dispatch(case, refusal, 
             try:
                 return worker.child_worker(pg.host, pg.port, "", "lineage", "", lineage=True,
                                            local_executor=desk._freshservice_ticket_update_status,
-                                           write_params=dict(WRITE))
+                                           write_params=dict(WRITE), settings_override=Settings(
+                                               write_authority_mode="enforce", write_invoke_idempotency_enabled=True,
+                                               private_connector_runtime_enabled=False, nexus_durable_core_handoff_enabled=True,
+                                               nango_secret_key="fixture-only", nango_webhook_signing_key="fixture-only"))
             except AssertionError:
                 return None
 

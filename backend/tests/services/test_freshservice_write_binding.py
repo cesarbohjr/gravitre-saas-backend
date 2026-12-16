@@ -56,9 +56,7 @@ class Provider:
         monkeypatch.setattr(desk, "enforce_rate_limit", lambda *_a, **_k: None)
         monkeypatch.setattr(desk, "scoped_connection", self._scoped)
         monkeypatch.setattr(desk, "proxy_request", self._proxy)
-        from app.connectors import nango_registry
-        monkeypatch.setattr(nango_registry, "get_nango_connector_spec",
-                            lambda vendor: SimpleNamespace(integration_id="freshservice"))
+        # Use the real static Nango catalog, including integration and fallback rules.
 
     def _scoped(self, _settings, *, connection_id, integration_id, org_id, connector_id):
         body = self.connection

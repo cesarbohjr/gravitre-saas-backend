@@ -2,7 +2,9 @@
 
 This is *not* a deployed staging or live HubSpot acceptance test. It does
 prove that a real child worker dies after SQL ownership, a second worker takes
-over the expired lease, and authoritative provider readback prevents replay.
+over the expired lease, and missing durable receipt evidence prevents any
+provider read, replay, or terminal success. Receipt-backed successful
+continuation is a separate registered acceptance obligation.
 """
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from tests.master_qa.canonical_pg_repository import (
 pytestmark = requires_pg
 
 
-def test_worker_process_crash_then_new_worker_recovers_applied_write_once():
+def test_worker_process_crash_then_new_worker_refuses_unreceipted_applied_write():
     from app.workflows import repository
 
     wf = "22222222-2222-4222-8222-222222222222"
@@ -97,23 +99,24 @@ def test_worker_process_crash_then_new_worker_recovers_applied_write_once():
             [*cmd, "restart"], capture_output=True, text=True,
             env=environment, timeout=35)
         assert second.returncode == 0, second.stderr + second.stdout
+        assert "FORBIDDEN_PROVIDER_ATTEMPT" not in second.stdout
         outcome = json.loads(second.stdout.strip().splitlines()[-1])
         assert outcome == {
-            "state": "resumed", "status": "completed",
-            "run_id": run_id, "errors": 0,
+            "state": "blocked", "reason": "GraphValidationError",
+            "run_id": run_id,
         }
         assert pg.value(
             "SELECT count(*) FROM public.qa_p27_restart_provider"
         ) == "1"
         assert pg.value(
             f"SELECT status FROM public.workflow_steps WHERE run_id='{run_id}'"
-        ) == "completed"
+        ) == "running"
         assert pg.value(
             f"SELECT status FROM public.workflow_runs WHERE id='{run_id}'"
-        ) == "completed"
+        ) == "paused"
         assert pg.value(
             f"SELECT count(*) FROM public.domain_event_outbox WHERE aggregate_id='{run_id}'"
-        ) == "1"
+        ) == "0"
         assert pg.value(
             "SELECT count(*) FROM public.workflow_recovery_leases"
         ) == "0"

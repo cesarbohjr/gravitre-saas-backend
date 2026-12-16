@@ -30,7 +30,7 @@ def test_registered_execute_requires_exact_prepared_revision(monkeypatch):
     GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO service_role;
     """
     migration = MIGRATIONS / "20261210007000_confirm_objective_ticket_deadline.sql"
-    with pg_cluster(DDL, "CREATE TABLE organizations(id uuid PRIMARY KEY);", (MIGRATIONS/"20261016032018_write_invoke_idempotency.sql").read_text(), schema, migration.read_text()) as pg, psycopg.connect(
+    with pg_cluster(DDL, "CREATE TABLE organizations(id uuid PRIMARY KEY);", (MIGRATIONS/"20261016032018_write_invoke_idempotency.sql").read_text(), schema, migration.read_text(), (MIGRATIONS/"20261116160849_atomic_workflow_run_parameters.sql").read_text()) as pg, psycopg.connect(
         host=pg.host,port=pg.port,dbname="postgres",user="postgres",autocommit=True
     ) as db:
         db.execute("INSERT INTO organization_members VALUES (%s,%s,'admin')",(ORG,ACTOR))
@@ -54,6 +54,13 @@ def test_registered_execute_requires_exact_prepared_revision(monkeypatch):
                 rows = db.execute(query, [v for _, v in self.filters]).fetchall()
                 return SimpleNamespace(data=[row[0] for row in rows])
         def rpc(name,args):
+            if name == "merge_workflow_run_parameters":
+                assert set(args) == {"p_run_id", "p_patch"}
+                def execute_merge():
+                    result = db.execute("SELECT public.merge_workflow_run_parameters(%s,%s)",
+                                        (args["p_run_id"], Jsonb(args["p_patch"]))).fetchone()[0]
+                    return SimpleNamespace(data=result)
+                return SimpleNamespace(execute=execute_merge)
             assert name=="confirm_objective_capability_binding"
             keys=("p_org","p_actor","p_env","p_env_name","p_objective","p_expected","p_connector","p_selection","p_binding")
             def execute():

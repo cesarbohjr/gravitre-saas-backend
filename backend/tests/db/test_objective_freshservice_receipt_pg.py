@@ -181,6 +181,9 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
         def handler_snapshot(context, result, params):
             # The step snapshot exactly as InvokeToolHandler stores it, read-back verification included.
             from app.workflows.handlers import _attach_step_verification, _truncate_output_snapshot
+            # The compiled graph carries the selected connector at step level.
+            assert params["connector_id"] == WRITE["connector_id"]
+            context.config = {**context.config, "connector_id": params["connector_id"]}
             snapshot = enrich_invoke_tool_snapshot(action=ACTION, data=result.to_step_output(), success=True, params=params)
             handled.append(_truncate_output_snapshot(_attach_step_verification(context, ACTION, params, result, snapshot)))
 

@@ -17,13 +17,11 @@ from tests.master_qa.canonical_pg_repository import PgRepositoryClient
 
 def main() -> None:
     from app.services import workflow_orphan_reconciler as service
-    from app.services.outcome_reconciliation import ReconciliationResult
     from app.workflows import execution_engine_runtime as runtime, repository
 
     pg = SimpleNamespace(host=os.environ["P27_PG_SOCK"], port=os.environ["P27_PG_PORT"])
     run_id = os.environ["P27_RUN_ID"]
     org_id = os.environ["P27_ORG_ID"]
-    key = f"{run_id}:write"
     service.get_supabase_client = lambda _: PgRepositoryClient(pg)
 
     if sys.argv[1] == "crash":
@@ -38,33 +36,19 @@ def main() -> None:
     if sys.argv[1] != "restart":
         raise RuntimeError("unsupported subprocess mode")
 
-    def provider_readback(*, ctx, invoke_action, args):
-        assert invoke_action == "hubspot.contacts.create"
-        assert args["email"] == "qa-restart@example.invalid"
-        from psycopg import connect
-        with connect(host=pg.host, port=pg.port, user="postgres",
-                     dbname="postgres") as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT record_id FROM public.qa_p27_restart_provider "
-                    "WHERE action_key=%s", (key,))
-                row = cursor.fetchone()
-        assert row == ("provider-contact-1",)
-        return ReconciliationResult(
-            "applied", "independent_source_of_record", row[0],
-            "hubspot.contacts.get",
-            {"verified": True, "method": "provider_authoritative_get",
-             "resource_id": row[0]})
+    # This is a legacy graph with an externally applied effect but no committed,
+    # bound receipt. Neither a provider lookup nor repeated dispatch can safely
+    # promote it. A marker exposes even an attempted call if the service catches it.
+    def forbidden_provider(*args, **kwargs):
+        print("FORBIDDEN_PROVIDER_ATTEMPT", flush=True)
+        raise AssertionError("unbound provider access during orphan recovery")
 
     import app.services.outcome_reconciliation as reconciliation
     import app.services.tool_service as tool_service
 
-    reconciliation.reconcile_uncertain_write = provider_readback
-    tool_service.tool_context_from_step = (
-        lambda ctx: SimpleNamespace(org_id=ctx.org_id))
-    runtime._execute_graph_node = lambda *args, **kwargs: (
-        _ for _ in ()).throw(
-        AssertionError("an already-applied connector was invoked again"))
+    reconciliation.reconcile_uncertain_write = forbidden_provider
+    tool_service.invoke_tool = forbidden_provider
+    runtime._execute_graph_node = forbidden_provider
 
     def finalize(ctx, *, final_status, errors, run_error_message, rate_limited):
         repository.update_run(ctx.client, ctx.run_id, final_status)
@@ -73,7 +57,7 @@ def main() -> None:
     outcome = service.recover_one_stale_graph_run(SimpleNamespace(
         workflow_orphan_stale_seconds=300, workflow_orphan_lease_seconds=600))
     print(json.dumps(outcome, sort_keys=True), flush=True)
-    if outcome.get("state") != "resumed" or outcome.get("status") != "completed":
+    if outcome.get("state") != "blocked" or outcome.get("reason") != "GraphValidationError":
         sys.exit(4)
 
 
