@@ -1,8 +1,29 @@
+import pytest
+
+from app.outcome_packs.registry import get_recipe
 from app.plays.outcomes import AttributionType
 from app.plays.verification import (
     SourceVerificationEvidence,
     record_source_verified_play_result,
 )
+from app.services.play_outcome_measurement import evaluate_contribution
+
+
+@pytest.mark.parametrize("recipe_key, current", [
+    ("crm-deal-progress", lambda stage: {"evidence": {"stage_outcome": stage, "amount": 800, "currency": "CAD"}}),
+    ("salesforce-opportunity-progress", lambda stage: {"opportunity": {
+        "IsClosed": stage in ("lost", "won"), "IsWon": stage == "won", "Amount": 800, "CurrencyIsoCode": "CAD",
+    }}),
+])
+def test_won_revenue_distinguishes_a_closed_loss_from_open_pipeline(recipe_key, current):
+    _, recipe = get_recipe(recipe_key)
+    contribution = next(item for item in recipe.contributions if item.metric_key == "won_revenue")
+    outcomes = {stage: evaluate_contribution(contribution, {"current": current(stage)})
+                for stage in ("open", "lost", "won")}
+    assert outcomes["open"].decision == "undecided"
+    assert outcomes["lost"].decision == "failure"
+    assert outcomes["won"].decision == "success"
+    assert (outcomes["won"].value, outcomes["won"].currency) == (800, "CAD")
 
 
 class _Response:

@@ -243,8 +243,9 @@ def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environme
     from app.services.objective_capability_composer import plan_objective
 
     planning_context = None
-    # This intake enables source reads only on the existing disposable profile.
-    if requester_id and environment_name == "staging":
+    # An unattended run must obtain its workflow approval before it reads the
+    # provider. Explicit research previews still use the disposable profile.
+    if body.continuation is None and requester_id and environment_name == "staging":
         from app.services.objective_execution_scope import active_environment_id
         from app.services.objective_qualification_scope import allows_verified_reuse
         from app.services.sealed_read_execution import attributable_read_actor_id
