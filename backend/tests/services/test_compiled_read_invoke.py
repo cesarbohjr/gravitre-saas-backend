@@ -138,7 +138,7 @@ def _capability_step(monkeypatch, alternatives, invoke, params=None):
 
     monkeypatch.setattr(handlers, "invoke_tool", invoke)
     monkeypatch.setattr(handlers, "tool_context_from_step", lambda _c: _ctx())
-    monkeypatch.setattr(cap, "_connected_hint", lambda *_a, **_k: ["hubspot", "salesforce"])
+    monkeypatch.setattr(cap, "scoped_connected_hint", lambda *_a, **_k: ["hubspot", "salesforce"])
     monkeypatch.setattr(cap, "load_blocks", lambda *_a, **_k: [])
     monkeypatch.setattr(cap, "ordered_alternatives", lambda *_a, **_k: (list(alternatives), []))
     monkeypatch.setattr(cap, "record_unavailable", lambda *_a, **_k: None)

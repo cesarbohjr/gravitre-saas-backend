@@ -995,7 +995,7 @@ def _with_selection_instruction(step_def: dict[str, Any]) -> dict[str, Any]:
     fields, members = _selection_fields(step_def)
     if not fields:
         return step_def
-    metadata = dict(step_def.get("metadata") or {})
+    metadata = safe_normalize_stored_dict(step_def, key="metadata")
     note = (f"\n\nEnd your answer with one JSON object with exactly these keys: {', '.join(fields)}.")
     if members:
         note += " Use only record ids that appear in the records read earlier in this run."
