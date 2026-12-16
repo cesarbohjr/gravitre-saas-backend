@@ -166,9 +166,19 @@ def test_governed_goal_read_keeps_states_apart_and_matches_the_route(monkeypatch
         assert credited["attributedToObjective"].get("tickets_resolved_within_sla") == 1.0
         assert credited["verifiedWithoutReceipt"] == 0
 
-        # A verified result whose receipt names another run stays uncredited and separate.
+        # A result moved to an unbound run cannot even appear in scoped readback.
         db.execute("""UPDATE intelligence_outcome_events SET workflow_run_id=%s
                       WHERE metadata->>'verification_state'='VERIFIED SUCCESS'""", (str(UUID(int=398)),))
+        hidden = read_and_compare()
+        assert hidden["attributedToObjective"] == {} and hidden["verifiedWithoutReceipt"] == 0
+        assert hidden["actionsAwaitingVerification"] == 1
+
+        # Return the row to its authorized run, but make its receipt name a
+        # different run. It is visible as uncredited, never as achieved progress.
+        db.execute("""UPDATE intelligence_outcome_events SET workflow_run_id=%s,
+                      metadata=jsonb_set(metadata,'{governed_receipt,runId}',to_jsonb(%s::text))
+                      WHERE metadata->>'verification_state'='VERIFIED SUCCESS'""",
+                   (RUN, str(UUID(int=398))))
         uncredited = read_and_compare()
         assert uncredited["attributedToObjective"] == {} and uncredited["verifiedWithoutReceipt"] >= 1
 

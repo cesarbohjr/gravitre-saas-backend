@@ -50,6 +50,12 @@ def test_voice_speaks_each_stage_of_the_same_run_apart(monkeypatch):
 
         db.execute("""UPDATE intelligence_outcome_events SET workflow_run_id=%s
                       WHERE metadata->>'verification_state'='VERIFIED SUCCESS'""", (str(UUID(int=398)),))
+        hidden = render_goal_progress(core._read(client), conversation_id=core.CONV)
+        assert hidden == pending, "unbound run evidence must not reach Voice"
+        db.execute("""UPDATE intelligence_outcome_events SET workflow_run_id=%s,
+                      metadata=jsonb_set(metadata,'{governed_receipt,runId}',to_jsonb(%s::text))
+                      WHERE metadata->>'verification_state'='VERIFIED SUCCESS'""",
+                   (core.RUN, str(UUID(int=398))))
         uncredited = render_goal_progress(core._read(client), conversation_id=core.CONV)
         assert uncredited is not None and "Verified and credited" not in uncredited
         assert "verified change isn't credited to this goal" in uncredited or \
