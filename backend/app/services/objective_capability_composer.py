@@ -1381,7 +1381,10 @@ def save_continuing_objective(
 
 
 def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) -> dict[str, Any]:
+    from app.services.objective_performance_identity import performance_contract_identity
+
     plan = brief.get("plan") or {}
+    performance_identity = performance_contract_identity(brief.get("contract"))
     connectors = sorted({v for s in plan.get("steps") or [] for v in s["capabilityVendors"].values() if v and v != "gravitre"})
     return {
         "proposed_steps": plan.get("steps") or [],
@@ -1391,6 +1394,7 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
             "feasibility": brief.get("feasibility"),
             "unlocks": plan.get("unlocks") or [],
             "strategyComparison": strategy_comparison(plan),
+            **({"performanceContractId": performance_identity} if performance_identity else {}),
             **({"scenarioIntelligence": plan["scenarioIntelligence"]}
                if "scenarioIntelligence" in plan else {}),
             "revision": revision,

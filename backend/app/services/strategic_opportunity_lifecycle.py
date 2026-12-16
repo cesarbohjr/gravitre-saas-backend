@@ -63,10 +63,10 @@ def _public(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def record_review(client: Any, org: str, environment: str, actor: str, opportunity: str, decision: str,
-                  *, after: str | None = None, limit: int = 20) -> dict[str, Any]:
+                  *, after: str | None = None, limit: int = 20, performance_range: str | None = None) -> dict[str, Any]:
     """One immutable decision per exact evidence snapshot; replay reads it back."""
     if (not isinstance(opportunity, str) or not re.fullmatch(r"strategy:[a-f0-9]{64}", opportunity)
-            or decision not in DECISIONS or type(limit) is not int or not 1 <= limit <= 50):
+            or decision not in DECISIONS or performance_range not in (None, "7d", "30d", "90d") or type(limit) is not int or not 1 <= limit <= 50):
         raise ReviewConflict("Invalid review request")
     try:
         org, actor = str(UUID(org)), str(UUID(actor))
@@ -82,7 +82,7 @@ def record_review(client: Any, org: str, environment: str, actor: str, opportuni
         if _workspace(client, org, environment) != workspace:
             raise PortfolioUnavailable()
         return {**_public(existing), "replayed": True}
-    assessment = strategic_intelligence(client, org, environment, after=after, limit=limit)
+    assessment = _assessment(client, org, environment, after=after, limit=limit, performance_range=performance_range)
     candidates = [c for c in assessment["opportunities"] if c["opportunityId"] == opportunity]
     if assessment["environmentId"] != workspace or len(candidates) != 1:
         raise ReviewConflict("Opportunity evidence changed or is outside this portfolio page")
@@ -106,6 +106,16 @@ def record_review(client: Any, org: str, environment: str, actor: str, opportuni
     # The assessment is historical even if a concurrent plan revision arrived
     # during insertion. Only future reconciliation can describe current state.
     return {**_public(saved), "replayed": not created}
+
+
+def _assessment(client: Any, org: str, environment: str, *, after: str | None, limit: int,
+                performance_range: str | None) -> dict[str, Any]:
+    if performance_range is None:
+        return strategic_intelligence(client, org, environment, after=after, limit=limit)
+    from app.services.objective_performance_intelligence import performance_intelligence
+
+    report = performance_intelligence(client, org, environment, after=after, limit=limit, range_key=performance_range)
+    return {**report, "opportunities": report["interventionRecommendations"], "observations": []}
 
 
 def _time(value: Any) -> datetime | None:
@@ -161,7 +171,9 @@ def reconcile_review(client: Any, org: str, environment: str, review_id: str) ->
     if not row:
         raise ReviewMissing("Review not found")
     snapshot = row["snapshot"]
-    assessment = strategic_intelligence(client, org, environment, after=row["page_after"], limit=row["page_limit"])
+    performance_range = snapshot["evidence"].get("performanceRange") if snapshot["kind"] == "review_relative_intervention_effectiveness" else None
+    assessment = _assessment(client, org, environment, after=row["page_after"], limit=row["page_limit"],
+                             performance_range=performance_range)
     if assessment["environmentId"] != workspace or _workspace(client, org, environment) != workspace:
         raise PortfolioUnavailable()
     exact = [c for c in assessment["opportunities"] if c["opportunityId"] == row["opportunity_id"]]

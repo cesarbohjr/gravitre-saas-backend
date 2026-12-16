@@ -853,9 +853,32 @@ def get_strategic_intelligence(
         raise HTTPException(status_code=409, detail="Objective workspace is unavailable") from None
 
 
+@router.get("/objectives/portfolio/performance")
+def get_strategic_performance(
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    range_key: Annotated[Literal["7d", "30d", "90d"], Query(alias="range")] = "30d",
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    after: str | None = None,
+) -> dict[str, Any]:
+    from postgrest.exceptions import APIError
+    from app.services.objective_performance_intelligence import PerformanceUnavailable, performance_intelligence
+    from app.services.objective_strategic_portfolio import PortfolioUnavailable
+
+    try:
+        return performance_intelligence(shared_service_client(settings, create_client), member[1],
+                                        environment_name, range_key=range_key, after=_review_uuid(after), limit=limit)
+    except PortfolioUnavailable:
+        raise HTTPException(status_code=409, detail="Objective workspace unavailable") from None
+    except (PerformanceUnavailable, APIError, RuntimeError):
+        raise HTTPException(status_code=503, detail="Complete performance evidence unavailable") from None
+
+
 class StrategicOpportunityReviewRequest(BaseModel):
     opportunity_id: str = Field(alias="opportunityId", pattern=r"^strategy:[a-f0-9]{64}$")
     decision: Literal["prioritize_for_review", "defer", "dismiss"]
+    performance_range: Literal["7d", "30d", "90d"] | None = Field(default=None, alias="performanceRange")
     after: str | None = None
     limit: int = Field(default=20, ge=1, le=50)
 
@@ -875,7 +898,8 @@ def create_strategic_opportunity_review(
         raise HTTPException(status_code=403, detail="Organization admin review required")
     return _strategic_review_call(record_review, shared_service_client(settings, create_client),
                                   member[1], environment_name, member[0].get("user_id"),
-                                  body.opportunity_id, body.decision, after=_review_uuid(body.after), limit=body.limit)
+                                  body.opportunity_id, body.decision, after=_review_uuid(body.after), limit=body.limit,
+                                  performance_range=body.performance_range)
 
 
 def _review_uuid(value: str | None) -> str | None:
@@ -890,13 +914,14 @@ def _strategic_review_call(function: Any, *args: Any, **kwargs: Any) -> dict[str
     from postgrest.exceptions import APIError
     from app.services.objective_strategic_portfolio import PortfolioUnavailable
     from app.services.strategic_opportunity_lifecycle import ReviewConflict, ReviewMissing
+    from app.services.objective_performance_intelligence import PerformanceUnavailable
     try:
         return function(*args, **kwargs)
     except ReviewMissing:
         raise HTTPException(status_code=404, detail="Review not found") from None
     except (ReviewConflict, PortfolioUnavailable) as exc:
         raise HTTPException(status_code=409, detail=str(exc) or "Review workspace unavailable") from None
-    except APIError:
+    except (APIError, PerformanceUnavailable, RuntimeError):
         # Migration is separately governed; never fall back to process-local reviews.
         raise HTTPException(status_code=503, detail="Strategic review storage unavailable") from None
 
