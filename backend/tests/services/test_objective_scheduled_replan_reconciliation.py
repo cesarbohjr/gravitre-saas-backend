@@ -38,6 +38,7 @@ class Store:
             def select(self, *_): return self
             def eq(self, *_): return self
             def limit(self, *_): return self
+            def order(self, *_): return self
             def insert(self, row):
                 self.row = row
                 return self

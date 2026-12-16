@@ -18,6 +18,8 @@ import math
 import hashlib
 import json
 from copy import deepcopy
+from collections import OrderedDict
+from threading import Lock
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -876,6 +878,45 @@ def _evidence_rank(evidence: dict[str, Any] | None) -> float:
     return float(rate)
 
 
+def strategy_comparison(plan: dict[str, Any]) -> dict[str, Any]:
+    """Explain the actual proposed order, not a forecast or dispatch authorization."""
+    from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
+
+    candidates = []
+    for index, step in enumerate(plan.get("steps") or [], 1):
+        evidence = step.get("strategyEvidence") or {}
+        count, rate = evidence.get("decidedSamples"), evidence.get("winRate")
+        valid = (type(count) is int and count >= 0 and type(rate) in (int, float)
+                 and math.isfinite(rate) and 0 <= rate <= 1)
+        qualified = valid and count >= MIN_SAMPLES_FOR_UCB and not evidence.get("stale")
+        item = {
+            "playKey": step["playKey"], "rank": index, "readiness": step.get("status"),
+            "movesPrimary": bool(step.get("movesPrimary")),
+            "requiresApproval": any(a.get("approval") == "always" for a in step.get("approvals") or []),
+            "evidenceState": ("stale" if evidence.get("stale") else "qualified" if qualified
+                              else "insufficient" if evidence else "unavailable"),
+            "decidedSamples": count if type(count) is int and count >= 0 else None,
+            "observedWinRate": float(rate) if qualified else None,
+        }
+        if qualified:
+            # Wilson interval describes uncertainty in the historical proportion;
+            # it does not estimate future goal attainment or causal lift.
+            z = 1.96
+            denominator = 1 + z*z/count
+            center = (rate + z*z/(2*count))/denominator
+            half = z*math.sqrt(rate*(1-rate)/count + z*z/(4*count*count))/denominator
+            item["historicalInterval95"] = [max(0.0, center-half), min(1.0, center+half)]
+        candidates.append(item)
+    return {
+        "policy": "readiness_then_primary_metric_then_qualified_observed_rate_then_stable_key",
+        "candidates": candidates,
+        "blockedAlternatives": [u["playKey"] for u in plan.get("unlocks") or []],
+        "forecast": None,
+        "decisionAuthority": "recommendation_only",
+        "limitations": "Historical outcome proportions are not predictions, causal lift or authorization. Stale evidence may preserve prior order.",
+    }
+
+
 def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
                    evidence: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Strongest achievable plan: direct, ready Plays first; no evidence overrides readiness."""
@@ -906,7 +947,7 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
                 **({"strategyEvidence": evidence.get(resource["playKey"])} if resource["playKey"] in evidence else {}),
             }
         )
-    return {
+    result = {
         "steps": steps,
         "unlocks": unlocks,
         "capabilityLedger": capability_ledger(resources),
@@ -915,6 +956,9 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
         **({"strategySelection": {"source": "strategy_performance_ledger", "evidenceUsed": any(
             _evidence_rank(evidence.get(s["playKey"])) != 0.5 for s in steps)}} if include_evidence else {}),
     }
+
+    result["strategyComparison"] = strategy_comparison(result)
+    return result
 
 
 def _verified_reuse_qualification(environment_name: str, settings: Any) -> bool:
@@ -1319,6 +1363,7 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
         "estimated_impact": {
             "feasibility": brief.get("feasibility"),
             "unlocks": plan.get("unlocks") or [],
+            "strategyComparison": strategy_comparison(plan),
             "revision": revision,
             **({"environmentId": brief["contract"]["environmentId"]}
                if (brief.get("contract") or {}).get("environmentId") else {}),
@@ -1552,6 +1597,8 @@ def replan_objective(
                                      old_order.get(s["playKey"], len(old_order)), s["playKey"]))
         if isinstance(brief.get("feasibility"), dict):
             brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
+    if brief.get("plan"):
+        brief["plan"]["strategyComparison"] = strategy_comparison(brief["plan"])
     before = {s["playKey"]: s.get("capabilityVendors") for s in previous}
     after = {s["playKey"]: s.get("capabilityVendors") for s in new_steps}
     changes = []
@@ -1614,6 +1661,41 @@ def _verified_shortfall_signal(progress: dict[str, Any] | None) -> str | None:
     return hashlib.sha256(json.dumps(evidence, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
+# Bounded process-local rotation; a restart resets the cursor, not plan state.
+# The persisted successor fence remains the cross-worker write authority.
+_replan_scan_lock = Lock()
+_replan_scan_cursors: OrderedDict[str | None, str] = OrderedDict()
+
+
+def _scan_active_objectives(client: Any, org_id: str | None, limit: int) -> list[dict[str, Any]]:
+    if type(limit) is not int or limit <= 0:
+        return []
+    limit = min(limit, 1000)
+    with _replan_scan_lock:
+        cursor = _replan_scan_cursors.get(org_id)
+
+        def page(after: str | None) -> list[dict[str, Any]]:
+            query = client.table("goals").select("id, org_id, status, updated_at").eq(
+                "category", GOAL_CATEGORY).eq("status", "active")
+            if org_id:
+                query = query.eq("org_id", org_id)
+            if after:
+                query = query.gt("id", after)
+            return query.order("id").limit(limit).execute().data or []
+
+        rows = page(cursor)
+        if not rows and cursor:
+            rows = page(None)
+        if len(rows) >= limit and rows[-1].get("id"):
+            _replan_scan_cursors[org_id] = str(rows[-1]["id"])
+            _replan_scan_cursors.move_to_end(org_id)
+            if len(_replan_scan_cursors) > 128:
+                _replan_scan_cursors.popitem(last=False)
+        else:
+            _replan_scan_cursors.pop(org_id, None)
+        return rows
+
+
 def replan_due_objectives(
     client: Any,
     *,
@@ -1625,10 +1707,7 @@ def replan_due_objectives(
     """Replan aged, provider-blocked, or verifiably below-target bound objectives."""
     now = now or _now()
     try:
-        q = client.table("goals").select("id, org_id, status, updated_at").eq("category", GOAL_CATEGORY).eq("status", "active")
-        if org_id:
-            q = q.eq("org_id", org_id)
-        goals = q.limit(limit).execute().data or []
+        goals = _scan_active_objectives(client, org_id, limit)
     except Exception as exc:
         logger.warning("objective_replan_scan_failed err=%s", exc)
         return {"scanned": 0, "replanned": 0}

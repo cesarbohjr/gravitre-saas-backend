@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
 from pydantic import AwareDatetime, BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
@@ -802,6 +802,29 @@ def confirm_objective_inputs(
     if result is None:
         return {**response, "reason": "The selected plan or connector changed. Verify the inputs again."}
     return {**response, **result}
+
+
+@router.get("/objectives/portfolio")
+def get_strategic_portfolio(
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    after: str | None = None,
+) -> dict[str, Any]:
+    """Read-only view of workspace-bound strategic objectives and coordination candidates."""
+    from uuid import UUID
+    from app.services.objective_strategic_portfolio import PortfolioUnavailable, strategic_portfolio
+
+    try:
+        cursor = str(UUID(after)) if after is not None else None
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="Invalid portfolio cursor") from None
+    try:
+        return strategic_portfolio(shared_service_client(settings, create_client), member[1],
+                                   environment_name, after=cursor, limit=limit)
+    except PortfolioUnavailable:
+        raise HTTPException(status_code=409, detail="Objective workspace is unavailable") from None
 
 
 @router.get("/objectives/{objective_id}/progress")
