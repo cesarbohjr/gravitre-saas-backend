@@ -1,0 +1,907 @@
+{
+  "adapter_drift": [],
+  "archive_only_references": [
+    {
+      "capability": "router_capability:contextual",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result.json",
+      "sha256": "9e3e9d66ac35780d6f19210c4097c2037ba99ca24e68acb99e426d7c0ca36d3d"
+    },
+    {
+      "capability": "router_capability:contextual",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result_v2.json",
+      "sha256": "6df93ff0a6217aba6237259209d7d03eaf2ea575b82db354a868f1ba7c92e1ec"
+    },
+    {
+      "capability": "router_capability:causal",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result.json",
+      "sha256": "9e3e9d66ac35780d6f19210c4097c2037ba99ca24e68acb99e426d7c0ca36d3d"
+    },
+    {
+      "capability": "router_capability:causal",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result_v2.json",
+      "sha256": "6df93ff0a6217aba6237259209d7d03eaf2ea575b82db354a868f1ba7c92e1ec"
+    },
+    {
+      "capability": "router_capability:temporal",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result.json",
+      "sha256": "9e3e9d66ac35780d6f19210c4097c2037ba99ca24e68acb99e426d7c0ca36d3d"
+    },
+    {
+      "capability": "router_capability:temporal",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result_v2.json",
+      "sha256": "6df93ff0a6217aba6237259209d7d03eaf2ea575b82db354a868f1ba7c92e1ec"
+    },
+    {
+      "capability": "router_capability:relational",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result.json",
+      "sha256": "9e3e9d66ac35780d6f19210c4097c2037ba99ca24e68acb99e426d7c0ca36d3d"
+    },
+    {
+      "capability": "router_capability:relational",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result_v2.json",
+      "sha256": "6df93ff0a6217aba6237259209d7d03eaf2ea575b82db354a868f1ba7c92e1ec"
+    },
+    {
+      "capability": "router_capability:adaptive",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result.json",
+      "sha256": "9e3e9d66ac35780d6f19210c4097c2037ba99ca24e68acb99e426d7c0ca36d3d"
+    },
+    {
+      "capability": "router_capability:adaptive",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result_v2.json",
+      "sha256": "6df93ff0a6217aba6237259209d7d03eaf2ea575b82db354a868f1ba7c92e1ec"
+    },
+    {
+      "capability": "router_capability:predictive",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result.json",
+      "sha256": "9e3e9d66ac35780d6f19210c4097c2037ba99ca24e68acb99e426d7c0ca36d3d"
+    },
+    {
+      "capability": "router_capability:predictive",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result_v2.json",
+      "sha256": "6df93ff0a6217aba6237259209d7d03eaf2ea575b82db354a868f1ba7c92e1ec"
+    },
+    {
+      "capability": "router_capability:predictive",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": false,
+      "path": "app/ml/ablation/intelligence_result_v3.json",
+      "sha256": "809c8bd21139c76bdfe493c75a940fcabf96b09e5393ecc7bde78d037d53eb39"
+    },
+    {
+      "capability": "architecture_registry:reinforcement_learning",
+      "current_gate_credit": false,
+      "fresh_instrument_replay": true,
+      "path": "tests/ml/test_nexus_ablation.py",
+      "sha256": "2d9c9b34701a2e80328d8c2421cdaa8381b7d33aa1413921e4e92d5bc416d02a"
+    }
+  ],
+  "candidate": "e9142452b0f74109d217d86f603b59249b754a95",
+  "current_reference_locations": [
+    {
+      "capability": "ml_catalog:query_clusterer",
+      "path": "tests/services/test_nexus_query_clusterer_influence.py",
+      "sha256": "e00f9c7a7d62b382a12ea4f9cb3be7de52d0061719b59a124323ce5e86579d7c"
+    },
+    {
+      "capability": "ml_catalog:query_clusterer",
+      "path": "tests/services/test_bandit_v3_cluster_segment.py",
+      "sha256": "7c1fe0c98853effa8909be4dffd06b8e68538cade4f7ec49243eca996f88f113"
+    },
+    {
+      "capability": "router_capability:sentiment",
+      "path": "tests/services/test_no_employee_sentiment.py",
+      "sha256": "ded034189084c3a31039b5a8c132cf1ab04239d822efea996d853b94ce4e17bc"
+    },
+    {
+      "capability": "architecture_registry:reinforcement_learning",
+      "path": "tests/services/test_nexus_objective_learning_spine.py",
+      "sha256": "32dee39bdc72561fff9ffe47fa3c2ed1cfdc0147b8bd68cfb70df029f0006e6b"
+    },
+    {
+      "capability": "architecture_registry:model_routing",
+      "path": "tests/db/test_nexus_portable_goal.py",
+      "sha256": "42e89eb218402a246d9826b19f23b534a5d5814c7cd8943a7afa7fac485a03de"
+    },
+    {
+      "capability": "architecture_registry:model_routing",
+      "path": "tests/db/test_nexus_scoped_llm_state_pg.py",
+      "sha256": "94e9ca637b6a273b6350c2189ab358a1227d02cff7ae84752fd7e9e117acd551"
+    }
+  ],
+  "execution_environment": "local worktree; local commit metadata differs from remote, verified tree identical",
+  "fresh_matched_ranking": {
+    "cases": 200,
+    "cohortSha256": "a5d882f7fcc9027c2f5c496534e89634b7602e0894a94f8271afb7c94412446b",
+    "components": {
+      "control_unused_input": {
+        "ablatedQuality": 0.65,
+        "changedCases": 0,
+        "influenceRate": 0.0,
+        "qualityGain": 0.0,
+        "verdict": "no_value"
+      },
+      "strategy_ledger": {
+        "ablatedQuality": 0.375,
+        "changedCases": 120,
+        "influenceRate": 0.6,
+        "qualityGain": 0.275,
+        "verdict": "contributes"
+      }
+    },
+    "decision": "objective plan: first recommended Play (objective_capability_composer.recommend_plan)",
+    "fullQuality": 0.65,
+    "gateClosure": false,
+    "metric": "top1_accuracy",
+    "preregistration": "NEXUS-DG-001/plan-ranking/strategy-ledger/v1",
+    "thresholds": {
+      "max_regression": 0.0,
+      "min_cases": 100,
+      "min_influence_rate": 0.1,
+      "min_quality_gain": 0.05
+    }
+  },
+  "historical_commit": "9f7a131bd59bab422c4872bd1dba73972775c613",
+  "historical_model_reports": [
+    {
+      "arms": {
+        "adaptive": {
+          "cases": 59,
+          "verdict": "contributes"
+        },
+        "causal": {
+          "cases": 59,
+          "verdict": "inconclusive"
+        },
+        "contextual": {
+          "cases": 45,
+          "verdict": "inconclusive"
+        },
+        "control_identical_input": {
+          "cases": 120,
+          "verdict": "inconclusive"
+        },
+        "predictive": {
+          "cases": 61,
+          "verdict": "inconclusive"
+        },
+        "relational": {
+          "cases": 74,
+          "verdict": "contributes"
+        },
+        "temporal": {
+          "cases": 72,
+          "verdict": "inconclusive"
+        }
+      },
+      "cohort_sha256": "2fad62680971cc83f81b09507750929048b2408f67ac99e31976c1468a787ee1",
+      "complete": true,
+      "current_gate_credit": false,
+      "path": "app/ml/ablation/intelligence_result.json",
+      "preregistration": "NEXUS-DG-001/router-intelligences/live-pairwise/v1",
+      "sha256": "9e3e9d66ac35780d6f19210c4097c2037ba99ca24e68acb99e426d7c0ca36d3d"
+    },
+    {
+      "arms": {
+        "adaptive": {
+          "cases": 74,
+          "verdict": "contributes"
+        },
+        "causal": {
+          "cases": 75,
+          "verdict": "inconclusive"
+        },
+        "contextual": {
+          "cases": 79,
+          "verdict": "contributes"
+        },
+        "control_identical_input": {
+          "cases": 140,
+          "verdict": "no_value"
+        },
+        "predictive": {
+          "cases": 75,
+          "verdict": "regresses"
+        },
+        "relational": {
+          "cases": 74,
+          "verdict": "contributes"
+        },
+        "temporal": {
+          "cases": 72,
+          "verdict": "contributes"
+        }
+      },
+      "cohort_sha256": "4fa8018020c5701821770c42c62d0d8e4f9103bfd2b8898921bb93423e4a8aad",
+      "complete": true,
+      "current_gate_credit": false,
+      "path": "app/ml/ablation/intelligence_result_v2.json",
+      "preregistration": "NEXUS-DG-001/router-intelligences/live-pairwise/v2",
+      "sha256": "6df93ff0a6217aba6237259209d7d03eaf2ea575b82db354a868f1ba7c92e1ec"
+    },
+    {
+      "arms": {
+        "control_identical_input": {
+          "cases": 94,
+          "verdict": "inconclusive"
+        },
+        "predictive": {
+          "cases": 94,
+          "verdict": "inconclusive"
+        }
+      },
+      "cohort_sha256": "4f2738ef1291d189ecc9fc252bf3bb41a6e638c99aeee3b691f9e6008ad78118",
+      "complete": false,
+      "current_gate_credit": false,
+      "path": "app/ml/ablation/intelligence_result_v3.json",
+      "preregistration": "NEXUS-DG-001/router-intelligences/live-pairwise/v3-framed-forecast",
+      "sha256": "809c8bd21139c76bdfe493c75a940fcabf96b09e5393ecc7bde78d037d53eb39"
+    }
+  ],
+  "historical_tree": "7bea1dcf0e75371ab5c2065b8b735c31c8a6af5c",
+  "live_provider": false,
+  "m1_certified": false,
+  "manifest_sha256": "5f43e4db509fd1cc056569568c9aec7c7a0adb6ae36fd02ca87ec5a3feef0f6b",
+  "manifest_summary": {
+    "audited_states": {
+      "dormant": 2,
+      "intentionally_gated": 2,
+      "partial": 6,
+      "unverified": 107
+    },
+    "blocking": [
+      "architecture_registry:agent_protocols",
+      "architecture_registry:ai_os_layer",
+      "architecture_registry:ai_trust_layer",
+      "architecture_registry:autonomous_optimization",
+      "architecture_registry:autonomous_research",
+      "architecture_registry:business_digital_twin",
+      "architecture_registry:causal_inference",
+      "architecture_registry:cognitive_architecture",
+      "architecture_registry:consensus_engine",
+      "architecture_registry:continuous_feedback_loops",
+      "architecture_registry:continuous_learning",
+      "architecture_registry:decision_intelligence",
+      "architecture_registry:digital_twin",
+      "architecture_registry:enterprise_knowledge_graph",
+      "architecture_registry:event_driven_intelligence",
+      "architecture_registry:external_knowledge_bases",
+      "architecture_registry:federated_learning",
+      "architecture_registry:generative_agents",
+      "architecture_registry:hybrid_memory",
+      "architecture_registry:meta_learning",
+      "architecture_registry:model_routing",
+      "architecture_registry:multi_agent_swarms",
+      "architecture_registry:multimodal_capabilities",
+      "architecture_registry:operational_intelligence_layer",
+      "architecture_registry:organizational_memory",
+      "architecture_registry:predictive_operations",
+      "architecture_registry:process_mining",
+      "architecture_registry:rads",
+      "architecture_registry:reinforcement_learning",
+      "architecture_registry:synthetic_workforce",
+      "architecture_registry:tabular_bandit_v2",
+      "architecture_registry:tabular_bandit_v3",
+      "architecture_registry:world_models",
+      "learning_layer:agent_memory_conflict_detection",
+      "learning_layer:confidence_calibrator",
+      "learning_layer:correlational_causal_context",
+      "learning_layer:external_knowledge_service",
+      "learning_layer:intelligence_evaluation_service",
+      "learning_layer:intelligence_outcome_coordinator",
+      "learning_layer:learning_signal_aggregator",
+      "learning_layer:long_horizon_policy_service",
+      "learning_layer:org_learning_profile_service",
+      "learning_layer:outcome_learning_service",
+      "learning_layer:platform_intelligence_dedup",
+      "learning_layer:predictive_operations_engine",
+      "learning_layer:research_monitor_scheduler",
+      "learning_layer:rl_policy_gate",
+      "learning_layer:simulation_service",
+      "learning_layer:source_reliability_resolver",
+      "learning_layer:strategy_performance_ledger",
+      "learning_layer:training_signal_service",
+      "ml_catalog:active_learning",
+      "ml_catalog:agentic_planning",
+      "ml_catalog:capacity_forecaster",
+      "ml_catalog:causal_impact_analyzer",
+      "ml_catalog:cf_matrix_factorizer",
+      "ml_catalog:churn_risk_scorer",
+      "ml_catalog:deal_loss_scorer",
+      "ml_catalog:diffusion_model",
+      "ml_catalog:domain_specific_llm",
+      "ml_catalog:federated_learning",
+      "ml_catalog:graph_neural_network",
+      "ml_catalog:intent_classifier",
+      "ml_catalog:memory_promotion_scorer",
+      "ml_catalog:meta_learning",
+      "ml_catalog:multimodal_router",
+      "ml_catalog:neuro_symbolic",
+      "ml_catalog:query_clusterer",
+      "ml_catalog:retrieval_memory_learner",
+      "ml_catalog:retrieval_ranker",
+      "ml_catalog:revenue_forecaster",
+      "ml_catalog:self_supervised_embeddings",
+      "ml_catalog:sla_breach_predictor",
+      "ml_catalog:workflow_anomaly_detector",
+      "ml_catalog:workflow_duration_forecaster",
+      "ml_catalog:workflow_success_predictor",
+      "ml_catalog:world_model",
+      "orchestration:advisor_mode_engine",
+      "orchestration:agent_capability_profile_service",
+      "orchestration:agent_knowledge_assignment_service",
+      "orchestration:agent_knowledge_provenance_service",
+      "orchestration:agent_knowledge_sync_service",
+      "orchestration:agent_selector",
+      "orchestration:business_signals_engine",
+      "orchestration:chat_intelligence_facade",
+      "orchestration:confidence_scorer",
+      "orchestration:context_assembler",
+      "orchestration:context_distiller",
+      "orchestration:context_prioritization_engine",
+      "orchestration:conversation_memory_engine",
+      "orchestration:conversational_planning_engine",
+      "orchestration:execution_confidence_engine",
+      "orchestration:explainability_engine",
+      "orchestration:explanation_generator",
+      "orchestration:intelligence_orchestrator",
+      "orchestration:intelligence_router",
+      "orchestration:learning_feedback_loop",
+      "orchestration:model_selector",
+      "orchestration:operational_intelligence_layer",
+      "orchestration:outcome_tracker",
+      "orchestration:predictive_context_loader",
+      "orchestration:recommendation_quality_engine",
+      "orchestration:reflection_loop_service",
+      "orchestration:risk_approval_evaluator",
+      "orchestration:self_healing_advisor",
+      "orchestration:specialist_reasoning_engine",
+      "orchestration:task_classifier",
+      "orchestration:tool_connector_selector",
+      "orchestration:tool_result_summarizer",
+      "orchestration:working_memory_profile",
+      "router_capability:adaptive",
+      "router_capability:causal",
+      "router_capability:contextual",
+      "router_capability:predictive",
+      "router_capability:relational",
+      "router_capability:sentiment",
+      "router_capability:temporal"
+    ],
+    "gate_closed": false,
+    "gates": {
+      "BLOCKED": 117
+    },
+    "total": 117
+  },
+  "model_evaluation_spend_authorized": false,
+  "nonarchive_validation_errors": [],
+  "offline_instrument": {
+    "executed": 16,
+    "passed": true
+  },
+  "offline_learning_governance": {
+    "executed": 100,
+    "known_warnings": [
+      "OutcomeTracker._track_async coroutine was never awaited in test_advisory_only_models_never_trigger_actions",
+      "update_agent_memory_from_outcome local coroutine was never awaited in test_no_secrets_in_agent_memory"
+    ],
+    "modules": [
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "test": "test_learning_confidence_insufficient_data_in_dev"
+          },
+          {
+            "status": "passed",
+            "test": "test_learning_confidence_high_with_enough_samples"
+          },
+          {
+            "status": "passed",
+            "test": "test_learning_confidence_prod_min_samples"
+          },
+          {
+            "status": "passed",
+            "test": "test_freshness_stale_lowers_multiplier"
+          },
+          {
+            "status": "passed",
+            "test": "test_freshness_inaccessible_excluded_from_retrieval"
+          },
+          {
+            "status": "passed",
+            "test": "test_freshness_stale_adds_trust_warning"
+          },
+          {
+            "status": "passed",
+            "test": "test_adaptive_learning_org_isolation"
+          },
+          {
+            "status": "passed",
+            "test": "test_adaptive_learning_segment_isolation"
+          },
+          {
+            "status": "passed",
+            "test": "test_positive_outcome_increases_weight"
+          },
+          {
+            "status": "passed",
+            "test": "test_negative_outcome_decreases_weight"
+          },
+          {
+            "status": "passed",
+            "test": "test_noisy_feedback_smaller_learning_step"
+          },
+          {
+            "status": "passed",
+            "test": "test_insufficient_data_preserves_default_multipliers"
+          },
+          {
+            "status": "passed",
+            "test": "test_wave_c_preserved_when_adaptive_disabled"
+          },
+          {
+            "status": "passed",
+            "test": "test_inaccessible_assignment_filtered_from_scored_results"
+          },
+          {
+            "status": "passed",
+            "test": "test_stale_freshness_reduces_retrieval_score"
+          },
+          {
+            "status": "passed",
+            "test": "test_adaptive_learning_disabled_skips_ingest"
+          }
+        ],
+        "sha256": "a08fbe0b344e03cea092b02c3bd471277fb49b3bd83fedada40b62325579b80b",
+        "source": "tests/services/test_adaptive_learning_wave_d.py"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "test": "test_outcome_path_has_full_chain_and_unknown_gaps"
+          },
+          {
+            "status": "passed",
+            "test": "test_outcome_path_fills_steps_from_real_snapshot_rows"
+          },
+          {
+            "status": "passed",
+            "test": "test_unknown_steps_do_not_invent_dollar_impact"
+          },
+          {
+            "status": "passed",
+            "test": "test_activity_alone_is_not_outcome_evidence[recommendation_created]"
+          },
+          {
+            "status": "passed",
+            "test": "test_activity_alone_is_not_outcome_evidence[approval_granted]"
+          },
+          {
+            "status": "passed",
+            "test": "test_activity_alone_is_not_outcome_evidence[recommendation_approved]"
+          },
+          {
+            "status": "passed",
+            "test": "test_activity_alone_is_not_outcome_evidence[connector_action_executed]"
+          },
+          {
+            "status": "passed",
+            "test": "test_activity_alone_is_not_outcome_evidence[workflow_executed]"
+          },
+          {
+            "status": "passed",
+            "test": "test_activity_alone_is_not_outcome_evidence[unknown_event]"
+          },
+          {
+            "status": "passed",
+            "test": "test_recognized_result_does_not_link_unrelated_learning[business_metric_improved]"
+          },
+          {
+            "status": "passed",
+            "test": "test_recognized_result_does_not_link_unrelated_learning[business_metric_declined]"
+          }
+        ],
+        "sha256": "73c95cb7fe5ab658f819d3d19dcd43565a2aac3efb5673cfdde891cec9d0eb19",
+        "source": "tests/services/test_intelligence_outcome_path.py"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "test": "test_positive_result_requires_proof_and_measured_metric"
+          },
+          {
+            "status": "passed",
+            "test": "test_unverified_and_mismatched_status_fail_closed"
+          },
+          {
+            "status": "passed",
+            "test": "test_negative_verified_result_needs_verification_method"
+          }
+        ],
+        "sha256": "305658937c4ab25348ea11ac36588f0a2c227207b4dcd4048b63d5246489e021",
+        "source": "tests/services/test_intelligence_outcome_verification.py"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "test": "test_meta_learning_org_isolation"
+          },
+          {
+            "status": "passed",
+            "test": "test_meta_learning_segment_isolation"
+          },
+          {
+            "status": "passed",
+            "test": "test_meta_learning_insufficient_data"
+          },
+          {
+            "status": "passed",
+            "test": "test_meta_learning_weighted_guidance_produces_soft_priors"
+          },
+          {
+            "status": "passed",
+            "test": "test_meta_learning_no_hard_override_when_ledger_won"
+          },
+          {
+            "status": "passed",
+            "test": "test_meta_learning_agent_never_replaces_persona"
+          },
+          {
+            "status": "passed",
+            "test": "test_meta_learning_disabled_returns_disabled"
+          },
+          {
+            "status": "passed",
+            "test": "test_record_strategy_outcome_persists_meta_state"
+          }
+        ],
+        "sha256": "165fb8a04f6517a476d1e1cdba44ab72a9ed81dba41e3b570d55b351289f6adf",
+        "source": "tests/services/test_meta_learning_wave_d.py"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "test": "test_execution_success_does_not_create_positive_plan_bias"
+          },
+          {
+            "status": "passed",
+            "test": "test_unattested_business_outcome_cannot_create_plan_bias"
+          },
+          {
+            "status": "passed",
+            "test": "test_approval_is_not_execution_success"
+          }
+        ],
+        "sha256": "73093c5f7348f0c079a1a2c56572b482426418952e530e9c557cf5f54105d22c",
+        "source": "tests/services/test_outcome_ownership_learning_contamination.py"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "test": "test_federated_learning_remains_disabled_in_catalog"
+          },
+          {
+            "status": "passed",
+            "test": "test_federated_coordinator_returns_disabled"
+          },
+          {
+            "status": "passed",
+            "test": "test_ucb_score_prefers_explored_arms"
+          },
+          {
+            "status": "passed",
+            "test": "test_ledger_v2_can_select_ucb_candidate"
+          },
+          {
+            "status": "passed",
+            "test": "test_agent_memory_conflict_detection"
+          },
+          {
+            "status": "passed",
+            "test": "test_list_org_memory_conflicts_groups_by_agent"
+          },
+          {
+            "status": "passed",
+            "test": "test_long_horizon_status_marks_phase_complete"
+          }
+        ],
+        "sha256": "c5c0efdf937daff8fc1d8c44b5912c068279495ece981d79889c4d7675fca70e",
+        "source": "tests/services/test_phase_e_long_horizon.py"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "test": "test_learning_layer_registry_has_sixteen_components"
+          },
+          {
+            "status": "passed",
+            "test": "test_record_recommendation_outcome_valid_event"
+          },
+          {
+            "status": "passed",
+            "test": "test_record_recommendation_outcome_invalid_event_rejected"
+          },
+          {
+            "status": "passed",
+            "test": "test_prediction_outcome_pending_when_window_open"
+          },
+          {
+            "status": "passed",
+            "test": "test_outcome_score_returns_insufficient_data_below_minimum"
+          },
+          {
+            "status": "passed",
+            "test": "test_outcome_tracker_never_blocks_response"
+          },
+          {
+            "status": "passed",
+            "test": "test_advisory_only_models_never_trigger_actions"
+          },
+          {
+            "status": "passed",
+            "test": "test_outcome_dual_write_postgres_and_clickhouse"
+          },
+          {
+            "status": "passed",
+            "test": "test_no_fake_outcomes_written"
+          },
+          {
+            "status": "passed",
+            "test": "test_ml_evaluation_returns_pending_when_no_actual_value"
+          },
+          {
+            "status": "passed",
+            "test": "test_benchmark_returns_not_configured_when_empty"
+          },
+          {
+            "status": "passed",
+            "test": "test_compare_models_requires_min_evaluations"
+          },
+          {
+            "status": "passed",
+            "test": "test_evaluate_agent_run_org_scoped"
+          },
+          {
+            "status": "passed",
+            "test": "test_confidence_routing_fast_when_high"
+          },
+          {
+            "status": "passed",
+            "test": "test_confidence_routing_escalates_when_low"
+          },
+          {
+            "status": "passed",
+            "test": "test_historical_routing_falls_back_when_no_history"
+          },
+          {
+            "status": "passed",
+            "test": "test_outcome_routing_deprioritizes_poor_performers"
+          },
+          {
+            "status": "passed",
+            "test": "test_should_escalate_to_human_high_risk"
+          },
+          {
+            "status": "passed",
+            "test": "test_routing_explanation_never_exposes_chain_of_thought"
+          },
+          {
+            "status": "passed",
+            "test": "test_multistep_fallback_max_attempts_enforced"
+          },
+          {
+            "status": "passed",
+            "test": "test_simulation_returns_insufficient_data_when_no_history"
+          },
+          {
+            "status": "passed",
+            "test": "test_bulk_update_always_approval_required"
+          },
+          {
+            "status": "passed",
+            "test": "test_connector_write_always_approval_required"
+          },
+          {
+            "status": "passed",
+            "test": "test_compare_scenarios_handles_partial_failure"
+          },
+          {
+            "status": "passed",
+            "test": "test_irreversible_actions_flagged_correctly"
+          },
+          {
+            "status": "passed",
+            "test": "test_wrap_response_backward_compatible_no_new_required_args"
+          },
+          {
+            "status": "passed",
+            "test": "test_prediction_explanation_always_has_confidence_note"
+          },
+          {
+            "status": "passed",
+            "test": "test_missing_context_warning_fires_below_threshold"
+          },
+          {
+            "status": "passed",
+            "test": "test_action_safety_never_hides_high_risk"
+          },
+          {
+            "status": "passed",
+            "test": "test_remember_workflow_outcome_routes_to_pending_approval"
+          },
+          {
+            "status": "passed",
+            "test": "test_agent_memory_cross_org_isolation"
+          },
+          {
+            "status": "passed",
+            "test": "test_update_from_outcome_fire_and_forget"
+          },
+          {
+            "status": "passed",
+            "test": "test_no_secrets_in_agent_memory"
+          },
+          {
+            "status": "passed",
+            "test": "test_training_readiness_insufficient_data_below_threshold"
+          },
+          {
+            "status": "passed",
+            "test": "test_queue_training_uses_temporal_when_configured"
+          },
+          {
+            "status": "passed",
+            "test": "test_export_signals_returns_insufficient_when_low"
+          },
+          {
+            "status": "passed",
+            "test": "test_no_auto_retrain_outside_scheduled_rules"
+          },
+          {
+            "status": "passed",
+            "test": "test_all_outcome_events_valid_set"
+          },
+          {
+            "status": "passed",
+            "test": "test_existing_ml_layer_intact"
+          },
+          {
+            "status": "passed",
+            "test": "test_existing_ai_architecture_layer_intact"
+          },
+          {
+            "status": "passed",
+            "test": "test_existing_orchestration_layer_intact"
+          },
+          {
+            "status": "passed",
+            "test": "test_no_new_parallel_systems_created"
+          }
+        ],
+        "sha256": "94c614f987cea7c231e197406247e077f7278d916e15412120d69ce823a0fd6f",
+        "source": "tests/test_intelligence_learning_layer.py"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "test": "test_approve_writes_memory_and_audit"
+          },
+          {
+            "status": "passed",
+            "test": "test_reject_excludes_from_future_candidacy"
+          },
+          {
+            "status": "passed",
+            "test": "test_rollback_requires_reason"
+          },
+          {
+            "status": "passed",
+            "test": "test_rollback_reverts_glossary_status_to_candidate"
+          }
+        ],
+        "sha256": "ca6da22dc496511e9a5272afda5d069d93434647872dc5df8721df2719aa4731",
+        "source": "tests/test_memory_promotion_approval_flow.py"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "test": "test_glossary_term_below_threshold_goes_pending_not_auto"
+          },
+          {
+            "status": "passed",
+            "test": "test_glossary_term_above_threshold_auto_promotes"
+          },
+          {
+            "status": "passed",
+            "test": "test_workflow_pattern_never_auto_promotes"
+          },
+          {
+            "status": "passed",
+            "test": "test_successful_response_never_auto_promotes"
+          }
+        ],
+        "sha256": "8d2fb9aeb9c45705b8269b30400f989770deef99cd533e9582b59780b3fdc074",
+        "source": "tests/test_memory_promotion_thresholds.py"
+      },
+      {
+        "cases": [
+          {
+            "status": "passed",
+            "test": "test_compute_source_reliability_requires_min_outcomes"
+          },
+          {
+            "status": "passed",
+            "test": "test_apply_reliability_adjustment_skips_until_activation_gate"
+          }
+        ],
+        "sha256": "2081a9a88d17d040438fb3e7c4b793cd045dce0cc67307a0de82944d657e2fe6",
+        "source": "tests/test_source_reliability.py"
+      }
+    ],
+    "network_guard": "socket.socket.connect/connect_ex and socket.create_connection refused",
+    "passed": 100,
+    "scope": "Component-level provider-free tests; no assertion of full end-to-end gate closure or actual model quality."
+  },
+  "original_candidate_reference_errors": [
+    "router_capability:contextual: evidence app/ml/ablation/intelligence_result.json not found",
+    "router_capability:contextual: evidence app/ml/ablation/intelligence_result_v2.json not found",
+    "router_capability:causal: evidence app/ml/ablation/intelligence_result.json not found",
+    "router_capability:causal: evidence app/ml/ablation/intelligence_result_v2.json not found",
+    "router_capability:temporal: evidence app/ml/ablation/intelligence_result.json not found",
+    "router_capability:temporal: evidence app/ml/ablation/intelligence_result_v2.json not found",
+    "router_capability:relational: evidence app/ml/ablation/intelligence_result.json not found",
+    "router_capability:relational: evidence app/ml/ablation/intelligence_result_v2.json not found",
+    "router_capability:adaptive: evidence app/ml/ablation/intelligence_result.json not found",
+    "router_capability:adaptive: evidence app/ml/ablation/intelligence_result_v2.json not found",
+    "router_capability:predictive: evidence app/ml/ablation/intelligence_result.json not found",
+    "router_capability:predictive: evidence app/ml/ablation/intelligence_result_v2.json not found",
+    "router_capability:predictive: evidence app/ml/ablation/intelligence_result_v3.json not found",
+    "architecture_registry:reinforcement_learning: evidence tests/ml/test_nexus_ablation.py not found"
+  ],
+  "owner_constraint": "Offline only; do not spend",
+  "registry_and_archive_reconciliation_pass": true,
+  "registry_counts": {
+    "architecture_registry": 33,
+    "learning_layer": 18,
+    "ml_catalog": 26,
+    "orchestration": 33,
+    "router_capability": 7
+  },
+  "remote_candidate_same_tree": "907fd5d61a43c488d5c454808e2ca86638d082cf",
+  "tree": "1c06929cf9f33aae71cac062779c24e2763bc027",
+  "unresolved_references": []
+}
