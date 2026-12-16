@@ -146,14 +146,22 @@ def scoped_target_pace(
             measured = datetime.fromisoformat(row.get("measured_at") or "")
         except (TypeError, ValueError):
             continue
-        if measured.utcoffset() is None or not start_at <= measured < end_before or measured > now:
+        if measured.utcoffset() is None or measured > now:
             continue
         if unit == "currency":
+            # Dated revenue belongs to the source-of-record business window,
+            # not the scheduler/readback window. Late independent verification
+            # must be eligible for a correction, but no readback can establish
+            # a business date that had not occurred when it was observed.
             day = source_record_day(meta.get("business_effective_date"))
-            if not day or not start <= day <= min(end, today) or meta.get("recipe_key") != recipe:
+            read_day = measured.astimezone(timezone.utc).date()
+            if not day or not start <= day <= min(end, today, read_day) or meta.get("recipe_key") != recipe:
                 continue
             if status == "VERIFIED SUCCESS" and (meta.get("currency") != currency or meta.get("counted_in_total") is not True):
                 continue
+        elif not start_at <= measured < end_before:
+            # Count metrics without source effective dates still use observation time.
+            continue
         delta = meta.get("delta_value")
         if status == "VERIFIED SUCCESS" and (
             not counts_in_total(meta) or type(delta) not in (int, float) or not isfinite(delta) or delta < 0

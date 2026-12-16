@@ -90,3 +90,37 @@ def test_unapproved_research_cannot_set_a_comparison_target(sales_observation):
     client, goal, tables, _ = sales_observation
     tables["workflow_runs"][0]["approval_status"] = "pending_approval"
     assert scoped_target_pace(client, "org", goal, "staging", datetime(2026, 12, 17, tzinfo=timezone.utc)) is None
+
+
+@pytest.mark.parametrize("verification_state,expected,measured", [
+    ("VERIFIED SUCCESS", "met", 250.0),
+    ("VERIFIED FAILURE", "missed", 0.0),
+])
+def test_currency_window_counts_late_independent_readback_of_in_window_business_event(
+    sales_observation, verification_state, expected, measured,
+):
+    client, goal, tables, decision = sales_observation
+    goal["success_metrics"]["contract"]["target"].update(value=200, currency="CAD")
+    tables["intelligence_outcome_events"][1]["measured_at"] = "2027-01-02T00:00:00+00:00"
+    decision.update(verification_state=verification_state, business_effective_date="2026-12-30",
+                    delta_value=250.0)
+    result = scoped_target_pace(client, "org", goal, "staging", datetime(2027, 1, 3, tzinfo=timezone.utc))
+    assert result is not None
+    assert result["status"] == expected and result["measured"] == measured
+    assert result["targetAdvisory"] is False and result["evidenceCount"] == 1
+
+
+@pytest.mark.parametrize("effective,readback,now", [
+    ("2027-01-01", "2027-01-02", "2027-01-03"),  # outside the business window
+    ("2026-12-30", "2026-12-29", "2027-01-03"),  # readback precedes the stated business event
+    ("2026-12-30", "2027-01-04", "2027-01-03"),  # future readback
+])
+def test_currency_window_rejects_out_of_window_or_temporally_inconsistent_evidence(
+    sales_observation, effective, readback, now,
+):
+    client, goal, tables, decision = sales_observation
+    goal["success_metrics"]["contract"]["target"].update(value=200, currency="CAD")
+    decision.update(business_effective_date=effective, delta_value=250.0)
+    tables["intelligence_outcome_events"][1]["measured_at"] = readback + "T00:00:00+00:00"
+    assert scoped_target_pace(client, "org", goal, "staging",
+                              datetime.fromisoformat(now + "T00:00:00+00:00")) is None
