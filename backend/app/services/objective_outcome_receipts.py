@@ -96,7 +96,7 @@ def committed_receipt_row(client: Any, org_id: str, run_id: str, action: str) ->
     rows = (
         client.table(RECEIPT_LEDGER)
         .select("id,org_id,idempotency_key,invoke_action,status,claim_generation,dispatch_claim_generation,"
-                "dispatch_committed_at,authority_run_id,connector_id,original_args")
+                "dispatch_committed_at,authority_run_id,connector_id,original_args,verified_record_id")
         .eq("org_id", org_id)
         .eq("authority_run_id", run_id)
         .eq("invoke_action", action)

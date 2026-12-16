@@ -471,6 +471,70 @@ def _gate_sealed_arguments(context: StepContext, action: str, invoke_params: dic
     return exact
 
 
+def _receipt_bound_crm_readback(context: StepContext, cfg: dict[str, Any]) -> dict[str, Any]:
+    """Resume after a verified CRM create using its immutable run receipt, never ambient inputs.
+
+    The normal and stale-recovery snapshots carry the same verification resource id.
+    Re-read all sealed fields via the existing provider verifier. No write or outcome credit
+    is produced by this continuation, including when it is replayed.
+    """
+    from dataclasses import replace
+    from app.capability_ontology.registry import get_capability
+    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, create_source_fields, measurement_source
+    from app.services.objective_outcome_receipts import committed_receipt_row
+    from app.services.outcome_verification import verify_sealed_write_readback
+
+    def refuse(reason: str) -> None:
+        raise ToolStepFailedError("Receipt-bound CRM readback could not be verified",
+                                  action="capability.crm.deal.read", reason_code=reason)
+
+    # Only this explicit read capability is supported; no arbitrary write action dispatch.
+    if cfg.get("action") != "capability.crm.deal.read" or cfg.get("capability_id") != "crm.deal.read":
+        refuse("RECEIPT_READBACK_ACTION")
+    source_step = cfg.get("receipt_readback_from")
+    prior = (context.step_outputs or {}).get(source_step) if isinstance(source_step, str) else None
+    if not isinstance(prior, dict):
+        refuse("RECEIPT_READBACK_SOURCE")
+    proof = prior.get("verification")
+    action = prior.get("invoke_action")
+    # The prior step must have completed with independently verified evidence.
+    if (prior.get("success") is not True or prior.get("outcome_verified") is not True
+            or not isinstance(proof, dict) or proof.get("verified") is not True
+            or not isinstance(proof.get("resource_id"), str) or not proof["resource_id"].strip()
+            or not isinstance(action, str)):
+        refuse("RECEIPT_READBACK_SOURCE")
+    record = proof["resource_id"]
+    creates = get_capability("crm.deal.create")
+    reads = get_capability("crm.deal.read")
+    vendors = [b.vendor for b in creates.bindings if b.action_key == action] if creates else []
+    read_actions = [b.action_key for b in reads.bindings if b.vendor in vendors] if reads else []
+    if len(vendors) != 1 or len(read_actions) != 1 or not context.client or not context.run_id:
+        refuse("RECEIPT_READBACK_ACTION")
+    receipt = committed_receipt_row(context.client, str(context.org_id), str(context.run_id), action)
+    if not isinstance(receipt, dict) or str(receipt.get("verified_record_id") or "") != record:
+        refuse("RECEIPT_READBACK_RECEIPT")
+    connector = receipt.get("connector_id")
+    args = receipt.get("original_args")
+    if not isinstance(connector, str) or not connector or not isinstance(args, dict):
+        refuse("RECEIPT_READBACK_RECEIPT")
+    source = args.get(RECEIPT_SOURCE_ARG)
+    bound_source = measurement_source(source) or create_source_fields(source)
+    if (str(args.get("connector_id") or connector) != connector
+            or (bound_source or {}).get("connector_id") != connector):
+        refuse("RECEIPT_READBACK_RECEIPT")
+    bound = replace(context, config={**cfg, "connector_id": connector})
+    sealed = {k: v for k, v in args.items() if k != RECEIPT_SOURCE_ARG}
+    evidence = verify_sealed_write_readback(
+        ctx=tool_context_from_step(bound), invoke_action=action, sealed_args=sealed,
+        result_data={"id": record}, created_not_before=receipt.get("dispatch_committed_at"))
+    if evidence.verified is not True or evidence.resource_id != record or evidence.read_action not in read_actions:
+        refuse("RECEIPT_READBACK_MISMATCH")
+    # Label as a read, not the original mutation: outcome accounting must not count it twice.
+    return {"success": True, "invoke_action": evidence.read_action, "receipt_readback": True,
+            "receipt_id": str(receipt["id"]), "entity_id": record, "outcome_effect": "read_only",
+            "summary": "Re-read the original approved CRM record and confirmed its sealed fields."}
+
+
 class InvokeToolHandler(StepHandler):
     """STA-39: run a registered connector tool action from workflow config."""
 
@@ -492,6 +556,8 @@ class InvokeToolHandler(StepHandler):
         action = cfg.get("action")
         if not action:
             raise ValueError("invoke_tool requires config.action")
+        if "receipt_readback_from" in cfg:
+            return _receipt_bound_crm_readback(context, cfg)
         # Module B Phase 3 — canvas NL→args via shared ledger/schema path.
         # task_state may be injected on run parameters; otherwise intent_text alone fills.
         params = context.parameters if isinstance(context.parameters, dict) else {}
