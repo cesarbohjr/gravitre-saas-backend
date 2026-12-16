@@ -15,8 +15,8 @@ jobs:
     timeout-minutes: 50
     env:
       S2_RESEARCH_MODE: unattended_approval
-      M1_CANDIDATE: b7b538e18f6581844d57461ee20640488d9c08b5
-      M1_TREE: 3888d4647dde127d2ba8f415aecc663c86d34b2c
+      M1_CANDIDATE: a07859b84a59145880de6153d68c7e8b6928c2e9
+      M1_TREE: 1dcb976001085484aa83c4fb1c03be8e53ca2b4d
       S2_FIXTURE: 75538f3e38ef564e527e3422ebb4beb97bf86831
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:

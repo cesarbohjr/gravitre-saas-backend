@@ -441,7 +441,7 @@ if report["unattended_requested"]:
     checks = ("signed_in", "owner_scope_eligible", "outside_scope_denied", "objective_saved", "exact_statement",
               "unattended_requested", "plan_has_multiple_steps", "zero_crm_before_approval_request",
               "active_workspace_goal", "first_approval_request_seen", "distinct_approver", "registered_play_approval_seen",
-              "submitter_approval_refused", "zero_crm_before_approval", "separate_approver_approved",
+              "selected_direct_play", "submitter_approval_refused", "zero_crm_before_approval", "separate_approver_approved",
               "approved_run_triggers_crm_research", "exact_write_gate_pending", "tenant_isolation_observed",
               "no_provider_mutation", "missing_crm_safe_preview", "missing_crm_unattended_refused",
               "approved_research_uses_exact_goal", "approved_research_reads_complete_corpus",
@@ -631,7 +631,8 @@ reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_or
 bound = observe_approval(client=c, http=http, requester=requester, reviewer=reviewer,
                          relationship=(requester_id, approver_id), org=requester_org, environment=env_id,
                          created=created, objective_id=oid)
-eligible = eligible_research_runs(bound.get("pending_workflows") or {}, created.get("plan") or {})
+eligible = [match for match in eligible_research_runs(bound.get("pending_workflows") or {}, created.get("plan") or {})
+            if match[1].get("movesPrimary") is True]
 if not (bound.get("active_workspace_goal") and bound.get("distinct_approver") and eligible):
     finish("No eligible signed-in deal-update run for this Goal", 2)
 registered_run_id, _ = eligible[0]
@@ -861,7 +862,7 @@ if mode == "unattended_approval":
     flags = ("signed_in", "owner_scope_eligible", "outside_scope_denied", "objective_saved", "exact_statement",
              "unattended_requested", "plan_has_multiple_steps", "zero_crm_before_approval_request",
              "active_workspace_goal", "first_approval_request_seen", "distinct_approver", "registered_play_approval_seen",
-             "submitter_approval_refused", "zero_crm_before_approval", "separate_approver_approved",
+             "selected_direct_play", "submitter_approval_refused", "zero_crm_before_approval", "separate_approver_approved",
              "approved_run_triggers_crm_research", "exact_write_gate_pending", "tenant_isolation_observed",
              "no_provider_mutation", "missing_crm_safe_preview", "missing_crm_unattended_refused",
              "approved_research_uses_exact_goal", "approved_research_reads_complete_corpus",
