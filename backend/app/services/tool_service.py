@@ -3449,17 +3449,23 @@ def _github_owner_repo(ctx: ToolContext, cid: str, params: dict[str, Any]) -> tu
 
 
 def _google_vendor_token(ctx: ToolContext, vendor: str, params: dict[str, Any]) -> tuple[str, str]:
-    from app.connectors.google_vendor_oauth import ensure_google_vendor_session
+    from app.connectors.google_vendor_oauth import ensure_google_vendor_session, normalize_google_vendor
+    from app.intelligence_packs.shared.auth_mode import canonical_connector_vendor
+    from app.core.safe_dict import safe_normalize_stored_dict
 
     conn = _connector_by_type(ctx, vendor, params)
+    stored_vendor = str(conn.get("vendor") or conn.get("type") or "")
+    if (normalize_google_vendor(stored_vendor) or canonical_connector_vendor(stored_vendor)) != (
+            normalize_google_vendor(vendor) or canonical_connector_vendor(vendor)):
+        raise ToolValidationError("Google connector vendor mismatch")
     cid = str(conn["id"])
     _enforce_tool_rate_limit(ctx, vendor, cid)
     oauth_token, oauth_err = ensure_google_vendor_session(
-        ctx.client, ctx.org_id, cid, ctx.settings, environment_name=ctx.environment_name
+        ctx.client, ctx.org_id, cid, ctx.settings, environment_name=ctx.environment_name, vendor=vendor
     )
     if oauth_token:
         return cid, oauth_token
-    if vendor == "google_calendar":
+    if vendor == "google_calendar" and safe_normalize_stored_dict(conn, key="config").get("auth_provider") != "managed":
         legacy = get_decrypted_secret(ctx.client, cid, "access_token", ctx.settings, org_id=ctx.org_id)
         if legacy:
             return cid, legacy
