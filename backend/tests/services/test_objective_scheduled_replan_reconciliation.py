@@ -155,3 +155,165 @@ def test_paginated_evidence_read_refuses_truncated_total():
     query.limit.return_value.execute.return_value.data = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
     with pytest.raises(RuntimeError, match="complete evidence bound"):
         list_play_business_results(db, ORG, limit=2, max_limit=2, paginate=True)
+
+
+def test_new_strategy_loss_reorders_fresh_plan_without_new_shortfall_or_replayed_revision(setup, monkeypatch):
+    """The actual scheduler persists order changes even with an unchanged metric."""
+    db, progress, _ = setup
+    settings = SimpleNamespace(app_env="test", objective_verified_reuse_qualification_enabled=True)
+    evidence = {"a": {"decidedSamples": 5, "winRate": 1.0},
+                "b": {"decidedSamples": 5, "winRate": 0.8}}
+    ready = [{"playKey": key, "name": key, "objective": key, "status": "ready",
+              "movesPrimary": True, "capabilities": [], "approvals": [], "measurement": {}}
+             for key in ("a", "b")]
+
+    def planner(*_a, **kw):
+        contract = deepcopy(kw["existing_contract"])
+        return {"contract": contract, "resources": ready,
+                "plan": c.recommend_plan(contract, ready, evidence=evidence),
+                "_strategy_evidence_complete": bool(evidence)}
+    monkeypatch.setattr(c, "plan_objective", planner)
+
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 1
+    baseline = deepcopy(db.goal["plan"])
+    assert [s["playKey"] for s in baseline["proposed_steps"]] == ["a", "b"]
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 0
+    # Independent negative outcome changes effectiveness, not aggregate current.
+    evidence["a"] = {"decidedSamples": 7, "winRate": 5/7}
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 1
+    later = deepcopy(db.goal["plan"])
+    assert later["estimated_impact"]["reason"] == "verified_strategy_change"
+    assert later["estimated_impact"]["shortfallSignal"] == baseline["estimated_impact"]["shortfallSignal"]
+    assert later["estimated_impact"]["environmentId"] == ENV
+    assert [s["playKey"] for s in later["proposed_steps"]] == ["b", "a"]
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 0
+    # Outage must not revert ranking or generate a new revision.
+    evidence.clear()
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 0
+    assert db.goal["plan"]["id"] == later["id"]
+    assert len(db.inserts) == 2
+    assert progress["current"] == 4
+
+
+@pytest.mark.parametrize("settings", [
+    SimpleNamespace(app_env="production", objective_verified_reuse_qualification_enabled=True),
+    SimpleNamespace(app_env="test", objective_verified_reuse_qualification_enabled=False),
+])
+def test_adaptive_reuse_does_not_cross_existing_qualification_boundary(setup, settings):
+    db, _, calls = setup
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 1
+    calls.clear()
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 0
+    assert calls == []
+
+
+def test_actual_planner_ledger_scheduler_and_saved_successor_share_workspace(setup, monkeypatch):
+    """No mocked ranking or planner: four outcomes stay neutral, fifth changes saved order."""
+    from app.services import strategy_performance_ledger as ledger
+    db, progress, _ = setup
+    # Restore the real planner; only connector discovery and backing data stores are fixtures.
+    monkeypatch.undo()
+    monkeypatch.setattr(c, "_now", lambda: NOW)
+    monkeypatch.setattr(c, "load_objective", lambda *_: deepcopy(db.goal))
+    monkeypatch.setattr(c, "objective_progress", lambda *_: {**progress, "revisionId": db.goal["plan"]["id"]})
+    monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
+    monkeypatch.setattr(c, "org_context", lambda *_a, **_k: {"connected": [], "blocks": [], "webResearch": {}, "plan": {}})
+    resources = [{"playKey": key, "name": key, "objective": key, "status": "ready", "movesPrimary": True,
+                  "capabilities": [], "approvals": [], "measurement": []} for key in ("a", "b")]
+    monkeypatch.setattr(c, "discover_resources", lambda *_a, **_k: resources)
+    monkeypatch.setattr(c, "compose", lambda *_a, **_k: {})
+    monkeypatch.setattr(c, "assess_feasibility", lambda *_a: {})
+    monkeypatch.setattr(c, "summarize", lambda *_a: "")
+    settings = SimpleNamespace(app_env="test", objective_verified_reuse_qualification_enabled=True)
+    rows = []
+
+    def outcome(i, workspace=ENV):
+        return {"id": f"row-{i:04d}", "org_id": ORG, "segment_key": "objective:tickets_resolved", "strategy_key": "play:b",
+                "outcome_polarity": "win", "metadata": {"learning_source": c.VERIFIED_PLAY_RESULT_SOURCE,
+                "measurement_environment": "synthetic", "measurement_environment_id": workspace,
+                "governed_receipt_id": f"receipt-{i}", "verified_result_id": f"verified-{i}"}}
+
+    class Query:
+        def __init__(self): self.filters = {}
+        def select(self, *_, count): assert count == "exact"; return self
+        def eq(self, k, v): self.filters[k] = v; return self
+        def gte(self, *_): return self
+        def order(self, *_): return self
+        def limit(self, *_): return self
+        def execute(self):
+            def value(row, key):
+                return row["metadata"].get(key.split("->>")[1]) if "->>" in key else row.get(key)
+            data = sorted([r for r in rows if all(value(r, k) == v for k, v in self.filters.items())], key=lambda r: r["id"])
+            return SimpleNamespace(data=data, count=len(data))
+
+    service = ledger.StrategyPerformanceLedger.__new__(ledger.StrategyPerformanceLedger)
+    service._client = lambda: SimpleNamespace(table=lambda _: Query())
+    monkeypatch.setattr(ledger, "get_strategy_performance_ledger", lambda *_a: service)
+    rows.extend(outcome(i) for i in range(4))
+    rows.extend(outcome(i + 10, workspace="other-workspace") for i in range(5))
+    rows.extend({**deepcopy(rows[0]), "id": f"replay-{i}"} for i in range(6))
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 1
+    previous = deepcopy(db.goal["plan"])
+    assert [s["playKey"] for s in previous["proposed_steps"]] == ["a", "b"]
+    assert previous["proposed_steps"][1]["strategyEvidence"]["decidedSamples"] == 4
+    rows.append(outcome(4))
+    progress.update(current=5, remaining=5)
+    progress["metrics"][0]["verifiedResultCount"] = 5
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 1
+    current = db.goal["plan"]
+    assert current["id"] != previous["id"]
+    assert current["estimated_impact"]["environmentId"] == ENV
+    assert [s["playKey"] for s in current["proposed_steps"]] == ["b", "a"]
+    assert current["proposed_steps"][0]["strategyEvidence"]["decidedSamples"] == 5
+    assert db.goal["success_metrics"]["contract"]["target"] == TARGET
+    rows.append({**deepcopy(rows[-1]), "id": "replay-final"})
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 0
+    assert len(db.inserts) == 2
+
+
+@pytest.mark.parametrize("patch", [
+    {"metricKey": "different_metric"}, {"target": 100}, {"period": "year"},
+    {"revisionId": "other-revision"},
+])
+def test_scheduler_rejects_a_shortfall_from_another_contract_or_revision(setup, monkeypatch, patch):
+    db, progress, calls = setup
+    monkeypatch.setattr(c, "objective_progress", lambda *_: {
+        **progress, "revisionId": db.goal["plan"]["id"], **patch})
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 0
+    assert not calls and not db.inserts
+
+
+def test_scheduler_never_persists_a_replan_after_goal_was_paused_during_planning(setup, monkeypatch):
+    db, _, _ = setup
+    planner = c.plan_objective
+
+    def pause(*args, **kwargs):
+        result = planner(*args, **kwargs)
+        db.goal["status"] = "paused"
+        return result
+    monkeypatch.setattr(c, "plan_objective", pause)
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 0
+    assert not db.inserts
+
+
+def test_loss_only_evidence_can_adjust_order_without_claiming_unknown_progress_as_shortfall(setup, monkeypatch):
+    db, progress, _ = setup
+    progress.update(currentStatus="no_verified_evidence", current=None, remaining=None, metrics=[])
+    settings = SimpleNamespace(app_env="test", objective_verified_reuse_qualification_enabled=True)
+    resources = [{"playKey": key, "name": key, "objective": key, "status": "ready", "movesPrimary": True,
+                  "capabilities": [], "approvals": [], "measurement": []} for key in ("a", "b")]
+    def planner(*_a, **kw):
+        contract = deepcopy(kw["existing_contract"])
+        return {"contract": contract, "resources": resources,
+                "plan": c.recommend_plan(contract, resources, evidence={
+                    "a": {"decidedSamples": 5, "winRate": 0.0},
+                    "b": {"decidedSamples": 0, "winRate": None}}),
+                "_strategy_evidence_complete": True}
+    monkeypatch.setattr(c, "plan_objective", planner)
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 1
+    plan = db.goal["plan"]
+    assert plan["estimated_impact"]["reason"] == "verified_strategy_change"
+    assert "shortfallSignal" not in plan["estimated_impact"]
+    assert plan["estimated_impact"]["verifiedProgress"]["current"] is None
+    assert [s["playKey"] for s in plan["proposed_steps"]] == ["b", "a"]
+    assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 0

@@ -845,11 +845,18 @@ def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, env
     except Exception:  # noqa: BLE001
         return {}
     by_key = {str(s.get("strategy_key") or ""): s for s in stats or [] if isinstance(s, dict)}
+    # A missing candidate is an incomplete cohort, not a measured zero.
+    if set(by_key) != set(keys.values()) or len(stats or []) != len(by_key):
+        return {}
     out: dict[str, dict[str, Any]] = {}
     for pk, key in keys.items():
-        item = by_key.get(key) or {}
-        out[pk] = {"strategyKey": key, "segment": segment,
-                   "decidedSamples": int(item.get("decided_samples") or 0), "winRate": item.get("win_rate")}
+        item = by_key[key]
+        count, rate = item.get("decided_samples"), item.get("win_rate")
+        if (type(count) is not int or count < 0 or item.get("evidence_unavailable")
+                or (count == 0 and rate is not None)
+                or (count > 0 and (type(rate) not in (int, float) or not math.isfinite(rate) or not 0 <= rate <= 1))):
+            return {}
+        out[pk] = {"strategyKey": key, "segment": segment, "decidedSamples": count, "winRate": rate}
     return out
 
 
@@ -862,9 +869,11 @@ def _evidence_rank(evidence: dict[str, Any] | None) -> float:
     from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
 
     item = evidence or {}
-    if int(item.get("decidedSamples") or 0) < MIN_SAMPLES_FOR_UCB or item.get("winRate") is None:
+    count, rate = item.get("decidedSamples"), item.get("winRate")
+    if (type(count) is not int or count < MIN_SAMPLES_FOR_UCB
+            or type(rate) not in (int, float) or not math.isfinite(rate) or not 0 <= rate <= 1):
         return 0.5
-    return float(item["winRate"])
+    return float(rate)
 
 
 def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
@@ -908,6 +917,24 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
     }
 
 
+def _verified_reuse_qualification(environment_name: str, settings: Any) -> bool:
+    """Preserve the synthetic-only, explicit opt-in admission boundary."""
+    return (environment_name == "synthetic" and getattr(settings, "app_env", "") == "test"
+            and getattr(settings, "objective_verified_reuse_qualification_enabled", False) is True)
+
+
+def _has_rankable_evidence(plan: dict[str, Any]) -> bool:
+    from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
+
+    for step in plan.get("steps") or []:
+        evidence = step.get("strategyEvidence") or {}
+        count, rate = evidence.get("decidedSamples"), evidence.get("winRate")
+        if (not evidence.get("stale") and type(count) is int and count >= MIN_SAMPLES_FOR_UCB and type(rate) in (int, float)
+                and math.isfinite(rate) and 0 <= rate <= 1):
+            return True
+    return False
+
+
 def plan_objective(
     client: Any,
     org_id: str,
@@ -933,11 +960,8 @@ def plan_objective(
     feasibility = assess_feasibility(contract, resources, composition)
     # Offline qualification only. No live/customer environment is eligible until
     # the consent and Nexus admission policy are independently qualified.
-    qualification = (
-        environment_name == "synthetic"
-        and getattr(settings, "app_env", "") == "test"
-        and getattr(settings, "objective_verified_reuse_qualification_enabled", False) is True
-    )
+    qualification = _verified_reuse_qualification(environment_name, settings)
+    evidence_complete = False
     if qualification:
         from app.services.objective_execution_scope import active_environment_id
 
@@ -947,7 +971,8 @@ def plan_objective(
                 org_id, contract.get("metricKey"), [r["playKey"] for r in resources],
                 environment_name=environment_name, environment_id=workspace_id, settings=settings,
             )
-            plan = recommend_plan(contract, resources, evidence=evidence)
+            evidence_complete = bool(evidence) and set(evidence) == {r["playKey"] for r in resources}
+            plan = recommend_plan(contract, resources, evidence=evidence if evidence_complete else None)
         else:
             plan = recommend_plan(contract, resources)
     else:
@@ -955,6 +980,7 @@ def plan_objective(
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
     return {
         "_context": context,
+        "_strategy_evidence_complete": evidence_complete,
         "contract": contract,
         "context": {
             "connected": context["connected"],
@@ -1461,6 +1487,8 @@ def replan_objective(
     if require_workspace_binding:
         from app.services.objective_execution_scope import objective_environment_id
 
+        if goal.get("status") != "active" or (goal.get("success_metrics") or {}).get("promotion"):
+            return None
         if not objective_environment_id(client, org_id, environment_name, goal):
             return None
     if bound_environment:
@@ -1489,7 +1517,14 @@ def replan_objective(
         constraints=contract.get("constraints"),
         existing_contract=contract,
     )
-    if verified_progress and shortfall_signal:
+    if reason == "verified_strategy_change":
+        # Adaptive ticks are planning-only. No saved change may originate from
+        # an incomplete/unreadable cohort or an under-sampled strategy.
+        if not (_verified_reuse_qualification(environment_name, settings)
+                and brief.get("_strategy_evidence_complete")
+                and _has_rankable_evidence(brief.get("plan") or {})):
+            return None
+    if verified_progress and (shortfall_signal or reason == "verified_strategy_change"):
         # The agreed target and baseline stay frozen; the new plan exposes the
         # independently verified shortfall separately as a planning input.
         brief["verifiedProgress"] = {key: verified_progress.get(key) for key in ("current", "remaining", "currentStatus")}
@@ -1500,6 +1535,23 @@ def replan_objective(
             return None
         brief["contract"]["environmentId"] = bound_environment
     new_steps = (brief.get("plan") or {}).get("steps") or []
+    # A failed evidence read must not undo established learned preferences on
+    # unrelated scheduled/shortfall ticks. Keep the previous relative order
+    # among still equally eligible steps; readiness always wins.
+    if (_verified_reuse_qualification(environment_name, settings)
+            and not brief.get("_strategy_evidence_complete")
+            and any(s.get("strategyEvidence") for s in previous)):
+        old_order = {s["playKey"]: i for i, s in enumerate(previous)}
+        readiness = {"ready": 0, "degraded": 1, "blocked": 2}
+        prior_evidence = {s["playKey"]: s["strategyEvidence"] for s in previous if s.get("strategyEvidence")}
+        for step in new_steps:
+            if step["playKey"] in prior_evidence:
+                step["strategyEvidence"] = {**prior_evidence[step["playKey"]], "stale": True}
+        new_steps.sort(key=lambda s: (readiness.get(s.get("status"), 3),
+                                     not bool(s.get("movesPrimary")),
+                                     old_order.get(s["playKey"], len(old_order)), s["playKey"]))
+        if isinstance(brief.get("feasibility"), dict):
+            brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
     before = {s["playKey"]: s.get("capabilityVendors") for s in previous}
     after = {s["playKey"]: s.get("capabilityVendors") for s in new_steps}
     changes = []
@@ -1521,8 +1573,18 @@ def replan_objective(
             if before_steps[key].get(field) != after_steps[key].get(field):
                 changes.append({"playKey": key, "change": field,
                                 "before": before_steps[key].get(field), "after": after_steps[key].get(field)})
+    if reason == "verified_strategy_change" and not any(change["change"] == "ranking" for change in changes):
+        return None
     revision_id = predecessor
     if changes or force:
+        if require_workspace_binding:
+            # Recheck state after the potentially slow planning read. The
+            # deterministic successor key still fences concurrent plan writers.
+            latest = load_objective(client, org_id, objective_id)
+            if (not latest or latest.get("status") != "active"
+                    or _revision_id(latest.get("plan")) != predecessor
+                    or latest.get("success_metrics") != goal.get("success_metrics")):
+                return None
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
         revision_id = _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
                                  promotion_root_id=promotion.get("revisionId"), predecessor=predecessor,
@@ -1542,7 +1604,9 @@ def _verified_shortfall_signal(progress: dict[str, Any] | None) -> str | None:
         return None
     primary = next((m for m in progress.get("metrics") or []
                     if m.get("metricKey") == progress.get("metricKey")), {})
-    if primary.get("status") != "verified" or not primary.get("verifiedResultCount"):
+    count = primary.get("verifiedResultCount")
+    if (primary.get("status") != "verified" or type(count) is not int or count <= 0
+            or not progress.get("metricKey") or not progress.get("period")):
         return None
     evidence = [progress.get("metricKey"), progress.get("period"), float(target),
                 float(current), float(remaining), primary.get("verifiedResultCount"),
@@ -1600,11 +1664,19 @@ def replan_due_objectives(
             if not revision_id:
                 continue
             impact = plan.get("estimated_impact") or {}
-            planned_at = str(impact.get("planned_at") or "")
-            stale = not planned_at or planned_at < (now - REPLAN_EVERY).isoformat()
+            try:
+                planned_at = datetime.fromisoformat(str(impact.get("planned_at") or "").replace("Z", "+00:00"))
+                stale = planned_at.tzinfo is None or planned_at < now - REPLAN_EVERY
+            except (TypeError, ValueError):
+                stale = True
             progress = objective_progress(client, goal_org, str(goal["id"]))
             # A measurement read for a concurrently changed plan cannot trigger this revision.
-            signal = _verified_shortfall_signal(progress) if progress and progress.get("revisionId") == revision_id else None
+            target = contract.get("target") or {}
+            same_progress = bool(progress and progress.get("revisionId") == revision_id
+                                 and progress.get("metricKey") == contract.get("metricKey")
+                                 and progress.get("target") == target.get("value")
+                                 and progress.get("period") == (target.get("period") or "month"))
+            signal = _verified_shortfall_signal(progress) if same_progress else None
             below_target = bool(signal and signal != impact.get("shortfallSignal"))
             active_blocks = load_blocks(client, goal_org, now=now)
             blocked = {b.vendor for b in active_blocks if b.action == "*"}
@@ -1614,13 +1686,22 @@ def replan_due_objectives(
             ) or any(
                 a in blocked_actions for step in plan.get("proposed_steps") or [] for a in (step.get("capabilityActions") or {}).values()
             )
-            if stale or uses_blocked or below_target:
+            # A verified loss can be the first outcome, before the primary
+            # metric has any counted success. Unknown progress is not claimed
+            # as a shortfall; a complete, qualified strategy cohort can still
+            # improve the proposed order. A met target does not trigger this.
+            unknown_progress = (same_progress and progress.get("currentStatus") == "no_verified_evidence"
+                                and progress.get("current") is None and progress.get("remaining") is None)
+            adaptive = bool((signal or unknown_progress)
+                            and _verified_reuse_qualification(environment_name, settings))
+            if stale or uses_blocked or below_target or adaptive:
                 result = replan_objective(
                     client, goal_org, str(goal["id"]), environment_name=environment_name, settings=settings,
-                    reason="provider_unavailable" if uses_blocked else "below_target" if below_target else "scheduled",
+                    reason=("provider_unavailable" if uses_blocked else "below_target" if below_target
+                            else "scheduled" if stale else "verified_strategy_change"),
                     force=stale or below_target, require_workspace_binding=True,
                     shortfall_signal=signal if below_target else None, expected_revision=revision_id,
-                    verified_progress=progress if below_target else None,
+                    verified_progress=progress if below_target or adaptive else None,
                 )
                 replanned += int(bool(result and result.get("revisionId") and result["revisionId"] != revision_id))
         except Exception as exc:

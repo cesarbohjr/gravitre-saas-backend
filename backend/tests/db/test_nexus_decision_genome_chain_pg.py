@@ -173,7 +173,7 @@ class World:
 
     def plan(self, rivals=(RIVAL_AFTER,), org: str = ORG, metric: str = METRIC):
         keys = [PLAY, *rivals]
-        evidence = composer.strategy_evidence(org, metric, keys, environment_name="synthetic")
+        evidence = composer.strategy_evidence(org, metric, keys, environment_name="synthetic", environment_id=ENV)
         plan = composer.recommend_plan({}, [_resource(k) for k in keys], evidence=evidence)
         return [s["playKey"] for s in plan["steps"]], plan["strategySelection"]["evidenceUsed"], evidence
 

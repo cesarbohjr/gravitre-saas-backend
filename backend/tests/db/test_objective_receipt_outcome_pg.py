@@ -68,7 +68,8 @@ class _Query:
     def __init__(self, db, table):
         self.db, self.table, self.filters, self.row, self.ordering, self.cap = db, table, [], None, None, None
 
-    def select(self, *_):
+    def select(self, *_, count=None):
+        self.count_mode = count
         return self
 
     def insert(self, row):
@@ -81,6 +82,10 @@ class _Query:
 
     def gte(self, col, val):
         self.filters.append((col, ">=", val))
+        return self
+
+    def gt(self, col, val):
+        self.filters.append((col, ">", val))
         return self
 
     def order(self, col, desc=False):
@@ -116,12 +121,15 @@ class _Query:
             stmt += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(
                 self._col(c) + sql.SQL(f" {op} %s") for c, op, _ in self.filters)
             params = [str(v).lower() if isinstance(v, bool) else str(v) for _, _, v in self.filters]
+        count = None
+        if getattr(self, "count_mode", None) == "exact":
+            count = self.db.execute(sql.SQL("SELECT count(*) FROM ({}) cohort").format(stmt), params).fetchone()[0]
         if self.ordering:
             stmt += sql.SQL(" ORDER BY {} {}").format(sql.Identifier(self.ordering[0]),
                                                       sql.SQL("DESC" if self.ordering[1] else "ASC"))
         if self.cap:
             stmt += sql.SQL(" LIMIT {}").format(sql.Literal(int(self.cap)))
-        return SimpleNamespace(data=[r[0] for r in self.db.execute(stmt, params).fetchall()])
+        return SimpleNamespace(data=[r[0] for r in self.db.execute(stmt, params).fetchall()], count=count)
 
 
 def _resolved_ticket(_recipe, record_id, _windows):

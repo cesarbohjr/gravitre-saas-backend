@@ -38,21 +38,63 @@ def _ucb_score(wins: int, losses: int, total_trials: int) -> float:
     return exploitation + exploration
 
 
+# Bound the complete cohort, independently of PostgREST's per-response cap.
+VERIFIED_COHORT_LIMIT = 5000
+VERIFIED_COHORT_PAGE_SIZE = 250
+
+
 def _receipted_rows(rows: list[dict[str, Any]], provenance: str, environment: str | None = None,
                      environment_id: str | None = None) -> list[dict[str, Any]]:
-    """Rows written from one learning source with a governed receipt, one per verified result."""
-    kept: dict[str, dict[str, Any]] = {}
+    """One attributable decision per receipt/metric, not one per replayed event ID.
+
+    A receipt reused across opposing results or different strategies is
+    ambiguous. Exclude it instead of letting transport order choose the winner.
+    Likewise an event ID cannot independently vouch for multiple receipts.
+    The caller reads one metric cohort at a time.
+    """
+    from collections import defaultdict
+
+    by_receipt = defaultdict(list)
+    result_receipts = defaultdict(set)
     for row in rows:
+        if not isinstance(row, dict):
+            continue
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
         result_id = str(meta.get("verified_result_id") or "")
-        if meta.get("learning_source") != provenance or not meta.get("governed_receipt_id") or not result_id:
+        receipt = str(meta.get("governed_receipt_id") or "")
+        if meta.get("learning_source") != provenance or not receipt or not result_id:
             continue
         if environment is not None and meta.get("measurement_environment") != environment:
             continue
         if environment_id is not None and meta.get("measurement_environment_id") != environment_id:
             continue
-        kept.setdefault(result_id, row)
-    return list(kept.values())
+        by_receipt[receipt].append(row)
+        result_receipts[result_id].add(receipt)
+
+    kept = []
+    for group in by_receipt.values():
+        identities = {(row.get("strategy_key"), row.get("outcome_polarity")) for row in group}
+        if len(identities) != 1 or any(
+            len(result_receipts[str(row["metadata"]["verified_result_id"])]) != 1 for row in group
+        ):
+            continue
+        kept.append(min(group, key=lambda row: str(row["metadata"]["verified_result_id"])))
+    return kept
+
+
+def _summarize_strategy(strategy_key: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    wins = sum(1 for r in rows if r.get("outcome_polarity") == "win")
+    losses = sum(1 for r in rows if r.get("outcome_polarity") == "loss")
+    decided = wins + losses
+    latencies = [int(r["latency_ms"]) for r in rows if r.get("latency_ms") is not None]
+    ucb = _ucb_score(wins, losses, max(len(rows), 1))
+    return {
+        "strategy_key": strategy_key, "sample_size": len(rows), "decided_samples": decided,
+        "wins": wins, "losses": losses,
+        "win_rate": round(wins / decided, 4) if decided else None,
+        "ucb_score": round(ucb, 4) if decided else None,
+        "avg_latency_ms": round(sum(latencies) / len(latencies), 2) if latencies else None,
+    }
 
 
 class StrategyPerformanceLedger:
@@ -138,6 +180,11 @@ class StrategyPerformanceLedger:
         environment: str | None = None,
         environment_id: str | None = None,
     ) -> dict[str, Any]:
+        if provenance:
+            rows = await self._rank_verified_cohort(org_id, [strategy_key], segment_key=segment_key or "",
+                                                    provenance=provenance, environment=environment,
+                                                    environment_id=environment_id, since_days=since_days)
+            return rows[0] if rows else {**_summarize_strategy(strategy_key, []), "evidence_unavailable": True}
         since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
 
         def _read() -> list[dict[str, Any]]:
@@ -159,23 +206,65 @@ class StrategyPerformanceLedger:
             rows = await run_io(_read)
         except Exception:  # noqa: BLE001
             rows = []
-        if provenance:
+        return _summarize_strategy(strategy_key, rows)
+
+    async def _rank_verified_cohort(
+        self, org_id: str, candidate_keys: list[str], *, segment_key: str,
+        provenance: str, environment: str | None, environment_id: str | None, since_days: int = 30,
+    ) -> list[dict[str, Any]]:
+        """Load a single scoped cohort so cross-Play receipt conflicts cannot count twice."""
+        if not environment or not environment_id or not segment_key.startswith("objective:"):
+            return []
+        since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
+
+        def read():
+            rows = []
+            cursor = None
+            total = None
+            while True:
+                query = (self._client().table(self.TABLE)
+                         .select("id,strategy_key,outcome_polarity,latency_ms,metadata", count="exact")
+                         .eq("org_id", org_id).eq("segment_key", segment_key)
+                         .eq("metadata->>learning_source", provenance)
+                         .eq("metadata->>measurement_environment", environment)
+                         .eq("metadata->>measurement_environment_id", environment_id)
+                         .gte("created_at", since).order("id"))
+                if cursor is not None:
+                    query = query.gt("id", cursor)
+                response = query.limit(VERIFIED_COHORT_PAGE_SIZE).execute()
+                page, remaining = response.data, getattr(response, "count", None)
+                if (not isinstance(page, list) or type(remaining) is not int or remaining < len(page)
+                        or len(page) > VERIFIED_COHORT_PAGE_SIZE):
+                    return None
+                if total is None:
+                    total = remaining
+                    if total > VERIFIED_COHORT_LIMIT:
+                        return None
+                # An observed cohort mutation, a truncated response, or a
+                # non-advancing keyset cursor cannot prove the full ranking.
+                if len(rows) + remaining != total:
+                    return None
+                ids = [str(row.get("id") or "") if isinstance(row, dict) else "" for row in page]
+                if (any(not key for key in ids) or ids != sorted(set(ids))
+                        or (cursor is not None and ids and ids[0] <= cursor)):
+                    return None
+                rows.extend(page)
+                if len(rows) == total:
+                    return rows
+                if not ids:
+                    return None
+                cursor = ids[-1]
+
+        try:
+            rows = await run_io(read)
+            if rows is None:
+                return []  # incomplete evidence is unknown, not zero wins
             rows = _receipted_rows(rows, provenance, environment, environment_id)
-        wins = sum(1 for r in rows if r.get("outcome_polarity") == "win")
-        losses = sum(1 for r in rows if r.get("outcome_polarity") == "loss")
-        decided = wins + losses
-        latencies = [int(r["latency_ms"]) for r in rows if r.get("latency_ms") is not None]
-        ucb = _ucb_score(wins, losses, max(len(rows), 1))
-        return {
-            "strategy_key": strategy_key,
-            "sample_size": len(rows),
-            "decided_samples": decided,
-            "wins": wins,
-            "losses": losses,
-            "win_rate": round(wins / decided, 4) if decided else None,
-            "ucb_score": round(ucb, 4) if decided else None,
-            "avg_latency_ms": round(sum(latencies) / len(latencies), 2) if latencies else None,
-        }
+            return [_summarize_strategy(key, [r for r in rows if r.get("strategy_key") == key])
+                    for key in dict.fromkeys(candidate_keys)]
+        except Exception:  # noqa: BLE001
+            logger.warning("verified_strategy_cohort_unavailable org=%s segment=%s", org_id, segment_key)
+            return []
 
     async def rank_strategies(
         self,
@@ -187,6 +276,12 @@ class StrategyPerformanceLedger:
         environment: str | None = None,
         environment_id: str | None = None,
     ) -> list[dict[str, Any]]:
+        if provenance:
+            ranked = await self._rank_verified_cohort(
+                org_id, candidate_keys, segment_key=segment_key, provenance=provenance,
+                environment=environment, environment_id=environment_id)
+            return sorted(ranked, key=lambda item: (item["win_rate"] is not None,
+                          item["win_rate"] or 0.0, item["sample_size"]), reverse=True)
         # Independent reads: run them together instead of one round trip each.
         ranked: list[dict[str, Any]] = list(
             await asyncio.gather(

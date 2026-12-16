@@ -255,3 +255,105 @@ def test_workspace_id_fences_learning_even_when_workspace_name_is_reused():
                                                       "measurement_environment_id": None}}
     assert spl._receipted_rows([own, old, legacy, own], composer.VERIFIED_PLAY_RESULT_SOURCE,
                               "synthetic", "workspace-current") == [own]
+
+
+def test_receipt_replays_cannot_manufacture_five_samples_or_cross_play_credit():
+    def row(receipt, result, *, key="play:a", polarity="win"):
+        return {"strategy_key": key, "outcome_polarity": polarity,
+                "metadata": {"learning_source": composer.VERIFIED_PLAY_RESULT_SOURCE,
+                             "governed_receipt_id": receipt, "verified_result_id": result}}
+    rows = [row("one", f"replay-{i}") for i in range(5)]
+    assert len(spl._receipted_rows(rows, composer.VERIFIED_PLAY_RESULT_SOURCE)) == 1
+    assert spl._receipted_rows(rows + [row("one", "contradiction", polarity="loss")],
+                               composer.VERIFIED_PLAY_RESULT_SOURCE) == []
+    assert spl._receipted_rows(rows + [row("one", "copied", key="play:b")],
+                               composer.VERIFIED_PLAY_RESULT_SOURCE) == []
+    assert spl._receipted_rows([row("one", "same"), row("two", "same")],
+                               composer.VERIFIED_PLAY_RESULT_SOURCE) == []
+
+
+@pytest.mark.parametrize("count,rate", [(True, 1.0), (5, float("nan")), (5, 1.5), (5, True), ("5", 1)])
+def test_invalid_statistics_are_neutral_not_an_execution_preference(count, rate):
+    assert composer._evidence_rank({"decidedSamples": count, "winRate": rate}) == 0.5
+
+
+@pytest.mark.asyncio
+async def test_verified_cohort_read_is_scoped_complete_and_deduplicates_across_candidates(monkeypatch):
+    from types import SimpleNamespace
+
+    base = {"learning_source": composer.VERIFIED_PLAY_RESULT_SOURCE, "measurement_environment": "synthetic",
+            "measurement_environment_id": "workspace"}
+    rows = [{"id": "001", "strategy_key": "play:a", "outcome_polarity": "win",
+             "metadata": {**base, "governed_receipt_id": "r", "verified_result_id": "v"}}]
+    filters = {}
+
+    class Query:
+        def __init__(self): self.cursor = ""; self.cap = None
+        def select(self, *_, count): assert count == "exact"; return self
+        def eq(self, key, value): filters[key] = value; return self
+        def gte(self, *_): return self
+        def order(self, *_): return self
+        def gt(self, _, value): self.cursor = value; return self
+        def limit(self, cap): self.cap = cap; return self
+        def execute(self):
+            remaining = sorted((r for r in rows if r["id"] > self.cursor), key=lambda r: r["id"])
+            return SimpleNamespace(data=remaining[:self.cap], count=len(remaining))
+
+    ledger = spl.StrategyPerformanceLedger.__new__(spl.StrategyPerformanceLedger)
+    ledger._client = lambda: SimpleNamespace(table=lambda _: Query())
+
+    async def read():
+        return await ledger.rank_strategies(ORG, ["play:a", "play:b"], segment_key="objective:won_revenue",
+                                            provenance=composer.VERIFIED_PLAY_RESULT_SOURCE,
+                                            environment="synthetic", environment_id="workspace")
+
+    stats = await read()
+    assert {s["strategy_key"]: s["decided_samples"] for s in stats} == {"play:a": 1, "play:b": 0}
+    assert filters == {"org_id": ORG, "segment_key": "objective:won_revenue",
+                       "metadata->>learning_source": composer.VERIFIED_PLAY_RESULT_SOURCE,
+                       "metadata->>measurement_environment": "synthetic",
+                       "metadata->>measurement_environment_id": "workspace"}
+    rows.append({**rows[0], "id": "002", "strategy_key": "play:b"})
+    assert all(s["decided_samples"] == 0 for s in await read())
+    rows[:] = [{**rows[0], "id": f"{i:05d}"} for i in range(spl.VERIFIED_COHORT_PAGE_SIZE + 1)]
+    assert {s["strategy_key"]: s["decided_samples"] for s in await read()} == {"play:a": 1, "play:b": 0}
+    rows[:] = [{**rows[0], "id": f"{i:05d}"} for i in range(spl.VERIFIED_COHORT_LIMIT + 1)]
+    assert await read() == []
+
+
+def test_partial_candidate_cohort_is_not_interpreted_as_zero_samples(monkeypatch):
+    class Partial:
+        async def rank_strategies(self, *_a, **_k):
+            return [{"strategy_key": "play:a", "decided_samples": 5, "win_rate": 1.0}]
+    monkeypatch.setattr(spl, "get_strategy_performance_ledger", lambda *_a: Partial())
+    assert composer.strategy_evidence(ORG, "won_revenue", ["a", "b"], environment_id="scope") == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["missing_count", "changed_count", "stalled_cursor", "empty_page"])
+async def test_incomplete_or_mutating_cohort_never_becomes_a_ranking(monkeypatch, mode):
+    from types import SimpleNamespace
+    monkeypatch.setattr(spl, "VERIFIED_COHORT_PAGE_SIZE", 1)
+    base = {"strategy_key": "play:a", "outcome_polarity": "win", "metadata": {
+        "learning_source": composer.VERIFIED_PLAY_RESULT_SOURCE,
+        "measurement_environment": "synthetic", "measurement_environment_id": "workspace",
+        "governed_receipt_id": "r", "verified_result_id": "v"}}
+    replies = [SimpleNamespace(data=[{**base, "id": "001"}], count=None if mode == "missing_count" else 2),
+               SimpleNamespace(data=[] if mode == "empty_page" else [
+                   {**base, "id": "001" if mode == "stalled_cursor" else "002"}],
+                   count=2 if mode == "changed_count" else 1)]
+
+    class Query:
+        def select(self, *_, **_kw): return self
+        def eq(self, *_): return self
+        def gte(self, *_): return self
+        def gt(self, *_): return self
+        def order(self, *_): return self
+        def limit(self, *_): return self
+        def execute(self): return replies.pop(0)
+
+    ledger = spl.StrategyPerformanceLedger.__new__(spl.StrategyPerformanceLedger)
+    ledger._client = lambda: SimpleNamespace(table=lambda _: Query())
+    assert await ledger.rank_strategies(ORG, ["play:a"], segment_key="objective:won_revenue",
+                                       provenance=composer.VERIFIED_PLAY_RESULT_SOURCE,
+                                       environment="synthetic", environment_id="workspace") == []

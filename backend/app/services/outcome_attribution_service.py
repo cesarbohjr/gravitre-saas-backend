@@ -227,8 +227,9 @@ class OutcomeAttributionService:
             return 0
         logger.info("play_results_measured org_id=%s summary=%s", org_id, {k: v for k, v in summary.items() if k != "exceptions"})
         try:
-            # Measure, then replan: active objectives whose plan is stale or whose
-            # providers became unavailable get a new plan revision.
+            # Measure, then replan: stale plans, provider availability and verified
+            # shortfalls can trigger revision; qualified strategy changes can
+            # reorder eligible Plays without dispatching new writes.
             from app.services.objective_capability_composer import replan_due_objectives
 
             await asyncio.to_thread(replan_due_objectives, client, settings=self.settings, org_id=org_id)
