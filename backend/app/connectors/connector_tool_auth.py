@@ -7,6 +7,8 @@ from app.config import Settings
 from app.connectors.generic_oauth import ensure_generic_session
 from app.connectors.repository import get_decrypted_secret
 from app.connectors.hubspot_oauth import load_oauth_tokens
+from app.connectors.provider_adapter_authority import MANAGED_AUTH_UNAVAILABLE, is_managed_connector
+from app.core.safe_dict import safe_normalize_stored_dict
 
 
 def resolve_github_access_token(
@@ -28,6 +30,8 @@ def resolve_github_access_token(
     )
     if token:
         return token
+    if _err == MANAGED_AUTH_UNAVAILABLE:
+        return None
     tokens = load_oauth_tokens(client, connector_id, settings, org_id=org_id)
     if tokens and tokens.get("access_token"):
         return str(tokens["access_token"])
@@ -48,10 +52,12 @@ def resolve_zendesk_auth(
     OAuth token is preferred by callers when present.
     """
     cid = str(connector["id"])
-    cfg = connector.get("config") or {}
+    cfg = safe_normalize_stored_dict(connector, key="config")
     subdomain = str(cfg.get("subdomain") or cfg.get("zendesk_subdomain") or "").strip()
     if not subdomain:
         raise ValueError("Zendesk connector missing subdomain in config")
+    if is_managed_connector(connector):
+        return subdomain, None, None, None
 
     oauth_token, _err = ensure_generic_session(
         client,
@@ -63,6 +69,8 @@ def resolve_zendesk_auth(
     )
     if oauth_token:
         return subdomain, None, None, oauth_token
+    if _err == MANAGED_AUTH_UNAVAILABLE:
+        return subdomain, None, None, None
 
     tokens = load_oauth_tokens(client, cid, settings, org_id=org_id)
     if tokens and tokens.get("access_token"):
@@ -82,7 +90,9 @@ def resolve_connectwise_auth(
     """Return ConnectWise Manage API credentials from connector config + secrets."""
     _ = org_id
     cid = str(connector["id"])
-    cfg = connector.get("config") or {}
+    if is_managed_connector(connector):
+        raise ValueError(MANAGED_AUTH_UNAVAILABLE)
+    cfg = safe_normalize_stored_dict(connector, key="config")
     site_url = str(cfg.get("site_url") or cfg.get("siteUrl") or "").strip()
     company_id = str(cfg.get("company_id") or cfg.get("companyId") or "").strip()
     client_id = str(cfg.get("client_id") or cfg.get("clientId") or "").strip()
@@ -147,6 +157,8 @@ def resolve_microsoft365_access_token(
     )
     if token:
         return token
+    if _err == MANAGED_AUTH_UNAVAILABLE:
+        return None
     tokens = load_oauth_tokens(client, connector_id, settings, org_id=org_id)
     if tokens and tokens.get("access_token"):
         return str(tokens["access_token"]).strip()
