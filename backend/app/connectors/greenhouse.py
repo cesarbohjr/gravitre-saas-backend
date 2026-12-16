@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.config import Settings
+from app.connectors.provider_adapter_authority import MANAGED_AUTH_UNAVAILABLE, is_managed_connector
 from app.connectors.repository import get_connector, get_connector_by_type, get_decrypted_secret
 
 HARVEST_API_BASE = "https://harvest.greenhouse.io/v1"
@@ -35,6 +36,9 @@ def resolve_greenhouse_api_key(
     if not conn:
         raise GreenhouseAPIError("No active Greenhouse connector found for org")
     cid = str(conn["id"])
+    # The current adapter is native/BYO only; a managed marker cannot authorize old secrets.
+    if is_managed_connector(conn):
+        raise GreenhouseAPIError(MANAGED_AUTH_UNAVAILABLE, status_code=401)
     api_key = get_decrypted_secret(client, cid, "api_key", settings, org_id=org_id) or get_decrypted_secret(
         client, cid, "harvest_api_key", settings,
         org_id=org_id,
