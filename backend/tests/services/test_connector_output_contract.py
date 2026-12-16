@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from tests.services.connector_binding_fixture import bound_connector_fixture
 
 import pytest
 
@@ -110,7 +111,7 @@ async def test_verified_slack_post_message_summary_is_non_empty(durable_status):
         args={"channel": "sales", "message": "Hello"},
         requires_approval=True,
     )
-    with patch.object(
+    with bound_connector_fixture({"id": "conn-slack", "type": "slack", "vendor": "slack"}), patch.object(
         service,
         "_registry",
         MagicMock(

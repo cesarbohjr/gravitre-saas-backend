@@ -48,7 +48,7 @@ def test_concrete_write_does_not_compare_preferred_provider_as_record_property(m
         assert "preferred_vendor" not in params["properties"]
         assert params["connector_id"] == "own"
         assert params["include_evidence"] is True
-        return SimpleNamespace(success=True, data={
+        return SimpleNamespace(success=True, connector_id="own", action=action, data={
             "deal": {"id": "123", "properties": {"dealname": "Test", "pipeline": "default"}},
             "evidence": {"system": "hubspot", "record_type": "deal", "record_id": "123",
                          "associated_contact_ids": ["456"]},
@@ -64,7 +64,7 @@ def test_concrete_write_does_not_compare_preferred_provider_as_record_property(m
 
 def test_same_name_inside_provider_properties_still_requires_match(monkeypatch):
     monkeypatch.setattr(sealed_read_execution, "invoke_compiled_read", lambda *_: SimpleNamespace(
-        success=True, data={"deal": {"id": "123", "properties": {"dealname": "Test"}}},
+        success=True, connector_id="own", action="hubspot.deals.get", data={"deal": {"id": "123", "properties": {"dealname": "Test"}}},
     ))
     result = _assert_requested_fields(identity(), ctx=SimpleNamespace(connector_id="own"), request_params={
         "preferred_vendor": "hubspot", "properties": {"dealname": "Test", "preferred_vendor": "buyer-owned"},
@@ -72,3 +72,14 @@ def test_same_name_inside_provider_properties_still_requires_match(monkeypatch):
     assert result.verified is False
     assert result.detail == "requested_field_unobserved"
     assert result.field == "preferred_vendor"
+
+
+def test_wrong_account_readback_cannot_verify_matching_record(monkeypatch):
+    monkeypatch.setattr(sealed_read_execution, "invoke_compiled_read", lambda *_: SimpleNamespace(
+        success=True, connector_id="other", action="hubspot.deals.get",
+        data={"deal": {"id": "123", "properties": {"dealname": "Test"}}},
+    ))
+    out = _assert_requested_fields(identity(), ctx=SimpleNamespace(connector_id="own"),
+                                  request_params={"properties": {"dealname": "Test"}}, require_all=True)
+    assert out.verified is False
+    assert out.detail == "readback_source_mismatch"

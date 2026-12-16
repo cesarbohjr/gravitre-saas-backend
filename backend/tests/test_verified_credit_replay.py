@@ -1,24 +1,27 @@
 """Component controls. Registered sign-in and provider readback are separate gates."""
-from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
+from datetime import timedelta
 
 from app.services import objective_capability_composer as composer
 from app.services import objective_outcome_receipts as outcomes
 from app.services import strategy_performance_ledger as ledger
 
 
-def test_duplicate_measurement_does_not_double_count_objective(monkeypatch):
-    original = {"id": "action", "metadata": {"objective_id": "goal", "verification_state": "ACTIONED"}}
-    row = {"id": "measurement", "metadata": {
+def test_duplicate_measurement_does_not_double_count_objective():
+    source = {"connector_id": "connector", "environment": "staging", "account": "tenant", "record_id": "42"}
+    receipt = {"receiptId": "original", "runId": "run", "source": source}
+    original = {"id": "action", "workflow_run_id": "run", "metadata": {
+        "objective_id": "goal", "verification_state": "ACTIONED", "governed_receipt": receipt}}
+    row = {"id": "measurement", "workflow_run_id": "run", "metadata": {
         "verification_state": "VERIFIED SUCCESS", "verified_from_actioned_outcome_id": "action",
-        "metric_key": "opportunities_created", "delta_value": 1,
+        "metric_key": "opportunities_created", "delta_value": 1, "counted_in_total": True,
+        "governed_receipt": receipt, "measurement_source": source,
     }}
-    from app.plays import impact
-    monkeypatch.setattr(impact, "counts_in_total", lambda _: True)
-    monkeypatch.setattr(outcomes, "source_verified_action_receipt", lambda *_: {"receiptId": "original"})
-    result = outcomes.credit_objective_results([original, row, row], "goal")
+    alias = {**row, "id": "alias"}
+    forged = {**row, "id": "forged", "workflow_run_id": "different-run"}
+    result = outcomes.credit_objective_results([original, row, row, alias, forged], "goal")
     assert result["creditedReceipts"] == 1
     assert result["attributedToObjective"] == {"opportunities_created": 1}
+    assert result["verifiedWithoutReceipt"] == 1
 
 
 def test_same_receipt_with_alias_result_cannot_cross_reuse_threshold():
@@ -36,32 +39,29 @@ def test_same_receipt_with_alias_result_cannot_cross_reuse_threshold():
 
 
 def test_same_scheduler_tick_does_not_resave_plan(monkeypatch):
-    from app.services import capability_availability
-    tick = datetime(2026, 12, 15, tzinfo=timezone.utc)
-    old = (tick - timedelta(days=8)).isoformat()
-    saved = {"plan": {"estimated_impact": {"planned_at": old}}, "success_metrics": {}}
-    monkeypatch.setattr(capability_availability, "load_blocks", lambda *_, **kwargs: [])
-    monkeypatch.setattr(composer, "load_objective", lambda *_: saved)
-    persisted = []
+    from tests.services.test_objective_scheduled_replan_reconciliation import Store, ORG, NOW
+    from copy import deepcopy
+    db = Store()
+    db.goal["plan"]["estimated_impact"]["planned_at"] = (NOW - timedelta(days=8)).isoformat()
+    monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
+    monkeypatch.setattr(composer, "load_objective", lambda *_: deepcopy(db.goal))
+    monkeypatch.setattr(composer, "objective_progress", lambda *_: {})
+    calls = []
 
     def replan(*args, **kwargs):
-        persisted.append(kwargs["planned_at"])
-        saved["plan"] = composer.objective_plan_fields(
-            {}, revision=2, reason=kwargs["reason"], planned_at=kwargs["planned_at"],
-        )
+        assert kwargs["environment_name"] == "synthetic"
+        assert kwargs["expected_revision"] == db.goal["plan"]["id"]
+        assert kwargs["require_workspace_binding"]
+        assert kwargs["reason"] == "scheduled"
+        calls.append(kwargs)
+        db.goal["plan"]["id"] = "new"
+        db.goal["plan"]["estimated_impact"]["planned_at"] = NOW.isoformat()
         return {"revisionId": "new", "changed": False}
 
     monkeypatch.setattr(composer, "replan_objective", replan)
-    class Goals:
-        def select(self, *_): return self
-        def eq(self, *_): return self
-        def limit(self, *_): return self
-        def execute(self): return SimpleNamespace(data=[{"id": "goal", "org_id": "org"}])
-
-    client = SimpleNamespace(table=lambda _: Goals())
-    assert composer.replan_due_objectives(client, now=tick)["replanned"] == 1
-    assert composer.replan_due_objectives(client, now=tick)["replanned"] == 0
-    assert persisted == [tick]
+    assert composer.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 1
+    assert composer.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 0
+    assert len(calls) == 1
 
 
 def test_monetary_objective_credit_never_sums_incompatible_or_unknown_currency():
