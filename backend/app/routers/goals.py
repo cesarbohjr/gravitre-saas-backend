@@ -840,6 +840,50 @@ def confirm_objective_research_target(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+class ResearchContinuationRequest(BaseModel):
+    revision_id: str = Field(alias="revisionId", min_length=36, max_length=36)
+    evidence_fingerprint: str = Field(alias="evidenceFingerprint", pattern=r"^[a-f0-9]{64}$")
+    confirmed: Literal[True]
+    continuation: Literal["unattended"]
+
+
+@router.post("/objectives/{objective_id}/research/continuation")
+def enable_research_objective_continuation(
+    objective_id: str,
+    body: ResearchContinuationRequest,
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    background: BackgroundTasks,
+    reviewer: Annotated[Any, Depends(goal_recommendation_reviewer)] = None,
+) -> dict[str, Any]:
+    """Explicit consent for the existing confirmed revision, never a write approval."""
+    from datetime import datetime, timezone
+    from app.services.objective_research_confirmation import ResearchConfirmationBlocked
+    from app.services.objective_research_continuation import enable_confirmed_continuation
+    from app.services.objective_research_evidence import qualification_enabled
+
+    user, org, role = member
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Organization administrator required")
+    workspace = getattr(settings, "objective_source_research_environment_id", None)
+    if not qualification_enabled(settings, org, workspace, environment_name):
+        raise HTTPException(status_code=404, detail="Research qualification unavailable")
+    client = shared_service_client(settings, create_client)
+    try:
+        result = enable_confirmed_continuation(client, settings, org=org, workspace=workspace,
+            environment=environment_name, actor=user.get("user_id"), objective=objective_id,
+            revision=body.revision_id, selection=body.evidence_fingerprint, now=datetime.now(timezone.utc))
+    except ResearchConfirmationBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    # A retry may recover a lost initial response. Canonical objective claims
+    # fence duplicate workflow starts, and dispatch rechecks the exact consent.
+    if getattr(settings, "objective_initial_continuation_enabled", False):
+        background.add_task(_start_initial_continuation, client, settings, org, environment_name,
+                            objective_id, result["revisionId"], user["user_id"], reviewer)
+    return result
+
+
 class ObjectiveInputConfirmRequest(BaseModel):
     revision_id: str | None = Field(default=None, alias="revisionId", max_length=36)
     play_key: str | None = Field(default=None, alias="playKey", max_length=120)
@@ -1202,7 +1246,8 @@ async def _execute_objective(
     plan = goal.get("plan") or {}
     from app.services.objective_research_confirmation import execution_blocker
 
-    blocker = execution_blocker(goal, body.revision_id if body else None)
+    selected = body.revision_id if body else initial_continuation_revision
+    blocker = execution_blocker(goal, selected)
     if blocker:
         raise HTTPException(status_code=409, detail=blocker)
     dispatch_contract = ((goal.get("success_metrics") or {}).get("contract") or {})
@@ -1228,8 +1273,20 @@ async def _execute_objective(
             raise HTTPException(status_code=403, detail="Objective continuation member is no longer eligible")
         if plan.get("id") != initial_continuation_revision:
             raise HTTPException(status_code=409, detail="Objective continuation revision changed")
+        if dispatch_contract.get("targetConfirmation"):
+            from app.services.objective_research_continuation import confirmed_continuation_binding, matches_bound_consent
+            from app.services.objective_research_evidence import qualification_enabled
+
+            selection = dispatch_contract["targetConfirmation"].get("evidenceFingerprint")
+            if (current_role not in {"owner", "admin"}
+                    or not qualification_enabled(settings, org, environment_id, environment_name)
+                    or not confirmed_continuation_binding(goal, actor=consent["actorId"], workspace=environment_id,
+                        revision=initial_continuation_revision, selection=selection)
+                    or not matches_bound_consent((goal.get("success_metrics") or {}).get("continuation"),
+                        actor=consent["actorId"], workspace=environment_id,
+                        revision=initial_continuation_revision, selection=selection)):
+                raise HTTPException(status_code=409, detail="Research continuation consent changed")
         member = (user, org, current_role)
-    selected = body.revision_id if body else None
     expected_revision = plan.get("id")
     expected_status = goal.get("status")
     if expected_status not in {"draft", "active"}:
@@ -1284,6 +1341,19 @@ async def _execute_objective(
                 for later in runnable[idx:]:
                     later.update(state="not_started", reason="Objective revision or workspace changed; review the current plan")
                 break
+            if initial_continuation_revision is not None:
+                current_consent = read_continuation_consent(current, environment_id=environment_id)
+                role_now = current_execution_role(client, org, user.get("user_id"))
+                if (current_consent != consent or role_now is None
+                        or (current.get("success_metrics") or {}) != (goal.get("success_metrics") or {})):
+                    for later in runnable[idx:]:
+                        later.update(state="not_started", reason="Objective continuation consent or role changed")
+                    break
+                if dispatch_contract.get("targetConfirmation") and role_now not in {"owner", "admin"}:
+                    for later in runnable[idx:]:
+                        later.update(state="not_started", reason="Research continuation role changed")
+                    break
+                member = (user, org, role_now)
             result = await _run_play(
                 request["playKey"],
                 RunPlayRequest(
@@ -1446,3 +1516,4 @@ def update_goal_route(
     if goal is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Goal not found")
     return {"goal": goal}
+
