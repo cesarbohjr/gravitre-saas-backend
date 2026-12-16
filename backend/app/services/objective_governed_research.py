@@ -1,13 +1,78 @@
 """Qualification-only research through Core's existing audited read path."""
 from __future__ import annotations
 
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, time
 from time import monotonic
 from typing import Any
 
 from app.services.objective_research_evidence import (
     MAX_RECORDS, Observation, _unknown, qualification_enabled, complete_census, recovery_proposal,
 )
+
+
+def _bounded_won_search(read, contract: dict, now: datetime) -> list[dict] | None:
+    """Recover a complete provider-filtered cohort, never a truncated estimate.
+
+    Only invoked after an explicit, internally consistent full-account cap.
+    Dates are UTC, and the provider's won marker is independently verified by
+    the stage recipe on every returned record. Missing/future won dates refuse.
+    """
+    from app.services.objective_target_window import source_record_day
+
+    window = (contract.get("target") or {}).get("window") or {}
+    start, end = source_record_day(window.get("start")), source_record_day(window.get("end"))
+    today = now.astimezone(timezone.utc).date()
+    if (window.get("kind") != "dated" or window.get("timezone") != "UTC"
+            or start is None or end is None or str(start) != window.get("start")
+            or str(end) != window.get("end") or not today <= start <= end):
+        return None
+    span = (end - start).days + 1
+    if span > 366:
+        return None
+    lower = today - timedelta(days=span * 2)
+    tomorrow = today + timedelta(days=1)
+
+    def epoch(day):
+        return str(int(datetime.combine(day, time.min, timezone.utc).timestamp() * 1000))
+
+    won = {"propertyName": "hs_is_closed_won", "operator": "EQ", "value": "true"}
+    def search(*groups):
+        return complete_census(read("hubspot.deals.search", {
+            "limit": MAX_RECORDS, "max_records": MAX_RECORDS,
+            "properties": ["closedate", "hs_is_closed_won"],
+            "filter_groups": [{"filters": [won, *filters]} for filters in groups],
+        }))
+
+    invalid = search([{"propertyName": "closedate", "operator": "NOT_HAS_PROPERTY"}],
+                     [{"propertyName": "closedate", "operator": "GTE", "value": epoch(tomorrow)}])
+    if invalid != []:
+        return None
+    rows = search([{"propertyName": "closedate", "operator": "GTE", "value": epoch(lower)},
+                   {"propertyName": "closedate", "operator": "LT", "value": epoch(today)}])
+    if rows is None:
+        return None
+    for row in rows:
+        props = row.get("properties")
+        if not isinstance(props, dict) or (props.get("hs_is_closed_won") != "true" and props.get("hs_is_closed_won") is not True):
+            return None
+        day = source_record_day(props.get("closedate"))
+        if day is None or not lower <= day < today:
+            return None
+    return rows
+
+
+def _explicit_census_cap(data: Any) -> bool:
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        return False
+    coverage = data.get("coverage")
+    ids = [str(row["id"]) for row in data["results"] if isinstance(row, dict)
+           and type(row.get("id")) in (str, int) and str(row["id"])]
+    return (len(ids) == len(set(ids)) == MAX_RECORDS and isinstance(coverage, dict) and data.get("truncated") is True
+            and coverage.get("complete") is False
+            and type(data.get("total")) is int and data["total"] > MAX_RECORDS
+            and len(data["results"]) == MAX_RECORDS
+            and type(coverage.get("returned")) is int and coverage["returned"] == MAX_RECORDS
+            and type(coverage.get("total_reported")) is int and coverage["total_reported"] == data["total"])
 
 
 def research_objective(client: Any, org: str, contract: dict, environment: str,
@@ -91,7 +156,15 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
                 return None
             return result.data if result.success and result.connector_id == cid else None
 
-        listed = complete_census(read(list_action, {"limit": MAX_RECORDS, "max_records": MAX_RECORDS}))
+        raw = read(list_action, {"limit": MAX_RECORDS, "max_records": MAX_RECORDS})
+        listed = complete_census(raw)
+        filtered = False
+        if listed is None and _explicit_census_cap(raw):
+            search_spec = get_action_spec("hubspot.deals.search")
+            if search_spec is None or search_spec.kind != "read" or search_spec.requires_approval or search_spec.destructive:
+                return _unknown("catalog_read_not_admitted")
+            listed = _bounded_won_search(read, contract, now)
+            filtered = True
         if not listed:
             return _unknown("source_census_incomplete")
         ids = [str(r["id"]) for r in listed if type(r.get("id")) in (str, int) and str(r["id"])]
@@ -111,14 +184,30 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
                     or evidence.get("record_type") != recipe.record_type or str(evidence.get("record_id")) != rid):
                 return _unknown("recipe_evidence_identity_unverified")
             decision = evaluate_contribution(contribution, {"current": data}, direction=contract["direction"])
+            if filtered:
+                from app.services.objective_target_window import source_record_day
+                expected = source_record_day(next(row["properties"]["closedate"] for row in listed if str(row["id"]) == rid))
+                if (evidence.get("stage_outcome") != "won" or decision.decision != "success"
+                        or source_record_day(decision.effective_date) != expected):
+                    return _unknown("filtered_census_record_changed")
             observations.append(Observation(rid, cid, account, evidence.get("stage_outcome"),
                                             decision.decision, decision.effective_date,
                                             decision.value, decision.currency))
+        if filtered:
+            # Confirm the filtered membership and dates were stable across the
+            # independent reads; a changed cohort never establishes a target.
+            final = _bounded_won_search(read, contract, now)
+            if final is None or sorted(final, key=lambda row: str(row.get("id"))) != sorted(listed, key=lambda row: str(row.get("id"))):
+                return _unknown("filtered_census_changed")
         if not still_authorized():
             return _unknown("research_scope_changed")
-        return recovery_proposal(contract=contract, org=org, workspace=workspace, connector=cid,
-                                 account=account, recipe=recipe.key, source=recipe.source_system,
-                                 observations=observations, complete=True, as_of=now.astimezone(timezone.utc).date())
+        result = recovery_proposal(contract=contract, org=org, workspace=workspace, connector=cid,
+                                   account=account, recipe=recipe.key, source=recipe.source_system,
+                                   observations=observations, complete=True, as_of=now.astimezone(timezone.utc).date())
+        if filtered:
+            result["sourceCensusScope"] = "provider_won_marker_two_historical_windows"
+        return result
     except Exception:
         # Unknown is safer than inventing a target on refused/incomplete reads.
         return _unknown("governed_source_read_unavailable")
+

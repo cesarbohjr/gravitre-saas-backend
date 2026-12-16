@@ -19,7 +19,7 @@ CONTRACT = {"metricKey": "won_revenue", "unit": "currency", "direction": "increa
 
 
 class AdapterTests(unittest.TestCase):
-    def run_probe(self, *, read_failure=False, role_revoked=False, wrong_account=False, truncated=False):
+    def run_probe(self, *, read_failure=False, role_revoked=False, wrong_account=False, truncated=False, capped=False, defect=None):
         settings = NS(app_env="test", supabase_url="http://127.0.0.1:54321",
                       objective_source_research_qualification_enabled=True,
                       objective_source_research_org_id=ORG, objective_source_research_environment_id=WORKSPACE)
@@ -40,7 +40,34 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual(ctx.environment_name, "synthetic")
             self.assertEqual(params["connector_id"], CONNECTOR)
             calls.append(action)
-            if action.endswith(".list"):
+            if action.endswith(".list") and capped:
+                data = {"results": [{"id": str(x)} for x in range(20)], "total": 91,
+                        "truncated": True, "coverage": {"complete": False, "returned": 20, "total_reported": 91}}
+            elif action.endswith(".search"):
+                self.assertEqual(params["limit"], 20)
+                self.assertEqual(params["max_records"], 20)
+                groups = params["filter_groups"]
+                for group in groups:
+                    self.assertEqual(group["filters"][0], {"propertyName": "hs_is_closed_won", "operator": "EQ", "value": "true"})
+                invalid = len(groups) == 2
+                if invalid:
+                    self.assertEqual(groups[0]["filters"][1]["operator"], "NOT_HAS_PROPERTY")
+                    self.assertEqual(groups[1]["filters"][1]["operator"], "GTE")
+                    records = [{"id": "invalid"}] if defect == "invalid_date" else []
+                else:
+                    self.assertEqual([f["operator"] for f in groups[0]["filters"]], ["EQ", "GTE", "LT"])
+                    self.assertEqual(groups[0]["filters"][1]["value"], str(int(datetime(2026,10,15,tzinfo=timezone.utc).timestamp()*1000)))
+                    records = [{"id": "1", "properties": {"hs_is_closed_won": "true", "closedate": "2026-11-01"}},
+                               {"id": "2", "properties": {"hs_is_closed_won": "true", "closedate": "2026-12-01"}}]
+                    if defect == "foreign_date": records[1]["properties"]["closedate"] = "2027-01-01"
+                    if defect == "wrong_marker": records[1]["properties"]["hs_is_closed_won"] = "false"
+                    if defect == "duplicate": records[1]["id"] = "1"
+                    if defect == "changed_cohort" and calls.count("hubspot.deals.search") == 4:
+                        records.pop()
+                data = {"results": records, "total": len(records), "truncated": defect == "search_truncated" and not invalid,
+                        "coverage": {"complete": not (defect == "search_truncated" and not invalid),
+                                     "returned": len(records), "total_reported": len(records)}}
+            elif action.endswith(".list"):
                 data = {"results": [{"id": "1"}, {"id": "2"}], "total": 2, "truncated": truncated,
                         "coverage": {"complete": not truncated, "returned": 2, "total_reported": 2}}
             else:
@@ -54,8 +81,8 @@ class AdapterTests(unittest.TestCase):
                     "record_id": data["evidence"]["record_id"]}
         def decision(contribution, record, direction):
             first = record["current"]["evidence"]["record_id"] == "1"
-            return NS(decision="success", effective_date="2026-11-01" if first else "2026-12-01",
-                      value=100 if first else 50, currency="USD")
+            return NS(decision="success", effective_date="2026-11-01" if first else ("2026-12-02" if defect == "changed_date" else "2026-12-01"),
+                      value=100 if first else 50, currency=None if defect == "missing_currency" else "USD")
         modules = {}
         def fixture(name, **attrs):
             mod = ModuleType(name)
@@ -89,3 +116,27 @@ class AdapterTests(unittest.TestCase):
                 self.assertEqual(result["status"], "unknown")
                 self.assertNotIn("target", result)
                 self.assertLess(len(calls), 3)
+
+
+    def test_explicit_cap_recovers_bounded_won_cohort(self):
+        result, calls = self.run_probe(capped=True)
+        self.assertEqual(result["status"], "proposal")
+        self.assertEqual(result["target"]["value"], "100")
+        self.assertEqual(result["sourceCensusScope"], "provider_won_marker_two_historical_windows")
+        self.assertFalse(result["executionAuthorized"])
+        self.assertEqual(calls, ["hubspot.deals.list", "hubspot.deals.search", "hubspot.deals.search",
+                                 "hubspot.deals.get", "hubspot.deals.get", "hubspot.deals.search", "hubspot.deals.search"])
+
+    def test_filtered_census_refuses_unsafe_or_changed_provider_evidence(self):
+        for defect in ("invalid_date", "foreign_date", "wrong_marker", "duplicate", "search_truncated",
+                       "missing_currency", "changed_date", "changed_cohort"):
+            with self.subTest(defect=defect):
+                result, calls = self.run_probe(capped=True, defect=defect)
+                self.assertEqual(result["status"], "unknown")
+                self.assertNotIn("target", result)
+                self.assertFalse(result["executionAuthorized"])
+
+    def test_malformed_truncation_is_not_a_fallback_license(self):
+        result, calls = self.run_probe(truncated=True)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(calls, ["hubspot.deals.list"])
