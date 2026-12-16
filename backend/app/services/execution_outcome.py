@@ -310,25 +310,18 @@ def _audit_summary(event: ExecutionOutcomeEvent, status: TerminalStatus) -> str 
         source=event.source,
     )
 
-def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStatus, ts: str) -> None:
+def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStatus, ts: str) -> dict[str, Any] | None:
     if not event.persist_run or not event.run_id:
         return
-    from app.workflows.repository import merge_run_parameters, update_run
+    from app.workflows.repository import persist_run_outcome
 
     auditish = _audit_summary(event, status) if status == "failed" else event.error_summary
-    update_run(
-        client,
-        event.run_id,
-        status=status,
-        completed_at=ts,
-        error_message=auditish if status == "failed" else event.error_summary,
-        approval_status=event.approval_status,
-    )
     # Persist Module A verified output + proof fields onto the run so Runs /
     # BusinessOutcome can show recipient/subject/message id — not only chat state.
     vo = event.verified_output
+    patch: dict[str, Any] = {}
     if vo is not None:
-        patch: dict[str, Any] = {
+        patch = {
             "verified_output": {
                 "summary": vo.summary,
                 "result_url": vo.result_url or f"/runs/{event.run_id}",
@@ -338,44 +331,64 @@ def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
                 "integration": vo.integration,
             },
             "summary": vo.summary,
-            "notification_emitted": True,
-            "outcome_finalized": True,
+            "outcome_fanout_version": 1,
         }
-        meta = dict(event.metadata or {})
-        for key in (
-            "action_args",
-            "invoke_action",
-            "integration",
-            "tool_name",
-            "conversation_id",
-            "work_object_id",
-            "work_object_type",
-            "already_existed",
-            "outcome_effect",
-            "step_results",
-            "connector_output_refs",
-            "batch_degeneracy",
-            "population_verify",
-            "verification",
-            "verification_status",
-            "execution_lifecycle",
-        ):
-            if key in meta and meta[key] is not None:
-                patch[key] = meta[key]
-        # Phase 6 — surface nested honesty payloads from structured onto run params
-        # so BusinessOutcome projection can distinguish Phase 3 vs Phase 4 findings.
-        structured_meta = meta.get("structured") if isinstance(meta.get("structured"), dict) else {}
-        for key in ("batch_degeneracy", "population_verify", "outcome_effect"):
-            if key not in patch and isinstance(structured_meta.get(key), (dict, str)):
-                patch[key] = structured_meta[key]
-        try:
-            merge_run_parameters(client, event.run_id, patch)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "execution_outcome_verified_output_persist_failed run_id=%s error=%s",
-                event.run_id,
-                exc,
-            )
+    meta = dict(event.metadata or {})
+    proof_keys = (
+        "action_args",
+        "invoke_action",
+        "integration",
+        "tool_name",
+        "conversation_id",
+        "work_object_id",
+        "work_object_type",
+        "already_existed",
+        "outcome_effect",
+        "step_results",
+        "connector_output_refs",
+        "batch_degeneracy",
+        "population_verify",
+        "verification",
+        "outcome_rollup",
+        "requires_outcome_verification",
+        "verification_status",
+        "execution_lifecycle",
+    )
+    for key in proof_keys:
+        if key in meta and meta[key] is not None:
+            patch[key] = meta[key]
+    # Phase 6 — surface nested honesty payloads from structured onto run params
+    # so BusinessOutcome projection can distinguish Phase 3 vs Phase 4 findings.
+    structured_meta = meta.get("structured") if isinstance(meta.get("structured"), dict) else {}
+    for key in ("batch_degeneracy", "population_verify", "outcome_effect"):
+        if key not in patch and isinstance(structured_meta.get(key), (dict, str)):
+            patch[key] = structured_meta[key]
+
+    result = persist_run_outcome(
+        client, event.run_id, org_id=event.org_id, status=status,
+        parameters=patch, completed_at=ts,
+        error_message=auditish if status == "failed" else event.error_summary,
+        approval_status=event.approval_status,
+        completion_proven=_completion_proven(event.metadata), actor_id=event.actor_id,
+    )
+    if result["accepted"]:
+        # Retries deliver the first committed outcome's proof/actor, not a late
+        # caller's competing summary or recipient for the same terminal status.
+        persisted = result["parameters"]
+        if isinstance(persisted.get("verified_output"), dict):
+            event.verified_output = VerifiedOutputRef(**{
+                key: persisted["verified_output"].get(key) for key in (
+                    "summary", "result_url", "external_url", "entity_type", "entity_id", "integration")
+            })
+        for key in proof_keys:
+            if key in persisted:
+                event.metadata[key] = persisted[key]
+            else:
+                event.metadata.pop(key, None)
+        if persisted.get("terminal_outcome_version") == 2:
+            event.actor_id = persisted.get("outcome_actor_id")
+        event.error_summary = result.get("error_message")
+    return result
 
 
 def _write_audit(client: Any, event: ExecutionOutcomeEvent, status: TerminalStatus) -> str | None:
@@ -1180,7 +1193,17 @@ def finalize_execution_outcome(
 
     try:
         if not require_chat_election:
-            _persist_run(client, event, terminal, ts)
+            persisted = _persist_run(client, event, terminal, ts)
+            if event.persist_run and event.run_id:
+                if not isinstance(persisted, dict):
+                    raise RuntimeError("Canonical outcome persistence was not acknowledged")
+                if not persisted["accepted"]:
+                    return FinalizeExecutionOutcomeResult(
+                        status=persisted["status"], run_id=event.run_id,
+                        audit_action=None, notification_event=None,
+                        learning_event=None, timestamp=ts,
+                        fanout={**fanout, "run_persisted": False, "terminal_conflict": True},
+                    )
         fanout["run_persisted"] = bool(event.persist_run and event.run_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
