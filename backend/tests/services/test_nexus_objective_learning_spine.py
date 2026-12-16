@@ -7,6 +7,7 @@ ledger store and the org learning profile are in memory.
 from __future__ import annotations
 
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -302,6 +303,35 @@ async def test_legacy_ranking_cannot_consume_scoped_play_receipts(monkeypatch):
     assert (legacy["wins"], legacy["losses"]) == (0, 1)
     assert incomplete["decided_samples"] == outside["decided_samples"] == 0
     assert (scoped["wins"], scoped["losses"]) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_verified_receipt_creates_one_shadow_version_in_the_declared_workspace(monkeypatch):
+    ledger = spl.StrategyPerformanceLedger.__new__(spl.StrategyPerformanceLedger)
+    ledger.settings = SimpleNamespace(objective_verified_reuse_qualification_enabled=True,
+                                      objective_verified_reuse_qualification_environment_id=WORKSPACE)
+    calls = []
+
+    async def capture(*args, **kwargs):
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr(ledger, "record", capture)
+    monkeypatch.setattr(ledger, "_client", lambda: object())
+    monkeypatch.setattr("app.services.objective_qualification_scope.allows_verified_reuse", lambda *a, **k: True)
+    metadata = {"learning_source": composer.VERIFIED_PLAY_RESULT_SOURCE, "governed_receipt_id": "receipt-1",
+                "verified_result_id": "result-1", "measurement_environment": "staging",
+                "measurement_environment_id": WORKSPACE}
+    args = (ORG, "play:deal-followup", "negative")
+    await ledger.record_from_signal(*args, segment_key="objective:won_revenue", metadata=metadata)
+    await ledger.record_from_signal(*args, segment_key="objective:won_revenue", metadata=metadata)
+    await ledger.record_from_signal(*args, segment_key="objective:won_revenue",
+                                    metadata={**metadata, "measurement_environment_id": OTHER_WORKSPACE})
+    first, replay, outside = [kwargs for _, kwargs in calls]
+    candidate = first["metadata"]["learning_candidate"]
+    assert candidate == {"state": "shadow", "policy": "verified-play-ranking/v1", "id": first["record_id"]}
+    assert first["record_id"] == replay["record_id"] and first["record_id"] is not None
+    assert "learning_candidate" not in outside["metadata"] and outside.get("record_id") is None
+    assert "learning_candidate" not in metadata
 
 
 def test_ledger_counts_one_row_per_verified_receipted_result():

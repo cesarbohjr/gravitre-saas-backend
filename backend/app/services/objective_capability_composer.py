@@ -870,6 +870,8 @@ def strategy_evidence(
         item = by_key.get(key) or {}
         out[pk] = {"strategyKey": key, "segment": segment,
                    "decidedSamples": int(item.get("decided_samples") or 0), "winRate": item.get("win_rate")}
+        if item.get("learning_candidate_ids"):
+            out[pk]["learningCandidateIds"] = item["learning_candidate_ids"]
     return out
 
 
@@ -933,6 +935,8 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
                 **({"strategyEvidence": evidence.get(resource["playKey"])} if resource["playKey"] in evidence else {}),
             }
         )
+    candidate_ids = sorted({candidate_id for step in steps for candidate_id in
+                            (step.get("strategyEvidence") or {}).get("learningCandidateIds", ())})
     return {
         "steps": steps,
         "unlocks": unlocks,
@@ -945,7 +949,8 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
             "completeSurvey": coverage.get("complete") is True,
         }} if source_evidence is not None else {}),
         **({"strategySelection": {"source": "strategy_performance_ledger", "evidenceUsed": any(
-            _evidence_rank(evidence.get(s["playKey"])) != 0.5 for s in steps)}} if include_evidence else {}),
+            _evidence_rank(evidence.get(s["playKey"])) != 0.5 for s in steps),
+            **({"learningCandidateIds": candidate_ids} if candidate_ids else {})}} if include_evidence else {}),
     }
 
 
