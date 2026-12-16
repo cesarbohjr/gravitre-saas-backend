@@ -6,7 +6,7 @@ The product ref is unchanged. This checkpoint is harness-only, NOT an M1 certifi
 
 ## Run evidence
 - 49831392501: 79 passed, 1 failed and 1 skipped; missing PostgREST binary. No other observed failures. Corrected harness pins v16.6 by checksum and allows only loopback in isolated network namespace.
-- 49832356935: corrected 81-test focused run launched; pending verdict.
+- 49832356935: PASS: corrected focused run reports 81 passed, zero failures or skips, one warning, exact commit/tree verified and no issues in structured result. PostgREST 16.6 confirmed. This is not M1 certification.
 - 49832580554: failed before replay because recursive inventory also counted six archived SQL files.
 - 49832831775: workflow syntax failure during inventory correction; no jobs run.
 - 49832892869: corrected exact-active migration replay launched; pending verdict. Real registered source identity gate uses exact product and tree. Disposable DB only.
