@@ -10,8 +10,8 @@ function catalogEntry(vendor: string) {
 describe("catalog dependency authentication coverage", () => {
   it.each([
     ["freshservice", "oauth", "oauth2", true],
-    ["gong", "oauth", "oauth2", false],
-    ["hibob", "oauth", "oauth2", false],
+    ["gong", "oauth", "oauth2", true],
+    ["hibob", "oauth", "oauth2", true],
     ["cal_com", "apiKey", "api_key", true],
   ] as const)("%s exposes the registered managed credential path", (vendor, authType, model, shipped) => {
     const entry = catalogEntry(vendor)
@@ -19,6 +19,12 @@ describe("catalog dependency authentication coverage", () => {
     expect(entry.credentialModel).toBe(model)
     expect(isManagedConnectorVendor(vendor)).toBe(true)
     expect(isShippedConnector(entry)).toBe(shipped)
+  })
+
+  it.each(["gong", "hibob"])("%s allows account authorization while workflow actions are pending", (vendor) => {
+    const entry = catalogEntry(vendor)
+    expect(entry.oauthReady).toBe(true)
+    expect(entry.shipped).toBe(false)
   })
 
   it.each(["bamboohr", "greenhouse", "ahrefs"])("%s keeps its working native read path", (vendor) => {
