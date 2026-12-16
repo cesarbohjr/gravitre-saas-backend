@@ -698,6 +698,83 @@ def _gate_not_offered(ctx: _GraphRunContext, node_id: str, step_index: int,
     return _NodeRunResult(node_id, step_index, halt="failed", error=message)
 
 
+def _needs_graph_dispatch_journal(step_type: str, config: dict[str, Any]) -> bool:
+    if _recovery_kind(step_type, config) in {"write", "workflow"}:
+        return True
+    if step_type != "invoke_tool":
+        return False
+    # Capability routing, a retired action or an unknown catalog entry must not
+    # be mistaken for a known harmless read.
+    from app.services.outcome_verification import step_action
+    action = step_action({"config": config})
+    if not action or action.startswith("capability.") or config.get("capability_id"):
+        return True
+    try:
+        from app.connectors.action_catalog.registry import get_action_spec
+        from app.services.catalog_write_authority import find_matrix_entry_for_invoke_action
+        from app.connectors.sdk.registry import get_public_partner_action
+        return (get_action_spec(action) is None and find_matrix_entry_for_invoke_action(action) is None
+                and get_public_partner_action(action) is None)
+    except Exception:
+        return True
+
+
+class _GraphDispatchOwnershipLost(RuntimeError):
+    pass
+
+
+def _journal_graph_dispatch(
+    ctx: _GraphRunContext, *, node_id: str, step_id: str, step_uuid: str, step_index: int,
+    step_type: str, config: dict[str, Any], merged_parameters: dict[str, Any],
+) -> None:
+    """Persist an acknowledged selector and graph checkpoint before an external effect.
+
+    This is recovery context, never approval or evidence that a write occurred.
+    Run-owned provider receipts remain the sole source for governed recovery.
+    """
+    from app.services.outcome_verification import step_action
+    from app.services.tool_service import params_for_step
+
+    with ctx.lock:
+        prepared = (params_for_step(step_type, config, merged_parameters,
+                                   step_outputs=dict(ctx.node_outputs)) if step_type == "invoke_tool" else {})
+        selectors = {k: v for k, v in (prepared or {}).items()
+                     if k in {"id", "record_id", "object_id", "contact_id", "company_id", "deal_id",
+                              "ticket_id", "entity_id", "email", "domain", "external_id", "externalId",
+                              "sku", "phone", "connector_id"}
+                     and type(v) in (str, int)}
+        recovery_config = {"action": step_action({"config": config}), "params": selectors}
+        if isinstance(config.get("connector_id"), str):
+            recovery_config["connector_id"] = config["connector_id"]
+        # One SQL transaction locks the run, checks recovery ownership, and
+        # acknowledges both the claimed step selector and its graph journal.
+        # Do not copy connector configuration: the approved graph is authoritative.
+        checkpoint = {
+            "paused_at_node": node_id,
+            "batch_index": _batch_index_for_node(_graph.topological_batches(ctx.graph), node_id),
+            "step_index": ctx.step_index,
+            "node_outputs": dict(ctx.node_outputs),
+            "skipped_nodes": list(ctx.skipped_nodes),
+            "approval_context": {},
+            "pause_reason": "executor_in_flight",
+            "recovery_owner": "graph_lease" if _recovery_kind(step_type, config) == "workflow" else "run_receipt",
+        }
+        data = ctx.client.rpc("journal_graph_dispatch", {
+            "p_run_id": ctx.run_id, "p_org_id": ctx.org_id, "p_step_uuid": step_uuid,
+            "p_input_snapshot": {"config": recovery_config}, "p_checkpoint": checkpoint,
+            "p_recovery_token": ctx.recovery_token,
+        }).execute().data
+        if isinstance(data, dict) and data.get("reason") in {"run_not_running", "recovery_ownership_lost"}:
+            raise _GraphDispatchOwnershipLost(data["reason"])
+        persisted = data.get("checkpoint") if isinstance(data, dict) else None
+        if (not isinstance(data, dict) or data.get("accepted") is not True
+                or not isinstance(persisted, dict)
+                or str(persisted.get("journal_step_uuid")) != step_uuid
+                or persisted.get("journal_step_id") != step_id
+                or any(persisted.get(k) != v for k, v in checkpoint.items())):
+            raise GraphValidationError("Graph dispatch journal was not acknowledged")
+
+
 def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) -> _NodeRunResult:
     if ctx.recovery_token:
         try:
@@ -834,11 +911,41 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
         emit_execute_step_completed(ctx.client, ctx.org_id, ctx.user_id, ctx.run_id, step_index, step_id)
         return _NodeRunResult(node_id, step_index + 1)
 
+    # Branch skips never journal a provider dispatch. The claimed step and the
+    # checkpoint must both survive process loss before any consequential handler runs.
+    journal_required = _needs_graph_dispatch_journal(step_type, config)
+    if journal_required:
+        try:
+            _journal_graph_dispatch(
+                ctx, node_id=node_id, step_id=step_id, step_uuid=step_uuid, step_index=step_index,
+                step_type=step_type, config=config, merged_parameters=merged_parameters,
+            )
+        except _GraphDispatchOwnershipLost:
+            return _NodeRunResult(node_id, step_index, halt="ownership_lost", error="graph_dispatch_ownership_lost")
+        except Exception as exc:  # noqa: BLE001 - no handler was invoked
+            logger.warning("graph_dispatch_journal_unavailable run_id=%s step_id=%s error_type=%s",
+                           ctx.run_id, step_id, type(exc).__name__)
+            return _NodeRunResult(node_id, step_index, halt="failed", error="graph_dispatch_journal_unavailable")
+
     attempts = 0
     max_attempts = policy["max_retries"] if policy["on_failure"] == "retry" else 1
     last_exc: Exception | None = None
     while attempts < max_attempts:
         attempts += 1
+        if journal_required:
+            try:
+                from app.workers.workflow_queue import assert_current_workflow_claim_live
+
+                assert_current_workflow_claim_live()
+                if attempts > 1:
+                    _journal_graph_dispatch(
+                        ctx, node_id=node_id, step_id=step_id, step_uuid=step_uuid, step_index=step_index,
+                        step_type=step_type, config=config, merged_parameters=merged_parameters,
+                    )
+            except Exception:
+                # No new handler attempt was sent. Never overwrite a new owner's
+                # status or checkpoint when a claim/lease cannot be established.
+                return _NodeRunResult(node_id, step_index, halt="ownership_lost", error="graph_dispatch_ownership_lost")
         try:
             handler = get_handler(step_type)
             if not handler.supports_execute:
@@ -1001,6 +1108,10 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
                 continue
             if recovery.requires_reconciliation:
                 recon = _reconcile_step(ctx, step_type=step_type, config=config, exc=exc)
+                if recon.state == "not_applied" and not (
+                    recon.evidence.get("verified") is True and recon.evidence.get("authoritative_absence") is True
+                ):
+                    recon = type(recon)("unknown", "absence_not_authoritative")
                 receipt_only = _is_receipt_reconciliation(exc)
                 output = _reconciled_step_output(ctx, recon, config, upstream, exc) if recon.state == "applied" else None
                 if receipt_only and (output or {}).get("receipt_settlement") != "settled":
@@ -1023,8 +1134,9 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
                     )
                     emit_execute_step_completed(ctx.client, ctx.org_id, ctx.user_id, ctx.run_id, step_index, step_id)
                     return _NodeRunResult(node_id, step_index + 1)
-                if recon.state == "not_applied" and attempts < max_attempts:
-                    # Proven absent: one more attempt cannot duplicate it.
+                if (recon.state == "not_applied" and recon.evidence.get("authoritative_absence") is True
+                        and recon.evidence.get("verified") is True and attempts < max_attempts):
+                    # Authoritative absence is required, never a generic empty list.
                     time.sleep(policy["retry_backoff_ms"] / 1000.0)
                     continue
                 config = {
@@ -1206,7 +1318,17 @@ def _handle_node_failure(
 def _batch_requires_serial(ctx: _GraphRunContext, batch: list[str]) -> bool:
     if len(batch) <= 1:
         return True
-    return any(_is_approval_node(ctx.graph.nodes_by_id[nid]) for nid in batch)
+    # One shared in-flight checkpoint cannot safely represent parallel effects.
+    for nid in batch:
+        node = ctx.graph.nodes_by_id[nid]
+        if _is_approval_node(node):
+            return True
+        step = _node_to_step(node, ctx.graph.nodes_by_id, ctx.edge_dicts)
+        if step and _needs_graph_dispatch_journal(
+            str(step.get("type") or ""), safe_normalize_stored_dict(step, key="config")
+        ):
+            return True
+    return False
 
 
 def _batch_index_for_node(batches: list[list[str]], node_id: str) -> int:
@@ -1370,6 +1492,7 @@ def _bind_checkpoint_to_definition(
     *,
     paused_at: str,
     operator_pause: bool = False,
+    executor_pause: bool = False,
 ) -> tuple[ExecutionGraph, list[list[str]], int]:
     """The approved graph, batches and batch index to resume, or a refusal.
 
@@ -1388,6 +1511,8 @@ def _bind_checkpoint_to_definition(
     if not isinstance(checkpoint, dict) or not checkpoint:
         raise GraphValidationError(_UNTRUSTED_RESUME)
     if operator_pause and checkpoint.get("pause_reason") != "operator_interrupt":
+        raise GraphValidationError(_UNTRUSTED_RESUME)
+    if executor_pause and checkpoint.get("pause_reason") != "executor_in_flight":
         raise GraphValidationError(_UNTRUSTED_RESUME)
     if not paused_at or str(checkpoint.get("paused_at_node") or "") != paused_at:
         raise GraphValidationError(_UNTRUSTED_RESUME)
@@ -1419,10 +1544,10 @@ def _bind_checkpoint_to_definition(
     skipped = checkpoint.get("skipped_nodes") or []
     if not isinstance(outputs, dict) or not isinstance(skipped, list):
         raise GraphValidationError(_UNTRUSTED_RESUME)
-    if operator_pause and paused_at in outputs:
+    if (operator_pause or executor_pause) and paused_at in outputs:
         # An operator pause halts before the paused node runs; an output for it would skip it.
         raise GraphValidationError(_UNTRUSTED_RESUME)
-    if not operator_pause and paused_at in outputs:
+    if not (operator_pause or executor_pause) and paused_at in outputs:
         # An approval halt records exactly this marker for its gate; every approval
         # resume replaces it with the decision before running anything.
         marker = outputs.get(paused_at)
@@ -1583,6 +1708,58 @@ def _verify_carried_state(
             verified[node_id] = output
 
 
+def _settled_graph_journal_progress(
+    run: dict[str, Any], checkpoint: dict[str, Any], *, receipt_continuation: bool,
+) -> tuple[ExecutionGraph, list[list[str]], int, dict[str, Any], list[str], int]:
+    """Continue only from a verified, durable completion of the journaled node.
+
+    A running step or a selector-only/negative provider readback never grants
+    permission to repeat a write. Development's stale-run service owns actual
+    receipt settlement. The legacy lease path may only reuse settled rows.
+    """
+    from app.services.outcome_verification import evidence_is_verified
+
+    owner = checkpoint.get("recovery_owner")
+    if receipt_continuation and owner != "run_receipt":
+        raise GraphValidationError("Graph journal is not owned by receipt recovery")
+    if not receipt_continuation and owner == "run_receipt":
+        raise GraphValidationError("Graph journal requires governed receipt recovery")
+    paused_at = str(checkpoint.get("paused_at_node") or "")
+    graph, batches, batch_index = _bind_checkpoint_to_definition(
+        run, checkpoint, paused_at=paused_at, executor_pause=True,
+    )
+    rows = [row for row in run.get("steps", []) if isinstance(row, dict)]
+    if any(row.get("status") == "running" for row in rows):
+        raise GraphValidationError("Interrupted graph step is not durably settled; resume refused")
+    step_id = str(checkpoint.get("journal_step_id") or paused_at)
+    selector = str(checkpoint.get("journal_step_uuid") or "")
+    candidates = [row for row in rows if str(row.get("step_id")) == step_id]
+    if len(candidates) != 1 or (selector and str(candidates[0].get("id")) != selector):
+        raise GraphValidationError("Graph journal does not identify one settled step")
+    row = candidates[0]
+    index = int(row.get("step_index") or 0)
+    if "journal_step_index" in checkpoint and checkpoint["journal_step_index"] != index:
+        raise GraphValidationError("Graph journal step index does not match its receipt")
+    output = _snapshot_dict(row.get("output_snapshot"))
+    if row.get("status") != STEP_STATUS_COMPLETED or not evidence_is_verified(output):
+        raise GraphValidationError("Interrupted graph step lacks verified completion; resume refused")
+    if receipt_continuation and not (
+        selector and output.get("receipt_settlement") == "settled"
+        and output.get("recovered_by") == "stale_run_recovery" and output.get("outcome_verified") is True
+    ):
+        raise GraphValidationError("Graph journal lacks the governed settlement receipt")
+    # Do not silently discard a later settled effect that the checkpoint did not
+    # carry. Such a case needs a newer durable checkpoint or human review.
+    carried = safe_normalize_stored_dict(checkpoint, key="node_outputs")
+    if any(other.get("status") in {STEP_STATUS_COMPLETED, STEP_STATUS_SKIPPED}
+           and str(other.get("step_id")) not in carried and other is not row for other in rows):
+        raise GraphValidationError("Graph journal omits another settled step")
+    outputs = {**carried, paused_at: output}
+    return graph, batches, batch_index, outputs, list(checkpoint.get("skipped_nodes") or []), max(
+        int(checkpoint.get("step_index") or 0), index + 1,
+    )
+
+
 def _claim_resume(client: Any, org_id: str, run_id: str, from_status: str) -> None:
     if not try_resume_run(client, run_id, org_id, from_status):
         raise GraphValidationError("Run was already resumed or changed status")
@@ -1651,10 +1828,15 @@ def _run_graph_batches(
 
         base_index = ctx.step_index
         if _batch_requires_serial(ctx, node_ids):
-            outcomes = [
-                call_with_resource_retry(_execute_graph_node, ctx, node_id, base_index + offset)
-                for offset, node_id in enumerate(node_ids)
-            ]
+            outcomes = []
+            for offset, node_id in enumerate(node_ids):
+                outcome = call_with_resource_retry(_execute_graph_node, ctx, node_id, base_index + offset)
+                outcomes.append(outcome)
+                ctx.step_index = max(ctx.step_index, outcome.step_index)
+                # Never replace an unresolved journal with a sibling write after
+                # a pause, failed claim, failed journal, or approval halt.
+                if outcome.halt:
+                    break
         else:
             outcomes = []
             with ThreadPoolExecutor(max_workers=min(len(node_ids), 8)) as pool:
@@ -1684,6 +1866,11 @@ def _run_graph_batches(
                                         approval_context=approval_context):
                     return _halt_after_lost_approval_claim(ctx, outcome.node_id, batch_idx), errors, rate_limited
                 return RUN_STATUS_AWAITING_APPROVAL, errors, rate_limited
+            if outcome.halt == "ownership_lost":
+                # A different executor or recovery lease owns the run. Do not
+                # write a terminal outcome or replace its checkpoint.
+                errors.append(outcome.error or "Graph execution ownership lost")
+                return RUN_STATUS_PAUSED, errors, rate_limited
             if outcome.halt == "paused":
                 # The pause request already moved the run running -> paused before the
                 # worker saw it (request_interrupt), and enforce_interrupt honours a
@@ -1727,10 +1914,27 @@ def execute_workflow_graph(
     from app.workflows.recovery_continuation import RECOVERY_CONTINUATION, hold_continuation
 
     prior_outputs, next_step_index = {}, 0
+    restored_skips: list[str] = []
+    start_batch = 0
     if RECOVERY_CONTINUATION.get():
-        prior_outputs, next_step_index, progress_read = _prior_attempt_progress(client, run_id, graph)
-        if not progress_read or not prior_outputs:
-            return hold_continuation(client, org_id, run_id)
+        checkpoint = (parameters or {}).get(_CHECKPOINT_KEY)
+        if isinstance(checkpoint, dict) and checkpoint.get("pause_reason") == "executor_in_flight":
+            try:
+                source = get_run_with_steps(client, org_id, run_id, environment_name)
+                if not source or source.get("status") != RUN_STATUS_RUNNING:
+                    raise GraphValidationError("Graph continuation run is not running")
+                trusted = safe_normalize_stored_dict(source, key="parameters").get(_CHECKPOINT_KEY)
+                if not _same_json(trusted, checkpoint):
+                    raise GraphValidationError("Graph journal changed before continuation")
+                graph, batches, start_batch, prior_outputs, restored_skips, next_step_index = (
+                    _settled_graph_journal_progress(source, trusted, receipt_continuation=True)
+                )
+            except Exception:
+                return hold_continuation(client, org_id, run_id)
+        else:
+            prior_outputs, next_step_index, progress_read = _prior_attempt_progress(client, run_id, graph)
+            if not progress_read or not prior_outputs:
+                return hold_continuation(client, org_id, run_id)
 
     ctx = _GraphRunContext(
         settings=settings,
@@ -1743,13 +1947,13 @@ def execute_workflow_graph(
         client=client,
         environment_name=environment_name,
         node_outputs=prior_outputs,
-        skipped_nodes=[],
+        skipped_nodes=restored_skips,
         step_index=next_step_index,
     )
 
     def _run_batches() -> tuple[str, list[str], bool]:
         return _run_graph_batches(
-            ctx, batches, skip_nodes_with_outputs=bool(ctx.node_outputs)
+            ctx, batches, start_batch=start_batch, skip_nodes_with_outputs=bool(ctx.node_outputs)
         )
 
     try:
@@ -2189,12 +2393,22 @@ def resume_paused_workflow_graph(
     if not checkpoint:
         raise GraphValidationError("Missing pause checkpoint — cannot resume this run")
 
-    graph, batches, batch_index = _bind_checkpoint_to_definition(
-        run,
-        checkpoint,
-        paused_at=str(checkpoint.get("paused_at_node") or ""),
-        operator_pause=True,
-    )
+    leased_journal = checkpoint.get("pause_reason") == "executor_in_flight"
+    if leased_journal:
+        if not recovery_token:
+            raise GraphValidationError("Executor-in-flight checkpoint requires fenced recovery")
+        graph, batches, batch_index, carried, skipped_nodes, next_index = _settled_graph_journal_progress(
+            run, checkpoint, receipt_continuation=False,
+        )
+    else:
+        graph, batches, batch_index = _bind_checkpoint_to_definition(
+            run, checkpoint, paused_at=str(checkpoint.get("paused_at_node") or ""), operator_pause=True,
+        )
+        if any(row.get("status") == "running" for row in run.get("steps", []) if isinstance(row, dict)):
+            raise GraphValidationError("Interrupted step is still running; resume refused")
+        carried = safe_normalize_stored_dict(checkpoint, key="node_outputs")
+        skipped_nodes = list(checkpoint.get("skipped_nodes") or [])
+        next_index = int(checkpoint.get("step_index") or 0)
     ctx = _GraphRunContext(
         settings=settings,
         org_id=org_id,
@@ -2205,17 +2419,20 @@ def resume_paused_workflow_graph(
         parameters=params,
         client=client,
         environment_name=environment_name,
-        node_outputs=safe_normalize_stored_dict(checkpoint, key='node_outputs'),
-        skipped_nodes=list(checkpoint.get("skipped_nodes") or []),
-        step_index=int(checkpoint.get("step_index") or 0),
+        node_outputs=carried,
+        skipped_nodes=skipped_nodes,
+        step_index=next_index,
         recovery_token=recovery_token,
     )
     _claim_resume(client, org_id, run_id, RUN_STATUS_PAUSED)
-    merge_run_parameters(
-        client,
-        run_id,
-        {_CHECKPOINT_KEY: None, "paused_at_node": None, "approval_context": None},
-    )
+    if not leased_journal:
+        merge_run_parameters(
+            client,
+            run_id,
+            {_CHECKPOINT_KEY: None, "paused_at_node": None, "approval_context": None},
+        )
+    # A lease recovery retains its journal until a subsequent checkpoint or
+    # terminal outcome, so a crash cannot open normal queue redelivery.
     final_status, errors, rate_limited = _run_graph_batches(
         ctx,
         batches,
@@ -2269,7 +2486,8 @@ def _require_absent_before_retry(
         config=config,
         exc=ToolOutcomeUncertainError("retry requested"),
     )
-    if recon.state == "not_applied":
+    if (recon.state == "not_applied" and recon.evidence.get("authoritative_absence") is True
+            and recon.evidence.get("verified") is True):
         return
     if recon.state == "applied":
         raise GraphValidationError(

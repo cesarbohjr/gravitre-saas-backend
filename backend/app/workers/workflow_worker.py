@@ -31,12 +31,12 @@ def process_workflow_run_job(settings: Settings, job_raw: str, *, finalize_crash
     False, so the sweep flags it for review instead (Nexus 7682749880, condition g)."""
     from app.workflows.recovery_continuation import (
         RECOVERY_CONTINUATION,
-        is_recovery_job_key,
+        recovery_job_key,
     )
 
     job = parse_workflow_run_job(job_raw)
     # A ``stale_recovery:<run_id>`` job continues a recovered run: the engine holds it rather than restart.
-    marker = RECOVERY_CONTINUATION.set(bool(job and is_recovery_job_key(job.idempotency_key)))
+    marker = RECOVERY_CONTINUATION.set(bool(job and job.idempotency_key == recovery_job_key(job.run_id)))
     try:
         return _process_workflow_run_job(settings, job_raw, finalize_crash=finalize_crash)
     finally:
@@ -75,9 +75,18 @@ def _process_workflow_run_job(settings: Settings, job_raw: str, *, finalize_cras
     checkpoint = parameters.get("_graph_execution") if isinstance(parameters, dict) else None
     if (run_status == "running" and isinstance(checkpoint, dict)
             and checkpoint.get("pause_reason") == "executor_in_flight"):
-        logger.warning("workflow_worker_uncertain_write_redelivery_blocked org_id=%s run_id=%s",
-                       job.org_id, job.run_id)
-        return True
+        from app.workflows.recovery_continuation import RECOVERY_CONTINUATION, hold_continuation
+
+        graph = definition.get("graph") if isinstance(definition, dict) else None
+        if not RECOVERY_CONTINUATION.get():
+            logger.warning("workflow_worker_uncertain_write_redelivery_blocked org_id=%s run_id=%s",
+                           job.org_id, job.run_id)
+            return True
+        if checkpoint.get("recovery_owner") != "run_receipt" or not isinstance(graph, dict) or not graph.get("nodes"):
+            hold_continuation(client, job.org_id, job.run_id)
+            return False
+        # The graph runtime re-reads the journal, binds it to the approved
+        # definition and requires the durable settled step before any continuation.
     actor_id = str(run.get("triggered_by") or "system")
     environment_name = str(run.get("environment") or "default")
 

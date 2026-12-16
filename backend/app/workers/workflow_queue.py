@@ -264,3 +264,21 @@ def assert_current_workflow_claim_live() -> None:
         saved, expires = client.pipeline().hget(WORKFLOW_RUN_CLAIMS, token).zscore(WORKFLOW_RUN_LEASES, token).execute()
         if saved != payload or expires is None or expires <= now:
             raise RuntimeError("workflow queue claim lost; write refused")
+
+    # A live Redis heartbeat is not permission to send after SQL recovery
+    # parked or took ownership of the run. Check the SQL lease as well as
+    # status: the recovered run may already have moved back to running.
+    if getattr(settings, "workflow_orphan_recovery_enabled", False) is True:
+        job = parse_workflow_run_job(raw)
+        if job is None:
+            raise RuntimeError("unparseable workflow claim; write refused")
+        from app.workflows.repository import get_supabase_client
+
+        database = get_supabase_client(settings)
+        rows = (database.table("workflow_runs").select("status")
+                .eq("id", job.run_id).eq("org_id", job.org_id).limit(1).execute().data or [])
+        if len(rows) != 1 or rows[0].get("status") != "running":
+            raise RuntimeError("workflow was parked or completed; write refused")
+        active = database.rpc("graph_recovery_lease_active", {"p_run_id": job.run_id}).execute().data
+        if active is not False:
+            raise RuntimeError("SQL recovery ownership active or unknown; write refused")

@@ -62,7 +62,7 @@ def test_graph_resume_after_crashed_process_skips_checkpointed_write(monkeypatch
         checkpoint = {
             "paused_at_node": "resume", "batch_index": 2, "step_index": 2,
             "node_outputs": {
-                "trigger": {"passthrough": True},
+                "trigger": {"passthrough": True, "node_type": "source"},
                 "write": {"outcome_verified": True, "provider_id": "sandbox-fixture-1",
                           "idempotency_key": f"{run_id}:write"},
             },
@@ -85,9 +85,15 @@ with psycopg.connect(host=os.environ["P27_SOCK"], port=os.environ["P27_PORT"],
             (os.environ["P27_KEY"],os.environ["P27_RUN"],"sandbox-fixture-1"))
 pg = SimpleNamespace(host=os.environ["P27_SOCK"], port=os.environ["P27_PORT"])
 client = PgRepositoryClient(pg)
+checkpoint = json.loads(os.environ["P27_CHECKPOINT"])
+# A checkpoint is not authority: persist the actual settled step before
+# recording its carried output, as the current approved-definition guard requires.
+step = repository.create_step(client, os.environ["P27_RUN"], os.environ["P27_ORG"],
+                              "write", 1, "Approved action", "agent")
+repository.update_step(client, step["id"], "completed",
+                       output_snapshot=checkpoint["node_outputs"]["write"])
 repository.merge_run_parameters(
-    client, os.environ["P27_RUN"],
-    {"_graph_execution":json.loads(os.environ["P27_CHECKPOINT"])})
+    client, os.environ["P27_RUN"], {"_graph_execution": checkpoint})
 repository.update_run(client, os.environ["P27_RUN"], "paused")
 os._exit(79)
 """

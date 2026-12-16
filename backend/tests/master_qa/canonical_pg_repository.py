@@ -245,6 +245,10 @@ class PgRepositoryClient:
             "merge_workflow_run_parameters": (
                 "SELECT public.merge_workflow_run_parameters(%s,%s)",
                 ("p_run_id", "p_patch"), False),
+            "journal_graph_dispatch": (
+                "SELECT public.journal_graph_dispatch(%s,%s,%s,%s,%s,%s)",
+                ("p_run_id", "p_org_id", "p_step_uuid", "p_input_snapshot",
+                 "p_checkpoint", "p_recovery_token"), False),
             "claim_stale_graph_recovery": (
                 "SELECT coalesce(json_agg(q),'[]'::json) "
                 "FROM public.claim_stale_graph_recovery(%s,%s,%s) q",
@@ -296,6 +300,13 @@ def canonical_pg_cluster():
             (MIGRATIONS / "20261116160849_atomic_workflow_run_parameters.sql").read_text(),
             (MIGRATIONS / "20261116161807_atomic_outcome_and_monotonic_receipts.sql").read_text(),
             (MIGRATIONS / "20261116164627_atomic_run_projection_refresh.sql").read_text(),
+            # The graph lease scope must be checked against the real receipt table.
+            "CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS "
+            "$$ SELECT nullif(current_setting('request.jwt.claim.role',true),'') $$;",
+            (MIGRATIONS / "20261016032018_write_invoke_idempotency.sql").read_text(),
+            (MIGRATIONS / "20261118030000_write_recovery_context.sql").read_text(),
+            (MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql").read_text(),
+            (MIGRATIONS / "20261215200000_graph_recovery_owner_fence.sql").read_text(),
         ) as server:
             yield server
     except subprocess.CalledProcessError as exc:

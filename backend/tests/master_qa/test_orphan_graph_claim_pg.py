@@ -34,6 +34,7 @@ def _orphan(pg):
     repository.merge_run_parameters(client, run_id, {
         "_graph_execution": {
             "paused_at_node": "write", "batch_index": 0, "step_index": 0,
+            "pause_reason": "executor_in_flight",
             "node_outputs": {}, "nodes": [{"id": "write", "node_type": "connector",
                 "config": {"action": "hubspot.contacts.create"}}], "edges": [],
         },
@@ -164,3 +165,23 @@ def test_crashed_recovery_owner_can_be_reclaimed_only_after_lease_expires():
         }).execute().data is False
         assert pg.value(f"SELECT count(*) FROM public.workflow_recovery_leases "
                         f"WHERE run_id='{run_id}'") == "1"
+
+def test_receipt_owned_journal_never_parked_by_legacy_graph_lease():
+    from app.workflows import repository
+    with canonical_pg_cluster() as pg:
+        run_id = _orphan(pg)
+        client = PgRepositoryClient(pg)
+        checkpoint = repository.get_run_with_steps(client, ORG, run_id, "synthetic")["parameters"]["_graph_execution"]
+        repository.merge_run_parameters(client, run_id, {
+            "_graph_execution": {**checkpoint, "recovery_owner": "run_receipt"},
+        })
+        args = {"p_owner": "orphan-recoverer-no-race", "p_stale_seconds": 300, "p_lease_seconds": 600}
+        assert client.rpc("claim_stale_graph_recovery", args).execute().data == []
+        assert pg.value(f"SELECT status FROM public.workflow_runs WHERE id='{run_id}'") == "running"
+
+        # Legacy journal without an owner marker still cannot steal a run-bound receipt.
+        repository.merge_run_parameters(client, run_id, {"_graph_execution": checkpoint})
+        pg.psql(f"""INSERT INTO public.write_invoke_idempotency
+          (org_id,idempotency_key,invoke_action,status,authority_run_id)
+          VALUES ('{ORG}','receipt-owned','hubspot.contacts.create','uncertain','{run_id}')""")
+        assert client.rpc("claim_stale_graph_recovery", args).execute().data == []

@@ -564,7 +564,7 @@ def _candidates(client: Any, cutoff: datetime) -> list[dict[str, Any]]:
     while True:
         rows = (
             client.table("workflow_runs")
-            .select("id,org_id,status,created_at,triggered_by,workflow_id,environment")
+            .select("id,org_id,status,created_at,triggered_by,workflow_id,environment,parameters")
             .in_("status", ["running", "verifying"])
             .lt("created_at", cutoff.isoformat())
             .order("created_at")
@@ -645,6 +645,20 @@ def recover_stale_runs(
     verifying_threshold = timedelta(minutes=max(threshold_minutes, verifying_threshold_minutes))
     decisions: list[tuple[RecoveryDecision, dict[str, Any], list[dict[str, Any]]]] = []
     for run in _candidates(client, now - threshold):
+        # A nested workflow journal has its own SQL recovery owner when the
+        # optional orphan worker is enabled. Direct provider journals remain
+        # with this receipt-aware sweep; never park them via the legacy lease.
+        parameters = run.get("parameters")
+        journal = parameters.get("_graph_execution") if isinstance(parameters, dict) else None
+        if (getattr(settings, "workflow_orphan_recovery_enabled", False) is True
+                and isinstance(journal, dict) and journal.get("pause_reason") == "executor_in_flight"
+                and journal.get("recovery_owner") == "graph_lease"):
+            try:
+                if not _run_receipts(client, str(run["org_id"]), str(run["id"])):
+                    continue
+            except Exception:
+                # If ownership cannot be read, do not let this sweep race a lease owner.
+                continue
         steps = (
             client.table("workflow_steps")
             .select("id,step_id,step_index,step_type,status,created_at,started_at,completed_at,"
