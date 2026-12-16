@@ -31,13 +31,26 @@ def prepare(driver, *, limit=2):
                 continue
 '''+boundary,1)
     i=driver.index(START); j=driver.index(END)
-    case=driver[i:j]+'''    if not local_pass:
+    case=driver[i:j]
+    measurement_call='run_id=gate_run["id"], record_id=rid, fixture_state=state, arm=P_ARM)'
+    if case.count(measurement_call)!=1:
+        raise ValueError("missing scoped measurement seam")
+    case=case.replace(measurement_call,measurement_call[:-1]+', fifth=HISTORY_SLOT==5)',1)
+    case+='''    if not local_pass:
         raise RuntimeError("historic write verification failed")
     matched=P_RESULT.get("measurement") or {}
     required=("product_ticks_completed","independent_provider_read","same_action_and_receipt",
               "original_recommendation_readback","no_duplicate_credit","no_provider_writes")
     if not all(matched.get(k) is True for k in required):
         raise RuntimeError("historic outcome proof failed")
+    if HISTORY_SLOT == 5:
+        causal_keys=("later_revision_saved_in_exact_scope", "measurement_does_not_revise_early",
+                     "later_saved_order_uses_measured_play", "replay_leaves_revision_unchanged",
+                     "only_fifth_verified_vote_changes_rank", "replan_scope_and_bindings_stable",
+                     "same_record_and_connector", "expected_opportunity_credit")
+        causal={key: matched.get(key) is True for key in causal_keys}
+        with open(os.path.join(os.environ["HOME"],"fifth-outcome-proof.json"),"x") as stream:
+            json.dump(causal,stream)
 '''
     fn="def _awaiting(body):"
     restricted = '''def _awaiting(body):
@@ -88,6 +101,7 @@ def _unscoped_awaiting(body):'''
     # executed once. Each journey starts after setup and stops at its own result.
     harness=r'''
 if os.environ.get("S2_SERIAL_HISTORY") == "1":
+    from contextlib import nullcontext
     from types import SimpleNamespace
     from datetime import timezone
     from fixture_history_scope import historical_input
@@ -101,13 +115,29 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
         raise RuntimeError("invalid signed-in cohort context")
     original=(_fixture_module.CONTACT_ID,_fixture_module.MEETING_ID,_fixture_module.MEETING_TITLE)
     registered=compile(CASE_SOURCE,"signed_in_history_case.py","exec")
-    for slot in range(1, CASE_LIMIT+1):
-        with historical_input(state,slot) as (contact,meeting):
-            row=inputs(slot,state.as_of)["meetings"][0]
+    for slot in range(1, CASE_LIMIT+2):
+        fifth = slot == CASE_LIMIT + 1
+        if fifth:
+            # Retire one completed synthetic history Goal to release its active
+            # period slot. Retain its verified action and every emitted ledger vote.
+            if len(history) != CASE_LIMIT or not history[1]["independent_read"]:
+                raise RuntimeError("completed history required before fifth action")
+            historical_client=ns["_svc"]()
+            retire=(historical_client.table("goals").update({"status":"completed"})
+                    .eq("id",initial_goal).eq("org_id",requester_org)
+                    .eq("status","active").eq("category","objective")
+                    .contains("success_metrics",{"contract":{"environmentId":qualification_environment_id,
+                                                            "metricKey":"opportunities_created"}})
+                    .execute().data or [])
+            if len(retire)!=1 or retire[0].get("id")!=initial_goal or retire[0].get("status")!="completed":
+                raise RuntimeError("historical fixture Goal could not release its period")
+        fixture_input=nullcontext(original[:2]) if fifth else historical_input(state,slot)
+        with fixture_input as (contact,meeting):
+            title=original[2] if fifth else inputs(slot,state.as_of)["meetings"][0]["properties"]["hs_meeting_title"]
             try:
                 _fixture_module.CONTACT_ID=contact
                 _fixture_module.MEETING_ID=meeting
-                _fixture_module.MEETING_TITLE=row["properties"]["hs_meeting_title"]
+                _fixture_module.MEETING_TITLE=title
                 def _note_stage(stage):
                     stagefile=os.path.join(os.environ["HOME"],f"history-stage-{slot}")
                     with open(stagefile,"w") as trace:
@@ -115,7 +145,7 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                 class _HandoffCheckpoint(Exception):
                     pass
                 def _observe_submission(created,status):
-                    if slot==1:return
+                    if slot in (1,5):return
                     from historical_goal_prompts import historical_goal
                     from goal_submission_boundary import checkpoint
                     from supabase import create_client
@@ -228,7 +258,7 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                             os.replace(dest+".tmp",dest)
                         return result
                     fixture_goals._execute_objective=_trace_execution
-                if slot>2:
+                if 2<slot<5:
                     from historical_goal_prompts import historical_goal
                     ns["STATEMENT"]=historical_goal(slot)["statement"]
                 for name in ("OBJECTIVE","OBSERVED","RESEARCH","PLAN","SAFETY_EXTRA","SET_ASIDE_MARKS","ANSWER","APPROVALS","GATE"):
@@ -248,6 +278,8 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                     if claim[key] in {v[key] for v in history.values()}:
                         raise RuntimeError("cohort receipt, result, record or run repeated")
                 history[slot]=claim
+                if slot==1:
+                    initial_goal=ns["oid"]
                 _note_stage("verified")
             finally:
                 if slot==2 and "original_preflight" in globals():
@@ -276,7 +308,7 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
         exact=read_exact(scoped_client,org=org,environment_id=eid,environment="staging",metric=metric,play=play_key,
                          segment=objective_segment_key(metric),strategy=play_strategy_key(play_key),
                          at=datetime.now(timezone.utc),expected=receipts)
-        exact_coexistence=len(exact)==len(receipts)==len(history)==4
+        exact_coexistence=len(exact)==len(receipts)==len(history)==5
     except ValueError:
         exact_coexistence=False
     status=rival_state(steps,play_key) if unique else "missing_or_ambiguous_selection"
