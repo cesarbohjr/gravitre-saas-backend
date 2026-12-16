@@ -98,6 +98,12 @@ class ToolContext:
     # Server-side delegated scope, checked against the durable swarm job before tool dispatch.
     swarm_delegated_tools: tuple[str, ...] | None = None
 
+    # Server-derived workspace pin for read-only Goals planning.
+    planning_environment_id: str | None = None
+    # Server-constructed request; never an ActionSpec or caller parameter.
+    planning_batch_scope: Any = None
+    planning_contact_census: Any = None
+
 
 @dataclass
 class NormalizedResult:
@@ -114,6 +120,10 @@ class NormalizedResult:
     measurement_source: dict[str, str] | None = None
     # Internal-only exact receipt identity, not provider data or a user envelope.
     recovery_key: str | None = None
+
+    # Private result of the admitted planning read, excluded from public data.
+    planning_verified_deals: dict[str, dict[str, Any]] | None = None
+    planning_contact_trend: dict[str, Any] | None = None
 
     @property
     def error_detail(self) -> str | None:

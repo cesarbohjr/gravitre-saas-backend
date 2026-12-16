@@ -80,7 +80,11 @@ async def test_a_changed_subject_is_what_gets_sent(surface: str) -> None:
         assert len(sends) == 1
         assert sends[0].params["subject"] == "Weekly update"
         assert sends[0].params["to"] == RECIPIENT
-        assert "Weekly update" in sent.text
+        # The fixture acknowledges the write but does not finalize a durable
+        # run. Exact approved subject is proved above; speech must not claim completion.
+        assert "confirmation is pending" in sent.text.lower()
+        assert "i've confirmed" not in sent.text.lower()
+        assert "marked it as done" not in sent.text.lower()
 
 
 @pytest.mark.asyncio

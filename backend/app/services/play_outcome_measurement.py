@@ -26,11 +26,13 @@ from threading import Lock
 from typing import Any
 
 from app.core.logging import get_logger
+from app.services.verified_play_learning import credited_recommendation_id as _credited_recommendation_id
 from app.marketplace.schemas import (
     PredicateConfig,
     RecipeContributionConfig,
     VerificationRecipeConfig,
 )
+from app.outcome_packs.monetary import currency_code, finite_number
 from app.outcome_packs.predicates import (
     evaluate_predicate,
     evaluate_value,
@@ -53,6 +55,8 @@ logger = get_logger(__name__)
 LEDGER = "intelligence_outcome_events"
 MEASUREMENT_ACTOR = "outcome-measurement"
 MAX_LOOKBACK_DAYS = 400
+_RECOMMENDATION_BASIS = "recommendation_selection_basis"
+_POLICY_DEFAULT = "policy_default"
 
 # Scheduling hints only, not execution authority. A restart begins another
 # scan; stored decisions and stable learning IDs make cycling safe.
@@ -457,6 +461,7 @@ def _write_decision(
         "objective_id": candidate.get("objective_id"),
         "governed_receipt": candidate.get("governed_receipt"),
         "measurement_engine": "outcome_pack_recipe/v1",
+        **({"business_effective_date": decision.effective_date} if decision.effective_date else {}),
         **({"measurement_source": candidate["measurement_source"]} if candidate.get("measurement_source") else {}),
     }
     evidence = SourceVerificationEvidence(
@@ -642,7 +647,7 @@ def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: i
                    rotate: bool = False, after_id: str | None = None) -> list[dict[str, Any]]:
     q = (
         client.table(LEDGER)
-        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, metadata, created_at")
+        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, recommendation_id, metadata, created_at")
         .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
         .eq("metadata->>verification_state", "ACTIONED")
         .gte("created_at", since.isoformat())

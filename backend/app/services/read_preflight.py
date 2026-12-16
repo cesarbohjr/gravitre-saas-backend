@@ -354,6 +354,13 @@ def _has_search_criteria(proposed: dict[str, Any], message: str) -> bool:
         return True
     if str(proposed.get("query") or "").strip():
         return True
+    # The deal-search executor treats a positive bounded max_records value as
+    # a paginated census, not an unqualified first page.
+    maximum = proposed.get("max_records", proposed.get("maxRecords"))
+    if type(maximum) is int and 1 <= maximum <= 2000:
+        return True
+    if isinstance(maximum, str) and re.fullmatch(r"[0-9]{1,4}", maximum.strip()) and 1 <= int(maximum) <= 2000:
+        return True
     return bool(_SEARCH_HINT.search(message or ""))
 
 

@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.config import Settings, get_settings
 from app.core.io_pool import run_io
@@ -13,6 +14,7 @@ from app.core.logging import get_logger
 from app.ml.model_catalog import GRAVITRE_ML_CATALOG
 from app.ml.base import ModelStatus
 from app.services.learning_strategy_keys import (
+    VERIFIED_PLAY_RESULT_SOURCE,
     build_model_strategy_key,
     is_cluster_segment,
     parse_base_segment_key_from_segment,
@@ -27,6 +29,7 @@ MIN_WIN_RATE_DELTA = 0.05
 MIN_SAMPLES_FOR_UCB = 5
 
 PROVIDER_STRATEGY_KEYS = ("provider:openai", "provider:anthropic", "provider:google")
+_PLAY_LEARNING_POLICY = "verified-play-ranking/v1"
 
 
 def _ucb_score(wins: int, losses: int, total_trials: int) -> float:
@@ -88,7 +91,13 @@ def _summarize_strategy(strategy_key: str, rows: list[dict[str, Any]]) -> dict[s
     decided = wins + losses
     latencies = [int(r["latency_ms"]) for r in rows if r.get("latency_ms") is not None]
     ucb = _ucb_score(wins, losses, max(len(rows), 1))
+    candidates = sorted({candidate["id"] for row in rows
+        if row.get("outcome_polarity") in ("win", "loss")
+        and isinstance((candidate := (row.get("metadata") or {}).get("learning_candidate")), dict)
+        and candidate.get("policy") == _PLAY_LEARNING_POLICY and candidate.get("state") == "shadow"
+        and isinstance(candidate.get("id"), str) and candidate["id"]})
     return {
+        **({"learning_candidate_ids": candidates} if candidates else {}),
         "strategy_key": strategy_key, "sample_size": len(rows), "decided_samples": decided,
         "wins": wins, "losses": losses,
         "win_rate": round(wins / decided, 4) if decided else None,
@@ -123,11 +132,12 @@ class StrategyPerformanceLedger:
         approval_required: bool | None = None,
         approval_granted: bool | None = None,
         metadata: dict[str, Any] | None = None,
+        record_id: str | None = None,
     ) -> None:
         if outcome_polarity not in {"win", "loss", "neutral"}:
             outcome_polarity = "neutral"
         row = {
-            "id": str(uuid4()),
+            "id": record_id or str(uuid4()),
             "org_id": org_id,
             "strategy_key": strategy_key,
             "strategy_family": strategy_family,
@@ -161,13 +171,40 @@ class StrategyPerformanceLedger:
             outcome = "loss"
         else:
             outcome = "neutral"
+        metadata = dict(metadata or {})
+        candidate = self._shadow_play_candidate(org_id, strategy_key, segment_key, outcome, metadata)
+        if candidate:
+            metadata["learning_candidate"] = {"id": candidate, "policy": _PLAY_LEARNING_POLICY, "state": "shadow"}
         await self.record(
             org_id,
             strategy_key,
             outcome,
             segment_key=segment_key,
             metadata=metadata,
+            **({"record_id": candidate} if candidate else {}),
         )
+
+    def _shadow_play_candidate(self, org_id: str, strategy_key: str, segment_key: str,
+                               outcome: str, metadata: dict[str, Any]) -> str | None:
+        """One reviewable Play evidence candidate per scoped verified receipt."""
+        if (metadata.get("learning_source") != VERIFIED_PLAY_RESULT_SOURCE or outcome == "neutral"
+                or not strategy_key.startswith("play:") or not segment_key.startswith("objective:")):
+            return None
+        workspace, environment, receipt, result = (metadata.get(k) for k in (
+            "measurement_environment_id", "measurement_environment", "governed_receipt_id", "verified_result_id",
+        ))
+        if not all(isinstance(value, str) and value for value in (workspace, environment, receipt, result)):
+            return None
+        if (environment != "staging" or not getattr(self.settings, "objective_verified_reuse_qualification_enabled", False)
+                or workspace != getattr(self.settings, "objective_verified_reuse_qualification_environment_id", None)):
+            return None
+        from app.services.objective_execution_scope import active_environment_id
+        from app.services.objective_qualification_scope import allows_verified_reuse
+
+        if not allows_verified_reuse(self._client(), org_id, environment, self.settings, active_environment=active_environment_id):
+            return None
+        identity = json.dumps([_PLAY_LEARNING_POLICY, org_id, workspace, segment_key, receipt], separators=(",", ":"))
+        return str(uuid5(NAMESPACE_URL, identity))
 
     async def get_strategy_stats(
         self,
@@ -188,6 +225,8 @@ class StrategyPerformanceLedger:
         since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
 
         def _read() -> list[dict[str, Any]]:
+            if provenance == VERIFIED_PLAY_RESULT_SOURCE and (not environment or not environment_id):
+                return []
             query = (
                 self._client()
                 .table(self.TABLE)
@@ -198,6 +237,18 @@ class StrategyPerformanceLedger:
             )
             if segment_key:
                 query = query.eq("segment_key", segment_key)
+            # Apply the verified-result scope before the bounded read. Unrelated
+            # workspace or feedback rows must not fill the response page and
+            # hide eligible outcomes. Keep receipt validation after the read.
+            if provenance:
+                query = query.eq("metadata->>learning_source", provenance)
+                if environment is not None:
+                    query = query.eq("metadata->>measurement_environment", environment)
+                if environment_id is not None:
+                    query = query.eq("metadata->>measurement_environment_id", environment_id)
+            else:
+                source = "metadata->>learning_source"
+                query = query.or_(f"{source}.is.null,{source}.neq.{VERIFIED_PLAY_RESULT_SOURCE}")
             return query.limit(5000).execute().data or []
 
         try:
@@ -521,3 +572,4 @@ def get_strategy_performance_ledger(settings: Settings | None = None) -> Strateg
     if _ledger is None or settings is not None:
         _ledger = StrategyPerformanceLedger(settings)
     return _ledger
+

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from app.config import Settings, get_settings
@@ -10,6 +11,7 @@ from app.ml.model_catalog import GRAVITRE_ML_CATALOG, get_org_model_status
 from app.ml.registry import get_model_registry
 from app.services.learning_strategy_keys import (
     build_model_strategy_key,
+    enforce_query_cluster_consent,
     parse_base_segment_key,
     parse_segment_key,
 )
@@ -20,6 +22,8 @@ from app.services.domain_routing_policy import apply_model_selection_policy
 from app.services.nexus_planner_decision import PlannerDecision, issue_planner_decision
 from app.services.nexus_scoped_llm_reader import LLMReadScope, read_scoped_llm_choice
 from app.workflows.repository import get_supabase_client
+
+logger = logging.getLogger(__name__)
 
 ML_TASK_MAP: dict[str, str] = {
     "data_analysis": "workflow_anomaly_detector",
@@ -49,6 +53,7 @@ class ModelSelector:
         self, org_id: str, classification: dict[str, Any], scope: LLMReadScope,
     ) -> tuple[dict[str, Any], PlannerDecision | None]:
         """Return the actual selection and its internal lineage, when eligible."""
+        classification = await enforce_query_cluster_consent(classification, org_id, self.settings)
         task = str(classification.get("intent") or "question_answering")
         segment = parse_segment_key(classification)
         selection = self._llm_selection(task, classification)
@@ -67,6 +72,7 @@ class ModelSelector:
         try:
             client = get_supabase_client(self.settings)
         except Exception:
+            logger.warning("nexus_model_scope evidence_state=client_unavailable")
             return baseline, None
         default = f"llm:{baseline['llm_tier']}"
         choice = await read_scoped_llm_choice(client, scope, org_id=org_id,
@@ -98,6 +104,8 @@ class ModelSelector:
 
     async def select(self, org_id: str, classification: dict[str, Any]) -> dict[str, Any]:
         task_type = str(classification.get("intent") or "question_answering")
+        # Even a cached/pre-enriched classification cannot bypass consent revocation.
+        classification = await enforce_query_cluster_consent(classification, org_id, self.settings)
         segment_key = parse_segment_key(classification)
         fallback_segment_key = parse_base_segment_key(classification)
         ml_candidate = ML_TASK_MAP.get(task_type)

@@ -286,7 +286,7 @@ def is_capability_action(action: str) -> bool:
     return raw.startswith("capability.") or get_capability(raw) is not None
 
 
-def _connected_hint(ctx: Any, params: dict[str, Any]) -> list[str]:
+def scoped_connected_hint(ctx: Any, params: dict[str, Any]) -> list[str]:
     hint = [
         str(v).strip().lower()
         for v in (params.pop("_connected_integrations", None) or params.pop("connected_integrations", None) or [])
@@ -294,9 +294,15 @@ def _connected_hint(ctx: Any, params: dict[str, Any]) -> list[str]:
     ]
     if not hint and getattr(ctx, "client", None) and getattr(ctx, "org_id", None):
         try:
+            from app.connectors.constants import normalize_environment_name
             from app.services.tool_registry import get_tool_registry
 
-            hint = get_tool_registry().list_connected_integrations(ctx.client, ctx.org_id, environment_name=ctx.environment_name)
+            # Never probe another workspace to recover an empty staging scope.
+            # Resolve from the trusted run/tool context, not invocation parameters.
+            environment = normalize_environment_name(getattr(ctx, "environment_name", None))
+            hint = get_tool_registry().list_connected_integrations(
+                ctx.client, ctx.org_id, environment_name=environment,
+            )
         except Exception:  # noqa: BLE001
             hint = []
     return hint
@@ -419,7 +425,7 @@ def invoke_capability_with_fallback(
 
     capability_id = str(action).removeprefix("capability.").strip().lower()
     params = dict(params)
-    connected = _connected_hint(ctx, params)
+    connected = scoped_connected_hint(ctx, params)
     query = str(params.pop("_capability_query", "") or "")
     classification = params.pop("_capability_classification", None)
     from app.capability_ontology.registry import get_capability

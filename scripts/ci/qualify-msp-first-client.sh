@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
-test "${RUNNER_ENVIRONMENT:?}" = github-hosted
 if [[ ${M1_MIGRATION_ONLY:-} == 1 ]]; then
+  test "${RUNNER_ENVIRONMENT:?}" = github-hosted
   test "${GITHUB_REF:?}" = refs/heads/checkpoint/m1-development-reconciliation-20261216
+  test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
+  git diff --quiet HEAD --
+  git show -s --format='source %H tree %T'
 else
-  test "${GITHUB_REF:?}" = refs/heads/development
+  source "$(dirname "${BASH_SOURCE[0]}")/msp-qualification-source.sh"
+  verify_msp_qualification_source
 fi
-test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
-git show -s --format='source %H tree %T'
 test "$(docker version --format '{{.Server.Version}}')" = 28.5.1
 test -z "$(docker ps -aq)"
 test "$(df -Pk /tmp | awk 'END{print $4}')" -ge 8388608

@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     objective_source_research_org_id: str | None = None
     objective_source_research_environment_id: str | None = None
 
+    # Explicit disposable scope; this never enables learning in a deployed workspace.
+    objective_verified_reuse_qualification_enabled: bool = False
+    objective_verified_reuse_qualification_org_id: str | None = None
+    objective_verified_reuse_qualification_environment_id: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),  # repo root or backend/
         env_file_encoding="utf-8",

@@ -1,8 +1,33 @@
+import pytest
+
+from app.outcome_packs.registry import get_recipe
 from app.plays.outcomes import AttributionType
 from app.plays.verification import (
     SourceVerificationEvidence,
     record_source_verified_play_result,
 )
+from app.services.play_outcome_measurement import evaluate_contribution
+
+
+@pytest.mark.parametrize("recipe_key, current", [
+    ("crm-deal-progress", lambda stage: {"evidence": {
+        "stage_outcome": stage, "amount": 800, "currency": "CAD", "closedate": "2026-12-18T02:00:00+04:00",
+    }}),
+    ("salesforce-opportunity-progress", lambda stage: {"opportunity": {
+        "IsClosed": stage in ("lost", "won"), "IsWon": stage == "won", "Amount": 800, "CurrencyIsoCode": "CAD",
+        "CloseDate": "2026-12-17",
+    }}),
+])
+def test_won_revenue_distinguishes_a_closed_loss_from_open_pipeline(recipe_key, current):
+    _, recipe = get_recipe(recipe_key)
+    contribution = next(item for item in recipe.contributions if item.metric_key == "won_revenue")
+    outcomes = {stage: evaluate_contribution(contribution, {"current": current(stage)})
+                for stage in ("open", "lost", "won")}
+    assert outcomes["open"].decision == "undecided"
+    assert outcomes["lost"].decision == "failure"
+    assert outcomes["won"].decision == "success"
+    assert (outcomes["won"].value, outcomes["won"].currency) == (800, "CAD")
+    assert outcomes["won"].effective_date == outcomes["lost"].effective_date == "2026-12-17"
 
 
 class _Response:
@@ -228,3 +253,26 @@ def test_source_verified_measurement_alone_does_not_enter_recommendation_bias(mo
     assert bias == {"bias_notes": [], "weight_delta": 0.0}
     assert to_prompt_sections(context)["outcome_bias_section"] == ""
     assert len(client.inserts) == 1
+
+
+@pytest.mark.parametrize("currency,amount,closedate", [
+    (None, 800, "2026-12-17"), ("not-a-code", 800, "2026-12-17"),
+    ("CAD", "NaN", "2026-12-17"), ("CAD", "Infinity", "2026-12-17"),
+    ("CAD", 800, None), ("CAD", 800, "not-a-date"),
+])
+def test_won_revenue_waits_for_complete_monetary_source_evidence(currency, amount, closedate):
+    _, recipe = get_recipe("crm-deal-progress")
+    contribution = next(item for item in recipe.contributions if item.metric_key == "won_revenue")
+    result = evaluate_contribution(contribution, {"current": {"evidence": {
+        "stage_outcome": "won", "amount": amount, "currency": currency, "closedate": closedate,
+    }}})
+    assert result.decision == "undecided"
+
+
+def test_positive_won_revenue_uses_currency_from_the_source_not_a_default():
+    _, recipe = get_recipe("salesforce-opportunity-progress")
+    contribution = next(item for item in recipe.contributions if item.metric_key == "won_revenue")
+    result = evaluate_contribution(contribution, {"current": {"opportunity": {
+        "IsClosed": True, "IsWon": True, "Amount": 250.5, "CurrencyIsoCode": "cad", "CloseDate": "2026-12-17",
+    }}})
+    assert (result.decision, result.value, result.currency, result.effective_date) == ("success", 250.5, "CAD", "2026-12-17")

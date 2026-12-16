@@ -288,6 +288,35 @@ def assess_list_populate_honesty(
     return "partial_success", EMPTY_LIST_PARTIAL_REASON
 
 
+def _is_workflow_research_input(step: dict[str, Any], snapshot: dict[str, Any]) -> bool:
+    """Identify a guarded evidence read, not a generated or written batch."""
+    config = _as_dict(_as_dict(step.get("input_snapshot")).get("config"))
+    evidence = _as_dict(snapshot.get("baseline_evidence"))
+    configured = str(config.get("action") or config.get("selected_action") or "")
+    observed = str(snapshot.get("invoke_action") or "")
+    if (step.get("step_type") != "invoke_tool" or step.get("status") != "completed"
+            or config.get("require_records") is not True or evidence.get("basis") != "run_read"
+            or not step.get("step_id") or evidence.get("stepId") != str(step["step_id"])
+            or not configured or not observed or evidence.get("action") != observed):
+        return False
+    from app.services.capability_availability import is_capability_action
+    from app.services.catalog_write_authority import (
+        find_matrix_entry_for_invoke_action,
+        invoke_action_requires_write_approval,
+    )
+
+    try:
+        catalog = find_matrix_entry_for_invoke_action(observed)
+        return bool(
+            (configured == observed or is_capability_action(configured))
+            and getattr(catalog, "kind", None) == "read"
+            and not invoke_action_requires_write_approval(configured)
+            and not invoke_action_requires_write_approval(observed)
+        )
+    except Exception:  # noqa: BLE001 — unknown provenance stays subject to batch grading
+        return False
+
+
 def apply_connector_run_honesty(
     *,
     status: str,
@@ -363,7 +392,7 @@ def apply_connector_run_honesty(
         for step in step_rows or []:
             if isinstance(step, dict):
                 snap = step.get("output_snapshot")
-                if isinstance(snap, dict):
+                if isinstance(snap, dict) and not _is_workflow_research_input(step, snap):
                     payloads.append(snap)
         invoke = next(
             (

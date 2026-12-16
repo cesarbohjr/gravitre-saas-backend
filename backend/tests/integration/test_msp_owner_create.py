@@ -6,10 +6,12 @@ from uuid import uuid4
 
 import httpx
 import psycopg
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 
+@pytest.mark.skipif(not os.environ.get("MSP_LOCAL_CONFIG"), reason="needs the disposable registered MSP stack")
 def test_owner_creates_first_client(monkeypatch):
     config = json.loads(Path(os.environ["MSP_LOCAL_CONFIG"]).read_text())
     base = config["API_URL"]
@@ -108,3 +110,37 @@ def test_owner_creates_first_client(monkeypatch):
         assert parent is None and not links and members == [(owner,"owner")]
         assert all(source != "msp" and billed_by is None for source,billed_by in entitlements)
         assert [item["client_org_id"] for item in listed] == [cid]
+
+        # A parent-write failure occurs after the relationship has been stored.
+        # Prove the shared billing preflight also refuses that durable partial
+        # attachment, rather than allowing a later sync to bill it.
+        parent_fail_name = "Parent recovery " + uuid4().hex
+        db.execute(sql.SQL("""create function public.fixture_hold_msp_parent() returns trigger
+            language plpgsql as $$ begin
+            if new.name={} and new.parent_org_id is not null then return null; end if;
+            return new; end $$""").format(sql.Literal(parent_fail_name)))
+        db.execute("""create trigger fixture_hold_msp_parent before update on organizations
+                      for each row execute function public.fixture_hold_msp_parent()""")
+        try:
+            held = http.post(path + "/clients", headers=auth, json={"name": parent_fail_name, "plan_code": "node"})
+        finally:
+            db.execute("drop trigger fixture_hold_msp_parent on organizations")
+            db.execute("drop function fixture_hold_msp_parent()")
+        assert held.status_code == 503
+        partial, parent = db.execute("select id::text,parent_org_id from organizations where name=%s",
+                                     (parent_fail_name,)).fetchone()
+        assert parent is None
+        assert db.execute("select status from msp_clients where client_org_id=%s and msp_org_id=%s",
+                          (partial, org)).fetchall() == [("active",)]
+        from app.billing import msp_billing
+        from supabase import create_client
+        service = create_client(base, config["SERVICE_ROLE_KEY"])
+        before = db.execute("select billing_source,billed_by_org_id from org_billing where org_id=%s",
+                            (partial,)).fetchall()
+        with pytest.raises(msp_billing.WholesaleBillingError, match="linkage could not be verified"):
+            msp_billing.desired_quantities(service, org)
+        with pytest.raises(msp_billing.WholesaleBillingError):
+            msp_billing.propagate_to_clients(service, org)
+        assert db.execute("select billing_source,billed_by_org_id from org_billing where org_id=%s",
+                          (partial,)).fetchall() == before
+        assert all(source != "msp" and billed_by is None for source, billed_by in before)

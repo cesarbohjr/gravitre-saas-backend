@@ -25,7 +25,7 @@ def call(monkeypatch):
 
     monkeypatch.setattr(goals, "shared_service_client", lambda *_: Client())
     monkeypatch.setattr(scope, "active_environment_id", lambda *_: "workspace-1")
-    monkeypatch.setattr(goals, "_objective_brief", lambda *_: brief)
+    monkeypatch.setattr(goals, "_objective_brief", lambda *_, **_kw: brief)
     monkeypatch.setattr(composer, "save_objective", lambda *_a, **_k: {"objectiveId": "manual-goal"})
 
     def invoke(mode=None):

@@ -87,6 +87,7 @@ export interface MspClientRow {
   plan_name: string
   list_price_usd: number | null
   status: MspClientStatus
+  attachment_verified?: boolean | null
   origin: "created" | "linked"
   access_level: MspAccessLevel | null
   resale_price_cents: number | null

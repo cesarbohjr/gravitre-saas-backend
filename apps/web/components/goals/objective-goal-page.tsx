@@ -48,6 +48,11 @@ const STEP_READINESS: Record<string, string> = {
 const REVISION_REASON: Record<string, string> = {
   initial: "First plan",
   scheduled: "Scheduled review",
+  behind_target: "Verified progress fell behind the target pace",
+  target_missed: "Verified results fell short at the end of the measurement window",
+  behind_proposed_target: "Verified progress fell behind the proposed target",
+  proposed_target_missed: "Verified results fell short of the proposed target",
+  verified_evidence_order: "Verified outcomes changed the order of the recommended Plays",
   provider_unavailable: "A connected provider became unavailable",
   legacy_promotion: "Made measurable from an earlier goal",
 }
@@ -66,7 +71,10 @@ function objectiveStatusNote(status: string | null | undefined): string | null {
 }
 
 function remainingHint(data: ObjectiveProgress): string {
-  if (typeof data.remaining !== "number") return "Remaining is unknown until both the target and the verified value are known."
+  if (typeof data.remaining !== "number") {
+    if (data.currentCurrency !== undefined && (!data.currentCurrency || data.currentCurrency !== data.targetCurrency)) return "Remaining is unknown until the target and verified value have the same currency."
+    return "Remaining is unknown until both the target and the verified value are known."
+  }
   if (data.remaining === 0) return "The verified value has reached the target."
   return "Remaining is the gap between the verified value and the target."
 }
@@ -77,6 +85,7 @@ function remainingHint(data: ObjectiveProgress): string {
  */
 function confirmedText(value: AttributedValue, unit?: string | null, currency?: string | null): string {
   if (value.state === "unknown") return "Unknown"
+  if (unit === "currency" && !currency) return "Currency unavailable"
   const text = formatBusinessValue(value.value, unit, currency)
   return value.state === "partial" ? `${text} · ${INCOMPLETE_LABEL}` : text
 }
@@ -339,6 +348,10 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
   const goToPlan = () => document.getElementById("plan-actions")?.scrollIntoView({ behavior: "smooth", block: "center" })
   const unit = primary?.unit
   const currency = primary?.currency
+  const targetCurrency = unit === "currency" ? data?.targetCurrency : currency
+  const creditedCurrency = unit === "currency" ? data?.attributedCurrencies?.[data?.metricKey ?? ""] : currency
+  const targetText = typeof data?.target === "number" ? (unit === "currency" && !targetCurrency ? `${formatBusinessValue(data.target, unit)} (currency unspecified)` : formatBusinessValue(data.target, unit, targetCurrency)) : ""
+  const targetLabel = unit === "currency" && (!targetCurrency || targetCurrency !== currency) ? "target" : "of"
   const windowLabel = data ? (PERIOD_WINDOW[data.period] ?? `this ${data.period}`) : ""
   const statusNote = data ? objectiveStatusNote(data.status) : null
   const problem = error ? describeGoalLoadError(error) : null
@@ -349,7 +362,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
     : !data
       ? "Loading goal progress"
       : [
-          `Goal progress loaded: ${display.value}${typeof data.target === "number" ? ` of ${formatBusinessValue(data.target, unit, currency)}` : ""}.`,
+          `Goal progress loaded: ${display.value}${typeof data.target === "number" ? ` ${targetLabel} ${targetText}` : ""}.`,
           action ? `Next step: ${action.title}.` : "",
         ].filter(Boolean).join(" ")
 
@@ -401,7 +414,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                     <div>
                       <p className="gl-num">
                         <strong>{display.value}</strong>
-                        {typeof data.target === "number" ? <span>of {formatBusinessValue(data.target, unit, currency)}</span> : null}
+                        {typeof data.target === "number" ? <span>{targetLabel} {targetText}</span> : null}
                       </p>
                       <p className="gl-measure">
                         {humanizeMetricKey(data.metricKey)}, verified in the source system, {windowLabel}
@@ -421,7 +434,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                       </div>
                       <div>
                         <dt>Confirmed from this goal&rsquo;s Plays</dt>
-                        <dd>{confirmed ? confirmedText(confirmed, unit, currency) : "Unknown"}</dd>
+                        <dd>{confirmed ? confirmedText(confirmed, unit, creditedCurrency) : "Unknown"}</dd>
                       </div>
                       {/* Separate states (Core 907b6b3c1): never added together. */}
                       <div>
@@ -444,7 +457,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={Math.round(share * 100)}
-                      aria-valuetext={`${display.value} of ${formatBusinessValue(data.target, unit, currency)}`}
+                      aria-valuetext={`${display.value} ${targetLabel} ${targetText}`}
                     >
                       <span style={{ width: `${share * 100}%` }} />
                     </div>
@@ -541,7 +554,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                                 <span className="gl-step-n">
                                   {value.value}
                                   {fromGoal.state !== "unknown" ? (
-                                    <span className="block">Confirmed from this goal: {confirmedText(fromGoal, row.unit, row.currency)}</span>
+                                    <span className="block">Confirmed from this goal: {confirmedText(fromGoal, row.unit, row.unit === "currency" ? data.attributedCurrencies?.[row.metricKey] : row.currency)}</span>
                                   ) : null}
                                 </span>
                               </li>

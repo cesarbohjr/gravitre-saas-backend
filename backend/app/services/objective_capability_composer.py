@@ -26,6 +26,7 @@ from typing import Any
 
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.learning_strategy_keys import VERIFIED_PLAY_RESULT_SOURCE as VERIFIED_PLAY_RESULT_SOURCE
 
 logger = get_logger(__name__)
 
@@ -383,6 +384,7 @@ def _baseline(client: Any, org_id: str, metric_key: str, period: str | None, *,
         **({"currency": row.get("currency")} if row.get("unit") == "currency" else {}),
         "verifiedResultCount": row.get("verifiedResultCount", 0),
         **({"environmentId": workspace_id} if workspace_id else {}),
+        **({"currency": row.get("currency")} if row.get("unit") == "currency" else {}),
     }
     # What the objective is measured against; progress is reported on the same basis.
     return {**baseline, "basis": baseline_basis(baseline)}
@@ -433,6 +435,10 @@ def build_objective_contract(
     period = period or (window or {}).get("period") or parsed["period"] or "month"
     if window and window.get("period") != period:
         window = None
+    from app.outcome_packs.registry import get_recipe
+    recipe_key = definition.get("verification_recipe")
+    registered_recipe = get_recipe(str(recipe_key)) if recipe_key else None
+    recipe = registered_recipe[1] if registered_recipe else None
     target_value = target if target is not None else parsed["target"]
     direction = str(definition.get("direction") or "increase")
     audience = constraints if constraints is not None else parsed["constraints"]
@@ -481,8 +487,16 @@ def build_objective_contract(
             "period": period,
             **({"window": window} if window else {}),
             **({"currency": target_currency} if target_currency else {}),
+            "numericStatus": "specified" if absolute is not None else
+                ("needs_verified_baseline" if parsed["relative"] else "not_established"),
         },
         "baseline": baseline,
+        **({"measurement": {
+            "method": "registered_verification_recipe",
+            "recipe": recipe.key,
+            "sourceSystem": recipe.source_system,
+            "recordType": recipe.record_type,
+        }} if recipe else {}),
         "gap": gap,
         "successMetrics": [key, *_supporting_metrics(key)],
         "alternatives": [c for c in parsed["candidates"] if c["metricKey"] != key],
@@ -878,7 +892,7 @@ def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, env
     from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
 
     keys = {pk: play_strategy_key(pk) for pk in play_keys if play_strategy_key(pk)}
-    if not keys:
+    if not keys or not environment_id:
         return {}
     segment = objective_segment_key(metric_key)
     try:
@@ -906,11 +920,9 @@ def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, env
                 or (count > 0 and (type(rate) not in (int, float) or not math.isfinite(rate) or not 0 <= rate <= 1))):
             return {}
         out[pk] = {"strategyKey": key, "segment": segment, "decidedSamples": count, "winRate": rate}
+        if item.get("learning_candidate_ids"):
+            out[pk]["learningCandidateIds"] = item["learning_candidate_ids"]
     return out
-
-
-# Planning reads only ledger rows written from a source-of-record verified, receipted Play result.
-VERIFIED_PLAY_RESULT_SOURCE = "source_of_record_verified_play_result"
 
 
 def _evidence_rank(evidence: dict[str, Any] | None) -> float:
@@ -965,13 +977,33 @@ def strategy_comparison(plan: dict[str, Any]) -> dict[str, Any]:
 
 
 def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
-                   evidence: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+                   evidence: dict[str, dict[str, Any]] | None = None,
+                   source_evidence: dict[str, Any] | None = None) -> dict[str, Any]:
     """Strongest achievable plan: direct, ready Plays first; no evidence overrides readiness."""
     order = {"ready": 0, "degraded": 1, "blocked": 2}
     include_evidence = evidence is not None
     evidence = evidence or {}
-    ranked = sorted(resources, key=lambda r: (order[r["status"]], 0 if r["movesPrimary"] else 1,
-                                              -_evidence_rank(evidence.get(r["playKey"])), r["playKey"]))
+    packet = source_evidence or {}
+    source = packet.get("source") or {}
+    coverage = packet.get("coverage") or {}
+    read = coverage.get("read")
+    adequate = (
+        packet.get("status") == "ok" and coverage.get("complete") is True and type(read) is int and read > 0
+        and source.get("metricKey") == contract.get("metricKey")
+        and source.get("recipe") and source.get("system")
+        and bool(packet.get("verifiedFindings"))
+    )
+
+    def grounded(resource: dict[str, Any]) -> bool:
+        return bool(adequate and contract["metricKey"] in resource.get("kpiKeys", []) and any(
+            m.get("recipe") == source["recipe"] and m.get("sourceSystem") == source["system"]
+            for m in resource.get("measurement") or []
+        ))
+
+    ranked = sorted(resources, key=lambda r: (
+        order[r["status"]], 0 if r["movesPrimary"] else 1,
+        -_evidence_rank(evidence.get(r["playKey"])), not grounded(r), r["playKey"],
+    ))
     steps = []
     unlocks = []
     for resource in ranked:
@@ -994,24 +1026,33 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
                 **({"strategyEvidence": evidence.get(resource["playKey"])} if resource["playKey"] in evidence else {}),
             }
         )
+    candidate_ids = sorted({candidate_id for step in steps for candidate_id in
+                            (step.get("strategyEvidence") or {}).get("learningCandidateIds", ())})
     result = {
         "steps": steps,
         "unlocks": unlocks,
         "capabilityLedger": capability_ledger(resources),
         "cadence": {"measure": "daily", "replanEveryDays": REPLAN_EVERY.days},
         "requiresApproval": any(a["approval"] == "always" for s in steps for a in s["approvals"]),
+        **({"sourceGrounding": {
+            "status": packet.get("status"), "metricKey": contract.get("metricKey"),
+            "rankedPlayKeys": [r["playKey"] for r in ranked if r["status"] != "blocked" and grounded(r)],
+            "completeSurvey": coverage.get("complete") is True,
+        }} if source_evidence is not None else {}),
         **({"strategySelection": {"source": "strategy_performance_ledger", "evidenceUsed": any(
-            _evidence_rank(evidence.get(s["playKey"])) != 0.5 for s in steps)}} if include_evidence else {}),
+            _evidence_rank(evidence.get(s["playKey"])) != 0.5 for s in steps),
+            **({"learningCandidateIds": candidate_ids} if candidate_ids else {})}} if include_evidence else {}),
     }
 
     result["strategyComparison"] = strategy_comparison(result)
     return result
 
 
-def _verified_reuse_qualification(environment_name: str, settings: Any) -> bool:
-    """Preserve the synthetic-only, explicit opt-in admission boundary."""
-    return (environment_name == "synthetic" and getattr(settings, "app_env", "") == "test"
-            and getattr(settings, "objective_verified_reuse_qualification_enabled", False) is True)
+def _verified_reuse_qualification(environment_name: str, settings: Any, *, client: Any = None, org_id: str | None = None) -> bool:
+    """Explicit synthetic or exact loopback staging scope; no production admission."""
+    from app.services.objective_execution_scope import active_environment_id
+    from app.services.objective_qualification_scope import allows_verified_reuse
+    return allows_verified_reuse(client, org_id, environment_name, settings, active_environment=active_environment_id)
 
 
 def _has_rankable_evidence(plan: dict[str, Any]) -> bool:
@@ -1037,6 +1078,7 @@ def plan_objective(
     environment_name: str = "production",
     settings: Any = None,
     constraints: dict[str, Any] | None = None,
+    planning_context: Any = None,
     existing_contract: dict[str, Any] | None = None,
     target_window: Any = _WINDOW_UNSET,
     target_currency: str | None = None,
@@ -1055,7 +1097,29 @@ def plan_objective(
     feasibility = assess_feasibility(contract, resources, composition)
     # Offline qualification only. No live/customer environment is eligible until
     # the consent and Nexus admission policy are independently qualified.
-    qualification = _verified_reuse_qualification(environment_name, settings)
+    from app.services.objective_execution_scope import active_environment_id
+    from app.services.objective_qualification_scope import allows_verified_reuse
+
+    qualification = allows_verified_reuse(
+        client, org_id, environment_name, settings, active_environment=active_environment_id
+    )
+    source_packet = None
+    plan_target_proposal = None
+    if qualification and environment_name == "staging" and planning_context is not None and existing_contract is None and not research_actor_id:
+        from app.services.objective_source_evidence import source_evidence
+
+        if planning_context.environment_name == environment_name:
+            target = contract.get("target") or {}
+            can_propose = target.get("value") is None and target.get("requested") is None
+            source_packet = source_evidence(
+                client, org_id, contract.get("metricKey"),
+                connected=context["connected"], planning_context=planning_context, settings=settings,
+                proposal_contract=contract if can_propose else None, now=_now(),
+            )
+            if can_propose:
+                plan_target_proposal = source_packet.get("targetProposal") or {
+                    "status": "unknown", "reason": "no_verified_comparable_baseline",
+                }
     evidence_complete = False
     if qualification:
         from app.services.objective_execution_scope import active_environment_id
@@ -1067,7 +1131,7 @@ def plan_objective(
                 environment_name=environment_name, environment_id=workspace_id, settings=settings,
             )
             evidence_complete = bool(evidence) and set(evidence) == {r["playKey"] for r in resources}
-            plan = recommend_plan(contract, resources, evidence=evidence if evidence_complete else None)
+            plan = recommend_plan(contract, resources, evidence=evidence if evidence_complete else None, **({"source_evidence": source_packet} if source_packet is not None else {}))
         else:
             plan = recommend_plan(contract, resources)
     else:
@@ -1104,6 +1168,27 @@ def plan_objective(
                     summary += "\nRecent CRM and analytics diagnostics offer separate context, not verified cross-platform revenue attribution."
             elif research.get("status") == "unknown":
                 summary += "\nSource research could not establish a comparable target. No target was invented."
+    option_evidence = None
+    finding_recommendations = []
+    if source_packet is not None:
+        from app.services.objective_recommendation_evidence import describe_finding_recommendations, describe_recommendations
+
+        option_evidence = describe_recommendations(contract, plan, source_packet)
+        finding_recommendations = describe_finding_recommendations(contract, source_packet)
+        if option_evidence["status"] == "survey_basis_available":
+            count = len(option_evidence["options"])
+            steps = {row["playKey"]: row for row in plan.get("steps") or []}
+            names = ", ".join(str(steps[item["playKey"]]["name"]) for item in option_evidence["options"][:3])
+            summary += f"\nSource evidence supports reviewing {count} distinct ready option(s): {names}. This is not an impact forecast."
+    if (plan_target_proposal or {}).get("status") == "proposal":
+        item = plan_target_proposal
+        summary += (
+            f"\nSuggested target: {item['currency']} {item['target']['value']}. "
+            f"The latest verified baseline was {item['currency']} {item['baseline']['value']}, "
+            "and the target matches a previously verified period. Confirm before using it."
+        )
+    elif plan_target_proposal is not None:
+        summary += "\nNo numeric target suggested: there is no verified comparable baseline."
     return {
         "_context": context,
         "_strategy_evidence_complete": evidence_complete,
@@ -1120,6 +1205,9 @@ def plan_objective(
         "feasibility": feasibility,
         "plan": plan,
         "summary": summary,
+        **({"targetProposal": plan_target_proposal} if plan_target_proposal is not None else {}),
+        **({"recommendationEvidence": option_evidence,
+            "findingRecommendations": finding_recommendations} if option_evidence is not None else {}),
     }
 
 
@@ -1449,7 +1537,7 @@ def save_continuing_objective(
     }
 
 
-def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) -> dict[str, Any]:
+def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str, planned_at: datetime | None = None) -> dict[str, Any]:
     from app.services.objective_performance_identity import performance_contract_identity
 
     plan = brief.get("plan") or {}
@@ -1475,20 +1563,22 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
             "reason": reason,
             **({"verifiedProgress": brief["verifiedProgress"]} if brief.get("verifiedProgress") else {}),
             **({"datedVerdict": brief["datedVerdict"]} if brief.get("datedVerdict") else {}),
-            "planned_at": _now().isoformat(),
+            "planned_at": (planned_at or _now()).isoformat(),
+            **({"strategySelection": plan["strategySelection"]} if isinstance(plan.get("strategySelection"), dict) else {}),
         },
     }
 
 
 def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
                revision: int, reason: str, promotion_root_id: str | None = None,
-               predecessor: str | None = None, shortfall_signal: str | None = None) -> str | None:
+               predecessor: str | None = None, shortfall_signal: str | None = None,
+               planned_at: datetime | None = None) -> str | None:
     """Insert one plan revision and return its id: the ``revisionId`` clients confirm against.
 
     ``None`` when the store returned no row; callers then report the revision as
     unknown rather than guessing it from a later read that may be another writer's.
     """
-    fields = objective_plan_fields(brief, revision=revision, reason=reason)
+    fields = objective_plan_fields(brief, revision=revision, reason=reason, planned_at=planned_at)
     if promotion_root_id:
         fields["estimated_impact"]["promotionRootId"] = promotion_root_id
     if shortfall_signal:
@@ -1589,6 +1679,7 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     audience_unverified = bool(contract.get("constraints"))
     value = primary.get("value") if not audience_unverified else None
     from app.services.objective_baseline import progress_on_basis
+    from app.outcome_packs.monetary import currency_code
 
     from app.outcome_packs.monetary import currency_code, finite_number
 
@@ -1744,7 +1835,7 @@ def replan_objective(
     if reason == "verified_strategy_change":
         # Adaptive ticks are planning-only. No saved change may originate from
         # an incomplete/unreadable cohort or an under-sampled strategy.
-        if not (_verified_reuse_qualification(environment_name, settings)
+        if not (_verified_reuse_qualification(environment_name, settings, client=client, org_id=org_id)
                 and brief.get("_strategy_evidence_complete")
                 and _has_rankable_evidence(brief.get("plan") or {})):
             return None
@@ -1764,7 +1855,7 @@ def replan_objective(
     # A failed evidence read must not undo established learned preferences on
     # unrelated scheduled/shortfall ticks. Keep the previous relative order
     # among still equally eligible steps; readiness always wins.
-    if (_verified_reuse_qualification(environment_name, settings)
+    if (_verified_reuse_qualification(environment_name, settings, client=client, org_id=org_id)
             and not brief.get("_strategy_evidence_complete")
             and any(s.get("strategyEvidence") for s in previous)):
         old_order = {s["playKey"]: i for i, s in enumerate(previous)}
@@ -2054,7 +2145,7 @@ def replan_due_objectives(
             unknown_progress = (same_progress and not dated and contract["unit"] != "currency" and progress.get("currentStatus") == "no_verified_evidence"
                                 and progress.get("current") is None and progress.get("remaining") is None)
             adaptive = bool((signal or unknown_progress)
-                            and _verified_reuse_qualification(environment_name, settings))
+                            and _verified_reuse_qualification(environment_name, settings, client=client, org_id=goal_org))
             if stale or uses_blocked or below_target or adaptive or verdict:
                 result = replan_objective(
                     client, goal_org, str(goal["id"]), environment_name=environment_name, settings=settings,
@@ -2137,3 +2228,4 @@ def capability_resources_for_planner(brief: dict[str, Any]) -> dict[str, Any]:
         },
         "capability_resources": resources,
     }
+

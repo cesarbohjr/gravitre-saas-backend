@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
 from pydantic import AwareDatetime, BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
@@ -483,8 +483,16 @@ def _objective_org(org_id: str | None) -> str:
     return org_id
 
 
-def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environment_name: str, settings: Settings, *, research_actor_id: str | None = None) -> dict[str, Any]:
+def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environment_name: str, settings: Settings,
+                     *, requester_id: str | None = None, market_reader: Any = None, research_actor_id: str | None = None) -> dict[str, Any]:
     from app.services.objective_capability_composer import plan_objective
+    from app.services.objective_qualification_scope import planning_read_context
+
+    planning_context = None
+    # An unattended run must obtain its workflow approval before it reads the
+    # provider. Explicit research previews still use the disposable profile.
+    if body.continuation is None:
+        planning_context = planning_read_context(client, org_id, environment_name, settings, requester_id)
 
     brief = plan_objective(
         client,
@@ -497,9 +505,16 @@ def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environme
         period=body.period,
         environment_name=environment_name,
         settings=settings,
+        planning_context=planning_context,
     )
     if body.definition_confirmed and isinstance(brief.get("contract"), dict):
         brief["contract"]["definitionConfirmed"] = True
+    if market_reader is not None and planning_context is not None:
+        from app.services.objective_execution_scope import active_environment_id
+        from app.services.objective_public_research import observe_market_context
+
+        if active_environment_id(client, org_id, environment_name) == planning_context.planning_environment_id:
+            brief["marketResearch"] = observe_market_context(brief.get("contract") or {}, market_reader)
     return brief
 
 
@@ -510,12 +525,17 @@ def preview_objective_plan(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    request: Request = None,
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import public_brief
+    from app.services.objective_public_research import qualified_reader
 
     client = shared_service_client(settings, create_client)
-    return public_brief(_objective_brief(body, client, _objective_org(org_id), environment_name, settings,
-        **({"research_actor_id": _user.get("user_id")} if getattr(settings, "objective_source_research_qualification_enabled", False) else {})))
+    return public_brief(_objective_brief(
+        body, client, _objective_org(org_id), environment_name, settings, requester_id=_user.get("user_id"),
+        research_actor_id=_user.get("user_id") if getattr(settings, "objective_source_research_qualification_enabled", False) else None,
+        market_reader=qualified_reader(request) if environment_name == "staging" and request is not None else None,
+    ))
 
 
 @router.post("/objectives")
@@ -527,17 +547,23 @@ def create_objective(
     settings: Annotated[Settings, Depends(get_settings)],
     background: BackgroundTasks = None,
     reviewer: Annotated[Any, Depends(goal_recommendation_reviewer)] = None,
+    request: Request = None,
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import save_objective
     from app.services.objective_execution_scope import active_environment_id
+
+    from app.services.objective_public_research import qualified_reader
 
     org = _objective_org(org_id)
     client = shared_service_client(settings, create_client)
     environment_id = active_environment_id(client, org, environment_name)
     if not environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace is unavailable")
-    brief = _objective_brief(body, client, org, environment_name, settings,
-        **({"research_actor_id": _user.get("user_id")} if getattr(settings, "objective_source_research_qualification_enabled", False) else {}))
+    brief = _objective_brief(
+        body, client, org, environment_name, settings, requester_id=_user.get("user_id"),
+        research_actor_id=_user.get("user_id") if getattr(settings, "objective_source_research_qualification_enabled", False) else None,
+        market_reader=qualified_reader(request) if environment_name == "staging" and request is not None else None,
+    )
     if not brief.get("plan"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=brief.get("summary") or "Objective needs a metric")
     baseline_environment = (brief["contract"].get("baseline") or {}).get("environmentId")
