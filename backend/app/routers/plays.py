@@ -657,6 +657,18 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                 blocker = execution_blocker(researched, objective_claim.revision if objective_claim else None)
                 if blocker:
                     raise HTTPException(status_code=409, detail=blocker)
+                from datetime import datetime, timezone
+                from app.services.objective_research_lifecycle import new_dispatch_blocker
+
+                blocker = new_dispatch_blocker(researched, now=datetime.now(timezone.utc))
+                if (not blocker and researched.get("status") == "active"
+                        and ((researched.get("success_metrics") or {}).get("contract") or {}).get("targetConfirmation")):
+                    from app.services.objective_capability_composer import objective_progress
+
+                    progress = objective_progress(client, org_id, body.objective_id)
+                    blocker = new_dispatch_blocker(researched, now=datetime.now(timezone.utc), progress=progress)
+                if blocker:
+                    raise HTTPException(status_code=409, detail=blocker)
 
     installation = _load_installation(
         client,

@@ -1619,7 +1619,7 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     # A rolling workspace baseline is not comparable to dated objective-only contributions.
     baseline_value = value if not window and (not money or (current_currency is not None and current_currency == baseline_currency)) else None
     measured = progress_on_basis(contract.get("baseline"), baseline_value, contract.get("direction"))
-    return {
+    result = {
         "objectiveId": objective_id,
         "statement": goal.get("objective"),
         "status": goal.get("status"),
@@ -1654,6 +1654,12 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         "revisionId": _revision_id(goal.get("plan")),
         "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero.",
     }
+    from app.services.objective_research_lifecycle import research_lifecycle
+
+    lifecycle = research_lifecycle(goal, result, now=_now())
+    if lifecycle is not None:
+        result["researchLifecycle"] = lifecycle
+    return result
 
 
 def _holds_confirmed_inputs(plan: Any) -> bool:
@@ -2013,6 +2019,21 @@ def replan_due_objectives(
                                        "scope": "receipted_objective_contribution",
                                        "evidenceFingerprint": fingerprint, "recordedAt": now.isoformat(),
                                        **({"contributionStatus": outcome["status"], "evidence": outcome} if conclusively_measured else {})}
+            if contract.get("targetConfirmation"):
+                from app.services.objective_research_lifecycle import research_lifecycle
+
+                lifecycle = research_lifecycle(current, progress or {}, now=now) or {}
+                if lifecycle.get("status") in {"verified_target_met", "window_closed_target_met",
+                                               "window_closed_review_required", "window_closed_prior_verified_target_met", "confirmation_inconsistent"}:
+                    if verdict and lifecycle.get("status") != "confirmation_inconsistent":
+                        # Record the existing dated verdict exactly once; never treat closed/missed
+                        # contribution pace as authority for another execution or below-target cycle.
+                        result = replan_objective(client, goal_org, str(goal["id"]),
+                            environment_name=environment_name, settings=settings, reason="dated_outcome_verdict",
+                            force=True, require_workspace_binding=True, expected_revision=revision_id,
+                            verified_progress=progress, dated_verdict=verdict)
+                        replanned += int(bool(result and result.get("revisionId") and result["revisionId"] != revision_id))
+                    continue
             active_blocks = load_blocks(client, goal_org, now=now)
             blocked = {b.vendor for b in active_blocks if b.action == "*"}
             blocked_actions = {b.action for b in active_blocks if b.action != "*"}

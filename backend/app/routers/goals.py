@@ -744,6 +744,39 @@ def promote_goal_objective(
     return {"objectiveId": goal_id, "status": result}
 
 
+class ResearchRefreshRequest(BaseModel):
+    revision_id: str = Field(alias="revisionId", min_length=36, max_length=36)
+    mode: Literal["manual", "enable_daily", "stop_daily"]
+    confirmed: Literal[True]
+
+
+@router.post("/objectives/{objective_id}/research/refresh")
+def refresh_objective_research(
+    objective_id: str,
+    body: ResearchRefreshRequest,
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    from datetime import datetime, timezone
+    from app.services.objective_research_confirmation import ResearchConfirmationBlocked
+    from app.services.objective_research_evidence import qualification_enabled
+    from app.services.objective_research_lifecycle import refresh_draft_research
+
+    user, org, role = member
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Organization administrator required")
+    workspace = getattr(settings, "objective_source_research_environment_id", None)
+    if not qualification_enabled(settings, org, workspace, environment_name):
+        raise HTTPException(status_code=404, detail="Research qualification unavailable")
+    try:
+        return refresh_draft_research(shared_service_client(settings, create_client), settings,
+            org=org, workspace=workspace, environment=environment_name, actor=user.get("user_id"),
+            objective=objective_id, revision=body.revision_id, mode=body.mode, now=datetime.now(timezone.utc))
+    except ResearchConfirmationBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 class ResearchTargetConfirmRequest(BaseModel):
     revision_id: str = Field(alias="revisionId", min_length=36, max_length=36)
     evidence_fingerprint: str = Field(alias="evidenceFingerprint", pattern=r"^[a-f0-9]{64}$")
@@ -1146,6 +1179,17 @@ async def _execute_objective(
     blocker = execution_blocker(goal, body.revision_id if body else None)
     if blocker:
         raise HTTPException(status_code=409, detail=blocker)
+    if ((goal.get("success_metrics") or {}).get("contract") or {}).get("targetConfirmation"):
+        from datetime import datetime, timezone
+        from app.services.objective_research_lifecycle import new_dispatch_blocker
+        from app.services.objective_capability_composer import objective_progress
+
+        blocker = new_dispatch_blocker(goal, now=datetime.now(timezone.utc))
+        if not blocker:
+            progress = objective_progress(client, org, objective_id)
+            blocker = new_dispatch_blocker(goal, now=datetime.now(timezone.utc), progress=progress)
+        if blocker:
+            raise HTTPException(status_code=409, detail=blocker)
     if initial_continuation_revision is not None:
         from app.services.objective_continuation import current_execution_role, read_continuation_consent
 
