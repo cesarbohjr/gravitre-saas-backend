@@ -9,8 +9,8 @@ concurrency:
   group: m1-focused-backend-repair
   cancel-in-progress: false
 env:
-  M1_CANDIDATE: f60dbffb95daa7bbdd0df914daceb51bf5474ccb
-  M1_TREE: 160bd52ef674ee12713869d40e7718a1c3942fc1
+  M1_CANDIDATE: 13958147eaa367b175036b98073369ba86dd8184
+  M1_TREE: a8f888c6fa20adb0113ca8159687b6190a913f28
 jobs:
   focused:
     runs-on: ubuntu-24.04
@@ -62,19 +62,39 @@ jobs:
               tests/services/test_canvas_write_gate.py \
               tests/services/test_canvas_write_approval_scope.py \
               tests/ml/test_advanced_provider_execution.py \
-              tests/db/test_nexus_portable_goal.py
+              tests/db/test_nexus_portable_goal.py \
+              tests/db/test_nexus_scoped_llm_state_pg.py \
+              tests/services/test_nexus_query_clusterer_influence.py \
+              tests/services/test_no_employee_sentiment.py \
+              tests/services/test_bandit_v3_cluster_segment.py \
+              tests/services/test_execution_intelligence_context.py \
+              tests/services/test_phase2_intelligence_coordination.py \
+              tests/services/test_phase2_router_consumers.py \
+              tests/services/test_intelligence_acceptance_regressions.py \
+              tests/services/test_chat_intelligence_facade.py \
+              tests/services/test_domain_intelligence_wave_ab.py \
+              tests/test_scoped_llm_read_diagnostics.py
           ' _ "$(id -un)" "$RUNNER_TEMP" >"$RUNNER_TEMP/focused-private.log" 2>&1 || result=$?
           python - "$RUNNER_TEMP/focused-private.xml" "$RUNNER_TEMP/focused-summary.json" "${result:-0}" <<'PY'
-          import json, os, sys, xml.etree.ElementTree as ET
+          import json, os, re, sys, xml.etree.ElementTree as ET
           from pathlib import Path
           path, output, code = sys.argv[1:]
           cases = ET.parse(path).findall(".//testcase") if Path(path).exists() else []
-          failures = [{"test": c.get("classname") + "::" + c.get("name"), "status": tag,
-                       "type": c.find(tag).get("type", "")}
-                      for c in cases for tag in ("failure", "error", "skipped") if c.find(tag) is not None]
+          failures = []
+          for c in cases:
+              for tag in ("failure", "error", "skipped"):
+                  node = c.find(tag)
+                  if node is None:
+                      continue
+                  details = node.text or ""
+                  # Only code locations and exception class names, never raw messages.
+                  locations = re.findall(r"((?:tests|app)/[a-zA-Z0-9_./-]+\.py):([0-9]+):", details)
+                  classes = re.findall(r"^E +([A-Za-z][A-Za-z0-9_.]*(?:Error|Exception|Failed|Violation))\b", details, flags=re.M)
+                  failures.append({"test": c.get("classname") + "::" + c.get("name"),
+                                   "status": tag, "locations": locations[-6:], "classes": classes[-3:]})
           summary = {"candidate": os.environ["M1_CANDIDATE"], "tree": os.environ["M1_TREE"],
                      "executed": len(cases), "nonpassing": failures,
-                     "passed": code == "0" and len(cases) >= 119 and not failures}
+                     "passed": code == "0" and len(cases) == 232 and not failures}
           Path(output).write_text(json.dumps(summary, indent=2))
           print(json.dumps(summary))
           raise SystemExit(not summary["passed"])
