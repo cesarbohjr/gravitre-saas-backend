@@ -150,10 +150,17 @@ def refresh_google_vendor_tokens_if_needed(
     settings: Settings,
     *,
     environment_name: str | None = None,
+    vendor: str | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     from app.connectors.managed_oauth import managed_oauth_tokens
+    expected_vendor = normalize_google_vendor(vendor) if vendor is not None else None
+    if vendor is not None and expected_vendor is None:
+        return None, "Unsupported Google connector vendor"
     try:
-        managed = managed_oauth_tokens(client, org_id, connector_id, settings, environment_name=environment_name)
+        managed = managed_oauth_tokens(
+            client, org_id, connector_id, settings, environment_name=environment_name,
+            expected_vendor=expected_vendor, allowed_vendors=GOOGLE_OAUTH_VENDORS,
+        )
     except ValueError:
         return None, "Managed authorization unavailable; reconnect this account"
     if managed is not None:
@@ -194,9 +201,10 @@ def ensure_google_vendor_session(
     settings: Settings,
     *,
     environment_name: str | None = None,
+    vendor: str | None = None,
 ) -> tuple[str | None, str | None]:
     tokens, err = refresh_google_vendor_tokens_if_needed(
-        client, org_id, connector_id, settings, environment_name=environment_name
+        client, org_id, connector_id, settings, environment_name=environment_name, vendor=vendor
     )
     if err or not tokens:
         return None, err or "OAuth not completed"
@@ -368,7 +376,7 @@ def google_vendor_connection_auth_status(
         return "auth_expired"
     if validate_remote:
         token, err = ensure_google_vendor_session(
-            client, org_id, connector_id, settings, environment_name=env
+            client, org_id, connector_id, settings, environment_name=env, vendor=vendor
         )
         if err or not token:
             # Inventory vs execute: a live refresh/session failure is not the
