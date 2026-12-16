@@ -25,3 +25,9 @@ First-failure remediation is restricted to test fidelity and qualification cover
 - Remove the ten-failure cap so every selected test is attempted. Do not change product behavior, remove tests, allow skips, activate features or apply production migrations.
 
 These fixture corrections are hypotheses until the second isolated run completes. Full migration-chain rehearsal (not only selected migration SQL), signed-in acceptance, consolidated regression and independent M1 certification remain required. Freeze further autonomy changes.
+
+## Consolidated replay gate
+
+Static inventory: 355 nonempty SQL files, 355 distinct valid versions; 41 added relative to main 3e489a3d709c3dd3b9482183b60c6b322bc3af8d, no historical SQL modifications in that comparison. Static validation is not SQL execution.
+
+Register a separate migration-only mode of the existing disposable MSP qualification (pinned CLI 2.121.0 and Docker 28.5.1, explicit checkpoint ref). It reuses the historical prerequisite transactions, compares every staged SQL file byte for byte, checks the entire resulting migration ledger for missing/extra/duplicate versions, verifies prerequisite access/RLS, then exits before local auth or provider fixtures. No production credentials, remote project, or deployment. Separate job records candidate tree and inventory; bootstrap prerequisites mean this is not a proof of raw empty-schema replay or production migration history parity.

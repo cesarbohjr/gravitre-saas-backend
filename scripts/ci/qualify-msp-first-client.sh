@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 test "${RUNNER_ENVIRONMENT:?}" = github-hosted
-test "${GITHUB_REF:?}" = refs/heads/development
+if [[ ${M1_MIGRATION_ONLY:-} == 1 ]]; then
+  test "${GITHUB_REF:?}" = refs/heads/checkpoint/m1-development-reconciliation-20261216
+else
+  test "${GITHUB_REF:?}" = refs/heads/development
+fi
 test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
 git show -s --format='source %H tree %T'
 test "$(docker version --format '{{.Server.Version}}')" = 28.5.1
@@ -403,6 +407,13 @@ COMMIT;
 SQL
   echo 'Final billing and prerequisite access verification failed'
   exit 1
+fi
+# M1 requires the complete byte-identical migration inventory and final
+# prerequisite access checks, not customer data, sign-in or provider calls.
+# The existing EXIT trap stops the disposable stack in this mode.
+if [[ ${M1_MIGRATION_ONLY:-} == 1 ]]; then
+  echo "M1 isolated migration replay: PASS (all tracked migrations and final prerequisite access)"
+  exit 0
 fi
 install -d -m 700 "$d/config"
 "$cli" status -o env 2>/dev/null | python -c 'import json,sys; keys={"DB_URL","API_URL","SERVICE_ROLE_KEY","ANON_KEY","JWT_SECRET"}; vals=dict(s.strip().split("=",1) for s in sys.stdin if "=" in s); print(json.dumps({k:vals[k].strip(chr(34)) for k in keys}))' > "$d/config/local.json"
