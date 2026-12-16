@@ -1,0 +1,64 @@
+name: M1 isolated source census regression
+on:
+  push:
+    branches: ['checkpoint/m1-unified-focused-qa-20261216']
+    paths: ['.github/workflows/m1-revenue-census-focused.yml']
+permissions:
+  contents: read
+jobs:
+  source-census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      M1_CANDIDATE: 71263ae8b5111f82c9e21c4377b9841df070569b
+      M1_TREE: 3b97eb5bbdafbb14144d60fe65fde0fc751ff819
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Verify pin and install test requirements
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git -C candidate rev-parse HEAD^{tree})" = "$M1_TREE"
+          python -m venv "$RUNNER_TEMP/revenue-env"
+          "$RUNNER_TEMP/revenue-env/bin/pip" install -q -r candidate/backend/requirements-dev.txt 'livekit==1.2.0'
+      - name: Execute source research contract regressions without network
+        working-directory: candidate/backend
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/revenue-out"
+          rc=0
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/revenue-out" PATH="$RUNNER_TEMP/revenue-env/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/revenue-env/bin/python" -m pytest -o addopts= -p no:cacheprovider -q --tb=short --junitxml="$RUNNER_TEMP/revenue-out/result.xml" tests/services/test_objective_governed_research.py tests/services/test_objective_research_evidence.py tests/services/test_objective_research_confirmation.py tests/services/test_objective_research_lifecycle.py tests/services/test_objective_research_continuation.py >"$RUNNER_TEMP/revenue-private.log" 2>&1 || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/revenue-exit"
+      - name: Export exact results without private logs
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, xml.etree.ElementTree as ET
+          t=pathlib.Path(os.environ["RUNNER_TEMP"])
+          f=t/"revenue-out/result.xml"
+          cases=list(ET.parse(f).iter("testcase")) if f.exists() else []
+          bad=[c.get("name") for c in cases if any(c.find(k) is not None for k in ("error","failure","skipped"))]
+          classes={c.get("classname","").split(".")[-2] if c.get("classname","").split(".")[-1].endswith("Tests") else c.get("classname","").split(".")[-1] for c in cases}
+          expected={"test_objective_governed_research","test_objective_research_evidence","test_objective_research_confirmation","test_objective_research_lifecycle","test_objective_research_continuation"}
+          modules={m for m in expected if any(m in c.get("classname","").split(".") for c in cases)}
+          rc=(t/"revenue-exit").read_text().strip() if (t/"revenue-exit").exists() else None
+          passed=rc=="0" and bool(cases) and not bad and modules==expected
+          result=dict(candidate=os.environ["M1_CANDIDATE"],tree=os.environ["M1_TREE"],passed=passed,count=len(cases),nonpassing=bad,modules=sorted(modules),exit=rc,m1_certified=False)
+          (t/"revenue-result.json").write_text(json.dumps(result,sort_keys=True))
+          print(json.dumps(result))
+          raise SystemExit(not passed)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-revenue-census-regression
+          path: ${{ runner.temp }}/revenue-result.json
+          if-no-files-found: error
+          retention-days: 7
