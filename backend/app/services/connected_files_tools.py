@@ -70,7 +70,7 @@ def _google_drive_session(ctx: ToolContext, params: dict[str, Any]) -> tuple[str
     cid = str(conn["id"])
     enforce_rate_limit(ctx.client, ctx.org_id, "google_drive", "google_drive", cid)
     token, err = ensure_google_vendor_session(
-        ctx.client, ctx.org_id, cid, ctx.settings, environment_name=ctx.environment_name
+        ctx.client, ctx.org_id, cid, ctx.settings, environment_name=ctx.environment_name, vendor="google_drive"
     )
     if not token:
         raise ToolAuthExpiredError(err or "Google Drive OAuth not connected")
