@@ -30,7 +30,7 @@ jobs:
           test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
           test -x "$(pg_config --bindir)/initdb"
           python -m venv "$RUNNER_TEMP/m1-core-venv"
-          "$RUNNER_TEMP/m1-core-venv/bin/python" -m pip install -q -r backend/requirements.txt 'psycopg[binary]==3.2.9' 'pytest==8.4.2'
+          "$RUNNER_TEMP/m1-core-venv/bin/python" -m pip install --no-cache-dir --retries 2 -r backend/requirements.txt 'psycopg[binary]==3.2.9' 'pytest==8.4.2'
       - name: Measure and replan through PostgreSQL with providers isolated
         working-directory: backend
         run: |
