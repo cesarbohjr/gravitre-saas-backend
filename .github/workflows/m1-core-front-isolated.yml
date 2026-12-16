@@ -9,8 +9,8 @@ concurrency:
   group: m1-core-front-isolated
   cancel-in-progress: false
 env:
-  M1_CANDIDATE: 0d1ae593733cc3830e985328fbb17f736a145e8d
-  M1_TREE: 5f2c6b1c3696c46b2a637f1a04edc32e7044c548
+  M1_CANDIDATE: 90c36a1df24a4a6b94956afe40bebd56655deba1
+  M1_TREE: d1bc739bf1ae9ddc2b4764dbceb451f1dd1cc1e1
 jobs:
   core-postgres:
     runs-on: ubuntu-24.04
@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          sudo unshare --net -- runuser -u "$(id -un)" -- env -i \
+          sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- "${@:2}"' _ "$(id -un)" env -i \
             HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/m1-core-venv/bin:/usr/bin:/bin" \
             GRAVITRE_PG_BIN="$(pg_config --bindir)" PYTHONPATH=. PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
             "$RUNNER_TEMP/m1-core-venv/bin/python" -m pytest -o addopts= -q \

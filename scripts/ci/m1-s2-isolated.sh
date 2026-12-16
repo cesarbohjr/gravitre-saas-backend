@@ -293,7 +293,15 @@ for slot in (1,2,3,4,5):
             value=marker.read(64)
     except (OSError,UnicodeError):
         value=""
-    slots.append({"slot":slot,"preapproval_checkpoint_written":preapproval,
+    try:
+        with (base/f"history-measurement-proof-{slot}.json").open() as marker:
+            measurement=json.loads(marker.read(4096))
+    except (OSError,ValueError):
+        measurement={}
+    required=("product_ticks_completed","independent_provider_read","same_action_and_receipt",
+              "original_recommendation_readback","no_duplicate_credit","no_provider_writes")
+    measurement_checks={k:measurement.get(k) is True for k in required} if isinstance(measurement,dict) and measurement else {}
+    slots.append({"slot":slot,"measurement_checks":measurement_checks,"preapproval_checkpoint_written":preapproval,
                   "last_stage_entered":value if value in stages else None,
                   "verified": value=="verified" and preapproval})
 try:

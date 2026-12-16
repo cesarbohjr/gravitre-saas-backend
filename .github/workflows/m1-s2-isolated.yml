@@ -14,10 +14,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 84cf95cf2627e9a20445de7d711b01fbd247c5b2
-      M1_TREE: a797a1a2b1f75a9a4ded18e28c63ae7abd3e076a
+      M1_CANDIDATE: 90c36a1df24a4a6b94956afe40bebd56655deba1
+      M1_TREE: d1bc739bf1ae9ddc2b4764dbceb451f1dd1cc1e1
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
-      S2_BOOTSTRAP: 84cf95cf2627e9a20445de7d711b01fbd247c5b2
+      S2_BOOTSTRAP: 90c36a1df24a4a6b94956afe40bebd56655deba1
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

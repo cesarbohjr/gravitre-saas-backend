@@ -41,6 +41,8 @@ def prepare(driver, *, limit=2):
     matched=P_RESULT.get("measurement") or {}
     required=("product_ticks_completed","independent_provider_read","same_action_and_receipt",
               "original_recommendation_readback","no_duplicate_credit","no_provider_writes")
+    with open(os.path.join(os.environ["HOME"],f"history-measurement-proof-{HISTORY_SLOT}.json"),"x") as stream:
+        json.dump({k: matched.get(k) is True for k in required},stream)
     if not all(matched.get(k) is True for k in required):
         raise RuntimeError("historic outcome proof failed")
     if HISTORY_SLOT == 5:

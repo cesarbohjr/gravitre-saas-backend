@@ -12,12 +12,10 @@ case "$scenario" in clean|restart_reinstall) ;; *) exit 2 ;; esac
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
 test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
 boot_sha=$(git -C "$bootstrap" rev-parse HEAD)
-test "$boot_sha" = bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
-git -C "$bootstrap" switch --quiet -c development
-boot_ref=$(git -C "$bootstrap" symbolic-ref HEAD)
-test "$boot_ref" = refs/heads/development
-test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = ee0861906ef72bcb18fc48554295400c91f7511d
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 87c03ff4903a1ef0320db06f383e0946608c321d
+test "$boot_sha" = "$M1_CANDIDATE"
+test "$(git -C "$bootstrap" rev-parse HEAD^{tree})" = "$M1_TREE"
+test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = f30415a27aabe975b55d6dfaf4029280b4283d3b
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = f30415a27aabe975b55d6dfaf4029280b4283d3b
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
 state="$scratch/bootstrap-state"
@@ -33,9 +31,8 @@ cleanup() {
 }
 trap cleanup EXIT
 chmod 755 "$scratch"
-# These values are the actual checked-out development branch and commit, not
-# the signed-in candidate. The original bootstrap guard remains unchanged.
-(cd "$bootstrap" && GITHUB_REF="$boot_ref" GITHUB_SHA="$boot_sha" MSP_BOOTSTRAP_ONLY=1 \
+# Registered source gate verifies the exact product and tree on the real runner ref.
+(cd "$bootstrap" && MSP_QUALIFICATION_CANDIDATE="$M1_CANDIDATE" MSP_QUALIFICATION_TREE="$M1_TREE" MSP_BOOTSTRAP_ONLY=1 \
     MSP_BOOTSTRAP_STATE="$state" bash scripts/ci/qualify-msp-first-client.sh)
 handoff_stack=$(cat "$state")
 [[ "$handoff_stack" =~ ^/tmp/msp-qualification\.[[:alnum:]]+$ ]]
@@ -47,28 +44,13 @@ install -d "$scratch/schema"
 git -C "$candidate" archive HEAD supabase/migrations | tar xf - -C "$scratch/schema"
 python - "$scratch/schema/supabase/migrations" "$stack/stack/supabase/migrations" <<'PY_SCHEMA'
 from pathlib import Path
-import shutil
 import sys
 candidate, local = map(Path, sys.argv[1:])
-old = {p.name: p for p in local.glob("*.sql")}
-new = {p.name: p for p in candidate.glob("*.sql")}
-additions = {
-    "20261212110000_objective_actioned_observed_recommendation.sql",
-    "20261213130000_workflow_steps_service_role_writes.sql",
-    "20261214040000_write_receipt_verified_create_record.sql",
-    "20261214140000_objective_continuation_unique_active.sql",
-    "20261215031000_nexus_exact_scope_state_reader.sql",
-    "20261215182000_nexus_policy_default_receipt_lineage.sql",
-}
-if (set(new) - set(old) != additions or set(old) - set(new)
-        or any(new[key].read_bytes() != file.read_bytes() for key, file in old.items())
-        or min(additions) <= max(old)):
-    raise SystemExit("Unexpected disposable migration suffix")
-for key in sorted(additions):
-    shutil.copyfile(new[key], local / key)
+expected = {p.name: p.read_bytes() for p in candidate.glob("*.sql")}
+actual = {p.name: p.read_bytes() for p in local.glob("*.sql")}
+if actual != expected or len(expected) != 357:
+    raise SystemExit("Exact S1 disposable migration inventory or bytes mismatch")
 PY_SCHEMA
-(cd "$stack/stack" && "$stack/bin/supabase" migration up --local) >"$scratch/private-migrations.log" 2>&1 || {
-    echo 'STOP: exact S1 disposable migration suffix failed'; exit 2; }
 docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
     psql -XqAtw -h /var/run/postgresql -U postgres -d postgres -v ON_ERROR_STOP=1 \
     -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version COLLATE "C"' \
