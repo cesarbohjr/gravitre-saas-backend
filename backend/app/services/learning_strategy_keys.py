@@ -49,6 +49,24 @@ def _domain_parts(classification: dict[str, Any] | None, department: str | None 
     return industry, dept, subdomain, task
 
 
+# Only delivered evidence can receive route-level learning attribution.
+# Ineligible, unavailable and malformed result statuses are not evidence.
+_CONTRIBUTING_STATUSES = frozenset({"ok", "available", "correlational_fallback"})
+
+
+def enrichment_contributed(value: Any) -> bool:
+    """Reject failure/fallback stubs while retaining legacy delivered payloads."""
+    if not value:
+        return False
+    if isinstance(value, dict):
+        if value.get("used_fallback") is True:
+            return False
+        if "status" in value:
+            status = value.get("status")
+            return isinstance(status, str) and status in _CONTRIBUTING_STATUSES
+    return True
+
+
 def build_route_strategy_key(
     model_selection: dict[str, Any] | None,
     classification: dict[str, Any] | None,
@@ -62,10 +80,10 @@ def build_route_strategy_key(
     else:
         model_part = f"llm:{selection.get('llm_tier') or selection.get('fallback') or 'standard'}"
     intent = str(cls.get("intent") or "unknown")
-    graph = "graph" if enrich.get("graph") else "no_graph"
-    prediction = "pred" if enrich.get("prediction") else "no_pred"
-    causal = "causal" if enrich.get("causal") else "no_causal"
-    web = "web" if enrich.get("web") else "no_web"
+    graph = "graph" if enrichment_contributed(enrich.get("graph")) else "no_graph"
+    prediction = "pred" if enrichment_contributed(enrich.get("prediction")) else "no_pred"
+    causal = "causal" if enrichment_contributed(enrich.get("causal")) else "no_causal"
+    web = "web" if enrichment_contributed(enrich.get("web")) else "no_web"
     domain_suffix = ""
     if domain_segment_active(cls):
         industry, dept, subdomain, _task = _domain_parts(cls)
