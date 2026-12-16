@@ -123,13 +123,25 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
             if len(history) != CASE_LIMIT or not history[1]["independent_read"]:
                 raise RuntimeError("completed history required before fifth action")
             historical_client=ns["_svc"]()
-            retire=(historical_client.table("goals").update({"status":"completed"})
-                    .eq("id",initial_goal).eq("org_id",requester_org)
-                    .eq("status","active").eq("category","objective")
-                    .contains("success_metrics",{"contract":{"environmentId":qualification_environment_id,
-                                                            "metricKey":"opportunities_created"}})
-                    .execute().data or [])
-            if len(retire)!=1 or retire[0].get("id")!=initial_goal or retire[0].get("status")!="completed":
+            def stored_fixture_goal():
+                return (historical_client.table("goals").select("id,org_id,category,status,success_metrics")
+                        .eq("id",initial_goal).eq("org_id",requester_org)
+                        .eq("category","objective").limit(2).execute().data or [])
+            found=stored_fixture_goal()
+            contract=((found[0].get("success_metrics") or {}).get("contract") or {}) if len(found)==1 else {}
+            guards={"goal_found":len(found)==1,
+                    "goal_scope":contract.get("environmentId")==qualification_environment_id
+                    and contract.get("metricKey")=="opportunities_created"}
+            if guards["goal_scope"] and found[0].get("status")=="active":
+                historical_client.table("goals").update({"status":"completed"}).eq("id",initial_goal) \
+                    .eq("org_id",requester_org).eq("category","objective").eq("status","active") \
+                    .eq("success_metrics->contract->>environmentId",qualification_environment_id) \
+                    .eq("success_metrics->contract->>metricKey","opportunities_created").execute()
+            after=stored_fixture_goal()
+            guards["period_slot_released"]=(len(after)==1 and after[0].get("status") in ("completed","cancelled"))
+            with open(os.path.join(os.environ["HOME"],"fifth-history-transition.json"),"x") as marker:
+                json.dump(guards,marker)
+            if not all(guards.values()):
                 raise RuntimeError("historical fixture Goal could not release its period")
         fixture_input=nullcontext(original[:2]) if fifth else historical_input(state,slot)
         with fixture_input as (contact,meeting):
@@ -183,13 +195,17 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                         raise RuntimeError("historical Goal metric or period did not match")
                 ns=dict(globals(),HISTORY_SLOT=slot,_note_stage=_note_stage,
                         _observe_submission=_observe_submission,_HandoffCheckpoint=_HandoffCheckpoint)
+                if slot in (1,5):
+                    # This opportunity diagnostic uses the counted opportunity metric.
+                    # The registered sales prompt is exercised by its own S2 runner.
+                    ns["STATEMENT"]="Increase opportunities next month"
                 if slot==2:
                     from prepare_serial_driver import duplicate_scope_refused
                     # Test the policy, don't replace it: a second active Goal for the
                     # exact same workspace, metric and period must still be refused.
                     before_conflict=len(state.snapshot()["writes"])
                     duplicate=http.post("/api/goals/objectives",headers=requester,
-                        json={"statement":STATEMENT,"continuation":"unattended"})
+                        json={"statement":"Increase opportunities next month","continuation":"unattended"})
                     try:
                         duplicate_body=duplicate.json()
                     except ValueError:

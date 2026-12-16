@@ -400,6 +400,13 @@ planner=dict(exact_scope=ledger.get("exact_scope") is True,exact_coexistence=led
 checks["five_verified_results_reach_same_planner_ledger"]=planner["exact_scope"] and planner["exact_coexistence"] and planner["runtime_decided_samples"]==5
 checks["usable_ranking_control_exists"]=planner["comparable_rival"]=="equal_tier_rival_ranked_ahead"
 try:
+    with (base/"fifth-history-transition.json").open() as marker:
+        historical_transition=json.loads(marker.read(1024))
+except (OSError,ValueError):
+    historical_transition={}
+for key in ("goal_found", "goal_scope", "period_slot_released"):
+    checks[f"fifth_history_{key}"]=isinstance(historical_transition,dict) and historical_transition.get(key) is True
+try:
     with (base/"fifth-outcome-proof.json").open() as marker:
         causal=json.loads(marker.read(4096))
 except (OSError,ValueError):

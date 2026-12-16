@@ -40,7 +40,7 @@ jobs:
             HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/m1-core-venv/bin:/usr/bin:/bin" \
             GRAVITRE_PG_BIN="$(pg_config --bindir)" PYTHONPATH=. PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
             "$RUNNER_TEMP/m1-core-venv/bin/python" -m pytest -o addopts= -q \
-            --junitxml="$RUNNER_TEMP/private-m1-core.xml" \
+            --tb=short --junitxml="$RUNNER_TEMP/private-m1-core.xml" \
             tests/db/test_nexus_decision_genome_chain_pg.py \
             tests/db/test_objective_continuation_scope_pg.py \
             >"$RUNNER_TEMP/private-m1-core.log" 2>&1 || status=$?
@@ -66,6 +66,17 @@ jobs:
                     "tests": len(cases), "required": {name: grades.get(name, "not_run") for name in sorted(required)},
                     "non_passing": {key: value for key, value in grades.items() if value != "pass"},
                     "pytest_exit": int(sys.argv[1]), "passed": passed, "m1_certified": False}
+          if report.exists():
+              public_diagnostics={}
+              for case in cases:
+                  failure=case.find("failure")
+                  if failure is None or case.get("name") not in required | {"test_separate_fifth_success_is_credited_once_and_changes_later_plan"}:
+                      continue
+                  public_diagnostics[case.get("name")]=[
+                      line.strip()[:230] for line in (failure.text or "").splitlines()
+                      if line.strip().startswith(("E   assert", "E   AssertionError", "E   RuntimeError", "E   TypeError", "tests/db/test_nexus_decision_genome_chain_pg.py:"))
+                  ][:8]
+              result["diagnostics"]=public_diagnostics
           (run / "m1-core-result.json").write_text(json.dumps(result, sort_keys=True))
           print(json.dumps(result, sort_keys=True))
           raise SystemExit(0 if passed else 1)

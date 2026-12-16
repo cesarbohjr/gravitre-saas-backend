@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: m1-isolated-signed-in
+  group: m1-crm-ranking-isolated
   cancel-in-progress: false
 jobs:
   signed-in-s2:
@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      M1_CANDIDATE: 1de25cd1552c24104b41db650bf4e2c162de6042
-      M1_TREE: ba4312c4045b2e5e538201a740e51a597829c709
+      M1_CANDIDATE: dadb0d732d244d9a6093fd06b2b4d123232f4e4f
+      M1_TREE: 0462b1847cba82f8b0cada8d850f13a449322f89
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
       S2_BOOTSTRAP: bcddf2657195fb84cfb9c113b1d7c4415d1c2c0e
     steps:
