@@ -43,7 +43,7 @@ diag=read("diagnostic.json").get("exception_class")
 print(json.dumps(dict(scenario="explicit-confirmed-opportunity-target",arm=arm,checkout=product,tree=tree,guards=guard,recovery=recovery,measurement=measurement,
     adaptation=adaptation,mechanics_pass=mechanics,adaptive_observed=adaptive,
     recovery_diagnostics={k:v for k,v in (r.get("diagnostics") or {}).items() if k in {"canonical_step_indices","step_rows","post_write_rows","receipt_readback_rows"} and type(v) in (int,bool)},
-    target_diagnostics=booleans(a,("target_established","definition_confirmed","dated_window_present")),
+    target_diagnostics=booleans(a,("target_established","definition_confirmed","dated_window_present","source_business_date_present","terminal_revision_saved","terminal_replay_identical")),
     terminal_status=r.get("terminal_status") if r.get("terminal_status") in ("completed","failed","partial_success") else None,
     terminal_reason_digest=r.get("terminal_reason_digest") if isinstance(r.get("terminal_reason_digest"),str) and len(r["terminal_reason_digest"])==64 else None,
     diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError","ValueError","APIError","ImportError","AttributeError"} else None,
