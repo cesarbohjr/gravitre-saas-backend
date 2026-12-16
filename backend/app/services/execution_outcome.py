@@ -848,6 +848,61 @@ def _run_already_finalized(client: Any, event: ExecutionOutcomeEvent) -> bool:
         return False
 
 
+_DURABLE_FANOUT_CHANNELS = (
+    "run_persisted", "audit_written", "notification_emitted", "learning_recorded",
+)
+
+
+def _load_fanout_receipt(client: Any, event: ExecutionOutcomeEvent) -> dict[str, Any]:
+    """Read only this tenant/run/status's versioned delivery acknowledgements."""
+    if not event.persist_run or not event.run_id:
+        return {}
+    try:
+        rows = (client.table("workflow_runs").select("status, parameters")
+                .eq("id", event.run_id).eq("org_id", event.org_id).limit(1).execute()).data
+        row = rows[0] if isinstance(rows, list) and rows else {}
+        params = safe_normalize_stored_dict(row, key="parameters")
+        receipt = safe_normalize_stored_dict(params, key="outcome_fanout")
+        if (row.get("status") == event.status
+                and params.get("outcome_fanout_version") == 1
+                and receipt.get("status") == event.status):
+            return receipt
+        if is_terminal_run_status(row.get("status")):
+            return {"stored_terminal_status": row["status"]}
+    except Exception:  # noqa: BLE001 — no acknowledgement is inferred on read failure
+        pass
+    return {}
+
+
+def _checkpoint_fanout(
+    client: Any, event: ExecutionOutcomeEvent, fanout: dict[str, bool], *, finalize: bool = False,
+) -> bool:
+    """Checkpoint successful channels for a later retry; never invoke a provider.
+
+    These are restart receipts, not a concurrent exactly-once claim. Consumers
+    still need idempotency across a crash between a side effect and its receipt.
+    """
+    if not event.persist_run or not event.run_id or not fanout["run_persisted"]:
+        return False
+    receipt = {name: fanout.get(name) is True for name in _DURABLE_FANOUT_CHANNELS}
+    try:
+        from app.workflows.repository import checkpoint_outcome_fanout
+
+        result = checkpoint_outcome_fanout(
+            client, event.run_id, org_id=event.org_id, status=event.status,
+            receipt=receipt, finalize=finalize, actor_required=bool(event.actor_id),
+        )
+        if not result["accepted"]:
+            return False
+        for name in _DURABLE_FANOUT_CHANNELS:
+            fanout[name] = result["receipt"][name]
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("execution_outcome_checkpoint_failed run_id=%s error=%s",
+                       event.run_id, type(exc).__name__)
+        return False
+
+
 def finalize_execution_outcome(
     client: Any,
     event: ExecutionOutcomeEvent | None = None,
