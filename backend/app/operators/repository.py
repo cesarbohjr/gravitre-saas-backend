@@ -16,7 +16,7 @@ def list_operators(client: Client, org_id: str) -> list[dict]:
         .select(
             "id, org_id, name, description, status, system_prompt, allowed_environments, "
             "requires_admin, requires_approval, approval_roles, role, capabilities, config, "
-            "execution_mode, auto_execute_trusted_scopes, "
+            "execution_mode, auto_execute_trusted_scopes, auto_run_max_actions_per_day, auto_run_max_tokens_per_day, auto_run_max_spend_usd_per_day, "
             "active_version_id, environment_id, total_runs, success_rate, avg_duration, icon, avatar_color, avatar_url, "
             "created_at, updated_at"
         )
@@ -34,7 +34,7 @@ def get_operator(client: Client, org_id: str, operator_id: str) -> dict | None:
         .select(
             "id, org_id, name, description, status, system_prompt, allowed_environments, "
             "requires_admin, requires_approval, approval_roles, role, capabilities, config, "
-            "execution_mode, auto_execute_trusted_scopes, "
+            "execution_mode, auto_execute_trusted_scopes, auto_run_max_actions_per_day, auto_run_max_tokens_per_day, auto_run_max_spend_usd_per_day, "
             "active_version_id, environment_id, total_runs, success_rate, avg_duration, icon, avatar_color, avatar_url, "
             "created_at, updated_at"
         )
@@ -644,6 +644,52 @@ def create_operator_action(
     if not r.data:
         raise RuntimeError("operator_actions insert returned no row")
     return dict(r.data[0])
+
+
+class OperatorStepAlreadyClaimed(RuntimeError):
+    """A plan step already has an execution receipt; never replay blindly."""
+
+
+def claim_operator_action(client: Client, *, org_id: str, operator_id: str, session_id: str,
+                          plan_id: str, operator_version_id: str, step_id: str,
+                          action_type: str, created_by: str) -> dict:
+    """One durable dispatch claim shared by automatic and confirmed execution.
+
+    Recognize historical actions and use the existing primary key as the
+    concurrency fence. An ambiguous insert is never permission to dispatch.
+    """
+    from uuid import NAMESPACE_URL, uuid5
+
+    prior = (client.table("operator_actions").select("id").eq("org_id", org_id)
+             .eq("plan_id", plan_id).eq("step_id", step_id).limit(1).execute().data)
+    if not isinstance(prior, list):
+        raise RuntimeError("Operator action history unavailable")
+    if prior:
+        raise OperatorStepAlreadyClaimed("Plan step already has an execution receipt")
+    action_id = str(uuid5(NAMESPACE_URL, f"gravitre:operator-step:v1:{org_id}:{plan_id}:{step_id}"))
+    row = {"id": action_id, "org_id": org_id, "operator_id": operator_id, "session_id": session_id,
+           "plan_id": plan_id, "operator_version_id": operator_version_id, "step_id": step_id,
+           "action_type": action_type, "created_by": created_by, "status": "requested", "workflow_run_id": None}
+    try:
+        data = client.table("operator_actions").insert(row).execute().data
+    except Exception as exc:
+        if (getattr(exc, "code", None) or getattr(exc, "sqlstate", None)) == "23505":
+            raise OperatorStepAlreadyClaimed("Plan step already claimed") from exc
+        raise
+    if not isinstance(data, list) or len(data) != 1 or any(data[0].get(k) != v for k, v in row.items()):
+        raise RuntimeError("Operator dispatch claim not acknowledged")
+    return data[0]
+
+
+def finalize_operator_action(client: Client, claim: dict, *, status: str, workflow_run_id: str | None) -> dict:
+    """Attach outcome to the existing dispatch receipt, never insert another."""
+    data = (client.table("operator_actions").update({"status": status, "workflow_run_id": workflow_run_id})
+            .eq("id", claim["id"]).eq("org_id", claim["org_id"]).eq("operator_id", claim["operator_id"])
+            .eq("plan_id", claim["plan_id"]).eq("step_id", claim["step_id"]).eq("status", "requested")
+            .execute().data or [])
+    if len(data) != 1:
+        raise RuntimeError("Operator dispatch outcome requires reconciliation")
+    return data[0]
 
 
 def list_operator_links(

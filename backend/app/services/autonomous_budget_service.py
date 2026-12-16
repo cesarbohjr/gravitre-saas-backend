@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
+from math import isfinite
 from typing import Any, Literal
 
 from app.workflows.audit import write_audit_event
@@ -38,6 +40,12 @@ class AutonomousBudgetExceededError(Exception):
         )
 
 
+class AutonomousBudgetUnavailableError(RuntimeError):
+    """An unreadable, invalid or contended budget must never grant execution."""
+
+    code = "AUTONOMOUS_BUDGET_UNAVAILABLE"
+
+
 def _utc_today() -> date:
     return datetime.now(timezone.utc).date()
 
@@ -52,18 +60,24 @@ def _org_settings(client: Any, org_id: str) -> dict[str, Any]:
         .data
     )
     if not row:
-        return {}
+        raise AutonomousBudgetUnavailableError("Organization budget settings are unavailable")
     settings = row[0].get("settings")
-    return settings if isinstance(settings, dict) else {}
+    if settings is not None and not isinstance(settings, dict):
+        raise AutonomousBudgetUnavailableError("Invalid organization budget settings")
+    return settings or {}
 
 
 def get_org_autonomous_budget_defaults(client: Any, org_id: str) -> dict[str, float | None]:
     enterprise = _org_settings(client, org_id).get("enterprise")
-    if not isinstance(enterprise, dict):
-        return {"maxActionsPerDay": None, "maxTokensPerDay": None, "maxSpendUsdPerDay": None}
+    if enterprise is not None and not isinstance(enterprise, dict):
+        raise AutonomousBudgetUnavailableError("Invalid enterprise budget settings")
+    if enterprise is None:
+        enterprise = {}
     raw = enterprise.get("autonomousRunBudgets")
-    if not isinstance(raw, dict):
-        return {"maxActionsPerDay": None, "maxTokensPerDay": None, "maxSpendUsdPerDay": None}
+    if raw is not None and not isinstance(raw, dict):
+        raise AutonomousBudgetUnavailableError("Invalid autonomous budget defaults")
+    if raw is None:
+        raw = {}
     return {
         "maxActionsPerDay": _optional_int(raw.get("maxActionsPerDay")),
         "maxTokensPerDay": _optional_int(raw.get("maxTokensPerDay")),
@@ -75,20 +89,28 @@ def _optional_int(value: Any) -> int | None:
     if value is None or value == "":
         return None
     try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed >= 0 else None
+        if isinstance(value, bool):
+            raise ValueError
+        parsed = Decimal(str(value))
+        if not parsed.is_finite() or parsed < 0 or parsed != parsed.to_integral_value() or parsed > 2147483647:
+            raise ValueError
+        return int(parsed)
+    except (TypeError, ValueError, InvalidOperation, OverflowError) as exc:
+        raise AutonomousBudgetUnavailableError("Invalid integer budget limit") from exc
 
 
 def _optional_float(value: Any) -> float | None:
     if value is None or value == "":
         return None
     try:
+        if isinstance(value, bool):
+            raise ValueError
         parsed = float(value)
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed >= 0 else None
+        if not isfinite(parsed) or parsed < 0:
+            raise ValueError
+        return parsed
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise AutonomousBudgetUnavailableError("Invalid spend budget limit") from exc
 
 
 def get_effective_budgets(client: Any, org_id: str, operator: dict[str, Any]) -> dict[str, int | float | None]:
@@ -138,7 +160,7 @@ def get_daily_usage(
 def _would_exceed(limit: int | float | None, used: float, projected: float) -> bool:
     if limit is None:
         return False
-    return used + projected > float(limit)
+    return Decimal(str(used)) + Decimal(str(projected)) > Decimal(str(limit))
 
 
 def check_autonomous_budget(
@@ -178,33 +200,127 @@ def check_autonomous_budget(
         )
 
 
-def record_autonomous_usage(
-    client: Any,
-    org_id: str,
-    operator_id: str,
-    *,
-    actions: int = 0,
-    tokens: int = 0,
-    spend_usd: float = 0.0,
-    usage_date: date | None = None,
-) -> None:
-    if actions <= 0 and tokens <= 0 and spend_usd <= 0:
+_USAGE_TABLE = "operator_autonomous_usage_daily"
+_MAX_CAS_ATTEMPTS = 12
+_CURRENCY_QUANTUM = Decimal("0.0001")
+
+
+def _spend_units(value: Any) -> Decimal:
+    try:
+        amount = Decimal(str(value))
+        if not amount.is_finite() or amount < 0:
+            raise ValueError
+        return amount.quantize(_CURRENCY_QUANTUM, rounding=ROUND_CEILING)
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise AutonomousBudgetUnavailableError("Invalid spend usage") from exc
+
+
+def _increments(actions: Any, tokens: Any, spend_usd: Any) -> tuple[int, int, Decimal]:
+    a = _optional_int(actions)
+    t = _optional_int(tokens)
+    if a is None or t is None:
+        raise AutonomousBudgetUnavailableError("Missing usage increment")
+    return a, t, _spend_units(spend_usd)
+
+
+def _charge_usage(client: Any, org_id: str, operator_id: str, *, actions: int,
+                  tokens: int, spend_usd: float, usage_date: date, enforce: bool) -> None:
+    """Atomically claim quota using the existing tenant/day unique row.
+
+    A duplicate initial insert or a lost compare-and-set is retried; an
+    ambiguous transport response is never retried because it may have charged
+    quota. No process-local lock or last-writer-wins upsert is authoritative.
+    """
+    da, dt, ds = _increments(actions, tokens, spend_usd)
+    if not (da or dt or ds):
         return
-    day = usage_date or _utc_today()
-    existing = get_daily_usage(client, org_id, operator_id, usage_date=day)
-    payload = {
-        "org_id": org_id,
-        "operator_id": operator_id,
-        "usage_date": day.isoformat(),
-        "action_count": int(existing["actions"]) + max(actions, 0),
-        "token_count": int(existing["tokens"]) + max(tokens, 0),
-        "spend_usd": round(existing["spendUsd"] + max(spend_usd, 0.0), 4),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    client.table("operator_autonomous_usage_daily").upsert(
-        payload,
-        on_conflict="org_id,operator_id,usage_date",
-    ).execute()
+    scope = {"org_id": org_id, "operator_id": operator_id, "usage_date": usage_date.isoformat()}
+
+    def scoped(query):
+        for field, value in scope.items():
+            query = query.eq(field, value)
+        return query
+
+    for _ in range(_MAX_CAS_ATTEMPTS):
+        rows = scoped(client.table(_USAGE_TABLE).select("*")).limit(2).execute().data
+        if not isinstance(rows, list) or len(rows) > 1:
+            raise AutonomousBudgetUnavailableError("Invalid budget ledger response")
+        old = rows[0] if rows else None
+        if old is not None and (
+            any(str(old.get(k)) != str(v) for k, v in scope.items()) or not old.get("id")
+        ):
+            raise AutonomousBudgetUnavailableError("Budget ledger scope mismatch")
+        a, t, spend = _increments(old["action_count"], old["token_count"], old["spend_usd"]) if old else (0, 0, Decimal(0))
+        if enforce:
+            # Re-read current operator policy on every contested attempt.
+            operator = load_budget_operator(client, org_id, operator_id)
+            if not is_autonomous_operator(operator):
+                raise AutonomousBudgetUnavailableError("Autonomous operator is not enabled")
+            limits = get_effective_budgets(client, org_id, operator)
+            for dimension, limit, used, delta in (
+                ("actions", limits["maxActionsPerDay"], a, da),
+                ("tokens", limits["maxTokensPerDay"], t, dt),
+                ("spend_usd", limits["maxSpendUsdPerDay"], spend, ds),
+            ):
+                if _would_exceed(limit, used, delta):
+                    raise AutonomousBudgetExceededError(dimension=dimension, limit=float(limit),
+                                                        used=float(used), operator_id=operator_id)
+        payload = {"action_count": a + da, "token_count": t + dt, "spend_usd": float(spend + ds),
+                   "updated_at": datetime.now(timezone.utc).isoformat()}
+        if old is None:
+            try:
+                written = client.table(_USAGE_TABLE).insert({**scope, **payload}).execute().data
+            except Exception as exc:
+                if (getattr(exc, "code", None) or getattr(exc, "sqlstate", None)) == "23505":
+                    continue
+                raise
+        else:
+            # Values, rather than a wall-clock timestamp, fence concurrent increments.
+            written = (scoped(client.table(_USAGE_TABLE).update(payload)).eq("id", old["id"])
+                       .eq("action_count", old["action_count"]).eq("token_count", old["token_count"])
+                       .eq("spend_usd", old["spend_usd"]).execute().data)
+            if written == []:
+                continue  # acknowledged no-op, another writer won
+        if (not isinstance(written, list) or len(written) != 1
+                or any(str(written[0].get(k)) != str(v) for k, v in scope.items())
+                or not written[0].get("id") or (old and written[0]["id"] != old["id"])
+                or _increments(written[0].get("action_count"), written[0].get("token_count"),
+                               written[0].get("spend_usd")) != (a + da, t + dt, spend + ds)):
+            raise AutonomousBudgetUnavailableError("Budget debit was not acknowledged")
+        return
+    raise AutonomousBudgetUnavailableError("Budget ledger is busy; execution deferred")
+
+
+def load_budget_operator(client: Any, org_id: str, operator_id: str) -> dict[str, Any]:
+    rows = (client.table("operators").select("*").eq("org_id", org_id).eq("id", operator_id)
+            .limit(2).execute().data or [])
+    if (len(rows) != 1 or str(rows[0].get("org_id")) != org_id
+            or str(rows[0].get("id")) != operator_id or rows[0].get("deleted_at")
+            or rows[0].get("status") != "active"):
+        raise AutonomousBudgetUnavailableError("Operator budget authority is unavailable")
+    return rows[0]
+
+
+def reserve_autonomous_usage(client: Any, org_id: str, operator_id: str, *,
+                             actions: int = 0, tokens: int = 0, spend_usd: float = 0.0) -> date:
+    day = _utc_today()
+    try:
+        _charge_usage(client, org_id, operator_id, actions=actions, tokens=tokens, spend_usd=spend_usd,
+                      usage_date=day, enforce=True)
+        return day
+    except (AutonomousBudgetExceededError, AutonomousBudgetUnavailableError):
+        raise
+    except Exception as exc:
+        raise AutonomousBudgetUnavailableError("Budget reservation could not be established") from exc
+
+
+def record_autonomous_usage(
+    client: Any, org_id: str, operator_id: str, *, actions: int = 0, tokens: int = 0,
+    spend_usd: float = 0.0, usage_date: date | None = None,
+) -> None:
+    """Atomically account for already incurred usage; never erase concurrent debits."""
+    _charge_usage(client, org_id, operator_id, actions=actions, tokens=tokens, spend_usd=spend_usd,
+                  usage_date=usage_date or _utc_today(), enforce=False)
 
 
 def enforce_autonomous_tool_budget(
@@ -213,25 +329,16 @@ def enforce_autonomous_tool_budget(
     operator_id: str,
     *,
     actor_id: str | None = None,
+    require_autonomous: bool = False,
 ) -> None:
-    """Check tool-call budget and record one action after the check passes."""
-    operator = (
-        client.table("operators")
-        .select("*")
-        .eq("org_id", org_id)
-        .eq("id", operator_id)
-        .limit(1)
-        .execute()
-        .data
-    )
-    if not operator:
-        return
-    op = operator[0]
-    mode = str(op.get("execution_mode") or "plan_only")
-    if mode == "plan_only":
-        return
+    """Reserve one action atomically before tool invocation."""
     try:
-        check_autonomous_budget(client, org_id, op, projected_actions=1)
+        op = load_budget_operator(client, org_id, operator_id)
+        if not is_autonomous_operator(op):
+            if require_autonomous:
+                raise AutonomousBudgetUnavailableError("Autonomous execution was disabled")
+            return
+        reserve_autonomous_usage(client, org_id, operator_id, actions=1)
     except AutonomousBudgetExceededError as exc:
         write_audit_event(
             client,
@@ -248,7 +355,6 @@ def enforce_autonomous_tool_budget(
             },
         )
         raise
-    record_autonomous_usage(client, org_id, operator_id, actions=1)
 
 
 def update_operator_run_budgets(
@@ -338,7 +444,7 @@ def record_autonomous_llm_usage(
         org_id,
         operator_id,
         tokens=tokens,
-        spend_usd=round(float(spend_usd or 0), 4),
+        spend_usd=float(spend_usd or 0),
     )
 
 

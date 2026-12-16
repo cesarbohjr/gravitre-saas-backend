@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock, Barrier
+from app.outcome_packs.memory_store import MemoryStore, MemoryStoreError
 
 import pytest
 
@@ -79,17 +82,14 @@ def test_check_budget_blocks_when_actions_exceeded():
     assert exc.value.dimension == "actions"
 
 
-def test_record_autonomous_usage_upserts_daily_row():
-    client = MagicMock()
-    usage_table = _chainable([])
-    client.table.side_effect = lambda name: usage_table if name == "operator_autonomous_usage_daily" else _chainable([])
-
+def test_record_autonomous_usage_creates_and_increments_daily_row():
+    client = MemoryStore()
     record_autonomous_usage(client, "org-1", "op-1", actions=2, tokens=100, spend_usd=1.5)
-    usage_table.upsert.assert_called_once()
-    payload = usage_table.upsert.call_args[0][0]
-    assert payload["action_count"] == 2
-    assert payload["token_count"] == 100
-    assert payload["spend_usd"] == 1.5
+    record_autonomous_usage(client, "org-1", "op-1", actions=1, tokens=50, spend_usd=.3)
+    payload, = client.rows("operator_autonomous_usage_daily")
+    assert payload["action_count"] == 3
+    assert payload["token_count"] == 150
+    assert payload["spend_usd"] == 1.8
 
 
 def test_build_budget_status_returns_limits_and_usage():
@@ -110,12 +110,9 @@ def test_build_budget_status_returns_limits_and_usage():
 
 
 def test_record_autonomous_llm_usage_increments_tokens_and_spend():
-    client = MagicMock()
-    usage_table = _chainable([])
-    client.table.side_effect = lambda name: usage_table if name == "operator_autonomous_usage_daily" else _chainable([])
-
+    client = MemoryStore()
     record_autonomous_llm_usage(client, "org-1", "op-1", input_tokens=100, output_tokens=50, spend_usd=0.42)
-    payload = usage_table.upsert.call_args[0][0]
+    payload, = client.rows("operator_autonomous_usage_daily")
     assert payload["token_count"] == 150
     assert payload["spend_usd"] == 0.42
 
@@ -145,3 +142,71 @@ def test_update_operator_run_budgets_writes_audit():
             actor_id="user-1",
         )
     assert updated["auto_run_max_actions_per_day"] == 5
+
+class ConcurrentUsageStore(MemoryStore):
+    """Model the real composite unique key and atomic filtered UPDATE."""
+    def __init__(self, *, cap=1):
+        super().__init__()
+        self.lock = Lock()
+        self.barrier = Barrier(2)
+        self.reads = 0
+        self.tables["operators"] = [{"id": "op", "org_id": "org", "status": "active",
+            "execution_mode": "auto_trusted_scopes", "auto_run_max_actions_per_day": cap}]
+        self.tables["organizations"] = [{"id": "org", "settings": {}}]
+
+    def table(self, name):
+        query = super().table(name)
+        original = query.execute
+        def execute():
+            wait = False
+            with self.lock:
+                if name == "operator_autonomous_usage_daily":
+                    if query.op == "insert":
+                        keys = ("org_id", "operator_id", "usage_date")
+                        if any(all(row[k] == query.payload[k] for k in keys) for row in self.rows(name)):
+                            raise MemoryStoreError("23505", "duplicate daily row")
+                    if query.op == "select" and self.reads < 2:
+                        self.reads += 1
+                        wait = True
+                result = original()
+            if wait:
+                self.barrier.wait(timeout=5)
+            return result
+        query.execute = execute
+        return query
+
+
+@pytest.mark.parametrize("seeded", [False, True])
+def test_two_workers_contend_for_last_action_without_overspending(seeded):
+    from app.services.autonomous_budget_service import reserve_autonomous_usage, _utc_today
+    store = ConcurrentUsageStore(cap=1)
+    if seeded:
+        store.tables["operator_autonomous_usage_daily"] = [{"id": "daily", "org_id": "org",
+            "operator_id": "op", "usage_date": _utc_today().isoformat(), "action_count": 0,
+            "token_count": 0, "spend_usd": 0.0}]
+    def run():
+        try:
+            reserve_autonomous_usage(store, "org", "op", actions=1)
+            return "admitted"
+        except AutonomousBudgetExceededError:
+            return "blocked"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(lambda _: run(), range(2))) == ["admitted", "blocked"]
+    assert store.rows("operator_autonomous_usage_daily")[0]["action_count"] == 1
+
+
+def test_parallel_usage_updates_do_not_erase_any_dimension():
+    store = ConcurrentUsageStore()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: record_autonomous_usage(store, "org", "op", actions=1, tokens=7, spend_usd=.01), range(2)))
+    row, = store.rows("operator_autonomous_usage_daily")
+    assert (row["action_count"], row["token_count"], row["spend_usd"]) == (2, 14, .02)
+
+
+@pytest.mark.parametrize("cap", [float("nan"), float("inf"), -1, "bad", True, 2.5])
+def test_invalid_configured_cap_fails_closed(cap):
+    from app.services.autonomous_budget_service import AutonomousBudgetUnavailableError
+    store = MemoryStore()
+    store.tables["organizations"] = [{"id": "org", "settings": {}}]
+    with pytest.raises(AutonomousBudgetUnavailableError):
+        get_effective_budgets(store, "org", {"id": "op", "auto_run_max_actions_per_day": cap})

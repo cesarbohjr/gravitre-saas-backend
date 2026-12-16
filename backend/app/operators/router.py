@@ -37,7 +37,9 @@ from app.operators.schemas import (
 from app.services.model_router import TaskType, get_model_router
 from app.operators.repository import (
     create_operator,
-    create_operator_action,
+    claim_operator_action,
+    finalize_operator_action,
+    OperatorStepAlreadyClaimed,
     create_operator_action_plan,
     create_operator_session,
     create_operator_version,
@@ -1224,6 +1226,15 @@ async def run_operator_action_route(
         plan.get("primary_context") or {},
         body.parameters,
     )
+    try:
+        action_claim = claim_operator_action(
+            client, org_id=org_id, operator_id=str(operator_id), session_id=body.session_id,
+            plan_id=body.plan_id, operator_version_id=str(plan["operator_version_id"]),
+            step_id=body.step_id, action_type=step.get("step_type") or "execute_workflow",
+            created_by=current_user["user_id"],
+        )
+    except OperatorStepAlreadyClaimed as exc:
+        raise HTTPException(status_code=409, detail="Plan step already requested; review its execution receipt") from exc
     result = await execute_operator_workflow(
         workflow_id=workflow_id,
         parameters=parameters,
@@ -1240,22 +1251,14 @@ async def run_operator_action_route(
         action_status = "pending_approval"
         update_action_plan_status(client, org_id, body.plan_id, "pending_approval")
         update_operator_session_status(client, org_id, body.session_id, "awaiting_approval")
+    elif workflow_status in {"failed", "cancelled"}:
+        action_status = workflow_status
     elif workflow_status in {"running", "completed"}:
-        action_status = "running" if workflow_status == "running" else "completed"
+        action_status = workflow_status
         update_action_plan_status(client, org_id, body.plan_id, "executing")
         update_operator_session_status(client, org_id, body.session_id, "executing")
-    action = create_operator_action(
-        client,
-        org_id=org_id,
-        operator_id=str(operator_id),
-        session_id=body.session_id,
-        plan_id=body.plan_id,
-        operator_version_id=str(plan.get("operator_version_id")),
-        step_id=body.step_id,
-        action_type=step.get("step_type") or "execute_workflow",
-        status=action_status,
-        workflow_run_id=result.get("run_id"),
-        created_by=current_user["user_id"],
+    action = finalize_operator_action(
+        client, action_claim, status=action_status, workflow_run_id=result.get("run_id"),
     )
     write_audit_event(
         client,

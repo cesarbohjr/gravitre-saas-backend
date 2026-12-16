@@ -1,7 +1,7 @@
 """Provider priority resolution + failover chain execution."""
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -80,6 +80,7 @@ async def run_failover(
     messages: list[Message],
     options: CompletionOptions,
     breaker: CircuitBreaker,
+    *, before_attempt: Callable[[str, str], Awaitable[None]] | None = None,
 ) -> FailoverResult:
     """Try each (provider, model) in order. Returns on first success.
 
@@ -101,6 +102,8 @@ async def run_failover(
             attempts.append((provider_name, "skipped:circuit_open"))
             failures.append((provider_name, "circuit breaker open"))
             continue
+        if before_attempt is not None:
+            await before_attempt(provider_name, model)  # refusal never triggers failover
         try:
             response = await adapter.complete(messages, model, options)
             breaker.record_success(provider_name)
@@ -127,6 +130,7 @@ async def run_failover_stream(
     messages: list[Message],
     options: CompletionOptions,
     breaker: CircuitBreaker,
+    *, before_attempt: Callable[[str, str], Awaitable[None]] | None = None,
 ) -> AsyncIterator[StreamChunk]:
     """Try each provider in order; yield native stream chunks from the first success."""
     attempts: list[tuple[str, str]] = []
@@ -142,6 +146,8 @@ async def run_failover_stream(
             attempts.append((provider_name, "skipped:circuit_open"))
             failures.append((provider_name, "circuit breaker open"))
             continue
+        if before_attempt is not None:
+            await before_attempt(provider_name, model)
         try:
             async for chunk in adapter.stream(messages, model, options):
                 yield chunk

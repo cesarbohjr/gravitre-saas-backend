@@ -211,6 +211,8 @@ class ModelRouter:
         model = model_override or self._resolve_model(
             task_type
         )  # primary model, for cache key
+        if autonomous_run:
+            await asyncio.to_thread(self._assert_autonomous_budget_authority, org_id, operator_id)
         moderation = self._start_input_moderation(f"{system_prompt or ''}\n{prompt}")
 
         if org_id:
@@ -220,48 +222,6 @@ class ModelRouter:
             # audio in particular).
             await asyncio.to_thread(self._assert_model_policy, org_id, model)
 
-        if autonomous_run and operator_id and org_id:
-            try:
-                from app.services.autonomous_budget_service import (
-                    AutonomousBudgetExceededError,
-                    check_autonomous_llm_budget,
-                    is_autonomous_operator,
-                )
-
-                client = get_supabase_client(self.settings)
-                op_resp = (
-                    client.table("operators")
-                    .select("*")
-                    .eq("org_id", org_id)
-                    .eq("id", operator_id)
-                    .limit(1)
-                    .execute()
-                )
-                operator_row = op_resp.data[0] if op_resp.data else None
-                if operator_row and is_autonomous_operator(operator_row):
-                    est_in = self._estimate_tokens(prompt + (system_prompt or ""))
-                    est_out = max(int(max_tokens or 0), est_in)
-                    est_model = model_override or self._resolve_model(task_type)
-                    est_spend = self._estimate_cost(est_model, est_in, est_out)
-                    check_autonomous_llm_budget(
-                        client,
-                        org_id,
-                        operator_row,
-                        projected_tokens=est_in + est_out,
-                        projected_spend_usd=est_spend,
-                    )
-            except AutonomousBudgetExceededError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "autonomous budget pre-check skipped org_id=%s error=%s",
-                    org_id,
-                    str(exc),
-                )
-
-        # --- Governance guardrails (chokepoint) ---------------------------------
-        # Any guardrail refusal is persisted to guardrail_events (auditable),
-        # then re-raised so the caller can surface it.
         try:
             if getattr(self.settings, "disable_ai", False):
                 raise AIServiceDisabledError()
@@ -316,8 +276,6 @@ class ModelRouter:
                 used_fallback=used_fallback,
                 billable=False,
             )
-            if autonomous_run and operator_id and org_id:
-                await self._record_autonomous_llm(org_id, operator_id, cached)
             return cached
 
         # Canonical messages with safety hardening + untrusted-input fencing.
@@ -382,10 +340,11 @@ class ModelRouter:
 
         options = CompletionOptions(
             temperature=temperature,
-            max_tokens=max_tokens,
+            max_tokens=(max_tokens if max_tokens is not None else 1024) if autonomous_run else max_tokens,
             timeout_s=OPENAI_REQUEST_TIMEOUT_S,
         )
 
+        admission = self._autonomous_attempt_admission(org_id, operator_id, messages, options) if autonomous_run else None
         start = time.perf_counter()
         logger.info(
             "MODEL_CALL_START task_type=%s complexity=%s priority=%s",
@@ -400,7 +359,8 @@ class ModelRouter:
                 "model_router.complete", task_type=task_type.value, org_id=org_id
             ):
                 result = await run_failover(
-                    self._adapters, priority, messages, options, self._breaker
+                    self._adapters, priority, messages, options, self._breaker,
+                    **({"before_attempt": admission} if admission else {}),
                 )
         except ProviderInvalidResponseError as exc:
             self._log_call_failure(task_type, model, "varied", start, exc)
@@ -430,6 +390,9 @@ class ModelRouter:
         cost = self._estimate_cost(
             resp.model_used, input_tokens, output_tokens, cached_tokens
         )
+
+        if admission is not None:
+            await admission.observe(input_tokens, output_tokens, cost)
 
         response_text = resp.content
         parsed_payload: dict[str, Any] | None = None
@@ -468,8 +431,6 @@ class ModelRouter:
             trained_model_version=trained_model_version,
             used_fallback=used_fallback,
         )
-        if autonomous_run and operator_id and org_id:
-            await self._record_autonomous_llm(org_id, operator_id, final)
         # Output moderation (after cost is logged so spend is still accounted).
         try:
             await moderate_output(resp.content, self.settings, self._openai)
@@ -589,6 +550,8 @@ class ModelRouter:
         """Run guardrails and build messages before opening an HTTP stream."""
         complexity = TASK_COMPLEXITY.get(task_type.value, "medium")
         model = model_override or self._resolve_model(task_type)
+        if autonomous_run:
+            await asyncio.to_thread(self._assert_autonomous_budget_authority, org_id, operator_id)
         moderation = self._start_input_moderation(f"{system_prompt or ''}\n{prompt}")
 
         if org_id:
@@ -597,45 +560,6 @@ class ModelRouter:
             # guardrails never stall other work on the event loop (live voice
             # audio in particular).
             await asyncio.to_thread(self._assert_model_policy, org_id, model)
-
-        if autonomous_run and operator_id and org_id:
-            try:
-                from app.services.autonomous_budget_service import (
-                    AutonomousBudgetExceededError,
-                    check_autonomous_llm_budget,
-                    is_autonomous_operator,
-                )
-
-                client = get_supabase_client(self.settings)
-                op_resp = (
-                    client.table("operators")
-                    .select("*")
-                    .eq("org_id", org_id)
-                    .eq("id", operator_id)
-                    .limit(1)
-                    .execute()
-                )
-                operator_row = op_resp.data[0] if op_resp.data else None
-                if operator_row and is_autonomous_operator(operator_row):
-                    est_in = self._estimate_tokens(prompt + (system_prompt or ""))
-                    est_out = max(int(max_tokens or 0), est_in)
-                    est_model = model_override or self._resolve_model(task_type)
-                    est_spend = self._estimate_cost(est_model, est_in, est_out)
-                    check_autonomous_llm_budget(
-                        client,
-                        org_id,
-                        operator_row,
-                        projected_tokens=est_in + est_out,
-                        projected_spend_usd=est_spend,
-                    )
-            except AutonomousBudgetExceededError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "autonomous budget pre-check skipped org_id=%s error=%s",
-                    org_id,
-                    str(exc),
-                )
 
         try:
             if getattr(self.settings, "disable_ai", False):
@@ -695,7 +619,7 @@ class ModelRouter:
 
         options = CompletionOptions(
             temperature=temperature,
-            max_tokens=max_tokens,
+            max_tokens=(max_tokens if max_tokens is not None else 1024) if autonomous_run else max_tokens,
             timeout_s=OPENAI_REQUEST_TIMEOUT_S,
         )
 
@@ -725,6 +649,8 @@ class ModelRouter:
             [name for name, _ in prepared.priority],
         )
         attempts: list[tuple[str, str]] = []
+        admission = (self._autonomous_attempt_admission(prepared.org_id, prepared.operator_id,
+                     prepared.messages, prepared.options) if prepared.autonomous_run else None)
         try:
             async for chunk in run_failover_stream(
                 self._adapters,
@@ -732,6 +658,7 @@ class ModelRouter:
                 prepared.messages,
                 prepared.options,
                 self._breaker,
+                **({"before_attempt": admission} if admission else {}),
             ):
                 if chunk.delta:
                     yield ModelStreamEvent(delta=chunk.delta)
@@ -748,6 +675,8 @@ class ModelRouter:
                     cost = self._estimate_cost(
                         resp.model_used, input_tokens, output_tokens, cached_tokens
                     )
+                    if admission is not None:
+                        await admission.observe(input_tokens, output_tokens, cost)
                     final = ModelResponse(
                         provider=resp.provider_used,
                         model=resp.model_used,
@@ -790,14 +719,6 @@ class ModelRouter:
                         trained_model_version=prepared.trained_model_version,
                         used_fallback=prepared.used_fallback,
                     )
-                    if (
-                        prepared.autonomous_run
-                        and prepared.operator_id
-                        and prepared.org_id
-                    ):
-                        await self._record_autonomous_llm(
-                            prepared.org_id, prepared.operator_id, final
-                        )
                     await self._log_guardrail_event(
                         prepared.org_id,
                         prepared.task_type,
@@ -914,42 +835,80 @@ class ModelRouter:
             return 0
         return max(1, len(text) // 4)
 
-    async def _record_autonomous_llm(
-        self, org_id: str, operator_id: str, response: ModelResponse
-    ) -> None:
+    def _assert_autonomous_budget_authority(self, org_id: str | None, operator_id: str | None) -> None:
+        from app.services.autonomous_budget_service import (
+            AutonomousBudgetUnavailableError, load_budget_operator, is_autonomous_operator,
+        )
+        if not org_id or not operator_id:
+            raise AutonomousBudgetUnavailableError("Autonomous model call needs a bound operator")
         try:
-            from app.services.autonomous_budget_service import (
-                is_autonomous_operator,
-                record_autonomous_llm_usage,
-            )
+            operator = load_budget_operator(get_supabase_client(self.settings), org_id, operator_id)
+            if not is_autonomous_operator(operator):
+                raise AutonomousBudgetUnavailableError("Autonomous operator is not enabled")
+        except AutonomousBudgetUnavailableError:
+            raise
+        except Exception as exc:
+            raise AutonomousBudgetUnavailableError("Autonomous model authority is unavailable") from exc
 
-            client = get_supabase_client(self.settings)
-            op_resp = (
-                client.table("operators")
-                .select("*")
-                .eq("org_id", org_id)
-                .eq("id", operator_id)
-                .limit(1)
-                .execute()
-            )
-            operator_row = op_resp.data[0] if op_resp.data else None
-            if not operator_row or not is_autonomous_operator(operator_row):
-                return
-            record_autonomous_llm_usage(
-                client,
-                org_id,
-                operator_id,
-                input_tokens=response.input_tokens,
-                output_tokens=response.output_tokens,
-                spend_usd=response.cost_usd,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "autonomous llm usage record skipped org_id=%s operator_id=%s error=%s",
-                org_id,
-                operator_id,
-                str(exc),
-            )
+    def _autonomous_attempt_admission(self, org_id: str | None, operator_id: str | None,
+                                      messages: list[Message], options: CompletionOptions):
+        """Reserve estimated quota for each available provider before egress.
+
+        Keep the reservation even on interrupted calls, retries or ambiguous
+        provider failure. Model-call accounting still records observed cost;
+        daily autonomy quota is a conservative admission counter, not an invoice.
+        """
+        from app.services.autonomous_budget_service import (
+            AutonomousBudgetUnavailableError, reserve_autonomous_usage,
+        )
+        from app.services.llm_catalog import get_llm_model
+
+        if not org_id or not operator_id:
+            raise AutonomousBudgetUnavailableError("Autonomous model call needs a bound operator")
+        output = options.max_tokens
+        if not isinstance(output, int) or isinstance(output, bool) or output <= 0:
+            raise AutonomousBudgetUnavailableError("Autonomous generation requires an explicit output bound")
+        if any(not isinstance(message.get("content"), str) for message in messages):
+            raise AutonomousBudgetUnavailableError("Autonomous media token reservation is not supported")
+        # UTF-8 byte count plus framing for the actual hardened/context messages.
+        input_bound = len(json.dumps(messages, ensure_ascii=False).encode("utf-8")) + 128 * (len(messages) + 2)
+        # Three adapter attempts times up to three underlying SDK attempts.
+        attempts_bound = 9
+
+        settings = self.settings
+
+        class Admission:
+            reservation = None
+
+            async def __call__(self, provider: str, model: str) -> None:
+                entry = get_llm_model(model)
+                if entry is None or entry.input_per_1m is None or entry.output_per_1m is None:
+                    raise AutonomousBudgetUnavailableError("Autonomous model price is unknown")
+                input_rate = max(entry.input_per_1m, entry.long_input_per_1m or 0,
+                                 entry.cache_write_per_1m or 0, entry.long_cache_write_per_1m or 0)
+                output_rate = max(entry.output_per_1m, entry.long_output_per_1m or 0)
+                spend = attempts_bound * (input_bound * input_rate + output * output_rate) / 1_000_000
+                tokens = attempts_bound * (input_bound + output)
+                day = await asyncio.to_thread(reserve_autonomous_usage, get_supabase_client(settings),
+                                              org_id, operator_id, tokens=tokens, spend_usd=spend)
+                self.reservation = (day, tokens, spend)
+
+            async def observe(self, input_tokens: int, output_tokens: int, spend_usd: float) -> None:
+                # Unexpected excess must be accounted for even though the cost
+                # has already occurred. Never release an ambiguous prior debit.
+                from app.services.autonomous_budget_service import record_autonomous_usage
+                if self.reservation is None:
+                    raise AutonomousBudgetUnavailableError("No acknowledged model reservation")
+                day, reserved_tokens, reserved_spend = self.reservation
+                self.reservation = None
+                extra_tokens = max(0, input_tokens + output_tokens - reserved_tokens)
+                extra_spend = max(0.0, spend_usd - reserved_spend)
+                if extra_tokens or extra_spend:
+                    await asyncio.to_thread(record_autonomous_usage, get_supabase_client(settings),
+                                            org_id, operator_id, tokens=extra_tokens,
+                                            spend_usd=extra_spend, usage_date=day)
+
+        return Admission()
 
     def _estimate_cost(
         self,

@@ -282,10 +282,10 @@ export function BudgetsTab({ isAdmin }: { isAdmin: boolean }) {
         <CardHeader>
           <div className="flex items-center gap-2">
             <Bot className="h-4 w-4 text-primary" />
-            <CardTitle className="text-base">Agent usage today</CardTitle>
+            <CardTitle className="text-base">Agent budget allocated today</CardTitle>
           </div>
           <CardDescription>
-            UTC day {data.agents[0]?.usageDate ?? "—"}. Showing {autoAgents.length} agents with auto-execute enabled.
+            UTC day {data.agents[0]?.usageDate ?? "—"}. Model token and spend counters include conservative reservations, not actual invoices. Showing {autoAgents.length} agents with auto-execute enabled.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -301,7 +301,7 @@ export function BudgetsTab({ isAdmin }: { isAdmin: boolean }) {
                     <th className="pb-2 pr-4 font-medium">Agent</th>
                     <th className="pb-2 pr-4 font-medium">Actions</th>
                     <th className="pb-2 pr-4 font-medium">Tokens</th>
-                    <th className="pb-2 pr-4 font-medium">Spend</th>
+                    <th className="pb-2 pr-4 font-medium">Estimated spend</th>
                     <th className="pb-2 text-right font-medium">Limits</th>
                   </tr>
                 </thead>

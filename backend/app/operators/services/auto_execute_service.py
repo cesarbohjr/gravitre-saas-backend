@@ -173,7 +173,9 @@ async def try_auto_execute_plan_step(
 ) -> dict[str, Any] | None:
     """Auto-run or queue the first eligible plan step when policy allows."""
     from app.operators.repository import (
-        create_operator_action,
+        claim_operator_action,
+        finalize_operator_action,
+        OperatorStepAlreadyClaimed,
         update_action_plan_status,
         update_operator_session_status,
     )
@@ -188,11 +190,14 @@ async def try_auto_execute_plan_step(
         AUDIT_BUDGET_BLOCKED,
         AutonomousBudgetExceededError,
         check_autonomous_budget,
-        record_autonomous_usage,
+        reserve_autonomous_usage,
+        AutonomousBudgetUnavailableError,
     )
 
     try:
         check_autonomous_budget(client, org_id, operator, projected_actions=1)
+    except AutonomousBudgetUnavailableError:
+        return {"status": "budget_unavailable"}
     except AutonomousBudgetExceededError as exc:
         write_audit_event(
             client,
@@ -292,6 +297,26 @@ async def try_auto_execute_plan_step(
         "_autonomous_run": True,
         "_transparency_log_id": transparency_log_id,
     }
+    try:
+        action_claim = claim_operator_action(
+            client, org_id=org_id, operator_id=str(operator["id"]), session_id=str(session["id"]),
+            plan_id=plan_id, operator_version_id=str(session.get("operator_version_id") or ""),
+            step_id=step_id, action_type=step.get("step_type") or "execute_workflow",
+            created_by=current_user["user_id"],
+        )
+    except OperatorStepAlreadyClaimed:
+        return {"status": "already_claimed", "step_id": step_id}
+    try:
+        reserve_autonomous_usage(client, org_id, str(operator["id"]), actions=1)
+    except (AutonomousBudgetExceededError, AutonomousBudgetUnavailableError) as exc:
+        finalize_operator_action(client, action_claim, status="cancelled", workflow_run_id=None)
+        # Another workflow consumed the last slot, or budget authority is
+        # unavailable. No workflow dispatch has happened.
+        update_decision_log(client, org_id=org_id, log_id=transparency_log_id,
+                            status="failed", outcome={"status": "budget_blocked", "code": exc.code})
+        return {"status": "budget_blocked" if isinstance(exc, AutonomousBudgetExceededError) else "budget_unavailable",
+                "dimension": getattr(exc, "dimension", None)}
+
     result = await execute_operator_workflow(
         workflow_id=workflow_id,
         parameters=parameters,
@@ -300,7 +325,8 @@ async def try_auto_execute_plan_step(
         environment=environment,
         settings=settings,
     )
-    action_status = "completed" if result.get("status") == "completed" else "running"
+    workflow_status = result.get("status")
+    action_status = workflow_status if workflow_status in {"running", "completed", "failed", "cancelled"} else "requested"
     if result.get("approval_required"):
         action_status = "pending_approval"
         update_action_plan_status(client, org_id, plan_id, "pending_approval")
@@ -336,20 +362,7 @@ async def try_auto_execute_plan_step(
                 workflow_run_id=result.get("run_id"),
             )
 
-    create_operator_action(
-        client,
-        org_id=org_id,
-        operator_id=str(operator["id"]),
-        session_id=str(session["id"]),
-        plan_id=plan_id,
-        operator_version_id=str(session.get("operator_version_id") or ""),
-        step_id=step_id,
-        action_type=step.get("step_type") or "execute_workflow",
-        status=action_status,
-        workflow_run_id=result.get("run_id"),
-        created_by=current_user["user_id"],
-    )
-    record_autonomous_usage(client, org_id, str(operator["id"]), actions=1)
+    finalize_operator_action(client, action_claim, status=action_status, workflow_run_id=result.get("run_id"))
     return {
         "status": action_status,
         "step_id": step_id,

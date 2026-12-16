@@ -5272,7 +5272,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         except AgentExecutionInterrupted as exc:
             raise ToolValidationError(f"Execution interrupted ({exc.signal})") from exc
     if ctx.operator_id:
-        from app.services.autonomous_budget_service import AutonomousBudgetExceededError, enforce_autonomous_tool_budget
+        from app.services.autonomous_budget_service import (AutonomousBudgetExceededError, AutonomousBudgetUnavailableError, enforce_autonomous_tool_budget)
 
         try:
             enforce_autonomous_tool_budget(
@@ -5280,8 +5280,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 ctx.org_id,
                 str(ctx.operator_id),
                 actor_id=ctx.actor_id or None,
+                require_autonomous=bool(getattr(ctx, "autonomous_write_guarded", False)),
             )
-        except AutonomousBudgetExceededError as exc:
+        except (AutonomousBudgetExceededError, AutonomousBudgetUnavailableError) as exc:
             raise ToolValidationError(str(exc), code=exc.code) from exc
 
     from app.connectors.action_catalog.f1_read_slice import is_f1_read_action
