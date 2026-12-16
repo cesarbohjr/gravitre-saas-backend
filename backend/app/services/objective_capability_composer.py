@@ -1541,7 +1541,9 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str, 
     from app.services.objective_performance_identity import performance_contract_identity
 
     plan = brief.get("plan") or {}
-    performance_identity = performance_contract_identity(brief.get("contract"))
+    contract = brief.get("contract")
+    contract = contract if isinstance(contract, dict) else {}
+    performance_identity = performance_contract_identity(contract)
     connectors = sorted({v for s in plan.get("steps") or [] for v in s["capabilityVendors"].values() if v and v != "gravitre"})
     return {
         "proposed_steps": plan.get("steps") or [],
@@ -1553,13 +1555,13 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str, 
             "strategyComparison": strategy_comparison(plan),
             **({"performanceContractId": performance_identity} if performance_identity else {}),
             **({"targetResearch": plan["targetResearch"]} if plan.get("targetResearch") else {}),
-            **({"targetConfirmation": brief["contract"]["targetConfirmation"]}
-               if brief["contract"].get("targetConfirmation") else {}),
+            **({"targetConfirmation": contract["targetConfirmation"]}
+               if contract.get("targetConfirmation") else {}),
             **({"scenarioIntelligence": plan["scenarioIntelligence"]}
                if "scenarioIntelligence" in plan else {}),
             "revision": revision,
-            **({"environmentId": brief["contract"]["environmentId"]}
-               if (brief.get("contract") or {}).get("environmentId") else {}),
+            **({"environmentId": contract["environmentId"]}
+               if contract.get("environmentId") else {}),
             "reason": reason,
             **({"verifiedProgress": brief["verifiedProgress"]} if brief.get("verifiedProgress") else {}),
             **({"datedVerdict": brief["datedVerdict"]} if brief.get("datedVerdict") else {}),

@@ -14,6 +14,8 @@ from app.services.agent_guardrail_limits import (
     enforce_agent_guardrail_limits,
     resolve_agent_limits,
 )
+from tests.services.connector_binding_fixture import bound_connector_fixture
+
 from app.services.tool_service import invoke_tool
 from app.services.tool_types import ToolContext
 
@@ -146,7 +148,7 @@ def test_invoke_tool_returns_a_failed_result_when_an_agent_limit_is_hit():
         agent_id=AGENT_ID,
     )
     error = AgentGuardrailLimitError("limit hit", code="AGENT_RATE_LIMITED")
-    with patch("app.services.agent_guardrail_limits.enforce_agent_guardrail_limits", side_effect=error):
+    with bound_connector_fixture({"id": "slack-1", "type": "slack"}), patch("app.services.agent_guardrail_limits.enforce_agent_guardrail_limits", side_effect=error):
         with patch("app.services.write_preflight.enforce_invoke_write_preflight", side_effect=lambda _c, _a, p: p):
             with patch("app.services.tool_service.write_audit_event") as audit:
                 with patch("app.services.tool_service.send_slack_message") as send:

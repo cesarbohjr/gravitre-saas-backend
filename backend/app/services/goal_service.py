@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -27,6 +28,21 @@ class GoalAnalysis(BaseModel):
     complexity: str
     risk_factors: list[str]
     success_metrics: list[str]
+
+
+class BusinessMetricEvidence(BaseModel):
+    """Read-only metric observation from a tenant-authorized source of record.
+
+    A connection's existence or an LLM's claim is NOT evidence. Callers must
+    supply an independently observed source record and a concrete metric unit.
+    """
+    org_id: str
+    system: str
+    source_record_id: str
+    metric_key: str
+    unit: str
+    value: float
+    observed_at: datetime
 
 
 class WorkflowNode(BaseModel):

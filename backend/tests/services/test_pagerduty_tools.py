@@ -3,6 +3,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from tests.services.connector_binding_fixture import bound_connector_fixture
+
 from app.services.tool_service import invoke_tool, list_registered_actions
 from app.services.tool_types import ToolContext
 
@@ -38,7 +40,7 @@ def test_pagerduty_acknowledge_requires_incident_id():
         "environment": "production",
         "config": {"pagerduty_requester_email": "ops@example.com"},
     }
-    with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+    with bound_connector_fixture(conn):
         with patch("app.services.tool_service.enforce_rate_limit"):
             with patch(
                 "app.services.tool_service.ensure_pagerduty_session",
@@ -77,7 +79,7 @@ def test_pagerduty_add_note_success():
         "environment": "production",
         "config": {"pagerduty_requester_email": "ops@example.com"},
     }
-    with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+    with bound_connector_fixture(conn):
         with patch("app.services.tool_service.enforce_rate_limit"):
             with patch(
                 "app.services.tool_service.ensure_pagerduty_session",
@@ -218,7 +220,7 @@ def test_pagerduty_resolve_requires_incident_id():
         "environment": "production",
         "config": {"pagerduty_requester_email": "ops@example.com"},
     }
-    with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+    with bound_connector_fixture(conn):
         with patch("app.services.tool_service.enforce_rate_limit"):
             with patch(
                 "app.services.tool_service.ensure_pagerduty_session",

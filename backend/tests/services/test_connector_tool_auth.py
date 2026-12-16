@@ -6,6 +6,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app.connectors.connector_tool_auth import resolve_github_access_token, resolve_zendesk_auth
+from tests.services.connector_binding_fixture import bound_connector_fixture
+
 from app.services.tool_service import invoke_tool
 from app.services.tool_types import ToolContext
 
@@ -48,7 +50,7 @@ def test_resolve_zendesk_oauth_path():
 
 def test_zendesk_create_with_oauth_token(tool_ctx: ToolContext):
     conn = {"id": "zd-1", "type": "zendesk", "config": {"subdomain": "acme"}, "environment": "production"}
-    with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+    with bound_connector_fixture(conn):
         with patch("app.services.tool_service.enforce_rate_limit"):
             with patch(
                 "app.connectors.connector_tool_auth.ensure_generic_session",
