@@ -647,6 +647,17 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         if prior is not None:
             return replay(prior)
 
+    if body.objective_id:
+        from app.services.objective_research_confirmation import execution_blocker, valid_id
+        from app.services.objective_capability_composer import load_objective
+
+        if valid_id(body.objective_id):
+            researched = load_objective(client, org_id, body.objective_id)
+            if researched:
+                blocker = execution_blocker(researched, objective_claim.revision if objective_claim else None)
+                if blocker:
+                    raise HTTPException(status_code=409, detail=blocker)
+
     installation = _load_installation(
         client,
         org_id=org_id,

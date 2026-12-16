@@ -1077,7 +1077,7 @@ def plan_objective(
     plan["scenarioIntelligence"] = evaluate_scenarios(client, org_id, contract, context=context, resources=resources)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
     summary = summarize(contract, feasibility, plan)
-    # Research is advisory. Never mutate the agreed contract, rank writes by
+    # Research is advisory. Never change the agreed target, rank writes by
     # unconfirmed targets, or feed provider record IDs into execution inputs.
     if research_actor_id and existing_contract is None:
         from app.services.objective_governed_research import research_objective
@@ -1089,11 +1089,19 @@ def plan_objective(
                 from app.services.objective_research_evidence import strategic_candidates
 
                 research["candidateStrategies"] = strategic_candidates(research, plan)
+                contract["targetConfirmationRequired"] = True
+                from app.services.objective_multi_source_research import discover_research_context
+
+                research["crossSourceContext"] = discover_research_context(
+                    client, settings, org=org_id, environment=environment_name, actor=research_actor_id,
+                    proposal=research, now=_now())
                 proposal = research["target"]
                 summary += (f"\nResearch suggestion only: {research['currency']} {proposal['value']} "
                             f"for {proposal['start']} through the day before {proposal['endExclusive']}. "
                             "This restores a previously observed CRM revenue level; it is not a forecast or an approved target. "
                             "Confirm the amount and currency before using it to judge success.")
+                if research["crossSourceContext"].get("status") == "observational_context":
+                    summary += "\nRecent CRM and analytics diagnostics offer separate context, not verified cross-platform revenue attribution."
             elif research.get("status") == "unknown":
                 summary += "\nSource research could not establish a comparable target. No target was invented."
     return {
@@ -1144,6 +1152,7 @@ def objective_state(brief: dict[str, Any], *, prior: dict[str, Any] | None = Non
         "verificationRecipe": contract.get("verificationRecipe"),
         "sourceSystem": contract.get("sourceSystem"),
         "baseline": contract.get("baseline"),
+        **({"targetConfirmationRequired": True} if contract.get("targetConfirmationRequired") is True else {}),
         **({"targetResearch": plan["targetResearch"]} if plan.get("targetResearch") else {}),
         "feasibility": (brief.get("feasibility") or {}).get("verdict"),
         "planSteps": [s.get("playKey") for s in plan.get("steps") or []],
@@ -1456,6 +1465,8 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
             "strategyComparison": strategy_comparison(plan),
             **({"performanceContractId": performance_identity} if performance_identity else {}),
             **({"targetResearch": plan["targetResearch"]} if plan.get("targetResearch") else {}),
+            **({"targetConfirmation": brief["contract"]["targetConfirmation"]}
+               if brief["contract"].get("targetConfirmation") else {}),
             **({"scenarioIntelligence": plan["scenarioIntelligence"]}
                if "scenarioIntelligence" in plan else {}),
             "revision": revision,
@@ -1671,6 +1682,10 @@ def replan_objective(
     goal = load_objective(client, org_id, objective_id)
     if goal is None:
         return None
+    from app.services.objective_research_confirmation import pending_research
+
+    if pending_research(goal):
+        return None  # preserve the exact proposal until member confirmation or explicit replacement
     contract = ((goal.get("success_metrics") or {}).get("contract")) or {}
     bound_environment = contract.get("environmentId")
     if require_workspace_binding:
