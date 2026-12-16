@@ -5506,7 +5506,37 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 "Write idempotency ledger unavailable; refusing duplicate-risk invoke",
                 code="write_idempotency_unavailable",
             )
+        if not claim.claim_token:
+            raise WriteIdempotencyUnavailable(
+                "Write claim lacks a fencing token; refusing provider dispatch",
+                code="write_idempotency_unavailable",
+            )
         write_claim_token = claim.claim_token
+        if not run_dispatch_required:
+            # Generic ledger-backed writes also need durable readback identity.
+            # Keep the newer run-specific approval and source binding below intact.
+            from app.services.write_invoke_idempotency import (
+                bind_write_recovery_context,
+                finalize_write_invoke,
+            )
+
+            recovery_args = {**params, "_gravitre_recovery_environment": ctx.environment_name}
+            if not bind_write_recovery_context(
+                ctx.client, org_id=ctx.org_id, idempotency_key=write_idempotency_key,
+                claim_token=write_claim_token, invoke_action=action,
+                connector_id=cid or "", original_args=recovery_args,
+            ):
+                cleanup = finalize_write_invoke(
+                    ctx.client, org_id=ctx.org_id, idempotency_key=write_idempotency_key,
+                    claim_token=write_claim_token, status="failed",
+                )
+                if cleanup.outcome != "finalized":
+                    logger.warning("write_recovery_bind_cleanup_unconfirmed org_id=%s action=%s outcome=%s",
+                                   ctx.org_id, action, cleanup.outcome)
+                raise WriteIdempotencyUnavailable(
+                    "Durable recovery context unavailable; refusing provider dispatch",
+                    code="write_idempotency_unavailable",
+                )
         if run_dispatch_required and prepared_binding is None:
             from app.services.approved_measurement_source import (
                 RECEIPT_SOURCE_ARG,

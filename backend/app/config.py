@@ -679,6 +679,9 @@ class Settings(BaseSettings):
     stale_run_recovery_interval_seconds: int = 600
     stale_run_recovery_threshold_minutes: int = 60
     stale_run_recovery_verifying_threshold_minutes: int = 1440
+    # Generic uncertain-write leases; run-bound writes use stale-run recovery.
+    write_recovery_scheduler_enabled: bool = False
+    write_recovery_scheduler_interval_seconds: int = 120
     domain_event_relay_interval_seconds: int = 15
     domain_event_relay_batch_size: int = 50
     domain_event_relay_lease_seconds: int = 120
