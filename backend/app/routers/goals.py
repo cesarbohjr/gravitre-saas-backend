@@ -875,10 +875,34 @@ def get_strategic_performance(
         raise HTTPException(status_code=503, detail="Complete performance evidence unavailable") from None
 
 
+@router.get("/objectives/portfolio/economics")
+def get_strategic_economics(
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    range_key: Annotated[Literal["7d", "30d", "90d"], Query(alias="range")] = "30d",
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    after: str | None = None,
+) -> dict[str, Any]:
+    from postgrest.exceptions import APIError
+    from app.services.objective_performance_intelligence import PerformanceUnavailable
+    from app.services.objective_economic_intelligence import economic_intelligence
+    from app.services.objective_strategic_portfolio import PortfolioUnavailable
+
+    try:
+        return economic_intelligence(shared_service_client(settings, create_client), member[1],
+                                        environment_name, range_key=range_key, after=_review_uuid(after), limit=limit)
+    except PortfolioUnavailable:
+        raise HTTPException(status_code=409, detail="Objective workspace unavailable") from None
+    except (PerformanceUnavailable, APIError, RuntimeError):
+        raise HTTPException(status_code=503, detail="Complete economic evidence unavailable") from None
+
+
 class StrategicOpportunityReviewRequest(BaseModel):
     opportunity_id: str = Field(alias="opportunityId", pattern=r"^strategy:[a-f0-9]{64}$")
     decision: Literal["prioritize_for_review", "defer", "dismiss"]
     performance_range: Literal["7d", "30d", "90d"] | None = Field(default=None, alias="performanceRange")
+    economic_range: Literal["7d", "30d", "90d"] | None = Field(default=None, alias="economicRange")
     after: str | None = None
     limit: int = Field(default=20, ge=1, le=50)
 
@@ -899,7 +923,7 @@ def create_strategic_opportunity_review(
     return _strategic_review_call(record_review, shared_service_client(settings, create_client),
                                   member[1], environment_name, member[0].get("user_id"),
                                   body.opportunity_id, body.decision, after=_review_uuid(body.after), limit=body.limit,
-                                  performance_range=body.performance_range)
+                                  performance_range=body.performance_range, economic_range=body.economic_range)
 
 
 def _review_uuid(value: str | None) -> str | None:

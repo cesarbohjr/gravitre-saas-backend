@@ -1,6 +1,6 @@
 """Time and cost record for one workflow run.
 
-Built from what the run left behind, never estimated: model calls attributed to
+Built from recorded telemetry (model costs may be tariff estimates): model calls attributed to
 the run (``model_calls.run_id``), the run's step rows and its timestamps.
 
 * ``execution_ms``: time spent executing steps (``workflow_runs.duration_ms``).
@@ -14,7 +14,7 @@ the run (``model_calls.run_id``), the run's step rows and its timestamps.
 from __future__ import annotations
 
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from app.core.logging import get_logger
@@ -41,6 +41,15 @@ def _read_pages(query: Any, *, page_size: int = 500, max_rows: int = 10_000) -> 
         if len(batch) < page_size:
             return rows, True
     return rows, False
+
+
+def recorded_cost(value: Any) -> Decimal | None:
+    """Reject missing, malformed or impossible recorded costs; zero is explicit."""
+    try:
+        cost = Decimal(str(value))
+        return cost if cost.is_finite() and 0 <= cost < Decimal("10000") else None
+    except (InvalidOperation, ValueError, TypeError):
+        return None
 
 
 def _ts(value: Any) -> datetime | None:
@@ -90,8 +99,12 @@ def run_cost_summary(client: Any, org_id: str, run_id: str) -> dict[str, Any] | 
             model["calls"] += 1
             model["input_tokens"] += int(c.get("input_tokens") or 0)
             model["output_tokens"] += int(c.get("output_tokens") or 0)
-            total += Decimal(str(c.get("cost_usd") or 0))
-        model["cost_usd"] = str(total.quantize(Decimal("0.000001")))
+            cost = recorded_cost(c.get("cost_usd"))
+            if cost is None:
+                models_complete = False
+            else:
+                total += cost
+        model["cost_usd"] = str(total.quantize(Decimal("0.000001"))) if calls else None
         model["attributed"] = models_complete
         if not models_complete:
             model.update(calls=None, input_tokens=None, output_tokens=None, cost_usd=None)
@@ -117,6 +130,7 @@ def run_cost_summary(client: Any, org_id: str, run_id: str) -> dict[str, Any] | 
             "elapsed_ms": _ms(created, _ts(run.get("completed_at"))),
         },
         "model": model,
+        "model_cost_basis": "recorded_model_cost_estimates_not_billing_or_total_execution_cost",
         "steps": {
             "total": len(steps) if steps_complete else None,
             "tool_calls": len(tool_steps) if steps_complete else None,

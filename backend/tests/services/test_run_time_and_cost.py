@@ -247,3 +247,17 @@ def test_endpoint_rejects_malformed_id_without_db_call():
         assert client.get("/api/runs/not-a-uuid/cost").status_code == 404
         ok = client.get(f"/api/runs/{RUN}/cost")
         assert ok.status_code == 200 and ok.json()["model"]["calls"] == 2
+
+
+def test_no_attributed_model_rows_does_not_prove_free_execution():
+    db = _summary_db()
+    db.rows["model_calls"] = []
+    summary = run_cost_summary(db, "org-1", RUN)
+    assert summary["model"]["calls"] == 0
+    assert summary["model"]["cost_usd"] is None
+
+
+def test_null_model_cost_does_not_become_zero():
+    db = _summary_db()
+    db.rows["model_calls"][0]["cost_usd"] = None
+    assert run_cost_summary(db, "org-1", RUN)["model"]["cost_usd"] is None

@@ -48,15 +48,16 @@ def add_result(db, contract, n, play_key="a", won=True, *, legacy=False, old_par
     run_id, receipt_id, action_id, installation = (uid(n*10+i+10000) for i in range(4))
     claim = objective_claims(org_id=ORG, environment_id=ENV, actor_id=ACTOR, objective_id=OBJ,
                              plan=plan, requests=[{"playKey": play_key}], key=None)[0]
-    db.table("play_runs").insert({"id": claim.run_id, "org_id": ORG, "play_key": play_key,
+    acted = NOW-timedelta(days=35 if old_parent else 2)
+    db.table("play_runs").insert({"started_at": (acted-timedelta(minutes=5)).isoformat(), "id": claim.run_id, "org_id": ORG, "play_key": play_key,
         "created_by": ACTOR, "installation_id": installation, "workflow_run_ids": [run_id],
         "metadata": {"objective_id": OBJ, "objective_execution": claim.marker(),
                      "execution_authority": "canonical_workflow_runtime"}}).execute()
     db.table("workflow_runs").insert({"id": run_id, "org_id": ORG, "environment": "synthetic", "environment_id": ENV,
-        "triggered_by": ACTOR, "approval_status": "approved", "required_approvals": 1,
+        "created_at": (acted-timedelta(minutes=4)).isoformat(), "completed_at": acted.isoformat(),
+        "status": "completed", "triggered_by": ACTOR, "approval_status": "approved", "required_approvals": 1,
         "parameters": {"_core_objective_environment": ENV, "play": {"run_id": claim.run_id, "key": play_key,
                       "installation_id": installation, "objective_id": OBJ, "execution_authority": "canonical_workflow_runtime"}}}).execute()
-    acted = NOW-timedelta(days=35 if old_parent else 2)
     db.table("run_approvals").insert({"org_id": ORG, "run_id": run_id, "approver_id": REVIEWER, "status": "approved",
                                      "created_at": (acted-timedelta(minutes=2)).isoformat()}).execute()
     record = str(5000+n)

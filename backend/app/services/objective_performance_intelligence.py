@@ -69,7 +69,7 @@ def _indexed(client: Any, table: str, org: str, ids: set[str], fields: str = "*"
     return result
 
 
-def _lineage(run: dict, play: dict, plan: dict, workspace: str, environment: str) -> tuple[str, str, str] | None:
+def _lineage(run: dict, play: dict, plan: dict, workspace: str, environment: str, *, require_approval: bool = True) -> tuple[str, str, str] | None:
     params = _map(run.get("parameters"))
     bound = _map(params.get("play"))
     meta = _map(play.get("metadata"))
@@ -82,8 +82,9 @@ def _lineage(run: dict, play: dict, plan: dict, workspace: str, environment: str
                        for k in ("key_digest", "request_digest"))
             or marker.get("environment_id") != workspace or run.get("environment_id") != workspace
             or run.get("environment") != environment or params.get("_core_objective_environment") != workspace
-            or run.get("triggered_by") != actor or run.get("approval_status") != "approved"
-            or type(run.get("required_approvals")) is not int or run["required_approvals"] < 1
+            or run.get("triggered_by") != actor
+            or (require_approval and (run.get("approval_status") != "approved"
+                or type(run.get("required_approvals")) is not int or run["required_approvals"] < 1))
             or bound.get("objective_id") != objective or bound.get("run_id") != play.get("id")
             or bound.get("key") != play.get("play_key") or bound.get("installation_id") != play.get("installation_id")
             or not play.get("installation_id") or bound.get("execution_authority") != "canonical_workflow_runtime"
@@ -248,8 +249,8 @@ def _recommend(entry: dict, items: list[dict], contract_id: str | None, workspac
     return candidates
 
 
-def performance_intelligence(client: Any, org: str, environment: str, *, range_key: str = "30d",
-                             after: str | None = None, limit: int = 20, now: datetime | None = None) -> dict:
+def performance_evidence(client: Any, org: str, environment: str, *, range_key: str = "30d",
+                             after: str | None = None, limit: int = 20, now: datetime | None = None) -> tuple[dict, list[dict], dict, dict]:
     if range_key not in {"7d", "30d", "90d"}:
         raise ValueError("Invalid performance range")
     now = now or datetime.now(timezone.utc)
@@ -313,7 +314,8 @@ def performance_intelligence(client: Any, org: str, environment: str, *, range_k
             continue
         objective, revision, play_key = lineage
         accepted.append({**decision, "objectiveId": objective, "revisionId": revision, "playKey": play_key,
-                         "contractId": _map(plan.get("estimated_impact")).get("performanceContractId")})
+                         "contractId": _map(plan.get("estimated_impact")).get("performanceContractId"),
+                         "workflowRunId": run["id"]})
     accepted, duplicates = _deduplicate(accepted)
     if duplicates:
         exclusions["ambiguous_replayed_decision"] += duplicates
@@ -367,7 +369,7 @@ def performance_intelligence(client: Any, org: str, environment: str, *, range_k
     interventions = [r for oid, goal in current.items() if entries[oid]["metricKey"] not in overridden for r in _recommend(
         entries[oid], [a for a in accepted if a["objectiveId"] == oid],
         performance_contract_identity(_map(goal.get("success_metrics")).get("contract")), workspace, range_key)] if complete else []
-    return {"environmentId": workspace, "readAt": now.isoformat(), "range": range_key, "nextCursor": page["nextCursor"],
+    report = {"environmentId": workspace, "readAt": now.isoformat(), "range": range_key, "nextCursor": page["nextCursor"],
             "scope": "current_portfolio_page", "performance": performance, "interventionRecommendations": interventions,
             "departmentPerformance": rollups(department_groups, ("department", "metricKey", "unit", "currency")),
             "portfolioPerformance": rollups(total_groups, ("metricKey", "unit", "currency")),
@@ -376,3 +378,10 @@ def performance_intelligence(client: Any, org: str, environment: str, *, range_k
             "interventionsWithheldForIncompleteEvidence": not complete, "interventionsWithheldForMetricOverrides": sorted(overridden),
             "decisionAuthority": "review_only", "executionAuthorized": False, "causalImpactEstablished": False,
             "limitations": "Only independently verified, receipt-backed observed results are included. No ROI, cross-metric total, causal lift or future outcome is inferred."}
+
+    return report, [r for r in accepted if r["objectiveId"] in current], current, entries
+
+
+def performance_intelligence(client: Any, org: str, environment: str, *, range_key: str = "30d",
+                             after: str | None = None, limit: int = 20, now: datetime | None = None) -> dict:
+    return performance_evidence(client, org, environment, range_key=range_key, after=after, limit=limit, now=now)[0]
