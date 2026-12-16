@@ -101,7 +101,7 @@ def _verified_recommendation(
     from app.services.objective_outcome_receipts import source_verified_action_receipt
 
     receipt = source_verified_action_receipt(
-        {"workflow_run_id": run_id, "metadata": metadata}, actioned,
+        {"org_id": org_id, "workflow_run_id": run_id, "metadata": metadata}, actioned,
     )
     if not receipt or str(receipt["source"].get("record_id")) != observed.record_id:
         return None
@@ -172,6 +172,10 @@ def record_source_verified_play_result(
     verified_metadata = {
         **dict(extra_metadata or {}),
         "verified_from_actioned_outcome_id": actioned_outcome_id,
+        # The provenance check runs before PlayBusinessResult.to_storage_row
+        # supplies its canonical fields. Use the same validated Play identity
+        # here, never a caller-supplied metadata override.
+        "play_key": play_key,
         "provider_acceptance_is_business_verification": False,
         "source_of_record_verified": True,
     }
