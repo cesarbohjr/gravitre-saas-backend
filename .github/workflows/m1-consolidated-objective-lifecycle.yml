@@ -6,8 +6,8 @@ on:
 permissions:
   contents: read
 env:
-  M1_CANDIDATE: '5d89743cde4398edd6c8a0ea117690b445905adc'
-  M1_TREE: '4a4af046abafce356d1c2126837a6c57f262ee64'
+  M1_CANDIDATE: 'e05c3b63802827af57bf135945ae0da0c3c2c219'
+  M1_TREE: '158eb0fa1c151fa158183856a705420f7d8e61e9'
   APP_ENV: test
   ENVIRONMENT: test
 jobs:
@@ -34,7 +34,7 @@ jobs:
         run: |
           mkdir -p ../evidence
           set +e
-          python -m pytest -o addopts= -q --tb=short tests/services/test_m1_consolidated_objective_lifecycle.py tests/services/test_m1_dated_receipt_pace.py tests/services/test_objective_verified_pace.py --junitxml=../evidence/lifecycle.xml > ../evidence/lifecycle.log 2>&1
+          python -m pytest -o addopts= -q --tb=short tests/services/test_m1_consolidated_objective_lifecycle.py tests/services/test_m1_dated_receipt_pace.py tests/services/test_objective_verified_pace.py tests/workflows/test_dated_objective_completion.py tests/workflows/test_dated_objective_scheduler.py tests/workflows/test_receipt_bound_crm_readback.py --junitxml=../evidence/lifecycle.xml > ../evidence/lifecycle.log 2>&1
           status=$?
           cat ../evidence/lifecycle.log
           python - "$status" <<'PY'
