@@ -165,7 +165,7 @@ def test_one_agreed_crm_objective_learns_replans_completes_without_duplicate_cre
     measure(db,action,source,150,clock[0])
     p=progress()
     assert p["current"]==200 and p["completionLifecycle"]["status"]=="verified_target_met"
-    assert p["attributedToObjective"][METRIC]==100 and len(votes())==6
+    assert p["attributedToObjective"][METRIC]==contract["target"]["value"]==200 and len(votes())==6
     assert new_dispatch_blocker(composer.load_objective(db,ORG,OBJ),now=clock[0],progress=p)
     assert tick()["replanned"]==0 and current()["id"]==learned["id"]
 
