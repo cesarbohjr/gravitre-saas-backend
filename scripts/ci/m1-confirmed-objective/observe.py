@@ -110,6 +110,9 @@ def observe_adaptation(client, *, org, objective, run, before, successor, repeat
     # an unconfirmed target can never justify a terminal verdict. Neither is waived.
     return {"checks":checks,"passed":all(checks.values()),"verified_rows":len(ids),
             "scope_bound":scope,"revision_changed":revised,
+            "source_business_date_present": bool(verified and all((r.get("metadata") or {}).get("business_effective_date") for r in verified)),
+            "terminal_revision_saved": bool(terminal_scope),
+            "terminal_replay_identical": bool(terminal and terminal == terminal_replay),
             "target_established": type((contract.get("target") or {}).get("value")) in (int,float),
             "definition_confirmed": contract.get("definitionConfirmed") is True,
             "dated_window_present": bool((contract.get("target") or {}).get("window"))}
