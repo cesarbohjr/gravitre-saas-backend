@@ -1659,6 +1659,11 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     lifecycle = research_lifecycle(goal, result, now=_now())
     if lifecycle is not None:
         result["researchLifecycle"] = lifecycle
+        if contract.get("targetConfirmation"):
+            from app.services.objective_intervention_policy import history_for_objective, intervention_review
+
+            result["interventionReview"] = intervention_review(
+                goal, lifecycle, history_for_objective(client, org=org_id, objective=objective_id), org=org_id)
     return result
 
 

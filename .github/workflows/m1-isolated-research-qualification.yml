@@ -1,0 +1,72 @@
+name: M1 isolated research and execution qualification
+
+on:
+  push:
+    branches: [checkpoint/m1-development-reconciliation-20261216]
+    paths: ['.github/workflows/m1-isolated-research-qualification.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m1-isolated-research-qualification
+  cancel-in-progress: false
+
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin checkout and install disposable test tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          git rev-parse HEAD^{tree}
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql postgresql-client iproute2 util-linux
+          for dir in /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/powershell; do
+            if [ -d "$dir" ]; then sudo rm -rf -- "$dir"; fi
+          done
+          python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
+          python -m pip check
+      - name: Execute isolated database and shared safeguard tests (no network)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qualification-evidence
+          git rev-parse HEAD > qualification-evidence/commit.txt
+          git rev-parse HEAD^{tree} > qualification-evidence/tree.txt
+          # After dependency setup, isolate networking, scrub the environment, and run as
+          # the unprivileged checkout user. Only local UNIX-socket databases are allowed.
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3"               APP_ENV=test SUPABASE_URL=http://127.0.0.1:54321               SUPABASE_ANON_KEY=fixture-anon SUPABASE_SERVICE_ROLE_KEY=fixture-service               SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled               PYTHONPATH=.               "$4" -m pytest -q -rs --maxfail=10 --junitxml=qualification-evidence/junit.xml               tests/db/test_objective_research_confirmation_pg.py               tests/db/test_objective_research_refresh_lifecycle_pg.py               tests/db/test_objective_research_intervention_pg.py               tests/db/test_objective_revision_successor_fence_pg.py               tests/db/test_objective_continuation_scope_pg.py               tests/db/test_continuing_objective_save_pg.py               tests/db/test_objective_revision_handoff_pg.py               tests/db/test_goal_environment_handoff_pg.py               tests/db/test_objective_atomic_claim_pg.py               tests/db/test_objective_receipt_outcome_pg.py               tests/db/test_objective_actioned_observed_recommendation_pg.py               tests/db/test_write_receipt_verified_create_pg.py               tests/db/test_write_recovery_leases_pg.py               tests/db/test_receipt_finalization_restart_pg.py               tests/db/test_enterprise_scheduler_pool_pg.py               tests/services/test_objective_execution_scope.py               tests/services/test_objective_execute_refusals.py               tests/services/test_objective_scheduled_replan_reconciliation.py               tests/services/test_m1_dated_receipt_pace.py               tests/services/test_objective_performance_intelligence.py               tests/services/test_objective_governed_research.py               tests/services/test_objective_research_evidence.py               tests/services/test_objective_multi_source_research.py               tests/services/test_objective_research_confirmation.py               tests/services/test_objective_research_lifecycle.py               tests/services/test_objective_research_intervention_policy.py
+          ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
+          python - <<'PY'
+          from xml.etree import ElementTree
+          root = ElementTree.parse("qualification-evidence/junit.xml").getroot()
+          tests = list(root.iter("testcase"))
+          assert tests, "No tests executed"
+          failures = [t for t in tests if any(t.find(k) is not None for k in ("failure","error","skipped"))]
+          assert not failures, "Qualification cannot pass with errors, failures, or skipped tests"
+          print(f"Qualified {len(tests)} tests on the pinned checkout")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m1-isolated-research-qualification
+          path: backend/qualification-evidence
+          if-no-files-found: warn

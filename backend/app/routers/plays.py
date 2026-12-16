@@ -799,6 +799,19 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
     if objective_claim is not None:
         play_row["metadata"]["objective_id"] = objective_claim.objective_id
         play_row["metadata"]["objective_execution"] = objective_claim.marker()
+        if objective_claim.intervention_slot:
+            from app.services.objective_intervention_policy import history_for_objective, prior_play_blocker
+
+            blocker = prior_play_blocker(
+                history_for_objective(client, org=org_id, objective=objective_claim.objective_id),
+                org=org_id, objective=objective_claim.objective_id, workspace=objective_claim.environment_id,
+                play_key=play.key)
+            if blocker:
+                # A same-revision concurrent winner may have arrived after the initial replay check.
+                prior = existing_objective_claim(client, objective_claim, play_key=play.key)
+                if prior is not None:
+                    return replay(prior)
+                raise ObjectiveClaimConflict(blocker)
         prior = reserve_objective_play(client, play_row, objective_claim)
         if prior is not None:
             return replay(prior)

@@ -18,7 +18,7 @@ from app.plays.impact import RANGE_DAYS
 from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT, list_play_business_results
 from app.services import objective_strategic_portfolio as portfolio
 from app.services.business_metrics_service import _finite_measurement
-from app.services.objective_execution_scope import ObjectivePlayClaim
+from app.services.objective_execution_scope import ObjectivePlayClaim, ObjectiveClaimConflict, research_intervention_slot
 from app.services.objective_outcome_receipts import (
     _required_decisions, committed_run_receipt, source_verified_action_receipt,
 )
@@ -93,8 +93,16 @@ def _lineage(run: dict, play: dict, plan: dict, workspace: str, environment: str
             or plan.get("goal_id") != objective or plan.get("id") != revision
             or _map(plan.get("estimated_impact")).get("environmentId") != workspace):
         return None
+    slot = marker.get("intervention_slot")
+    if "intervention_slot" in marker:
+        try:
+            if not slot or slot != research_intervention_slot(plan, play.get("play_key"), workspace):
+                return None
+        except ObjectiveClaimConflict:
+            return None
+    # Archived v1 claims without a slot retain their original identity.
     claim = ObjectivePlayClaim(run["org_id"], workspace, actor, objective, revision,
-                               marker["key_digest"], marker["request_digest"], marker["index"])
+                               marker["key_digest"], marker["request_digest"], marker["index"], slot)
     if claim.run_id != play["id"] or claim.marker() != marker:
         return None
     steps = [s for s in plan.get("proposed_steps") or [] if isinstance(s, dict) and s.get("playKey") == play["play_key"]]
