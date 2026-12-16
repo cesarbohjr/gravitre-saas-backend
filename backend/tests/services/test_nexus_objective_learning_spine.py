@@ -57,6 +57,7 @@ class _Client:
     def __init__(self, fail: bool = False):
         self.rows: list = []
         self.workflow_runs: list[dict] = []
+        self.profile_updates: list[tuple] = []
         self.fail = fail
 
     def table(self, name):
@@ -88,8 +89,11 @@ class _Ledger:
 
 
 class _Profile:
-    async def update_segment_weight(self, *_a, **_k):
-        return None
+    def __init__(self, sink):
+        self.sink = sink
+
+    async def update_segment_weight(self, org_id, segment, *, strategy_key, weight_delta):
+        self.sink.append((org_id, segment, strategy_key, weight_delta))
 
 
 @pytest.fixture()
@@ -101,7 +105,7 @@ def world(monkeypatch):
     monkeypatch.setattr(lsa, "get_learning_signal_aggregator", lambda *_a, **_k: aggregator)
     monkeypatch.setattr(spl, "get_strategy_performance_ledger", lambda *_a, **_k: ledger)
     monkeypatch.setattr("app.services.org_learning_profile_service.get_org_learning_profile_service",
-                        lambda *_a, **_k: _Profile())
+                        lambda *_a, **_k: _Profile(signals.profile_updates))
     monkeypatch.setattr("app.outcome_packs.registry.learning_signals",
                         lambda: {"won_revenue": {"improved_event": "business_metric_improved",
                                                  "declined_event": "business_metric_declined"}})
@@ -162,6 +166,7 @@ def test_verified_result_reaches_the_strategy_ledger_through_the_aggregator(worl
     assert row["metadata"]["measurement_environment_id"] == WORKSPACE
     (sig_table, sig), = signals.rows
     assert sig_table == lsa.LearningSignalAggregator.TABLE and sig["strategy_key"] == "play:deal-followup"
+    assert signals.profile_updates == []
 
 
 def test_unrecorded_result_is_not_learned_from(world):
@@ -267,6 +272,36 @@ def test_learning_rejects_missing_or_unbound_workspace(world, workspace):
     (_, row), = client.rows
     assert row["metadata"]["measurement_environment_id"] is None
     assert ledger.records == [] and signals.rows == []
+
+
+@pytest.mark.asyncio
+async def test_legacy_ranking_cannot_consume_scoped_play_receipts(monkeypatch):
+    receipt = {"learning_source": composer.VERIFIED_PLAY_RESULT_SOURCE, "governed_receipt_id": "r1",
+               "verified_result_id": "v1", "measurement_environment": ENVIRONMENT,
+               "measurement_environment_id": WORKSPACE}
+    rows = [{"outcome_polarity": "win", "metadata": receipt}, {"outcome_polarity": "loss", "metadata": {}}]
+
+    class Query:
+        def execute(self):
+            return type("R", (), {"data": rows})()
+
+        def __getattr__(self, name):
+            assert name in {"table", "select", "eq", "gte", "or_", "limit"}
+            return lambda *_args: self
+
+    ledger = spl.StrategyPerformanceLedger.__new__(spl.StrategyPerformanceLedger)
+    monkeypatch.setattr(ledger, "_client", Query)
+    args = (ORG, "play:deal-followup")
+    legacy = await ledger.get_strategy_stats(*args)
+    incomplete = await ledger.get_strategy_stats(*args, provenance=composer.VERIFIED_PLAY_RESULT_SOURCE,
+                                                environment=ENVIRONMENT)
+    scoped = await ledger.get_strategy_stats(*args, provenance=composer.VERIFIED_PLAY_RESULT_SOURCE,
+                                            environment=ENVIRONMENT, environment_id=WORKSPACE)
+    outside = await ledger.get_strategy_stats(*args, provenance=composer.VERIFIED_PLAY_RESULT_SOURCE,
+                                             environment=ENVIRONMENT, environment_id=OTHER_WORKSPACE)
+    assert (legacy["wins"], legacy["losses"]) == (0, 1)
+    assert incomplete["decided_samples"] == outside["decided_samples"] == 0
+    assert (scoped["wins"], scoped["losses"]) == (1, 0)
 
 
 def test_ledger_counts_one_row_per_verified_receipted_result():

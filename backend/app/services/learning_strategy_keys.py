@@ -8,6 +8,7 @@ from app.services.domain_intelligence_service import DOMAIN_CONFIDENCE_THRESHOLD
 
 PLAY_STRATEGY_PREFIX = "play:"
 OBJECTIVE_SEGMENT_PREFIX = "objective:"
+VERIFIED_PLAY_RESULT_SOURCE = "source_of_record_verified_play_result"
 
 
 def play_strategy_key(play_key: Any) -> str | None:

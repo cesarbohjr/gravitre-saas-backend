@@ -20,6 +20,7 @@ from typing import Any
 
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.learning_strategy_keys import VERIFIED_PLAY_RESULT_SOURCE as VERIFIED_PLAY_RESULT_SOURCE
 
 logger = get_logger(__name__)
 
@@ -870,10 +871,6 @@ def strategy_evidence(
         out[pk] = {"strategyKey": key, "segment": segment,
                    "decidedSamples": int(item.get("decided_samples") or 0), "winRate": item.get("win_rate")}
     return out
-
-
-# Planning reads only ledger rows written from a source-of-record verified, receipted Play result.
-VERIFIED_PLAY_RESULT_SOURCE = "source_of_record_verified_play_result"
 
 
 def _evidence_rank(evidence: dict[str, Any] | None) -> float:

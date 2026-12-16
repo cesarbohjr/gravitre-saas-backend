@@ -13,6 +13,7 @@ from app.core.logging import get_logger
 from app.ml.model_catalog import GRAVITRE_ML_CATALOG
 from app.ml.base import ModelStatus
 from app.services.learning_strategy_keys import (
+    VERIFIED_PLAY_RESULT_SOURCE,
     build_model_strategy_key,
     is_cluster_segment,
     parse_base_segment_key_from_segment,
@@ -148,6 +149,8 @@ class StrategyPerformanceLedger:
         since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
 
         def _read() -> list[dict[str, Any]]:
+            if provenance == VERIFIED_PLAY_RESULT_SOURCE and (not environment or not environment_id):
+                return []
             query = (
                 self._client()
                 .table(self.TABLE)
@@ -167,6 +170,9 @@ class StrategyPerformanceLedger:
                     query = query.eq("metadata->>measurement_environment", environment)
                 if environment_id is not None:
                     query = query.eq("metadata->>measurement_environment_id", environment_id)
+            else:
+                source = "metadata->>learning_source"
+                query = query.or_(f"{source}.is.null,{source}.neq.{VERIFIED_PLAY_RESULT_SOURCE}")
             return query.limit(5000).execute().data or []
 
         try:
@@ -177,6 +183,10 @@ class StrategyPerformanceLedger:
             rows = []
         if provenance:
             rows = _receipted_rows(rows, provenance, environment, environment_id)
+        else:
+            rows = [row for row in rows
+                    if not isinstance(row.get("metadata"), dict)
+                    or row["metadata"].get("learning_source") != VERIFIED_PLAY_RESULT_SOURCE]
         wins = sum(1 for r in rows if r.get("outcome_polarity") == "win")
         losses = sum(1 for r in rows if r.get("outcome_polarity") == "loss")
         decided = wins + losses

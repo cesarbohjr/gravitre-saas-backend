@@ -400,7 +400,7 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
     """
     from app.outcome_packs.registry import learning_signals
     from app.services.objective_outcome_receipts import source_verified_action_receipt
-    from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
+    from app.services.learning_strategy_keys import VERIFIED_PLAY_RESULT_SOURCE, objective_segment_key, play_strategy_key
 
     meta = verified.get("metadata") if isinstance(verified.get("metadata"), dict) else {}
     metric = str(meta.get("metric_key") or "")
@@ -454,7 +454,7 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
                     "verified_recommendation_id": credited_recommendation,
                     **({_RECOMMENDATION_BASIS: basis} if eligible and basis == _POLICY_DEFAULT else {}),
                     "verified_result_id": verified.get("id"),
-                    "learning_source": "source_of_record_verified_play_result",
+                    "learning_source": VERIFIED_PLAY_RESULT_SOURCE,
                 },
                 "created_at": now,
     }
