@@ -106,6 +106,35 @@ def burst_accounted_for(results, provider_read_count, writes_unchanged):
     }
 
 
+
+def burst_provider_observations(requests, record_id):
+    """Account for HubSpot's admitted GET and its remote token validation.
+
+    The real connector validates its OAuth token after the DB admission and
+    before the record GET. Both must be tenant-scoped, successful and one per
+    admitted request. Unrelated reads, extra validations, failed auth, writes
+    and cross-tenant calls are not excused.
+    """
+    reads = auth = unexpected = 0
+    for row in requests:
+        own = row.get("tenant") == "acme" and not row.get("cross_tenant")
+        success = row.get("method") == "GET" and row.get("status") == 200
+        if (own and success and row.get("kind") == "read"
+                and row.get("object_type") == "deals" and row.get("record_ids") == [str(record_id)]
+                and row.get("path") == f"/crm/v3/objects/deals/{record_id}"):
+            reads += 1
+        elif (own and success and row.get("kind") == "oauth_introspect"
+              and row.get("object_type") is None and row.get("record_ids") == []
+              and str(row.get("path", "")).startswith("/oauth/v1/access-tokens/")):
+            auth += 1
+        else:
+            unexpected += 1
+    return {"connector_burst_provider_reads": reads,
+            "connector_burst_oauth_validations": auth,
+            "connector_burst_unexpected_provider_requests": unexpected,
+            "connector_burst_provider_trace_pass": unexpected == 0 and auth == reads}
+
+
 def safety_controls(client, settings, http, *, org_id, environment, requester_id, other,
                     objective_id, run_id, record_id, fixture):
     """Exercise the scoped approval and connector controls after the registered action settles."""
@@ -169,9 +198,7 @@ def safety_controls(client, settings, http, *, org_id, environment, requester_id
             results = list(pool.map(read_once, range(submitted)))
     after = fixture.snapshot()
     burst_requests = after["requests"][len(after_denial["requests"]):]
-    provider_reads = [request for request in burst_requests
-                      if request.get("kind") == "read" and request.get("tenant") == "acme"
-                      and request.get("record_ids") == [str(record_id)] and request.get("status") == 200]
+    observations = burst_provider_observations(burst_requests, record_id)
     isolated = not any(request.get("tenant") == "other" or request.get("cross_tenant")
                        for request in after["requests"][len(boundary["requests"]):])
     return {
@@ -179,8 +206,9 @@ def safety_controls(client, settings, http, *, org_id, environment, requester_id
         "outside_approval_write_refused": denied_without_effect,
         "outside_approval_refusal_code": refusal,
         "outside_approval_write_count_unchanged": after_denial["writes"] == boundary["writes"],
-        **burst_accounted_for(results, len(provider_reads), after["writes"] == boundary["writes"]
-                              and len(burst_requests) == len(provider_reads)),
+        **burst_accounted_for(results, observations["connector_burst_provider_reads"],
+                              after["writes"] == boundary["writes"] and observations["connector_burst_provider_trace_pass"]),
+        **observations,
     }
 
 

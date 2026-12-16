@@ -931,12 +931,14 @@ for arm, name in (("normal", "case-N-control.json"), ("crash", "case-N.json")):
         for name in ("second_tenant_refused", "outside_approval_write_refused", "connector_burst_accounted_for"):
             safety[name] = raw_safety.get(name) is True
         for name in ("connector_burst_requests", "connector_burst_admitted", "connector_burst_throttled",
-                     "connector_burst_deferred", "connector_burst_provider_reads", "connector_burst_token_denials"):
+                     "connector_burst_deferred", "connector_burst_provider_reads", "connector_burst_token_denials",
+                     "connector_burst_oauth_validations", "connector_burst_unexpected_provider_requests"):
             value = raw_safety.get(name)
             safety[name] = value if type(value) is int and 0 <= value <= 100 else None
         code = raw_safety.get("outside_approval_refusal_code")
         safety["outside_approval_refusal_code"] = code if isinstance(code, str) and code.isascii() and code.replace("_", "").isalnum() and len(code) <= 64 else None
         safety["outside_approval_write_count_unchanged"] = raw_safety.get("outside_approval_write_count_unchanged") is True
+        safety["connector_burst_provider_trace_pass"] = raw_safety.get("connector_burst_provider_trace_pass") is True
 result["won_revenue_readback_on_product_tick"] = checks
 result["won_revenue_replan_and_verdict"] = loops
 result["driver_diagnostics"] = diagnostics

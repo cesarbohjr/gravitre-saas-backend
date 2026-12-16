@@ -9,16 +9,16 @@ concurrency:
   group: m1-backend-sharded-health
   cancel-in-progress: false
 env:
-  M1_CANDIDATE: 0d1ae593733cc3830e985328fbb17f736a145e8d
-  M1_TREE: 5f2c6b1c3696c46b2a637f1a04edc32e7044c548
+  M1_CANDIDATE: 907fd5d61a43c488d5c454808e2ca86638d082cf
+  M1_TREE: 1c06929cf9f33aae71cac062779c24e2763bc027
 jobs:
   backend:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -37,6 +37,18 @@ jobs:
           test "$(git -C candidate rev-parse HEAD)" = "$M1_CANDIDATE"
           test "$(git -C candidate rev-parse HEAD^{tree})" = "$M1_TREE"
           test -x /usr/lib/postgresql/16/bin/initdb
+          if ! test -x /usr/bin/ffmpeg || ! test -x /usr/bin/ffprobe; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -q --no-install-recommends ffmpeg
+          fi
+          /usr/bin/ffmpeg -version | sed -n '1p'
+          mkdir -p "$RUNNER_TEMP/m1-postgrest"
+          curl --fail --location --silent --show-error --retry 3 --max-time 90 \
+            https://github.com/PostgREST/postgrest/releases/download/v16.6/postgrest-v16.6-linux-static-x86-64.tar.xz \
+            -o "$RUNNER_TEMP/m1-postgrest/postgrest.tar.xz"
+          echo "335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1  $RUNNER_TEMP/m1-postgrest/postgrest.tar.xz" | sha256sum --check
+          tar -xJf "$RUNNER_TEMP/m1-postgrest/postgrest.tar.xz" -C "$RUNNER_TEMP/m1-postgrest"
+          "$RUNNER_TEMP/m1-postgrest/postgrest" --version
           python -m venv "$RUNNER_TEMP/m1-backend"
           "$RUNNER_TEMP/m1-backend/bin/pip" install --no-cache-dir --no-compile -r candidate/backend/requirements-dev.txt
       - name: Run the backend test shard without external networking
@@ -50,8 +62,9 @@ jobs:
             ip link set lo up
             exec runuser -u "$1" -- env -i HOME="$2" PATH="$2/m1-backend/bin:/usr/bin:/bin" \
               APP_ENV=dev PYTHONPATH=. GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              GRAVITRE_POSTGREST_BIN="$2/m1-postgrest/postgrest" \
               M1_CANDIDATE="$4" M1_TREE="$5" \
-              "$2/m1-backend/bin/python" "$3" run "$2" "$6" 4
+              "$2/m1-backend/bin/python" "$3" run "$2" "$6" 8
           ' _ "$(id -un)" "$RUNNER_TEMP" "$GITHUB_WORKSPACE/scripts/ci/m1-backend-regression-shard.py" \
             "$M1_CANDIDATE" "$M1_TREE" "$SHARD_INDEX" >"$RUNNER_TEMP/private-backend-shard.log" 2>&1 || {
               test ! -s "$RUNNER_TEMP/backend-shard.json" || tail -n 1 "$RUNNER_TEMP/private-backend-shard.log"
@@ -82,7 +95,7 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/ci/m1-backend-regression-shard.py verify "$RUNNER_TEMP/backend-regression" \
-            "$M1_CANDIDATE" "$M1_TREE" 4 >"$RUNNER_TEMP/backend-regression-summary.json" || {
+            "$M1_CANDIDATE" "$M1_TREE" 8 >"$RUNNER_TEMP/backend-regression-summary.json" || {
               cat "$RUNNER_TEMP/backend-regression-summary.json"
               exit 1
           }
