@@ -14,6 +14,8 @@ from app.connectors.connector_tool_auth import (
     resolve_zendesk_auth,
 )
 from app.connectors.generic_oauth import ensure_generic_session
+from app.connectors.provider_adapter_authority import MANAGED_AUTH_UNAVAILABLE, is_managed_connector, shopify_store_slug
+from app.core.safe_dict import safe_normalize_stored_dict
 from app.connectors.rate_limit import enforce_rate_limit
 from app.connectors.repository import get_connector, get_connector_by_type, get_decrypted_secret
 from app.services.tool_types import NormalizedResult, ToolAuthExpiredError, ToolContext, ToolValidationError
@@ -28,8 +30,13 @@ def _resolve_profile(vendor: str) -> VendorHttpProfile | None:
 
 
 def _format_base_url(profile: VendorHttpProfile, connector: dict[str, Any]) -> str:
-    cfg = connector.get("config") or {}
+    cfg = safe_normalize_stored_dict(connector, key="config")
     base = profile.base_url
+    if profile.vendor == "shopify":
+        try:
+            base = base.replace("{shop}", shopify_store_slug(connector))
+        except ValueError as exc:
+            raise ToolValidationError(str(exc)) from exc
     replacements = {
         "dc": str(cfg.get("dc") or cfg.get("mailchimp_dc") or "us1"),
         "domain": str(cfg.get("domain") or cfg.get("subdomain") or ""),
@@ -38,7 +45,7 @@ def _format_base_url(profile: VendorHttpProfile, connector: dict[str, Any]) -> s
         "munchkin_id": str(cfg.get("munchkin_id") or ""),
         "subdomain": str(cfg.get("subdomain") or ""),
         "account": str(cfg.get("account") or ""),
-        "shop": str(cfg.get("shop") or cfg.get("shop_domain") or ""),
+        "shop": str(cfg.get("shop") or cfg.get("shop_domain") or cfg.get("subdomain") or ""),
         "region": str(cfg.get("region") or "us-east-1"),
     }
     for key, value in replacements.items():
@@ -78,12 +85,21 @@ def _resolve_auth(
     connector: dict[str, Any],
 ) -> tuple[dict[str, str], str | None]:
     cid = str(connector["id"])
+    # Only the dedicated Slack resolver has a reviewed managed bridge in this
+    # catalog HTTP surface. Proxy credentials and unreviewed provider templates
+    # must not fall through to a legacy API key or a generic Bearer header.
+    if is_managed_connector(connector) and not (
+        profile.vendor == "slack" and profile.auth == "slack_bot"
+    ):
+        raise ToolAuthExpiredError(MANAGED_AUTH_UNAVAILABLE)
     headers: dict[str, str] = {"Accept": "application/json", "Content-Type": "application/json"}
     for key, value in profile.extra_headers:
         headers[key] = value
 
     if profile.auth == "slack_bot":
-        token = resolve_slack_bot_token(ctx.client, ctx.org_id, cid, ctx.settings)
+        token = resolve_slack_bot_token(
+            ctx.client, ctx.org_id, cid, ctx.settings, environment_name=ctx.environment_name,
+        )
         if not token:
             raise ToolAuthExpiredError("Slack not connected")
         headers["Authorization"] = f"Bearer {token}"
@@ -194,11 +210,11 @@ def make_catalog_http_executor(action: str) -> Any:
             )
         cid = str(conn["id"])
         enforce_rate_limit(ctx.client, ctx.org_id, profile.vendor, profile.connector_type, cid)
+        base = _format_base_url(profile, conn)
         headers, _ = _resolve_auth(ctx, profile, conn)
         idem = params.get("_gravitre_idempotency_key")
         if idem:
             headers["Idempotency-Key"] = str(idem)
-        base = _format_base_url(profile, conn)
         path = profile.path_prefix + _build_path(path_template, params, path_params)
         url = f"{base}{path}"
 
