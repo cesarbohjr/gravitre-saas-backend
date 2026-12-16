@@ -313,6 +313,7 @@ def evaluate_contribution(
     *,
     direction: str = "increase",
     semantics: dict[str, Any] | None = None,
+    authority_action: str | None = None,
 ) -> ContributionDecision:
     from app.outcome_packs.monetary import currency_code, finite_number
     from app.services.objective_target_window import source_record_day
@@ -327,8 +328,11 @@ def evaluate_contribution(
         return ContributionDecision(metric, "undecided", reason="success condition not met yet")
     value = evaluate_value(contribution.value, record)
     baseline = evaluate_value(contribution.baseline, record)
-    day = source_record_day(read_field(record, contribution.effective_date_field)) if contribution.effective_date_field else None
-    if contribution.effective_date_field and day is None:
+    date_actions = contribution.effective_date_actions
+    date_allowed = not date_actions or authority_action in date_actions
+    day = (source_record_day(read_field(record, contribution.effective_date_field))
+           if contribution.effective_date_field and date_allowed else None)
+    if contribution.effective_date_field and not date_actions and day is None:
         return ContributionDecision(metric, "undecided", reason="source business date unavailable")
     currency = currency_code(read_field(record, contribution.currency_field)) if contribution.currency_field else None
     if contribution.currency_field and currency is None and (not failed or contribution.effective_date_field):
@@ -608,6 +612,7 @@ def measure_actioned_row(
                 decision = evaluate_contribution(
                     contribution, record, direction=str(definition.get("direction") or "increase"),
                     semantics=semantics_cache[metric],
+                    authority_action=receipt.get("action") if isinstance(receipt, dict) and candidate.get("measurement_source") else None,
                 )
             if decision.effective_date and decision.effective_date > now.astimezone(UTC).date().isoformat():
                 decision = ContributionDecision(metric, "undecided", reason="source business date is after readback")

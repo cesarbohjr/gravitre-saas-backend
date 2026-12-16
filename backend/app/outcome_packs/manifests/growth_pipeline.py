@@ -368,6 +368,8 @@ RECIPES: list[dict[str, Any]] = [
                 "metric_key": "opportunities_created",
                 "when": {"field": "current.evidence.stage_outcome", "op": "in", "value": ["open", "won"]},
                 "fail_when": {"field": "current.evidence.stage_outcome", "op": "eq", "value": "lost"},
+                "effective_date_field": "current.evidence.createdate",
+                "effective_date_actions": ["hubspot.deals.create"],
             },
             {
                 "metric_key": "qualified_pipeline_value",

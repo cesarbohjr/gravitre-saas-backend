@@ -175,7 +175,9 @@ RECIPES: list[dict[str, Any]] = [
         "measure_after_hours": 24,
         "measure_window_days": 120,
         "contributions": [
-            {"metric_key": "opportunities_created", "when": _SF_OPEN_OR_WON, "fail_when": _SF_LOST},
+            {"metric_key": "opportunities_created", "when": _SF_OPEN_OR_WON, "fail_when": _SF_LOST,
+             "effective_date_field": "current.opportunity.CreatedDate",
+             "effective_date_actions": ["salesforce.opportunities.create"]},
             {
                 "metric_key": "qualified_pipeline_value",
                 "when": {"all": [_SF_OPEN_OR_WON, {"field": "current.opportunity.Amount", "op": "exists"}]},

@@ -65,8 +65,12 @@ def scoped_target_pace(client: Any, org_id: str, goal: dict, environment: str,
     for decision in decisions:
         recipe_key = decision.get("recipeKey")
         recipe = get_recipe(recipe_key) if isinstance(recipe_key, str) else None
-        if not recipe or not any(c.metric_key == metric and c.effective_date_field for c in recipe[1].contributions):
-            return None  # no registered business-date measurement for this source
+        matching = [c for c in recipe[1].contributions if c.metric_key == metric and c.effective_date_field] if recipe else []
+        if len(matching) != 1:
+            return None  # no unambiguous registered business-date measurement for this source
+        contribution = matching[0]
+        if contribution.effective_date_actions and decision.get("authorityAction") not in contribution.effective_date_actions:
+            continue  # existing-record updates cannot establish a new creation date
         day = source_record_day(decision.get("businessEffectiveDate"))
         read_day = source_record_day(decision.get("measuredAt"))
         acted_day = source_record_day(decision.get("actionedAt"))

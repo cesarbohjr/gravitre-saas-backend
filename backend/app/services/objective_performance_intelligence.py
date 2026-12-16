@@ -186,7 +186,7 @@ def _decision(row: dict, actioned: dict, receipt: dict, start: datetime, now: da
             "resultId": row["id"], "claimKey": ck, "decisionKey": dk, "won": state == "VERIFIED SUCCESS",
             "delta": delta if state == "VERIFIED SUCCESS" else None, "result": row.get("after_value") if state == "VERIFIED SUCCESS" else None,
             "measuredAt": stamp.isoformat(), "actionedAt": acted.isoformat(), "businessEffectiveDate": meta.get("business_effective_date"),
-            "recipeKey": meta.get("recipe_key")}
+            "recipeKey": meta.get("recipe_key"), "authorityAction": receipt["action"]}
 
 
 def _deduplicate(items: list[dict]) -> tuple[list[dict], int]:
