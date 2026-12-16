@@ -262,14 +262,22 @@ def test_positive_source_proof_requires_durable_chat_election(ack, elected):
                 },
             )
 
-    client.rpc.assert_called_once()
-    name, params = client.rpc.call_args.args
+    calls = client.rpc.call_args_list
+    elections = [call for call in calls if call.args[0] == "persist_workflow_run_outcome"]
+    assert len(elections) == 1
+    if elected:
+        checkpoints = [call.args[1] for call in calls if call.args[0] == "checkpoint_workflow_run_outcome"]
+        assert checkpoints and checkpoints[-1]["p_finalize"] is True
+        assert all(not checkpoint["p_receipt"]["notification_emitted"] for checkpoint in checkpoints)
+    else:
+        assert len(calls) == 1
+    name, params = elections[0].args
     assert name == "persist_workflow_run_outcome"
     assert params["p_status"] == "completed"
     assert params["p_completion_proven"] is True
     assert params["p_actor_id"] == run_row["triggered_by"]
     assert (params["p_org_id"], params["p_run_id"]) == ("org-1", "run-1")
-    client.rpc.return_value.execute.assert_called_once_with()
+    assert client.rpc.return_value.execute.call_count == len(calls)
     update_run.assert_not_called()
     emit.assert_not_called()  # The elected worker owns delivery.
 
@@ -335,3 +343,39 @@ def test_accepted_async_actions_do_not_claim_a_followup_read():
 
     assert action_requires_followup_read("slack.post_message") is False
     assert action_requires_followup_read("") is False
+
+
+@pytest.mark.parametrize("overrides,action,expected", [
+    ({}, "hubspot.contacts.create", True),
+    ({"outcome_finalized": True}, "hubspot.contacts.create", False),
+    ({"outcome_actor_id": "other"}, "hubspot.contacts.create", False),
+    ({"verification": {"verified": True}}, "hubspot.contacts.create", False),
+    ({}, "hubspot.contacts.update", False),
+])
+def test_terminal_chat_callback_resumes_only_bound_committed_proof(overrides, action, expected):
+    from app.services.write_success_verification import _finalize_verified_write_run
+
+    proof = {"verified": True, "method": "isolated_readback", "entity_id": "original"}
+    client = MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [{
+        "status": "completed", "triggered_by": "actor",
+        "parameters": {
+            "terminal_outcome_version": 2, "outcome_fanout_version": 1,
+            "outcome_finalized": False, "verification_owns_terminal": True,
+            "invoke_action": "hubspot.contacts.create", "outcome_actor_id": "actor",
+            "conversation_id": "conv", "verified_output": {"entity_id": "original"},
+            "verification": proof, **overrides,
+        },
+    }]
+    with patch("app.services.execution_outcome.finalize_execution_outcome") as finalize:
+        _finalize_verified_write_run(
+            client=client, org_id="org", run_id="run", invoke_action=action,
+            verification_kind="entity_get",
+            verification={"verified": False, "entity_id": "conflicting"},
+        )
+        if expected:
+            finalize.assert_called_once()
+            assert finalize.call_args.kwargs["metadata"]["verification"] == proof
+            assert finalize.call_args.kwargs["require_chat_election"] is True
+        else:
+            finalize.assert_not_called()

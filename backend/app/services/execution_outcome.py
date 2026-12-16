@@ -336,6 +336,66 @@ def _audit_summary(event: ExecutionOutcomeEvent, status: TerminalStatus) -> str 
         source=event.source,
     )
 
+_OUTCOME_PROOF_KEYS = (
+    "action_args",
+    "invoke_action",
+    "integration",
+    "tool_name",
+    "conversation_id",
+    "work_object_id",
+    "work_object_type",
+    "already_existed",
+    "outcome_effect",
+    "step_results",
+    "connector_output_refs",
+    "batch_degeneracy",
+    "population_verify",
+    "verification",
+    "outcome_rollup",
+    "requires_outcome_verification",
+    "verification_status",
+    "execution_lifecycle",
+)
+
+def _apply_committed_outcome(event: ExecutionOutcomeEvent, result: dict[str, Any], proof_keys: tuple[str, ...]) -> None:
+    # Retries deliver the first committed outcome's proof/actor, not a late
+    # caller's competing summary or recipient for the same terminal status.
+    persisted = result["parameters"]
+    if isinstance(persisted.get("verified_output"), dict):
+        event.verified_output = VerifiedOutputRef(**{
+            key: persisted["verified_output"].get(key) for key in (
+                "summary", "result_url", "external_url", "entity_type", "entity_id", "integration")
+        })
+    elif persisted.get("terminal_outcome_version") == 2:
+        event.verified_output = None
+    for key in proof_keys:
+        if key in persisted:
+            event.metadata[key] = persisted[key]
+        else:
+            event.metadata.pop(key, None)
+    if persisted.get("terminal_outcome_version") == 2:
+        event.actor_id = persisted.get("outcome_actor_id")
+    event.error_summary = result.get("error_message")
+
+
+def _existing_chat_election(client: Any, event: ExecutionOutcomeEvent, committed: dict[str, Any]) -> bool:
+    actor = committed.get("outcome_actor_id")
+    if (not actor or actor != event.actor_id or committed.get("verification_owns_terminal") is not True
+            or committed.get("conversation_id") != event.metadata.get("conversation_id")
+            or committed.get("invoke_action") != event.metadata.get("invoke_action")
+            or not _completion_proven(committed)):
+        return False
+    try:
+        rows = (client.table("domain_event_outbox").select("payload")
+                .eq("org_id", event.org_id).eq("aggregate_type", "workflow_run")
+                .eq("aggregate_id", event.run_id).eq("event_type", "execution.chat_notification_elected")
+                .eq("idempotency_key", f"{event.run_id}:completed").limit(1).execute()).data
+        return bool(isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+                    and rows[0].get("payload") == {"actor_id": actor, "status": "completed"})
+    except Exception:
+        return False
+
+
 def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStatus, ts: str) -> dict[str, Any] | None:
     if not event.persist_run or not event.run_id:
         return
@@ -360,26 +420,7 @@ def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
             "outcome_fanout_version": 1,
         }
     meta = dict(event.metadata or {})
-    proof_keys = (
-        "action_args",
-        "invoke_action",
-        "integration",
-        "tool_name",
-        "conversation_id",
-        "work_object_id",
-        "work_object_type",
-        "already_existed",
-        "outcome_effect",
-        "step_results",
-        "connector_output_refs",
-        "batch_degeneracy",
-        "population_verify",
-        "verification",
-        "outcome_rollup",
-        "requires_outcome_verification",
-        "verification_status",
-        "execution_lifecycle",
-    )
+    proof_keys = _OUTCOME_PROOF_KEYS
     for key in proof_keys:
         if key in meta and meta[key] is not None:
             patch[key] = meta[key]
@@ -398,22 +439,7 @@ def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
         completion_proven=_completion_proven(event.metadata), actor_id=event.actor_id,
     )
     if result["accepted"]:
-        # Retries deliver the first committed outcome's proof/actor, not a late
-        # caller's competing summary or recipient for the same terminal status.
-        persisted = result["parameters"]
-        if isinstance(persisted.get("verified_output"), dict):
-            event.verified_output = VerifiedOutputRef(**{
-                key: persisted["verified_output"].get(key) for key in (
-                    "summary", "result_url", "external_url", "entity_type", "entity_id", "integration")
-            })
-        for key in proof_keys:
-            if key in persisted:
-                event.metadata[key] = persisted[key]
-            else:
-                event.metadata.pop(key, None)
-        if persisted.get("terminal_outcome_version") == 2:
-            event.actor_id = persisted.get("outcome_actor_id")
-        event.error_summary = result.get("error_message")
+        _apply_committed_outcome(event, result, proof_keys)
     return result
 
 
@@ -635,14 +661,16 @@ def _play_writes(event: ExecutionOutcomeEvent) -> list[dict[str, Any]]:
     single = str(meta.get("invoke_action") or meta.get("action_type") or meta.get("tool_name") or "").strip()
     if single:
         partner = get_public_partner_action(single)
-        if partner is not None and not partner.requires_approval:
+        if not (bool(partner.requires_approval) if partner is not None
+                else bool(is_mutating_action(single) or recipes_for_action(single))):
             return []
         output: dict[str, Any] = {}
         if event.verified_output and event.verified_output.entity_id:
             output["entity_id"] = event.verified_output.entity_id
         if isinstance(meta.get("result_data"), dict):
             output.update(meta["result_data"])
-        params = meta.get("tool_params") if isinstance(meta.get("tool_params"), dict) else {}
+        params = (meta.get("tool_params") if isinstance(meta.get("tool_params"), dict)
+                  else safe_normalize_stored_dict(meta, key="action_args"))
         return [{"action": single, "output": output, "params": params}]
     writes = []
     for ref in meta.get("connector_output_refs") or []:
@@ -776,7 +804,7 @@ def _record_play_actioned_result(
         verification = meta.get("verification") if isinstance(meta.get("verification"), dict) else {}
 
         recorded = 0
-        for write in writes:
+        for ordinal, write in enumerate(writes):
             action_tool = write["action"]
             candidates = source_record_candidates(action_tool, output=write["output"], params=write["params"])
             first = candidates[0] if candidates else {}
@@ -837,12 +865,20 @@ def _record_play_actioned_result(
                 recommendation_id=recommendation_id,
             )
             try:
-                record_play_business_result(client, result)
+                governed = receipt_meta.get("governed_receipt")
+                identity = (str(governed.get("receiptId")) if isinstance(governed, dict)
+                            and governed.get("receiptId") else str(ordinal))
+                # Stable across terminal reconciliation, not keyed by status.
+                delivery_id = outcome_delivery_id(event.org_id, str(event.run_id),
+                                                  "actioned", f"{action_tool}:{identity}")
+                record_play_business_result(client, result, delivery_id=delivery_id)
             except Exception as exc:  # noqa: BLE001
                 from app.services.play_outcome_measurement import _is_unique_violation
 
                 # A concurrent bridge already recorded this receipt's one ACTIONED row.
-                if not (receipt_meta.get("governed_receipt") and _is_unique_violation(exc)):
+                if not (receipt_meta.get("governed_receipt") and _is_unique_violation(exc)
+                        and _receipted_action_recorded(client, event.org_id, str(event.run_id),
+                                                         receipt_meta["governed_receipt"])):
                     raise
             recorded += 1
         return recorded > 0
@@ -897,7 +933,7 @@ def _run_already_finalized(client: Any, event: ExecutionOutcomeEvent) -> bool:
             receipt = safe_normalize_stored_dict(params, key="outcome_fanout")
             return (status == event.status and receipt.get("status") == event.status
                     and receipt.get("complete") is True)
-        return bool(params.get("notification_emitted") or params.get("outcome_finalized"))
+        return status == event.status and bool(params.get("notification_emitted") or params.get("outcome_finalized"))
     except Exception as exc:  # noqa: BLE001
         logger.debug(
             "execution_outcome_idempotency_check_skipped run_id=%s error=%s",
@@ -1014,6 +1050,7 @@ def finalize_execution_outcome(
         )
 
     terminal = _normalize_status(event.status)
+    event.status = terminal
     ts = event.timestamp or _now_iso()
 
     # Outcome Ownership invariant: "completed" is a verified business claim,
@@ -1116,7 +1153,9 @@ def finalize_execution_outcome(
     # decision already persisted by another worker.
     prior_receipt = _load_fanout_receipt(client, event)
     stored_terminal = prior_receipt.get("stored_terminal_status")
-    if stored_terminal and stored_terminal != terminal:
+    proven_promotion = (stored_terminal in {"verification_inconclusive", "flagged_for_review"}
+                        and terminal == "completed" and _completion_proven(event.metadata))
+    if stored_terminal and stored_terminal != terminal and not proven_promotion:
         logger.warning(
             "execution_outcome_terminal_conflict org_id=%s run_id=%s stored=%s attempted=%s",
             event.org_id, event.run_id, stored_terminal, terminal,
@@ -1132,6 +1171,8 @@ def finalize_execution_outcome(
                     "idempotent_skip": True},
         )
 
+    elected_notification = require_chat_election
+    committed_parameters: dict[str, Any] = {}
     if require_chat_election:
         output = event.verified_output
         if (terminal != "completed" or event.source != "assistant_chat" or not source_verified
@@ -1158,8 +1199,18 @@ def finalize_execution_outcome(
             "p_actor_id": event.actor_id,
         }).execute().data
         if not (isinstance(ack, dict) and ack.get("accepted") is True
-                and ack.get("status") == terminal and ack.get("chat_elected") is True):
+                and ack.get("status") == terminal):
             raise RuntimeError("Chat completion election was not acknowledged")
+        if ack.get("chat_elected") is not True:
+            # Same-status SQL replay intentionally does not elect a second event.
+            # Prove the existing election against the first committed actor and
+            # exact tenant/run, rather than falling back to a direct notification.
+            committed = ack.get("parameters")
+            if not isinstance(committed, dict) or not _existing_chat_election(client, event, committed):
+                raise RuntimeError("Chat completion election was not acknowledged")
+        if isinstance(ack.get("parameters"), dict):
+            committed_parameters = ack["parameters"]
+            _apply_committed_outcome(event, ack, _OUTCOME_PROOF_KEYS)
     elif _run_already_finalized(client, event):
         logger.info(
             "execution_outcome_idempotent_skip org_id=%s run_id=%s status=%s source=%s",
@@ -1171,19 +1222,69 @@ def finalize_execution_outcome(
         return FinalizeExecutionOutcomeResult(
             status=terminal,
             run_id=event.run_id,
-            audit_action=_audit_action_for(terminal),
-            notification_event=_notification_event_for(terminal),
-            learning_event=_learning_event_for(terminal),
+            audit_action=_audit_action_for(terminal) if prior_receipt.get("audit_written") is True else None,
+            notification_event=_notification_event_for(terminal) if prior_receipt.get("notification_emitted") is True else None,
+            learning_event=_learning_event_for(terminal) if prior_receipt.get("learning_recorded") is True else None,
             timestamp=ts,
             fanout={
                 "run_persisted": True,
-                "audit_written": True,
-                "notification_emitted": True,
-                "learning_recorded": True,
-                "failure_alert_correlated": terminal == "failed",
+                "audit_written": prior_receipt.get("audit_written") is True,
+                "notification_emitted": prior_receipt.get("notification_emitted") is True,
+                "learning_recorded": prior_receipt.get("learning_recorded") is True,
+                "failure_alert_correlated": False,
                 "idempotent_skip": True,
             },
         )
+
+    receipt = _load_fanout_receipt(client, event)
+    fanout = {
+        "run_persisted": receipt.get("run_persisted") is True,
+        "audit_written": receipt.get("audit_written") is True,
+        "notification_emitted": receipt.get("notification_emitted") is True,
+        "learning_recorded": receipt.get("learning_recorded") is True,
+        "failure_alert_correlated": False,
+        "work_object_attributed": bool(event.metadata.get("work_object_id")),
+        "play_actioned_recorded": False,
+    }
+    audit_action: str | None = _audit_action_for(terminal) if fanout["audit_written"] else None
+    notification_event: str | None = _notification_event_for(terminal) if fanout["notification_emitted"] else None
+    learning_event: str | None = _learning_event_for(terminal) if fanout["learning_recorded"] else None
+
+    try:
+        if not require_chat_election:
+            persisted = _persist_run(client, event, terminal, ts)
+            if event.persist_run and event.run_id:
+                if not isinstance(persisted, dict):
+                    raise RuntimeError("Canonical outcome persistence was not acknowledged")
+                if not persisted["accepted"]:
+                    return FinalizeExecutionOutcomeResult(
+                        status=persisted["status"], run_id=event.run_id,
+                        audit_action=None, notification_event=None,
+                        learning_event=None, timestamp=ts,
+                        fanout={**fanout, "run_persisted": False, "terminal_conflict": True},
+                    )
+                committed_parameters = persisted["parameters"]
+                if terminal == "completed" and committed_parameters.get("verification_owns_terminal") is True:
+                    elected_notification = True
+        fanout["run_persisted"] = bool(event.persist_run and event.run_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "execution_outcome_run_persist_failed run_id=%s error=%s",
+            event.run_id,
+            exc,
+        )
+        # A failed canonical write must not produce success-shaped downstream
+        # audit, notifications, learning, or positive Play credit.
+        if event.persist_run and event.run_id:
+            return FinalizeExecutionOutcomeResult(
+                status="verification_inconclusive" if terminal == "completed" else terminal,
+                run_id=event.run_id,
+                audit_action=None,
+                notification_event=None,
+                learning_event=None,
+                timestamp=ts,
+                fanout={**fanout, "run_persisted": False, "persistence_failed": True},
+            )
 
     try:
         from app.services.work_object_service import record_execution_work_object
@@ -1216,6 +1317,13 @@ def finalize_execution_outcome(
                 "work_object_type",
                 ((work_ref.get("work_object") or {}).get("objectType")),
             )
+            if event.persist_run and event.run_id:
+                from app.workflows.repository import merge_run_parameters
+                merge_run_parameters(client, event.run_id, {
+                    "work_object_id": event.metadata["work_object_id"],
+                    "work_object_type": event.metadata.get("work_object_type"),
+                })
+        fanout["work_object_attributed"] = bool(event.metadata.get("work_object_id"))
     except Exception as exc:  # noqa: BLE001
         logger.debug(
             "execution_outcome_work_object_attribution_skipped run_id=%s error=%s",
@@ -1223,55 +1331,10 @@ def finalize_execution_outcome(
             exc,
         )
 
-    receipt = _load_fanout_receipt(client, event)
-    fanout = {
-        "run_persisted": receipt.get("run_persisted") is True,
-        "audit_written": receipt.get("audit_written") is True,
-        "notification_emitted": receipt.get("notification_emitted") is True,
-        "learning_recorded": receipt.get("learning_recorded") is True,
-        "failure_alert_correlated": False,
-        "work_object_attributed": bool(event.metadata.get("work_object_id")),
-        "play_actioned_recorded": False,
-    }
-    audit_action: str | None = _audit_action_for(terminal) if fanout["audit_written"] else None
-    notification_event: str | None = _notification_event_for(terminal) if fanout["notification_emitted"] else None
-    learning_event: str | None = _learning_event_for(terminal) if fanout["learning_recorded"] else None
-
-    try:
-        if not require_chat_election:
-            persisted = _persist_run(client, event, terminal, ts)
-            if event.persist_run and event.run_id:
-                if not isinstance(persisted, dict):
-                    raise RuntimeError("Canonical outcome persistence was not acknowledged")
-                if not persisted["accepted"]:
-                    return FinalizeExecutionOutcomeResult(
-                        status=persisted["status"], run_id=event.run_id,
-                        audit_action=None, notification_event=None,
-                        learning_event=None, timestamp=ts,
-                        fanout={**fanout, "run_persisted": False, "terminal_conflict": True},
-                    )
-        fanout["run_persisted"] = bool(event.persist_run and event.run_id)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "execution_outcome_run_persist_failed run_id=%s error=%s",
-            event.run_id,
-            exc,
-        )
-        # A failed canonical write must not produce success-shaped downstream
-        # audit, notifications, learning, or positive Play credit.
-        if event.persist_run and event.run_id:
-            return FinalizeExecutionOutcomeResult(
-                status="verification_inconclusive" if terminal == "completed" else terminal,
-                run_id=event.run_id,
-                audit_action=None,
-                notification_event=None,
-                learning_event=None,
-                timestamp=ts,
-                fanout={**fanout, "run_persisted": False, "persistence_failed": True},
-            )
-
     fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
     try:
+        if fanout["audit_written"]:
+            audit_action = _audit_action_for(terminal)
         if not fanout["audit_written"]:
             audit_action = _write_audit(client, event, terminal)
         fanout["audit_written"] = bool(audit_action)
@@ -1284,7 +1347,9 @@ def finalize_execution_outcome(
 
     fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
     try:
-        if not require_chat_election and not fanout["notification_emitted"]:
+        if fanout["notification_emitted"]:
+            notification_event = _notification_event_for(terminal)
+        if not elected_notification and not fanout["notification_emitted"]:
             notification_event = _emit_notification(client, event, terminal)
         fanout["notification_emitted"] = bool(notification_event)
     except Exception as exc:  # noqa: BLE001
@@ -1296,6 +1361,8 @@ def finalize_execution_outcome(
 
     fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
     try:
+        if fanout["learning_recorded"]:
+            learning_event = _learning_event_for(terminal)
         if not fanout["learning_recorded"]:
             learning_event = _record_learning(client, event, terminal, ts)
         fanout["learning_recorded"] = bool(learning_event)
@@ -1421,6 +1488,17 @@ def finalize_execution_outcome(
         if fanout.get("play_actioned_recorded"):
             correlation.record(owner="play", stage="observed",
                                source="play_actioned")
+    play = safe_normalize_stored_dict(committed_parameters, key="play")
+    play_required = bool(play.get("key") and terminal in {"completed", "partial_success", "flagged_for_review"}
+                         and _play_writes(event))
+    # No complete marker while an applicable Play bridge has unacknowledged
+    # writes. Its stable identities make a partial bridge retry safe.
+    fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(
+        client, event, fanout, finalize=not play_required or fanout["play_actioned_recorded"],
+    )
+    # An elected inbox delivery may have committed concurrently with this worker.
+    if fanout["notification_emitted"] and notification_event is None:
+        notification_event = _notification_event_for(terminal)
     logger.info(
         "execution_outcome_finalized org_id=%s run_id=%s status=%s source=%s "
         "schema_version=%s fanout=%s",

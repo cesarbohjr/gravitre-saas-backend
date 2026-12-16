@@ -507,7 +507,32 @@ def _finalize_verified_write_run(
     )
     data = (row.data or [{}])[0] or {}
     current_status = str(data.get("status") or "").strip().lower()
+    params = data.get("parameters") if isinstance(data.get("parameters"), dict) else {}
     if is_terminal_run_status(current_status):
+        # A resumed callback may finish delivery of the first committed proof.
+        # Never re-execute the provider or replace evidence on a terminal run.
+        from app.services.outcome_verification import evidence_is_verified
+
+        if (current_status == "completed"
+                and params.get("terminal_outcome_version") == 2
+                and params.get("outcome_fanout_version") == 1
+                and not params.get("outcome_finalized")
+                and params.get("verification_owns_terminal") is True
+                and params.get("invoke_action") == invoke_action
+                and params.get("outcome_actor_id")
+                and params.get("outcome_actor_id") == data.get("triggered_by")
+                and isinstance(params.get("verified_output"), dict)
+                and evidence_is_verified(params.get("verification"))):
+            finalize_execution_outcome(
+                client, org_id=org_id, run_id=run_id, status="completed",
+                source="assistant_chat", actor_id=params["outcome_actor_id"],
+                require_chat_election=True, verified_output=params["verified_output"],
+                metadata={key: params[key] for key in (
+                    "conversation_id", "invoke_action", "tool_name", "integration",
+                    "action_args", "outcome_effect", "verification",
+                ) if key in params},
+            )
+            return
         logger.info(
             "write_verify_terminal_skip run_id=%s action=%s current_status=%s",
             run_id,
@@ -516,7 +541,6 @@ def _finalize_verified_write_run(
         )
         return
 
-    params = data.get("parameters") if isinstance(data.get("parameters"), dict) else {}
     # Multi-step executes stay running until the workflow engine terminalizes.
     # Only chat lightweight writes (verification_owns_terminal) parked in
     # verifying — or still running because persist raced — may be terminalized here.

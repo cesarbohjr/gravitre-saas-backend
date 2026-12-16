@@ -154,9 +154,22 @@ class PlayBusinessResult:
         return row
 
 
-def record_play_business_result(client: Any, result: PlayBusinessResult) -> dict[str, Any]:
-    """Persist one validated result on the existing tenant outcome substrate."""
+def record_play_business_result(
+    client: Any, result: PlayBusinessResult, *, delivery_id: str | None = None,
+) -> dict[str, Any]:
+    """Persist a validated result; terminal bridge deliveries have stable identities."""
     row = result.to_storage_row()
+    if delivery_id:
+        from app.core.durable_insert import insert_once
+
+        row["id"] = delivery_id
+        acknowledged, _ = insert_once(
+            client, "intelligence_outcome_events", row,
+            identity=("org_id", "outcome_event", "workflow_run_id", "workflow_id", "entity_type", "entity_id"),
+        )
+        if not acknowledged:
+            raise RuntimeError("Play outcome delivery was not acknowledged")
+        return row
     response = client.table("intelligence_outcome_events").insert(row).execute()
     data = response.data or []
     return dict(data[0]) if data else row
