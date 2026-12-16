@@ -124,3 +124,82 @@ def test_currency_window_rejects_out_of_window_or_temporally_inconsistent_eviden
     tables["intelligence_outcome_events"][1]["measured_at"] = readback + "T00:00:00+00:00"
     assert scoped_target_pace(client, "org", goal, "staging",
                               datetime.fromisoformat(now + "T00:00:00+00:00")) is None
+
+
+@pytest.mark.parametrize("advisory,verification,verdict,order", [
+    (False, "VERIFIED SUCCESS", "succeeded", ["measured-play", "rival"]),
+    (True, "VERIFIED SUCCESS", "inconclusive", ["measured-play", "rival"]),
+    (False, "VERIFIED FAILURE", "failed", ["rival", "measured-play"]),
+])
+def test_scheduler_refresh_retains_verified_verdict_and_replays_without_revision(
+    sales_observation, monkeypatch, advisory, verification, verdict, order,
+):
+    """Exercise real pace, scheduler, compositor and persistence fields with a local store."""
+    from copy import deepcopy
+    from datetime import timedelta
+    from uuid import UUID
+    from app.services import capability_availability, objective_capability_composer as composer
+    from app.services import objective_execution_scope
+
+    _, goal, tables, decision = sales_observation
+    now = datetime(2027, 1, 3, tzinfo=timezone.utc)
+    contract = goal["success_metrics"]["contract"]
+    if not advisory:
+        contract["target"].update(value=200, currency="CAD")
+    decision.update(verification_state=verification, business_effective_date="2026-12-30",
+                    delta_value=250.0, play_key="measured-play")
+    tables["intelligence_outcome_events"][1]["measured_at"] = "2027-01-02T00:00:00+00:00"
+    steps = [{"playKey": key, "capabilityVendors": {}, "approvals": [],
+              "status": "ready", "movesPrimary": True} for key in ("measured-play", "rival")]
+    goal["plan"] = {"id": str(UUID(int=1)), "proposed_steps": deepcopy(steps),
+                    "estimated_impact": {"revision": 1, "planned_at": (now - timedelta(hours=1)).isoformat()}}
+    tables["goals"] = [{"id": "goal", "org_id": "org", "status": "active", "category": composer.GOAL_CATEGORY}]
+    tables["environments"] = [{"name": "staging", "id": "workspace", "org_id": "org", "is_active": True}]
+    saved = []
+
+    class StoreQuery(Query):
+        def insert(self, row):
+            assert self.name == "goal_plans"
+            assert row["org_id"] == "org" and row["goal_id"] == "goal"
+            row = {**deepcopy(row), "id": str(UUID(int=len(saved) + 2))}
+            saved.append(row)
+            goal["plan"] = row
+            self.rows = [row]
+            return self
+
+    def table(name):
+        query = StoreQuery(tables.get(name, []))
+        query.name = name
+        return query
+
+    client = SimpleNamespace(table=table)
+    monkeypatch.setattr(composer, "load_objective", lambda *_: deepcopy(goal))
+    monkeypatch.setattr(composer, "plan_objective", lambda *_a, **_k: {
+        "contract": deepcopy(contract), "resources": [], "plan": {"steps": deepcopy(steps), "unlocks": []},
+    })
+    monkeypatch.setattr(capability_availability, "load_blocks", lambda *_a, **_k: [])
+    monkeypatch.setattr(objective_execution_scope, "active_environment_id", lambda *_a: "workspace")
+    assert composer.replan_due_objectives(client, now=now)["replanned"] == 1
+    first = saved[-1]["estimated_impact"]["measuredVsTarget"]
+    assert first["verdict"] == verdict and first["environmentId"] == "workspace"
+    assert [s["playKey"] for s in saved[-1]["proposed_steps"]] == order
+    assert composer.replan_due_objectives(client, now=now)["replanned"] == 0
+
+    later = now + composer.REPLAN_EVERY + timedelta(seconds=1)
+    assert composer.replan_due_objectives(client, now=later)["replanned"] == 1
+    refreshed = saved[-1]
+    assert refreshed["estimated_impact"]["measuredVsTarget"]["verdict"] == verdict
+    assert refreshed["estimated_impact"]["measuredVsTarget"]["evidenceFingerprint"] == first["evidenceFingerprint"]
+    assert [s["playKey"] for s in refreshed["proposed_steps"]] == order
+    assert composer.replan_due_objectives(client, now=later)["replanned"] == 0
+    assert len(saved) == 2
+
+    # The signed-in "replan" action must also retain a current verified verdict,
+    # without silently treating research's proposed target as authorized.
+    result = composer.replan_objective(client, "org", "goal", environment_name="staging",
+                                       reason="requested", force=True, planned_at=later)
+    assert result["revisionId"] == saved[-1]["id"]
+    assert saved[-1]["estimated_impact"]["measuredVsTarget"]["verdict"] == verdict
+    assert [s["playKey"] for s in saved[-1]["proposed_steps"]] == order
+    assert composer.replan_due_objectives(client, now=later)["replanned"] == 0
+    assert len(saved) == 3
