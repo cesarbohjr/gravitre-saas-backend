@@ -124,7 +124,9 @@ def test_fixture_drives_connect_webhook_binding_and_one_write(stack, monkeypatch
     connector_id = session["connectorId"]
     row = stack.store[0]
     assert (row["id"], row["status"]) == (connector_id, "pending_auth")
-    assert row["config"]["freshservice_subdomain"] == "acme-msp"
+    # An unconfirmed session is not yet an authorized account pin.
+    assert "freshservice_subdomain" not in row["config"]
+    assert row["config"]["managed_auth_pending_connection_config"] == {"subdomain": "acme-msp"}
     assert row["config"]["managed_auth_pending"] is True
     row["updated_at"] = REVISION  # what the connectors_set_updated_at trigger maintains
 
@@ -139,6 +141,8 @@ def test_fixture_drives_connect_webhook_binding_and_one_write(stack, monkeypatch
     assert authorized["delivered"] == 200, authorized
     row = stack.store[0]
     assert row["status"] == "active"
+    assert row["config"]["freshservice_subdomain"] == "acme-msp"
+    assert "managed_auth_pending_connection_config" not in row["config"]
     assert row["config"]["managed_connection_id"] == authorized["connection_id"]
     assert row["config"]["managed_auth_pending"] is False
     assert row["config"]["managed_auth_confirmed_attempt_id"] == session["attemptId"]
@@ -247,11 +251,15 @@ def test_reconnect_never_replaces_the_original_account_pin(stack):
     first = httpx.post(url, json={"name": "Service desk", "connectionConfig": {"subdomain": "acme-msp"}}, timeout=30)
     assert first.status_code == 200, first.text
     connector_id = first.json()["connectorId"]
+    authorized = _operator(stack.nango, "/_fixture/authorize", {"token": first.json()["sessionToken"]})
+    assert authorized["delivered"] == 200
     again = httpx.post(url, timeout=30, json={"name": "Service desk", "connectorId": connector_id,
                                               "connectionConfig": {"subdomain": "other-msp"}})
-    assert again.status_code == 200, again.text
+    assert again.status_code == 400, again.text
     assert len(stack.store) == 1
     assert stack.store[0]["config"]["freshservice_subdomain"] == "acme-msp"
+    assert stack.store[0]["config"]["managed_connection_id"] == authorized["connection_id"]
+    assert stack.store[0]["config"]["managed_auth_pending"] is False
 
 
 def test_the_provider_credential_never_leaves_connector_code(stack, monkeypatch, caplog):

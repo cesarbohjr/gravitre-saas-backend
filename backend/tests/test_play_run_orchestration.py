@@ -11,7 +11,7 @@ RUN_BLOCK = PLAYS[
 def test_play_run_delegates_to_canonical_workflow_execute():
     assert "return await _run_play(" in RUN_BLOCK
     assert "from app.routers.workflows import ExecuteRequest, _execute_workflow, execute_workflow" in RUN_BLOCK
-    assert "execute = _execute_workflow if objective_claim is not None else execute_workflow" in RUN_BLOCK
+    assert "execute = _execute_workflow if objective_claim is not None or opportunity_environment_id is not None else execute_workflow" in RUN_BLOCK
     assert "result = await execute(" in RUN_BLOCK
     public_entry = WORKFLOWS.split("async def execute_workflow(", 1)[1].split("\n\ndef ", 1)[0]
     assert "return await _execute_workflow(body, current_user, org_id, environment_name, settings)" in public_entry

@@ -45,7 +45,8 @@ pytestmark = requires_pg
 ORG, RUN = worker.ORG_A, worker.RUN
 ACTION = "stripe.subscriptions.update"
 SUB = "sub_synthetic_day30"
-WRITE = {"subscription_id": SUB, "cancel_at_period_end": False, "connector_id": "qa-stripe"}
+CONNECTOR = "22222222-2222-4222-8222-222222222222"
+WRITE = {"subscription_id": SUB, "cancel_at_period_end": False, "connector_id": CONNECTOR}
 REQUESTER, REVIEWER = str(uuid4()), str(uuid4())
 OUTCOMES_DDL = (MIGRATIONS / "20260708161000_outcome_dependency_optimization_v8_v10.sql").read_text().split(
     "CREATE INDEX IF NOT EXISTS idx_agent_action_outcomes_pending_measurement", 1)[0].split(
@@ -62,6 +63,9 @@ def _schema() -> tuple[str, ...]:
         *_ledger_sql()[:-2],
         """ALTER TABLE organizations ADD COLUMN settings jsonb;
         CREATE TABLE organization_members(org_id uuid, user_id uuid, role text);
+        CREATE TABLE connectors(id uuid PRIMARY KEY, org_id uuid NOT NULL, environment text NOT NULL,
+            vendor text NOT NULL, type text NOT NULL, status text NOT NULL, config jsonb NOT NULL,
+            created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), deleted_at timestamptz);
         CREATE TABLE run_approvals(run_id uuid, org_id uuid, approver_id uuid, status text, comment text,
             UNIQUE(run_id, approver_id));""",
         OUTCOMES_DDL,
@@ -72,6 +76,8 @@ def _seed(db) -> str:
     step = str(uuid4())
     db.execute("INSERT INTO organizations VALUES (%s, NULL)", (ORG,))
     db.execute("INSERT INTO environments VALUES (%s,%s,'acceptance',true)", (ENV, ORG))
+    db.execute("INSERT INTO connectors(id,org_id,environment,vendor,type,status,config) "
+               "VALUES (%s,%s,'acceptance','stripe','stripe','active',%s)", (CONNECTOR, ORG, Jsonb({})))
     for user in (REQUESTER, REVIEWER):
         db.execute("INSERT INTO organization_members VALUES (%s,%s,'admin')", (ORG, user))
     db.execute("""INSERT INTO workflow_runs(id,org_id,workflow_id,workflow_version_id,run_hash,environment,environment_id,
@@ -134,6 +140,9 @@ def test_synthetic_stripe_governed_write_then_day30_attribution(case, monkeypatc
         monkeypatch.setattr(worker, "ACTION", ACTION)
         route_client = SimpleNamespace(
             table=lambda t: _Outcomes(db) if t == "agent_action_outcomes" else Query(db, t, lambda: None), rpc=_rpc(db))
+        from app.connectors.repository import get_connector
+        assert get_connector(route_client, ORG, CONNECTOR, environment_name="acceptance")["id"] == CONNECTOR
+        assert get_connector(route_client, ORG, CONNECTOR, environment_name="production") is None
         monkeypatch.setattr(worker.PgClient, "table", lambda _, t: route_client.table(t), raising=False)
         monkeypatch.setattr(attribution, "get_supabase_client", lambda *_: route_client)
         monkeypatch.setattr("app.services.write_success_verification.schedule_write_success_verification", lambda **_: None)
@@ -152,7 +161,7 @@ def test_synthetic_stripe_governed_write_then_day30_attribution(case, monkeypatc
                 raise StripeAPIError("synthetic card_declined", status_code=402)
             stripe[sub_id].update(changes)
             return dict(stripe[sub_id])
-        monkeypatch.setattr(tool_service, "_stripe_connector_and_key", lambda *_: ("qa-stripe", "synthetic", None))
+        monkeypatch.setattr(tool_service, "_stripe_connector_and_key", lambda *_: (CONNECTOR, "synthetic", None))
         monkeypatch.setattr(tool_service, "get_subscription", get_subscription)
         monkeypatch.setattr(tool_service, "update_subscription", update_subscription)
 
@@ -239,7 +248,7 @@ def test_synthetic_stripe_governed_write_then_day30_attribution(case, monkeypatc
         db.execute("UPDATE workflow_runs SET status='completed'")
 
         # Day-30 measurement through the real tick; Stripe read back via fetch_subscription_state.
-        monkeypatch.setattr(stripe_tools, "get_connector_by_type", lambda *_a, **_k: {"id": "qa-stripe"})
+        monkeypatch.setattr(stripe_tools, "get_connector_by_type", lambda *_a, **_k: {"id": CONNECTOR})
         monkeypatch.setattr(stripe_tools, "resolve_stripe_credentials", lambda *_: ("synthetic", None))
         monkeypatch.setattr(stripe_tools, "get_subscription", get_subscription)
 

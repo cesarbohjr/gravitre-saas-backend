@@ -63,9 +63,30 @@ _RUNTIME = "app.workflows.execution_engine_runtime"
 @pytest.fixture
 def run(monkeypatch):
     def go(properties, *, vendor="hubspot", pipelines=None, read_connector=CONN, write_connector=CONN,
-           connected=None, plan_vendors=None):
+           connected=None, plan_vendors=None, journal_ok=True):
         connected = list(connected or [vendor])
         calls, ran = [], []
+        claimed = {}
+        client = MagicMock()
+
+        def create_step_row(**kw):
+            row_id = f"row-{kw['step_index']}-{kw['step_id']}"
+            claimed[row_id] = kw['step_id']
+            return {"id": row_id}
+
+        def rpc(name, args):
+            if name != "journal_graph_dispatch":
+                return MagicMock()
+            assert args["p_run_id"] == "run-1" and args["p_org_id"] == "org-1"
+            step_uuid = args["p_step_uuid"]
+            assert step_uuid in claimed
+            checkpoint = {**args["p_checkpoint"], "journal_step_uuid": step_uuid,
+                          "journal_step_id": claimed[step_uuid]}
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+                "accepted": journal_ok, "checkpoint": checkpoint,
+            }))
+
+        client.rpc.side_effect = rpc
 
         def runtime_handler(step_type):
             real = get_handler(step_type)
@@ -113,7 +134,7 @@ def run(monkeypatch):
             "enforce_interrupt": lambda *a, **k: None,
             "resolve_active_branch": lambda _o: None,
             "should_skip_for_branch": lambda *a, **k: False,
-            "create_step": lambda **kw: {"id": f"row-{kw['step_index']}-{kw['step_id']}"},
+            "create_step": create_step_row,
             "claim_pending_step": lambda *a, **k: None,
             "set_step_running": lambda *a, **k: None,
             "update_step": lambda *a, **k: None,
@@ -130,7 +151,7 @@ def run(monkeypatch):
         definition = definition_with_sequential_graph(PLAY["workflow_steps"])
         nodes = _overlay_step_bindings_onto_graph_nodes(definition["graph"]["nodes"], definition["steps"])
         status, _, errors, _ = execute_workflow_graph(
-            MagicMock(), "org-1", "user-1", "run-1", nodes, definition["graph"]["edges"], {},
+            client, "org-1", "user-1", "run-1", nodes, definition["graph"]["edges"], {},
             MagicMock())
         return status, errors, calls, ran
 
@@ -173,3 +194,11 @@ def test_runtime_a_crm_without_a_stage_read_stops_at_the_read(run, vendor):
     status, errors, calls, ran = run(OPEN, vendor=vendor)
     assert status == RUN_STATUS_FAILED and any("could not be resolved" in e for e in errors), errors
     assert ran[-1] == "read-pipeline-stages" and calls == ["capability.crm.meeting.read"]
+
+
+def test_unacknowledged_graph_dispatch_never_reaches_provider(run):
+    status, errors, calls, ran = run(OPEN, journal_ok=False)
+    assert status == RUN_STATUS_FAILED
+    assert "graph_dispatch_journal_unavailable" in errors
+    assert not calls
+    assert "create-opportunity" not in ran
