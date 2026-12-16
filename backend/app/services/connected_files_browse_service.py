@@ -147,7 +147,7 @@ def _browse_google_drive(
 ) -> dict[str, Any]:
     enforce_rate_limit(ctx.client, ctx.org_id, "google_drive", "google_drive", connector_id)
     token, err = ensure_google_vendor_session(
-        ctx.client, ctx.org_id, connector_id, ctx.settings, environment_name=ctx.environment_name
+        ctx.client, ctx.org_id, connector_id, ctx.settings, environment_name=ctx.environment_name, vendor="google_drive"
     )
     if not token:
         raise ValueError(err or "Google Drive OAuth not connected")
