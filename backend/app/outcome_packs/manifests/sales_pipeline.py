@@ -189,6 +189,7 @@ RECIPES: list[dict[str, Any]] = [
                 "fail_when": _SF_LOST,
                 "value": {"field": "current.opportunity.Amount"},
                 "currency_field": "current.opportunity.CurrencyIsoCode",
+                "effective_date_field": "current.opportunity.CloseDate",
             },
             {
                 "metric_key": "sales_cycle_days",

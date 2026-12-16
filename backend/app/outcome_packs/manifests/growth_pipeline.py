@@ -396,6 +396,7 @@ RECIPES: list[dict[str, Any]] = [
                 "fail_when": {"field": "current.evidence.stage_outcome", "op": "eq", "value": "lost"},
                 "value": {"field": "current.evidence.amount"},
                 "currency_field": "current.evidence.currency",
+                "effective_date_field": "current.evidence.closedate",
             },
         ],
     },

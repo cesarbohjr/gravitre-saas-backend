@@ -50,6 +50,8 @@ const REVISION_REASON: Record<string, string> = {
   scheduled: "Scheduled review",
   behind_target: "Verified progress fell behind the target pace",
   target_missed: "Verified results fell short at the end of the measurement window",
+  behind_proposed_target: "Verified progress fell behind the proposed target",
+  proposed_target_missed: "Verified results fell short of the proposed target",
   verified_evidence_order: "Verified outcomes changed the order of the recommended Plays",
   provider_unavailable: "A connected provider became unavailable",
   legacy_promotion: "Made measurable from an earlier goal",

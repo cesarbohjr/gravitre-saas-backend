@@ -8,6 +8,19 @@ from datetime import date, datetime, timedelta, timezone
 _STATED = re.compile(r"\b(next|this|current)\s+(week|month|quarter|year)\b")
 
 
+def source_record_day(value: object) -> date | None:
+    """Normalize an explicitly dated record or a timezone-qualified source timestamp."""
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    try:
+        if len(value) == 10:
+            return date.fromisoformat(value)
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return timestamp.astimezone(timezone.utc).date() if timestamp.utcoffset() is not None else None
+    except ValueError:
+        return None
+
+
 def _period(day: date, unit: str) -> tuple[date, date]:
     if unit == "week":
         start = day - timedelta(days=day.weekday())

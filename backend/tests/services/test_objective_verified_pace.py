@@ -1,0 +1,92 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT
+from app.services.objective_verified_pace import scoped_target_pace
+
+
+class Query:
+    def __init__(self, rows):
+        self.rows = list(rows)
+
+    def select(self, fields):
+        return self
+
+    def eq(self, field, value):
+        parts = field.split("->>")
+        if len(parts) == 2:
+            self.rows = [row for row in self.rows if (row.get(parts[0]) or {}).get(parts[1]) == value]
+        else:
+            self.rows = [row for row in self.rows if row.get(field) == value]
+        return self
+
+    def in_(self, field, values):
+        self.rows = [row for row in self.rows if row.get(field) in values]
+        return self
+
+    def limit(self, size):
+        self.rows = self.rows[:size]
+        return self
+
+    def execute(self):
+        return SimpleNamespace(data=self.rows)
+
+
+@pytest.fixture()
+def sales_observation():
+    goal = {"id": "goal", "success_metrics": {"contract": {
+        "metricKey": "won_revenue", "environmentId": "workspace", "unit": "currency", "direction": "increase",
+        "target": {"window": {"start": "2026-12-01", "end": "2026-12-31", "timezone": "UTC"}},
+        "measurement": {"recipe": "crm-deal-progress", "sourceSystem": "hubspot"},
+    }}}
+    source = {"environment": "staging", "connector_id": "connector", "account": "tenant", "record_id": "123"}
+    receipt = {"receiptId": "receipt", "runId": "run", "source": source}
+    common = {"org_id": "org", "workflow_run_id": "run", "outcome_event": PLAY_BUSINESS_RESULT_EVENT}
+    action = {**common, "id": "action", "metadata": {
+        "objective_id": "goal", "verification_state": "ACTIONED", "governed_receipt": receipt,
+    }}
+    decision = {**common, "id": "decision", "measured_at": "2026-12-16T00:00:00+00:00", "metadata": {
+        "objective_id": "goal", "verification_state": "VERIFIED SUCCESS", "governed_receipt": receipt,
+        "verified_from_actioned_outcome_id": "action", "measurement_source": source,
+        "metric_key": "won_revenue", "recipe_key": "crm-deal-progress", "counted_in_total": True,
+        "business_effective_date": "2026-12-15", "delta_value": 20.25, "currency": "CAD",
+    }}
+    proposal = {"status": "proposal", "metricKey": "won_revenue", "sourceSystem": "hubspot",
+                "measurementRecipe": "crm-deal-progress", "currency": "CAD",
+                "target": {"value": "200.00", "start": "2026-12-01", "endExclusive": "2027-01-01"}}
+    tables = {
+        "intelligence_outcome_events": [action, decision],
+        "workflow_runs": [{"id": "run", "org_id": "org", "environment_id": "workspace",
+                           "approval_status": "approved", "run_type": "execute"}],
+        "audit_events": [{"org_id": "org", "action": "objective.approved_research", "resource_type": "workflow_run",
+                          "resource_id": "run", "metadata": {"objectiveId": "goal", "environmentId": "workspace",
+                                                              "targetProposal": proposal}}],
+    }
+    client = SimpleNamespace(table=lambda name: Query(tables[name]))
+    return client, goal, tables, decision["metadata"]
+
+
+def test_approved_research_proposal_is_used_only_as_advice(sales_observation):
+    client, goal, _, _ = sales_observation
+    seen = scoped_target_pace(client, "org", goal, "staging", datetime(2026, 12, 17, tzinfo=timezone.utc))
+    assert seen["status"] == "behind" and seen["targetAdvisory"] is True
+    assert seen["measured"] == 20.25 and seen["target"] == 200 and seen["currency"] == "CAD"
+    assert "value" not in goal["success_metrics"]["contract"]["target"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("business_effective_date", "2026-11-30"), ("business_effective_date", None),
+    ("currency", "USD"), ("metric_key", "opportunities_created"),
+])
+def test_revenue_comparison_refuses_the_wrong_month_currency_or_metric(sales_observation, field, value):
+    client, goal, _, decision = sales_observation
+    decision[field] = value
+    assert scoped_target_pace(client, "org", goal, "staging", datetime(2026, 12, 17, tzinfo=timezone.utc)) is None
+
+
+def test_unapproved_research_cannot_set_a_comparison_target(sales_observation):
+    client, goal, tables, _ = sales_observation
+    tables["workflow_runs"][0]["approval_status"] = "pending_approval"
+    assert scoped_target_pace(client, "org", goal, "staging", datetime(2026, 12, 17, tzinfo=timezone.utc)) is None

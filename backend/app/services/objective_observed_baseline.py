@@ -1,5 +1,5 @@
 """Reduce only complete, corroborated source reads into an advisory target."""
-from datetime import date, datetime, timedelta, timezone
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
@@ -7,6 +7,7 @@ import re
 
 from app.services.objective_comparable_windows import Slice, compare_windows
 from app.services.objective_target_proposal import propose_recovery_target
+from app.services.objective_target_window import source_record_day as _day
 
 # Data contracts for metric recipes, not separate planning or execution flows.
 # Unsupported recipes report unknown until their dated basis and units are declared.
@@ -16,18 +17,6 @@ BASIS = {
         "state": "stage_outcome", "contributing": "won", "noncontributing": {"open", "lost"},
     },
 }
-
-
-def _day(value):
-    if not isinstance(value, str) or len(value) > 40:
-        return None
-    try:
-        if len(value) == 10:
-            return date.fromisoformat(value)
-        ts = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return ts.astimezone(timezone.utc).date() if ts.utcoffset() is not None else None
-    except ValueError:
-        return None
 
 
 def comparison_advisory(older: Slice, latest: Slice) -> dict | None:

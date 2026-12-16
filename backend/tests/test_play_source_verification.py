@@ -10,9 +10,12 @@ from app.services.play_outcome_measurement import evaluate_contribution
 
 
 @pytest.mark.parametrize("recipe_key, current", [
-    ("crm-deal-progress", lambda stage: {"evidence": {"stage_outcome": stage, "amount": 800, "currency": "CAD"}}),
+    ("crm-deal-progress", lambda stage: {"evidence": {
+        "stage_outcome": stage, "amount": 800, "currency": "CAD", "closedate": "2026-12-18T02:00:00+04:00",
+    }}),
     ("salesforce-opportunity-progress", lambda stage: {"opportunity": {
         "IsClosed": stage in ("lost", "won"), "IsWon": stage == "won", "Amount": 800, "CurrencyIsoCode": "CAD",
+        "CloseDate": "2026-12-17",
     }}),
 ])
 def test_won_revenue_distinguishes_a_closed_loss_from_open_pipeline(recipe_key, current):
@@ -24,6 +27,7 @@ def test_won_revenue_distinguishes_a_closed_loss_from_open_pipeline(recipe_key, 
     assert outcomes["lost"].decision == "failure"
     assert outcomes["won"].decision == "success"
     assert (outcomes["won"].value, outcomes["won"].currency) == (800, "CAD")
+    assert outcomes["won"].effective_date == outcomes["lost"].effective_date == "2026-12-17"
 
 
 class _Response:

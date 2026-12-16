@@ -247,6 +247,7 @@ class ContributionDecision:
     baseline: float | None = None
     currency: str | None = None
     reason: str = ""
+    effective_date: str | None = None
 
 
 def _apply_org_definition(pred: PredicateConfig | None, semantics: dict[str, Any]) -> PredicateConfig | None:
@@ -288,11 +289,19 @@ def evaluate_contribution(
     metric = contribution.metric_key
     if record.get("current") is None:
         return ContributionDecision(metric, "undecided", reason="source record could not be read")
+    effective_date = None
+    if contribution.effective_date_field:
+        from app.services.objective_target_window import source_record_day
+
+        observed_day = source_record_day(read_field(record, contribution.effective_date_field))
+        if observed_day is not None:
+            effective_date = observed_day.isoformat()
     if contribution.fail_when is not None and evaluate_predicate(contribution.fail_when, record):
         value = evaluate_value(contribution.value, record)
         baseline = evaluate_value(contribution.baseline, record)
         return ContributionDecision(metric, "failure", value if value is not None else 0.0,
-                                    baseline if baseline is not None else 0.0, reason="failure condition met")
+                                    baseline if baseline is not None else 0.0, reason="failure condition met",
+                                    effective_date=effective_date)
     if not evaluate_predicate(when, record):
         return ContributionDecision(metric, "undecided", reason="success condition not met yet")
     value = evaluate_value(contribution.value, record)
@@ -305,7 +314,8 @@ def evaluate_contribution(
     if compared and not _direction_ok(direction, value, baseline):
         return ContributionDecision(metric, "failure", value, baseline, reason="metric moved the wrong way")
     currency = read_field(record, contribution.currency_field) if contribution.currency_field else None
-    return ContributionDecision(metric, "success", value, baseline, str(currency).upper() if currency else None)
+    return ContributionDecision(metric, "success", value, baseline, str(currency).upper() if currency else None,
+                                effective_date=effective_date)
 
 
 # --------------------------------------------------------------------------- ledger helpers
@@ -537,6 +547,7 @@ def _write_decision(
         "objective_id": candidate.get("objective_id"),
         "governed_receipt": candidate.get("governed_receipt"),
         "measurement_engine": "outcome_pack_recipe/v1",
+        **({"business_effective_date": decision.effective_date} if decision.effective_date else {}),
         **({"measurement_source": candidate["measurement_source"]} if candidate.get("measurement_source") else {}),
     }
     evidence = SourceVerificationEvidence(

@@ -1579,7 +1579,8 @@ def replan_objective(
             reason = "verified_evidence_order"
     if pace is not None and pace.get("environmentId") == bound_environment:
         previous_pace = previous_impact.get("measuredVsTarget") or {}
-        trigger_fields = ("metricKey", "environmentId", "status", "windowStart", "windowEnd", "evidenceFingerprint")
+        trigger_fields = ("metricKey", "environmentId", "status", "windowStart", "windowEnd", "evidenceFingerprint",
+                          "target", "currency", "targetAdvisory")
         new_observation = any(previous_pace.get(k) != pace.get(k) for k in trigger_fields)
         if new_observation and pace.get("metricKey") == contract.get("metricKey"):
             status = pace["status"]
@@ -1595,8 +1596,14 @@ def replan_objective(
                     next_plan["steps"] = [step for step in new_steps if step not in deferred] + deferred
                     adaptation["adjustment"] = "prioritize_verified_alternative"
                     adaptation["deferredPlayKeys"] = [step["playKey"] for step in deferred]
-                reason = "behind_target" if status == "behind" else "target_missed"
-            adaptation["verdict"] = {"met": "succeeded", "missed": "failed"}.get(status, "in_progress")
+                if pace.get("targetAdvisory"):
+                    reason = "behind_proposed_target" if status == "behind" else "proposed_target_missed"
+                else:
+                    reason = "behind_target" if status == "behind" else "target_missed"
+            adaptation["verdict"] = (
+                "inconclusive" if pace.get("targetAdvisory") and status in ("met", "missed")
+                else {"met": "succeeded", "missed": "failed"}.get(status, "in_progress")
+            )
             next_plan["adaptation"] = adaptation
             changes.append({"change": "verified_target_pace", "status": status,
                             "deferredPlayKeys": adaptation["deferredPlayKeys"]})
@@ -1667,6 +1674,7 @@ def replan_due_objectives(
                     pace_changed = bool(pace and any(
                         previous_pace.get(key) != pace.get(key) for key in (
                             "metricKey", "environmentId", "status", "windowStart", "windowEnd", "evidenceFingerprint",
+                            "target", "currency", "targetAdvisory",
                         )
                     ))
                 if not (stale or uses_blocked or pace_changed):

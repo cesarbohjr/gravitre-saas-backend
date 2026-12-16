@@ -181,7 +181,9 @@ describe("goal plan revisions", () => {
   it("shows verified shortfalls and ranking changes using Core's recorded reasons", async () => {
     mocks.progress.mockResolvedValue(progress({
       planHistory: [
-        { revision: 4, reason: "unrecognized" },
+        { revision: 6, reason: "unrecognized" },
+        { revision: 5, reason: "behind_proposed_target" },
+        { revision: 4, reason: "proposed_target_missed" },
         { revision: 3, reason: "verified_evidence_order" },
         { revision: 2, reason: "behind_target" },
         { revision: 1, reason: "target_missed" },
@@ -190,6 +192,8 @@ describe("goal plan revisions", () => {
     await render(<ObjectiveGoalPage goalId="goal-1" />)
     expect(text()).toContain("Verified progress fell behind the target pace")
     expect(text()).toContain("Verified results fell short at the end of the measurement window")
+    expect(text()).toContain("Verified progress fell behind the proposed target")
+    expect(text()).toContain("Verified results fell short of the proposed target")
     expect(text()).toContain("Verified outcomes changed the order of the recommended Plays")
     expect(text()).toContain("Reason not recorded")
   })
