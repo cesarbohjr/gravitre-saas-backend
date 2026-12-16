@@ -6,7 +6,9 @@ from typing import Any
 import httpx
 
 from app.config import Settings
+from app.connectors.provider_adapter_authority import MANAGED_AUTH_UNAVAILABLE, is_managed_connector
 from app.connectors.repository import get_connector, get_connector_by_type, get_decrypted_secret
+from app.core.safe_dict import safe_normalize_stored_dict
 
 TIMEOUT_SEC = 30.0
 
@@ -39,7 +41,10 @@ def resolve_bamboohr_credentials(
     if not conn:
         raise BambooHRAPIError("No active BambooHR connector found for org")
     cid = str(conn["id"])
-    config = conn.get("config") or {}
+    # The current adapter is native/BYO only; a managed marker cannot authorize old secrets.
+    if is_managed_connector(conn):
+        raise BambooHRAPIError(MANAGED_AUTH_UNAVAILABLE, status_code=401)
+    config = safe_normalize_stored_dict(conn, key="config")
     subdomain = (config.get("subdomain") or config.get("company_domain") or "").strip()
     if not subdomain:
         raise BambooHRAPIError("BambooHR subdomain missing on connector config")
