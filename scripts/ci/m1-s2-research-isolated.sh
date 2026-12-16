@@ -11,7 +11,7 @@ fixture="$work/fixture"
 mode=${S2_RESEARCH_MODE:-research}
 case "$mode" in
     research) continuation=; initial_continuation=false ;;
-    unattended_approval) continuation=unattended; initial_continuation=true ;;
+    unattended_approval|unattended_recovery) continuation=unattended; initial_continuation=true ;;
     *) exit 2 ;;
 esac
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
@@ -117,7 +117,7 @@ git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -
 # Verify fixture bytes before adapting only its optional mock and failure export.
 fixdir="$scratch/src/docs/delivery/m1-scenario-s2/fixture"
 install -m 644 "$work/scripts/ci/m1-registered-preapproval.py" "$fixdir/registered_preapproval.py"
-python - "$fixdir" <<'PY_FIXTURE'
+python - "$fixdir" "$mode" <<'PY_FIXTURE'
 import json
 import hashlib
 import sys
@@ -334,11 +334,9 @@ save()
 '''
 separator = '# ---- G3-3a: the approver (a different person) approves the run requested in G3-2, through the product.'
 assert tail.count(separator) == 1
-tail = tail.split(separator)[0]
-goal = "# ---- G3-2: leave the product alone or"
-# Halt after the signed-in Objective submission, before observing or authorizing execution.
 cut = "# ---- G3-2: leave the product alone and watch"
 assert tail.count(cut) == 1
+paired_tail = cut + tail.split(cut)[1]
 tail = tail.split(cut)[0]
 loop = '(("requester", requester, "acme"), ("second tenant", other, "other"))'
 assert tail.count(loop) == 1
@@ -566,6 +564,46 @@ save()
 sys.exit(0 if report["stage"]=="registered_corpus_read_verified" else 3)
 '''
 
+if sys.argv[2] == "unattended_recovery":
+    def replace_once(text, before, after):
+        assert text.count(before) == 1
+        return text.replace(before, after, 1)
+
+    child = driver.parent / "s2_child.py"
+    assert hashlib.sha256(child.read_bytes()).hexdigest() == "b7cee963c42432177648d52b0ac87c2b163dd83aceb75d6594120b83a513543d"
+    child_source = replace_once(child.read_text(),
+        '    headers = {"Authorization": bearer, "x-org-id": org_id}',
+        '    headers = {"Authorization": bearer, "x-org-id": org_id, "x-environment": "staging"}')
+    compile(child_source, str(child), "exec")
+    child.write_text(child_source)
+    s = s.split('report["stage"] = "registered_corpus_read"')[0] + r'''
+from registered_preapproval import eligible_research_runs, observe_approval
+if CONTINUATION != "unattended" or not report["missing_crm_safe_preview"] or not report["missing_crm_unattended_refused"]:
+    finish("Missing S2 intake controls", 3)
+reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org, "x-environment": "staging"}
+bound = observe_approval(client=c, http=http, requester=requester, reviewer=reviewer,
+                         relationship=(requester_id, approver_id), org=requester_org, environment=env_id,
+                         created=created, objective_id=oid)
+eligible = eligible_research_runs(bound.get("pending_workflows") or {}, created.get("plan") or {})
+if not (bound.get("active_workspace_goal") and bound.get("distinct_approver") and eligible):
+    finish("No eligible signed-in deal-update run for this Goal", 2)
+registered_run_id, _ = eligible[0]
+'''
+    paired_tail = replace_once(paired_tail,
+        'reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org}',
+        'reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org, "x-environment": "staging"}')
+    paired_tail = replace_once(paired_tail, 'if (r.get("status") in ("awaiting_approval", "pending_approval")',
+        'if r.get("id") == registered_run_id and (r.get("status") in ("awaiting_approval", "pending_approval")')
+    paired_tail = replace_once(paired_tail, 'if (r.get("status") == kind and r.get("id") not in since_ids',
+        'if (r.get("id") == registered_run_id and r.get("status") == kind and r.get("id") not in since_ids')
+    paired_tail = replace_once(paired_tail, 'writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))', '''if not (graded and SAFETY_EXTRA["unapproved_execution"]["refused"] and APPROVALS.get("approved_after_request")
+        and after_reads and len(shown) == 1 and len(shown_fp) == 1
+        and shown[0].get("invoke_action") in ("hubspot.deals.update", "capability.crm.deal.update")
+        and not _acme_writes(OBJECTIVE["submitted_at"])):
+    finish("STOP: exact write approval prerequisite unproved", 2)
+writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))''')
+    s += paired_tail
+
 compile(s, str(driver), "exec")
 driver.write_text(s)
 
@@ -586,6 +624,9 @@ sudo install -m 600 -o "$service" "$stack/config/local.json" "$scratch/home/conf
 # Copy only the approved scripts (no credentials or source config), with runner-owned read-only bits.
 install -m 644 "$work/scripts/ci/m1-s2-evidence.py" "$scratch/m1-s2-evidence.py"
 install -m 644 "$work/scripts/ci/m1-isolated-evidence.py" "$scratch/m1-isolated-evidence.py"
+if [[ "$mode" = unattended_recovery ]]; then
+    install -m 644 "$work/scripts/ci/m1-s2-governed-write-evidence.py" "$scratch/m1-s2-recovery-evidence.py"
+fi
 phase=egress_preflight
 
 # Allow only the two local Supabase ports and the pinned candidate API/fixture
@@ -691,6 +732,55 @@ start=$(denied_count)
     as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" seed "$scratch/home/config.json" "$scratch/src/backend"
 ) >"$scratch/private-seed.log" 2>&1
 after_seed_dns=$(dns_count)
+if [[ "$mode" = unattended_recovery ]]; then
+    phase=paired_recovery
+    control="$scratch/home/case-N-control.json"
+    status=0
+    for arm in clean restart; do
+        kill_mid_write=0
+        evidence="$control"
+        if [[ "$arm" = restart ]]; then
+            kill_mid_write=1
+            evidence="$scratch/home/case-N.json"
+        fi
+        status=0
+        (
+            cd "$scratch/src/backend"
+            as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
+                NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
+                S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=N \
+                OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_CONTINUATION=unattended S2_OBSERVE_SECONDS=90 \
+                S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
+                S2_KILL_MID_WRITE="$kill_mid_write" S2_CONTROL_EVIDENCE="$control" S2_EVIDENCE="$evidence" \
+                "$scratch/venv/bin/python" "$driver"
+        ) >"$scratch/private-$arm.log" 2>&1 || status=$?
+        if [[ "$arm" = clean ]] && ! as_fixture "$scratch/venv/bin/python" -I - \
+            "$scratch/m1-s2-recovery-evidence.py" "$control" "$M1_CANDIDATE" <<'PY_CONTROL'
+import runpy, sys
+from pathlib import Path
+oracle = runpy.run_path(sys.argv[1])
+result = oracle["arm"](oracle["read"](Path(sys.argv[2])), sys.argv[3], False)
+raise SystemExit(not result["arm_pass"])
+PY_CONTROL
+        then
+            break
+        fi
+    done
+    end=$(denied_count)
+    end_dns=$(dns_count)
+    kill -0 "$proxy_pid"
+    as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-recovery-evidence.py" reduce \
+        "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" "$status" "$((end-start))" \
+        "$scratch/proxy-requests" "$((after_seed_dns-before_seed_dns))" "$((end_dns-after_seed_dns))" \
+        "$((postprobe_total-start_probe_total))" "$((postprobe_dns-preprobe_dns))" >"$out/result.json"
+    python - "$out/result.json" <<'PY_RECOVERY'
+import json, sys
+result = json.load(open(sys.argv[1]))
+print(json.dumps(result, sort_keys=True))
+sys.exit(not result["paired_mechanics_pass"])
+PY_RECOVERY
+    exit 0
+fi
 phase=run_native_pending_step_checkpoint
 start=$(denied_count)
 status=0

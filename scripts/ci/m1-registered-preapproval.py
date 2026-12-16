@@ -77,14 +77,19 @@ def observe_approval(client, http, *, requester, reviewer, relationship, org, en
     return result
 
 
-def approve_research_run(http, *, requester, reviewer, pending, plan, source_state, submitted_at):
-    """Approve one declared Play's run; leave its separate exact-write gate pending."""
+def eligible_research_runs(pending, plan):
     # Choose from the runs this Goal actually opened. The fixture authorizes
     # only deal updates, and chooses direct, ready work before supporting work.
     matches = [(run_id, step) for step in plan.get("steps") or [] for run_id, play in pending.items()
                if play == step.get("playKey") and step.get("status") == "ready" and
                (step.get("capabilityActions") or {}).get("crm.deal.update") == "hubspot.deals.update"]
     matches.sort(key=lambda match: match[1].get("movesPrimary") is not True)
+    return matches
+
+
+def approve_research_run(http, *, requester, reviewer, pending, plan, source_state, submitted_at):
+    """Approve one declared Play's run; leave its separate exact-write gate pending."""
+    matches = eligible_research_runs(pending, plan)
     result = {"registered_play_approval_seen": bool(matches), "eligible_deal_update_runs": len(matches),
               "pending_play_keys": sorted(set(pending.values()))}
     if not matches:
