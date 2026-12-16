@@ -193,6 +193,22 @@ describe("Settings › Clients", () => {
     expect(openButtons).toHaveLength(1)
   })
 
+  it("shows an unverified attachment as held rather than a billable active client", () => {
+    mocks.byKey[MSP_OVERVIEW_KEY] = baseOverview
+    mocks.byKey[MSP_CLIENTS_KEY] = {
+      ...list,
+      clients: [{ ...list.clients[0], attachment_verified: false, can_open: false, wholesale_monthly_cents: null, margin_monthly_cents: null }],
+      totals: { ...list.totals, active_clients: 0, complete: false },
+    }
+    render()
+    const row = host.querySelector('[data-client-id="rel-1"]')!
+    expect(row.textContent).toContain("Attachment needs review")
+    expect(row.textContent).not.toContain("Open")
+    expect(row.textContent).not.toContain("Edit")
+    expect(row.textContent).toContain("Detach")
+    expect(host.textContent).toContain("Totals exclude these clients")
+  })
+
   it("shows the how-it-works guide when there are no clients and billing is not set up", () => {
     mocks.byKey[MSP_OVERVIEW_KEY] = { ...baseOverview, wholesale: { ...baseOverview.wholesale, status: "not_configured" }, billing_account: null }
     mocks.byKey[MSP_CLIENTS_KEY] = { ...list, clients: [], totals: { ...list.totals, active_clients: 0 } }

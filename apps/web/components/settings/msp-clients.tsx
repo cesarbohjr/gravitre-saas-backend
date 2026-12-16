@@ -478,6 +478,11 @@ function PartnerClients({ overview, onOverviewChange }: { overview: MspOverview;
             </div>
           </div>
         )}
+        {clients.some((row) => row.attachment_verified === false) ? (
+          <div className="gs-foot" role="status">
+            Some client attachments need review. Totals exclude these clients. Review the workspace before detaching or linking it again.
+          </div>
+        ) : null}
         {data?.truncated ? (
           <div className="gs-foot">Showing your first {clients.length} clients.</div>
         ) : null}
@@ -519,21 +524,22 @@ function ClientRow({
   onDetach: () => void
 }) {
   const pending = row.status === "pending_client_approval"
+  const attachmentHeld = row.attachment_verified === false
   const notShared = <span className="gs-sub">Not shared</span>
   return (
     <div className="gs-row" role="row" data-client-id={row.id}>
       <div className="gs-td" role="cell">
         <div className="t">{row.name ?? `Workspace ${row.client_org_id.slice(0, 8)}`}</div>
         <div className="s">
-          {pending ? "Their owner needs to approve" : `${accessLevelLabel(row.access_level)}${row.origin === "created" ? " · created by you" : ""}`}
+          {attachmentHeld ? "Workspace link was not confirmed" : pending ? "Their owner needs to approve" : `${accessLevelLabel(row.access_level)}${row.origin === "created" ? " · created by you" : ""}`}
         </div>
         <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
-          {row.can_open ? (
+          {row.can_open && !attachmentHeld ? (
             <button type="button" className="gs-btn green sm" onClick={onOpen}>
               Open
             </button>
           ) : null}
-          {!pending ? (
+          {!pending && !attachmentHeld ? (
             <button type="button" className="gs-btn line sm" onClick={onEdit}>
               Edit
             </button>
@@ -547,8 +553,8 @@ function ClientRow({
         <span className="gs-chip">{row.plan_name}</span>
       </div>
       <div className="gs-td" role="cell">
-        <SetPill tone={row.status === "active" ? "green" : row.status === "detached" ? "neutral" : "amber"}>
-          {clientStatusLabel(row.status)}
+        <SetPill tone={attachmentHeld ? "amber" : row.status === "active" ? "green" : row.status === "detached" ? "neutral" : "amber"}>
+          {attachmentHeld ? "Attachment needs review" : clientStatusLabel(row.status)}
         </SetPill>
       </div>
       <div className="gs-td" role="cell">
@@ -573,7 +579,7 @@ function ClientRow({
       </div>
       <div className="gs-td" role="cell">
         {row.resale_price_cents === null ? (
-          <button type="button" className="gs-link" onClick={onEdit} disabled={pending}>
+          <button type="button" className="gs-link" onClick={onEdit} disabled={pending || attachmentHeld}>
             Set price
           </button>
         ) : (

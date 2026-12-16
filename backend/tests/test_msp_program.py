@@ -782,3 +782,135 @@ def test_wholesale_sync_success_propagates_only_after_sync(world, monkeypatch):
     )
     assert result["status"] == "synced"
     assert calls == ["synced", "propagated"]
+
+
+@pytest.mark.parametrize("fault", ["manager_revoked", "foreign_child", "already_parented", "wrong_relationship", "parent_not_saved"])
+def test_create_client_never_bills_unverified_workspace_or_parent(world, monkeypatch, fault):
+    """The workspace transaction is not the MSP attachment transaction.
+
+    After creation, any uncertain result must remain held, not be represented
+    as an early refusal or allow downstream entitlement/billing writes.
+    """
+    cid = world.db.add_org("New client")
+    world.db.add_member(cid, world.msp_admin if fault != "foreign_child" else world.rival, "owner")
+
+    def create_org(name):
+        if fault == "manager_revoked":
+            world.db.rows("organization_members", org_id=world.msp, user_id=world.msp_admin)[0]["role"] = "member"
+        if fault == "already_parented":
+            world.db.org(cid)["parent_org_id"] = world.other_msp
+        return {"id": cid, "name": name}
+
+    execute = Query.execute
+
+    def inject(query):
+        if fault == "parent_not_saved" and query.table == "organizations" and query.op == "update":
+            return Resp([])
+        answer = execute(query)
+        if fault == "wrong_relationship" and query.table == "msp_clients" and query.op == "insert":
+            answer.data[0]["client_org_id"] = world.other_msp
+        return answer
+
+    monkeypatch.setattr(Query, "execute", inject)
+    with patch.object(msp_billing, "sync_wholesale_quantities") as sync, \
+         patch.object(msp_billing, "write_client_entitlement") as entitlement:
+        with pytest.raises(HTTPException) as exc:
+            msp_program.create_client_workspace(
+                world.db, settings(), msp_org_id=world.msp, user={"user_id": world.msp_admin},
+                name="New client", plan_code="node", resale_price_cents=None,
+                resale_interval="month", create_org=create_org,
+            )
+        assert exc.value.status_code == 503
+        sync.assert_not_called()
+        entitlement.assert_not_called()
+    if fault in {"manager_revoked", "foreign_child", "already_parented"}:
+        assert world.db.rows("msp_clients", client_org_id=cid) == []
+    assert world.db.org(cid)["parent_org_id"] == (world.other_msp if fault == "already_parented" else None)
+
+
+def test_create_client_rejects_blank_name_before_workspace_creation(world):
+    with patch.object(msp_billing, "sync_wholesale_quantities") as sync:
+        called = []
+        with pytest.raises(HTTPException) as exc:
+            msp_program.create_client_workspace(
+                world.db, settings(), msp_org_id=world.msp, user={"user_id": world.msp_admin},
+                name="   ", plan_code="node", resale_price_cents=None,
+                resale_interval="month", create_org=called.append,
+            )
+        assert exc.value.status_code == 422 and called == []
+        sync.assert_not_called()
+
+
+@pytest.mark.parametrize("parent", [None, "another-partner"])
+def test_partial_attachment_blocks_wholesale_reconciliation_and_entitlement(world, parent):
+    rel = _activate(world, world.client, "node")
+    world.db.org(world.client)["parent_org_id"] = parent
+    baseline = copy.deepcopy(world.db.tables["org_billing"])
+    with patch.object(msp_billing.stripe.Subscription, "retrieve") as retrieve, \
+         patch.object(msp_billing.stripe.Subscription, "modify") as modify:
+        result = msp_billing.sync_wholesale_quantities(world.db, settings(), world.msp)
+        assert result["status"] == "error" and "quantities" not in result
+        retrieve.assert_not_called()
+        modify.assert_not_called()
+        with pytest.raises(msp_billing.WholesaleBillingError):
+            msp_billing.propagate_to_clients(world.db, world.msp)
+        with pytest.raises(msp_billing.WholesaleBillingError):
+            msp_billing.write_client_entitlement(
+                world.db, msp_org_id=world.msp, client_org_id=world.client, plan_code="command", account=None)
+        assert world.db.tables["org_billing"] == baseline
+
+
+def test_truncated_client_inventory_cannot_change_wholesale_quantities(world, monkeypatch):
+    _activate(world, world.client, "node")
+    execute = Query.execute
+
+    def truncated(query):
+        result = execute(query)
+        if query.table == "msp_clients" and query.op == "select" and query._count == "exact":
+            result.count = len(result.data) + 1
+        return result
+
+    monkeypatch.setattr(Query, "execute", truncated)
+    with patch.object(msp_billing.stripe.Subscription, "retrieve") as retrieve:
+        result = msp_billing.sync_wholesale_quantities(world.db, settings(), world.msp)
+        assert result["status"] == "error" and "quantities" not in result
+        retrieve.assert_not_called()
+
+
+def test_partial_attachment_read_model_is_not_active_billable_or_openable(world):
+    rel = _activate(world, world.client, "node")
+    world.db.org(world.client)["parent_org_id"] = None
+    with patch.object(msp_billing, "wholesale_price_info", return_value={"monthly_cents": 4100, "currency": "usd"}):
+        result = msp_program.list_clients(world.db, settings(), msp_org_id=world.msp, user_id=world.msp_owner)
+        row, = result["clients"]
+        assert row["id"] == rel and row["attachment_verified"] is False
+        assert not row["can_open"] and row["members"] is row["usage"] is row["health"] is None
+        assert row["wholesale_monthly_cents"] is row["margin_monthly_cents"] is None
+        assert result["totals"]["active_clients"] == 0 and not result["totals"]["complete"]
+        statement, _ = msp_program.statement_csv(world.db, settings(), msp_org_id=world.msp,
+                                                  user_id=world.msp_owner, period=None)
+        assert "attachment_unverified" in statement
+
+
+def test_detaching_partial_attachment_does_not_clear_direct_subscription(world):
+    rel = _activate(world, world.client, "node")
+    world.db.org(world.client)["parent_org_id"] = None
+    billing = world.db.rows("org_billing", org_id=world.client)[0]
+    billing.update(billing_source="self", billed_by_org_id=None, stripe_subscription_id="synthetic-direct",
+                   billing_status="active")
+    before = copy.deepcopy(billing)
+    with patch.object(msp_billing, "sync_wholesale_quantities", return_value={"status": "no_change"}):
+        msp_program.detach(world.db, settings(), relationship_id=rel, user_id=world.msp_owner)
+    assert world.db.rows("org_billing", org_id=world.client)[0] == before
+    assert world.db.rows("msp_clients", id=rel)[0]["status"] == "detached"
+
+
+def test_edit_on_partial_attachment_refuses_before_changing_terms(world):
+    rel = _activate(world, world.client, "node")
+    world.db.org(world.client)["parent_org_id"] = None
+    with pytest.raises(HTTPException) as exc:
+        msp_program.update_terms(world.db, settings(), msp_org_id=world.msp, relationship_id=rel,
+                                 user_id=world.msp_owner, plan_code="command",
+                                 resale_price_cents=100, resale_interval=None)
+    assert exc.value.status_code == 409
+    assert world.db.rows("msp_clients", id=rel)[0]["plan_code"] == "node"

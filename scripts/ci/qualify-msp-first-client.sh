@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-test "${RUNNER_ENVIRONMENT:?}" = github-hosted
-test "${GITHUB_REF:?}" = refs/heads/development
-test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
-git show -s --format='source %H tree %T'
+source "$(dirname "${BASH_SOURCE[0]}")/msp-qualification-source.sh"
+verify_msp_qualification_source
 test "$(docker version --format '{{.Server.Version}}')" = 28.5.1
 test -z "$(docker ps -aq)"
 test "$(df -Pk /tmp | awk 'END{print $4}')" -ge 8388608
