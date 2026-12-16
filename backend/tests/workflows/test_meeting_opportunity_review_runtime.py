@@ -151,8 +151,9 @@ def run(monkeypatch):
         definition = definition_with_sequential_graph(PLAY["workflow_steps"])
         nodes = _overlay_step_bindings_onto_graph_nodes(definition["graph"]["nodes"], definition["steps"])
         status, _, errors, _ = execute_workflow_graph(
-            client, "org-1", "user-1", "run-1", nodes, definition["graph"]["edges"], {},
-            MagicMock())
+            MagicMock(), "org-1", "user-1", "run-1", nodes, definition["graph"]["edges"], {},
+            client)
+        assert any(call.args[0] == "journal_graph_dispatch" for call in client.rpc.call_args_list)
         return status, errors, calls, ran
 
     return go
