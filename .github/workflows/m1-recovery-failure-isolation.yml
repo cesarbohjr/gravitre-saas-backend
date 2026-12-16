@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      M1_CANDIDATE: d3cfccae925663960a3848cf8529057cd893cc8f
-      M1_TREE: 06d616dcc3586017fc2784b77f98cf566d5308c1
+      M1_CANDIDATE: d0670f0e88851de2268e4cecab421c3c07095b1f
+      M1_TREE: 20e97f73cb14ea92d01e229ee2b1d85b961308dd
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -52,6 +52,7 @@ jobs:
             "$2/m1-merge/bin/python" -m pytest -q --tb=short -rs --junitxml="$2/m1-merge-results.xml" \
             tests/db/test_objective_freshservice_receipt_pg.py \
             tests/db/test_freshservice_prewrite_binding_pg.py \
+            tests/db/test_freshservice_local_throttle_receipt_pg.py \
             tests/master_qa/test_worker_process_crash_restart_pg.py \
             tests/db/test_prepared_revision_execute_pg.py \
             tests/db/test_c1_write_selection_pg.py \
