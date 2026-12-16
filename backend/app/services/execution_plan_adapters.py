@@ -172,7 +172,29 @@ def project_pending_task_from_plan(
     primary = plan.steps[0] if plan.steps else None
     pending.setdefault("type", "execution_plan_projection")
     pending["execution_plan_id"] = plan.plan_id
-    pending["status"] = pending.get("status") or "awaiting_confirm"
+    # A legacy surface must not advertise an actionable confirmation after the
+    # canonical plan has already reached a terminal outcome.
+    terminal_projection = {
+        "completed": "completed",
+        "partial": "completed",
+        "failed": "failed",
+        "blocked": "cancelled",
+        "cancelled": "cancelled",
+        "verification_inconclusive": "failed",
+    }
+    if plan.terminal_status in terminal_projection:
+        pending["status"] = terminal_projection[plan.terminal_status]
+    elif plan.terminal_status == "waiting_for_approval":
+        # Do not turn a claimed/in-flight, admin-only, or clarification
+        # projection into a fresh user confirmation. The claim writer may
+        # publish the richer status before the plan catches up.
+        pending["status"] = pending.get("status") or "awaiting_confirm"
+    elif plan.terminal_status == "clarification_required":
+        # Canonical clarification outranks stale confirmation projections.
+        # A recipient still being resolved cannot be approved for dispatch.
+        pending["status"] = "awaiting_params"
+    else:
+        pending["status"] = pending.get("status") or "awaiting_confirm"
     if primary is not None:
         pending.setdefault("action", primary.action_key or primary.title)
         pending.setdefault("connector_id", primary.connector_id)
@@ -318,21 +340,38 @@ def enrich_task_state_patch(
             canonical = None
 
     if canonical is not None:
-        if isinstance(patch.get("pending_task"), dict):
-            patch["pending_task"] = project_pending_task_from_plan(
-                canonical,
-                legacy_pending=patch["pending_task"],
-            )
-        pending_action = state.get("pending_action")
-        if isinstance(pending_action, dict) and pending_action.get("plan_id") != canonical.plan_id:
-            patch.setdefault(
-                "pending_action",
-                {
-                    **pending_action,
-                    "plan_id": canonical.plan_id,
-                    "revision": canonical.revision,
-                },
-            )
+        from app.services.execution_plan_authority import is_terminal_write_plan
+
+        # Never relabel an approval-bearing legacy task from the preceding plan.
+        # The explicit incoming projection wins over stored state only when it
+        # belongs to the chosen canonical plan; a new plan can supply its own.
+        pending = patch.get("pending_task", state.get("pending_task"))
+        if isinstance(pending, dict):
+            linked_id = pending.get("execution_plan_id")
+            if linked_id and linked_id != canonical.plan_id:
+                patch["pending_task"] = None
+            elif ("pending_task" in patch or incoming_plan is not None
+                  and (is_terminal_write_plan(canonical)
+                       or canonical.terminal_status == "clarification_required")):
+                # A discarded late producer cannot overwrite the receipt/args
+                # of the terminal plan it tried to revive.
+                if incoming_plan is not None and canonical is not incoming_plan and is_terminal_write_plan(canonical):
+                    saved = state.get("pending_task")
+                    pending = saved if isinstance(saved, dict) and saved.get("execution_plan_id") == canonical.plan_id else {}
+                patch["pending_task"] = project_pending_task_from_plan(canonical, legacy_pending=pending)
+        pending_action = patch.get("pending_action", state.get("pending_action"))
+        if isinstance(pending_action, dict):
+            revision = pending_action.get("revision")
+            if (pending_action.get("plan_id") != canonical.plan_id
+                    or (revision is not None and str(revision) != str(canonical.revision))
+                    or (canonical.pending_action_id and pending_action.get("pending_action_id") != canonical.pending_action_id)
+                    or (pending_action.get("status", "awaiting_user") == "awaiting_user"
+                        and (is_terminal_write_plan(canonical)
+                             or (canonical.terminal_status == "clarification_required"
+                                 and pending_action.get("kind") != "clarification")))):
+                # Do not transfer authorization across either plan or revision.
+                # A correctly bound new approval in this patch remains valid.
+                patch["pending_action"] = None
         return _finish(patch)
 
     offered = patch.get("offered_action")

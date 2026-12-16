@@ -555,7 +555,7 @@ class ReActEngine:
         audit_id = audit_resource_id or ctx.task_id or ctx.agent_id or ctx.actor_id
 
         all_tools = await self.registry.get_available_tools(ctx.org_id, allowed, connected)
-        from app.services.agent_platform_optimizer import narrow_tools_for_turn
+        from app.services.agent_platform_optimizer import narrow_tools_for_turn, _tool_integration
 
         from app.services.tool_router import react_max_tools_for_classification
 
@@ -567,21 +567,28 @@ class ReActEngine:
             extra = getattr(ctx, "extra", None)
             if isinstance(extra, dict):
                 org_snapshot = extra.get("org_context")
+        unavailable = {
+            str(v).strip().lower() for v in unavailable_vendors_from_org_context(
+                org_snapshot if isinstance(org_snapshot, dict) else None
+            )
+        }
+        # Registry tools are authorized, but the current workspace may have
+        # unavailable integrations. Pinning a queued choice must not restore
+        # a connector removed by that additional availability fence.
+        all_tools = [tool for tool in (all_tools or []) if _tool_integration(tool) not in unavailable]
         tools, tool_visibility = narrow_tools_for_turn(
             all_tools,
             query=tool_query or task,
             classification=tool_classification,
             connector_names=tuple(connector_focus or ()),
             connected_integrations=list(connected or []),
-            unavailable_vendors=unavailable_vendors_from_org_context(
-                org_snapshot if isinstance(org_snapshot, dict) else None
-            ),
+            unavailable_vendors=list(unavailable),
             max_tools=_react_max_tools,
         )
-        from app.services.live_classical_handoff import peek_handoff
+        from app.services.live_classical_handoff import pending_handoff_tool_names
 
-        _queued = peek_handoff()
-        if _queued:
+        _queued_names = pending_handoff_tool_names()
+        if _queued_names and not tool_visibility.get("nativeWorkOnly"):
             from app.services.capability_evidence_plan import (
                 pin_tools_for_evidence,
                 strip_internal_tools,
@@ -590,12 +597,7 @@ class ReActEngine:
             tools = pin_tools_for_evidence(
                 list(tools or []),
                 list(all_tools or []),
-                {
-                    "pin_tools": [
-                        str(_queued.get("tool_name") or ""),
-                        str(_queued.get("tool_invoke_action") or ""),
-                    ]
-                },
+                {"pin_tools": _queued_names},
             )
             tools = strip_internal_tools(list(tools or []), {"kf_may_substitute": False})
         if not tools:

@@ -286,7 +286,13 @@ def continue_execution_plan(
         if message:
             plan.summary = str(message)[:240]
     else:
-        plan.terminal_status = "running"
+        # A confirmation utterance is not authorization to revive a terminal
+        # execution. Late voice/chat turns and replayed approvals must preserve
+        # the persisted outcome; a new operation requires a separate replan.
+        from app.services.execution_plan_authority import is_terminal_write_plan
+
+        if not is_terminal_write_plan(plan):
+            plan.terminal_status = "running"
         if message:
             plan.summary = plan.summary or message[:240]
     if turn_id:
@@ -354,6 +360,12 @@ def reconcile_execution_plan(
         if capability_id and not existing.capability_id:
             existing.capability_id = capability_id
         restart = is_restart_utterance(text, state)
+        from app.services.execution_plan_authority import is_terminal_write_plan
+
+        if not restart and _is_confirm_utterance(text) and is_terminal_write_plan(existing):
+            # Old offered_action/pending projections cannot rebuild a terminal
+            # write at revision 1 on a late bare confirmation.
+            return continue_execution_plan(existing, message=text, turn_id=turn_id)
         if existing.terminal_status in {"pending", "running", "waiting_for_approval"} and not restart:
             if turn_id:
                 existing.turn_id = turn_id

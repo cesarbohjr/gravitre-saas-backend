@@ -102,3 +102,22 @@ def test_overlapping_turns_keep_their_transferred_queues_isolated():
         ["tenant-a.read", "tenant-a.read.followup"],
         ["tenant-b.read", "tenant-b.read.followup"],
     ]
+
+
+def test_all_queued_tools_are_visible_without_consuming_or_rearming():
+    from app.services.live_classical_handoff import pending_handoff_tool_names, arm_handoff
+    state = {}
+    stash_handoff_queue(state, [
+        {"tool_name": "search_crm", "tool_invoke_action": "crm.search"},
+        {"tool_name": "read_analytics", "tool_invoke_action": "analytics.read"},
+        {"tool_name": "read_analytics", "tool_invoke_action": "analytics.read"},
+    ])
+    arm_from_task_state(state)
+    assert pending_handoff_tool_names() == ["search_crm", "crm.search", "read_analytics", "analytics.read"]
+    assert consume_handoff()["tool_name"] == "search_crm"
+    assert pending_handoff_tool_names() == ["read_analytics", "analytics.read"]
+    arm_handoff({"tool_name": "fresh_read"})
+    assert pending_handoff_tool_names() == ["fresh_read"]
+    assert consume_handoff()["tool_name"] == "fresh_read"
+    assert consume_handoff() is None
+    assert pending_handoff_tool_names() == []

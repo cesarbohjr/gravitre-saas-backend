@@ -41,6 +41,16 @@ class ReactPlanRuntime:
         # policy does not grant approval or execute tools; it can only stop or
         # pause a ReAct step when durable state prohibits continuation.
         from app.services.autonomous_execution_loop import decide_execution_loop
+        from app.services.execution_plan_authority import is_terminal_write_plan
+
+        # A terminal write receipt is not dispatch authority, even when a
+        # previously stopped write still has a pending/running step. Readback
+        # can still be attempted through the existing verification policy.
+        if is_write and is_terminal_write_plan(self.plan):
+            reason = ("steps_not_terminal" if self.plan.terminal_status == "verification_inconclusive"
+                      and any(step.status == "running" for step in self.plan.steps)
+                      else self.plan.terminal_status)
+            raise RuntimeError(f"react_dispatch_blocked:{reason}")
 
         decision = decide_execution_loop(
             plan=self.plan,
@@ -80,12 +90,35 @@ class ReactPlanRuntime:
             self.dispatched_steps.setdefault((iteration, tool_name), []).append(step_id)
             return step_id
         if pending:
-            step_id = pending[0].step_id
+            step = pending[0]
+            step_id = step.step_id
             self._admit_autonomous_step(
                 step_id, tool_name, is_write=is_write, tenant_id=tenant_id, actor_id=actor_id,
                 fresh_permission_granted=fresh_permission_granted,
                 fresh_approval_granted=fresh_approval_granted,
             )
+            # The bootstrap composition placeholder is not an in-flight effect.
+            # Materialize the first actual tool step only after bounded admission.
+            # A write must retain its verification obligation from dispatch,
+            # even if the tool later returns no usable action/effect evidence.
+            if (
+                self.autonomous_task is None
+                and step.step_id == "react_compose"
+                and step.kind == "compose"
+                and step.meta.get("strategy") == "REACT"
+            ):
+                from dataclasses import replace
+
+                self.plan.steps = [
+                    replace(
+                        item,
+                        title=f"ReAct: {tool_name.replace('_', ' ')}",
+                        kind="write" if is_write else "read",
+                        action_key=tool_name,
+                        meta={**item.meta, "react_iteration": iteration, "dynamic": True},
+                    ) if item.step_id == step_id else item
+                    for item in self.plan.steps
+                ]
             self.dispatched_steps.setdefault((iteration, tool_name), []).append(step_id)
             return step_id
         if self.autonomous_task is not None:
@@ -95,7 +128,7 @@ class ReactPlanRuntime:
             ExecutionStep(
                 step_id=step_id,
                 title=f"ReAct: {tool_name.replace('_', ' ')}",
-                kind="read",
+                kind="write" if is_write else "read",
                 action_key=tool_name,
                 status="pending",
                 meta={"react_iteration": iteration, "dynamic": True},
@@ -174,7 +207,7 @@ class ReactPlanRuntime:
 
         self.plan.steps = [
             replace(step, kind="write", action_key=action)
-            if step.step_id == step_id and (step.meta or {}).get("dynamic") and step.kind == "read"
+            if step.step_id == step_id and (step.meta or {}).get("dynamic") and step.kind in {"read", "write"}
             else step
             for step in self.plan.steps
         ]
@@ -207,7 +240,8 @@ def prepare_react_execution_plan(
                 step_id="react_compose",
                 title="ReAct reasoning loop",
                 kind="compose",
-                status="running",
+                # No tool has crossed the dispatch boundary yet.
+                status="pending",
                 meta={"strategy": "REACT"},
             )
         ]
@@ -250,7 +284,9 @@ def finalize_react_execution_plan(
 ) -> tuple[ExecutionPlan, list[ExecutionObservation]]:
     plan = runtime.plan
     status = str(react_status or "").lower()
-    if plan.terminal_status == "cancelled":
+    from app.services.execution_plan_authority import is_terminal_write_plan
+
+    if plan.terminal_status == "cancelled" or is_terminal_write_plan(plan):
         return plan, runtime.observations
     if force_replan and replan_reason:
         remaining = [s for s in plan.steps if s.status == "pending"]
@@ -323,5 +359,10 @@ def execution_plan_patch_from_react_runtime(
 
         verdict = conclude_diagnostic(plan, observations)
         patch["diagnostic_conclusion"] = verdict
-        patch["diagnostic_answer"] = verdict["message"]
+        if not verdict.get("sufficient"):
+            patch["diagnostic_answer"] = verdict.get("message")
+        elif answer.strip():
+            patch["diagnostic_answer"] = answer
+        else:
+            patch["diagnostic_answer"] = verdict.get("message")
     return patch
