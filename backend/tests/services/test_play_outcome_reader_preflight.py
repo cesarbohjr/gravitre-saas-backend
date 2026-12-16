@@ -33,7 +33,7 @@ def _provider(calls, *, data=TICKET):
         except ToolValidationError as exc:
             calls.append(("refused", exc.code))
             return SimpleNamespace(success=False, data=None, error_code=exc.code)
-        assert ctx.environment_name == "test"
+        assert ctx.environment_name == "fixture"
         calls.append(("read", action, dict(params)))
         return SimpleNamespace(success=True, data=data, error_code=None)
     return invoke

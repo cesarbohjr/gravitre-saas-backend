@@ -93,8 +93,8 @@ def should_defer_unified_turn_live_to_classical(
         return False
 
     # F2 primary: structured signal from LIVE reasoning.
-    if needs_tool_sse is True:
-        return True
+    if needs_tool_sse is not None:
+        return needs_tool_sse
 
     # Secondary safety net (reduced pattern bag).
     return message_requires_classical_tool_sse(msg)

@@ -257,7 +257,7 @@ async def test_a_cancelled_turn_keeps_the_record_of_a_send_that_went_out() -> No
             CONV, ORG, lambda s: _outcome(s, pending_at_start=None), effect_record=True
         )
     stored = _stored(db)
-    assert stored["pending_task"]["status"] == "executed"
+    assert stored["pending_task"]["status"] == "completed"
     assert existing_successful_write(stored, invoke_action=SEND.invoke_action)
 
 
@@ -300,6 +300,9 @@ _APPROVAL_FREE_SEND = ConnectorActionPlan(
 
 
 async def _run_and_cancel(service: Any, token: TurnCancellation, *, cancel_after: float) -> None:
+    client = FakeSupabaseDB()
+    client.tables["connectors"] = [{"id": "conn-1", "org_id": ORG, "type": "slack",
+                                      "vendor": "slack", "status": "active", "environment": "production"}]
     async def turn() -> Any:
         with bound_turn_cancellation(token):
             return await service.execute_plan(
@@ -307,7 +310,7 @@ async def _run_and_cancel(service: Any, token: TurnCancellation, *, cancel_after
                 user_id="user-1",
                 conversation_id=CONV,
                 plan=_APPROVAL_FREE_SEND,
-                client=object(),
+                client=client,
                 classification={},
             )
 

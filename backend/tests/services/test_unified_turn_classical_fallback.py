@@ -83,3 +83,12 @@ def test_agent_mode_connector_query_deferred():
         outcome_kind="conversational_reply",
         message="What connectors are connected right now?",
     )
+
+
+def test_explicit_live_decline_is_not_overridden_by_legacy_pattern():
+    message = "What connectors are connected right now?"
+    assert message_requires_classical_tool_sse(message)
+    common = dict(mode_key="agent", outcome_kind="conversational_reply", message=message)
+    assert not should_defer_unified_turn_live_to_classical(**common, needs_tool_sse=False)
+    assert should_defer_unified_turn_live_to_classical(**common, needs_tool_sse=True)
+    assert should_defer_unified_turn_live_to_classical(**common, needs_tool_sse=None)
