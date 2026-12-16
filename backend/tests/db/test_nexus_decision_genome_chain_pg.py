@@ -21,6 +21,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from app.services import execution_outcome as eo
+from app.services.business_metrics_service import compute_business_metrics as real_business_metrics
 from app.services import learning_signal_aggregator as lsa
 from app.services import objective_capability_composer as composer
 from app.services import play_outcome_measurement as measurement
@@ -430,11 +431,25 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
                      (Jsonb(old_steps), Jsonb({"planned_at": (NOW if below_target else NOW-timedelta(days=8)).isoformat()}),
                       PLAN))
     if below_target:
-        window = {"start": "2026-12-08", "end": "2026-12-10", "timezone": "UTC", "period": "week"}
+        # Freshservice's registered SLA recipe has no business-effective date.
+        # Retain the actual rolling count contract; never fabricate a dated
+        # observation. Dated CRM evidence is tested against its registered recipe.
         world.db.execute("UPDATE goals SET success_metrics=%s WHERE id=%s", (Jsonb({"contract": {
             "environmentId": ENV, "metricKey": METRIC, "unit": "count", "direction": "increase",
-            "target": {"value": 3, "period": "week", "window": window},
+            "definitionConfirmed": True, "definitionSource": "platform",
+            "target": {"value": 3, "period": "week"},
         }}), GOAL))
+        world.db.execute("CREATE TABLE org_metric_definitions(org_id uuid, metric_key text)")
+        from app.services import business_metrics_service as metrics
+        # Only the synthetic clock is fixed; the metric is aggregated from the
+        # real SQL-backed independently verified outcomes, not a canned count.
+        class FixedClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return NOW if tz else NOW.replace(tzinfo=None)
+        monkeypatch.setattr(metrics, "datetime", FixedClock)
+        monkeypatch.setattr(metrics, "range_since", lambda _range: (NOW-timedelta(days=7)).isoformat())
+        monkeypatch.setattr(metrics, "compute_business_metrics", real_business_metrics)
     eq = _Query.eq
 
     def pg_eq(query, key, val):
@@ -447,12 +462,6 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
 
     monkeypatch.setattr(_Query, "is_", pg_is_empty_outcomes, raising=False)
     monkeypatch.setattr(_Query, "eq", pg_eq)
-    if below_target:
-        def verified_run_lookup(query, column, ids):
-            assert (query.table, column, ids) == ("workflow_runs", "id", [_ids(151)[0]])
-            return query.eq(column, ids[0])
-
-        monkeypatch.setattr(_Query, "in_", verified_run_lookup, raising=False)
     monkeypatch.setattr(composer, "_now", lambda: NOW)
     monkeypatch.setattr(measurement, "_now", lambda: NOW)
     monkeypatch.setattr(capability_availability, "load_blocks", lambda *_a, **_k: [])
@@ -472,7 +481,14 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
     monkeypatch.setattr(composer, "assess_feasibility", lambda *_a, **_k: {})
     monkeypatch.setattr(composer, "summarize", lambda *_a, **_k: "")
 
-    if not below_target:
+    if below_target:
+        # A separately verified counted success establishes real progress;
+        # an out-of-SLA resolution alone is not a zero-valued counted result.
+        assert world.measure(world.act(150, attest=True)).verified > 0
+        baseline = world.credit()
+        assert baseline["currentStatus"] == "verified" and baseline["current"] == 1
+        assert baseline["remaining"] == 2
+    else:
         for i in range(MIN_SAMPLES_FOR_UCB - 1):
             assert world.measure(world.act(i, attest=True)).verified > 0
     prior_credit = world.credit()["attributedToObjective"].get(METRIC, 0)
@@ -511,15 +527,16 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
     assert plan["estimated_impact"]["environmentId"] == ENV
     if below_target:
         impact = plan["estimated_impact"]
-        pace = impact["measuredVsTarget"]
-        assert impact["reason"] == "behind_target"
-        assert pace["environmentId"] == ENV and pace["status"] == "behind"
-        assert (pace["measured"], pace["expected"], pace["target"], pace["evidenceCount"]) == (0, 2, 3, 1)
-        assert pace["deferredPlayKeys"] == [PLAY]
+        progress = impact["verifiedProgress"]
+        assert impact["reason"] == "below_target"
+        assert impact["predecessorId"] == PLAN and impact["shortfallSignal"]
+        assert progress == {"current": 1, "remaining": 2, "currentStatus": "verified"}
+        assert "datedOutcome" not in progress
         assert [step["playKey"] for step in plan["proposed_steps"]] == [RIVAL_BEFORE, PLAY]
-        assert world.credit()["attributedToObjective"].get(METRIC, 0) == 0
-        # An out-of-SLA resolution still counts for separate resolution metrics.
-        assert world.credit()["attributedToObjective"]["tickets_resolved"] == 1
+        assert world.credit()["attributedToObjective"].get(METRIC, 0) == prior_credit == 1
+        # The out-of-SLA resolution is still independently recorded for the
+        # separate resolution metric, but must not earn another SLA credit.
+        assert world.credit()["attributedToObjective"]["tickets_resolved"] == 2
         credit_before_replay = world.credit()["attributedToObjective"]
         asyncio.run(scheduler._run_promotion_eval(settings))
         assert world.credit()["attributedToObjective"] == credit_before_replay
