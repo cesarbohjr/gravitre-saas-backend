@@ -864,6 +864,16 @@ class Settings(BaseSettings):
     # Durable workflow run queue consumer (STA-94). Requires REDIS_URL.
     workflow_queue_enabled: bool = True
     workflow_queue_poll_seconds: int = 5
+    # P27-06: opt-in recovery only after schema, fencing and provider acceptance.
+    workflow_orphan_recovery_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "WORKFLOW_ORPHAN_RECOVERY_ENABLED", "workflow_orphan_recovery_enabled",
+        ),
+    )
+    workflow_orphan_recovery_interval_seconds: int = 60
+    workflow_orphan_stale_seconds: int = 3600
+    workflow_orphan_lease_seconds: int = 600
     workflow_queue_lease_seconds: int = 60
     workflow_queue_max_delivery_attempts: int = Field(
         default=5,
