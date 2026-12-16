@@ -831,9 +831,13 @@ def _run_already_finalized(client: Any, event: ExecutionOutcomeEvent) -> bool:
         )
         data = (row.data or [{}])[0]
         status = str(data.get("status") or "")
-        params = data.get("parameters") if isinstance(data.get("parameters"), dict) else {}
+        params = safe_normalize_stored_dict(data, key="parameters")
         if not is_terminal_run_status(status):
             return False
+        if params.get("outcome_fanout_version") == 1:
+            receipt = safe_normalize_stored_dict(params, key="outcome_fanout")
+            return (status == event.status and receipt.get("status") == event.status
+                    and receipt.get("complete") is True)
         return bool(params.get("notification_emitted") or params.get("outcome_finalized"))
     except Exception as exc:  # noqa: BLE001
         logger.debug(
