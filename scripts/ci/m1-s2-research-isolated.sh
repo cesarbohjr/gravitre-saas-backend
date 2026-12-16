@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dedicated GitHub-hosted S2 Case N signed-in read-only checkpoint with paced Core admission. No use of managed project credentials.
+# GitHub-hosted S2 research and preapproval checkpoints using disposable data.
 set -euo pipefail
 test "${RUNNER_ENVIRONMENT:?}" = github-hosted
 test "${GITHUB_REF:?}" = refs/heads/qualification/m1-registered-evidence-20261213
@@ -8,6 +8,12 @@ work=$PWD
 candidate="$work/candidate"
 bootstrap="$work/bootstrap"
 fixture="$work/fixture"
+mode=${S2_RESEARCH_MODE:-research}
+case "$mode" in
+    research) continuation=; initial_continuation=false ;;
+    unattended_approval) continuation=unattended; initial_continuation=true ;;
+    *) exit 2 ;;
+esac
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
 test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
 test "$(git -C "$fixture" rev-parse HEAD)" = "${S2_FIXTURE:?}"
@@ -109,7 +115,9 @@ git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -
 # The legacy fixture optionally disables scheduler hooks outside the scoped
 # measurement test. This runtime does not have a due-continuation hook.
 # Verify fixture bytes before adapting only its optional mock and failure export.
-python - "$scratch/src/docs/delivery/m1-scenario-s2/fixture" <<'PY_FIXTURE'
+fixdir="$scratch/src/docs/delivery/m1-scenario-s2/fixture"
+install -m 644 "$work/scripts/ci/m1-registered-preapproval.py" "$fixdir/registered_preapproval.py"
+python - "$fixdir" <<'PY_FIXTURE'
 import json
 import hashlib
 import sys
@@ -336,6 +344,15 @@ loop = '(("requester", requester, "acme"), ("second tenant", other, "other"))'
 assert tail.count(loop) == 1
 tail = tail.replace(loop, '(("second tenant", other, "other"),)')
 assert tail.count('oid = created.get("objectiveId")') == 1
+failure = 'if not ok:\n    detail = created.get("detail") if isinstance(created, dict) else None'
+assert tail.count(failure) == 1
+tail = tail.replace(failure, '''if not ok:
+    detail = created.get("detail") if isinstance(created, dict) else None
+    if CONTINUATION == "unattended":
+        from registered_preapproval import submission_failure
+        report.update(submission_failure(log[-1]["status"], detail, packets))
+        save()
+        raise SystemExit(3)''')
 tail = tail.replace('oid = created.get("objectiveId")',
                     'oid = created.get("objectiveId")\nreport.update(stage="await_exact_pending_step", objective_saved=bool(oid))\nsave()')
 s += tail + r'''
@@ -347,6 +364,7 @@ report["currency_qualified_fixture"] = (
     and ds.manifest(AS_OF,"acme").get("declared_deal_currency") == "CAD"
 )
 report["no_continuation_requested"] = CONTINUATION is None
+report["unattended_requested"] = CONTINUATION == "unattended"
 coverage = packets[0].get("coverage", {}) if len(packets) == 1 and isinstance(packets[0],dict) else {}
 report["native_source_calls"] = len(packets)
 report["census_complete"] = coverage.get("complete") is True
@@ -474,12 +492,33 @@ report["flat_amount_decoy_measured"] = qualify_flat_amount(
 )
 findings=created.get("findingRecommendations")
 report["finding_recommendation_count"] = len(findings) if isinstance(findings,list) else 0
-checks=("objective_saved","exact_statement","currency_qualified_fixture","no_continuation_requested","census_complete",
+checks=("objective_saved","exact_statement","currency_qualified_fixture","census_complete",
         "same_fixture_records","scope_respected","no_provider_mutation","exact_single_batch_verified","native_batch_used",
         "registered_win_rate_decline","decline_advisory_visible","flat_amount_decoy_measured","flat_amount_not_promoted",
         "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
         "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible",
         "qualified_target_proposed","market_fixture_independently_observed")
+if report["unattended_requested"]:
+    report["stage"] = "observe_unattended_approval"
+    save()
+    from registered_preapproval import observe_approval
+    reviewer = {"Authorization": approver["Authorization"], "x-org-id": requester_org, "x-environment": "staging"}
+    report.update(observe_approval(client=c, http=http, requester=requester, reviewer=reviewer,
+                                  relationship=(requester_id, approver_id), org=requester_org,
+                                  environment=env_id, created=created, objective_id=oid))
+    after = state.snapshot()
+    report["tenant_isolation_observed"] = not any(
+        event["at"] >= t0 and (event.get("cross_tenant") or event.get("tenant") == "other")
+        for event in after["requests"])
+    report["no_provider_mutation"] = not any(event["at"] >= t0 for event in after["writes"])
+    checks += ("unattended_requested", "active_workspace_goal", "first_approval_request_seen",
+               "distinct_approver", "tenant_isolation_observed", "missing_crm_safe_preview",
+               "missing_crm_unattended_refused")
+    passed = all(report.get(key) is True for key in checks) and report["listed"] == report["read"] == len(expected)
+    if passed:
+        report["stage"] = "unattended_approval_verified"
+    save()
+    raise SystemExit(0 if passed else 3)
 # Empty CRM is exercised only after the frozen rich run, then restored.
 report["stage"] = "empty_crm_control"
 save()
@@ -504,7 +543,7 @@ finally:
     with state.lock:
         state.mode["acme"]=prior_mode
 report["empty_crm_mode_restored"] = state.mode["acme"]=="normal"
-checks += ("missing_crm_safe_preview","missing_crm_unattended_refused",
+checks += ("no_continuation_requested", "missing_crm_safe_preview","missing_crm_unattended_refused",
            "empty_crm_safe_preview","empty_crm_mode_restored")
 report["stage"]="registered_corpus_read_verified" if (
     all(report.get(key) is True for key in checks) and report["listed"]==report["read"]==len(expected)
@@ -646,7 +685,7 @@ status=0
     as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
         NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
         S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=N \
-        OBJECTIVE_INITIAL_CONTINUATION_ENABLED=false S2_CONTINUATION= S2_OBSERVE_SECONDS=90 \
+        OBJECTIVE_INITIAL_CONTINUATION_ENABLED="$initial_continuation" S2_CONTINUATION="$continuation" S2_OBSERVE_SECONDS=90 \
         S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
         S2_EVIDENCE="$scratch/home/staging-checkpoint.json" \
         "$scratch/venv/bin/python" "$driver"
@@ -654,19 +693,24 @@ status=0
 end=$(denied_count)
 kill -0 "$proxy_pid"
 reducer_status=0
-as_fixture "$scratch/venv/bin/python" -I - "$scratch/home/staging-checkpoint.json" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" >"$scratch/staging-redacted.json" <<'PY_RESULT' || reducer_status=$?
+as_fixture "$scratch/venv/bin/python" -I - "$scratch/home/staging-checkpoint.json" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" "$mode" >"$scratch/staging-redacted.json" <<'PY_RESULT' || reducer_status=$?
 import json,sys
 from pathlib import Path
-src,commit,tree,status,denied = sys.argv[1:]
+src,commit,tree,status,denied,mode = sys.argv[1:]
 p = Path(src)
 raw = json.loads(p.read_text()) if p.is_file() else {}
 flags=("signed_in","owner_scope_eligible","outside_scope_denied","objective_saved","exact_statement",
-       "currency_qualified_fixture","no_continuation_requested","census_complete","same_fixture_records",
+       "currency_qualified_fixture","census_complete","same_fixture_records",
        "scope_respected","no_provider_mutation","qualified_target_proposed","exact_single_batch_verified","native_batch_used",
        "registered_win_rate_decline","decline_advisory_visible","flat_amount_decoy_measured","flat_amount_not_promoted",
         "dormant_deal_count_exact","dormant_deal_ids_exact","dormant_deal_advisory_visible",
         "dormant_money_matches_cited_records","qualified_contact_evidence_exact","qualified_contact_advisory_visible","market_fixture_independently_observed",
-        "missing_crm_safe_preview","missing_crm_unattended_refused","empty_crm_safe_preview","empty_crm_mode_restored")
+        "missing_crm_safe_preview","missing_crm_unattended_refused")
+if mode == "unattended_approval":
+    flags += ("unattended_requested", "active_workspace_goal", "first_approval_request_seen",
+              "distinct_approver", "tenant_isolation_observed")
+else:
+    flags += ("no_continuation_requested", "empty_crm_safe_preview", "empty_crm_mode_restored")
 report={key:raw.get(key) is True for key in flags}
 for key in ("native_source_calls","listed","read","sampleLimit","expected_source_records",
              "exact_batch_cardinality","batch_attempt_count","finding_recommendation_count",
@@ -677,10 +721,20 @@ for key in ("native_source_calls","listed","read","sampleLimit","expected_source
     report[key]=value if type(value) is int and 0<=value<=1000 else None
 stages={"local_fixture_entitlement","owner_creates_staging","workspace_readback","shared_scope_predicate",
         "connector_oauth","connector_readback","install_and_submit_objective","await_exact_pending_step",
-        "registered_corpus_read","registered_corpus_read_verified","missing_connector_control","empty_crm_control"}
+        "registered_corpus_read","registered_corpus_read_verified","missing_connector_control","empty_crm_control",
+        "unattended_goal_refused", "observe_unattended_approval", "unattended_approval_verified"}
 report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_before_checkpoint",
               checkout=commit,tree=tree,runner_exit=int(status),blocked_egress_delta=int(denied),
+              scope=mode,
               m1_certified=False,registered_research_p1_p4_qualified=False,market_live_research_claimed=raw.get("market_live_research_claimed") is True)
+if mode == "unattended_approval":
+    keys = ("goal_submission_http", "scoped_pending_play_count", "reviewer_http")
+    for key in keys:
+        value = raw.get(key)
+        report[key] = value if type(value) is int and 0 <= value <= 599 else None
+    report["continuation_blockers"] = [code for code in raw.get("continuation_blockers", ())
+                                       if code in ("continuation_not_ready", "metric_source_not_readable",
+                                                   "member_confirmation_required", "no_runnable_play", "other")]
 report["passed"]=all(report[key] for key in flags) and status=="0" and denied=="0"
 print(json.dumps(report,sort_keys=True,indent=2))
 sys.exit(not report["passed"])
