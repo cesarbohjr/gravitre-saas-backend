@@ -210,6 +210,13 @@ def verify_write_now(
 
     if get_public_partner_action(action) is not None:
         from app.connectors.sdk.verification import verify_partner_write
+        # A workflow supplies its own authoritative scope independently of the
+        # tool context. A valid account in a different workspace cannot prove
+        # this workflow's mutation, even if it has the same provider record ID.
+        if org_id and (getattr(ctx, "org_id", None) != org_id
+                       or getattr(ctx, "environment_name", None) != environment_name):
+            return VerificationEvidence(False, "sdk_field_assert", action=action,
+                                        detail="sdk_verification_scope_mismatch", effect="accepted_async")
         return verify_partner_write(action=action, ctx=ctx, request_params=request_params, result_data=result_data)
     try:
         from app.services.collection_population_verify import (
