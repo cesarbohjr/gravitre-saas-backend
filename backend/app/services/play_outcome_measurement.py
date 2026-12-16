@@ -29,6 +29,7 @@ from app.marketplace.schemas import (
     RecipeContributionConfig,
     VerificationRecipeConfig,
 )
+from app.outcome_packs.monetary import currency_code, finite_number
 from app.outcome_packs.predicates import (
     evaluate_predicate,
     evaluate_value,
@@ -296,25 +297,29 @@ def evaluate_contribution(
         observed_day = source_record_day(read_field(record, contribution.effective_date_field))
         if observed_day is not None:
             effective_date = observed_day.isoformat()
+        else:
+            return ContributionDecision(metric, "undecided", reason="source business date unavailable")
     if contribution.fail_when is not None and evaluate_predicate(contribution.fail_when, record):
         value = evaluate_value(contribution.value, record)
         baseline = evaluate_value(contribution.baseline, record)
-        return ContributionDecision(metric, "failure", value if value is not None else 0.0,
-                                    baseline if baseline is not None else 0.0, reason="failure condition met",
+        return ContributionDecision(metric, "failure", value if finite_number(value) else 0.0,
+                                    baseline if finite_number(baseline) else 0.0, reason="failure condition met",
                                     effective_date=effective_date)
     if not evaluate_predicate(when, record):
         return ContributionDecision(metric, "undecided", reason="success condition not met yet")
     value = evaluate_value(contribution.value, record)
     baseline = evaluate_value(contribution.baseline, record)
-    if value is None:
-        return ContributionDecision(metric, "undecided", reason="the source record has no value for this metric")
-    if baseline is None:
+    if not finite_number(value):
+        return ContributionDecision(metric, "undecided", reason="the source record has no finite value for this metric")
+    if not finite_number(baseline):
         return ContributionDecision(metric, "undecided", value=value, reason="no baseline measurement")
     compared = contribution.baseline.const is None
     if compared and not _direction_ok(direction, value, baseline):
         return ContributionDecision(metric, "failure", value, baseline, reason="metric moved the wrong way")
-    currency = read_field(record, contribution.currency_field) if contribution.currency_field else None
-    return ContributionDecision(metric, "success", value, baseline, str(currency).upper() if currency else None,
+    currency = currency_code(read_field(record, contribution.currency_field)) if contribution.currency_field else None
+    if contribution.currency_field and currency is None:
+        return ContributionDecision(metric, "undecided", reason="source currency unavailable")
+    return ContributionDecision(metric, "success", value, baseline, currency,
                                 effective_date=effective_date)
 
 

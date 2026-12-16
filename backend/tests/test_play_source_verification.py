@@ -253,3 +253,26 @@ def test_source_verified_measurement_alone_does_not_enter_recommendation_bias(mo
     assert bias == {"bias_notes": [], "weight_delta": 0.0}
     assert to_prompt_sections(context)["outcome_bias_section"] == ""
     assert len(client.inserts) == 1
+
+
+@pytest.mark.parametrize("currency,amount,closedate", [
+    (None, 800, "2026-12-17"), ("not-a-code", 800, "2026-12-17"),
+    ("CAD", "NaN", "2026-12-17"), ("CAD", "Infinity", "2026-12-17"),
+    ("CAD", 800, None), ("CAD", 800, "not-a-date"),
+])
+def test_won_revenue_waits_for_complete_monetary_source_evidence(currency, amount, closedate):
+    _, recipe = get_recipe("crm-deal-progress")
+    contribution = next(item for item in recipe.contributions if item.metric_key == "won_revenue")
+    result = evaluate_contribution(contribution, {"current": {"evidence": {
+        "stage_outcome": "won", "amount": amount, "currency": currency, "closedate": closedate,
+    }}})
+    assert result.decision == "undecided"
+
+
+def test_positive_won_revenue_uses_currency_from_the_source_not_a_default():
+    _, recipe = get_recipe("salesforce-opportunity-progress")
+    contribution = next(item for item in recipe.contributions if item.metric_key == "won_revenue")
+    result = evaluate_contribution(contribution, {"current": {"opportunity": {
+        "IsClosed": True, "IsWon": True, "Amount": 250.5, "CurrencyIsoCode": "cad", "CloseDate": "2026-12-17",
+    }}})
+    assert (result.decision, result.value, result.currency, result.effective_date) == ("success", 250.5, "CAD", "2026-12-17")

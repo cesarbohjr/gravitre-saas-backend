@@ -350,6 +350,7 @@ def _baseline(client: Any, org_id: str, metric_key: str, period: str | None) -> 
         "reason": row.get("reason"),
         "range": range_key,
         "verifiedResultCount": row.get("verifiedResultCount", 0),
+        **({"currency": row.get("currency")} if row.get("unit") == "currency" else {}),
     }
     # What the objective is measured against; progress is reported on the same basis.
     return {**baseline, "basis": baseline_basis(baseline)}
@@ -1474,8 +1475,16 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     target = (contract.get("target") or {}).get("value")
     value = primary.get("value")
     from app.services.objective_baseline import progress_on_basis
+    from app.outcome_packs.monetary import currency_code
 
-    measured = progress_on_basis(contract.get("baseline"), value, contract.get("direction"))
+    money = contract.get("unit") == "currency" or primary.get("unit") == "currency"
+    target_currency = currency_code((contract.get("target") or {}).get("currency"))
+    current_currency = currency_code(primary.get("currency"))
+    baseline = contract.get("baseline") or {}
+    baseline_currency = currency_code(baseline.get("currency"))
+    comparable = not money or (current_currency is not None and current_currency == target_currency)
+    baseline_value = value if not money or (current_currency is not None and current_currency == baseline_currency) else None
+    measured = progress_on_basis(baseline, baseline_value, contract.get("direction"))
     return {
         "objectiveId": objective_id,
         "statement": goal.get("objective"),
@@ -1485,14 +1494,16 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         "period": period,
         "current": value,
         "currentStatus": primary.get("status"),
+        **({"currentCurrency": current_currency, "targetCurrency": target_currency} if money else {}),
         "remaining": (max(float(target) - float(value), 0.0) if contract.get("direction") != "decrease" else max(float(value) - float(target), 0.0))
-        if isinstance(target, (int, float)) and isinstance(value, (int, float))
+        if comparable and isinstance(target, (int, float)) and isinstance(value, (int, float))
         else None,
         "metrics": metrics,
         "baselineBasis": measured["basis"],
         "changeFromBaseline": measured["change"],
         "measuredAs": measured["measuredAs"],
         "attributedToObjective": credit["attributedToObjective"],
+        **{k: credit[k] for k in ("attributedCurrencies", "attributionUnavailable") if k in credit},
         "actionsAwaitingVerification": credit["actionsAwaitingVerification"],
         "measurementsAwaitingVerification": credit["measurementsAwaitingVerification"],
         "measurementsClosedWithoutCredit": credit["measurementsClosedWithoutCredit"],

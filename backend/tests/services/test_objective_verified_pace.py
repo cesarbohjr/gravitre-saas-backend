@@ -9,6 +9,7 @@ from app.services.objective_verified_pace import scoped_target_pace
 
 class Query:
     def __init__(self, rows):
+        self.storage = rows
         self.rows = list(rows)
 
     def select(self, fields):
@@ -28,6 +29,12 @@ class Query:
 
     def limit(self, size):
         self.rows = self.rows[:size]
+        return self
+
+    def insert(self, row):
+        row = {**row, "id": f"result-{len(self.storage)}"}
+        self.storage.append(row)
+        self.rows = [row]
         return self
 
     def execute(self):
@@ -203,3 +210,51 @@ def test_scheduler_refresh_retains_verified_verdict_and_replays_without_revision
     assert [s["playKey"] for s in saved[-1]["proposed_steps"]] == order
     assert composer.replan_due_objectives(client, now=later)["replanned"] == 0
     assert len(saved) == 3
+
+
+@pytest.mark.parametrize("stage,currency,expected", [
+    ("won", "CAD", 800.0), ("won", None, None), ("lost", "CAD", 0.0), ("open", "CAD", None),
+])
+def test_provider_decision_to_receipt_credit_and_scoped_pace(monkeypatch, sales_observation, stage, currency, expected):
+    """Synthetic source response, real recipe, ledger append, credit, pace and replay."""
+    from app.services import play_outcome_measurement as measurement
+    from app.services.objective_outcome_receipts import credit_objective_results
+
+    client, goal, tables, _ = sales_observation
+    events = tables["intelligence_outcome_events"]
+    events.pop()
+    action = events[0]
+    action["created_at"] = "2026-12-14T00:00:00+00:00"
+    action["metadata"].update(play_key="deal-progress", play_version="1",
+        source_record_candidates=[{"system": "hubspot", "record_type": "deal", "record_id": "123",
+                                   "recipe_key": "crm-deal-progress", "pack_id": "growth_pipeline"}])
+    goal["success_metrics"]["contract"]["target"].update(value=1000, currency="CAD")
+    source = action["metadata"]["governed_receipt"]["source"]
+    reads = []
+    def reader(recipe, record, windows):
+        assert record == "123" and windows[measurement.READ_EXPECTED_SOURCE] == source
+        reads.append(record)
+        return {"current": {"evidence": {"stage_outcome": stage, "amount": 800, "currency": currency,
+                                          "closedate": "2026-12-15"}}, "measurement_source": source}
+
+    monkeypatch.setattr("app.services.cognitive_metrics.get_org_metric_semantics", lambda *_: {})
+    monkeypatch.setattr(measurement, "_emit_learning", lambda *_a, **_k: None)
+    now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+    summary = measurement.measure_actioned_row(client, "org", action, reader=reader, now=now)
+    assert summary.errors == 0, summary.exceptions
+    original = len(events)
+    measurement.measure_actioned_row(client, "org", action, reader=reader, now=now)
+    assert len(events) == original
+    credit = credit_objective_results(events, "goal")
+    pace = scoped_target_pace(client, "org", goal, "staging", now)
+    if expected is None:
+        assert "won_revenue" not in credit["attributedToObjective"] and pace is None
+    else:
+        assert pace is not None and pace["measured"] == expected
+        assert pace["evidenceCount"] == 1
+        if expected:
+            assert credit["attributedToObjective"]["won_revenue"] == expected
+            assert credit["attributedCurrencies"]["won_revenue"] == "CAD"
+        else:
+            assert "won_revenue" not in credit["attributedToObjective"]
+    assert reads

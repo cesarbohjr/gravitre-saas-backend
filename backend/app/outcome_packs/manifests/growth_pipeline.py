@@ -711,7 +711,7 @@ def _fixtures() -> dict[str, Any]:
         },
         "crm-deal-progress": {
             "record_id": "deal-1",
-            "current": {"evidence": {"stage_outcome": "won", "amount": 24000.0, "currency": "USD"}},
+            "current": {"evidence": {"stage_outcome": "won", "amount": 24000.0, "currency": "USD", "closedate": "2026-09-10"}},
         },
     }
 

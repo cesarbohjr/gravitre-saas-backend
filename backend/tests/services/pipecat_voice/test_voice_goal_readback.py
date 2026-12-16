@@ -228,3 +228,15 @@ def test_cognitive_llm_stays_silent_on_a_goal_read_not_bound_to_its_conversation
     output = _read(actionsAwaitingVerification=1, current=40)
     _, tts = _drive([_tool_start("g1", "getObjectiveProgress"), _tool_output("g1", output)])
     assert not any("being confirmed" in c or "40" in c for c in tts)
+
+
+def test_currency_qualified_goal_readback_never_compares_different_money():
+    line = render_goal_progress(_read(metricKey="won_revenue", attributedToObjective={"won_revenue": 250},
+                                     attributedCurrencies={"won_revenue": "CAD"},
+                                     current=500, currentCurrency="CAD", target=1000, targetCurrency="USD"),
+                                conversation_id=CONV)
+    assert "250 CAD won revenue" in line and "500 CAD" in line and "1000" not in line
+    unavailable = render_goal_progress(_read(metricKey="won_revenue", attributionUnavailable={"won_revenue": "missing_or_mixed_currency"}),
+                                       conversation_id=CONV)
+    assert "combined verified total for won revenue is unavailable" in unavailable
+    assert "Nothing has been verified" not in unavailable

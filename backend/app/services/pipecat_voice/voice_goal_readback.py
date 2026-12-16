@@ -115,9 +115,17 @@ def render_goal_progress(output: Any, *, conversation_id: str | None) -> str | N
     credited = result.get("attributedToObjective") if isinstance(result.get("attributedToObjective"), dict) else {}
     # Only the goal's own metric is said as its result. Other credited keys
     # (a run also credits e.g. time-to-resolve) are not this goal's measure.
-    own = _number(credited.get(result.get("metricKey")))
-    if own is not None and credited.get(result.get("metricKey")):
-        parts.append(f"Verified and credited to this goal: {own} {metric}.")
+    from app.outcome_packs.monetary import currency_code
+    key = result.get("metricKey")
+    currencies = result.get("attributedCurrencies") if isinstance(result.get("attributedCurrencies"), dict) else {}
+    unavailable = result.get("attributionUnavailable") if isinstance(result.get("attributionUnavailable"), dict) else {}
+    own = _number(credited.get(key))
+    currency = currency_code(currencies.get(key))
+    if key in unavailable:
+        parts.append(f"A combined verified total for {metric} is unavailable.")
+    elif own is not None and credited.get(key):
+        amount = f"{own} {currency}" if currency else own
+        parts.append(f"Verified and credited to this goal: {amount} {metric}.")
     elif any(_number(v) is not None and v for v in credited.values()):
         parts.append(f"Verified results were credited to this goal, but none yet in {metric}.")
     pending_measurements = _count(result.get("measurementsAwaitingVerification"))
@@ -157,8 +165,18 @@ def render_goal_progress(output: Any, *, conversation_id: str | None) -> str | N
         parts.append(f"I don't have an independent measurement of {metric} yet.")
     else:
         target = _number(result.get("target"))
-        against = f", against a target of {target}" if target is not None else ""
-        parts.append(f"Measured independently, {metric} stands at {current}{against}.")
+        if "currentCurrency" in result:
+            current_currency = currency_code(result.get("currentCurrency"))
+            target_currency = currency_code(result.get("targetCurrency"))
+            if current_currency is None:
+                parts.append(f"I don't have a currency-qualified independent measurement of {metric} yet.")
+                current = None
+            else:
+                current = f"{current} {current_currency}"
+                target = f"{target} {target_currency}" if target is not None and target_currency == current_currency else None
+        if current is not None:
+            against = f", against a target of {target}" if target is not None else ""
+            parts.append(f"Measured independently, {metric} stands at {current}{against}.")
     statement = str(result.get("statement") or "").strip()
     lead = f"On {statement.rstrip('.')}: " if statement else ""
     return lead + " ".join(parts)
