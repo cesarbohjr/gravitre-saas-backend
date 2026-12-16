@@ -128,11 +128,12 @@ def test_scheduler_refresh_retains_verified_verdict_and_replays_without_revision
     assert composer.load_objective(db, ORG, OBJ)["plan"]["id"] == first["id"]
 
     now += composer.REPLAN_EVERY + timedelta(seconds=1)
-    assert composer.replan_due_objectives(db, org_id=ORG, now=now)["replanned"] == 1
-    refreshed = composer.load_objective(db, ORG, OBJ)["plan"]
-    assert refreshed["estimated_impact"]["datedVerdict"] == evidence
-    assert refreshed["estimated_impact"]["predecessorId"] == first["id"]
+    # A closed dated objective is not reopened by stale-plan age. An explicit
+    # review may still produce a new revision with the same historical verdict.
     assert composer.replan_due_objectives(db, org_id=ORG, now=now)["replanned"] == 0
+    refreshed = composer.load_objective(db, ORG, OBJ)["plan"]
+    assert refreshed["id"] == first["id"]
+    assert refreshed["estimated_impact"]["datedVerdict"] == evidence
     result = composer.replan_objective(db, ORG, OBJ, environment_name="synthetic", reason="requested", force=True)
     requested = composer.load_objective(db, ORG, OBJ)["plan"]
     assert result["revisionId"] == requested["id"]

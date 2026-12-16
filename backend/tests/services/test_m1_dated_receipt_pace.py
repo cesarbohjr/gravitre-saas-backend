@@ -185,6 +185,9 @@ def test_shared_assistant_read_includes_dated_evidence_without_execution_authori
     assert assistant["targetWindow"] == signed["targetWindow"]
     assert assistant["currentCurrency"] == signed["currentCurrency"]
     assert "revisionId" not in assistant
+    assert assistant["completionLifecycle"]["status"] == signed["completionLifecycle"]["status"] == "verified_behind_pace"
+    assert assistant["completionLifecycle"]["executionAuthorized"] is False
+    assert "revisionId" not in assistant["completionLifecycle"]
 
 
 def test_explicit_target_currency_does_not_infer_from_dollar_sign_or_baseline(monkeypatch):

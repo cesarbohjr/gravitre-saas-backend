@@ -60,8 +60,10 @@ class _Query:
         self.filters: list[Any] = []
         self._order: tuple[str, bool] | None = None
         self._limit: int | None = None
+        self._count_exact = False
 
     def select(self, *_a: Any, **_k: Any) -> "_Query":
+        self._count_exact = _k.get("count") == "exact"
         return self
 
     def insert(self, payload: Any) -> "_Query":
@@ -121,9 +123,10 @@ class _Query:
             if self._order:
                 col, desc = self._order
                 found.sort(key=lambda r: str(r.get(col) or ""), reverse=desc)
+            count = len(found) if self._count_exact else None
             if self._limit is not None:
                 found = found[: self._limit]
-            return _Response(found)
+            return _Response(found, count=count)
         if self.op == "insert":
             batch = self.payload if isinstance(self.payload, list) else [self.payload]
             prepared = []
@@ -153,8 +156,9 @@ class _Query:
 
 
 class _Response:
-    def __init__(self, data: list[dict[str, Any]]) -> None:
+    def __init__(self, data: list[dict[str, Any]], *, count: int | None = None) -> None:
         self.data = data
+        self.count = count
         self.error = None
 
 

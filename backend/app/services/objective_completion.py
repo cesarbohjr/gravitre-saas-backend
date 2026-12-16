@@ -25,7 +25,7 @@ def agreed_dated_target(contract: dict, workspace: str | None) -> tuple[date, da
             or unit not in {"count", "currency"} or not finite_number(value) or value <= 0
             or (unit == "currency" and not currency_code(target.get("currency")))
             or window.get("kind") != "dated" or window.get("timezone") != "UTC"
-            or window.get("period") != target.get("period")
+            or ("period" in window and window["period"] != target.get("period"))
             or target.get("period") not in {"week", "month", "quarter", "year"}
             or (contract.get("targetConfirmationRequired") is True and not contract.get("targetConfirmation"))):
         return None

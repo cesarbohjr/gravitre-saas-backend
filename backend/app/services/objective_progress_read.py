@@ -169,6 +169,10 @@ def assistant_objective_progress(
         "measurementScope": progress.get("measurementScope"),
         **{key: progress[key] for key in ("targetWindow", "supportingMetricScope", "currentCurrency",
              "targetCurrency", "attributedCurrencies", "attributionUnavailable", "datedOutcome", "datedVerdict", "researchLifecycle", "interventionReview") if key in progress},
+        **({"completionLifecycle": {k: v for k, v in progress["completionLifecycle"].items()
+             if k in {"status", "window", "evidenceFingerprint", "executionAuthorized", "targetChangedAutomatically",
+                      "currentEvidenceUnavailable", "priorEvidenceFingerprint"}}}
+           if isinstance(progress.get("completionLifecycle"), dict) else {}),
         "remaining": progress["remaining"],
         "metrics": progress["metrics"],
         "attributedToObjective": progress["attributedToObjective"],
