@@ -18,45 +18,68 @@ from app.services import strategy_performance_ledger as spl
 from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
 
 ORG = "00000000-0000-4000-8000-0000000000e1"
+WORKSPACE = "00000000-0000-4000-8000-0000000000a1"
+OTHER_WORKSPACE = "00000000-0000-4000-8000-0000000000a2"
+ENVIRONMENT = "production"
 
 
 class _Table:
-    def __init__(self, sink: list, name: str, fail: bool):
-        self.sink, self.name, self.fail = sink, name, fail
+    def __init__(self, client, name: str):
+        self.client, self.name = client, name
+        self.filters = {}
+        self.limit_count = None
 
     def insert(self, row):
-        if self.fail:
+        if self.client.fail:
             raise RuntimeError("insert refused")
-        self.sink.append((self.name, row))
+        self.client.rows.append((self.name, row))
+        return self
+
+    def select(self, fields):
+        assert self.name == "workflow_runs"
+        return self
+
+    def eq(self, field, value):
+        self.filters[field] = value
+        return self
+
+    def limit(self, count):
+        self.limit_count = count
         return self
 
     def execute(self):
-        return type("R", (), {"data": []})()
+        rows = [row for row in self.client.workflow_runs
+                if self.name == "workflow_runs" and all(row.get(k) == v for k, v in self.filters.items())]
+        return type("R", (), {"data": rows[:self.limit_count]})()
 
 
 class _Client:
     def __init__(self, fail: bool = False):
         self.rows: list = []
+        self.workflow_runs: list[dict] = []
         self.fail = fail
 
     def table(self, name):
-        return _Table(self.rows, name, self.fail)
+        return _Table(self, name)
 
 
 class _Ledger:
     """In-memory strategy ledger with the real ranking semantics."""
 
     def __init__(self):
-        self.records: list[tuple[str, str, str, str]] = []
+        self.records: list[tuple[str, str, str, str, str, str]] = []
 
     async def record_from_signal(self, org_id, strategy_key, polarity, *, segment_key="default", metadata=None):
-        self.records.append((org_id, strategy_key, polarity, segment_key))
+        self.records.append((org_id, strategy_key, polarity, segment_key,
+                             metadata["measurement_environment"], metadata["measurement_environment_id"]))
 
-    async def rank_strategies(self, org_id, candidate_keys, *, segment_key="default", provenance=None, environment=None):
+    async def rank_strategies(self, org_id, candidate_keys, *, segment_key="default", provenance=None,
+                              environment=None, environment_id=None):
         assert provenance == composer.VERIFIED_PLAY_RESULT_SOURCE  # planning reads verified Play results only
         out = []
         for key in candidate_keys:
-            mine = [r for r in self.records if r[0] == org_id and r[1] == key and r[3] == segment_key]
+            mine = [r for r in self.records if r[:2] == (org_id, key)
+                    and r[3:] == (segment_key, environment, environment_id)]
             wins = sum(1 for r in mine if r[2] == "positive")
             decided = len(mine)
             out.append({"strategy_key": key, "decided_samples": decided,
@@ -85,12 +108,16 @@ def world(monkeypatch):
     return ledger, signals
 
 
-SOURCE = {"connector_id": "test-connector", "environment": "production", "account": "a", "record_id": "42"}
+SOURCE = {"connector_id": "test-connector", "environment": ENVIRONMENT, "account": "a", "record_id": "42"}
 
 
-def _route(client, org_id, verified, *, success, actioned=None):
+def _route(client, org_id, verified, *, success, actioned=None, run_workspace=WORKSPACE):
     if actioned is None:
         actioned = _actioned(verified)
+    client.workflow_runs.append({
+        "id": verified["workflow_run_id"], "org_id": org_id, "environment": ENVIRONMENT,
+        "environment_id": run_workspace, "parameters": {"_core_objective_environment": WORKSPACE},
+    })
     pom._emit_learning(client, org_id, verified, success=success, actioned=actioned)
 
 
@@ -131,7 +158,8 @@ def test_verified_result_reaches_the_strategy_ledger_through_the_aggregator(worl
     assert table == pom.LEDGER and row["department"] == "objective:won_revenue"
     assert row["metadata"]["strategy_key"] == "play:deal-followup"
     assert row["metadata"]["objective_id"] == "obj-1" and row["metadata"]["governed_receipt_id"] == "rcpt-0"
-    assert ledger.records == [(ORG, "play:deal-followup", polarity, "objective:won_revenue")]
+    assert ledger.records == [(ORG, "play:deal-followup", polarity, "objective:won_revenue", ENVIRONMENT, WORKSPACE)]
+    assert row["metadata"]["measurement_environment_id"] == WORKSPACE
     (sig_table, sig), = signals.rows
     assert sig_table == lsa.LearningSignalAggregator.TABLE and sig["strategy_key"] == "play:deal-followup"
 
@@ -167,7 +195,7 @@ def test_unreadable_ledger_yields_no_evidence(monkeypatch):
             raise RuntimeError("ledger down")
 
     monkeypatch.setattr(spl, "get_strategy_performance_ledger", lambda *_a, **_k: _Broken())
-    assert composer.strategy_evidence(ORG, "won_revenue", ["a-play"]) == {}
+    assert composer.strategy_evidence(ORG, "won_revenue", ["a-play"], environment_id=WORKSPACE) == {}
 
 
 def test_verified_outcomes_change_the_next_plan(world):
@@ -175,23 +203,25 @@ def test_verified_outcomes_change_the_next_plan(world):
     ledger, _ = world
     resources = [_resource("a-play"), _resource("b-play")]
     before = composer.recommend_plan({}, resources, evidence=composer.strategy_evidence(
-        ORG, "won_revenue", ["a-play", "b-play"]))
+        ORG, "won_revenue", ["a-play", "b-play"], environment_id=WORKSPACE))
     assert [s["playKey"] for s in before["steps"]] == ["a-play", "b-play"]
 
     for i in range(5):
         _route(_Client(), ORG, _verified("b-play", i), success=True)
         _route(_Client(), ORG, _verified("a-play", i), success=False)
-    evidence = composer.strategy_evidence(ORG, "won_revenue", ["a-play", "b-play"])
+    evidence = composer.strategy_evidence(ORG, "won_revenue", ["a-play", "b-play"], environment_id=WORKSPACE)
     after = composer.recommend_plan({}, resources, evidence=evidence)
     assert [s["playKey"] for s in after["steps"]] == ["b-play", "a-play"]
     assert evidence["b-play"] == {"strategyKey": "play:b-play", "segment": "objective:won_revenue",
                                   "decidedSamples": 5, "winRate": 1.0}
     # Another metric's segment is untouched: no pooling across objectives.
-    other = composer.strategy_evidence(ORG, "qualified_pipeline_value", ["a-play", "b-play"])
-    assert all(v["decidedSamples"] == 0 for v in other.values())
-    # Another tenant sees nothing.
-    assert all(v["decidedSamples"] == 0 for v in composer.strategy_evidence(
-        "00000000-0000-4000-8000-0000000000e2", "won_revenue", ["b-play"]).values())
+    for org, metric, environment_id in (
+        (ORG, "qualified_pipeline_value", WORKSPACE),
+        ("00000000-0000-4000-8000-0000000000e2", "won_revenue", WORKSPACE),
+        (ORG, "won_revenue", OTHER_WORKSPACE),
+    ):
+        other = composer.strategy_evidence(org, metric, ["a-play", "b-play"], environment_id=environment_id)
+        assert {key: entry["decidedSamples"] for key, entry in other.items()} == {"a-play": 0, "b-play": 0}
 
 
 @pytest.mark.parametrize("change", ["no_receipt", "other_run", "source_mismatch", "receipt_without_source", "different_receipt", "neither_source"])
@@ -229,6 +259,16 @@ def test_matching_approved_source_is_eligible(world):
     assert len(ledger.records) == 1
 
 
+@pytest.mark.parametrize("workspace", [None, OTHER_WORKSPACE])
+def test_learning_rejects_missing_or_unbound_workspace(world, workspace):
+    ledger, signals = world
+    client = _Client()
+    _route(client, ORG, _verified("deal-followup"), success=True, run_workspace=workspace)
+    (_, row), = client.rows
+    assert row["metadata"]["measurement_environment_id"] is None
+    assert ledger.records == [] and signals.rows == []
+
+
 def test_ledger_counts_one_row_per_verified_receipted_result():
     rows = [
         {"outcome_polarity": "win", "metadata": {"learning_source": "source_of_record_verified_play_result",
@@ -242,3 +282,4 @@ def test_ledger_counts_one_row_per_verified_receipted_result():
     ]
     kept = spl._receipted_rows(rows, composer.VERIFIED_PLAY_RESULT_SOURCE)
     assert [r["metadata"]["verified_result_id"] for r in kept] == ["v1"]
+

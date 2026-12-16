@@ -188,10 +188,10 @@ describe("goal plan revisions", () => {
       ],
     }))
     await render(<ObjectiveGoalPage goalId="goal-1" />)
-    expect(container.textContent).toContain("Verified progress fell behind the target pace")
-    expect(container.textContent).toContain("Verified results fell short at the end of the measurement window")
-    expect(container.textContent).toContain("Verified outcomes changed the order of the recommended Plays")
-    expect(container.textContent).toContain("Reason not recorded")
+    expect(text()).toContain("Verified progress fell behind the target pace")
+    expect(text()).toContain("Verified results fell short at the end of the measurement window")
+    expect(text()).toContain("Verified outcomes changed the order of the recommended Plays")
+    expect(text()).toContain("Reason not recorded")
   })
 })
 
