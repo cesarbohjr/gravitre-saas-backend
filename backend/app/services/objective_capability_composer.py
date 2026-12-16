@@ -1040,6 +1040,7 @@ def plan_objective(
     existing_contract: dict[str, Any] | None = None,
     target_window: Any = _WINDOW_UNSET,
     target_currency: str | None = None,
+    research_actor_id: str | None = None,
 ) -> dict[str, Any]:
     # A replan adjusts the approach, not the agreed metric/target/baseline.
     contract = deepcopy(existing_contract) if existing_contract is not None else build_objective_contract(
@@ -1075,6 +1076,26 @@ def plan_objective(
 
     plan["scenarioIntelligence"] = evaluate_scenarios(client, org_id, contract, context=context, resources=resources)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
+    summary = summarize(contract, feasibility, plan)
+    # Research is advisory. Never mutate the agreed contract, rank writes by
+    # unconfirmed targets, or feed provider record IDs into execution inputs.
+    if research_actor_id and existing_contract is None:
+        from app.services.objective_governed_research import research_objective
+
+        research = research_objective(client, org_id, contract, environment_name, settings, research_actor_id, now=_now())
+        if research is not None:
+            plan["targetResearch"] = research
+            if research.get("status") == "proposal":
+                from app.services.objective_research_evidence import strategic_candidates
+
+                research["candidateStrategies"] = strategic_candidates(research, plan)
+                proposal = research["target"]
+                summary += (f"\nResearch suggestion only: {research['currency']} {proposal['value']} "
+                            f"for {proposal['start']} through the day before {proposal['endExclusive']}. "
+                            "This restores a previously observed CRM revenue level; it is not a forecast or an approved target. "
+                            "Confirm the amount and currency before using it to judge success.")
+            elif research.get("status") == "unknown":
+                summary += "\nSource research could not establish a comparable target. No target was invented."
     return {
         "_context": context,
         "_strategy_evidence_complete": evidence_complete,
@@ -1090,7 +1111,7 @@ def plan_objective(
         "resources": resources,
         "feasibility": feasibility,
         "plan": plan,
-        "summary": summarize(contract, feasibility, plan),
+        "summary": summary,
     }
 
 
@@ -1123,6 +1144,7 @@ def objective_state(brief: dict[str, Any], *, prior: dict[str, Any] | None = Non
         "verificationRecipe": contract.get("verificationRecipe"),
         "sourceSystem": contract.get("sourceSystem"),
         "baseline": contract.get("baseline"),
+        **({"targetResearch": plan["targetResearch"]} if plan.get("targetResearch") else {}),
         "feasibility": (brief.get("feasibility") or {}).get("verdict"),
         "planSteps": [s.get("playKey") for s in plan.get("steps") or []],
         "unlocks": [u.get("playKey") for u in plan.get("unlocks") or []],
@@ -1433,6 +1455,7 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
             "unlocks": plan.get("unlocks") or [],
             "strategyComparison": strategy_comparison(plan),
             **({"performanceContractId": performance_identity} if performance_identity else {}),
+            **({"targetResearch": plan["targetResearch"]} if plan.get("targetResearch") else {}),
             **({"scenarioIntelligence": plan["scenarioIntelligence"]}
                if "scenarioIntelligence" in plan else {}),
             "revision": revision,

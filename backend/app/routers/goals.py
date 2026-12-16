@@ -483,7 +483,7 @@ def _objective_org(org_id: str | None) -> str:
     return org_id
 
 
-def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environment_name: str, settings: Settings) -> dict[str, Any]:
+def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environment_name: str, settings: Settings, *, research_actor_id: str | None = None) -> dict[str, Any]:
     from app.services.objective_capability_composer import plan_objective
 
     brief = plan_objective(
@@ -493,6 +493,7 @@ def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environme
         metric_key=body.metric_key,
         target=body.target,
         **({"target_currency": body.target_currency} if body.target_currency else {}),
+        **({"research_actor_id": research_actor_id} if research_actor_id else {}),
         period=body.period,
         environment_name=environment_name,
         settings=settings,
@@ -513,7 +514,8 @@ def preview_objective_plan(
     from app.services.objective_capability_composer import public_brief
 
     client = shared_service_client(settings, create_client)
-    return public_brief(_objective_brief(body, client, _objective_org(org_id), environment_name, settings))
+    return public_brief(_objective_brief(body, client, _objective_org(org_id), environment_name, settings,
+        **({"research_actor_id": _user.get("user_id")} if getattr(settings, "objective_source_research_qualification_enabled", False) else {})))
 
 
 @router.post("/objectives")
@@ -534,7 +536,8 @@ def create_objective(
     environment_id = active_environment_id(client, org, environment_name)
     if not environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace is unavailable")
-    brief = _objective_brief(body, client, org, environment_name, settings)
+    brief = _objective_brief(body, client, org, environment_name, settings,
+        **({"research_actor_id": _user.get("user_id")} if getattr(settings, "objective_source_research_qualification_enabled", False) else {}))
     if not brief.get("plan"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=brief.get("summary") or "Objective needs a metric")
     baseline_environment = (brief["contract"].get("baseline") or {}).get("environmentId")
