@@ -30,9 +30,11 @@ def call(monkeypatch):
     monkeypatch.setattr(composer, "save_objective", lambda *_a, **_k: {"objectiveId": "manual-goal"})
 
     def invoke(mode=None):
-        return goals.create_objective(Request({"type": "http", "headers": []}),
-                                      goals.ObjectiveRequest(statement="Increase opportunities", continuation=mode),
-                                      {"user_id": "member-1"}, "org-1", "test", None)
+        return goals.create_objective(
+            body=goals.ObjectiveRequest(statement="Increase opportunities", continuation=mode),
+            _user={"user_id": "member-1"}, org_id="org-1", environment_name="test",
+            settings=None, request=Request({"type": "http", "headers": []}),
+        )
     return invoke, calls, brief
 
 
