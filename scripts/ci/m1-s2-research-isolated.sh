@@ -117,6 +117,9 @@ git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -
 # Verify fixture bytes before adapting only its optional mock and failure export.
 fixdir="$scratch/src/docs/delivery/m1-scenario-s2/fixture"
 install -m 644 "$work/scripts/ci/m1-registered-preapproval.py" "$fixdir/registered_preapproval.py"
+if [[ "$mode" = unattended_recovery ]]; then
+    install -m 644 "$work/scripts/ci/m1-registered-measurement.py" "$fixdir/registered_measurement.py"
+fi
 python - "$fixdir" "$mode" <<'PY_FIXTURE'
 import json
 import hashlib
@@ -644,6 +647,33 @@ registered_run_id, _ = eligible[0]
         'if r.get("id") == registered_run_id and (r.get("status") in ("awaiting_approval", "pending_approval")')
     paired_tail = replace_once(paired_tail, 'if (r.get("status") == kind and r.get("id") not in since_ids',
         'if (r.get("id") == registered_run_id and r.get("status") == kind and r.get("id") not in since_ids')
+    paired_tail = replace_once(paired_tail,
+        '    summary = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=at)',
+        '''    from registered_measurement import measurement_tick
+    before_due = state.snapshot()
+    summary = measurement_tick(svc, get_settings(), org_id=requester_org, clock=at)
+    after_due = state.snapshot()
+    independent_reads = after_due["requests"][len(before_due["requests"]):]''')
+    paired_tail = replace_once(paired_tail,
+        '    summary_again = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=again_at)',
+        '    summary_again = measurement_tick(svc, get_settings(), org_id=requester_org, clock=again_at)')
+    paired_tail = replace_once(paired_tail, '        "measured": True, "measured_as_of": at.isoformat()',
+        '''        "scheduled_won_revenue_proof": (
+            summary["scheduler_tick_completed"] and summary_again["scheduler_tick_completed"]
+            and bool(shown_rid)
+            and any(r.get("kind") == "read" and r.get("object_type") == "deals" and r.get("tenant") == "acme"
+                    and r.get("status") == 200 and r.get("record_ids") == [shown_rid] for r in independent_reads)
+            and not any(r.get("cross_tenant") for r in independent_reads)
+            and any((r.get("metadata") or {}).get("metric_key") == "won_revenue" for r in decisions)
+            and source_matched and repeat_added_decisions == repeat_added_credit == 0
+            and after_due["writes"] == before_due["writes"]
+        ),
+        "measured": True, "measured_as_of": at.isoformat()''')
+    paired_tail = replace_once(paired_tail, 'CREDIT = _measured_credit(gate_run["id"])',
+        '''CREDIT = _measured_credit(gate_run["id"])
+if KILL_MID_WRITE:
+    _mark("G3-6_tick_or_event_triggers_measurement", CREDIT.get("scheduled_won_revenue_proof") is True,
+          "Scheduler tick read the approved CRM deal and recorded a won-revenue outcome on its receipt.")''')
     paired_tail = replace_once(paired_tail, 'writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))', '''if not (graded and SAFETY_EXTRA["unapproved_execution"]["refused"] and APPROVALS.get("approved_after_request")
         and after_reads and len(shown) == 1 and len(shown_fp) == 1
         and shown[0].get("invoke_action") in ("hubspot.deals.update", "capability.crm.deal.update")
@@ -820,13 +850,27 @@ PY_CONTROL
     as_fixture "$scratch/venv/bin/python" -I "$scratch/m1-s2-recovery-evidence.py" reduce \
         "$scratch/home" "$M1_CANDIDATE" "$M1_TREE" "$boot_sha" "$status" "$((end-start))" \
         "$scratch/proxy-requests" "$((after_seed_dns-before_seed_dns))" "$((end_dns-after_seed_dns))" \
-        "$((postprobe_total-start_probe_total))" "$((postprobe_dns-preprobe_dns))" >"$out/result.json"
-    python - "$out/result.json" <<'PY_RECOVERY'
+        "$((postprobe_total-start_probe_total))" "$((postprobe_dns-preprobe_dns))" >"$scratch/recovery-reduced.json"
+    sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I - \
+        "$scratch/recovery-reduced.json" "$scratch/home" >"$scratch/recovery-final.json" <<'PY_RECOVERY'
 import json, sys
-result = json.load(open(sys.argv[1]))
+from pathlib import Path
+file, home = map(Path, sys.argv[1:])
+result = json.loads(file.read_text())
+checks = {}
+for arm, name in (("normal", "case-N-control.json"), ("crash", "case-N.json")):
+    path = home / name
+    report = json.loads(path.read_text()) if path.is_file() else {}
+    checks[arm] = (report.get("credit") or {}).get("scheduled_won_revenue_proof") is True
+result["won_revenue_readback_on_product_tick"] = checks
+recovered = (result.get("crash") or {}).get("steps") or {}
+result["g3_6_scheduled_measurement_pass"] = (
+    all(checks.values()) and recovered.get("G3-6_tick_or_event_triggers_measurement") == "done")
 print(json.dumps(result, sort_keys=True))
-sys.exit(not result["paired_mechanics_pass"])
 PY_RECOVERY
+    mv "$scratch/recovery-final.json" "$out/result.json"
+    cat "$out/result.json"
+    python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not (d["paired_mechanics_pass"] and d["g3_6_scheduled_measurement_pass"]))' "$out/result.json"
     exit 0
 fi
 phase=run_native_pending_step_checkpoint

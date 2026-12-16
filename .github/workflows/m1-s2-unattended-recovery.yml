@@ -2,7 +2,7 @@ name: M1 unattended sales approval and forced recovery
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
-    paths: ['.github/workflows/m1-s2-unattended-recovery.yml']
+    paths: ['.github/workflows/m1-s2-unattended-recovery.yml', 'scripts/ci/m1-registered-measurement.py']
 permissions:
   contents: read
 concurrency:
