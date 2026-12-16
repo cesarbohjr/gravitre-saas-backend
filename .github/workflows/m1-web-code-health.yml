@@ -9,8 +9,8 @@ concurrency:
   group: m1-web-code-health
   cancel-in-progress: false
 env:
-  M1_CANDIDATE: f634cf336317a240f344fe972473a707612bb90d
-  M1_TREE: 62e610403826d81509b882befa70fbcec7d92bfd
+  M1_CANDIDATE: 646feb5dc86de909ea1d1e750ba857d42bbc179d
+  M1_TREE: 68a14b43aaaa9b1a3ff073df704503ce3fe11b18
 jobs:
   web:
     runs-on: ubuntu-24.04
@@ -27,6 +27,7 @@ jobs:
         with:
           node-version: 22
       - name: Install locked packages on the pinned product
+        id: install
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
@@ -41,6 +42,7 @@ jobs:
           node scripts/check-intelligence-customer-surface.mjs
           node scripts/cognitive-regression-suite.mjs
       - name: Lint, typecheck and build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           set -euo pipefail
           pnpm --dir apps/web lint
