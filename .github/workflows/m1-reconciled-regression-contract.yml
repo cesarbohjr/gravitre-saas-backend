@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      M1_CANDIDATE: acf0617ddae1a0734b8cb4bb9c8820685ae3ba6f
-      M1_TREE: 987b4aa7a21aba6e3f2329acff60dd2500315294
+      M1_CANDIDATE: 90c36a1df24a4a6b94956afe40bebd56655deba1
+      M1_TREE: d1bc739bf1ae9ddc2b4764dbceb451f1dd1cc1e1
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -53,7 +53,8 @@ jobs:
             tests/services/test_objective_verified_pace.py \
             tests/db/test_nexus_decision_genome_chain_pg.py \
             tests/services/test_m1_dated_receipt_pace.py \
-            tests/services/test_objective_scheduled_replan_reconciliation.py
+            tests/services/test_objective_scheduled_replan_reconciliation.py \
+            tests/services/test_verified_recommendation_lineage.py
           ' _ "$(id -un)" "$RUNNER_TEMP" "$(pg_config --bindir)" || status=$?
           python - "$status" <<'PY'
           import json,os,sys,xml.etree.ElementTree as ET
@@ -63,7 +64,7 @@ jobs:
           cases=list(ET.parse(xml).iter("testcase")) if xml.exists() else []
           issues=[{"test":t.get("name"),"status":k} for t in cases for k in ("failure","error","skipped") if t.find(k) is not None]
           result={"candidate":os.environ["M1_CANDIDATE"],"tree":os.environ["M1_TREE"],"tests":len(cases),"issues":issues,
-                  "passed":sys.argv[1]=="0" and len(cases)>=40 and all(any(t.get("classname","").endswith(module) for t in cases) for module in ("test_objective_verified_pace","test_nexus_decision_genome_chain_pg","test_m1_dated_receipt_pace","test_objective_scheduled_replan_reconciliation")) and not issues,"m1_certified":False}
+                  "passed":sys.argv[1]=="0" and len(cases)==99 and not issues,"m1_certified":False}
           (out/"m1-merge-result.json").write_text(json.dumps(result,sort_keys=True))
           print(json.dumps(result,sort_keys=True))
           raise SystemExit(0 if result["passed"] else 1)
