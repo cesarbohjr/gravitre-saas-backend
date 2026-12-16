@@ -112,7 +112,10 @@ def what_this_means(
 
     structured = result.structured if isinstance(result.structured, dict) else {}
     verification = structured.get("verification") if isinstance(structured.get("verification"), dict) else {}
-    if (plan and plan.kind == "write") and verification.get("required") and verification.get("verified") is not True:
+    if structured.get("durable_confirmation_pending") or (
+        (plan and plan.kind == "write") and verification.get("required")
+        and verification.get("verified") is not True
+    ):
         return "The provider accepted the request; independent verification is still pending before I call it complete."
     action = str(plan.invoke_action if plan else "") or ""
     integration = str(plan.integration if plan else result.integration or "").strip().lower()
@@ -171,7 +174,10 @@ def build_post_action_recommendation(
         return None
     structured = result.structured if isinstance(result.structured, dict) else {}
     verification = structured.get("verification") if isinstance(structured.get("verification"), dict) else {}
-    if (plan and plan.kind == "write") and verification.get("required") and verification.get("verified") is not True:
+    if structured.get("durable_confirmation_pending") or (
+        (plan and plan.kind == "write") and verification.get("required")
+        and verification.get("verified") is not True
+    ):
         return None
     action = str(plan.invoke_action if plan else "").strip()
     template = _WRITE_NEXT_STEPS.get(action)
@@ -701,6 +707,8 @@ def enrich_execution_turn(
     _ = message  # reserved for future tone/context branching
     from app.services.artifact_registry_service import serialize_execution_result
 
+    raw_structured = execution.structured if isinstance(execution.structured, dict) else {}
+    durable_pending = raw_structured.get("durable_confirmation_pending") is True
     means = what_this_means(plan=plan, result=execution)
     recommendation = build_post_action_recommendation(plan=plan, result=execution)
     failure_bridge = build_failure_bridge(plan=plan, result=execution)
@@ -722,6 +730,10 @@ def enrich_execution_turn(
         "vendorUrl": execution.external_url,
         "gravitreUrl": execution.result_url,
         "success": execution.success,
+        "verified": execution.outcome_verified and not durable_pending,
+        "status": "verification_pending" if durable_pending else (
+            "completed" if execution.success else "failed"
+        ),
     }
     if recommendation:
         structured["recommendation"] = recommendation
@@ -749,7 +761,7 @@ def enrich_execution_turn(
                 or "unknown",
                 run={
                     "id": execution.entity_id,
-                    "status": "completed" if execution.success else "failed",
+                    "status": "verifying" if durable_pending else ("completed" if execution.success else "failed"),
                     "approval_status": None,
                     "parameters": {
                         "invoke_action": invoke,
@@ -764,15 +776,15 @@ def enrich_execution_turn(
                         "step_results": step_results or [],
                         "recommendation": recommendation,
                         "what_this_means": means,
-                        "verified_output": {
+                        **({"verified_output": {
                             "summary": execution.body,
                             "result_url": execution.result_url,
                             "external_url": execution.external_url,
                             "entity_type": execution.entity_type,
                             "entity_id": execution.entity_id,
                             "integration": execution.integration,
-                        },
-                        "notification_emitted": True,
+                        }} if not durable_pending else {}),
+                        "notification_emitted": not durable_pending,
                     },
                     "created_at": None,
                 },
@@ -780,7 +792,7 @@ def enrich_execution_turn(
                 execution_result=serialized,
                 invoke_action=invoke,
                 recommendation=recommendation,
-                notification_emitted=True,
+                notification_emitted=not durable_pending,
             )
         )
         serialized["business_outcome"] = bo.to_dict()
@@ -815,7 +827,11 @@ def enrich_execution_turn(
 
         structured = execution.structured if isinstance(execution.structured, dict) else {}
         verification = structured.get("verification") if isinstance(structured.get("verification"), dict) else {}
-        verified = bool(verification.get("verified") or structured.get("verification_status") == "verified")
+        verified = not durable_pending and bool(
+            verification.get("verified") or structured.get("verification_status") == "verified"
+        )
+        if plan and plan.kind == "write":
+            verified = verified and execution.outcome_verified
         uncertain = str(execution.error_code or "") in {
             "OUTCOME_UNCERTAIN",
             "AWAITING_RECONCILIATION",
