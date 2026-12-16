@@ -241,28 +241,13 @@ def _objective_org(org_id: str | None) -> str:
 def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environment_name: str, settings: Settings,
                      *, requester_id: str | None = None, market_reader: Any = None) -> dict[str, Any]:
     from app.services.objective_capability_composer import plan_objective
+    from app.services.objective_qualification_scope import planning_read_context
 
     planning_context = None
     # An unattended run must obtain its workflow approval before it reads the
     # provider. Explicit research previews still use the disposable profile.
-    if body.continuation is None and requester_id and environment_name == "staging":
-        from app.services.objective_execution_scope import active_environment_id
-        from app.services.objective_qualification_scope import allows_verified_reuse
-        from app.services.sealed_read_execution import attributable_read_actor_id
-        from app.services.tool_types import ToolContext
-
-        actor = attributable_read_actor_id(requester_id)
-        if actor and allows_verified_reuse(
-            client, org_id, environment_name, settings, active_environment=active_environment_id,
-        ):
-            from app.services.objective_continuation import current_execution_role
-
-            if current_execution_role(client, org_id, actor):
-                planning_context = ToolContext(
-                    settings=settings, client=client, org_id=org_id,
-                    actor_id=actor, environment_name=environment_name,
-                    planning_environment_id=settings.objective_verified_reuse_qualification_environment_id,
-                )
+    if body.continuation is None:
+        planning_context = planning_read_context(client, org_id, environment_name, settings, requester_id)
 
     brief = plan_objective(
         client,
@@ -278,6 +263,7 @@ def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environme
     if body.definition_confirmed and isinstance(brief.get("contract"), dict):
         brief["contract"]["definitionConfirmed"] = True
     if market_reader is not None and planning_context is not None:
+        from app.services.objective_execution_scope import active_environment_id
         from app.services.objective_public_research import observe_market_context
 
         if active_environment_id(client, org_id, environment_name) == planning_context.planning_environment_id:

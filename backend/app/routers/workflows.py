@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from app.core.safe_dict import safe_normalize_stored_dict
@@ -2957,6 +2957,7 @@ async def approve_run(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    request: Request = None,
 ) -> dict:
     """Approve a pending execute run. Idempotent if already approved by this user."""
     if settings.disable_execute:
@@ -3135,6 +3136,21 @@ async def approve_run(
         # are not starved while agent/Clay steps execute (MSP asyncio hang class).
         import asyncio
 
+        research = None
+        if objective_run and request is not None and run_environment == "staging":
+            from app.services.objective_approved_research import observe_approved_goal_research
+            from app.services.objective_public_research import qualified_reader
+
+            reader = qualified_reader(request)
+            if reader is not None:
+                try:
+                    research = await asyncio.to_thread(
+                        observe_approved_goal_research, client, settings, org_id, run_environment,
+                        run_id_str, current_user["user_id"], reader,
+                    )
+                except Exception:
+                    logger.warning("objective_approved_research_unavailable")
+
         final_status, step_rows, _, rate_limited = await asyncio.to_thread(
             execute_workflow_steps,
             settings,
@@ -3165,6 +3181,7 @@ async def approve_run(
             "required_approvals": required,
             "approvals_received": approved_count,
             "steps": [_step_to_out(s) for s in step_rows],
+            **({"objectiveResearch": research} if research is not None else {}),
         }
     pending: dict[str, Any] = {
         "run_id": run_id_str,
@@ -4143,6 +4160,7 @@ async def approve_run_alias(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    request: Request = None,
 ) -> dict:
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
@@ -4304,7 +4322,7 @@ async def approve_run_alias(
     )
     if extension is not None:
         return extension
-    return await approve_run(run_id, body, current_user, org_id, environment_name, settings)
+    return await approve_run(run_id, body, current_user, org_id, environment_name, settings, request=request)
 
 
 @approvals_router.post("/{run_id}/reject")
