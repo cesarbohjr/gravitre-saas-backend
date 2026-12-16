@@ -41,12 +41,14 @@ def run(root, index, total):
     cases = list(ET.parse(xml).iter("testcase")) if xml.exists() else []
     errors = [{"class": case.get("classname"), "test": case.get("name")}
               for case in cases if any(case.find(kind) is not None for kind in ("failure", "error"))]
+    skipped_cases = [{"class": case.get("classname"), "test": case.get("name")}
+                     for case in cases if case.find("skipped") is not None]
     evidence = {
         "checkout": os.environ["M1_CANDIDATE"], "tree": os.environ["M1_TREE"],
         "index": index, "total": total, "collected": len(plugin.inventory),
         "collection_hash": digest("\n".join(sorted(plugin.inventory))),
         "assigned": sorted(plugin.selected), "executed": len(cases), "errors": errors,
-        "skipped": sum(case.find("skipped") is not None for case in cases), "exit": result,
+        "skipped": len(skipped_cases), "skipped_cases": skipped_cases, "exit": result,
     }
     (root / "backend-shard.json").write_text(json.dumps(evidence))
     print(json.dumps({key: value for key, value in evidence.items() if key != "assigned"}))
@@ -66,7 +68,9 @@ def verify(directory, checkout, tree, count):
                 for shard in evidence)
     )
     print(json.dumps({"checkout": checkout, "tree": tree, "tests": len(assigned),
-                      "skipped": sum(shard["skipped"] for shard in evidence), "passed": passed,
+                      "skipped": sum(shard["skipped"] for shard in evidence),
+                      "skipped_cases": [case for shard in evidence for case in shard.get("skipped_cases", [])],
+                      "passed": passed,
                       "m1_certified": False}, sort_keys=True))
     return int(not passed)
 

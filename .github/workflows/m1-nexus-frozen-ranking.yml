@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      M1_CANDIDATE: 90c36a1df24a4a6b94956afe40bebd56655deba1
-      M1_TREE: d1bc739bf1ae9ddc2b4764dbceb451f1dd1cc1e1
+      M1_CANDIDATE: b44befe8905b886ad12944396e0ab8c693244eaf
+      M1_TREE: a7f7726992192ecfb4ec5e45a50fdfbbed05ed8e
       NEXUS_FIXTURE: 9f7a131bd59bab422c4872bd1dba73972775c613
       NEXUS_FIXTURE_TREE: 7bea1dcf0e75371ab5c2065b8b735c31c8a6af5c
     steps:
