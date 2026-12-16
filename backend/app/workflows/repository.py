@@ -685,6 +685,7 @@ def get_run_with_steps(
         client.table("workflow_steps")
         .select("*")
         .eq("run_id", run_id)
+        .eq("org_id", org_id)
         .order("step_index")
         .execute()
     )
