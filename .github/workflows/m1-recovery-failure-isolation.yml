@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      M1_CANDIDATE: d0670f0e88851de2268e4cecab421c3c07095b1f
-      M1_TREE: 20e97f73cb14ea92d01e229ee2b1d85b961308dd
+      M1_CANDIDATE: 9c2caec28faa928e961f2d447318a75e87662adc
+      M1_TREE: 9797f76ab6b6d1642dac3731de9713b41bd6c667
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -56,7 +56,13 @@ jobs:
             tests/master_qa/test_worker_process_crash_restart_pg.py \
             tests/db/test_prepared_revision_execute_pg.py \
             tests/db/test_c1_write_selection_pg.py \
-            tests/services/test_objective_write_after_earlier_steps.py
+            tests/services/test_objective_write_after_earlier_steps.py \
+            tests/services/test_freshservice_write_binding.py \
+            tests/master_qa/test_graph_pre_dispatch_journal_pg.py \
+            tests/db/test_nexus_decision_genome_chain_pg.py \
+            tests/services/test_nexus_objective_learning_spine.py \
+            tests/services/test_nexus_strategy_scope_page.py \
+            tests/services/test_objective_scheduled_replan_reconciliation.py
           ' _ "$(id -un)" "$RUNNER_TEMP" "$(pg_config --bindir)" || status=$?
           python - "$status" <<'PY'
           import json,os,sys,xml.etree.ElementTree as ET

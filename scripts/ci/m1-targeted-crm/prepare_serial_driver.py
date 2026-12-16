@@ -1,9 +1,26 @@
 """Build serial history from the already-qualified signed-in Case P driver."""
 import ast
+from datetime import datetime, timezone
 from pathlib import Path
 
 START='OBJECTIVE["submitted_at"] = time.time()'
 END='    finish("Case P disposable signed-in arm", 0 if local_pass else 2)'
+
+# Fixture-only logical time. Advanced exclusively by the registered scheduler
+# ticks, never inferred from ledger rows. Keep ranking reads monotonic between
+# distinct synthetic journeys while each run's own due-clock tests stay intact.
+_qualification_clock = None
+
+def advance_qualification_clock(at):
+    global _qualification_clock
+    if not isinstance(at, datetime) or at.utcoffset() is None:
+        raise ValueError("aware qualification tick required")
+    if _qualification_clock is None or at > _qualification_clock:
+        _qualification_clock = at
+
+def qualification_now():
+    wall = datetime.now(timezone.utc)
+    return max(wall, _qualification_clock) if _qualification_clock is not None else wall
 
 def duplicate_scope_refused(status, body):
     if status != 409 or not isinstance(body,dict):
@@ -110,6 +127,15 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
     from observe_history import observe
     from cohort_inputs import inputs
     import s2_crm_dataset_p as _fixture_module
+
+    # Scope the product's verified-ranking clock to the disposable cohort.
+    # The registered real scheduler supplies every advance. No outcome timestamps
+    # are edited and the independent read uses the same decision-time boundary.
+    from unittest.mock import patch as _clock_patch
+    from app.services import strategy_performance_ledger as _ranking_ledger
+    from prepare_serial_driver import qualification_now
+    _ranking_clock_patch = _clock_patch.object(_ranking_ledger, "_now", qualification_now)
+    _ranking_clock_patch.start()
 
     history={}
     candidate_scope=(requester_org,qualification_environment_id,"opportunities_created","meeting-to-opportunity")
@@ -326,7 +352,7 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
     try:
         exact=read_exact(scoped_client,org=org,environment_id=eid,environment="staging",metric=metric,play=play_key,
                          segment=objective_segment_key(metric),strategy=play_strategy_key(play_key),
-                         at=datetime.now(timezone.utc),expected=receipts)
+                         at=qualification_now(),expected=receipts)
         exact_coexistence=len(exact)==len(receipts)==len(history)==5
     except ValueError as error:
         exact_coexistence=False
@@ -342,6 +368,7 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
     with open(os.path.join(os.environ["HOME"],"serial-history.json"),"x") as fh:
         json.dump({"observed_slots":len(history),"same_scope":all(p["scope"]==candidate_scope for p in history.values()),
                    "exact_readback":all(p["independent_read"] for p in history.values()),"m1_certified":False},fh)
+    _ranking_clock_patch.stop()
     raise SystemExit(0)
 '''
     harness=harness.replace("CASE_SOURCE",repr(case)).replace("CASE_LIMIT",str(limit))

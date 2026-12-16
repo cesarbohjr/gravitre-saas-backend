@@ -48,6 +48,8 @@ def prepare(original):
         return actual
 
     async def tick(clock):
+        from prepare_serial_driver import advance_qualification_clock
+        advance_qualification_clock(clock)
 ''')
     s=_once(s,'            patch.object(composer, "replan_due_objectives", return_value=None),',
               '            patch.object(composer, "_now", return_value=clock),\n'
