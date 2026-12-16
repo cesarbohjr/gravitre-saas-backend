@@ -106,3 +106,14 @@ describe("AI mission stages", () => {
     expect(states(stages).work).toBe("waiting")
   })
 })
+
+
+it("does not label an uncertain provider response as a failed or delivered mission", () => {
+  const stages = deriveMissionStages({
+    messages: [user("Send it"), assistant("Outcome unconfirmed")],
+    runtimeState: "uncertain",
+    executionResult: { success: false, error_code: "OUTCOME_UNCERTAIN" },
+  })
+  expect(states(stages).work).not.toBe("failed")
+  expect(stages.find((stage) => stage.id === "result")).toMatchObject({ state: "blocked", detail: "Outcome unconfirmed" })
+})

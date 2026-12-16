@@ -12,10 +12,10 @@ import {
   GravitreInspectorSection,
   type GravitreInspectorKind,
 } from "@/components/gravitre/inspector"
-import { AI_RUNTIME_STATE_COPY, type AiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
+import { AI_RUNTIME_STATE_COPY, deriveAiRuntimeState, type AiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
 
 /** States that describe a settled turn worth inspecting. Live states change too fast to read. */
-const INSPECTABLE: ReadonlySet<AiRuntimeState> = new Set(["completed", "failed", "partial", "needs_approval", "blocked"])
+const INSPECTABLE: ReadonlySet<AiRuntimeState> = new Set(["completed", "failed", "partial", "uncertain", "needs_approval", "blocked"])
 
 const ACTION_LABELS: Record<string, string> = {
   create_assignment: "Create Gravitre assignment", create_agent: "Create agent",
@@ -66,9 +66,10 @@ export function runtimeInspectorFields({
   ])
   const steps = executionResult?.structured?.stepBreakdown ?? []
   const failedSteps = steps.filter((s) => s?.success === false).length
+  const resultState = deriveAiRuntimeState({ status: "ready", executionResult })
   const result = executionResult
     ? present([
-        { label: "Outcome", value: executionResult.success === true ? "Succeeded" : executionResult.success === false ? "Failed" : undefined },
+        { label: "Outcome", value: resultState === "completed" ? "Succeeded" : resultState === "failed" ? "Failed" : resultState === "idle" ? undefined : AI_RUNTIME_STATE_COPY[resultState].label },
         { label: "Action", value: executionResult.task_label ?? executionResult.title },
         executionResult.success === false && { label: "Reason", value: executionResult.body || "The action failed before a more specific reason was returned." },
         { label: "Integration", value: executionResult.integration ?? undefined },

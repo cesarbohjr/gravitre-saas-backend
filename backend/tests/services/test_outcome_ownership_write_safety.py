@@ -125,11 +125,12 @@ def test_registry_attaches_receipt_evidence_to_successful_send() -> None:
 
     payload = asyncio.run(
         _settle_write_payload(
-            SimpleNamespace(client=None, org_id="o", settings=None),
+            ToolContext(
+                client=None, org_id="o", actor_id="u", settings=None),
             tool="slack_post_message",
             action="slack.post_message",
             params={"channel": "#g", "message": "hi"},
-            payload={"success": True, "result": {"ok": True, "ts": "1700.1", "channel": "C1"}},
+            payload={"success": True, "connector_id": "c1", "result": {"ok": True, "ts": "1700.1", "channel": "C1"}},
             verify=True,
         )
     )

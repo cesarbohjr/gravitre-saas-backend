@@ -259,74 +259,20 @@ READ_ACTION_HINTS = frozenset(
 
 
 def _bind_approved_write_connector(
-    ctx: ToolContext,
-    *,
-    client: Any,
-    org_id: str,
-    environment_name: str,
-    integration: str,
-    args: dict[str, Any],
+    ctx: ToolContext, *, client: Any, org_id: str, environment_name: str,
+    integration: str, args: dict[str, Any], action: str | None = None,
 ) -> ToolContext:
-    """Bind the provider account selected by a verified native/catalog executor.
+    """Bind before consuming a conversation approval, using Core's resolver."""
+    from app.services.connector_execution_authority import bind_repository_account, bind_write_account
+    from app.services.tool_service import _resolve_tool_executor
 
-    Only enable vendors whose actual executor uses this same tenant-scoped
-    connector repository lookup. Other vendors remain subject to the
-    fail-closed recovery-binding gate until their account selection is traced.
-    This does not create a second connector-selection or credential system.
-    """
-    from app.connectors.repository import get_connector, get_connector_by_type
-    from app.services.tool_types import ToolConnectorNotConnectedError
+    if action:
+        return bind_write_account(ctx, action, args, _resolve_tool_executor(action, ctx))
+    # Compatibility for the existing direct helper contract.
+    if integration in {"hubspot", "gmail", "asana"}:
+        return bind_repository_account(replace(ctx, client=client, org_id=org_id, environment_name=environment_name), integration, args)
+    return ctx
 
-    connector_types = {
-        "hubspot": "hubspot",  # _hubspot_connector_and_token
-        "gmail": "gmail",      # _google_vendor_token
-        "asana": "asana",      # catalog_http.executor profile
-    }
-    provider = str(integration or "").strip().lower()
-    connector_type = connector_types.get(provider)
-    if connector_type is None:
-        return ctx  # Never infer identity for an unverified executor family.
-
-    explicit_id = str(args.get("connector_id") or "").strip()
-    selected = (
-        get_connector(client, org_id, explicit_id, environment_name=environment_name)
-        if explicit_id else
-        get_connector_by_type(client, org_id, connector_type, environment_name=environment_name)
-    )
-    if not isinstance(selected, dict) or not selected.get("id"):
-        raise ToolConnectorNotConnectedError(
-            f"No tenant-owned {provider} connection is available for this approved write"
-        )
-    selected_vendor = str(selected.get("vendor") or "").strip().lower()
-    selected_type = str(selected.get("type") or "").strip().lower()
-    if (selected_vendor and selected_vendor != provider) or (
-        not selected_vendor and selected_type != connector_type
-    ):
-        raise ToolConnectorNotConnectedError(
-            f"Approved connector does not belong to the {provider} provider"
-        )
-    from app.connectors.constants import normalize_environment_name
-
-    if str(selected.get("org_id") or "") != str(org_id):
-        raise ToolConnectorNotConnectedError("Connector tenant mismatch")
-    if not selected.get("environment") or normalize_environment_name(selected["environment"]) != normalize_environment_name(environment_name):
-        raise ToolConnectorNotConnectedError("Connector workspace mismatch")
-    if explicit_id and str(selected["id"]) != explicit_id:
-        raise ToolConnectorNotConnectedError("Connector account mismatch")
-    if ctx.connector_id and str(ctx.connector_id) != str(selected["id"]):
-        raise ToolConnectorNotConnectedError("Connector account mismatch")
-    # An explicit connector row can exist before OAuth has been completed.
-    # The provider's live auth/scopes are still enforced at execution; this
-    # pre-claim check only rejects statuses that unambiguously forbid dispatch.
-    row_status = str(selected.get("status") or "").strip().lower()
-    if row_status in {
-        "needs_connection", "pending_auth", "pending", "disconnected",
-        "inactive", "disabled", "revoked",
-    }:
-        raise ToolConnectorNotConnectedError(
-            f"Selected {provider} account is not connected"
-        )
-    return replace(ctx, connector_id=str(selected["id"]))
 
 class ChatConnectorExecutionService:
     """Maps chat requests to cataloged connector tools with governed execution."""
@@ -2340,7 +2286,7 @@ class ChatConnectorExecutionService:
             if plan.kind == "write":
                 ctx = _bind_approved_write_connector(
                     ctx, client=client, org_id=org_id, environment_name=environment_name,
-                    integration=plan.integration, args=dict(plan.args or {}),
+                    integration=plan.integration, args=dict(plan.args or {}), action=plan.invoke_action,
                 )
             if plan.kind == "write" and own_terminal_outcome:
                 claim_gate = await self._claim_write_before_invoke(
@@ -2415,7 +2361,7 @@ class ChatConnectorExecutionService:
                 body=self._uncertain_write_body(plan) if uncertain else str(exc),
                 integration=plan.integration,
                 task_label=plan.label,
-                error_code="OUTCOME_UNCERTAIN" if uncertain else None,
+                error_code="OUTCOME_UNCERTAIN" if uncertain else getattr(exc, "code", None),
             )
             if uncertain and own_terminal_outcome:
                 from app.services.action_lifecycle import persist_uncertain_outcome_patch
@@ -2716,7 +2662,8 @@ class ChatConnectorExecutionService:
                 awaiting_durable_completion = durable_status in {None, "running", "verifying"}
                 result = replace(result, notification_type="system", outcome_verified=False)
             if durable_status in {"failed", "verification_inconclusive", "flagged_for_review"}:
-                result = replace(result, body="The provider accepted the request, but independent confirmation did not establish success. I did not retry it.")
+                result = replace(result, body="The provider accepted the request, but independent confirmation did not establish success. I did not retry it.",
+                                 structured={**(result.structured or {}), "verification_status": "inconclusive"})
             if durable_status in {None, "running", "verifying"}:
                 result = replace(
                     result, body="The provider accepted the request. Run confirmation is pending.",
@@ -3243,6 +3190,7 @@ class ChatConnectorExecutionService:
         if verification:
             result.structured["verification"] = verification
             result.structured["verification_status"] = (
+                "inconclusive" if verification.get("terminal_inconclusive") else
                 "verified" if verification.get("verified") else "unverified"
             )
         record_id = provider_id or (verification or {}).get("entity_id")

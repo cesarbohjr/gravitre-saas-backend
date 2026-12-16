@@ -113,9 +113,13 @@ async def _settle_write_payload(
     if not verify:
         return payload
     data = payload.get("result") if isinstance(payload.get("result"), dict) else {}
-    from app.connectors.sdk.verification import bind_partner_verification_context
+    from app.services.connector_execution_authority import bind_verification_account
+    from app.services.outcome_verification import VerificationEvidence
 
-    verify_ctx = bind_partner_verification_context(ctx, action, payload.get("connector_id"))
+    verify_ctx = bind_verification_account(ctx, action, payload.get("connector_id"))
+    if verify_ctx is None:
+        evidence = VerificationEvidence(False, "none", action=action, detail="write_connector_unconfirmed")
+        return {**payload, "verification": evidence.as_dict(), "outcome_verified": False}
     evidence = await asyncio.to_thread(
         verify_write_now,
         invoke_action=action,
@@ -125,6 +129,7 @@ async def _settle_write_payload(
         client=getattr(ctx, "client", None),
         org_id=getattr(ctx, "org_id", None),
         settings=getattr(ctx, "settings", None),
+        environment_name=ctx.environment_name,
         # Interactive turns get one source read, not the F6 settle backoff; an
         # eventually-consistent write reads as unconfirmed rather than stalling.
         settle=False,
@@ -1317,7 +1322,7 @@ class ToolRegistry:
             raw_args = dict(args or {})
             connected: list[str] = []
             if ctx.client and ctx.org_id:
-                connected = self.list_connected_integrations(ctx.client, ctx.org_id)
+                connected = self.list_connected_integrations(ctx.client, ctx.org_id, environment_name=ctx.environment_name)
             resolution = resolve_capability_tool_execution(
                 tool_name,
                 connected_integrations=connected,
@@ -1405,6 +1410,7 @@ class ToolRegistry:
                         "action": invoke_action,
                         "capability_id": resolution.capability_id,
                         "resolved_vendor": resolution.resolved_vendor,
+                        "connector_id": result.connector_id,
                         "result": result.data,
                     },
                     verify=True,

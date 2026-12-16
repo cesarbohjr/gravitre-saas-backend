@@ -92,6 +92,14 @@ export function deriveAiRuntimeState(input: AiRuntimeStateInput): AiRuntimeState
 
   const result = input.executionResult
   const lifecycle = parseLifecycleEnvelope({ lifecycle_envelope: result?.lifecycle_envelope })
+  const structured = result?.structured as Record<string, unknown> | null | undefined
+  const proof = structured?.verification as Record<string, unknown> | undefined
+  const code = String(result?.error_code || "").toLowerCase()
+  const verificationStatus = String(structured?.verification_status || "").toLowerCase()
+  const explicitlyUnverified = result?.outcome_verified === false &&
+    (result.entity_type === "connector" || result.governed_write === true || input.governedWrite === true)
+  if (["outcome_uncertain", "verification_inconclusive", "native_outcome_uncertain"].includes(code) ||
+      verificationStatus === "inconclusive" || proof?.terminal_inconclusive === true) return "uncertain"
   if (lifecycle) {
     if (lifecycle.customerStage === "uncertain") return "uncertain"
     // Core can cancel or fail an action whose effect it couldn't confirm (envelope `uncertain`).
@@ -100,7 +108,7 @@ export function deriveAiRuntimeState(input: AiRuntimeStateInput): AiRuntimeState
     if (lifecycle.customerStage === "verifying") return "verifying"
     if (lifecycle.customerStage === "cancelled") return "cancelled"
     if (lifecycle.customerStage === "failed") return "failed"
-    if (lifecycle.customerStage === "verified") return lifecycle.executionVerified ? "completed" : "verifying"
+    if (lifecycle.customerStage === "verified") return lifecycle.executionVerified && !explicitlyUnverified ? "completed" : "verifying"
     if (lifecycle.customerStage === "accepted") return "verifying"
   }
   if (result && result.success === false) return "failed"
@@ -108,13 +116,12 @@ export function deriveAiRuntimeState(input: AiRuntimeStateInput): AiRuntimeState
   if (input.canContinueAfterStop) return "partial"
 
   if (result && result.success === true) {
-    const structured = result.structured as Record<string, unknown> | null | undefined
-    const proof = structured?.verification as Record<string, unknown> | undefined
     const vendorProof = structured?.vendor_verification as Record<string, unknown> | undefined
     const evidence = vendorProof ?? proof
     const attributed = evidence?.verified === true && Boolean(
       evidence.method || evidence.kind || evidence.read_action || evidence.mode,
     )
+    if (explicitlyUnverified || ["pending", "unverified", "verifying"].includes(verificationStatus)) return hasFailedStep(result) ? "partial" : "verifying"
     if ((proof?.required === true || vendorProof) && !attributed) return "verifying"
     // F-01: a governed write with `success: true` but no decisive envelope and no attributed
     // verification was accepted, not confirmed. Only a read-only result keeps the legacy reading.

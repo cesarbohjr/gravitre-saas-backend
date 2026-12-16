@@ -681,4 +681,5 @@ def make_phase2_executor(action: str):
         payload = handler(ctx, params, action)
         return NormalizedResult(success=True, action=action, connector_id=cid, data=payload)
 
+    _exec.connector_account_vendor = vendor
     return _exec

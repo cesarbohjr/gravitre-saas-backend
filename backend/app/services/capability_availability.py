@@ -296,7 +296,7 @@ def _connected_hint(ctx: Any, params: dict[str, Any]) -> list[str]:
         try:
             from app.services.tool_registry import get_tool_registry
 
-            hint = get_tool_registry().list_connected_integrations(ctx.client, ctx.org_id)
+            hint = get_tool_registry().list_connected_integrations(ctx.client, ctx.org_id, environment_name=ctx.environment_name)
         except Exception:  # noqa: BLE001
             hint = []
     return hint

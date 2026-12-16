@@ -47,9 +47,9 @@ def test_invoke_unknown_action(tool_ctx: ToolContext):
 
 
 def test_invoke_slack_success(tool_ctx: ToolContext):
-    conn = {"id": "conn-slack", "type": "slack", "status": "active"}
+    conn = {"id": "conn-slack", "org_id": "org-1", "environment": "production", "type": "slack", "status": "active"}
     with patch("app.services.write_preflight.enforce_invoke_write_preflight", side_effect=lambda _c, _a, p: p):
-        with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+        with patch("app.connectors.repository.get_connector_by_type", return_value=conn), patch("app.services.tool_service.get_connector", return_value=conn):
             with patch("app.connectors.connector_tool_auth.resolve_slack_bot_token", return_value="xoxb-test"):
                 with patch("app.services.tool_service.enforce_rate_limit"):
                     with patch("app.services.tool_service.send_slack_message", return_value={"ts": "123", "_latency_ms": 42}):
@@ -65,9 +65,9 @@ def test_invoke_slack_success(tool_ctx: ToolContext):
 
 
 def test_invoke_validation_error_no_retry(tool_ctx: ToolContext):
-    conn = {"id": "conn-slack", "type": "slack", "status": "active"}
+    conn = {"id": "conn-slack", "org_id": "org-1", "environment": "production", "type": "slack", "status": "active"}
     with patch("app.services.write_preflight.enforce_invoke_write_preflight", side_effect=lambda _c, _a, p: p):
-        with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+        with patch("app.connectors.repository.get_connector_by_type", return_value=conn), patch("app.services.tool_service.get_connector", return_value=conn):
             with patch("app.connectors.connector_tool_auth.resolve_slack_bot_token", return_value="xoxb-test"):
                 with patch("app.services.tool_service.write_audit_event"):
                     with patch("app.services.tool_service.time.sleep") as sleep_mock:

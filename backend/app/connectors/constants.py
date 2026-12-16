@@ -20,11 +20,11 @@ def normalize_environment_name(environment_name: str | None) -> str:
 
 
 def connector_environment_candidates(environment_name: str | None) -> list[str]:
-    """Query order: requested env, production, legacy default (deduped)."""
+    """Only the requested workspace; production may use its legacy default alias."""
     primary = normalize_environment_name(environment_name)
     seen: set[str] = set()
     ordered: list[str] = []
-    for candidate in (primary, "production", "default"):
+    for candidate in (primary, "default") if primary == "production" else (primary,):
         if candidate not in seen:
             seen.add(candidate)
             ordered.append(candidate)

@@ -252,4 +252,5 @@ def make_catalog_http_executor(action: str) -> Any:
                 )
         return NormalizedResult(success=True, action=action, connector_id=cid, data=payload)
 
+    _exec.connector_account_vendor = profile.connector_type if profile else None
     return _exec

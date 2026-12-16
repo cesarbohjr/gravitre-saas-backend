@@ -129,3 +129,18 @@ it("provider success cannot override unconfirmed lifecycle evidence", () => {
   expect(deriveAiRuntimeState({ status: "ready", executionResult: { success: true, lifecycle_envelope: { customer_stage: "uncertain", semantic_stage: "OUTCOME_UNCERTAIN" } } })).toBe("uncertain")
   expect(deriveAiRuntimeState({ status: "ready", executionResult: { success: true, lifecycle_envelope: { customer_stage: "verifying", semantic_stage: "VERIFYING" } } })).toBe("verifying")
 })
+
+
+it("connector acceptance is not completion, even if an older lifecycle says verified", () => {
+  const executionResult = { success: true, entity_type: "connector", outcome_verified: false,
+    lifecycle_envelope: { customer_stage: "verified", execution_verified: true } }
+  expect(deriveAiRuntimeState({ ...base, executionResult })).toBe("verifying")
+  expect(deriveAiRuntimeState({ ...base, executionResult: { ...executionResult, lifecycle_envelope: null } })).toBe("verifying")
+})
+
+it("an inconclusive write and uncertain provider failure both require review", () => {
+  expect(deriveAiRuntimeState({ ...base, executionResult: { success: true, entity_type: "connector",
+    structured: { verification_status: "inconclusive" } as never } })).toBe("uncertain")
+  expect(deriveAiRuntimeState({ ...base, executionResult: { success: false, error_code: "OUTCOME_UNCERTAIN" } })).toBe("uncertain")
+  expect(deriveAiRuntimeState({ ...base, executionResult: { success: true, entity_type: "connector", outcome_verified: true } })).toBe("completed")
+})

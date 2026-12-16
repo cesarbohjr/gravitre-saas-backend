@@ -771,7 +771,10 @@ async def test_execute_plan_apollo_list_create_sets_apollo_result_url(connector_
             "result": {"label": {"id": "list-123", "name": "MSP Prospects"}},
         }
     )
-    with patch.object(connector_service, "_registry", registry), patch.object(
+    with patch("app.connectors.repository.get_connector_by_type", return_value={
+        "id": "conn-apollo", "org_id": "org-1", "environment": "production",
+        "type": "apollo", "status": "active",
+    }), patch.object(connector_service, "_registry", registry), patch.object(
         connector_service, "_record_outcomes", AsyncMock()
     ), patch(
         "app.workflows.repository.create_run",
@@ -818,7 +821,10 @@ async def test_execute_plan_write_without_body_or_url_fails_verifiability_gate(c
             "result": {},
         }
     )
-    with patch.object(connector_service, "_registry", registry), patch.object(
+    with patch("app.connectors.repository.get_connector_by_type", return_value={
+        "id": "conn-apollo", "org_id": "org-1", "environment": "production",
+        "type": "apollo", "status": "active",
+    }), patch.object(connector_service, "_registry", registry), patch.object(
         connector_service,
         "_summarize_result",
         return_value="",

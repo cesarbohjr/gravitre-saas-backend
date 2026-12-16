@@ -69,11 +69,11 @@ export function deriveMissionStages(input: {
   const streaming = runtimeState === "streaming"
   const working = streaming || runtimeState === "generating"
   const approvalOpen = runtimeState === "needs_approval" || runtimeState === "blocked"
-  const failed = runtimeState === "failed" || executionResult?.success === false
+  const failed = runtimeState === "failed" || (executionResult?.success === false && runtimeState !== "uncertain" && runtimeState !== "verifying")
   const partial = runtimeState === "partial"
   const unconfirmed = runtimeState === "verifying" || runtimeState === "uncertain"
   const cancelled = runtimeState === "cancelled"
-  const delivered = executionResult?.success === true && !partial && !unconfirmed && !cancelled
+  const delivered = executionResult?.success === true && runtimeState === "completed"
   const pendingStatus = String(pendingTask?.status || "").toLowerCase()
   const approvalWasRequired = pendingTask?.params?.requires_approval === true
   const approvalResolved =

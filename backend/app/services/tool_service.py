@@ -5149,7 +5149,7 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         try:
             from app.services.tool_registry import get_tool_registry
 
-            connected_hint = get_tool_registry().list_connected_integrations(ctx.client, ctx.org_id)
+            connected_hint = get_tool_registry().list_connected_integrations(ctx.client, ctx.org_id, environment_name=ctx.environment_name)
         except Exception:  # noqa: BLE001
             connected_hint = []
 
@@ -5313,15 +5313,15 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     if not executor:
         raise ToolNotFoundError(f"Unknown tool action: {action}")
 
-    from app.connectors.sdk.registry import get_public_partner_action, resolve_public_partner_connector
+    from app.connectors.sdk.registry import get_public_partner_action
+    from app.services.connector_execution_authority import account_vendor, bind_write_account
 
     partner = get_public_partner_action(action)
-    if partner is not None and partner.requires_approval:
-        # The receipt and approval scope must name the actual SDK account before
-        # dispatch commitment, not the account chosen later inside the handler.
-        account = resolve_public_partner_connector(ctx, action, params)
-        ctx = replace(ctx, connector_id=str(account["id"]))
-        params["connector_id"] = ctx.connector_id
+    explicit_account = params.get("connector_id") or params.get("connectorId") or ctx.connector_id
+    if _is_write_invoke(action) or (explicit_account and account_vendor(action, executor)):
+        ctx = bind_write_account(ctx, action, params, executor)
+        if partner is not None:
+            params["connector_id"] = ctx.connector_id
     connector_id = params.get("connector_id") or ctx.connector_id
     connector_type = "platform" if action == "assistant.generate_image" or action in NATIVE_EXECUTORS else action.split(".", 1)[0] if "." in action else action
     cid = str(connector_id) if connector_id else None
@@ -5680,6 +5680,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     )
                 run_dispatch_committed = True
             result = executor(ctx, params)
+            if _is_write_invoke(action) and cid and result.success:
+                if result.connector_id and str(result.connector_id) != cid:
+                    raise ToolOutcomeUncertainError("Provider result did not match the bound connector account")
             finish_write_effect(write_effect, "completed" if result.success else "failed")
             result.latency_ms = result.latency_ms or int((time.perf_counter() - started) * 1000)
             _write_tool_audit(

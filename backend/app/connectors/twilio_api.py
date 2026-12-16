@@ -206,4 +206,5 @@ def make_twilio_executor(action: str):
 
         return NormalizedResult(success=True, action=action, connector_id=cid, data=payload)
 
+    _exec.connector_account_vendor = "twilio"
     return _exec

@@ -8,6 +8,7 @@
 import { NucleoRun } from "@/components/icons/nucleo/semantic"
 import { TYPE, NUCLEO_SIZE } from "@/lib/design-system"
 import { cn } from "@/lib/utils"
+import { AI_RUNTIME_STATE_COPY, deriveAiRuntimeState } from "@/lib/gravitre-ai-runtime-state"
 import {
   CanonicalArtifactTable,
   canonicalArtifactRows,
@@ -33,10 +34,14 @@ export function GravitreAIWorkCanvas({
     pendingTask?.params?.goal ||
     pendingTask?.params?.label ||
     "Work"
-  const ok = executionResult?.success
+  const outcome = deriveAiRuntimeState({ status: "ready", executionResult })
+  const ok = outcome === "completed"
+  const unconfirmed = outcome === "verifying" || outcome === "uncertain" || outcome === "cancelled" || outcome === "partial"
   const body =
-    ok === false
-      ? executionResult?.body || executionResult?.structured?.whatThisMeans || null
+    outcome === "verifying" || outcome === "uncertain"
+      ? AI_RUNTIME_STATE_COPY[outcome].detail
+      : !ok
+      ? executionResult?.body || (pendingTask ? "Awaiting confirmation." : null)
       : executionResult?.structured?.completionCard?.whatHappened ||
         executionResult?.structured?.whatThisMeans ||
         executionResult?.body ||
@@ -67,7 +72,9 @@ export function GravitreAIWorkCanvas({
       ) : null}
       {ok === true ? (
         <p className={cn(TYPE.meta, "mt-1 text-[color:var(--g-brand)]")}>Completed</p>
-      ) : ok === false ? (
+      ) : unconfirmed ? (
+        <p role="status" className={cn(TYPE.meta, "mt-1")}>{AI_RUNTIME_STATE_COPY[outcome].label}</p>
+      ) : outcome === "failed" ? (
         <p className={cn(TYPE.meta, "mt-1 text-[color:var(--g-danger)]")}>Did not complete</p>
       ) : pendingTask ? (
         <p className={cn(TYPE.meta, "mt-1 inline-flex items-center gap-1")}>

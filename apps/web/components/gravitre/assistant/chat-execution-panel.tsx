@@ -100,6 +100,8 @@ export type ChatExecutionResult = {
    * then needs Core's evidence, not `success` alone (F-01).
    */
   governed_write?: boolean
+  /** Core source-of-record outcome, separate from provider acceptance. */
+  outcome_verified?: boolean
   success?: boolean
   entity_type?: string
   entity_id?: string
@@ -623,6 +625,15 @@ export function ChatExecutionPanel({
   const lifecycle = parseLifecycleEnvelope({ lifecycle_envelope: executionResult?.lifecycle_envelope })
   // Core's lifecycle outranks `success`: any stage Core hasn't verified gets its status line, never the
   // "Task completed" card (F-01). A plain failure keeps its detailed card below.
+  const runtimeOutcome = deriveAiRuntimeState({ status: "ready", executionResult })
+  if (runtimeOutcome === "uncertain" || runtimeOutcome === "verifying") {
+    return (
+      <div role="status" className={cn("mt-3 text-sm text-muted-foreground", className)}>
+        <p>{lifecycle && lifecycle.customerStage === runtimeOutcome ? lifecycleStatusLabel({ lifecycle_envelope: executionResult?.lifecycle_envelope }) : AI_RUNTIME_STATE_COPY[runtimeOutcome].label}</p>
+        {executionResult?.result_url ? <Link href={executionResult.result_url} className="underline">Review execution evidence</Link> : null}
+      </div>
+    )
+  }
   const lifecycleVerified = lifecycle?.customerStage === "verified" && lifecycle.executionVerified
   const lifecycleHolds =
     lifecycle &&
@@ -714,15 +725,6 @@ export function ChatExecutionPanel({
     const businessOutcome = resolveBusinessOutcome(executionResult)
     if (businessOutcome) {
       return <BusinessOutcomeView outcome={businessOutcome} density="chat" className={className} />
-    }
-    // A governed write that Core hasn't proved (no envelope, no attributed verification).
-    if (!lifecycle && deriveAiRuntimeState({ status: "ready", executionResult }) === "verifying") {
-      return (
-        <div role="status" className={cn("mt-3 text-sm text-muted-foreground", className)}>
-          <p>{AI_RUNTIME_STATE_COPY.verifying.label}</p>
-          {executionResult.result_url ? <Link href={executionResult.result_url} className="underline">Review execution evidence</Link> : null}
-        </div>
-      )
     }
     const resultUrl = executionResult.result_url
     const artifacts = (executionResult.artifacts || []).filter(

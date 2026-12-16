@@ -53,7 +53,7 @@ def _query_connectors_for_env(
     org_id: str,
     environment_name: str,
 ) -> list[dict]:
-    env = normalize_environment_name(environment_name)
+    env = "default" if environment_name == "default" else normalize_environment_name(environment_name)
     r = (
         client.table("connectors")
         .select("id, org_id, name, type, vendor, status, config, environment, created_at, updated_at")
@@ -68,11 +68,11 @@ def _query_connectors_for_env(
 
 def list_connectors(client: Client, org_id: str, environment_name: str = "production") -> list[dict]:
     """List connectors for org and environment. No secrets."""
-    rows = _query_connectors_for_env(client, org_id, environment_name)
+    primary = normalize_environment_name(environment_name)
+    rows = _query_connectors_for_env(client, org_id, primary)
     if rows:
         return rows
     # Fallback: legacy rows may live under default while UI/chat use production.
-    primary = normalize_environment_name(environment_name)
     if primary == "production":
         legacy = _query_connectors_for_env(client, org_id, "default")
         if legacy:
@@ -91,18 +91,21 @@ def get_connector_by_type(
 
     from app.connectors.nango_registry import BUSINESS_CONNECTORS
     if any(row["vendor"] == connector_type for row in BUSINESS_CONNECTORS):
-        result = (client.table("connectors").select("id,org_id,vendor,type,status,config,environment")
-                  .eq("org_id", org_id).eq("environment", environment_name).eq("vendor", connector_type)
-                  .eq("type", "custom").in_("status", sorted(ACTIVE_CONNECTOR_STATUSES))
-                  .is_("deleted_at", "null").order("updated_at", desc=True).limit(1).execute())
-        return result.data[0] if result.data else None
+        for env in connector_environment_candidates(environment_name):
+            result = (client.table("connectors").select("id,org_id,vendor,type,status,config,environment")
+                      .eq("org_id", org_id).eq("environment", env).eq("vendor", connector_type)
+                      .eq("type", "custom").in_("status", sorted(ACTIVE_CONNECTOR_STATUSES))
+                      .is_("deleted_at", "null").order("updated_at", desc=True).limit(1).execute())
+            if result.data:
+                return result.data[0]
+        return None
 
     usable = sorted(ACTIVE_CONNECTOR_STATUSES)
-    for type_key in connector_type_lookup_keys(connector_type):
-        for env in connector_environment_candidates(environment_name):
+    for env in connector_environment_candidates(environment_name):
+        for type_key in connector_type_lookup_keys(connector_type):
             r = (
                 client.table("connectors")
-                .select("id, org_id, type, status, config, environment, created_at, updated_at")
+                .select("id, org_id, vendor, type, status, config, environment, created_at, updated_at")
                 .eq("org_id", org_id)
                 .eq("environment", env)
                 .eq("type", type_key)
@@ -117,11 +120,11 @@ def get_connector_by_type(
     # Live auth can be connected while connectors.status is still "error"
     # after a failed refresh (availability SoT vs stale row). Resource
     # resolution and tool lookup must still find the linked connector.
-    for type_key in connector_type_lookup_keys(connector_type):
-        for env in connector_environment_candidates(environment_name):
+    for env in connector_environment_candidates(environment_name):
+        for type_key in connector_type_lookup_keys(connector_type):
             r = (
                 client.table("connectors")
-                .select("id, org_id, type, status, config, environment, created_at, updated_at")
+                .select("id, org_id, vendor, type, status, config, environment, created_at, updated_at")
                 .eq("org_id", org_id)
                 .eq("environment", env)
                 .eq("type", type_key)
@@ -145,7 +148,7 @@ def get_connector(
     for env in connector_environment_candidates(environment_name):
         r = (
             client.table("connectors")
-            .select("id, org_id, type, status, config, environment, created_at, updated_at")
+            .select("id, org_id, vendor, type, status, config, environment, created_at, updated_at")
             .eq("id", connector_id)
             .eq("org_id", org_id)
             .eq("environment", env)

@@ -66,7 +66,7 @@ describe("runtime inspector", () => {
       } as never,
     })
     expect(result.find((f) => f.label === "Steps")?.value).toBe("1 of 2 finished")
-    expect(result.find((f) => f.label === "Outcome")?.value).toBe("Succeeded")
+    expect(result.find((f) => f.label === "Outcome")?.value).toBe("Partially complete")
   })
 
   it("renders no Details control while idle or live", () => {
