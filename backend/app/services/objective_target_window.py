@@ -17,7 +17,7 @@ def source_record_day(value: object) -> date | None:
             return date.fromisoformat(value)
         timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
         return timestamp.astimezone(timezone.utc).date() if timestamp.utcoffset() is not None else None
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 

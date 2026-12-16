@@ -273,6 +273,7 @@ class ContributionDecision:
     baseline: float | None = None
     currency: str | None = None
     reason: str = ""
+    effective_date: str | None = None
 
 
 def _apply_org_definition(pred: PredicateConfig | None, semantics: dict[str, Any]) -> PredicateConfig | None:
@@ -309,29 +310,41 @@ def evaluate_contribution(
     direction: str = "increase",
     semantics: dict[str, Any] | None = None,
 ) -> ContributionDecision:
+    from app.outcome_packs.monetary import currency_code, finite_number
+    from app.services.objective_target_window import source_record_day
+
     semantics = semantics or {}
     when = _apply_org_definition(contribution.when, semantics)
     metric = contribution.metric_key
     if record.get("current") is None:
         return ContributionDecision(metric, "undecided", reason="source record could not be read")
-    if contribution.fail_when is not None and evaluate_predicate(contribution.fail_when, record):
-        value = evaluate_value(contribution.value, record)
-        baseline = evaluate_value(contribution.baseline, record)
-        return ContributionDecision(metric, "failure", value if value is not None else 0.0,
-                                    baseline if baseline is not None else 0.0, reason="failure condition met")
-    if not evaluate_predicate(when, record):
+    failed = contribution.fail_when is not None and evaluate_predicate(contribution.fail_when, record)
+    if not failed and not evaluate_predicate(when, record):
         return ContributionDecision(metric, "undecided", reason="success condition not met yet")
     value = evaluate_value(contribution.value, record)
     baseline = evaluate_value(contribution.baseline, record)
-    if value is None:
-        return ContributionDecision(metric, "undecided", reason="the source record has no value for this metric")
-    if baseline is None:
-        return ContributionDecision(metric, "undecided", value=value, reason="no baseline measurement")
+    day = source_record_day(read_field(record, contribution.effective_date_field)) if contribution.effective_date_field else None
+    if contribution.effective_date_field and day is None:
+        return ContributionDecision(metric, "undecided", reason="source business date unavailable")
+    currency = currency_code(read_field(record, contribution.currency_field)) if contribution.currency_field else None
+    if contribution.currency_field and currency is None and (not failed or contribution.effective_date_field):
+        return ContributionDecision(metric, "undecided", reason="source currency unavailable")
+    if failed:
+        # A source-declared loss need not contain an amount, but must not
+        # manufacture positive credit or persist a nonfinite number.
+        return ContributionDecision(metric, "failure", value if finite_number(value) else 0.0,
+                                    baseline if finite_number(baseline) else 0.0, currency,
+                                    reason="failure condition met", effective_date=str(day) if day else None)
+    if not finite_number(value):
+        return ContributionDecision(metric, "undecided", reason="the source record has no finite value for this metric")
+    if not finite_number(baseline):
+        return ContributionDecision(metric, "undecided", value=value, reason="no finite baseline measurement")
     compared = contribution.baseline.const is None
     if compared and not _direction_ok(direction, value, baseline):
-        return ContributionDecision(metric, "failure", value, baseline, reason="metric moved the wrong way")
-    currency = read_field(record, contribution.currency_field) if contribution.currency_field else None
-    return ContributionDecision(metric, "success", value, baseline, str(currency).upper() if currency else None)
+        return ContributionDecision(metric, "failure", value, baseline, currency,
+                                    reason="metric moved the wrong way", effective_date=str(day) if day else None)
+    return ContributionDecision(metric, "success", value, baseline, currency,
+                                effective_date=str(day) if day else None)
 
 
 # --------------------------------------------------------------------------- ledger helpers
@@ -458,6 +471,7 @@ def _write_decision(
         metric_key=decision.metric_key,
         unit=unit,
         currency=decision.currency if unit == "currency" else None,
+        business_effective_date=decision.effective_date,
     )
     success = decision.decision == "success"
     counted = success and not _claimed(client, org_id, ck)
@@ -590,6 +604,8 @@ def measure_actioned_row(
                     contribution, record, direction=str(definition.get("direction") or "increase"),
                     semantics=semantics_cache[metric],
                 )
+            if decision.effective_date and decision.effective_date > now.astimezone(UTC).date().isoformat():
+                decision = ContributionDecision(metric, "undecided", reason="source business date is after readback")
             if decision.decision in {"success", "failure"}:
                 try:
                     _write_decision(client, org_id, row, candidate, recipe, decision,

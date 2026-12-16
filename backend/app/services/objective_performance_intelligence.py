@@ -151,6 +151,14 @@ def _decision(row: dict, actioned: dict, receipt: dict, start: datetime, now: da
     dk = f"{actioned['id']}|{ck}"
     if meta.get("claim_key") != ck or meta.get("decision_key") != dk or dk not in (_required_decisions(actioned["id"], owner) or set()):
         return None
+    recipe_key = meta.get("recipe_key")
+    if meta.get("business_effective_date") is not None:
+        # Dated evidence must identify the exact registered source candidate
+        # from the original action, never merely a recipe with the same metric.
+        candidates = [c for c in owner.get("source_record_candidates") or [] if isinstance(c, dict)]
+        if not any(c.get("recipe_key") == recipe_key and all(c.get(k) == ref.get(k)
+                   for k in ("system", "record_type", "record_id")) for c in candidates):
+            return None
     currency = meta.get("currency")
     if definition["unit"] == "currency":
         if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
@@ -169,7 +177,8 @@ def _decision(row: dict, actioned: dict, receipt: dict, start: datetime, now: da
             "aggregation": definition.get("aggregation") or "count", "receiptId": receipt["receiptId"],
             "resultId": row["id"], "claimKey": ck, "decisionKey": dk, "won": state == "VERIFIED SUCCESS",
             "delta": delta if state == "VERIFIED SUCCESS" else None, "result": row.get("after_value") if state == "VERIFIED SUCCESS" else None,
-            "measuredAt": stamp.isoformat()}
+            "measuredAt": stamp.isoformat(), "actionedAt": acted.isoformat(), "businessEffectiveDate": meta.get("business_effective_date"),
+            "recipeKey": meta.get("recipe_key")}
 
 
 def _deduplicate(items: list[dict]) -> tuple[list[dict], int]:
@@ -249,17 +258,15 @@ def _recommend(entry: dict, items: list[dict], contract_id: str | None, workspac
     return candidates
 
 
-def performance_evidence(client: Any, org: str, environment: str, *, range_key: str = "30d",
-                             after: str | None = None, limit: int = 20, now: datetime | None = None) -> tuple[dict, list[dict], dict, dict]:
-    if range_key not in {"7d", "30d", "90d"}:
-        raise ValueError("Invalid performance range")
-    now = now or datetime.now(timezone.utc)
-    start = now-timedelta(days=RANGE_DAYS[range_key])
-    page = portfolio.strategic_portfolio(client, org, environment, after=after, limit=limit)
-    workspace = page["environmentId"]
-    entries = {e["objectiveId"]: e for e in page["objectives"] if not e["reviewOnly"]}
-    rows = list_play_business_results(client, org, limit=5000, max_limit=5000, since=start.isoformat(), paginate=True) if entries else []
-    candidates = [r for r in rows if _map(r.get("metadata")).get("objective_id") in entries
+def qualified_objective_decisions(client: Any, org: str, environment: str, workspace: str,
+                                  objective_ids: set[str], rows: list[dict], start: datetime,
+                                  now: datetime) -> tuple[list[dict], Counter]:
+    """Shared canonical receipt, approval, claim and historical-plan evidence join.
+
+    Callers own the bounded read and must recheck their current workspace and
+    goal revision after the join. No new execution or approval authority.
+    """
+    candidates = [r for r in rows if _map(r.get("metadata")).get("objective_id") in objective_ids
                   and _map(r.get("metadata")).get("verification_state") in {"VERIFIED SUCCESS", "VERIFIED FAILURE"}]
     # Parent can precede the reporting window. Fetch exact original action rather
     # than treating a late independent verification as orphaned.
@@ -319,6 +326,21 @@ def performance_evidence(client: Any, org: str, environment: str, *, range_key: 
     accepted, duplicates = _deduplicate(accepted)
     if duplicates:
         exclusions["ambiguous_replayed_decision"] += duplicates
+    return accepted, exclusions
+
+
+def performance_evidence(client: Any, org: str, environment: str, *, range_key: str = "30d",
+                             after: str | None = None, limit: int = 20, now: datetime | None = None) -> tuple[dict, list[dict], dict, dict]:
+    if range_key not in {"7d", "30d", "90d"}:
+        raise ValueError("Invalid performance range")
+    now = now or datetime.now(timezone.utc)
+    start = now-timedelta(days=RANGE_DAYS[range_key])
+    page = portfolio.strategic_portfolio(client, org, environment, after=after, limit=limit)
+    workspace = page["environmentId"]
+    entries = {e["objectiveId"]: e for e in page["objectives"] if not e["reviewOnly"]}
+    rows = list_play_business_results(client, org, limit=5000, max_limit=5000, since=start.isoformat(), paginate=True) if entries else []
+    accepted, exclusions = qualified_objective_decisions(
+        client, org, environment, workspace, set(entries), rows, start, now)
     # Do not expose scoped evidence for an objective changed during the read.
     current = {}
     for oid, entry in entries.items():

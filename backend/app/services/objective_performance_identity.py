@@ -27,8 +27,12 @@ def performance_contract_identity(contract: Any) -> str | None:
     if not recipe:
         return None
     try:
+        recipe_payload = recipe[1].model_dump(mode="json")
+        for contribution in recipe_payload["contributions"]:
+            if contribution.get("effective_date_field") is None:
+                contribution.pop("effective_date_field", None)  # preserve historical identity for unchanged recipes
         return hashlib.sha256(json.dumps(
-            [[contract.get(k) for k in fields], [definition.get(k) for k in semantics], recipe[1].model_dump(mode="json")],
+            [[contract.get(k) for k in fields], [definition.get(k) for k in semantics], recipe_payload],
             sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     except (ValueError, TypeError, OverflowError):
         return None

@@ -469,6 +469,7 @@ class ObjectiveRequest(BaseModel):
     statement: str = Field(..., min_length=3, max_length=800)
     metric_key: str | None = Field(default=None, alias="metricKey", max_length=120)
     target: float | None = None
+    target_currency: str | None = Field(default=None, alias="targetCurrency", pattern=r"^[A-Z]{3}$")
     period: str | None = Field(default=None, pattern="^(week|month|quarter|year)$")
     definition_confirmed: bool = Field(default=False, alias="definitionConfirmed")
     continuation: Literal["unattended"] | None = None
@@ -491,6 +492,7 @@ def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environme
         body.statement,
         metric_key=body.metric_key,
         target=body.target,
+        **({"target_currency": body.target_currency} if body.target_currency else {}),
         period=body.period,
         environment_name=environment_name,
         settings=settings,

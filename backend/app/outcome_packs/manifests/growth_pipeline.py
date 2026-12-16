@@ -393,8 +393,10 @@ RECIPES: list[dict[str, Any]] = [
                         {"field": "current.evidence.amount", "op": "exists"},
                     ]
                 },
+                "fail_when": {"field": "current.evidence.stage_outcome", "op": "eq", "value": "lost"},
                 "value": {"field": "current.evidence.amount"},
                 "currency_field": "current.evidence.currency",
+                "effective_date_field": "current.evidence.closedate",
             },
         ],
     },
@@ -705,7 +707,7 @@ def _fixtures() -> dict[str, Any]:
         },
         "crm-deal-progress": {
             "record_id": "deal-1",
-            "current": {"evidence": {"stage_outcome": "won", "amount": 24000.0, "currency": "USD"}},
+            "current": {"evidence": {"stage_outcome": "won", "amount": 24000.0, "currency": "USD", "closedate": "2026-09-10"}},
         },
     }
 

@@ -35,6 +35,7 @@ class SourceVerificationEvidence:
     currency: str | None = None
     evidence_ids: tuple[str, ...] = ()
     confidence: float = 1.0
+    business_effective_date: str | None = None
 
     def validate(self) -> None:
         if not self.system or not self.record_type or not self.record_id:
@@ -45,6 +46,12 @@ class SourceVerificationEvidence:
             raise ValueError("source verification requires observed_at")
         if self.result_value is None:
             raise ValueError("source verification requires a measured result value")
+        if self.business_effective_date is not None:
+            from app.services.objective_target_window import source_record_day
+
+            day, observed = source_record_day(self.business_effective_date), source_record_day(self.observed_at)
+            if day is None or str(day) != self.business_effective_date or observed is None or day > observed:
+                raise ValueError("source business date must be canonical and no later than observation")
         if not 0.0 <= self.confidence <= 1.0:
             raise ValueError("source verification confidence must be between 0 and 1")
 
@@ -154,6 +161,9 @@ def record_source_verified_play_result(
         "provider_acceptance_is_business_verification": False,
         "source_of_record_verified": True,
     }
+    verified_metadata.pop("business_effective_date", None)
+    if evidence.business_effective_date is not None:
+        verified_metadata["business_effective_date"] = evidence.business_effective_date
     result = PlayBusinessResult(
         recommendation_id=_verified_recommendation(client, org_id, actioned, evidence, verified_metadata),
         org_id=org_id,
