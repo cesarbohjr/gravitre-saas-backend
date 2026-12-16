@@ -702,7 +702,14 @@ if KILL_MID_WRITE:
     _mark("G3-9_learning_candidate_admitted", CREDIT.get("shadow_learning_candidate_admitted") is True,
           "Scoped outcome produced a versioned shadow candidate in the existing strategy ledger.")
     _mark("G3-10_later_plan_reads_learning_state", CREDIT.get("later_saved_plan_reads_shadow_candidate") is True,
-          "The next saved plan recorded the same versioned candidate within the original workspace.")''')
+          "The next saved plan recorded the same versioned candidate within the original workspace.")
+    from registered_measurement import safety_controls
+    from app.config import get_settings
+
+    CREDIT["registered_safety_controls"] = safety_controls(
+        _svc(), get_settings(), http, org_id=requester_org, environment="staging", requester_id=requester_id,
+        other=other, objective_id=oid, run_id=gate_run["id"], record_id=shown_rid, fixture=state,
+    )''')
     paired_tail = replace_once(paired_tail, 'writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))', '''if not (graded and SAFETY_EXTRA["unapproved_execution"]["refused"] and APPROVALS.get("approved_after_request")
         and after_reads and len(shown) == 1 and len(shown_fp) == 1
         and shown[0].get("invoke_action") in ("hubspot.deals.update", "capability.crm.deal.update")
@@ -894,6 +901,7 @@ result = json.loads(file.read_text())
 checks = {}
 loops = {}
 diagnostics = {}
+safety = {}
 for arm, name in (("normal", "case-N-control.json"), ("crash", "case-N.json")):
     path = home / name
     report = json.loads(path.read_text()) if path.is_file() else {}
@@ -904,9 +912,19 @@ for arm, name in (("normal", "case-N-control.json"), ("crash", "case-N.json")):
     diagnostic = home / ("diagnostic-clean.json" if arm == "normal" else "diagnostic-restart.json")
     if diagnostic.is_file():
         diagnostics[arm] = json.loads(diagnostic.read_text())
+    if arm == "crash":
+        raw_safety = (report.get("credit") or {}).get("registered_safety_controls") or {}
+        for name in ("second_tenant_refused", "outside_approval_write_refused", "connector_burst_accounted_for"):
+            safety[name] = raw_safety.get(name) is True
+        for name in ("connector_burst_requests", "connector_burst_admitted", "connector_burst_throttled"):
+            value = raw_safety.get(name)
+            safety[name] = value if type(value) is int and 0 <= value <= 25 else None
 result["won_revenue_readback_on_product_tick"] = checks
 result["won_revenue_replan_and_verdict"] = loops
 result["driver_diagnostics"] = diagnostics
+result["registered_safety_controls"] = safety
+result["registered_safety_controls_pass"] = all(safety.get(name) is True for name in (
+    "second_tenant_refused", "outside_approval_write_refused", "connector_burst_accounted_for"))
 recovered = (result.get("crash") or {}).get("steps") or {}
 result["g3_6_scheduled_measurement_pass"] = (
     all(checks.values()) and recovered.get("G3-6_tick_or_event_triggers_measurement") == "done")
@@ -918,7 +936,7 @@ print(json.dumps(result, sort_keys=True))
 PY_RECOVERY
     mv "$scratch/recovery-final.json" "$out/result.json"
     cat "$out/result.json"
-    python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not all(d[k] for k in ("paired_mechanics_pass", "g3_6_scheduled_measurement_pass", "g3_7_below_target_replan_pass", "g3_8_window_verdict_pass", "g3_9_shadow_learning_candidate_pass", "g3_10_later_learning_readback_pass")))' "$out/result.json"
+    python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not all(d[k] for k in ("paired_mechanics_pass", "g3_6_scheduled_measurement_pass", "g3_7_below_target_replan_pass", "g3_8_window_verdict_pass", "g3_9_shadow_learning_candidate_pass", "g3_10_later_learning_readback_pass", "registered_safety_controls_pass")))' "$out/result.json"
     exit 0
 fi
 phase=run_native_pending_step_checkpoint

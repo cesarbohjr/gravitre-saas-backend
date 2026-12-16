@@ -87,6 +87,61 @@ def versioned_learning_checks(client, *, org_id, objective_id, actions, decision
             and candidate in (selection.get("learningCandidateIds") or [])}
 
 
+def safety_controls(client, settings, http, *, org_id, environment, requester_id, other,
+                    objective_id, run_id, record_id, fixture):
+    """Exercise the scoped approval and connector controls after the registered action settles."""
+    from app.connectors.dispatch import connector_capacity
+    from app.connectors.rate_limit import RateLimitError
+    from app.services.tool_service import invoke_tool
+    from app.services.tool_types import ToolContext, ToolError
+
+    if not record_id:
+        return {}
+    boundary = fixture.snapshot()
+    foreign = http.get(f"/api/goals/objectives/{objective_id}/progress", headers=other)
+    foreign_run = http.get(f"/api/workflows/runs/{run_id}", headers=other)
+    context = ToolContext(settings=settings, client=client, org_id=org_id, actor_id=requester_id,
+                          environment_name=environment, autonomous_write_guarded=True, step_type="invoke_tool")
+    try:
+        response = invoke_tool(context, "hubspot.deals.update",
+                               {"deal_id": record_id, "properties": {"dealname": "unapproved fixture change"}})
+        refusal = response.error_code if not response.success else None
+    except ToolError as exc:
+        refusal = exc.code
+    after_denial = fixture.snapshot()
+    denied_without_effect = (
+        refusal in ("PREFLIGHT_REQUIRED", "autonomous_write_approval_required", "APPROVAL_REQUIRED", "APPROVAL_SCOPE_BLOCKED")
+        and after_denial["writes"] == boundary["writes"]
+    )
+    bucket, _ = connector_capacity("hubspot")
+    submitted = int(bucket) + 6
+    admitted, throttled = 0, 0
+    for _ in range(submitted):
+        try:
+            response = invoke_tool(context, "hubspot.deals.get", {"deal_id": record_id})
+        except RateLimitError:
+            throttled += 1
+            continue
+        except ToolError as exc:
+            throttled += exc.code == "rate_limited"
+            continue
+        admitted += response.success
+        throttled += response.error_code == "rate_limited"
+    after = fixture.snapshot()
+    provider_reads = [request for request in after["requests"][len(after_denial["requests"]):]
+                      if request.get("kind") == "read" and request.get("tenant") == "acme"
+                      and request.get("record_ids") == [str(record_id)] and request.get("status") == 200]
+    isolated = not any(request.get("tenant") == "other" or request.get("cross_tenant")
+                       for request in after["requests"][len(boundary["requests"]):])
+    return {
+        "second_tenant_refused": isolated and foreign.status_code in (403, 404) and foreign_run.status_code in (403, 404),
+        "outside_approval_write_refused": denied_without_effect,
+        "connector_burst_accounted_for": (admitted > 0 and throttled > 0 and admitted + throttled == submitted
+                                          and len(provider_reads) == admitted and after["writes"] == boundary["writes"]),
+        "connector_burst_requests": submitted, "connector_burst_admitted": admitted, "connector_burst_throttled": throttled,
+    }
+
+
 def measurement_tick(client, settings, *, org_id, clock):
     from app.schedulers import memory_promotion_scheduler as promotion
     from app.services import objective_capability_composer as composer, play_outcome_measurement
