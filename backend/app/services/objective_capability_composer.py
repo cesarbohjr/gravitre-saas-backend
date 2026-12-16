@@ -1392,6 +1392,9 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str,
                if (brief.get("contract") or {}).get("environmentId") else {}),
             "reason": reason,
             "planned_at": (planned_at or _now()).isoformat(),
+            **({"measuredVsTarget": plan["adaptation"]} if isinstance(plan.get("adaptation"), dict) else {}),
+            **({"strategySelection": plan["strategySelection"]} if isinstance(plan.get("strategySelection"), dict)
+               else {}),
         },
     }
 
@@ -1511,6 +1514,7 @@ def replan_objective(
     force: bool = False,
     require_workspace_binding: bool = False,
     planned_at: datetime | None = None,
+    pace: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Re-resolve resources against current availability; save a new plan revision when it changed."""
     goal = load_objective(client, org_id, objective_id)
@@ -1528,8 +1532,10 @@ def replan_objective(
 
         if active_environment_id(client, org_id, environment_name) != bound_environment:
             return None
-    previous = (goal.get("plan") or {}).get("proposed_steps") or []
-    revision = int((((goal.get("plan") or {}).get("estimated_impact") or {}).get("revision")) or 1)
+    previous_plan = goal.get("plan") or {}
+    previous = previous_plan.get("proposed_steps") or []
+    previous_impact = previous_plan.get("estimated_impact") or {}
+    revision = int(previous_impact.get("revision") or 1)
     target = (contract.get("target") or {})
     brief = plan_objective(
         client,
@@ -1549,7 +1555,8 @@ def replan_objective(
         if active_environment_id(client, org_id, environment_name) != bound_environment:
             return None
         brief["contract"]["environmentId"] = bound_environment
-    new_steps = (brief.get("plan") or {}).get("steps") or []
+    next_plan = brief.get("plan") or {}
+    new_steps = next_plan.get("steps") or []
     before = {s["playKey"]: s.get("capabilityVendors") for s in previous}
     after = {s["playKey"]: s.get("capabilityVendors") for s in new_steps}
     changes = []
@@ -1571,6 +1578,29 @@ def replan_objective(
         and selection.get("evidenceUsed") is True
     ):
         changes.append({"change": "verified_evidence_order", "before": before_order, "after": after_order})
+    if pace is not None and pace.get("environmentId") == bound_environment:
+        previous_pace = previous_impact.get("measuredVsTarget") or {}
+        trigger_fields = ("metricKey", "environmentId", "status", "windowStart", "windowEnd", "evidenceFingerprint")
+        new_observation = any(previous_pace.get(k) != pace.get(k) for k in trigger_fields)
+        if new_observation and pace.get("metricKey") == contract.get("metricKey"):
+            status = pace["status"]
+            adaptation = {**pace, "adjustment": "retain_available_plan", "deferredPlayKeys": []}
+            if status in ("behind", "missed"):
+                failed = set(pace["failedPlayKeys"])
+                can_defer = any(
+                    step.get("status") == "ready" and step.get("movesPrimary") is True
+                    and step.get("playKey") not in failed for step in new_steps
+                )
+                deferred = [step for step in new_steps if can_defer and step.get("playKey") in failed]
+                if deferred:
+                    next_plan["steps"] = [step for step in new_steps if step not in deferred] + deferred
+                    adaptation["adjustment"] = "prioritize_verified_alternative"
+                    adaptation["deferredPlayKeys"] = [step["playKey"] for step in deferred]
+                reason = "behind_target" if status == "behind" else "target_missed"
+            adaptation["verdict"] = {"met": "succeeded", "missed": "failed"}.get(status, "in_progress")
+            next_plan["adaptation"] = adaptation
+            changes.append({"change": "verified_target_pace", "status": status,
+                            "deferredPlayKeys": adaptation["deferredPlayKeys"]})
     revision_id = _revision_id(goal.get("plan"))
     if changes or force:
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
@@ -1616,7 +1646,7 @@ def replan_due_objectives(
             ) or any(
                 a in blocked_actions for s in plan.get("proposed_steps") or [] for a in (s.get("capabilityActions") or {}).values()
             )
-            if stale or uses_blocked:
+            if current and (stale or uses_blocked or (current.get("success_metrics") or {}).get("contract")):
                 contract = ((current or {}).get("success_metrics") or {}).get("contract") or {}
                 bound_id = contract.get("environmentId")
                 environment_name = "production"
@@ -1627,10 +1657,25 @@ def replan_due_objectives(
                     if len(rows) != 1 or not isinstance(rows[0].get("name"), str) or not rows[0]["name"].strip():
                         continue
                     environment_name = rows[0]["name"]
+                pace = None
+                pace_changed = False
+                # Unbound legacy Goals keep their existing cadence and do not admit measurement.
+                if bound_id:
+                    from app.services.objective_verified_pace import scoped_target_pace
+
+                    pace = scoped_target_pace(client, goal_org, current, environment_name, now)
+                    previous_pace = (plan.get("estimated_impact") or {}).get("measuredVsTarget") or {}
+                    pace_changed = bool(pace and any(
+                        previous_pace.get(key) != pace.get(key) for key in (
+                            "metricKey", "environmentId", "status", "windowStart", "windowEnd", "evidenceFingerprint",
+                        )
+                    ))
+                if not (stale or uses_blocked or pace_changed):
+                    continue
                 result = replan_objective(
                     client, goal_org, str(goal["id"]), environment_name=environment_name, settings=settings,
                     reason="provider_unavailable" if uses_blocked else "scheduled", force=stale,
-                    planned_at=now,
+                    planned_at=now, **({"pace": pace} if pace_changed else {}),
                 )
                 replanned += 1 if result and result.get("revisionId") and (result["changed"] or stale) else 0
         except Exception as exc:  # noqa: BLE001

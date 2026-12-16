@@ -410,7 +410,8 @@ def test_real_attestation_measurement_exact_credit_and_later_plan(attested_world
 
 
 @requires_pg
-def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_world, monkeypatch):
+@pytest.mark.parametrize("below_target", [False, True], ids=["verified_rank", "fresh_shortfall"])
+def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_world, monkeypatch, below_target):
     """Run the real promotion tick and persisted replan with a synthetic provider read."""
     import asyncio
 
@@ -424,10 +425,18 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
     world.db.execute("ALTER TABLE goal_plans ALTER COLUMN id SET DEFAULT gen_random_uuid(), "
                      "ADD COLUMN required_connectors jsonb, ADD COLUMN approval_gates jsonb")
     world.db.execute("CREATE TABLE agent_action_outcomes(org_id uuid, measured_at timestamptz)")
-    old_steps = [{"playKey": key, "capabilityVendors": {}} for key in (RIVAL_BEFORE, PLAY)]
+    old_steps = [{"playKey": key, "capabilityVendors": {}} for key in
+                 ((PLAY, RIVAL_BEFORE) if below_target else (RIVAL_BEFORE, PLAY))]
     world.db.execute("UPDATE goal_plans SET proposed_steps=%s, estimated_impact="
                      "estimated_impact || %s WHERE id=%s",
-                     (Jsonb(old_steps), Jsonb({"planned_at": (NOW-timedelta(days=8)).isoformat()}), PLAN))
+                     (Jsonb(old_steps), Jsonb({"planned_at": (NOW if below_target else NOW-timedelta(days=8)).isoformat()}),
+                      PLAN))
+    if below_target:
+        window = {"start": "2026-12-08", "end": "2026-12-10", "timezone": "UTC", "period": "week"}
+        world.db.execute("UPDATE goals SET success_metrics=%s WHERE id=%s", (Jsonb({"contract": {
+            "environmentId": ENV, "metricKey": METRIC, "unit": "count", "direction": "increase",
+            "target": {"value": 3, "period": "week", "window": window},
+        }}), GOAL))
     eq = _Query.eq
 
     def pg_eq(query, key, val):
@@ -440,6 +449,12 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
 
     monkeypatch.setattr(_Query, "is_", pg_is_empty_outcomes, raising=False)
     monkeypatch.setattr(_Query, "eq", pg_eq)
+    if below_target:
+        def verified_run_lookup(query, column, ids):
+            assert (query.table, column, ids) == ("workflow_runs", "id", [_ids(151)[0]])
+            return query.eq(column, ids[0])
+
+        monkeypatch.setattr(_Query, "in_", verified_run_lookup, raising=False)
     monkeypatch.setattr(composer, "_now", lambda: NOW)
     monkeypatch.setattr(measurement, "_now", lambda: NOW)
     monkeypatch.setattr(capability_availability, "load_blocks", lambda *_a, **_k: [])
@@ -459,9 +474,10 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
     monkeypatch.setattr(composer, "assess_feasibility", lambda *_a, **_k: {})
     monkeypatch.setattr(composer, "summarize", lambda *_a, **_k: "")
 
-    for i in range(MIN_SAMPLES_FOR_UCB - 1):
-        assert world.measure(world.act(i, attest=True)).verified > 0
-    prior_credit = world.credit()["attributedToObjective"][METRIC]
+    if not below_target:
+        for i in range(MIN_SAMPLES_FOR_UCB - 1):
+            assert world.measure(world.act(i, attest=True)).verified > 0
+    prior_credit = world.credit()["attributedToObjective"].get(METRIC, 0)
     actioned = world.act(151, attest=True)
     world.db.execute("UPDATE intelligence_outcome_events SET created_at=%s WHERE id=%s",
                      (NOW - timedelta(hours=12), actioned["id"]))
@@ -473,7 +489,8 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
             return {"current": {"ticket": {"id": int(record_id),
                                             "created_at": "2026-12-08T08:00:00Z",
                                             "due_by": "2026-12-08T14:00:00Z",
-                                            "stats": {"resolved_at": "2026-12-08T12:00:00Z"}}},
+                                            "stats": {"resolved_at": ("2026-12-08T20:00:00Z" if below_target
+                                                                       else "2026-12-08T12:00:00Z")}}},
                     "baseline": None, "measurement_source": _source(int(record_id))}
         return read
 
@@ -494,6 +511,19 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
     plan = composer.load_objective(world.client, ORG, GOAL)["plan"]
     assert plan["id"] != PLAN and plan["estimated_impact"]["revision"] == 2
     assert plan["estimated_impact"]["environmentId"] == ENV
+    if below_target:
+        impact = plan["estimated_impact"]
+        pace = impact["measuredVsTarget"]
+        assert impact["reason"] == "behind_target"
+        assert pace["environmentId"] == ENV and pace["status"] == "behind"
+        assert (pace["measured"], pace["expected"], pace["target"], pace["evidenceCount"]) == (0, 2, 3, 1)
+        assert pace["deferredPlayKeys"] == [PLAY]
+        assert [step["playKey"] for step in plan["proposed_steps"]] == [RIVAL_BEFORE, PLAY]
+        assert not world.credit()["attributedToObjective"]
+        asyncio.run(scheduler._run_promotion_eval(settings))
+        assert composer.load_objective(world.client, ORG, GOAL)["plan"]["id"] == plan["id"]
+        assert len(world.rows("goal_plans")) == 2
+        return
     assert [step["playKey"] for step in plan["proposed_steps"]] == [PLAY, RIVAL_BEFORE]
     assert plan["proposed_steps"][0]["strategyEvidence"]["decidedSamples"] == MIN_SAMPLES_FOR_UCB
     [verified] = [row for row in world.rows("intelligence_outcome_events",
