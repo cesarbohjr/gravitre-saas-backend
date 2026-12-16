@@ -1053,6 +1053,26 @@ def finalize_execution_outcome(
     if isinstance(event.email_context, dict) and "final_status" in event.email_context:
         event.email_context = {**event.email_context, "final_status": terminal}
 
+    # A late terminal callback must not overwrite a different terminal
+    # decision already persisted by another worker.
+    prior_receipt = _load_fanout_receipt(client, event)
+    stored_terminal = prior_receipt.get("stored_terminal_status")
+    if stored_terminal and stored_terminal != terminal:
+        logger.warning(
+            "execution_outcome_terminal_conflict org_id=%s run_id=%s stored=%s attempted=%s",
+            event.org_id, event.run_id, stored_terminal, terminal,
+        )
+        return FinalizeExecutionOutcomeResult(
+            status=_normalize_status(stored_terminal),
+            run_id=event.run_id,
+            audit_action=None,
+            notification_event=None,
+            learning_event=None,
+            timestamp=ts,
+            fanout={"run_persisted": True, "terminal_conflict": True,
+                    "idempotent_skip": True},
+        )
+
     if require_chat_election:
         output = event.verified_output
         if (terminal != "completed" or event.source != "assistant_chat" or not source_verified
