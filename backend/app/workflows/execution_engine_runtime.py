@@ -121,6 +121,7 @@ class _GraphRunContext:
     node_outputs: dict[str, Any]
     skipped_nodes: list[str]
     step_index: int = 0
+    recovery_token: str | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -695,6 +696,16 @@ def _gate_not_offered(ctx: _GraphRunContext, node_id: str, step_index: int,
 
 
 def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) -> _NodeRunResult:
+    if ctx.recovery_token:
+        try:
+            valid = ctx.client.rpc("assert_graph_recovery_lease", {
+                "p_run_id": ctx.run_id, "p_token": ctx.recovery_token,
+            }).execute().data
+        except Exception:
+            valid = False
+        if valid is not True:
+            return _NodeRunResult(node_id, step_index, halt="failed",
+                                  error="Recovery lease lost; provider action refused")
     try:
         enforce_interrupt(ctx.client, ctx.org_id, "workflow_run", ctx.run_id, actor_id=ctx.user_id)
     except AgentExecutionInterrupted as exc:
@@ -2136,6 +2147,7 @@ def resume_paused_workflow_graph(
     *,
     client: Any,
     environment_name: str = "default",
+    recovery_token: str | None = None,
 ) -> tuple[str, list[dict], list[str], bool]:
     """Resume a graph run paused by operator interrupt (STA-170)."""
     run = get_run_with_steps(client, org_id, run_id, environment_name)
@@ -2143,6 +2155,31 @@ def resume_paused_workflow_graph(
         raise GraphValidationError("Run not found")
     if run.get("status") != RUN_STATUS_PAUSED:
         raise GraphValidationError(f"Run is not paused (status={run.get('status')})")
+
+    # Fail closed if recovery ownership cannot be verified. Normal operator
+    # resumes remain available when the migration is not yet deployed.
+    if recovery_token:
+        try:
+            valid = client.rpc("assert_graph_recovery_lease", {
+                "p_run_id": run_id, "p_token": recovery_token,
+            }).execute().data
+        except Exception as exc:
+            raise GraphValidationError("Recovery lease verification unavailable") from exc
+        if valid is not True:
+            raise GraphValidationError("Recovery claim missing or expired")
+    else:
+        try:
+            active = client.rpc("graph_recovery_lease_active", {
+                "p_run_id": run_id,
+            }).execute().data
+        except Exception as exc:
+            # Missing migration must not silently bypass a possibly active lease
+            # once recovery is enabled.
+            if getattr(settings, "workflow_orphan_recovery_enabled", False):
+                raise GraphValidationError("Recovery lease verification unavailable") from exc
+            active = False
+        if active is True:
+            raise GraphValidationError("A recovery worker already owns this workflow")
 
     params = safe_normalize_stored_dict(run, key='parameters')
     checkpoint = params.get(_CHECKPOINT_KEY) or {}
@@ -2168,6 +2205,7 @@ def resume_paused_workflow_graph(
         node_outputs=safe_normalize_stored_dict(checkpoint, key='node_outputs'),
         skipped_nodes=list(checkpoint.get("skipped_nodes") or []),
         step_index=int(checkpoint.get("step_index") or 0),
+        recovery_token=recovery_token,
     )
     _claim_resume(client, org_id, run_id, RUN_STATUS_PAUSED)
     merge_run_parameters(
