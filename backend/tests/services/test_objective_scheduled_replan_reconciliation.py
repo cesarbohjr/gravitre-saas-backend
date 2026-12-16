@@ -345,3 +345,17 @@ def test_scenario_change_is_recorded_on_ordinary_replan(setup, monkeypatch):
     result = c.replan_objective(db, ORG, GOAL, environment_name="synthetic")
     assert {"change": "scenario_exposure"} in result["changes"]
     assert db.goal["plan"]["estimated_impact"]["scenarioIntelligence"] == result["plan"]["scenarioIntelligence"]
+
+
+def test_audience_specific_goal_never_replans_from_unfiltered_workspace_shortfall(setup):
+    db, _, calls = setup
+    db.goal["success_metrics"]["contract"]["constraints"] = {"geography": ["Canada"]}
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW) == {"scanned": 1, "replanned": 0}
+    assert not calls and not db.inserts
+
+
+def test_contradictory_shortfall_does_not_trigger_replan(setup):
+    db, progress, calls = setup
+    progress.update(remaining=90)
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW) == {"scanned": 1, "replanned": 0}
+    assert not calls and not db.inserts

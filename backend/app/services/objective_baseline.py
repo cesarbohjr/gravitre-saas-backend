@@ -11,6 +11,7 @@ Owner decision 2 (#638), Nexus conditions:
 """
 from __future__ import annotations
 
+import math
 from itertools import pairwise
 from typing import Any
 
@@ -19,11 +20,18 @@ BASIS_NONE_YET = "none_yet"
 _MAX_EVIDENCE_IDS = 50
 
 
+def _finite(value: Any) -> bool:
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def baseline_basis(baseline: dict[str, Any] | None) -> str:
     """``ledger_value`` only for a numeric verified value; anything else is ``none_yet``."""
     row = baseline if isinstance(baseline, dict) else {}
     value = row.get("value")
-    numeric = isinstance(value, (int, float)) and not isinstance(value, bool)
+    numeric = _finite(value)
     return BASIS_LEDGER_VALUE if numeric and row.get("status") == "verified" else BASIS_NONE_YET
 
 
@@ -103,12 +111,12 @@ def progress_on_basis(baseline: dict[str, Any] | None, current: Any, direction: 
     """
     row = baseline if isinstance(baseline, dict) else {}
     basis = row.get("basis") if row.get("basis") in {BASIS_LEDGER_VALUE, BASIS_NONE_YET} else baseline_basis(row)
-    numeric = isinstance(current, (int, float)) and not isinstance(current, bool)
+    numeric = _finite(current)
     start_value = row.get("value")
-    if basis == BASIS_LEDGER_VALUE and isinstance(start_value, (int, float)) and not isinstance(start_value, bool):
+    if basis == BASIS_LEDGER_VALUE and _finite(start_value):
         start = float(start_value)
         change = (start - float(current) if direction == "decrease" else float(current) - start) if numeric else None
-        return {"basis": basis, "change": change,
+        return {"basis": basis, "change": change if _finite(change) else None,
                 "measuredAs": "Change from the verified ledger value recorded when the objective was confirmed."}
     count = row.get("verifiedResultCount") if isinstance(row.get("verifiedResultCount"), int) else 0
     return {"basis": BASIS_NONE_YET, "change": None,

@@ -18,7 +18,10 @@ class PortfolioUnavailable(Exception):
 
 
 def _finite(value: Any) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _objective_entry(goal: dict[str, Any]) -> dict[str, Any]:
@@ -32,7 +35,7 @@ def _objective_entry(goal: dict[str, Any]) -> dict[str, Any]:
     review_only = bool(metrics.get("promotion"))
     current, remaining = observed.get("current"), observed.get("remaining")
     target_value, direction = target.get("value"), contract.get("direction")
-    verified = (not review_only and observed.get("currentStatus") == "verified"
+    verified = (not review_only and not contract.get("constraints") and observed.get("currentStatus") == "verified"
                 and _finite(current) and _finite(remaining) and _finite(target_value)
                 and direction in {"increase", "decrease"}
                 and remaining == max(0, target_value-current if direction == "increase" else current-target_value))
@@ -45,6 +48,8 @@ def _objective_entry(goal: dict[str, Any]) -> dict[str, Any]:
         next_review = "confirm_definition_or_scope"
     elif prepared:
         next_review = "review_confirmed_execution_inputs"
+    elif contract.get("constraints"):
+        next_review = "verify_audience_measurement"
     elif verified and remaining == 0:
         next_review = "target_met_at_last_planning"
     elif not ready:
@@ -79,6 +84,7 @@ def _alignment_conflicts(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     fields = ("metricKey", "period", "unit", "audience", "definition", "sourceSystem", "verificationRecipe")
     conflicts = []
     comparable = [e for e in entries if e["definitionConfirmed"] and not e["reviewOnly"]
+                  and e["unit"] != "currency"  # targets do not yet specify a currency
                   and e["direction"] in {"increase", "decrease"} and _finite(e["target"])
                   and all(e.get(k) for k in fields if k != "audience")]
     for i, left in enumerate(comparable):

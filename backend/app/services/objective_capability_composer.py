@@ -336,23 +336,43 @@ def _definition_for(client: Any, org_id: str, metric_key: str) -> dict[str, Any]
     return definition
 
 
-def _baseline(client: Any, org_id: str, metric_key: str, period: str | None) -> dict[str, Any]:
-    from app.services.business_metrics_service import compute_business_metrics
+def _baseline(client: Any, org_id: str, metric_key: str, period: str | None, *,
+              environment_name: str | None = None, constraints: dict[str, Any] | None = None) -> dict[str, Any]:
+    from app.services.business_metrics_service import _finite_measurement, compute_business_metrics
 
     range_key = PERIOD_RANGE.get(period or "month", "30d")
+    from app.services.objective_execution_scope import active_environment_id
+
+    workspace_id = None
     try:
-        row = compute_business_metrics(client, org_id, range_key=range_key, metric_keys=[metric_key])["metrics"][0]
+        if constraints:
+            # The metric ledger measures the whole workspace, not an ICP slice.
+            row = {"value": None, "status": "scope_not_verified",
+                   "reason": "No verified audience-specific measurement is available."}
+        else:
+            scope = {}
+            if environment_name is not None:
+                workspace_id = active_environment_id(client, org_id, environment_name)
+                if not workspace_id:
+                    raise ValueError("Objective workspace unavailable")
+                scope = {"environment_id": workspace_id, "environment_name": environment_name}
+            row = compute_business_metrics(client, org_id, range_key=range_key, metric_keys=[metric_key], **scope)["metrics"][0]
+            if workspace_id and active_environment_id(client, org_id, environment_name) != workspace_id:
+                raise ValueError("Objective workspace changed during the baseline read")
     except Exception as exc:  # noqa: BLE001
         logger.debug("objective_baseline_failed org_id=%s metric=%s err=%s", org_id, metric_key, exc)
-        row = {"value": None, "status": "insufficient_data", "reason": "The baseline could not be read."}
+        row = {"value": None, "status": "insufficient_data", "reason": "The workspace baseline could not be read."}
     from app.services.objective_baseline import baseline_basis
 
+    if row.get("status") == "verified" and not _finite_measurement(row.get("value")):
+        row = {**row, "value": None, "status": "insufficient_data", "reason": "The verified baseline is not finite."}
     baseline = {
-        "value": row.get("value"),
+        "value": row.get("value") if row.get("status") == "verified" else None,
         "status": row.get("status"),
         "reason": row.get("reason"),
         "range": range_key,
         "verifiedResultCount": row.get("verifiedResultCount", 0),
+        **({"environmentId": workspace_id} if workspace_id else {}),
     }
     # What the objective is measured against; progress is reported on the same basis.
     return {**baseline, "basis": baseline_basis(baseline)}
@@ -380,6 +400,7 @@ def build_objective_contract(
     target: float | None = None,
     period: str | None = None,
     constraints: dict[str, Any] | None = None,
+    environment_name: str | None = None,
 ) -> dict[str, Any]:
     parsed = parse_objective(statement)
     key = (metric_key or (parsed["candidates"][0]["metricKey"] if parsed["candidates"] else "")).strip().lower()
@@ -397,7 +418,8 @@ def build_objective_contract(
     period = period or parsed["period"] or "month"
     target_value = target if target is not None else parsed["target"]
     direction = str(definition.get("direction") or "increase")
-    baseline = _baseline(client, org_id, key, period)
+    audience = constraints if constraints is not None else parsed["constraints"]
+    baseline = _baseline(client, org_id, key, period, environment_name=environment_name, constraints=audience)
     unit = str(definition.get("unit") or "count")
     if target_value is not None and parsed.get("timeUnit") and unit in _TO_MINUTES and target is None:
         # "4 hours" against a metric kept in minutes (or days) is converted, never misread.
@@ -441,7 +463,7 @@ def build_objective_contract(
         "alternatives": [c for c in parsed["candidates"] if c["metricKey"] != key],
         # Who the objective is about (ICP filters). Execution steps receive them
         # as parameters; they never change which metric or verification applies.
-        "constraints": constraints if constraints is not None else parsed["constraints"],
+        "constraints": audience,
     }
 
 
@@ -994,7 +1016,8 @@ def plan_objective(
 ) -> dict[str, Any]:
     # A replan adjusts the approach, not the agreed metric/target/baseline.
     contract = deepcopy(existing_contract) if existing_contract is not None else build_objective_contract(
-        client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints
+        client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints,
+        environment_name=environment_name,
     )
     if contract.get("status") == "needs_metric":
         return {"contract": contract, "resources": [], "feasibility": None, "plan": None, "summary": contract["question"]}
@@ -1270,7 +1293,8 @@ def summarize(contract: dict[str, Any], feasibility: dict[str, Any], plan: dict[
         lines.append(f"Who: {who}.")
     lines.append(f"How it counts: {contract.get('definition')}")
     if baseline is None:
-        lines.append("Baseline: unknown, because nothing has been verified in the source system yet.")
+        lines.append("Baseline: unknown. " + str((contract.get("baseline") or {}).get("reason") or
+                                                 "No verified baseline is available."))
     else:
         gap = contract.get("gap")
         lines.append(f"Baseline: {_fmt(baseline, unit)} in the last {period}; gap {_fmt(gap, unit)}.")
@@ -1481,7 +1505,11 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     credit = credit_objective_results(rows, objective_id)
     primary = next((m for m in metrics if m["metricKey"] == contract.get("metricKey")), None) or {}
     target = (contract.get("target") or {}).get("value")
-    value = primary.get("value")
+    # Audience filters affect execution inputs, not the ledger's aggregation.
+    # Keep workspace-wide supporting metrics visible but never call them a
+    # measured result for an audience-specific objective.
+    audience_unverified = bool(contract.get("constraints"))
+    value = primary.get("value") if not audience_unverified else None
     from app.services.objective_baseline import progress_on_basis
 
     measured = progress_on_basis(contract.get("baseline"), value, contract.get("direction"))
@@ -1493,7 +1521,9 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         "target": target,
         "period": period,
         "current": value,
-        "currentStatus": primary.get("status"),
+        "currentStatus": "scope_not_verified" if audience_unverified else primary.get("status"),
+        "measurementScope": "workspace_aggregate_not_audience" if audience_unverified else (
+            "workspace" if workspace else "organization_legacy"),
         "remaining": (max(float(target) - float(value), 0.0) if contract.get("direction") != "decrease" else max(float(value) - float(target), 0.0))
         if isinstance(target, (int, float)) and isinstance(value, (int, float))
         else None,
@@ -1661,12 +1691,17 @@ def replan_objective(
             "revision": revision + (1 if changes or force else 0), **public_brief(brief), "revisionId": revision_id}
 
 
-def _verified_shortfall_signal(progress: dict[str, Any] | None) -> str | None:
+def _verified_shortfall_signal(progress: dict[str, Any] | None, *, direction: str = "increase") -> str | None:
     """Stable evidence identity: unknown, NaN, bool and stale payloads cannot trigger."""
     if not isinstance(progress, dict) or progress.get("currentStatus") != "verified":
         return None
     remaining, current, target = (progress.get(k) for k in ("remaining", "current", "target"))
-    if not all(type(v) in (int, float) and math.isfinite(v) for v in (remaining, current, target)) or remaining <= 0:
+    from app.services.business_metrics_service import _finite_measurement
+
+    if not all(_finite_measurement(v) for v in (remaining, current, target)) or remaining <= 0:
+        return None
+    if direction not in {"increase", "decrease"} or remaining != max(
+            0, float(target) - float(current) if direction == "increase" else float(current) - float(target)):
         return None
     primary = next((m for m in progress.get("metrics") or []
                     if m.get("metricKey") == progress.get("metricKey")), {})
@@ -1770,11 +1805,11 @@ def replan_due_objectives(
             progress = objective_progress(client, goal_org, str(goal["id"]))
             # A measurement read for a concurrently changed plan cannot trigger this revision.
             target = contract.get("target") or {}
-            same_progress = bool(progress and progress.get("revisionId") == revision_id
+            same_progress = bool(not contract.get("constraints") and progress and progress.get("revisionId") == revision_id
                                  and progress.get("metricKey") == contract.get("metricKey")
                                  and progress.get("target") == target.get("value")
                                  and progress.get("period") == (target.get("period") or "month"))
-            signal = _verified_shortfall_signal(progress) if same_progress else None
+            signal = _verified_shortfall_signal(progress, direction=contract.get("direction") or "increase") if same_progress else None
             below_target = bool(signal and signal != impact.get("shortfallSignal"))
             active_blocks = load_blocks(client, goal_org, now=now)
             blocked = {b.vendor for b in active_blocks if b.action == "*"}

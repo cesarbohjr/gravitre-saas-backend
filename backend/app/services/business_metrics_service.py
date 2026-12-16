@@ -7,6 +7,8 @@ verified evidence means ``value: null`` with a reason, never ``0``.
 """
 from __future__ import annotations
 
+import math
+from datetime import datetime, timezone
 from typing import Any
 
 from app.plays.impact import counts_in_total, range_since
@@ -141,7 +143,15 @@ def _verified_rows(client: Any, org_id: str, range_key: str | None, *,
     return out
 
 
-def _aggregate(definition: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _finite_measurement(value: Any) -> bool:
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _aggregate(definition: dict[str, Any], rows: list[dict[str, Any]], *,
+               window: tuple[datetime | None, datetime] | None = None) -> dict[str, Any]:
     """Aggregate counted verified rows for one non-ratio metric."""
     counted = [r for r in rows if counts_in_total(r.get("metadata") or {})]
     assisted = len(rows) - len(counted)
@@ -155,20 +165,40 @@ def _aggregate(definition: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
         )
         return {**base, "value": None, "currency": None, "status": "no_verified_evidence", "reason": reason}
     aggregation = definition.get("aggregation") or "count"
-    currencies = {str((r.get("metadata") or {}).get("currency") or "") for r in counted} - {""}
-    if definition.get("unit") == "currency" and len(currencies) > 1:
+    unit = definition.get("unit") or "count"
+    if any((r.get("metadata") or {}).get("unit") not in (None, "", unit) for r in counted):
         return {**base, "value": None, "currency": None, "status": "insufficient_data",
-                "reason": f"Verified results use more than one currency ({', '.join(sorted(currencies))})."}
-    currency = next(iter(currencies), None)
+                "reason": "Counted results do not all use the metric's defined unit."}
+    if window:
+        start, end = window
+        for row in counted:
+            try:
+                stamp = datetime.fromisoformat(str(row.get("measured_at") or row.get("created_at")).replace("Z", "+00:00"))
+                if stamp.tzinfo is None or stamp > end or (start is not None and stamp < start):
+                    raise ValueError("Invalid measurement window")
+            except (TypeError, ValueError, OverflowError):
+                return {**base, "value": None, "currency": None, "status": "insufficient_data",
+                        "reason": "A counted result has a measurement time outside the verified reporting window."}
+    currencies = {str((r.get("metadata") or {}).get("currency") or "").strip().upper() for r in counted}
+    if definition.get("unit") == "currency" and (len(currencies) != 1 or "" in currencies):
+        return {**base, "value": None, "currency": None, "status": "insufficient_data",
+                "reason": "Every counted monetary result must identify the same currency."}
+    currency = next(iter(currencies)) if len(currencies) == 1 else None
+    currency = currency or None
+    raw = ([r.get("after_value") for r in counted] if aggregation == "avg"
+           else [(r.get("metadata") or {}).get("delta_value") for r in counted])
+    # Do not silently omit a counted result or treat an absent delta as zero.
+    # A partial sum/average can falsely trigger a strategic shortfall.
+    if not all(_finite_measurement(v) for v in raw):
+        return {**base, "value": None, "currency": currency, "status": "insufficient_data",
+                "reason": "At least one counted verified result has no finite numeric measurement."}
+    value = sum(float(v) for v in raw)
     if aggregation == "avg":
-        values = [float(r["after_value"]) for r in counted if isinstance(r.get("after_value"), (int, float))]
-        if not values:
-            return {**base, "value": None, "currency": currency, "status": "insufficient_data",
-                    "reason": "Verified results carry no measured value."}
-        return {**base, "value": sum(values) / len(values), "currency": currency, "status": "verified", "reason": None}
-    deltas = [(r.get("metadata") or {}).get("delta_value") for r in counted]
-    numeric = [float(d) for d in deltas if isinstance(d, (int, float))]
-    return {**base, "value": sum(numeric), "currency": currency, "status": "verified", "reason": None}
+        value /= len(raw)
+    if not _finite_measurement(value):
+        return {**base, "value": None, "currency": currency, "status": "insufficient_data",
+                "reason": "The aggregate exceeds the supported numeric range."}
+    return {**base, "value": value, "currency": currency, "status": "verified", "reason": None}
 
 
 def compute_business_metrics(
@@ -181,7 +211,9 @@ def compute_business_metrics(
     environment_name: str | None = None,
 ) -> dict[str, Any]:
     defs = _definitions(client, org_id)
+    since = range_since(range_key)
     rows = _verified_rows(client, org_id, range_key, environment_id=environment_id, environment_name=environment_name)
+    window = ((datetime.fromisoformat(since) if since else None), datetime.now(timezone.utc)) if environment_id else None
     by_metric: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         key = str((row.get("metadata") or {}).get("metric_key") or "").lower()
@@ -203,7 +235,7 @@ def compute_business_metrics(
         if definition.get("aggregation") == "ratio":
             num = value_for(str(definition.get("numerator") or ""))
             den = value_for(str(definition.get("denominator") or ""))
-            if num["value"] is None or den["value"] in (None, 0):
+            if not _finite_measurement(num["value"]) or not _finite_measurement(den["value"]) or den["value"] == 0:
                 result = {"value": None, "currency": None, "status": "no_verified_evidence" if den["value"] is None else "insufficient_data",
                           "reason": f"Needs verified {definition.get('numerator')} and {definition.get('denominator')}.",
                           "verifiedResultCount": num["verifiedResultCount"] + den["verifiedResultCount"],
@@ -215,7 +247,7 @@ def compute_business_metrics(
                           "assistedResultCount": num["assistedResultCount"] + den["assistedResultCount"],
                           "latestVerifiedAt": max(filter(None, [num["latestVerifiedAt"], den["latestVerifiedAt"]]), default=None)}
         else:
-            result = _aggregate(definition, by_metric.get(key, []))
+            result = _aggregate(definition, by_metric.get(key, []), window=window)
         cache[key] = {"metricKey": key, "unit": unit, **result}
         return cache[key]
 

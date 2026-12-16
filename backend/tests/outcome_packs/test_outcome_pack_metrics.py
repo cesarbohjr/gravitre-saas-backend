@@ -67,3 +67,29 @@ def test_evidence_lists_contributions_and_exceptions():
     out = business_metric_evidence(store, ORG, "qualified_leads", range_key="all")
     assert len(out["contributions"]) == 1 and out["contributions"][0]["evidenceHref"].startswith("/plays/p1/results/")
     assert out["exceptions"][0]["kind"] == "verified_failure"
+
+
+def test_missing_numeric_result_never_creates_zero_or_partial_aggregate():
+    store = MemoryStore()
+    _row(store, "qualified_leads", delta=None)
+    assert _value(store, "qualified_leads")["status"] == "insufficient_data"
+    assert _value(store, "qualified_leads")["value"] is None
+    _row(store, "qualified_leads", delta=2)
+    assert _value(store, "qualified_leads")["value"] is None
+
+
+def test_invalid_average_and_missing_currency_are_unknown():
+    store = MemoryStore()
+    _row(store, "sales_cycle_days", after=30, unit="days")
+    _row(store, "sales_cycle_days", after=True, unit="days")
+    assert _value(store, "sales_cycle_days")["value"] is None
+    _row(store, "won_revenue", delta=100, unit="currency", currency="USD")
+    _row(store, "won_revenue", delta=50, unit="currency")
+    assert _value(store, "won_revenue")["status"] == "insufficient_data"
+
+
+def test_valid_measured_zero_is_not_confused_with_missing_evidence():
+    store = MemoryStore()
+    _row(store, "qualified_leads", delta=0)
+    assert _value(store, "qualified_leads")["value"] == 0
+    assert _value(store, "qualified_leads")["status"] == "verified"

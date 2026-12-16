@@ -166,6 +166,7 @@ def assistant_objective_progress(
         "period": progress["period"],
         "current": progress["current"],
         "currentStatus": progress["currentStatus"],
+        "measurementScope": progress.get("measurementScope"),
         "remaining": progress["remaining"],
         "metrics": progress["metrics"],
         "attributedToObjective": progress["attributedToObjective"],

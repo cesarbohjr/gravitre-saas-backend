@@ -534,7 +534,9 @@ def create_objective(
     brief = _objective_brief(body, client, org, environment_name, settings)
     if not brief.get("plan"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=brief.get("summary") or "Objective needs a metric")
-    if active_environment_id(client, org, environment_name) != environment_id:
+    baseline_environment = (brief["contract"].get("baseline") or {}).get("environmentId")
+    if (active_environment_id(client, org, environment_name) != environment_id
+            or (baseline_environment and baseline_environment != environment_id)):
         raise HTTPException(status_code=409, detail="Objective workspace changed during planning")
     brief["contract"]["environmentId"] = environment_id
     if body.continuation is None:
@@ -823,6 +825,30 @@ def get_strategic_portfolio(
     try:
         return strategic_portfolio(shared_service_client(settings, create_client), member[1],
                                    environment_name, after=cursor, limit=limit)
+    except PortfolioUnavailable:
+        raise HTTPException(status_code=409, detail="Objective workspace is unavailable") from None
+
+
+@router.get("/objectives/portfolio/intelligence")
+def get_strategic_intelligence(
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    after: str | None = None,
+) -> dict[str, Any]:
+    """Fresh, read-only strategic opportunity assessment on a bounded portfolio page."""
+    from uuid import UUID
+    from app.services.objective_strategic_intelligence import strategic_intelligence
+    from app.services.objective_strategic_portfolio import PortfolioUnavailable
+
+    try:
+        cursor = str(UUID(after)) if after is not None else None
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="Invalid portfolio cursor") from None
+    try:
+        return strategic_intelligence(shared_service_client(settings, create_client), member[1],
+                                      environment_name, after=cursor, limit=limit)
     except PortfolioUnavailable:
         raise HTTPException(status_code=409, detail="Objective workspace is unavailable") from None
 

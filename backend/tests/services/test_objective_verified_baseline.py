@@ -48,3 +48,68 @@ def test_the_contract_baseline_records_its_basis(monkeypatch):
     monkeypatch.setattr("app.services.business_metrics_service.compute_business_metrics", lambda *_a, **_k: {
         "metrics": [{"value": 900.0, "status": "verified", "reason": None, "verifiedResultCount": 4}]})
     assert composer._baseline(None, "org", "won_revenue", "month")["basis"] == ob.BASIS_LEDGER_VALUE
+
+
+def test_workspace_relative_target_does_not_use_org_or_foreign_baseline(monkeypatch):
+    from app.services import objective_capability_composer as composer
+    from app.services import objective_execution_scope as scope
+
+    observed = []
+    monkeypatch.setattr(scope, "active_environment_id", lambda *_: "workspace")
+    def metric(_client, _org, **kwargs):
+        observed.append(kwargs)
+        return {"metrics": [{"value": 40, "status": "verified", "verifiedResultCount": 4}]}
+    monkeypatch.setattr("app.services.business_metrics_service.compute_business_metrics", metric)
+    baseline = composer._baseline(None, "org", "qualified_leads", "month", environment_name="synthetic")
+    assert baseline["value"] == 40 and baseline["environmentId"] == "workspace"
+    assert observed == [{"range_key": "30d", "metric_keys": ["qualified_leads"],
+                         "environment_id": "workspace", "environment_name": "synthetic"}]
+    monkeypatch.setattr(scope, "active_environment_id", lambda *_: None)
+    assert composer._baseline(None, "org", "qualified_leads", "month", environment_name="synthetic")["value"] is None
+    assert len(observed) == 1
+    assert composer._baseline(None, "org", "qualified_leads", "month", environment_name="synthetic",
+                              constraints={"geography": ["Canada"]})["status"] == "scope_not_verified"
+    assert len(observed) == 1
+
+
+def test_replaced_workspace_and_nonfinite_baseline_are_not_progress(monkeypatch):
+    from app.services import objective_capability_composer as composer
+    from app.services import objective_execution_scope as scope
+
+    ids = iter(["workspace", "replacement"])
+    monkeypatch.setattr(scope, "active_environment_id", lambda *_: next(ids))
+    monkeypatch.setattr("app.services.business_metrics_service.compute_business_metrics", lambda *_a, **_k: {
+        "metrics": [{"value": 40, "status": "verified", "verifiedResultCount": 4}]})
+    assert composer._baseline(None, "org", "qualified_leads", "month", environment_name="synthetic")["value"] is None
+    assert ob.baseline_basis({"value": float("inf"), "status": "verified"}) == ob.BASIS_NONE_YET
+    assert ob.progress_on_basis({"value": 40, "status": "verified"}, float("nan"), "increase")["change"] is None
+
+
+def test_real_ledger_workspace_baseline_ignores_other_workspace_and_unbound_results():
+    from datetime import datetime, timezone
+    from uuid import UUID
+    from app.outcome_packs.memory_store import MemoryStore
+    from app.services import objective_capability_composer as composer
+
+    org, good, foreign = (str(UUID(int=i)) for i in (1, 2, 3))
+    store = MemoryStore()
+    store.table("environments").insert({"id": good, "org_id": org, "name": "synthetic", "is_active": True}).execute()
+    now = datetime.now(timezone.utc).isoformat()
+    for i, (workspace, delta) in enumerate(((good, 4), (foreign, 99), (None, 100)), start=10):
+        run_id = str(UUID(int=i))
+        store.table("workflow_runs").insert({"id": run_id, "org_id": org, "environment": "synthetic",
+            "parameters": {"_core_objective_environment": workspace, "play": {"key": "lead-play"}}}).execute()
+        store.table("intelligence_outcome_events").insert({"org_id": org, "outcome_event": "play_business_result",
+            "workflow_run_id": run_id, "created_at": now, "measured_at": now,
+            "metadata": {"verification_state": "VERIFIED SUCCESS", "metric_key": "qualified_leads",
+                         "play_key": "lead-play", "counted_in_total": True, "claim_key": str(i),
+                         "delta_value": delta, "unit": "count"}}).execute()
+    baseline = composer._baseline(store, org, "qualified_leads", "month", environment_name="synthetic")
+    assert baseline["value"] == 4 and baseline["environmentId"] == good
+    assert baseline["verifiedResultCount"] == 1
+    store.table("intelligence_outcome_events").insert({"org_id": org, "outcome_event": "play_business_result",
+        "workflow_run_id": str(UUID(int=10)), "created_at": now, "measured_at": "2099-01-01T00:00:00Z",
+        "metadata": {"verification_state": "VERIFIED SUCCESS", "metric_key": "qualified_leads",
+                     "play_key": "lead-play", "counted_in_total": True, "claim_key": "future",
+                     "delta_value": 7, "unit": "count"}}).execute()
+    assert composer._baseline(store, org, "qualified_leads", "month", environment_name="synthetic")["value"] is None

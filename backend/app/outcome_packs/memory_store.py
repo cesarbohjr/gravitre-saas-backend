@@ -73,8 +73,13 @@ class _Query:
         return self
 
     def eq(self, column: str, value: Any) -> "_Query":
-        wanted = str(value).lower() if isinstance(value, bool) else value
-        self.filters.append(lambda r, c=column, v=wanted: _path_value(r, c) == v or str(_path_value(r, c)) == str(v))
+        if isinstance(value, bool):
+            # PostgREST filters native booleans and JSON text booleans alike.
+            # Previously True was lowercased only on the query side, so actual
+            # active-workspace rows were invisibly lost by the test adapter.
+            self.filters.append(lambda r, c=column, v=str(value).lower(): str(_path_value(r, c)).lower() == v)
+        else:
+            self.filters.append(lambda r, c=column, v=value: _path_value(r, c) == v or str(_path_value(r, c)) == str(v))
         return self
 
     def in_(self, column: str, values: list[Any]) -> "_Query":
