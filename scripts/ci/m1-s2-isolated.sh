@@ -22,23 +22,25 @@ fixture="$work/fixture"
 phase=product_identity
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
 test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
+phase=carrier_static_preflight
+python "$work/scripts/ci/m1-targeted-crm/check_s2_candidate.py" "$candidate" \
+    --commit "$M1_CANDIDATE" --tree "$M1_TREE" --out "$out/preflight.json" || {
+        cp "$out/preflight.json" "$out/result.json" 2>/dev/null || true
+        exit 1
+    }
 phase=fixture_identity
 test "$(git -C "$fixture" rev-parse HEAD)" = "${S2_FIXTURE:?}"
 test "$(git -C "$fixture" rev-parse HEAD:docs/delivery/m1-scenario-s2/fixture)" = 0ab00e85a3abe596865c048dcb04236a0232cc90
 phase=bootstrap_identity
 boot_sha=$(git -C "$bootstrap" rev-parse HEAD)
 test "$boot_sha" = "${S2_BOOTSTRAP:?}"
-# This immutable pin is a verified historical development head, not the current branch.
-git -C "$bootstrap" switch --quiet -c development
-boot_ref=$(git -C "$bootstrap" symbolic-ref HEAD)
-test "$boot_ref" = refs/heads/development
 # The reviewed candidate bootstrap performs complete byte-identical replay, including
 # historical prerequisite boundaries. It must use the same candidate and migration tree.
 phase=migration_identity
 test "$S2_BOOTSTRAP" = "$M1_CANDIDATE"
 test "$(git -C "$bootstrap" rev-parse HEAD^{tree})" = "$M1_TREE"
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 87b4f656711ea4cfbff53f141b92dcb3f27972f0
-test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = 87b4f656711ea4cfbff53f141b92dcb3f27972f0
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = f30415a27aabe975b55d6dfaf4029280b4283d3b
+test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = f30415a27aabe975b55d6dfaf4029280b4283d3b
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
 state="$scratch/bootstrap-state"
@@ -62,9 +64,8 @@ cleanup() {
 }
 trap cleanup EXIT
 chmod 755 "$scratch"
-# These values are the actual checked-out development branch and commit, not
-# the signed-in candidate. The original bootstrap guard remains unchanged.
-(cd "$bootstrap" && GITHUB_REF="$boot_ref" GITHUB_SHA="$boot_sha" MSP_BOOTSTRAP_ONLY=1 \
+# Registered source gate verifies exact candidate and tree without simulated refs.
+(cd "$bootstrap" && MSP_QUALIFICATION_CANDIDATE="$M1_CANDIDATE" MSP_QUALIFICATION_TREE="$M1_TREE" MSP_BOOTSTRAP_ONLY=1 \
     MSP_BOOTSTRAP_STATE="$state" bash scripts/ci/qualify-msp-first-client.sh)
 handoff_stack=$(cat "$state")
 [[ "$handoff_stack" =~ ^/tmp/msp-qualification\.[[:alnum:]]+$ ]]
