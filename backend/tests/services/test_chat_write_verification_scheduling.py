@@ -219,7 +219,21 @@ def test_positive_source_proof_requires_durable_chat_election(ack, elected):
     client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
         run_row
     ]
-    client.rpc.return_value.execute.return_value.data = ack
+    persist = MagicMock()
+    persist.execute.return_value.data = ack
+    def rpc(name, args):
+        if name == "persist_workflow_run_outcome":
+            return persist
+        assert name == "checkpoint_workflow_run_outcome" and elected
+        assert args["p_run_id"] == "run-1" and args["p_org_id"] == "org-1"
+        assert args["p_status"] == "completed" and args["p_receipt"]["run_persisted"] is True
+        checkpoint = MagicMock()
+        checkpoint.execute.return_value.data = {
+            "accepted": True, "status": "completed",
+            "receipt": {**args["p_receipt"], "status": "completed", "complete": False},
+        }
+        return checkpoint
+    client.rpc.side_effect = rpc
     update_run = MagicMock()
     emit = MagicMock()
     with (
@@ -262,22 +276,21 @@ def test_positive_source_proof_requires_durable_chat_election(ack, elected):
                 },
             )
 
-    calls = client.rpc.call_args_list
-    elections = [call for call in calls if call.args[0] == "persist_workflow_run_outcome"]
-    assert len(elections) == 1
+    calls = [call.args for call in client.rpc.call_args_list]
+    persistence = [args for name, args in calls if name == "persist_workflow_run_outcome"]
+    assert len(persistence) == 1
+    params = persistence[0]
+    checkpoints = [args for name, args in calls if name == "checkpoint_workflow_run_outcome"]
     if elected:
-        checkpoints = [call.args[1] for call in calls if call.args[0] == "checkpoint_workflow_run_outcome"]
         assert checkpoints and checkpoints[-1]["p_finalize"] is True
         assert all(not checkpoint["p_receipt"]["notification_emitted"] for checkpoint in checkpoints)
     else:
         assert len(calls) == 1
-    name, params = elections[0].args
-    assert name == "persist_workflow_run_outcome"
     assert params["p_status"] == "completed"
     assert params["p_completion_proven"] is True
     assert params["p_actor_id"] == run_row["triggered_by"]
     assert (params["p_org_id"], params["p_run_id"]) == ("org-1", "run-1")
-    assert client.rpc.return_value.execute.call_count == len(calls)
+    persist.execute.assert_called_once_with()
     update_run.assert_not_called()
     emit.assert_not_called()  # The elected worker owns delivery.
 

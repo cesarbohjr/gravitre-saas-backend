@@ -2863,6 +2863,10 @@ export type ObjectiveProgress = {
   remaining: number | null
   metrics: BusinessMetricValue[]
   attributedToObjective: Record<string, number>
+  attributedCurrencies?: Record<string, string>
+  attributionUnavailable?: Record<string, string>
+  currentCurrency?: string | null
+  targetCurrency?: string | null
   /** Actions that still owe at least one required measurement (Core 3974b89fe). A per-action rollup. */
   actionsAwaitingVerification: number
   /** Core 3974b89fe: required measurements with no decision yet. Missing on an older Core. */

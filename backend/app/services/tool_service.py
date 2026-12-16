@@ -319,7 +319,13 @@ def write_retry_is_safe(exc: BaseException, tool_exc: ToolError | None = None) -
 
 def _invoke_attempt_budget(ctx: ToolContext, action: str) -> int:
     """Autonomous side effects have no automatic provider resend allowance."""
-    if _is_write_invoke(action) and (getattr(ctx, "autonomous_write_guarded", False) or getattr(ctx, "write_idempotency_required", False)):
+    # Census reads own a fixed governed request budget; writes sealed for
+    # replay or autonomous dispatch must never acquire a resend allowance.
+    if action == "hubspot.contacts.search" and getattr(ctx, "planning_contact_census", None) is not None:
+        return 1
+    if _is_write_invoke(action) and (
+        getattr(ctx, "autonomous_write_guarded", False) or getattr(ctx, "write_idempotency_required", False)
+    ):
         return 1
     return _MAX_RETRIES + 1
 
@@ -456,7 +462,9 @@ def _enforce_tool_rate_limit(
     enforce_rate_limit(ctx.client, ctx.org_id, step_type, connector_type, connector_id)
 
 
-def _hubspot_connector_and_token(ctx: ToolContext, params: dict[str, Any]) -> tuple[str, str]:
+def _hubspot_connector_and_token(
+    ctx: ToolContext, params: dict[str, Any], *, admit_read=None,
+) -> tuple[str, str]:
     if ctx.settings.disable_connectors:
         raise ToolValidationError("Connectors are disabled")
     connector_id = params.get("connector_id") or ctx.connector_id
@@ -470,7 +478,10 @@ def _hubspot_connector_and_token(ctx: ToolContext, params: dict[str, Any]) -> tu
 
         raise ToolConnectorNotConnectedError("No active HubSpot connector found for org")
     cid = str(conn["id"])
-    _enforce_tool_rate_limit(ctx, "hubspot", cid)
+    if admit_read is None:
+        _enforce_tool_rate_limit(ctx, "hubspot", cid)
+    elif not admit_read(cid):
+        raise ToolRateLimitedError("Scoped contact search admission unavailable")
     token, err = ensure_hubspot_access_token(
         ctx.client,
         ctx.org_id,
@@ -742,7 +753,66 @@ def _resolve_hubspot_search(
     return None
 
 
+def _exec_hubspot_planning_contacts(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    from app.connectors.dispatch import connector_capacity
+    from app.services.objective_execution_scope import active_environment_id
+    from app.services.objective_qualified_contact_trend import (
+        ContactCensusWindow, qualified_contact_filter, qualified_contact_trend, _FIELDS,
+    )
+    from app.services.planning_batch_scope import PlanningBatchScope, admit_planning_request
+
+    action = "hubspot.contacts.search"
+    scope = ctx.planning_batch_scope
+    request = ctx.planning_contact_census
+    def unavailable():
+        return NormalizedResult(success=False, action=action, error_code="PLANNING_CONTACT_EVIDENCE_UNAVAILABLE")
+    if (not isinstance(scope, PlanningBatchScope) or not scope.matches(ctx)
+            or not isinstance(request, tuple) or len(request) != 2
+            or not isinstance(request[0], ContactCensusWindow) or not isinstance(request[1], str)):
+        return unavailable()
+    window, pinned = request
+    limit = params.get("limit")
+    filters = qualified_contact_filter(window)
+    if (not pinned or params.get("connector_id") != pinned or _resolve_hubspot_search("contacts", params) != filters
+            or type(limit) is not int or not 1 <= limit <= 100):
+        return unavailable()
+
+    def workspace():
+        return active_environment_id(ctx.client,ctx.org_id,ctx.environment_name)
+
+    def admit(cid):
+        _, refill = connector_capacity("hubspot")
+        return (cid == pinned and refill > 0 and admit_planning_request(
+            scope,ctx,active_workspace=workspace,
+            debit=lambda: _enforce_tool_rate_limit(ctx,"hubspot",cid),
+            rate_denied=RateLimitError,retry_interval=1.0/refill,
+        ) > 0)
+
+    import time
+
+    try:
+        cid, token = _hubspot_connector_and_token(ctx,params,admit_read=admit)
+        if cid != pinned or workspace() != scope.workspace or not scope.matches(ctx):
+            return unavailable()
+        remaining = scope.deadline - time.monotonic()
+        if remaining <= 0:
+            return unavailable()
+        page = search_contacts(token,filter_groups=filters,properties=list(_FIELDS),
+                               limit=limit,request_timeout=remaining)
+        if workspace() != scope.workspace or not scope.matches(ctx):
+            return unavailable()
+    except (HubSpotAPIError, RateLimitError, ToolError):
+        return unavailable()
+    verified = qualified_contact_trend(page,window=window,scope=f"{ctx.org_id}/{scope.workspace}",
+                                       connector=pinned,returned_connector=cid,limit=limit)
+    if verified is None:
+        return unavailable()
+    return NormalizedResult(success=True,action=action,connector_id=cid,planning_contact_trend=verified)
+
+
 def _exec_hubspot_contacts_search(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    if ctx.planning_contact_census is not None:
+        return _exec_hubspot_planning_contacts(ctx,params)
     cid, token = _hubspot_connector_and_token(ctx, params)
     limit = int(params.get("limit") or 10)
     list_all = bool(params.get("list_all") or params.get("listAll"))
@@ -1257,6 +1327,26 @@ def _exec_hubspot_deals_search(ctx: ToolContext, params: dict[str, Any]) -> Norm
     return NormalizedResult(success=True, action="hubspot.deals.search", connector_id=cid, data=data)
 
 
+def _annotate_hubspot_planning_list_coverage(page: Any, requested_limit: int) -> Any:
+    """Qualify a short terminal page from the trusted HubSpot list adapter only."""
+    if not isinstance(page, dict) or type(requested_limit) is not int:
+        return page
+    # Leave explicit provider indicators untouched; don't invent counts or interpret malformed cursors.
+    if any(key in page for key in ("coverage", "total", "next", "nextCursor", "next_cursor",
+                                   "has_more", "hasMore", "truncated")):
+        return page
+    if "paging" in page and page["paging"] != {}:
+        return page
+    records = page.get("results")
+    cap = min(max(requested_limit, 1), 100)
+    if not isinstance(records, list) or not 0 < len(records) < cap:
+        return page
+    ids = [r.get("id") if isinstance(r, dict) else None for r in records]
+    if not all(isinstance(rid, str) and rid.strip() for rid in ids) or len(set(ids)) != len(ids):
+        return page
+    return {**page, "coverage": {"complete": True, "returned": len(records)}}
+
+
 def _exec_hubspot_deals_list(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     cid, token = _hubspot_connector_and_token(ctx, params)
     max_records = _hubspot_max_records(params)
@@ -1283,7 +1373,10 @@ def _exec_hubspot_deals_list(ctx: ToolContext, params: dict[str, Any]) -> Normal
                 },
             }
         else:
-            data = list_deals(token, limit=int(params.get("limit") or 25))
+            limit = int(params.get("limit") or 25)
+            data = list_deals(token, limit=limit)
+            if ctx.planning_environment_id is not None:
+                data = _annotate_hubspot_planning_list_coverage(data, limit)
     except HubSpotAPIError as exc:
         raise _handle_hubspot_error(exc) from exc
     from app.services.hubspot_urls import resolve_search_or_list_result_url
@@ -1300,6 +1393,41 @@ def _exec_hubspot_deals_list(ctx: ToolContext, params: dict[str, Any]) -> Normal
         object_type="deals",
         records=records,
     )
+    # Provider payload cannot assert server-verified census evidence.
+    payload.pop("planningVerifiedDeals", None)
+    records_for_planning = None
+    if ctx.planning_batch_scope is not None and max_records is None:
+        from app.connectors.hubspot_evidence import fetch_deal_planning_evidence_batch
+        from app.services.objective_execution_scope import active_environment_id
+        from app.connectors.dispatch import connector_capacity
+        from app.services.planning_batch_scope import admit_planning_request, collect_deal_planning_batch
+
+        def workspace():
+            return active_environment_id(ctx.client, ctx.org_id, ctx.environment_name)
+
+        def fetch_batch(ids):
+            _, refill_per_sec = connector_capacity("hubspot")
+            if refill_per_sec <= 0:
+                return None
+            def admit():
+                return admit_planning_request(
+                    ctx.planning_batch_scope, ctx, active_workspace=workspace,
+                    debit=lambda: _enforce_tool_rate_limit(ctx, "hubspot", cid),
+                    rate_denied=RateLimitError, retry_interval=1.0 / refill_per_sec,
+                )
+            return fetch_deal_planning_evidence_batch(token, ids, admit=admit)
+
+        try:
+            records_for_planning = collect_deal_planning_batch(
+                ctx=ctx, page=data, limit=limit, resolved_connector=cid,
+                requested_connector=params.get("connector_id") or ctx.connector_id,
+                active_workspace=workspace,
+                fetch=fetch_batch,
+            )
+        except (HubSpotAPIError, RateLimitError, ToolError):
+            # A refusal of the independent reread must not rerun the admitted
+            # list or expose unverified evidence as a batch result.
+            records_for_planning = None
     if result_url:
         payload["result_url"] = result_url
     try:
@@ -1315,7 +1443,10 @@ def _exec_hubspot_deals_list(ctx: ToolContext, params: dict[str, Any]) -> Normal
         )
     except Exception:  # noqa: BLE001
         pass
-    return NormalizedResult(success=True, action="hubspot.deals.list", connector_id=cid, data=payload)
+    return NormalizedResult(
+        success=True, action="hubspot.deals.list", connector_id=cid,
+        data=payload, planning_verified_deals=records_for_planning,
+    )
 
 
 def _exec_hubspot_companies_get(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
@@ -5107,6 +5238,23 @@ def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id,
     return result
 
 
+def _resolve_governed_deal_update_connector(ctx: ToolContext) -> str | None:
+    """Resolve the executor's implicit connector, without allowing a tenant or environment fallback."""
+    from app.connectors.repository import ACTIVE_CONNECTOR_STATUSES, get_connector_by_type
+
+    if not ctx.client or not ctx.org_id or not ctx.environment_name:
+        return None
+    try:
+        row = get_connector_by_type(ctx.client, ctx.org_id, "hubspot", environment_name=ctx.environment_name)
+    except Exception:
+        logger.warning("governed_deal_connector_lookup_failed")
+        return None
+    if (not isinstance(row, dict) or not row.get("id") or str(row.get("org_id") or "") != str(ctx.org_id)
+            or row.get("environment") != ctx.environment_name or row.get("status") not in ACTIVE_CONNECTOR_STATUSES):
+        return None
+    return str(row["id"])
+
+
 def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = None) -> NormalizedResult:
     """Invoke a registered connector tool with audit, rate limits, retries, and agent permissions."""
     from dataclasses import replace
@@ -5140,18 +5288,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     from app.capability_ontology.resolver import resolve_capability_invoke_action
     from app.connectors.action_catalog.tool_aliases import resolve_registry_action
 
-    connected_hint = [
-        str(v).strip().lower()
-        for v in (params.pop("_connected_integrations", None) or params.pop("connected_integrations", None) or [])
-        if str(v).strip()
-    ]
-    if not connected_hint and ctx.client and ctx.org_id:
-        try:
-            from app.services.tool_registry import get_tool_registry
+    from app.services.capability_availability import scoped_connected_hint
 
-            connected_hint = get_tool_registry().list_connected_integrations(ctx.client, ctx.org_id)
-        except Exception:  # noqa: BLE001
-            connected_hint = []
+    connected_hint = scoped_connected_hint(ctx, params)
 
     # Catalog F1 WRITE keys (e.g. email.send) collide with capability ids — do not re-resolve.
     cap_resolution = None if f1_write else resolve_capability_invoke_action(
@@ -5438,6 +5577,21 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             inject_provider_idempotency,
         )
 
+        recovery_connector_id = str(params.get("connector_id") or ctx.connector_id or "")
+        resolved_implicit_connector = False
+        if (run_dispatch_required and prepared_binding is None
+                and action == "hubspot.deals.update" and not recovery_connector_id):
+            # The seal authenticates the write parameters, not routing metadata.
+            # Resolve once before the claim, then use that exact connector for
+            # both the fenced recovery evidence and the provider request.
+            recovery_connector_id = _resolve_governed_deal_update_connector(ctx) or ""
+            if not recovery_connector_id:
+                raise WriteIdempotencyUnavailable(
+                    "No active connector resolves in the run's environment; nothing was claimed or sent",
+                    code="write_connector_unresolved",
+                )
+            resolved_implicit_connector = True
+            cid = recovery_connector_id
         write_idempotency_key, write_logical_action_id = build_write_idempotency_key(ctx, action, params)
         if run_dispatch_required:
             from app.services.write_invoke_idempotency import claim_approved_autonomous_write
@@ -5549,7 +5703,6 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             )
             from app.services.write_invoke_idempotency import bind_write_recovery_context
 
-            recovery_connector_id = str(params.get("connector_id") or ctx.connector_id or "")
             recovery_args = {key: value for key, value in params.items() if key != RECEIPT_SOURCE_ARG}
             # A9 (Core contract, #638 7683610046): the approved measurement source rides on this same fenced
             # receipt, before dispatch, so it survives a worker crash. Connector: the one resolved before the
@@ -5600,6 +5753,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     "Durable recovery context unavailable; refusing provider dispatch",
                     code="write_idempotency_unavailable",
                 )
+        if resolved_implicit_connector:
+            params = {**params, "connector_id": recovery_connector_id}
         params = inject_provider_idempotency(params, write_idempotency_key)
 
     # Last stop check before the provider call, and the record a cancelled

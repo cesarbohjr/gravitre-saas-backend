@@ -169,6 +169,7 @@ def assistant_objective_progress(
         "remaining": progress["remaining"],
         "metrics": progress["metrics"],
         "attributedToObjective": progress["attributedToObjective"],
+        **{k: progress[k] for k in ("attributedCurrencies", "attributionUnavailable", "currentCurrency", "targetCurrency") if k in progress},
         "actionsAwaitingVerification": progress["actionsAwaitingVerification"],
         "measurementsAwaitingVerification": progress["measurementsAwaitingVerification"],
         "measurementsClosedWithoutCredit": progress["measurementsClosedWithoutCredit"],

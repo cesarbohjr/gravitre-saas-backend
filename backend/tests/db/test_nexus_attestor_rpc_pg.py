@@ -19,10 +19,13 @@ from tests.db.test_goal_environment_handoff_pg import DDL, registration_dependen
 
 
 @requires_pg
-def test_mapped_attestor_only(tmp_path):
+def test_mapped_attestor_only(tmp_path, monkeypatch):
     binary = os.environ.get("GRAVITRE_POSTGREST_BIN")
     if not binary:
         pytest.skip("requires a disposable PostgREST executable")
+    # PostgREST's URI is TCP; the shared PostgreSQL harness is Unix-socket
+    # only unless the test explicitly enables disposable loopback.
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
     migration = MIGRATIONS / "20261210004000_observed_pending_step_registration.sql"
     mapping = """
         CREATE ROLE fixture_api LOGIN NOINHERIT;

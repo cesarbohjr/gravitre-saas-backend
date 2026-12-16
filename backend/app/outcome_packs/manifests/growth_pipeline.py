@@ -393,8 +393,10 @@ RECIPES: list[dict[str, Any]] = [
                         {"field": "current.evidence.amount", "op": "exists"},
                     ]
                 },
+                "fail_when": {"field": "current.evidence.stage_outcome", "op": "eq", "value": "lost"},
                 "value": {"field": "current.evidence.amount"},
                 "currency_field": "current.evidence.currency",
+                "effective_date_field": "current.evidence.closedate",
             },
         ],
     },
@@ -658,8 +660,8 @@ PLAYS: list[dict[str, Any]] = [
         trigger={"type": "scheduled", "cadence": "daily"},
         agent_seed=_SEED_STRATEGIST,
         task=(
-            "Rank stalled deals by value and risk, recommend the next action with evidence, and propose a "
-            "stage update only when the CRM evidence supports it."
+            "Rank the open deals just read by value and risk. Select one verified deal and the exact stage "
+            "properties the evidence supports. Leave the selection empty when the evidence supports no update."
         ),
         evidence_steps=[
             tool_step(
@@ -667,6 +669,7 @@ PLAYS: list[dict[str, Any]] = [
                 "Read open pipeline",
                 "capability.crm.pipeline.read",
                 param_sources={"max_records": 2000},
+                require_records=True,
             ),
         ],
         action_steps_after=[
@@ -675,9 +678,12 @@ PLAYS: list[dict[str, Any]] = [
                 "advance-deal",
                 "Advance the deal",
                 "capability.crm.deal.update",
-                param_sources={"deal_id": "$DEAL_ID", "properties": "$DEAL_PROPERTIES"},
+                param_sources={"deal_id": selected("pipeline-progression-analyze", "deal_id"),
+                               "properties": selected("pipeline-progression-analyze", "properties")},
             ),
         ],
+        select=["deal_id", "properties"],
+        select_members={"deal_id": "read-pipeline"},
         capability_groups=[["crm.pipeline.read"], ["crm.deal.update"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],
@@ -705,7 +711,7 @@ def _fixtures() -> dict[str, Any]:
         },
         "crm-deal-progress": {
             "record_id": "deal-1",
-            "current": {"evidence": {"stage_outcome": "won", "amount": 24000.0, "currency": "USD"}},
+            "current": {"evidence": {"stage_outcome": "won", "amount": 24000.0, "currency": "USD", "closedate": "2026-09-10"}},
         },
     }
 

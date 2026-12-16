@@ -164,6 +164,9 @@ def test_multi_step_play_without_a_reviewer_registers_nothing(monkeypatch,tmp_pa
 
 
 def _goal_binding(monkeypatch,tmp_path,mode,steps):
+    # The shared PG harness defaults to a Unix socket. PostgREST uses TCP in
+    # these disposable cases, so enable loopback only for this fixture.
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
     binary=os.environ["GRAVITRE_POSTGREST_BIN"]
     mapping="CREATE ROLE fixture_api LOGIN NOINHERIT; GRANT anon,service_role,gravitre_model_attestor TO fixture_api;"
     # Read the role supplied by PostgREST after JWT verification.

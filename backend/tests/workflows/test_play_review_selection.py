@@ -64,3 +64,28 @@ def test_meeting_play_links_exact_meeting_and_stage_reads_before_approval():
         "connector_id": {"from_step": ids[0], "path": ["opportunity_candidate", "connector_id"]},
     }
     assert not validate_bindings(definition_with_sequential_graph(steps)).errors
+
+
+@pytest.mark.parametrize("play_key", ["forecast-hygiene", "pipeline-progression", "stalled-deal-recovery"])
+def test_deal_updates_are_autonomous_only_with_same_run_deal_evidence(play_key):
+    from app.marketplace.pack_prewiring import definition_with_sequential_graph
+    from app.outcome_packs.manifests.growth_pipeline import PLAYS as GROWTH_PLAYS
+    from app.outcome_packs.manifests.sales_pipeline import PLAYS as SALES_PLAYS
+    from app.workflows.binding_validation import validate_bindings
+    from app.workflows.handlers import _analysis_selection
+
+    play, = [item for item in (*GROWTH_PLAYS, *SALES_PLAYS) if item["key"] == play_key]
+    read, analysis, approval, write = play["workflow_steps"]
+    assert play["runtime_inputs"] == []
+    assert read["config"]["require_records"] is True
+    assert approval["type"] == "approval"
+    assert write["config"]["param_sources"] == {
+        k: {"from_step": analysis["id"], "path": ["selection", k]}
+        for k in ("deal_id", "properties")
+    }
+    assert not validate_bindings(definition_with_sequential_graph(play["workflow_steps"])).errors
+    proposal = {"deal_id": "123", "properties": {"amount": "16000"}}
+    answer = {"answer": json.dumps(proposal)}
+    assert _analysis_selection(analysis, answer, {read["id"]: {"results": [{"id": "123"}]}}) == proposal
+    for evidence in ({}, {"results": [{"id": "999"}]}):
+        assert "deal_id" not in _analysis_selection(analysis, answer, {read["id"]: evidence})

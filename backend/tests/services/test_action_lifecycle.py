@@ -401,7 +401,8 @@ def test_composer_does_not_say_done_on_unverified_invoke() -> None:
     assert "still checking whether it worked" in turn["message"].lower()
 
 
-def test_composer_confirmed_when_verified() -> None:
+@pytest.mark.parametrize("durable_verified", [True, False])
+def test_composer_confirmed_when_verified(durable_verified) -> None:
     turn = enrich_execution_turn(
         message="",
         execution=ExecutionResult(
@@ -411,6 +412,7 @@ def test_composer_confirmed_when_verified() -> None:
             title="HubSpot contact created",
             body="Contact created.",
             integration="hubspot",
+            outcome_verified=durable_verified,
             structured={
                 "id": "278948763624",
                 "verification": {"verified": True, "method": "entity_get", "read_action": "hubspot.contacts.get"},
@@ -420,7 +422,11 @@ def test_composer_confirmed_when_verified() -> None:
         plan=_plan(),
         task_state={},
     )
-    assert "confirmed" in turn["message"].lower()
+    if durable_verified:
+        assert "confirmed" in turn["message"].lower()
+    else:
+        assert "I've confirmed" not in turn["message"]
+        assert "still checking whether it worked" in turn["message"].lower()
 
 
 def test_unauthorized_actor_cannot_claim() -> None:

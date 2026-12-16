@@ -95,6 +95,11 @@ class ToolContext:
     write_idempotency_required: bool = False
     # Server-only source constraint for receipt-bound outcome reads.
     expected_measurement_source: dict[str, str] | None = None
+    # Server-derived workspace pin for read-only Goals planning.
+    planning_environment_id: str | None = None
+    # Server-constructed request; never an ActionSpec or caller parameter.
+    planning_batch_scope: Any = None
+    planning_contact_census: Any = None
 
 
 @dataclass
@@ -110,6 +115,9 @@ class NormalizedResult:
     latency_ms: int | None = None
     # Observed provenance stays separate from the connector payload.
     measurement_source: dict[str, str] | None = None
+    # Private result of the admitted planning read, excluded from public data.
+    planning_verified_deals: dict[str, dict[str, Any]] | None = None
+    planning_contact_trend: dict[str, Any] | None = None
 
     @property
     def error_detail(self) -> str | None:

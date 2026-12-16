@@ -56,7 +56,22 @@ def verify_partner_write(
     *, action: str, ctx: Any, request_params: dict[str, Any] | None,
     result_data: dict[str, Any] | None = None,
 ):
-    """Check every supplied effect field on one exact record, never search/retry a write."""
+    """Check the exact record; failures in registry/readback handling stay unverified."""
+    from app.services.outcome_verification import VerificationEvidence
+
+    try:
+        return _verify_partner_fields(action=action, ctx=ctx, request_params=request_params, result_data=result_data)
+    except Exception:
+        # SDK-specific evidence must never escape into the generic verification
+        # path, or make an uncertain committed write eligible for a retry.
+        return VerificationEvidence(False, "sdk_field_assert", action=action,
+                                    detail="sdk_verification_unavailable", effect="accepted_async")
+
+
+def _verify_partner_fields(
+    *, action: str, ctx: Any, request_params: dict[str, Any] | None,
+    result_data: dict[str, Any] | None = None,
+):
     from app.services.outcome_verification import VerificationEvidence
 
     common = {"action": action, "method": "sdk_field_assert"}

@@ -30,7 +30,7 @@ Mode = Literal["conservative", "balanced", "proactive"]
 CAPABILITIES = frozenset(CAPABILITY_NAMES)
 DESCRIPTIONS = {
     "contextual": "Understands the business context behind a question.",
-    "sentiment": "Looks for changes in customer tone and friction.",
+    "sentiment": "Looks for changes in customer tone and friction. Never analyzes your own team.",
     "causal": "Investigates potential causes without confusing correlation with proof.",
     "temporal": "Recognizes changes over time and timing patterns.",
     "relational": "Connects relevant people, accounts and business entities.",

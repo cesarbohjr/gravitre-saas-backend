@@ -16,6 +16,7 @@ Contract (see shared CONTRACT.md, "Interface A -> B"):
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -219,12 +220,16 @@ def fetch_deal_evidence(
         raise
     if not record:
         return None
-    props = record.get("properties") or {}
     if pipelines is None:
         try:
             pipelines = hubspot.list_deal_pipelines(access_token)
         except HubSpotAPIError:
             pipelines = None
+    return _normalize_deal_evidence(record, deal_id, pipelines)
+
+
+def _normalize_deal_evidence(record, deal_id, pipelines):
+    props = record.get("properties") or {}
     stage = props.get("dealstage")
     pipeline = props.get("pipeline")
     outcome = resolve_stage_outcome(pipelines, pipeline, stage)
@@ -250,6 +255,37 @@ def fetch_deal_evidence(
         }
     )
     return ev
+
+
+def fetch_deal_planning_evidence_batch(
+    access_token: str,
+    deal_ids: tuple[str, ...],
+    *,
+    admit: Callable[[], float],
+) -> dict[str, dict[str, Any]] | None:
+    """Each planning-only provider request spends its own existing token."""
+    remaining = admit()
+    if remaining <= 0:
+        return None
+    records = hubspot.batch_read_deals(
+        access_token, deal_ids, properties=[*DEAL_EVIDENCE_PROPERTIES,"notes_last_updated"],
+        request_timeout=remaining,
+    )
+    if records is None:
+        return None
+    remaining = admit()
+    if remaining <= 0:
+        return None
+    pipelines = hubspot.list_deal_pipelines(access_token, request_timeout=remaining)
+    observed = {}
+    for key, record in records.items():
+        evidence = _normalize_deal_evidence(record, key, pipelines)
+        # Batch read does not verify associations. Never claim an empty set.
+        evidence.pop("associated_contact_ids", None)
+        evidence["last_activity_at"] = evidence["properties"].get("notes_last_updated")
+        evidence["closed_status_verified"] = _truthy(evidence["properties"].get("hs_is_closed"))
+        observed[key] = evidence
+    return observed
 
 
 def fetch_contact_evidence(access_token: str, contact_id: str) -> dict[str, Any] | None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.outcome_packs.monetary import currency_code, finite_number
 from app.plays.impact import counts_in_total, range_since
 from app.plays.outcomes import list_play_business_results
 
@@ -104,20 +105,25 @@ def _aggregate(definition: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
         )
         return {**base, "value": None, "currency": None, "status": "no_verified_evidence", "reason": reason}
     aggregation = definition.get("aggregation") or "count"
-    currencies = {str((r.get("metadata") or {}).get("currency") or "") for r in counted} - {""}
-    if definition.get("unit") == "currency" and len(currencies) > 1:
+    money = definition.get("unit") == "currency"
+    currency_values = [currency_code((r.get("metadata") or {}).get("currency")) for r in counted]
+    currencies = {code for code in currency_values if code is not None}
+    if money and (None in currency_values or len(currencies) != 1):
         return {**base, "value": None, "currency": None, "status": "insufficient_data",
-                "reason": f"Verified results use more than one currency ({', '.join(sorted(currencies))})."}
-    currency = next(iter(currencies), None)
+                "reason": "Verified monetary results have missing or mixed currencies; no combined value is available."}
+    currency = next(iter(currencies), None) if len(currencies) == 1 else None
+    raw = ([r.get("after_value") for r in counted] if aggregation == "avg"
+           else [(r.get("metadata") or {}).get("delta_value") for r in counted])
+    if not all(finite_number(value) for value in raw):
+        return {**base, "value": None, "currency": currency, "status": "insufficient_data",
+                "reason": "Verified results carry missing or non-finite measured values."}
+    value = sum(float(v) for v in raw)
     if aggregation == "avg":
-        values = [float(r["after_value"]) for r in counted if isinstance(r.get("after_value"), (int, float))]
-        if not values:
-            return {**base, "value": None, "currency": currency, "status": "insufficient_data",
-                    "reason": "Verified results carry no measured value."}
-        return {**base, "value": sum(values) / len(values), "currency": currency, "status": "verified", "reason": None}
-    deltas = [(r.get("metadata") or {}).get("delta_value") for r in counted]
-    numeric = [float(d) for d in deltas if isinstance(d, (int, float))]
-    return {**base, "value": sum(numeric), "currency": currency, "status": "verified", "reason": None}
+        value /= len(raw)
+    if not finite_number(value):
+        return {**base, "value": None, "currency": currency, "status": "insufficient_data",
+                "reason": "Verified totals exceed the supported numeric range."}
+    return {**base, "value": value, "currency": currency, "status": "verified", "reason": None}
 
 
 def compute_business_metrics(

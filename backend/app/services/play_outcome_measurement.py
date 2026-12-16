@@ -29,6 +29,7 @@ from app.marketplace.schemas import (
     RecipeContributionConfig,
     VerificationRecipeConfig,
 )
+from app.outcome_packs.monetary import currency_code, finite_number
 from app.outcome_packs.predicates import (
     evaluate_predicate,
     evaluate_value,
@@ -51,6 +52,8 @@ logger = get_logger(__name__)
 LEDGER = "intelligence_outcome_events"
 MEASUREMENT_ACTOR = "outcome-measurement"
 MAX_LOOKBACK_DAYS = 400
+_RECOMMENDATION_BASIS = "recommendation_selection_basis"
+_POLICY_DEFAULT = "policy_default"
 
 # A reader returns {"current": <read data or None>, "baseline": <read data or None>}.
 RecordReader = Callable[[VerificationRecipeConfig, str, dict[str, Any]], dict[str, Any]]
@@ -245,6 +248,7 @@ class ContributionDecision:
     baseline: float | None = None
     currency: str | None = None
     reason: str = ""
+    effective_date: str | None = None
 
 
 def _apply_org_definition(pred: PredicateConfig | None, semantics: dict[str, Any]) -> PredicateConfig | None:
@@ -286,24 +290,37 @@ def evaluate_contribution(
     metric = contribution.metric_key
     if record.get("current") is None:
         return ContributionDecision(metric, "undecided", reason="source record could not be read")
+    effective_date = None
+    if contribution.effective_date_field:
+        from app.services.objective_target_window import source_record_day
+
+        observed_day = source_record_day(read_field(record, contribution.effective_date_field))
+        if observed_day is not None:
+            effective_date = observed_day.isoformat()
+        else:
+            return ContributionDecision(metric, "undecided", reason="source business date unavailable")
     if contribution.fail_when is not None and evaluate_predicate(contribution.fail_when, record):
         value = evaluate_value(contribution.value, record)
         baseline = evaluate_value(contribution.baseline, record)
-        return ContributionDecision(metric, "failure", value if value is not None else 0.0,
-                                    baseline if baseline is not None else 0.0, reason="failure condition met")
+        return ContributionDecision(metric, "failure", value if finite_number(value) else 0.0,
+                                    baseline if finite_number(baseline) else 0.0, reason="failure condition met",
+                                    effective_date=effective_date)
     if not evaluate_predicate(when, record):
         return ContributionDecision(metric, "undecided", reason="success condition not met yet")
     value = evaluate_value(contribution.value, record)
     baseline = evaluate_value(contribution.baseline, record)
-    if value is None:
-        return ContributionDecision(metric, "undecided", reason="the source record has no value for this metric")
-    if baseline is None:
+    if not finite_number(value):
+        return ContributionDecision(metric, "undecided", reason="the source record has no finite value for this metric")
+    if not finite_number(baseline):
         return ContributionDecision(metric, "undecided", value=value, reason="no baseline measurement")
     compared = contribution.baseline.const is None
     if compared and not _direction_ok(direction, value, baseline):
         return ContributionDecision(metric, "failure", value, baseline, reason="metric moved the wrong way")
-    currency = read_field(record, contribution.currency_field) if contribution.currency_field else None
-    return ContributionDecision(metric, "success", value, baseline, str(currency).upper() if currency else None)
+    currency = currency_code(read_field(record, contribution.currency_field)) if contribution.currency_field else None
+    if contribution.currency_field and currency is None:
+        return ContributionDecision(metric, "undecided", reason="source currency unavailable")
+    return ContributionDecision(metric, "success", value, baseline, currency,
+                                effective_date=effective_date)
 
 
 # --------------------------------------------------------------------------- ledger helpers
@@ -338,6 +355,55 @@ def _is_unique_violation(exc: Exception) -> bool:
     return code == "23505" or "23505" in str(exc) or "duplicate key" in str(exc).lower()
 
 
+
+def _verified_run_workspace_id(client: Any, org_id: str, verified: dict, receipt: dict) -> str | None:
+    """Strategy evidence can reuse only the exact workspace recorded for the verified run."""
+    from uuid import UUID
+
+    source = receipt.get("source") or {}
+    run_id = str(verified.get("workflow_run_id") or "")
+    if not run_id or not source.get("environment") or receipt.get("runId") != run_id:
+        return None
+    try:
+        rows = (client.table("workflow_runs").select("environment,environment_id,parameters")
+                .eq("org_id", org_id).eq("id", run_id).limit(2).execute().data or [])
+        if len(rows) != 1 or rows[0].get("environment") != source["environment"]:
+            return None
+        row = rows[0]
+        mark = (row.get("parameters") or {}).get("_core_objective_environment")
+        value = row.get("environment_id")
+        if not value or not mark or str(UUID(str(mark))) != str(UUID(str(value))):
+            return None
+        return str(UUID(str(value)))
+    except Exception:  # noqa: BLE001 - absent scope never contributes to learning
+        return None
+
+def _credited_recommendation_id(
+    verified: dict[str, Any], actioned: dict[str, Any], org_id: str,
+) -> str | None:
+    """Read the original identity after the shared receipt/workspace gate passed."""
+    vid = verified.get("recommendation_id")
+    if (
+        not isinstance(vid, str)
+        or not 0 < len(vid) <= 120
+        or vid != vid.strip()
+        or actioned.get("recommendation_id") != vid
+        or actioned.get("org_id") != org_id
+        or verified.get("org_id") != org_id
+    ):
+        return None
+    meta = verified.get("metadata")
+    if not isinstance(meta, dict) or meta.get("verification_state") != "VERIFIED SUCCESS":
+        return None
+    original_meta = actioned.get("metadata") if isinstance(actioned.get("metadata"), dict) else {}
+    basis = meta.get(_RECOMMENDATION_BASIS)
+    if basis != original_meta.get(_RECOMMENDATION_BASIS) or basis not in (None, _POLICY_DEFAULT):
+        return None
+    if meta.get("counted_in_total") is not True:
+        return None
+    return vid
+
+
 def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool, actioned: dict[str, Any] | None = None) -> None:
     """Route a source-of-record verified result into the canonical learning path.
 
@@ -349,7 +415,7 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
     """
     from app.outcome_packs.registry import learning_signals
     from app.services.objective_outcome_receipts import source_verified_action_receipt
-    from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
+    from app.services.learning_strategy_keys import VERIFIED_PLAY_RESULT_SOURCE, objective_segment_key, play_strategy_key
 
     meta = verified.get("metadata") if isinstance(verified.get("metadata"), dict) else {}
     metric = str(meta.get("metric_key") or "")
@@ -359,8 +425,24 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
         return
     now = _now().isoformat()
     receipt = source_verified_action_receipt(verified, actioned or {}) or {}
-    eligible = bool(receipt)
+    environment_id = _verified_run_workspace_id(client, org_id, verified, receipt)
+    eligible = bool(receipt and environment_id)
     lineage = receipt.get("lineage") if isinstance(receipt.get("lineage"), dict) else {}
+    credited_recommendation = (
+        _credited_recommendation_id(verified, actioned or {}, org_id) if eligible and success else None
+    )
+    original_meta = (actioned or {}).get("metadata") or {}
+    basis = meta.get(_RECOMMENDATION_BASIS)
+    original_basis = original_meta.get(_RECOMMENDATION_BASIS)
+    if basis is not None or original_basis is not None:
+        # Default advisory data must begin and end as default advisory data.
+        # An uncredited positive cannot silently affect later strategy ranking.
+        eligible = bool(eligible and basis == original_basis == _POLICY_DEFAULT and (
+            credited_recommendation if success else verified.get("recommendation_id")
+            and verified.get("recommendation_id") == (actioned or {}).get("recommendation_id")
+        ))
+        if not eligible:
+            credited_recommendation = None
     payload = {
                 "org_id": org_id,
                 "outcome_event": event,
@@ -381,10 +463,13 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
                     "objective_id": meta.get("objective_id"),
                     "governed_receipt_id": receipt.get("receiptId") if eligible else None,
                     "measurement_environment": receipt["source"]["environment"] if eligible else None,
+                    "measurement_environment_id": environment_id,
                     "plan_revision_id": lineage.get("planRevisionId") if eligible else None,
                     "decision_id": lineage.get("decisionId") if eligible else None,
+                    "verified_recommendation_id": credited_recommendation,
+                    **({_RECOMMENDATION_BASIS: basis} if eligible and basis == _POLICY_DEFAULT else {}),
                     "verified_result_id": verified.get("id"),
-                    "learning_source": "source_of_record_verified_play_result",
+                    "learning_source": VERIFIED_PLAY_RESULT_SOURCE,
                 },
                 "created_at": now,
     }
@@ -467,6 +552,7 @@ def _write_decision(
         "objective_id": candidate.get("objective_id"),
         "governed_receipt": candidate.get("governed_receipt"),
         "measurement_engine": "outcome_pack_recipe/v1",
+        **({"business_effective_date": decision.effective_date} if decision.effective_date else {}),
         **({"measurement_source": candidate["measurement_source"]} if candidate.get("measurement_source") else {}),
     }
     evidence = SourceVerificationEvidence(
@@ -648,7 +734,7 @@ def measure_actioned_row(
 def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: int, record: str | None = None) -> list[dict[str, Any]]:
     q = (
         client.table(LEDGER)
-        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, metadata, created_at")
+        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, recommendation_id, metadata, created_at")
         .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
         .eq("metadata->>verification_state", "ACTIONED")
         .gte("created_at", since.isoformat())
@@ -767,3 +853,5 @@ def measure_pending_play_results(
             total.errors += 1
             logger.warning("play_measurement_row_failed outcome_id=%s err=%s", row.get("id"), exc)
     return {**total.as_dict(), "scanned": len(rows)}
+
+

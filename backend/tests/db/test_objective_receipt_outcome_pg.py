@@ -115,7 +115,7 @@ class _Query:
         if self.filters:
             stmt += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(
                 self._col(c) + sql.SQL(f" {op} %s") for c, op, _ in self.filters)
-            params = [str(v) for _, _, v in self.filters]
+            params = [str(v).lower() if isinstance(v, bool) else str(v) for _, _, v in self.filters]
         if self.ordering:
             stmt += sql.SQL(" ORDER BY {} {}").format(sql.Identifier(self.ordering[0]),
                                                       sql.SQL("DESC" if self.ordering[1] else "ASC"))
