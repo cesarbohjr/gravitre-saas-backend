@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from app.core.safe_dict import safe_normalize_stored_dict
@@ -1833,6 +1833,23 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 "execution_authority": "canonical_workflow_runtime",
             },
         }
+    # A recommendation must review the same concrete action the receipt records.
+    # In the disposable qualification scope only, compile the plan-selected write
+    # before hashing the snapshot or requesting approval. Prepared Objectives
+    # already carry a separately verified exact definition and are not changed.
+    if (objective_claim is not None and reviewer is not None and play_binding is not None
+            and prepared_objective_scope is None):
+        from app.services.objective_execution_scope import active_environment_id
+        from app.services.objective_qualification_scope import allows_verified_reuse
+        if allows_verified_reuse(client, org_id, environment_name, settings,
+                                 active_environment=active_environment_id):
+            from app.services.objective_concrete_write import ObjectiveWriteBindingError, compile_objective_write
+            try:
+                definition = compile_objective_write(definition, parameters["play"].get("capability_vendors") or {})
+                definition = validate_definition(definition)
+                validate_execute_steps(definition)
+            except (ObjectiveWriteBindingError, WorkflowValidationError, ValueError) as exc:
+                raise HTTPException(status_code=409, detail="Could not freeze the Objective write for review") from exc
     schema_version = active.get("schema_version") or definition.get("schema_version") or SCHEMA_VERSION
     run_hash = compute_run_hash(definition, parameters, schema_version)
 
@@ -2940,6 +2957,7 @@ async def approve_run(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    request: Request = None,
 ) -> dict:
     """Approve a pending execute run. Idempotent if already approved by this user."""
     if settings.disable_execute:
@@ -3000,13 +3018,16 @@ async def approve_run(
     emit_execute_approval_recorded(client, org_id, current_user["user_id"], run_id_str, "approved")
     from app.services.approval_record_service import finalize_contract_approval
 
-    finalize_contract_approval(
-        client,
-        org_id=org_id,
-        run_id=run_id_str,
-        status="approved",
-        reviewed_by=current_user["user_id"],
-    )
+    # For a governed Objective, an individual decision is not the effective
+    # approval. Project only the final result of Core's atomic claim.
+    if not objective_run:
+        finalize_contract_approval(
+            client,
+            org_id=org_id,
+            run_id=run_id_str,
+            status="approved",
+            reviewed_by=current_user["user_id"],
+        )
     try:
         from app.services.transparency_service import record_human_override
 
@@ -3098,6 +3119,14 @@ async def approve_run(
                 "approvals_received": approved_count,
                 "message": "Run already started or resolved",
             }
+        if objective_run:
+            finalize_contract_approval(
+                client,
+                org_id=org_id,
+                run_id=run_id_str,
+                status="approved",
+                reviewed_by=current_user["user_id"],
+            )
         emit_execute_approved(client, org_id, current_user["user_id"], run_id_str)
         emit_execute_started(client, org_id, current_user["user_id"], run_id_str)
         definition = run.get("definition_snapshot") or {}
@@ -3106,6 +3135,21 @@ async def approve_run(
         # Run sync step engine off the event loop so gateway timeouts / F6 tasks
         # are not starved while agent/Clay steps execute (MSP asyncio hang class).
         import asyncio
+
+        research = None
+        if objective_run and request is not None and run_environment == "staging":
+            from app.services.objective_approved_research import observe_approved_goal_research
+            from app.services.objective_public_research import qualified_reader
+
+            reader = qualified_reader(request)
+            if reader is not None:
+                try:
+                    research = await asyncio.to_thread(
+                        observe_approved_goal_research, client, settings, org_id, run_environment,
+                        run_id_str, current_user["user_id"], reader,
+                    )
+                except Exception:
+                    logger.warning("objective_approved_research_unavailable")
 
         final_status, step_rows, _, rate_limited = await asyncio.to_thread(
             execute_workflow_steps,
@@ -3137,6 +3181,7 @@ async def approve_run(
             "required_approvals": required,
             "approvals_received": approved_count,
             "steps": [_step_to_out(s) for s in step_rows],
+            **({"objectiveResearch": research} if research is not None else {}),
         }
     pending: dict[str, Any] = {
         "run_id": run_id_str,
@@ -4115,6 +4160,7 @@ async def approve_run_alias(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    request: Request = None,
 ) -> dict:
     if org_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Organization context required")
@@ -4276,7 +4322,7 @@ async def approve_run_alias(
     )
     if extension is not None:
         return extension
-    return await approve_run(run_id, body, current_user, org_id, environment_name, settings)
+    return await approve_run(run_id, body, current_user, org_id, environment_name, settings, request=request)
 
 
 @approvals_router.post("/{run_id}/reject")

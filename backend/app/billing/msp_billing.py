@@ -158,16 +158,42 @@ def _upsert_billing_account(client: Any, msp_org_id: str, payload: dict[str, Any
     ).execute()
 
 
-def active_client_rows(client: Any, msp_org_id: str) -> list[dict[str, Any]]:
-    return (
-        client.table("msp_clients")
-        .select("id,client_org_id,plan_code,status")
-        .eq("msp_org_id", msp_org_id)
-        .eq("status", "active")
-        .execute()
-        .data
-        or []
+def _attachment_unverified() -> WholesaleBillingError:
+    return WholesaleBillingError(
+        "attachment_unverified",
+        "Client workspace linkage could not be verified. Review client attachments before retrying billing.",
     )
+
+
+def _verify_client_parents(client: Any, msp_org_id: str, client_ids: list[str]) -> None:
+    # Bounded batches avoid large URL filters. Never use a partial result as a
+    # billable inventory, or allow a parent belonging to another partner.
+    if len(set(client_ids)) != len(client_ids) or any(not cid or cid == msp_org_id for cid in client_ids):
+        raise _attachment_unverified()
+    for offset in range(0, len(client_ids), 100):
+        batch = set(client_ids[offset:offset + 100])
+        rows = (client.table("organizations").select("id,parent_org_id,account_type")
+                .in_("id", sorted(batch)).execute().data or [])
+        if (len(rows) != len(batch) or {str(row.get("id")) for row in rows} != batch
+                or any(str(row.get("parent_org_id")) != msp_org_id
+                       or row.get("account_type") != "standard" for row in rows)):
+            raise _attachment_unverified()
+
+
+def active_client_rows(client: Any, msp_org_id: str) -> list[dict[str, Any]]:
+    result = (client.table("msp_clients")
+              .select("id,msp_org_id,client_org_id,plan_code,status", count="exact")
+              .eq("msp_org_id", msp_org_id).eq("status", "active").execute())
+    rows = result.data or []
+    # PostgREST may cap a result. Absolute Stripe quantities are not safe
+    # when the count is incomplete, so stop rather than guess.
+    if type(result.count) is not int or result.count != len(rows):
+        raise _attachment_unverified()
+    if any(str(row.get("msp_org_id")) != msp_org_id or row.get("status") != "active"
+           or row.get("plan_code") not in MSP_TIERS or not row.get("id") for row in rows):
+        raise _attachment_unverified()
+    _verify_client_parents(client, msp_org_id, [str(row.get("client_org_id") or "") for row in rows])
+    return rows
 
 
 def desired_quantities(client: Any, msp_org_id: str) -> dict[str, int]:
@@ -210,6 +236,17 @@ def write_client_entitlement(
     plan_code: str,
     account: dict[str, Any] | None,
 ) -> None:
+    # Every caller (creation, approval, plan changes and webhook propagation)
+    # must prove the current relationship and parent before mirroring billing.
+    relation = (client.table("msp_clients").select("msp_org_id,client_org_id,plan_code,status")
+                .eq("msp_org_id", msp_org_id).eq("client_org_id", client_org_id)
+                .eq("status", "active").limit(2).execute().data or [])
+    if (len(relation) != 1 or str(relation[0].get("msp_org_id")) != msp_org_id
+            or str(relation[0].get("client_org_id")) != client_org_id
+            or relation[0].get("status") != "active" or relation[0].get("plan_code") != plan_code
+            or plan_code not in MSP_TIERS):
+        raise _attachment_unverified()
+    _verify_client_parents(client, msp_org_id, [client_org_id])
     existing = (
         client.table("org_billing")
         .select("org_id,billing_status,current_period_end,billing_source")
@@ -249,15 +286,17 @@ def release_client_entitlement(client: Any, *, client_org_id: str, msp_org_id: s
     """Client leaves MSP billing: back to self billing with a short grace trial."""
     rows = (
         client.table("org_billing")
-        .select("org_id,billed_by_org_id")
+        .select("org_id,billing_source,billed_by_org_id")
         .eq("org_id", client_org_id)
         .limit(1)
         .execute()
         .data
         or []
     )
-    if rows and str(rows[0].get("billed_by_org_id") or "") not in {"", msp_org_id}:
-        return  # billed by someone else now; never touch it
+    if (len(rows) != 1 or str(rows[0].get("org_id")) != client_org_id
+            or rows[0].get("billing_source") != "msp"
+            or str(rows[0].get("billed_by_org_id")) != msp_org_id):
+        return  # absent, self-billed or billed by another partner: never touch it
     client.table("org_billing").upsert(
         {
             "org_id": client_org_id,
@@ -331,7 +370,12 @@ def sync_wholesale_quantities(client: Any, settings: Settings, msp_org_id: str) 
     Returns a status the UI can explain: synced / checkout_required /
     not_configured / no_change / error.
     """
-    quantities = desired_quantities(client, msp_org_id)
+    try:
+        quantities = desired_quantities(client, msp_org_id)
+    except WholesaleBillingError as exc:
+        # No quantity estimate is safe when the inventory cannot be verified.
+        logger.warning("msp_wholesale_inventory_unverified msp_org_id=%s", msp_org_id)
+        return {"status": "error", "code": exc.code, "message": exc.message}
     setup = wholesale_setup(settings)
     account = get_billing_account(client, msp_org_id)
     sub_id = str((account or {}).get("stripe_subscription_id") or "").strip()

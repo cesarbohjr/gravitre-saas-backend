@@ -259,6 +259,9 @@ def sync_wholesale_billing(
     # Never mirror client entitlements after a failed or unconfigured Stripe sync.
     # The caller may retry safely once the upstream billing state is healthy.
     if result.get("status") in {"error", "not_configured"}:
+        if result.get("code") == "attachment_unverified":
+            raise HTTPException(503, {"code": "attachment_unverified",
+                                      "message": "Client attachments need review before billing can be synchronized."})
         raise HTTPException(
             status_code=503,
             detail={"code": "wholesale_sync_unavailable", "message": "Wholesale billing sync did not complete; client entitlements were not changed."},

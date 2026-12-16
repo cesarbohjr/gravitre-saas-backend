@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.services.learning_strategy_keys import VERIFIED_PLAY_RESULT_SOURCE
 from app.workflows.repository import get_supabase_client
 
 logger = get_logger(__name__)
@@ -94,6 +95,9 @@ class LearningSignalAggregator:
                     segment_key=str(department or "default"),
                     metadata=metadata,
                 )
+                if (metadata or {}).get("learning_source") == VERIFIED_PLAY_RESULT_SOURCE:
+                    # Workspace evidence is consumed through the exact-scope ledger.
+                    return
                 from app.services.org_learning_profile_service import get_org_learning_profile_service
 
                 delta = 0.05 if polarity == "positive" else -0.05
@@ -219,3 +223,4 @@ def get_learning_signal_aggregator(settings: Settings | None = None) -> Learning
     if _aggregator is None or settings is not None:
         _aggregator = LearningSignalAggregator(settings)
     return _aggregator
+

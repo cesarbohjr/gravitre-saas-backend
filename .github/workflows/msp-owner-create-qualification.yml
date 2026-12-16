@@ -5,6 +5,10 @@ on:
     paths:
       - '.github/workflows/msp-owner-create-qualification.yml'
       - 'scripts/ci/qualify-msp-first-client.sh'
+      - 'scripts/ci/msp-qualification-source.sh'
+      - 'backend/app/services/msp_program.py'
+      - 'backend/app/routers/msp_program.py'
+      - 'backend/app/billing/msp_billing.py'
       - 'backend/tests/integration/test_msp_owner_create.py'
       # Core's workspace transaction: registered route test and PostgreSQL controls.
       - 'backend/tests/integration/test_workspace_creation_registered.py'

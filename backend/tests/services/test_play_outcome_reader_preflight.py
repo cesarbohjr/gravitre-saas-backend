@@ -33,6 +33,7 @@ def _provider(calls, *, data=TICKET):
         except ToolValidationError as exc:
             calls.append(("refused", exc.code))
             return SimpleNamespace(success=False, data=None, error_code=exc.code)
+        assert ctx.environment_name == "test"
         calls.append(("read", action, dict(params)))
         return SimpleNamespace(success=True, data=data, error_code=None)
     return invoke
@@ -41,7 +42,7 @@ def _provider(calls, *, data=TICKET):
 def test_registered_reader_reads_the_ticket_through_a_compiled_proof(monkeypatch):
     calls: list = []
     monkeypatch.setattr(tool_service, "invoke_tool", _provider(calls))
-    read = measurement.tool_reader(client=None, org_id="org-1", settings=SimpleNamespace())
+    read = measurement.tool_reader(client=None, org_id="org-1", settings=SimpleNamespace(), environment_name="test")
     out = read(RECIPE, "4242", WINDOWS)
     assert out["current"] == TICKET
     assert calls == [("read", "freshservice.tickets.get", {"include": "stats", "ticket_id": "4242"})]
@@ -54,7 +55,7 @@ def test_a_read_the_compiler_blocks_is_a_failed_read_not_a_provider_call(monkeyp
     def refuse(**_kw):
         return SimpleNamespace(ok=False, error_class="PERMISSION_BLOCKED", user_message=lambda: "blocked")
     monkeypatch.setattr("app.services.sealed_read_execution.preflight_read_action", refuse)
-    read = measurement.tool_reader(client=None, org_id="org-1", settings=SimpleNamespace())
+    read = measurement.tool_reader(client=None, org_id="org-1", settings=SimpleNamespace(), environment_name="test")
     assert read(RECIPE, "4242", WINDOWS)["current"] is None
     assert calls == []
 

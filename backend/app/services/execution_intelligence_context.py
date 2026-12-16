@@ -7,6 +7,7 @@ import json
 
 from app.services.chat_dialogue_settings import load_chat_dialogue_settings
 from app.services.intelligence_router import CAPABILITY_NAMES, intelligence_context_block
+from app.services.sentiment_friction_service import analyze_for_audience, WORKSPACE_AUDIENCE
 
 
 async def collect_execution_intelligence(*, settings, org_id, task, agent, briefing):
@@ -27,7 +28,7 @@ async def collect_execution_intelligence(*, settings, org_id, task, agent, brief
         understanding = {**understanding, "workflow_evidence": upstream, "advisory_only": True}
         dialogue = await load_chat_dialogue_settings(org_id, settings)
         sentiment_enabled = dialogue.get("sentiment_detection_enabled", True)
-        sentiment = router._sentiment.analyze(task, []) if sentiment_enabled else {"status": "disabled"}
+        sentiment = analyze_for_audience(task, [], audience=WORKSPACE_AUDIENCE, enabled=sentiment_enabled)
         return await facade.run_router_enrichments(org_id, task,
             {**classification, "department": classification.get("department") or agent.get("department")},
             context={"understanding": understanding, "sentiment": sentiment, "sentiment_detection_enabled": sentiment_enabled})

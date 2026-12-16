@@ -716,6 +716,39 @@ def _observed_recommendation(client: Any, org_id: str, run_id: str, receipt: Any
     return value if 0 < len(value) <= 120 else None
 
 
+RECOMMENDATION_BASIS = "recommendation_selection_basis"
+POLICY_DEFAULT_BASIS = "policy_default"
+
+
+def _policy_default_recommendation(client: Any, org_id: str, run_id: str, receipt: Any) -> str | None:
+    """Read provenance only; no approval, credit, or model admission."""
+    receipt_id = _uuid_or_none(receipt.get("receiptId")) if isinstance(receipt, dict) else None
+    if not receipt_id or receipt.get("runId") != run_id:
+        return None
+    try:
+        result = client.rpc("policy_default_recommendation_for_receipt", {
+            "p_org": org_id, "p_run": run_id, "p_receipt": receipt_id,
+        }).execute().data
+        if isinstance(result, list):
+            result = result[0] if len(result) == 1 else None
+        if isinstance(result, dict):
+            result = result.get("policy_default_recommendation_for_receipt")
+        value = _uuid_or_none(result) if isinstance(result, str) else None
+        return value if value and value != "00000000-0000-0000-0000-000000000000" else None
+    except Exception:  # noqa: BLE001 - lack of readback must never change execution success
+        return None
+
+
+def _outcome_recommendation(client: Any, org_id: str, run_id: str, receipt: Any) -> tuple[str | None, dict]:
+    # Preserve the preexisting attested path. The default database read also
+    # independently rejects any conflicting exact-action Core handoff.
+    learned = _observed_recommendation(client, org_id, run_id, receipt)
+    if learned:
+        return learned, {}
+    default = _policy_default_recommendation(client, org_id, run_id, receipt)
+    return (default, {RECOMMENDATION_BASIS: POLICY_DEFAULT_BASIS}) if default else (None, {})
+
+
 def _record_play_actioned_result(
     client: Any,
     event: ExecutionOutcomeEvent,
@@ -802,8 +835,9 @@ def _record_play_actioned_result(
                     # keeps the one ACTIONED row this receipt already has.
                     recorded += 1
                     continue
-            recommendation_id = _observed_recommendation(client, event.org_id, str(event.run_id),
-                                                         receipt_meta.get("governed_receipt"))
+            recommendation_id, recommendation_meta = _outcome_recommendation(
+                client, event.org_id, str(event.run_id), receipt_meta.get("governed_receipt"),
+            )
             result = PlayBusinessResult(
                 org_id=event.org_id,
                 play_key=play_key,
@@ -833,6 +867,7 @@ def _record_play_actioned_result(
                     ),
                     "objective_id": play.get("objective_id"),
                     **receipt_meta,
+                    **recommendation_meta,
                 },
                 recommendation_id=recommendation_id,
             )
@@ -1440,3 +1475,4 @@ def finalize_execution_outcome(
         timestamp=ts,
         fanout=fanout,
     )
+

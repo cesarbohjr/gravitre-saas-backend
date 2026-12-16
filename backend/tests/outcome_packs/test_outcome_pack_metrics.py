@@ -67,3 +67,13 @@ def test_evidence_lists_contributions_and_exceptions():
     out = business_metric_evidence(store, ORG, "qualified_leads", range_key="all")
     assert len(out["contributions"]) == 1 and out["contributions"][0]["evidenceHref"].startswith("/plays/p1/results/")
     assert out["exceptions"][0]["kind"] == "verified_failure"
+
+
+def test_currencyless_result_does_not_add_to_a_known_currency():
+    store = MemoryStore()
+    _row(store, "won_revenue", delta=100, unit="currency", currency="USD")
+    _row(store, "won_revenue", delta=50, unit="currency", currency=None)
+    result = _value(store, "won_revenue")
+    assert result["status"] == "insufficient_data" and result["value"] is None
+    impact = play_impact_summary(store, ORG)
+    assert all(row["currency"] is not None for row in impact["verifiedMetrics"] if row["metricKey"] == "won_revenue")

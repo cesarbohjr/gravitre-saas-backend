@@ -2606,10 +2606,16 @@ class ChatConnectorExecutionService:
                     logger.warning("Chat write status unavailable run_id=%s", finalize_run_id)
             if durable_status != "completed":
                 awaiting_durable_completion = True
-                result = replace(result, notification_type="system", outcome_verified=False)
-            if durable_status in {None, "running", "verifying"}:
+                structured_payload["durable_run_status"] = durable_status or "unavailable"
+                structured_payload["durable_confirmation_pending"] = True
                 result = replace(
-                    result, body="The provider accepted the request. Run confirmation is pending.",
+                    result, notification_type="system", outcome_verified=False,
+                    structured=structured_payload,
+                    body=(
+                        "The provider accepted the request. Run confirmation is pending."
+                        if durable_status in {None, "running", "verifying"}
+                        else "The provider accepted the request, but the run did not confirm completion."
+                    ),
                     result_url=f"/runs/{finalize_run_id}" if finalize_run_id else result.result_url,
                 )
 
@@ -3103,6 +3109,16 @@ class ChatConnectorExecutionService:
             result.structured["verification_status"] = (
                 "verified" if verification.get("verified") else "unverified"
             )
+        if awaiting_durable_completion:
+            # Provider read-back is useful evidence, but cannot substitute for the
+            # durable run's confirmation. Retain it separately from outward truth.
+            if verification:
+                result.structured["provider_verification"] = dict(verification)
+            result.structured["verification"] = {
+                "required": True, "verified": False,
+                "detail": "durable_run_confirmation_pending",
+            }
+            result.structured["verification_status"] = "unverified"
         record_id = provider_id or (verification or {}).get("entity_id")
         merged_structured = {**dict(structured or {}), **dict(result.structured or {})}
 
@@ -3121,7 +3137,10 @@ class ChatConnectorExecutionService:
                     "status": "executed" if result.success else "failed",
                     "result": result.__dict__,
                 },
-                verification=verification,
+                verification=(
+                    result.structured.get("verification") if awaiting_durable_completion
+                    else verification
+                ),
                 awaiting_durable_completion=awaiting_durable_completion,
                 error=None if result.success else (result.body or result.error_code),
                 pending_at_start=pending_at_start,

@@ -17,7 +17,7 @@ provider payload or a model-authored dict cannot upgrade an outcome to complete.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field as dc_field
+from dataclasses import dataclass, field as dc_field, replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Iterable
@@ -340,10 +340,15 @@ _SKIP_ASSERT_KEYS = frozenset(
 
 
 def _flatten_requested(params: dict[str, Any] | None) -> dict[str, str]:
+    from app.services.gate_write_seal import ROUTING_KEYS
+
     out: dict[str, str] = {}
     data = params if isinstance(params, dict) else {}
     props = data.get("properties") if isinstance(data.get("properties"), dict) else {}
-    for source in (data, props):
+    # The gate fingerprint never seals routing metadata as a changed value.
+    # A provider property with the same spelling is still part of the write.
+    payload = {key: value for key, value in data.items() if key not in ROUTING_KEYS}
+    for source in (payload, props):
         for key, value in source.items():
             if key in _SKIP_ASSERT_KEYS or key.startswith("_"):
                 continue
@@ -392,6 +397,13 @@ def _assert_requested_fields(
             requested["contact_id"] = str(contact)
     if not requested or not evidence.read_action or not evidence.resource_id or ctx is None:
         return evidence
+    refused_code = "unavailable"
+    allowed_codes = frozenset({
+        "ACTION_UNAVAILABLE", "INVALID_PARAMETERS", "PERMISSION_BLOCKED", "PREFLIGHT_REQUIRED",
+        "PREFLIGHT_STALE", "CAPABILITY_UNRESOLVED", "VALIDATION_ERROR", "AUTH_REQUIRED",
+        "CONNECTOR_NOT_FOUND", "CONNECTOR_NOT_READY", "RATE_LIMITED", "NOT_FOUND",
+        "PROVIDER_ERROR", "TOOL_NOT_FOUND",
+    })
     try:
         from app.services.entity_get_verify import id_param_candidates
         from app.services.field_assert_verify import find_stored_value
@@ -407,6 +419,9 @@ def _assert_requested_fields(
                 params["include_evidence"] = contact is not None
             out = invoke_compiled_read(ctx, evidence.read_action, params)
             if not getattr(out, "success", False):
+                code = str(getattr(out, "error_code", "") or "").upper()
+                if code in allowed_codes:
+                    refused_code = code
                 continue
             payload = out.data if isinstance(getattr(out, "data", None), dict) else {}
             if require_all:
@@ -492,7 +507,18 @@ def _assert_requested_fields(
                 )
             return evidence
     except Exception as exc:  # noqa: BLE001
+        if require_all:
+            # Only an enumerated machine status survives; no provider response,
+            # credential, record payload, or exception message escapes here.
+            code = str(getattr(exc, "code", "") or "").upper()
+            if code in allowed_codes:
+                refused_code = code
+            return replace(evidence, verified=False, detail=f"postcondition_read_refused:{refused_code}",
+                           follow_up_attempted=True)
         logger.debug("field_postcondition_assert_skipped action=%s err=%s", evidence.action, exc)
+    if require_all:
+        return replace(evidence, verified=False, detail=f"postcondition_read_refused:{refused_code}",
+                       follow_up_attempted=True)
     return evidence
 
 

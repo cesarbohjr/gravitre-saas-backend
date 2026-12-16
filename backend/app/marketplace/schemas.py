@@ -243,6 +243,7 @@ class RecipeContributionConfig(BaseModel):
     value: ValueExpressionConfig = Field(default_factory=lambda: ValueExpressionConfig(const=1))
     baseline: ValueExpressionConfig = Field(default_factory=lambda: ValueExpressionConfig(const=0))
     currency_field: str | None = Field(default=None, max_length=120)
+    effective_date_field: str | None = Field(default=None, max_length=120)
 
 
 class VerificationRecipeConfig(BaseModel):

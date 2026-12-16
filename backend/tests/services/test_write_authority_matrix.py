@@ -4,8 +4,7 @@ The parity proof previously covered chat direct-create only. These tests pin the
 decision each surface actually makes, so a divergence becomes a failure rather
 than an assumption.
 
-Workflow steps are deliberately characterized, not asserted into parity — see
-test_workflow_steps_do_not_consult_per_action_write_authority.
+Workflow steps apply the shared authority classification and require an approved run.
 """
 from __future__ import annotations
 
@@ -119,29 +118,47 @@ def test_extension_bridge_does_not_gate_reads():
     assert invoke_action_requires_write_approval(READ_ACTION) is False
 
 
-def test_workflow_steps_do_not_consult_per_action_write_authority():
-    """Characterizes a real gap: workflow steps have no per-action approval.
+@pytest.mark.parametrize(("_tool_name", "action"), WRITE_SAMPLES)
+@pytest.mark.parametrize(("required", "status", "allowed"), [
+    (0, "approved", False),
+    (1, "pending_approval", False),
+    (1, "rejected", False),
+    (1, "approved", True),
+])
+def test_workflow_steps_enforce_shared_write_authority(_tool_name, action, required, status, allowed):
+    from app.services.canvas_write_gate import block_canvas_write_step
+    from app.services.workflow_approval_scope import seal_approval_scope
 
-    Handlers call invoke_tool directly, and invoke_tool covers audit, rate
-    limits, and agent permissions but not user write approval. Approval happens
-    at the execution boundary instead, via assistant_execute_workflow.
-
-    Scheduled dispatch does not cross that boundary, so a scheduled workflow
-    performs connector writes with no run-time human approval. That is standing
-    consent by authorship, not an approval gate. If per-step gating is ever
-    added, this test should fail and be rewritten deliberately.
-    """
-    import app.workflows.handlers as handlers
-    from app.services.tool_service import invoke_tool
-    from app.services import workflow_schedule_service
-
-    handlers_src = inspect.getsource(handlers)
-    invoke_src = inspect.getsource(invoke_tool)
-    schedule_src = inspect.getsource(workflow_schedule_service)
-
-    for source in (handlers_src, invoke_src, schedule_src):
-        assert "catalog_write_authority" not in source
-        assert "requires_write_approval" not in source
-
-    # The boundary gate is the only approval for workflow-driven writes.
+    assert invoke_action_requires_write_approval(action) is True
+    definition = {"steps": [{"type": "invoke_tool", "config": {"action": action}}]}
+    scope = seal_approval_scope(definition)
+    blocked = block_canvas_write_step(
+        step_type="invoke_tool",
+        config={"action": action},
+        run_row={"required_approvals": required, "approval_status": status,
+                 "definition_snapshot": definition},
+        run_parameters={"approval_scope": scope},
+    )
+    assert (blocked is None) == allowed
     assert "assistant_execute_workflow" in PLATFORM_WRITE_TOOLS
+
+
+def test_workflow_read_does_not_require_write_approval():
+    from app.services.canvas_write_gate import block_canvas_write_step
+
+    assert block_canvas_write_step(
+        step_type="invoke_tool",
+        config={"action": READ_ACTION},
+        run_row={"required_approvals": 0, "approval_status": "pending_approval"},
+    ) is None
+
+
+@pytest.mark.parametrize(("_tool_name", "action"), WRITE_SAMPLES)
+def test_workflow_approval_without_scope_is_insufficient(_tool_name, action):
+    from app.services.canvas_write_gate import block_canvas_write_step
+
+    blocked = block_canvas_write_step(
+        step_type="invoke_tool", config={"action": action},
+        run_row={"required_approvals": 1, "approval_status": "approved"},
+    )
+    assert blocked and blocked["reason"] == "approval_scope_missing"

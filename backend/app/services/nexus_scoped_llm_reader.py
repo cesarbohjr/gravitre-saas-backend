@@ -1,11 +1,14 @@
 """Read-only, exact-scope planner candidate. No ingress or production caller."""
 from dataclasses import dataclass
+import logging
 from typing import Any
 
 from app.core.io_pool import run_io
 from app.services.strategy_performance_ledger import (
     MIN_SAMPLES_FOR_PREFERENCE, MIN_SAMPLES_FOR_UCB, MIN_WIN_RATE_DELTA, _ucb_score,
 )
+
+logger = logging.getLogger(__name__)
 
 _TIERS = frozenset({"llm:fast", "llm:standard", "llm:reasoning"})
 
@@ -34,9 +37,25 @@ async def read_scoped_llm_choice(
             "p_environment": scope.environment, "p_consumer": "model-selector",
             "p_policy_version": scope.policy_version, "p_segment_key": segment_key,
         }).execute().data)
-    except Exception:
+    except Exception as exc:
+        # Emit only a bounded reason. Never log scope keys, payloads or exception text.
+        code = getattr(exc, "code", None)
+        status = "schema_unavailable" if code in ("PGRST202", "42883") else "read_unavailable"
+        logger.warning("nexus_model_scope evidence_state=%s", status)
         return default_key
-    return choose_scoped_llm(rows, default_key)
+    normalized = _normalize_rows(rows)
+    if normalized is None:
+        logger.warning("nexus_model_scope evidence_state=invalid")
+        return default_key
+    if not normalized:
+        logger.debug("nexus_model_scope evidence_state=empty")
+        return default_key
+    counts = {key: wins + losses for key, wins, losses, _ in normalized}
+    comparable = counts.get(default_key, 0) >= MIN_SAMPLES_FOR_UCB and any(
+        key != default_key and count >= MIN_SAMPLES_FOR_UCB for key, count in counts.items()
+    )
+    logger.debug("nexus_model_scope evidence_state=%s", "comparable" if comparable else "insufficient")
+    return _choose_normalized(normalized, default_key)
 
 
 _COLUMNS = ("strategy_key", "wins", "losses", "weight")
@@ -66,6 +85,10 @@ def choose_scoped_llm(rows: Any, default_key: str) -> str:
     normalized = _normalize_rows(rows)
     if normalized is None or default_key not in _TIERS:
         return default_key
+    return _choose_normalized(normalized, default_key)
+
+
+def _choose_normalized(normalized: tuple[tuple[str, int, int, float], ...], default_key: str) -> str:
     scores: dict[str, tuple[int, float, float]] = {}
     for key, wins, losses, weight in normalized:
         decided = wins + losses
