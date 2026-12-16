@@ -616,6 +616,14 @@ def measure_actioned_row(
                 )
             if decision.effective_date and decision.effective_date > now.astimezone(UTC).date().isoformat():
                 decision = ContributionDecision(metric, "undecided", reason="source business date is after readback")
+            if receipt and metric == "won_revenue" and decision.decision == "success":
+                from app.outcome_packs.monetary import governed_won_revenue_valid
+                if not governed_won_revenue_valid(
+                    amount=decision.value, baseline=decision.baseline, currency=decision.currency,
+                    business_date=decision.effective_date, actioned_at=actioned_at.isoformat(),
+                    measured_at=observed_at,
+                ):
+                    decision = ContributionDecision(metric, "undecided", reason="positive post-action revenue evidence unavailable")
             if decision.decision in {"success", "failure"}:
                 try:
                     _write_decision(client, org_id, row, candidate, recipe, decision,
@@ -816,3 +824,4 @@ def measure_pending_play_results(
     _advance("measurement", org_id, previous, rows, limit)
     return {**total.as_dict(), "scanned": len(rows), "measurement_scan_failed": False,
             "learning_delivery": recover_play_learning(client, org_id=org_id, limit=limit, now=now)}
+

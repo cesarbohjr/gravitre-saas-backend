@@ -203,3 +203,39 @@ def test_explicit_target_currency_does_not_infer_from_dollar_sign_or_baseline(mo
     explicit = composer.build_objective_contract(None, ORG, "Increase won revenue next month",
                                                  target=100, target_currency="CAD")
     assert explicit["target"]["currency"] == "CAD" and explicit["gap"] == 50
+
+
+
+@pytest.mark.parametrize("amount,day,credit", [(10, "2026-12-15", True),
+    (10, "2026-12-13", False), (0, "2026-12-15", False), (-10, "2026-12-15", False)])
+def test_governed_revenue_measurement_rejects_historical_or_nonpositive_money(amount, day, credit):
+    from app.services.play_outcome_measurement import measure_actioned_row
+    db, _, result, _, _ = dated_fixture()
+    db.tables["intelligence_outcome_events"] = [r for r in db.rows("intelligence_outcome_events")
+                                               if r["id"] != result["id"]]
+    action = db.rows("intelligence_outcome_events")[0]
+    def reader(*_):
+        return {"current": {"evidence": {"stage_outcome": "won", "amount": amount, "currency": "USD",
+                                          "closedate": day}},
+                "measurement_source": action["metadata"]["governed_receipt"]["source"]}
+    for _ in range(2):
+        assert not measure_actioned_row(db, ORG, action, reader=reader, now=NOW).errors
+    revenues = [r for r in db.rows("intelligence_outcome_events") if r["outcome_event"] == "play_business_result"
+                and r["metadata"].get("metric_key") == "won_revenue"]
+    assert len([r for r in revenues if r["metadata"].get("verification_state") == "VERIFIED SUCCESS"]) == int(credit)
+    learning = [r for r in db.rows("intelligence_outcome_events") if r["outcome_event"] == "business_metric_improved"
+                and r["metadata"].get("metric_key") == "won_revenue"]
+    assert len(learning) == int(credit)
+    assert bool(pace(db)) == credit
+
+
+@pytest.mark.parametrize("day,amount", [("2026-12-13", 10), ("2026-12-15", 0), ("2026-12-15", -10)])
+def test_historical_invalid_financial_credit_cannot_be_reused_or_relearned(day, amount):
+    from app.services.verified_play_learning import deliver_verified_play_learning
+    from tests.services.test_objective_performance_intelligence import assess
+    db, _, result, _, _ = dated_fixture()
+    meta = {**result["metadata"], "business_effective_date": day, "delta_value": amount}
+    db.table("intelligence_outcome_events").update({"metadata": meta, "after_value": amount}).eq("id", result["id"]).execute()
+    assert pace(db) is None
+    assert not assess(db)["performance"]
+    assert deliver_verified_play_learning(db, ORG, result["id"]) == "ineligible"

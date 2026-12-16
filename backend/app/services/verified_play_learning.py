@@ -126,6 +126,14 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
     owner = safe_normalize_stored_dict(actioned, key="metadata")
     receipt = source_verified_action_receipt(verified, actioned)
     metric = str(meta.get("metric_key") or "")
+    if metric == "won_revenue" and state == "VERIFIED SUCCESS" and owner.get("governed_receipt"):
+        from app.outcome_packs.monetary import governed_won_revenue_valid
+        if not receipt or not governed_won_revenue_valid(
+            amount=verified.get("after_value"), baseline=verified.get("before_value"), currency=meta.get("currency"),
+            business_date=meta.get("business_effective_date"), actioned_at=actioned.get("created_at"),
+            measured_at=verified.get("measured_at"),
+        ):
+            return "ineligible"
     event = (learning_signals().get(metric) or {}).get(
         "improved_event" if state == "VERIFIED SUCCESS" else "declined_event")
     mapped = OUTCOME_EVENT_SIGNAL_MAP.get(event)
@@ -203,3 +211,4 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
                    "metadata": signal_meta, "created_at": timestamp}
     return ("complete" if _deliver(client, STRATEGY_TABLE, performance,
                                    ("strategy_key", "segment_key", "outcome_polarity", "metadata")) else "pending")
+

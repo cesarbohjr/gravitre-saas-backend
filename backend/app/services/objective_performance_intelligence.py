@@ -179,6 +179,14 @@ def _decision(row: dict, actioned: dict, receipt: dict, start: datetime, now: da
                 or not all(_finite_measurement(v) for v in (delta, row.get("before_value"), row.get("after_value")))
                 or not math.isclose(delta, row["after_value"]-row["before_value"], rel_tol=1e-9, abs_tol=1e-9)):
             return None
+        if metric == "won_revenue":
+            from app.outcome_packs.monetary import governed_won_revenue_valid
+            if not governed_won_revenue_valid(
+                amount=row.get("after_value"), baseline=row.get("before_value"), currency=currency,
+                business_date=meta.get("business_effective_date"), actioned_at=acted.isoformat(),
+                measured_at=stamp.isoformat(),
+            ):
+                return None
     elif state != "VERIFIED FAILURE" or meta.get("counted_in_total") is not False:
         return None
     return {"metricKey": metric, "unit": definition["unit"], "currency": currency,
@@ -415,3 +423,4 @@ def performance_evidence(client: Any, org: str, environment: str, *, range_key: 
 def performance_intelligence(client: Any, org: str, environment: str, *, range_key: str = "30d",
                              after: str | None = None, limit: int = 20, now: datetime | None = None) -> dict:
     return performance_evidence(client, org, environment, range_key=range_key, after=after, limit=limit, now=now)[0]
+
