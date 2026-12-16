@@ -1,0 +1,60 @@
+{
+  "transport_tested_commit": "95d851ff6a2915f7b0a29852c09d49d012a5084f",
+  "transport_tested_tree": "ee335466def151ac8d39061cbcfc4ee8e78df433",
+  "timestamp_retest_commit": "11e43d669fcaad516f1274d6ad5e1976f0d2de26",
+  "recovery_subprocess_retest_commit": "6d19c755dbb214a275c67000768bd320cb28e596",
+  "final_code_tree": "1e6ca77d089de7fe329606ef3f59c90a5f45aae2",
+  "transport": "Loopback TCP with private network and PID namespaces",
+  "scope": "Targeted Core fixture transport, locked runner and real PostgREST evidence",
+  "tools": {
+    "PostgreSQL": "15.20",
+    "Redis": "7.0.15",
+    "PostgREST": "16.6"
+  },
+  "checks": {
+    "qa01-regressions": {
+      "passed": 12,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0,
+      "junit_sha256": "2ac51880f3de0f306c1a25d691f0ad58803e5b7d42739c7a1597386bfbad6014"
+    },
+    "qa01-postgrest": {
+      "passed": 48,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0,
+      "junit_sha256": "2b47173f1ee477aa1ca106932ec21f1d7f71473dc92bb4dc48d4ce05de1b7625"
+    },
+    "qa01-terminal-fixed": {
+      "passed": 1,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0,
+      "junit_sha256": "8888bbb6dfa67c9af39ace2b623b0ae0d46a6fd6439fbefcd0a2e6096f757f2d"
+    },
+    "qa01-subprocess-fixed": {
+      "passed": 2,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0,
+      "junit_sha256": "1068018cc313d127ae48c65d08ac5f2156d3e6d1f2f254801eb7044d620f93af"
+    },
+    "core-lineage": {
+      "passed": 14,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0,
+      "junit_sha256": "a733ce4ad1d5dae846fefc9a0acd7230b78058426b2e961e8ea55f1b52611084"
+    },
+    "core-recovery": {
+      "passed": 5,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0,
+      "junit_sha256": "b4d356345df3182be75df08d1165b1916c12b2cc4cc6bdb06e5398e064d4a7df"
+    }
+  },
+  "compiler_and_routing_unit_passed": 27,
+  "comprehensive_qa01_certified": false
+}

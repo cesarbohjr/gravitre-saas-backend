@@ -1,0 +1,102 @@
+{
+  "scope": "Hash-enforced Python installation and independent offline acceptance using the private Linux network namespace bootstrap.",
+  "candidate_tree": "85c56ac8e919948f883468cd50bcf2b94863462d",
+  "python_lock_sha256": "3a7d05681136ee0f33f001786a3b6474f122debd349f0f4f12512eeab6b6bdbf",
+  "python_distributions": 224,
+  "pip_check": "PASS",
+  "source_input_guard_probe": "PASS",
+  "docker_image_built": false,
+  "os_package_snapshot_pinned": false,
+  "tracks": {
+    "core": {
+      "source_commit": "9c714be1b397f67298cc9939dc65ece2c45b598d",
+      "checks": [
+        {
+          "name": "compiler",
+          "passed": true,
+          "log_sha256": "adcae6030f256ba8150d5875ec34058d04852fa573948e9931cfa95e21c033d9"
+        },
+        {
+          "name": "compiler-tests",
+          "passed": true,
+          "log_sha256": "85b26debad68195f68452e656596b4d6db8a311efea950efb5b0087c3d95b542"
+        },
+        {
+          "name": "routing-tests",
+          "passed": true,
+          "log_sha256": "b0bb3f5f6aef1f11078246e82e36a4c72b255b5b9225f6f998de29a17c093429"
+        },
+        {
+          "name": "lineage",
+          "passed": true,
+          "cases": 14,
+          "failure": 0,
+          "error": 0,
+          "skipped": 0,
+          "log_sha256": "2838892746596070d79caf450d6c2217663cf6f705b8cfba3e64b0e3c58e9b2d",
+          "junit_sha256": "6e3364b53fba7366fcf8abb73f643f3f5d938a0739c5dfebc9fc1160b97c89ec"
+        },
+        {
+          "name": "recovery",
+          "passed": true,
+          "cases": 5,
+          "failure": 0,
+          "error": 0,
+          "skipped": 0,
+          "log_sha256": "76863a84de918fc4a3b52aa549047dcbe6ba22095743c13a09158c7821ab9805",
+          "junit_sha256": "5f4a1aa41a32c646ab216f9ad8cba8dab243fad5f9d49d40cf984cc7fca1ab94"
+        }
+      ]
+    },
+    "voice": {
+      "source_commit": "a2bb7b69a8946a06a8c34071460c70cf781e7665",
+      "checks": [
+        {
+          "name": "pipeline",
+          "passed": true,
+          "cases": 6,
+          "failure": 0,
+          "error": 0,
+          "skipped": 0,
+          "log_sha256": "fa45e43f64449d89cf62a0764ff86472720fcd2ed6f2eed6e1987f7dfd38f8fe",
+          "junit_sha256": "11bc2ba4bebefb72fd683c0bb638260327b36c1ed788a48becf263c9e0d4a009"
+        },
+        {
+          "name": "governance",
+          "passed": true,
+          "cases": 28,
+          "failure": 0,
+          "error": 0,
+          "skipped": 0,
+          "log_sha256": "b9fe58692eabd4d63f91a7f30b291f2d862484ed860379a9a6bbfc4f6a15b76e",
+          "junit_sha256": "3d4102685bb0ce91487dee03f4da11c2e4d08f2d8fc1ea1a1c3e169b4a756665"
+        }
+      ]
+    },
+    "nexus": {
+      "source_commit": "fd71b9edc14c2888fc98aa8fb4c99089b87a36c2",
+      "checks": [
+        {
+          "name": "learning",
+          "passed": true,
+          "cases": 6,
+          "failure": 0,
+          "error": 0,
+          "skipped": 0,
+          "log_sha256": "df2516f91409cc89519d0c83bad5918096e0a3e524484db36e8c52a681c4225d",
+          "junit_sha256": "a306691554f510c44058fa8914e9f56497d28b7bc27cc4da25da8e496f3e1498"
+        },
+        {
+          "name": "provenance",
+          "passed": true,
+          "cases": 13,
+          "failure": 0,
+          "error": 0,
+          "skipped": 0,
+          "log_sha256": "cee2b17b4143d4cad70a4a38cb83e39320e6a27173e8e2505c4bba87bd95e977",
+          "junit_sha256": "821981915f5da97ec3133a7d209db275b21149291b4742889eae39e2f7231420"
+        }
+      ]
+    }
+  }
+}
