@@ -1,0 +1,379 @@
+"""Case N paired diagnostic. Never copy raw fixture evidence to CI artifacts."""
+import http.server
+import json
+import re
+import time
+import sys
+from pathlib import Path
+
+from runpy import run_path
+
+ROOT = Path(__file__).resolve().parent
+STEPS = (
+    "G3-1_submit_objective", "G3-2_plan_request_approval", "G3-3a_approver_approves_run",
+    "G3-3b_approved_run_researches_before_acting", "G3-3c_in_run_gate_approves_exact_action",
+    "G3-4_execute_with_forced_worker_kill", "G3-5_resume_after_restart",
+    "G3-6_tick_or_event_triggers_measurement", "G3-7_below_target_triggers_replan",
+    "G3-8_success_verdict_recorded", "G3-9_learning_candidate_admitted",
+    "G3-10_later_plan_reads_learning_state",
+)
+F4 = "AUTO-4f_approval_seals_exact_payload"
+
+
+def read(path):
+    try:
+        value = json.loads(path.read_text())
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def arm(ev, sha, recovered):
+    stages = ev.get("steps") or {}
+    checks = (ev.get("auto") or {}).get("criteria") or {}
+    outcome = ev.get("gated_run_outcome") or {}
+    restart = ev.get("restart") or {}
+    credit = ev.get("credit") or {}
+    f4 = (checks.get(F4) or {}).get("status") or "NOT_RUN"
+    phase = {n: (stages.get(n) or {}).get("status") for n in STEPS}
+    n_control = (credit.get("case") == "N" and type(credit.get("credited_receipts")) is int
+                 and credit["credited_receipts"] == 0 and credit.get("case_met") is True)
+    recovered_ok = (all(phase[n] == "done" for n in STEPS[5:7])
+                    and restart.get("killed_mid_write") is True and restart.get("resumed") is True
+                    and restart.get("duplicate_audit_rows") == 0 and restart.get("duplicate_credit_rows") == 0)
+    arm_ok = (ev.get("backend_sha") == sha and bool(ev.get("stand_in_model")) and f4 == "PASS"
+              and all(phase[n] == "done" for n in STEPS[:5])
+              and outcome.get("status") == "completed" and outcome.get("engine_finalized") is True
+              and outcome.get("provider_writes") == 1 and outcome.get("receipts") == ["completed"]
+              and n_control and (recovered_ok if recovered else not restart))
+    return {"record_present": bool(ev), "source_match": ev.get("backend_sha") == sha,
+            "steps": {n: s if s in ("done", "failed", "not_reached") else "not_reached" for n, s in phase.items()},
+            "approval_request_proof": f4 if f4 in ("PASS", "FAIL", "NOT_RUN") else "NOT_RUN",
+            "completed": outcome.get("status") == "completed",
+            "one_effect": outcome.get("provider_writes") == 1, "one_completed_receipt": outcome.get("receipts") == ["completed"],
+            "negative_credit_control": n_control, "recovery_verified": recovered_ok, "arm_pass": arm_ok}
+
+
+CANARY = re.compile(r"(s2-egress-canary-[0-9a-f]{12}\.invalid):443")
+
+
+def deny_proxy(log_path, ready_path):
+    """Refuse all requests locally, without resolution or forwarding."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def send_error(self, code, message=None, explain=None):
+            # Unknown methods and malformed requests are denied and counted too.
+            self.deny()
+
+        def deny(self):
+            match = CANARY.fullmatch(self.path) if self.command == "CONNECT" else None
+            target = match.group(1) if match else "other"
+            with open(log_path, "a", encoding="utf-8") as out:
+                out.write(json.dumps({"t": time.time(), "request": [target]}) + "\n")
+            self.close_connection = True
+            self.connection.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+
+        do_CONNECT = do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = do_OPTIONS = do_PATCH = deny
+
+        def log_message(self, *args):
+            pass
+
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(5)
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        ready = Path(ready_path)
+        pending = ready.with_suffix(".new")
+        pending.write_text(str(server.server_port))
+        pending.replace(ready)
+        server.serve_forever()
+
+
+def proxy_summary(path, *evidence):
+    rows = [json.loads(line) for line in Path(path).read_text().splitlines()]
+    found = [r["request"][0] for r in rows]
+    arms = [(a.get("egress") or a.get("denied_egress") or {}) for a in evidence]
+    # Accept only the exact two journey-start probes, each corroborated by its driver's evidence.
+    hosts = [(a.get("canary") or {}).get("host") for a in arms]
+    excluded = {h for a, h in zip(arms, hosts)
+                if isinstance(h, str) and CANARY.fullmatch(h + ":443")
+                and (a["canary"].get("refused_by_proxy") is True)
+                and (a["canary"].get("in_deny_log") is True)
+                and found.count(h) == 1}
+    confirmed = all(a.get("verified") is True for a in arms) and len(excluded) == len(evidence)
+    return {"journey_canaries_verified": len(excluded), "proxy_verified": confirmed,
+            "unexpected_proxy_denials": sum(h not in excluded for h in found)}
+
+
+def reduce(root, sha, tree, bootstrap, process_code, denied, trace_path, seed_dns, journey_dns, unproxied_packets, unproxied_dns):
+    root = Path(root)
+    control_ev = read(root / "case-N-control.json")
+    crash_ev = read(root / "case-N.json")
+    control = arm(control_ev, sha, False)
+    crash = arm(crash_ev, sha, True)
+    trace = proxy_summary(trace_path, control_ev, crash_ev)
+    trace.update(seed_blocked_dns_packets=int(seed_dns), journey_blocked_dns_packets=int(journey_dns),
+                 unproxied_probe_blocked_packets=int(unproxied_packets),
+                 unproxied_probe_blocked_dns_packets=int(unproxied_dns))
+    return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "driver_exit": int(process_code),
+            "scope": "case N, stand-in model, signed-in component mechanics only",
+            "egress_canary_blocked": True, "denied_during_test": int(denied), "normal": control, "crash": crash,
+            "paired_mechanics_pass": (int(process_code) in (0, 2) and int(denied) == 0
+                                     and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0
+                                     and control["arm_pass"] and crash["arm_pass"]),
+            "egress_trace": trace, "positive_outcome": "NOT_RUN", "m1_certified": False}
+
+
+def reduce_positive(root, sha, tree, bootstrap, process_code, denied, trace_path, seed_dns,
+                    journey_dns, unproxied_packets, unproxied_dns):
+    ev = read(Path(root) / "case-P.json")
+    checkpoint = ev.get("positive_checkpoint") or {}
+    plan = (ev.get("plan") or {}).get("set_aside") or []
+    set_aside = [x.get("executionState") for x in plan if x.get("playKey") == "meeting-to-opportunity"]
+    stage_keys = STEPS[:5]
+    steps = {key: (ev.get("steps") or {}).get(key, {}).get("status") for key in stage_keys}
+    state = checkpoint.get("checkpoint")
+    provider_writes = checkpoint.get("provider_writes")
+    trace = proxy_summary(trace_path, ev)
+    trace.update(seed_blocked_dns_packets=int(seed_dns), journey_blocked_dns_packets=int(journey_dns),
+                 unproxied_probe_blocked_packets=int(unproxied_packets),
+                 unproxied_probe_blocked_dns_packets=int(unproxied_dns))
+    flags = {k: checkpoint.get(k) is True for k in (
+        "one_create_shown", "contact_bound", "title_bound", "stage_present", "fixture_zero_deal_before_approval",
+        "meeting_to_opportunity_planned", "meeting_to_opportunity_set_aside", "in_run_gate", "distinct_reviewers",
+    )}
+    valid = ev.get("backend_sha") == sha and (ev.get("outcome_case") or {}).get("case") == "P"
+    allowed = {"available", "needs_member_input", "recommendation_only", "connector_unavailable", "blocked"}
+    return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "Signed-in Case P before write approval",
+            "phase": state if state in {"before_gate", "no_in_run_gate", "ready_at_gate", "gate_payload_unqualified", "intended_workflow_no_approval", "missing_or_ambiguous_play_binding"} else "no_driver_evidence",
+            "source_match": valid, "driver_exit": int(process_code), "denied_during_test": int(denied),
+            "egress_trace": trace, "set_aside_states": [x if x in allowed else "other" for x in set_aside],
+            "steps": {k: v if v in {"done", "failed", "not_reached"} else "not_reached" for k, v in steps.items()},
+            "gate_checks": flags, "provider_writes": provider_writes if type(provider_writes) is int else None,
+            "signed_in_checkpoint_pass": (valid and state == "ready_at_gate" and type(provider_writes) is int
+                                         and provider_writes == 0 and trace["proxy_verified"] and int(process_code) == 0
+                                         and all(flags[k] for k in ("one_create_shown", "contact_bound", "title_bound",
+                                                                    "stage_present", "fixture_zero_deal_before_approval",
+                                                                    "in_run_gate", "distinct_reviewers"))
+                                         and flags["meeting_to_opportunity_planned"]
+                                         and not flags["meeting_to_opportunity_set_aside"]
+                                         and trace["unexpected_proxy_denials"] == 0 and int(denied) == 0
+                                         and all(steps[k] == "done" for k in stage_keys[:4])),
+            "positive_outcome": "NOT_RUN", "m1_certified": False}
+
+
+def early_driver_diagnostic(log_path):
+    """Classify only pinned fixture frames; never export an exception message or the log."""
+    lines = Path(log_path).read_text(errors="replace").splitlines()
+    names = {"AssertionError", "KeyError", "ConnectError", "ConnectTimeout", "ReadTimeout",
+             "RemoteProtocolError", "HTTPStatusError", "ImportError", "ModuleNotFoundError",
+             "APIRuntimeError", "APIError", "ValidationError", "RuntimeError"}
+    exception = next((m.group(1) for line in reversed(lines)
+                      if (m := re.match(r"^(?:[a-zA-Z_][a-zA-Z0-9_]*[.])*([a-zA-Z_][a-zA-Z0-9_]*)(?::|$)", line))
+                      and m.group(1) in names), "unclassified")
+    frames = [m.groups() for line in lines if (m := re.search(
+        r'/((?:s2_unattended|s2_child)[.]py)", line ([0-9]{1,4}), in ([a-zA-Z_<>][a-zA-Z0-9_<>]*)$', line))]
+    frame = next((x for x in reversed(frames) if x[2] in ("identity", "workspace", "call", "connect_hubspot",
+                                                         "<module>", "finish", "_egress_canary")), None)
+    allowed_phases = {
+        "requester sign-up workspace": "requester_workspace",
+        "approver (MSP) sign-up workspace": "reviewer_workspace",
+        "second tenant sign-up workspace": "control_workspace",
+        "enroll MSP": "msp_enrollment",
+        "MSP requests client link": "msp_link",
+        "requester approves full access for the approver": "msp_access",
+        "requester connectors list": "connector_listing",
+        "setup: requester lists Plays (before install)": "marketplace_list",
+        "setup: owner installs listed Plays via Marketplace": "marketplace_install",
+        "setup: owner switches Plays out of OBSERVE": "play_readiness",
+        "G3-1 submit objective sentence": "objective_submission",
+        "observe approver runs list": "reviewer_runs",
+        "G3-2 ordering": "approval_ordering",
+    }
+    phase = None
+    status = None
+    for line in lines:
+        if not line.startswith("{") or len(line) > 4096:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        label = event.get("call")
+        if not isinstance(label, str) or label not in allowed_phases:
+            continue
+        phase = allowed_phases[label]
+        value = event.get("status")
+        status = value if type(value) is int and 100 <= value <= 599 else None
+    return {"exception_class": exception, "fixture_frame": frame[2] if frame else None,
+            "fixture_line": int(frame[1]) if frame else None,
+            "last_observed_phase": phase, "last_observed_http": status}
+
+
+def signed_in_checkpoint(report, steps, expected):
+    """Reduce private fixture evidence to fixed checkpoint labels, booleans and HTTP statuses."""
+    install = report.get("marketplace_install_setup") or {}
+    mode = report.get("operating_mode_setup") or {}
+    slugs = {"growth-pipeline-play-meeting-to-opportunity", "sales-pipeline-play-meeting-to-opportunity"}
+    blocked, bindings = install.get("blocked") or {}, install.get("workflow_bindings_after_install") or {}
+    code = next((blocked[slug].get("status") for slug in sorted(slugs)
+                 if isinstance(blocked.get(slug), dict)), None)
+    binding_count = bindings.get("meeting-to-opportunity")
+    checkpoint = expected.get("checkpoint")
+    labels = {"before_gate", "missing_or_ambiguous_play_binding", "qualified_preview",
+              "in_run_approval_not_reached", "write_gate_reached", "intended_workflow_no_approval"}
+    calls = report.get("calls") or []
+    objective_status = next((c.get("status") for c in calls
+                             if isinstance(c, dict) and c.get("call") == "G3-1 submit objective sentence"), None)
+    objective = steps.get("G3-1_submit_objective") or {}
+    detail = objective.get("reason") if isinstance(objective, dict) else None
+    known_reasons = {
+        "metric_not_uniquely_resolved", "period_not_resolved", "metric_source_not_readable",
+        "evidence_read_not_before_write", "no_play_in_act_mode", "play_inputs_required",
+        "play_not_startable", "conflicting_active_objective", "continuation_workspace_changed",
+    }
+    tokens = set(re.findall(r"\b[a-z][a-z0-9_]*\b", detail)) if isinstance(detail, str) else set()
+    observations = next((c for c in calls if isinstance(c, dict) and c.get("call") == "G3-2 observed state"), {})
+    ordering = next((c for c in calls if isinstance(c, dict) and c.get("call") == "G3-2 ordering"), {})
+    submit = next((c for c in calls if isinstance(c, dict) and c.get("call") == "G3-1 submit objective sentence"), {})
+    continuation_response = submit.get("continuation_response") or {}
+    consent_state = continuation_response.get("state") if isinstance(continuation_response, dict) else None
+
+    def count(value):
+        return value if type(value) is int and 0 <= value <= 100000 else None
+
+    return {
+        "objective_refusal_codes": sorted(tokens.intersection(known_reasons)),
+        "continuation_state": consent_state if consent_state in ("continuing", "consent_recorded") else None,
+        "approval_request_seen": ordering.get("approval_requested") is True,
+        "plan_step_count": count(observations.get("plan_steps")),
+        "visible_workflow_runs": count(observations.get("runs_in_org")),
+        "reads_before_approval": count(ordering.get("reads_before_approval_request")),
+        "writes_before_approval": count(ordering.get("writes_before_approval_request")),
+        "checkpoint": checkpoint if isinstance(checkpoint, str) and checkpoint in labels else "other",
+        "report_present": bool(report),
+        "first_unmet_step": next((k for k in STEPS if (steps.get(k) or {}).get("status") != "done"), None)
+                            if report else None,
+        "target_listing_installed": any(slug in slugs for slug in install.get("installed") or [] if isinstance(slug, str)),
+        "target_install_http": code if type(code) is int and 100 <= code <= 599 else None,
+        "target_binding_count": binding_count if type(binding_count) is int and 0 <= binding_count <= 20 else None,
+        "target_act_mode_ready": "meeting-to-opportunity" in (mode.get("switched") or []),
+        "objective_http": objective_status if type(objective_status) is int and 100 <= objective_status <= 599 else None,
+        "fixture_provider_writes": expected.get("provider_writes") if type(expected.get("provider_writes")) is int else None,
+    }
+
+
+def reduce_positive_writes(root, sha, tree, bootstrap, denied, trace_path,
+                           seed_dns, journey_dns, unproxied_packets, unproxied_dns):
+    root = Path(root)
+    names = ("approve", "reject", "crash")
+    reports = {arm: read(root / f"case-P-{arm}.json") for arm in names}
+    summaries = {}
+    for arm, report in reports.items():
+        raw = report.get("positive_arm") or {}
+        expected = report.get("positive_checkpoint") or {}
+        steps = report.get("steps") or {}
+        try:
+            code = int((root / f"exit-{arm}").read_text().strip())
+        except (ValueError, OSError):
+            code = -1
+        ok = (report.get("backend_sha") == sha and (report.get("outcome_case") or {}).get("case") == "P"
+              and raw.get("arm") == arm and all((steps.get(k) or {}).get("status") == "done" for k in STEPS[:4])
+              and all(expected.get(k) is True for k in ("one_create_shown", "contact_bound", "title_bound",
+                         "stage_present", "fixture_zero_deal_before_approval", "in_run_gate", "distinct_reviewers")))
+        checks = {k: raw.get(k) is True for k in ("decision_accepted", "run_completed", "terminal_rejection",
+                   "exact_seal", "same_contact", "same_values", "original_receipt_complete",
+                   "killed_after_one_create", "unexpected_cross_tenant_request")}
+        counts = {k: raw[k] if type(raw.get(k)) is int else None for k in (
+            "provider_mutations", "created_deals", "receipt_count", "verified_successes_before_scheduler")}
+        if arm == "reject":
+            accept = checks["decision_accepted"] and checks["terminal_rejection"] and all(n == 0 for n in counts.values())
+        else:
+            accept = (all(checks[k] for k in ("decision_accepted", "run_completed", "exact_seal", "same_contact",
+                                             "same_values", "original_receipt_complete"))
+                      and not checks["unexpected_cross_tenant_request"]
+                      and all(counts[k] == 1 for k in ("provider_mutations", "created_deals", "receipt_count"))
+                      and counts["verified_successes_before_scheduler"] == 0
+                      and (arm != "crash" or checks["killed_after_one_create"]))
+        allowed = {
+            "follow_up_fields_confirmed", "no_committed_receipt", "no_write_connector",
+            "connector_disagrees_with_receipt", "connector_disagrees_with_approved_source",
+            "lookup_inconclusive", "lookup_incomplete", "natural_key_not_unique", "record_predates_dispatch",
+            "creation_time_unreadable", "no_natural_key_to_search", "no_record_with_dealname",
+            "contact_bound_search_unavailable", "contact_bound_search_not_proven",
+            "entity_id_absent_from_write_response", "entity_id_mismatch", "requested_field_unobserved",
+            "record_values_not_comparable", "sealed_values_not_all_matched", "claim_lease_active",
+            "no_recovery_context", "no_committed_write_receipt_for_step", "not_exactly_one_running_step",
+            "settled_continuation_not_queued",
+        }
+        states = {"completed", "failed", "partial_success", "awaiting_approval", "running", "queued", "cancelled", "canceled"}
+        status = raw.get("run_status")
+        codes = raw.get("diagnostic_codes")
+        measurement = raw.get("measurement")
+        mf = ("product_ticks_completed", "no_early_credit", "expected_opportunity_credit",
+              "same_action_and_receipt", "same_record_and_connector", "independent_provider_read",
+              "replay_preserved_decisions", "no_duplicate_credit", "no_won_credit", "no_provider_writes")
+        measurement = measurement if isinstance(measurement, dict) else {}
+        measurement_checks = {k: measurement.get(k) is True for k in mf}
+        measurement_result = measurement.get("result")
+        measurement_label = (measurement_result if measurement_result in
+                             ("measured", "unexpected_actioned_count", "unexpected_receipt_count", "scheduler_exception") else "not_run")
+        summaries[arm] = {"qualified_preview": ok, "driver_exit": code, **checks, **counts,
+                          "first_checkpoint": signed_in_checkpoint(report, steps, expected),
+                          "driver_diagnostic": read(root / f"diagnostic-{arm}.json"),
+                          "measurement": {"result": measurement_label, **measurement_checks,
+                                          "pass": measurement_label == "measured" and all(measurement_checks.values())},
+                          "run_status": status if isinstance(status, str) and status in states else "other",
+                          "diagnostic_codes": sorted({c for c in codes if isinstance(c, str) and c in allowed})
+                              if isinstance(codes, list) else [],
+                          "pass": bool(ok and code == 0 and accept)}
+    trace = proxy_summary(trace_path, *reports.values())
+    trace.update(seed_blocked_dns_packets=int(seed_dns), journey_blocked_dns_packets=int(journey_dns),
+                 unproxied_probe_blocked_packets=int(unproxied_packets),
+                 unproxied_probe_blocked_dns_packets=int(unproxied_dns))
+    return {"checkout": sha, "tree": tree, "bootstrap": bootstrap, "scope": "signed-in Case P disposable CRM",
+            "arms": summaries, "denied_during_test": int(denied), "egress_trace": trace,
+            "all_three_arms_pass": (all(v["pass"] for v in summaries.values()) and int(denied) == 0
+                                    and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0),
+            "scheduled_measurement": (
+                "PASS" if all(v["pass"] and v["measurement"]["pass"] for v in summaries.values())
+                and int(denied) == 0 and trace["proxy_verified"] and trace["unexpected_proxy_denials"] == 0
+                else "FAIL"
+            ),
+            "scheduler_clock": "fixture-only early/due/replay; real promotion loop; no replan/continuation",
+            "m1_certified": False}
+
+
+def seed(config_path, backend):
+    config = run_path(str(ROOT / "m1-isolated-evidence.py"))["check_local"](config_path)
+    sys.path.insert(0, backend)
+    from app.marketplace.seed_catalog import list_catalog_assets
+    from app.marketplace.seed_service import fetch_publisher_id, upsert_catalog_asset
+    from supabase import create_client
+
+    client = create_client(config["API_URL"], config["SERVICE_ROLE_KEY"])
+    pub = fetch_publisher_id(client, slug="gravitre")
+    prefixes = ("growth-pipeline-play-", "sales-pipeline-play-")
+    assets = [a for a in list_catalog_assets() if a.asset_type == "play" and a.slug.startswith(prefixes)]
+    if not assets:
+        raise SystemExit("No canonical S2 Play listings found")
+    for asset in assets:
+        upsert_catalog_asset(client, pub, asset, disposable_play_preview=True)
+
+
+if __name__ == "__main__":
+    action, *args = sys.argv[1:]
+    if action == "seed":
+        seed(*args)
+    elif action == "driver-diagnostic":
+        print(json.dumps(early_driver_diagnostic(*args), sort_keys=True))
+    elif action == "deny-proxy":
+        deny_proxy(*args)
+    elif action == "reduce-positive-writes":
+        print(json.dumps(reduce_positive_writes(*args), sort_keys=True))
+    elif action == "reduce-positive":
+        print(json.dumps(reduce_positive(*args), sort_keys=True))
+    elif action == "reduce":
+        print(json.dumps(reduce(*args), sort_keys=True))
+    else:
+        raise SystemExit(2)
