@@ -24,3 +24,19 @@ A test-only successor acf0617ddae1a0734b8cb4bb9c8820685ae3ba6f (tree 987b4aa7a21
 
 ## Certification hold
 Core, Nexus, Voice, Front, integrated Freshservice and CRM original journeys, AUTO-1–6 and mandatory historical evaluation/independent evidence review remain gated; no paid model evaluations authorized. No production migrations, deploys, feature enablement, or new autonomy expansion.
+
+## Successor correction and exact-build qualification (2026-12-16)
+The old S2 run 49838719195 failed after slot 1 write verification, at measurement_returned (RuntimeError). All 357 migrations applied; no denied egress. Ranking never ran. The artifact did not record individual measurement predicates, so its precise failure is not established by this run alone.
+
+Regression 49839185898: 84 passed / 2 failed / 0 skipped, including a passing fresh shortfall scenario. Both failing cases exposed the shared recommendation verification bridge rejecting its own valid receipt because canonical play_key was missing before the provenance check. Fixed by attaching the already validated Play identity to verified_metadata and canonical org_id to the proof envelope before calling the unchanged receipt predicate. Added five lineage cases (13 total) including wrong-play refusal and canonical identity overriding caller metadata. Product checkpoint: `90c36a1df24a4a6b94956afe40bebd56655deba1`, tree `d1bc739bf1ae9ddc2b4764dbceb451f1dd1cc1e1`, migration subtree unchanged. Regression run 49840328515 passed all 99 cases, zero failures or skips, one warning. Real signed-in historical ranking is still unproved. No compatibility bypass.
+
+Harness commit `2ed06265a29432167118ea511b905ce1d19576f7` repins registered S1 clean/restart, S2, migration inventory, carrier gates, Core/Front, Voice and integration smoke to precisely the corrected product. S1 uses all 357 active migrations and the genuine registered ref. S2 emits allowlisted booleans for unchanged slot proof predicates, not credentials or arbitrary provider payloads. Core and Voice allow loopback only inside the disconnected network namespace. No acceptance criteria were removed. Runs at dispatch:
+- M1 reconciled carrier and recovery focused qualification: 49841218820, in_progress
+- M1 Voice platform readback isolation: 49841219201, in_progress
+- M1 shared candidate integration smoke: 49841219105, in_progress
+- M1 isolated signed-in qualification: 49841219122, in_progress
+- M1 isolated CRM recommendation and saved replan: 49841219144, in_progress
+- M1 reconciled candidate disposable migration replay: 49841218893, in_progress
+- M1 Core shortfall and Front contract qualification: 49841219173, in_progress
+
+Harness commit `ce3765d6cd692cabf67483f71857b364d41ebeaa` repins sharded full backend, web code-health, frozen offline ranking and empty-scope negative control. Do not confuse deterministic frozen ranking contribution with fresh matched model evaluation; no paid provider/model authorization. All active evidence must bind to the same product/tree. Certification remains HOLD, no production or main/development change authorized.
