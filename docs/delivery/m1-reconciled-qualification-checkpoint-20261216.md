@@ -40,3 +40,10 @@ Harness commit `2ed06265a29432167118ea511b905ce1d19576f7` repins registered S1 c
 - M1 Core shortfall and Front contract qualification: 49841219173, in_progress
 
 Harness commit `ce3765d6cd692cabf67483f71857b364d41ebeaa` repins sharded full backend, web code-health, frozen offline ranking and empty-scope negative control. Do not confuse deterministic frozen ranking contribution with fresh matched model evaluation; no paid provider/model authorization. All active evidence must bind to the same product/tree. Certification remains HOLD, no production or main/development change authorized.
+
+Additional runs observed on the code-health harness commit:
+- M1 complete backend regression on the shared candidate: 49841347503, in_progress
+- M1 preregistered Nexus Play ranking ablation: 49841347487, in_progress
+- M1 shared candidate web regression and build: 49841347339, in_progress
+- M1 Nexus empty scoped selector boundary: 49841347406, pending
+Front contract job (49841219173) passed 61 tests in 3 files. Registered S1 preflight (49841219122) passed; clean and restart/reinstall journeys are running. These are partial gates, not M1 acceptance.
