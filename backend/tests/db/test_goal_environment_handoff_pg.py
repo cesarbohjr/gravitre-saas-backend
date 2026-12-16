@@ -92,7 +92,7 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
     with pg_cluster(DDL, *registration_dependencies(), (MIGRATIONS / "20261210004000_observed_pending_step_registration.sql").read_text(), (MIGRATIONS/"20261206202000_bind_workflow_run_environment_at_insert.sql").read_text()) as pg, psycopg.connect(
         host=pg.host,port=pg.port,dbname="postgres",user="postgres",autocommit=True) as db:
         db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)",(ENV,ORG))
-        db.execute("INSERT INTO goals VALUES (%s,%s,%s,%s,'planned')",
+        db.execute("INSERT INTO goals VALUES (%s,%s,%s,%s,'draft')",
                    (GOAL,ORG,composer.GOAL_CATEGORY,Jsonb({"contract":{"environmentId":ENV}})))
         db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps) VALUES (%s,%s,%s,%s,%s)",
                    (PLAN,ORG,GOAL,Jsonb({"environmentId":ENV}),Jsonb([{"playKey":"sla-rescue"}])))
@@ -190,4 +190,4 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
         else:
             assert response.json()["started"]==[],response.text
             assert db.execute("SELECT count(*) FROM workflow_runs").fetchone()==(0,)
-            assert db.execute("SELECT status FROM goals").fetchone()==("planned",)
+            assert db.execute("SELECT status FROM goals").fetchone()==("draft",)

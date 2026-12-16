@@ -128,9 +128,12 @@ def test_unsettled_receipt_survives_restart_and_settles_once(case, monkeypatch):
         unconfirmed = ToolOutcomeUncertainError("the write could not be durably settled", details={
             "action": ACTION, "params": dict(WRITE), "requires_reconciliation": True})
 
-        def reconcile():
+        def reconcile(*, expect_applied=True):
             recon = runtime._reconcile_step(runtime_ctx, step_type="invoke_tool", config=config, exc=unconfirmed)
-            assert recon.state == "applied", recon.as_dict()
+            if expect_applied:
+                assert recon.state == "applied", recon.as_dict()
+            else:
+                assert recon.state == "unknown", recon.as_dict()
             return runtime._reconciled_step_output(runtime_ctx, recon, config, {}, unconfirmed)
 
         # 1. The provider applies the write, but the receipt is not settled as completed.
@@ -158,6 +161,16 @@ def test_unsettled_receipt_survives_restart_and_settles_once(case, monkeypatch):
             # The first worker's claim was taken: its late settles are refused.
             assert (status, fallback) in (("uncertain", "rejected"), ("uncertain", None))
         assert committed_run_receipt(client, ORG, RUN, ACTION) is None
+        # The runtime refuses an absent or substituted key. Bind the actual key
+        # captured from the original fenced claim, not a guessed action lookup.
+        assert runtime._reconcile_step(runtime_ctx, step_type="invoke_tool", config=config,
+                                       exc=unconfirmed).detail == "durable_recovery_key_missing"
+        key, = db.execute("SELECT idempotency_key FROM write_invoke_idempotency").fetchone()
+        assert key == claims[0]["p_key"]
+        unconfirmed.details["idempotency_key"] = "wrong-key"
+        assert runtime._reconcile_step(runtime_ctx, step_type="invoke_tool", config=config,
+                                       exc=unconfirmed).detail == "durable_recovery_context_unavailable"
+        unconfirmed.details["idempotency_key"] = key
 
         # 2. Restarts on the same ledger never write again.
         lost["on"] = False
@@ -166,7 +179,7 @@ def test_unsettled_receipt_survives_restart_and_settles_once(case, monkeypatch):
             # blocked and reconciliation cannot settle it yet.
             assert not run_worker()
             assert writes == [RUN] and rows()[0][1] == "in_progress"
-            assert reconcile()["receipt_settlement"] != "settled"
+            assert reconcile(expect_applied=False)["receipt_settlement"] != "settled"
             assert rows()[0][1] == "in_progress"
         db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")
         assert not run_worker()
@@ -182,7 +195,7 @@ def test_unsettled_receipt_survives_restart_and_settles_once(case, monkeypatch):
         assert settled is not None
 
         # Settlement is final: neither the runtime nor the ledger RPC can settle it again.
-        assert reconcile()["receipt_settlement"] != "settled"
+        assert reconcile(expect_applied=False)["receipt_settlement"] != "settled"
         key, = db.execute("SELECT idempotency_key FROM write_invoke_idempotency").fetchone()
         verdict = reconcile_rpc("reconcile_write_invoke_idempotency", {
             "p_org_id": ORG, "p_key": key, "p_status": "failed", "p_result": {}}).execute().data

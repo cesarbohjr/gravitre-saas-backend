@@ -292,8 +292,16 @@ def test_objective_credit_requires_same_run_durable_receipt(case, monkeypatch):
 
             # Concurrent bridges: both pass the application check before either inserts.
             # The partial unique index admits one ACTIONED row and the loser counts it as recorded.
-            monkeypatch.setattr(eo, "_receipted_action_recorded", lambda *_a, **_k: False)
+            # Force only the initial read to miss; the conflict handler must read the
+            # actual persisted row again, not have its verification disabled.
+            recorded = eo._receipted_action_recorded
+            checks = []
+            def stale_first_read(*args, **kwargs):
+                checks.append(True)
+                return recorded(*args, **kwargs) if len(checks) > 1 else False
+            monkeypatch.setattr(eo, "_receipted_action_recorded", stale_first_read)
             raced = actioned()
+            assert len(checks) == 2
             assert [r["id"] for r in raced] == [first["id"]]
             assert progress()["attributedToObjective"] == credited
             return

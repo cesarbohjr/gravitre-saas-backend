@@ -12,3 +12,16 @@ Local standalone research suite: 28 methods passed (25 retained and 3 added, inc
 The qualification workflow is scoped to this checkpoint branch and workflow-file change, runs one isolated Ubuntu job with the exact checked-out commit/tree, installs dependencies, then runs PostgreSQL and shared-safeguard tests inside a network-disabled namespace with only synthetic environment settings. JUnit is retained; failures, errors or skips do not qualify. No real cloud/provider database, model, credentials, deploy workflow, or production migration is used. User authorized these synthetic GitHub Actions runner minutes. Hosted result is separate and must be read from the actual run before a PASS claim.
 
 Remaining M1 acceptance gates, full regression, UI/signed-in journeys and independent certification remain mandatory. No feature activation follows from a limited SQL/safeguard suite alone.
+
+## Qualification attempt 1 — HOLD
+
+Run 49819386418 on e24b644be36435ba6bfd4f799b65bc0cd5804da0 (tree 0f89969da0e38f13568dcdba544514b924b3cd98): checkout, dependency setup, network-isolated execution and artifact upload succeeded; pytest stopped at 10 failures after 77 passes. Evidence artifact 17011465611. Not a release pass.
+
+First-failure remediation is restricted to test fidelity and qualification coverage:
+- Workspace handoff fixture used 'planned', a status outside the real goals constraint (draft/active/paused/completed/cancelled); use draft and preserve the no-start/no-status-change assertions.
+- Receipt race fixture permanently replaced the receipt lookup with False, even on the post-conflict verification; force only the initial miss, then require an actual SQL read and one ACTIONED row.
+- Scheduled recovery fixture now provides the original durable environment seal and validates the correct readback environment.
+- Restart fixture now asserts missing and substituted recovery keys fail, supplies the exact original claim key, and requires unknown rather than applied while the claim remains in progress or already settled; still requires one real settlement and one provider write.
+- Remove the ten-failure cap so every selected test is attempted. Do not change product behavior, remove tests, allow skips, activate features or apply production migrations.
+
+These fixture corrections are hypotheses until the second isolated run completes. Full migration-chain rehearsal (not only selected migration SQL), signed-in acceptance, consolidated regression and independent M1 certification remain required. Freeze further autonomy changes.
