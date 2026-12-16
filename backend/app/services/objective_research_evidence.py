@@ -20,6 +20,11 @@ from app.services.objective_target_window import source_record_day
 MAX_RECORDS = 20
 
 
+def requires_research_confirmation(research: Any) -> bool:
+    """Both a proposal and an unresolved qualified research result withhold dispatch."""
+    return isinstance(research, dict) and research.get("status") in ("proposal", "unknown")
+
+
 def _unknown(reason: str) -> dict:
     return {"status": "unknown", "reason": reason, "requiresConfirmation": True,
             "executionAuthorized": False}
@@ -180,3 +185,4 @@ def strategic_candidates(research: dict, plan: dict) -> list[dict]:
             if step.get("playKey") and step.get("status") == "ready"
             and step.get("movesPrimary") is True
             and source in (step.get("capabilityVendors") or {}).values()]
+

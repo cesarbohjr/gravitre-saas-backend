@@ -119,3 +119,13 @@ class EvidenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class ResearchConfirmationGateTests(unittest.TestCase):
+    def test_qualified_unknown_and_proposal_require_confirmation(self):
+        from app.services.objective_research_evidence import requires_research_confirmation
+        for status in ("unknown", "proposal"):
+            self.assertTrue(requires_research_confirmation({"status": status}))
+        self.assertFalse(requires_research_confirmation(None))
+        self.assertFalse(requires_research_confirmation({"status": "unrelated"}))

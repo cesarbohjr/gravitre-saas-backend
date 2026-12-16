@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from app.outcome_packs.monetary import currency_code, finite_number
-from app.services.objective_research_evidence import qualification_enabled
+from app.services.objective_research_evidence import qualification_enabled, requires_research_confirmation
 from app.services.objective_target_window import source_record_day
 
 
@@ -36,7 +36,7 @@ def pending_research(goal: dict) -> bool:
     contract = _obj(_obj(goal.get("success_metrics")).get("contract"))
     impact = _obj(_obj(goal.get("plan")).get("estimated_impact"))
     return (contract.get("targetConfirmationRequired") is True
-            or _obj(impact.get("targetResearch")).get("status") == "proposal")
+            or requires_research_confirmation(impact.get("targetResearch")))
 
 
 def prepare_confirmed_contract(contract: dict, saved: dict, fresh: dict, *, actor: str,
@@ -46,7 +46,7 @@ def prepare_confirmed_contract(contract: dict, saved: dict, fresh: dict, *, acto
     window = _obj(target.get("window"))
     fields = ("status", "metricKey", "currency", "sourceSystem", "measurementRecipe",
               "environmentId", "baseline", "referencePeriod", "evidenceFingerprint",
-              "basis", "method", "target", "notAForecast", "requiresConfirmation", "executionAuthorized")
+              "basis", "method", "target", "notAForecast", "requiresConfirmation", "executionAuthorized", "sourceCensusScope")
     if (not valid_id(actor) or not valid_id(workspace) or not fingerprint(selection)
             or contract.get("environmentId") != workspace or contract.get("metricKey") != "won_revenue"
             or contract.get("unit") != "currency" or contract.get("direction") != "increase"
@@ -179,3 +179,4 @@ def confirm_researched_target(client: Any, settings: Any, *, org: str, workspace
             or _obj(result.get("targetConfirmation")).get("revisionId") != result["revisionId"]):
         raise ResearchConfirmationBlocked("research_confirmation_conflict")
     return result
+

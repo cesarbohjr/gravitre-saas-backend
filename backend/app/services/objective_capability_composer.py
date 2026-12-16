@@ -1148,12 +1148,15 @@ def plan_objective(
 
         research = research_objective(client, org_id, contract, environment_name, settings, research_actor_id, now=_now())
         if research is not None:
-            plan["targetResearch"] = research
-            if research.get("status") == "proposal":
-                from app.services.objective_research_evidence import strategic_candidates
+            from app.services.objective_research_evidence import requires_research_confirmation, strategic_candidates
 
-                research["candidateStrategies"] = strategic_candidates(research, plan)
+            plan["targetResearch"] = research
+            # A failed or incomplete source census is not a consent shortcut.
+            # Keep the same goal as a refreshable draft until evidence resolves.
+            if requires_research_confirmation(research):
                 contract["targetConfirmationRequired"] = True
+            if research.get("status") == "proposal":
+                research["candidateStrategies"] = strategic_candidates(research, plan)
                 from app.services.objective_multi_source_research import discover_research_context
 
                 research["crossSourceContext"] = discover_research_context(

@@ -86,6 +86,20 @@ class ResearchTargetTests(unittest.TestCase):
         with self.assertRaises(ResearchConfirmationBlocked):
             prepare(saved=p, fresh=p)
 
+    def test_unknown_source_research_blocks_even_legacy_draft_without_marker(self):
+        goal = pending()
+        goal["success_metrics"]["contract"].pop("targetConfirmationRequired")
+        goal["plan"]["estimated_impact"]["targetResearch"] = {"status": "unknown", "reason": "currency_or_amount_unverified", "requiresConfirmation": True, "executionAuthorized": False}
+        self.assertIsNotNone(execution_blocker(goal, REV))
+        with self.assertRaises(ResearchConfirmationBlocked):
+            prepare(saved=goal["plan"]["estimated_impact"]["targetResearch"])
+
+    def test_census_scope_cannot_change_at_confirmation(self):
+        p = PROPOSAL | {"sourceCensusScope": "provider_won_marker_two_historical_windows"}
+        with self.assertRaises(ResearchConfirmationBlocked):
+            prepare(saved=p, fresh=PROPOSAL)
+        self.assertEqual(prepare(saved=p, fresh=p)["target"]["value"], 100.5)
+
     def test_secondary_context_cannot_change_numeric_confirmation(self):
         p = PROPOSAL | {"crossSourceContext": {"attributedRevenue": 9999}}
         self.assertEqual(prepare(saved=p), prepare())
@@ -151,3 +165,4 @@ class ResearchTargetTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
