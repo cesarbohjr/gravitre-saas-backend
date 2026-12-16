@@ -200,27 +200,49 @@ def create_managed_auth_session(
     if not stored.data:
         raise HTTPException(status_code=404, detail="Connector not found")
     config = safe_normalize_stored_dict(dict(stored.data[0]), key="config")
-    attempt_id = str(uuid4())
-    config["managed_auth_attempt_id"] = attempt_id
-    config.update({"managed_auth_pending": True, "managed_integration_id": spec.integration_id})
-    if not spec.native_fallback or config.get("auth_provider") == "managed":
-        config.update({"auth_type": "oauth", "auth_provider": "managed"})
-    if spec.vendor == "freshservice" and not config.get("freshservice_subdomain"):
-        # The original account pin for governed writes, from the validated input. An
-        # existing pin is never replaced, so authorizing another account later is
-        # refused at the pre-write check rather than silently re-pinned.
-        config["freshservice_subdomain"] = connection_config["subdomain"]
-    connection_id = str(config.get("managed_connection_id") or "").strip() or None
-    if connection_id:
+    prior_attempt = config.get("managed_auth_attempt_id")
+    prior_pending = config.get("managed_auth_pending")
+    prior_integration_id = str(config.get("managed_integration_id") or "")
+    prior_connection_id = str(config.get("managed_connection_id") or "").strip() or None
+    connection_id = prior_connection_id if prior_integration_id == spec.integration_id else None
+    if prior_connection_id:
         from app.connectors.nango_client import scoped_connection
+        prior_spec = get_nango_connector_spec(spec.vendor, integration_id=prior_integration_id)
+        if prior_spec is None:
+            raise HTTPException(status_code=400, detail="Managed integration mismatch")
         try:
-            scoped_connection(settings, connection_id=connection_id, integration_id=spec.integration_id,
+            scoped_connection(settings, connection_id=prior_connection_id, integration_id=prior_spec.integration_id,
                               org_id=str(org_id), connector_id=str(connector_id))
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(status_code=502, detail="Managed account ownership could not be verified") from exc
-    client.table("connectors").update({"config": config}).eq(
+    # Preserve the original governed Freshservice account, including during reconnect.
+    if spec.vendor == "freshservice" and config.get("freshservice_subdomain") and (
+            config["freshservice_subdomain"] != connection_config["subdomain"]):
+        raise HTTPException(status_code=400, detail="Freshservice account does not match this connector")
+    attempt_id = str(uuid4())
+    config.update({
+        "managed_auth_attempt_id": attempt_id,
+        "managed_auth_pending": True,
+        "managed_auth_pending_integration_id": spec.integration_id,
+        "managed_auth_pending_connection_id": connection_id,
+        "managed_auth_pending_connection_config": connection_config,
+    })
+    # Never change confirmed identity or route an existing native connector through
+    # managed auth until the signed webhook confirms the current attempt.
+    if not prior_connection_id and config.get("auth_provider") == "managed":
+        config.setdefault("managed_integration_id", spec.integration_id)
+    update = client.table("connectors").update({"config": config}).eq(
         "id", str(connector_id)).eq("org_id", org_id).eq(
-        "environment", environment_name).execute()
+        "environment", environment_name).is_("deleted_at", "null")
+    # Do not overwrite a confirmation or a newer session that won after our read.
+    for key, prior in (("managed_auth_attempt_id", prior_attempt), ("managed_auth_pending", prior_pending)):
+        path = "config->>" + key
+        if prior is None:
+            update = update.is_(path, "null")
+        else:
+            update = update.eq(path, str(prior).lower() if isinstance(prior, bool) else str(prior))
+    if not update.execute().data:
+        raise HTTPException(status_code=409, detail="Connector authorization changed; start a new session")
 
     try:
         data = create_connect_session(
@@ -340,40 +362,71 @@ async def handle_nango_auth_webhook(
 
     row = dict(existing.data[0])
     config = safe_normalize_stored_dict(row, key="config")
-    integration_id = str(
-        payload.get("providerConfigKey")
-        or payload.get("provider_config_key")
-        or config.get("managed_integration_id")
-        or ""
-    ).strip()
-    spec = get_nango_connector_spec(str(row.get("vendor") or row.get("type") or ""))
-    if spec is None or (config.get("auth_provider") != "managed" and not config.get("managed_auth_pending")):
+    pending = config.get("managed_auth_pending") is True
+    pending_attempt = config.get("managed_auth_attempt_id")
+    expected_integration_id = str(config.get("managed_auth_pending_integration_id")
+                                  or config.get("managed_integration_id") or "")
+    integration_id = str(payload.get("providerConfigKey") or payload.get("provider_config_key") or "").strip()
+    # Legacy in-flight sessions did not stage the new integration field. Accept
+    # their original persisted identity only, never an unbound replacement.
+    if not integration_id and "managed_auth_pending_integration_id" not in config:
+        integration_id = expected_integration_id
+    spec = get_nango_connector_spec(str(row.get("vendor") or row.get("type") or ""),
+                                    integration_id=expected_integration_id)
+    if spec is None or (config.get("auth_provider") != "managed" and not pending):
         raise HTTPException(status_code=400, detail="Connector is not managed")
-    expected_integration_id = spec.integration_id
     if integration_id != expected_integration_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=error_detail(
-                "Managed connector integration mismatch",
-                "MANAGED_AUTH_INTEGRATION_MISMATCH",
-            ),
+            detail=error_detail("Managed connector integration mismatch", "MANAGED_AUTH_INTEGRATION_MISMATCH"),
         )
-
-    pending_attempt = config.get("managed_auth_attempt_id")
     if pending_attempt and tags.get("auth_attempt_id") != pending_attempt:
         raise HTTPException(status_code=409, detail="Stale connector authorization attempt")
+    if not pending:
+        # Signed deliveries may repeat. An already confirmed identity is
+        # acknowledged without rewriting the connector or emitting a second audit.
+        if (config.get("auth_provider") == "managed"
+                and config.get("managed_connection_id") == connection_id
+                and config.get("managed_integration_id") == integration_id
+                and (not pending_attempt or config.get("managed_auth_confirmed_attempt_id") == pending_attempt)):
+            return {"ok": True}
+        raise HTTPException(status_code=409, detail="No current connector authorization attempt")
+    expected_connection_id = config.get("managed_auth_pending_connection_id")
+    if "managed_auth_pending_connection_id" not in config:
+        expected_connection_id = config.get("managed_connection_id")  # legacy reconnect
+    if expected_connection_id and str(expected_connection_id) != connection_id:
+        raise HTTPException(status_code=409, detail="Managed connector connection mismatch")
+    if "managed_auth_pending_connection_config" in config:
+        from app.connectors.managed_oauth_inputs import validate_oauth_inputs
+        try:
+            approved_inputs = validate_oauth_inputs(
+                spec.vendor, safe_normalize_stored_dict(config, key="managed_auth_pending_connection_config"))
+        except (ValueError, AttributeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid pending managed account settings") from exc
+        if spec.vendor == "freshservice":
+            pinned = config.get("freshservice_subdomain")
+            if pinned and pinned != approved_inputs["subdomain"]:
+                raise HTTPException(status_code=409, detail="Freshservice account does not match this connector")
+            if not pinned:
+                config["freshservice_subdomain"] = approved_inputs["subdomain"]
+        config.update(approved_inputs)
     if pending_attempt:
         config["managed_auth_confirmed_attempt_id"] = pending_attempt
 
     config["auth_type"] = "oauth"
     config["auth_provider"] = "managed"
     config["managed_auth_pending"] = False
+    config.pop("managed_auth_pending_integration_id", None)
+    config.pop("managed_auth_pending_connection_id", None)
+    config.pop("managed_auth_pending_connection_config", None)
     config["managed_connection_id"] = connection_id
-    if integration_id:
-        config["managed_integration_id"] = integration_id
+    config["managed_integration_id"] = integration_id
 
     update = client.table("connectors").update({"config": config, "status": "active"}).eq(
-        "id", connector_id).eq("org_id", org_id).is_("deleted_at", "null")
+        "id", connector_id).eq("org_id", org_id).eq("environment", row.get("environment")).is_("deleted_at", "null")
+    # CAS on both current attempt and pending state; only one webhook can elect
+    # the confirmed identity, even if signed deliveries arrive concurrently.
+    update = update.eq("config->>managed_auth_pending", "true")
     if pending_attempt:
         update = update.eq("config->>managed_auth_attempt_id", str(pending_attempt))
     if not update.execute().data:
