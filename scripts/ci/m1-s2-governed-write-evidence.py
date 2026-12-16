@@ -165,7 +165,8 @@ def reduce_positive(root, sha, tree, bootstrap, process_code, denied, trace_path
 def early_driver_diagnostic(log_path):
     """Classify only pinned fixture frames; never export an exception message or the log."""
     lines = Path(log_path).read_text(errors="replace").splitlines()
-    names = {"AssertionError", "KeyError", "ConnectError", "ConnectTimeout", "ReadTimeout",
+    names = {"AssertionError", "KeyError", "ValueError", "AttributeError", "IndexError", "TypeError",
+             "FileNotFoundError", "ConnectError", "ConnectTimeout", "ReadTimeout",
              "RemoteProtocolError", "HTTPStatusError", "ImportError", "ModuleNotFoundError",
              "APIRuntimeError", "APIError", "ValidationError", "RuntimeError"}
     exception = next((m.group(1) for line in reversed(lines)
@@ -174,7 +175,8 @@ def early_driver_diagnostic(log_path):
     frames = [m.groups() for line in lines if (m := re.search(
         r'/((?:s2_unattended|s2_child)[.]py)", line ([0-9]{1,4}), in ([a-zA-Z_<>][a-zA-Z0-9_<>]*)$', line))]
     frame = next((x for x in reversed(frames) if x[2] in ("identity", "workspace", "call", "connect_hubspot",
-                                                         "<module>", "finish", "_egress_canary")), None)
+                                                         "<module>", "finish", "_egress_canary", "_measured_credit",
+                                                         "_kill_mid_write_then_sweep")), None)
     allowed_phases = {
         "requester sign-up workspace": "requester_workspace",
         "approver (MSP) sign-up workspace": "reviewer_workspace",

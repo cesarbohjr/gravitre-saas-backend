@@ -647,6 +647,11 @@ registered_run_id, _ = eligible[0]
         'if r.get("id") == registered_run_id and (r.get("status") in ("awaiting_approval", "pending_approval")')
     paired_tail = replace_once(paired_tail, 'if (r.get("status") == kind and r.get("id") not in since_ids',
         'if (r.get("id") == registered_run_id and r.get("status") == kind and r.get("id") not in since_ids')
+    paired_tail = replace_once(paired_tail, 'def _measured_credit(run_id):', 'def _measured_credit(run_id, crm_fixture):')
+    paired_tail = replace_once(paired_tail,
+        '    rid = next((str(v) for k, v in sorted(args.items()) if k.endswith("_id") and v not in (None, "")), None)',
+        '''    deal_id = args.get("deal_id")
+    rid = str(deal_id) if type(deal_id) in (int, str) and str(deal_id).isdigit() else None''')
     paired_tail = replace_once(paired_tail,
         '    summary = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=at)',
         '''    from registered_measurement import closed_loop_checks, measurement_tick, plant_later_loss, versioned_learning_checks
@@ -655,10 +660,10 @@ registered_run_id, _ = eligible[0]
     original_goal = load_objective(svc, requester_org, oid) or {}
     contract = (original_goal.get("success_metrics") or {}).get("contract") or {}
     window = (contract.get("target") or {}).get("window") or {}
-    at = plant_later_loss(state, shown_rid, window)
-    before_due = state.snapshot()
+    at = plant_later_loss(crm_fixture, shown_rid, window)
+    before_due = crm_fixture.snapshot()
     summary = measurement_tick(svc, get_settings(), org_id=requester_org, clock=at)
-    after_due = state.snapshot()
+    after_due = crm_fixture.snapshot()
     revised_goal = load_objective(svc, requester_org, oid) or {}
     independent_reads = after_due["requests"][len(before_due["requests"]):]''')
     paired_tail = replace_once(paired_tail,
@@ -690,7 +695,7 @@ registered_run_id, _ = eligible[0]
         "synthetic_business_event": "same approved deal becomes lost inside its target window",
         "measured": True, "measured_as_of": at.isoformat()''')
     paired_tail = replace_once(paired_tail, 'CREDIT = _measured_credit(gate_run["id"])',
-        '''CREDIT = _measured_credit(gate_run["id"])
+        '''CREDIT = _measured_credit(gate_run["id"], state)
 if KILL_MID_WRITE:
     _mark("G3-6_tick_or_event_triggers_measurement", CREDIT.get("scheduled_won_revenue_proof") is True,
           "Scheduler tick read the approved CRM deal and recorded a won-revenue outcome on its receipt.")
@@ -716,7 +721,13 @@ if KILL_MID_WRITE:
         and not _acme_writes(OBJECTIVE["submitted_at"])):
     finish("STOP: exact write approval prerequisite unproved", 2)
 writes_at_gate = len(_acme_writes(OBJECTIVE["submitted_at"]))''')
-    s += paired_tail
+    s += "\ntry:\n" + "\n".join("    " + line if line else "" for line in paired_tail.splitlines()) + '''
+except Exception:
+    report["steps"] = steps
+    report["backend_sha"] = backend_sha()
+    save()
+    raise
+'''
 
 compile(s, str(driver), "exec")
 driver.write_text(s)
