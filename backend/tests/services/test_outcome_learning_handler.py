@@ -102,6 +102,7 @@ def _event(status: str = "failed", org: str = ORG, event_id: str = "ev-1") -> di
         "org_id": org,
         "event_type": de.EVENT_EXECUTION_OUTCOME_FINALIZED,
         "aggregate_id": RUN,
+        "aggregate_type": "workflow_run",
         "payload": {"run_id": RUN, "workflow_id": WF, "status": status, "completed_at": "2026-10-10T12:00:00+00:00"},
     }
 
@@ -403,3 +404,58 @@ def test_stream_published_is_true_only_when_a_subscriber_took_it():
     finally:
         reset_outcome_subscribers_for_tests()
         unsubscribe_outcomes(OTHER_ORG, other)
+
+
+@pytest.mark.parametrize("mutation, reason", [
+    ({"aggregate_type": "other"}, "malformed_event"),
+    ({"aggregate_id": "other"}, "malformed_event"),
+    ({"payload": {"run_id": RUN, "status": "completed"}}, "superseded_event"),
+    ({"payload": {"run_id": RUN, "status": "failed", "workflow_id": "other"}}, "malformed_event"),
+])
+def test_subscriber_validates_canonical_event_binding(mutation, reason):
+    db = _Db(workflow_runs=[_run()], model_predictions=[_prediction("p", "workflow_run", RUN, "failure")])
+    assert h.handle_execution_outcome_finalized(db, {**_event(), **mutation}, ON) == {"skipped": reason}
+    assert not _ledger(db)
+
+
+def test_subscriber_never_labels_unverified_consequential_success():
+    db = _Db(workflow_runs=[_run("completed", requires_outcome_verification=True)],
+             model_predictions=[_prediction("p", "workflow_run", RUN, "success")])
+    assert h.handle_execution_outcome_finalized(db, _event("completed"), ON) == {"skipped": "unverified_completion"}
+    assert not _ledger(db)
+
+
+def test_verified_result_must_belong_to_bound_play():
+    db = _Db(workflow_runs=[_run(play={"key": "another-play"})],
+             intelligence_outcome_events=[_verified_play_result("result")])
+    out = h.handle_execution_outcome_finalized(db, _event(), ON)
+    assert out["recommendation_learning"]["recorded"] == 0
+    assert not _ledger(db, entity_type="recommendation")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("matching", [True, False])
+async def test_strict_learning_duplicate_requires_readback_and_never_mirrors(matching):
+    from app.services.outcome_learning_service import OutcomeLearningService
+    from unittest.mock import MagicMock
+
+    class UniqueConflict(Exception):
+        code = "23505"
+
+    payload = {"id": "stable-id", "org_id": ORG, "entity_type": "recommendation",
+               "entity_id": "play:renewal-rescue", "outcome_event": "business_metric_improved",
+               "recommendation_id": "play:renewal-rescue"}
+    client = MagicMock()
+    table = client.table.return_value
+    table.insert.return_value.execute.side_effect = UniqueConflict()
+    table.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
+        payload if matching else {**payload, "entity_id": "play:other"}
+    ]
+    service = OutcomeLearningService(ON)
+    service._mirror_clickhouse = MagicMock()
+    if matching:
+        await service._insert_event(payload, client=client, strict=True)
+    else:
+        with pytest.raises(RuntimeError, match="not acknowledged"):
+            await service._insert_event(payload, client=client, strict=True)
+    service._mirror_clickhouse.assert_not_called()

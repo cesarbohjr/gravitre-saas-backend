@@ -360,15 +360,28 @@ async def _record_run_outcome(
 ) -> dict[str, Any]:
     org_id = str(event.get("org_id") or "")
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
-    run_id = str(payload.get("run_id") or event.get("aggregate_id") or "")
+    from app.services.execution_outcome import TERMINAL_STATUSES, _completion_proven, _requires_outcome_proof
+
+    run_id = str(event.get("aggregate_id") or "")
     status = str(payload.get("status") or "")
-    if not org_id or not run_id or not status:
+    if (not org_id or not run_id or status not in TERMINAL_STATUSES
+            or event.get("event_type") != EVENT_EXECUTION_OUTCOME_FINALIZED
+            or event.get("aggregate_type") != "workflow_run"
+            or str(payload.get("run_id") or "") != run_id):
         return {"skipped": "malformed_event"}
     run = _load_run(client, org_id, run_id)
     if run is None:
         return {"skipped": "run_not_found"}
+    if str(run.get("id")) != run_id or str(run.get("org_id")) != org_id:
+        return {"skipped": "run_not_found"}
+    if run.get("status") != status:
+        return {"skipped": "superseded_event"}
+    if payload.get("workflow_id") and str(payload["workflow_id"]) != str(run.get("workflow_id")):
+        return {"skipped": "malformed_event"}
     params = run.get("parameters") if isinstance(run.get("parameters"), dict) else {}
-    completed_at = _parse(payload.get("completed_at") or run.get("completed_at"))
+    if status == "completed" and _requires_outcome_proof(params) and not _completion_proven(params):
+        return {"skipped": "unverified_completion"}
+    completed_at = _parse(run.get("completed_at"))
     result: dict[str, Any] = {"run_id": run_id, "status": status}
 
     result["work_object"] = _record_work_object(client, org_id=org_id, run=run, status=status, params=params)

@@ -35,6 +35,9 @@ async def _loop(settings: Settings, interval: int) -> None:
         batch_size=max(1, int(settings.domain_event_relay_batch_size or 50)),
         lease_seconds=max(10, int(settings.domain_event_relay_lease_seconds or 120)),
     )
+    from app.services.outcome_receipt_recovery import OutcomeReceiptRecovery
+
+    recovery = OutcomeReceiptRecovery(client)
     logger.info("domain_event_relay started worker=%s interval=%ss", relay.worker_id, interval)
     await asyncio.sleep(min(_INITIAL_DELAY_S, interval))
     last_prune = 0.0
@@ -53,6 +56,12 @@ async def _loop(settings: Settings, interval: int) -> None:
                     int((time.monotonic() - started) * 1000),
                     result.as_dict(),
                 )
+            try:
+                recovered = await asyncio.to_thread(recovery.run_once)
+                if recovered["scanned"]:
+                    logger.info("outcome_receipt_recovery_tick %s", recovered)
+            except Exception as exc:
+                logger.warning("outcome_receipt_recovery_tick_failed error=%s", type(exc).__name__)
             now = time.monotonic()
             if now - last_probe >= lifecycle_runtime.DB_PROBE_EVERY_S:
                 last_probe = now

@@ -419,6 +419,7 @@ def _persist_run(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
             "summary": vo.summary,
             "outcome_fanout_version": 1,
         }
+    patch["outcome_source"] = event.source
     meta = dict(event.metadata or {})
     proof_keys = _OUTCOME_PROOF_KEYS
     for key in proof_keys:
@@ -1180,6 +1181,7 @@ def finalize_execution_outcome(
             raise ValueError("Verified chat completion requires bound source evidence")
         patch = {
             "require_chat_election": True,
+            "outcome_source": event.source,
             "execution_lifecycle": terminal,
             "verification_status": "verified",
             "verified_output": {

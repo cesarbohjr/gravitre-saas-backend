@@ -178,8 +178,9 @@ class RecommendationQualityEngine:
         for row in rows:
             meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
             event = _PLAY_RESULT_LEARNING_EVENTS.get(str(meta.get("verification_state") or ""))
-            key = str(play_key or meta.get("play_key") or "").strip()
-            if event is None or meta.get("verified") is not True or not key or not row.get("id"):
+            key = str(meta.get("play_key") or "").strip()
+            if (event is None or meta.get("verified") is not True or not key or not row.get("id")
+                    or (play_key and play_key != key)):
                 counts["not_verified"] += 1
                 continue
             learning_id = str(uuid.uuid5(_LEARNING_ID_NAMESPACE, f"play_result:{row['id']}"))

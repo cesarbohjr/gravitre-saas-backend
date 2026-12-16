@@ -359,3 +359,57 @@ def test_existing_chat_election_requires_exact_actor_and_run():
     assert not outcome._existing_chat_election(client, event, {**committed, "conversation_id": "other"})
     query.limit.return_value.execute.return_value.data = []
     assert not outcome._existing_chat_election(client, event, committed)
+
+
+@pytest.mark.parametrize("failed_channel", ["audit", "notification", "learning"])
+def test_scheduler_recovery_resumes_missing_channel_without_callback(delivery, failed_channel):
+    from app.services.outcome_receipt_recovery import recover_outcome_receipt
+    store, calls, failed, finalize = delivery
+    store.row.update(id="run-test", org_id="org-test", workflow_id="workflow-test",
+                     completed_at="2026-12-15T00:00:00Z")
+    failed.add(failed_channel)
+    finalize()
+    failed.clear()
+    assert recover_outcome_receipt(store, org_id="org-test", run_id="run-test") == "complete"
+    assert calls == {name: 2 if name == failed_channel else 1 for name in calls}
+    assert recover_outcome_receipt(store, org_id="org-test", run_id="run-test") == "complete"
+    assert calls == {name: 2 if name == failed_channel else 1 for name in calls}
+    assert recover_outcome_receipt(store, org_id="other-org", run_id="run-test") == "skipped"
+
+
+def test_scheduler_does_not_take_elected_chat_notification(delivery):
+    from app.services.outcome_receipt_recovery import recover_outcome_receipt
+    store, calls, _, finalize = delivery
+    store.row.update(id="run-test", org_id="org-test", completed_at="2026-12-15T00:00:00Z")
+    store.row["parameters"]["verification_owns_terminal"] = True
+    finalize()
+    assert recover_outcome_receipt(store, org_id="org-test", run_id="run-test") == "pending"
+    assert calls["notification"] == 0
+    assert not store.row["parameters"]["outcome_finalized"]
+
+
+def test_scheduler_recovery_never_touches_legacy_or_unproven_completion(delivery):
+    from app.services.outcome_receipt_recovery import recover_outcome_receipt
+    store, calls, _, _ = delivery
+    store.row.update(id="run-test", org_id="org-test", completed_at="2026-12-15T00:00:00Z", status="completed")
+    assert recover_outcome_receipt(store, org_id="org-test", run_id="run-test") == "skipped"
+    store.row["parameters"].update(terminal_outcome_version=2, outcome_fanout_version=1,
+        outcome_fanout={"status": "completed"}, requires_outcome_verification=True)
+    assert recover_outcome_receipt(store, org_id="org-test", run_id="run-test") == "blocked"
+    assert not any(calls.values())
+
+
+def test_receipt_sweep_rotates_past_blocked_rows(monkeypatch):
+    from app.services import outcome_receipt_recovery as recovery
+    from unittest.mock import MagicMock
+    client = MagicMock()
+    query = client.table.return_value.select.return_value.contains.return_value.in_.return_value.lt.return_value.order.return_value
+    query.limit.return_value.execute.return_value.data = [{"id": "a", "org_id": "org"}]
+    query.gt.return_value.limit.return_value.execute.return_value.data = [{"id": "b", "org_id": "org"}]
+    recover = MagicMock(side_effect=["blocked", "complete"])
+    monkeypatch.setattr(recovery, "recover_outcome_receipt", recover)
+    sweep = recovery.OutcomeReceiptRecovery(client, batch_size=1)
+    assert sweep.run_once()["blocked"] == 1
+    assert sweep.run_once()["complete"] == 1
+    query.gt.assert_called_once_with("id", "a")
+    assert recover.call_args.kwargs == {"org_id": "org", "run_id": "b"}

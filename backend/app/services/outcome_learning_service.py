@@ -144,7 +144,20 @@ class OutcomeLearningService:
         a recorded one; mirroring after a successful insert never raises.
         """
         try:
-            (client or self._client()).table(self.TABLE).insert(payload).execute()
+            db = client or self._client()
+            if strict:
+                from app.core.durable_insert import insert_once
+
+                acknowledged, created = insert_once(db, self.TABLE, payload, identity=(
+                    "org_id", "entity_type", "entity_id", "outcome_event",
+                    "prediction_id", "recommendation_id",
+                ))
+                if not acknowledged:
+                    raise RuntimeError("Strict learning ledger insert not acknowledged")
+                if not created:
+                    return  # replay must not emit another learner/mirror signal
+            else:
+                db.table(self.TABLE).insert(payload).execute()
         except Exception as exc:
             if strict:
                 raise
