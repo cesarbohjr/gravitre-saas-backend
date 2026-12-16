@@ -84,6 +84,10 @@ class _Query:
         self.filters.append((col, ">=", val))
         return self
 
+    def lte(self, col, val):
+        self.filters.append((col, "<=", val))
+        return self
+
     def gt(self, col, val):
         self.filters.append((col, ">", val))
         return self
@@ -119,7 +123,9 @@ class _Query:
         params = []
         if self.filters:
             stmt += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(
-                self._col(c) + sql.SQL(f" {op} %s") for c, op, _ in self.filters)
+                (sql.Identifier(c) + sql.SQL(f" {op} %s::timestamptz")
+                 if c == "created_at" and op in {">=", "<="} else
+                 self._col(c) + sql.SQL(f" {op} %s")) for c, op, _ in self.filters)
             params = [str(v).lower() if isinstance(v, bool) else str(v) for _, _, v in self.filters]
         count = None
         if getattr(self, "count_mode", None) == "exact":

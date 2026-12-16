@@ -7,6 +7,7 @@ ledger store and the org learning profile are in memory.
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -305,26 +306,26 @@ async def test_legacy_ranking_cannot_consume_scoped_play_receipts(monkeypatch):
     receipt = {"learning_source": composer.VERIFIED_PLAY_RESULT_SOURCE, "governed_receipt_id": "r1",
                "verified_result_id": "v1", "measurement_environment": ENVIRONMENT,
                "measurement_environment_id": WORKSPACE}
-    rows = [{"outcome_polarity": "win", "metadata": receipt}, {"outcome_polarity": "loss", "metadata": {}}]
-
-    class Query:
-        def execute(self):
-            return type("R", (), {"data": rows})()
-
-        def __getattr__(self, name):
-            assert name in {"table", "select", "eq", "gte", "or_", "limit"}
-            return lambda *_args: self
-
+    from tests.services.test_nexus_strategy_scope_page import Query
+    clock = datetime(2026, 12, 16, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(spl, "_now", lambda: clock)
+    # The legacy path's wall clock uses real time: only its provenance predicate
+    # is under test; use a current timestamp for the ordinary feedback row.
+    common = {"org_id": ORG, "strategy_key": "play:deal-followup",
+              "segment_key": "objective:won_revenue"}
+    rows = [{**common, "id": "001", "created_at": clock.isoformat(),
+             "outcome_polarity": "win", "metadata": receipt},
+            {**common, "id": "002", "created_at": datetime.now(timezone.utc).isoformat(),
+             "outcome_polarity": "loss", "metadata": {}}]
     ledger = spl.StrategyPerformanceLedger.__new__(spl.StrategyPerformanceLedger)
-    monkeypatch.setattr(ledger, "_client", Query)
+    monkeypatch.setattr(ledger, "_client", lambda: SimpleNamespace(table=lambda _: Query(rows)))
     args = (ORG, "play:deal-followup")
     legacy = await ledger.get_strategy_stats(*args)
-    incomplete = await ledger.get_strategy_stats(*args, provenance=composer.VERIFIED_PLAY_RESULT_SOURCE,
-                                                environment=ENVIRONMENT)
-    scoped = await ledger.get_strategy_stats(*args, provenance=composer.VERIFIED_PLAY_RESULT_SOURCE,
-                                            environment=ENVIRONMENT, environment_id=WORKSPACE)
-    outside = await ledger.get_strategy_stats(*args, provenance=composer.VERIFIED_PLAY_RESULT_SOURCE,
-                                             environment=ENVIRONMENT, environment_id=OTHER_WORKSPACE)
+    scope = {"segment_key": "objective:won_revenue", "provenance": composer.VERIFIED_PLAY_RESULT_SOURCE,
+             "environment": ENVIRONMENT}
+    incomplete = await ledger.get_strategy_stats(*args, **scope)
+    scoped = await ledger.get_strategy_stats(*args, **scope, environment_id=WORKSPACE)
+    outside = await ledger.get_strategy_stats(*args, **scope, environment_id=OTHER_WORKSPACE)
     assert (legacy["wins"], legacy["losses"]) == (0, 1)
     assert incomplete["decided_samples"] == outside["decided_samples"] == 0
     assert (scoped["wins"], scoped["losses"]) == (1, 0)
@@ -416,17 +417,26 @@ async def test_verified_cohort_read_is_scoped_complete_and_deduplicates_across_c
     rows = [{"id": "001", "strategy_key": "play:a", "outcome_polarity": "win",
              "metadata": {**base, "governed_receipt_id": "r", "verified_result_id": "v"}}]
     filters = {}
+    clock = datetime(2026, 12, 16, tzinfo=timezone.utc)
+    monkeypatch.setattr(spl, "_now", lambda: clock)
+    rows[0]["created_at"] = clock.isoformat()
 
     class Query:
-        def __init__(self): self.cursor = ""; self.cap = None
+        def __init__(self): self.cursor = ""; self.cap = None; self.lower = self.upper = None
         def select(self, *_, count): assert count == "exact"; return self
         def eq(self, key, value): filters[key] = value; return self
-        def gte(self, *_): return self
+        def gte(self, key, value):
+            assert key == "created_at"; self.lower = value; return self
+        def lte(self, key, value):
+            assert key == "created_at"; self.upper = value; return self
         def order(self, *_): return self
         def gt(self, _, value): self.cursor = value; return self
         def limit(self, cap): self.cap = cap; return self
         def execute(self):
-            remaining = sorted((r for r in rows if r["id"] > self.cursor), key=lambda r: r["id"])
+            assert self.lower == (clock - timedelta(days=30)).isoformat()
+            assert self.upper == clock.isoformat()
+            remaining = sorted((r for r in rows if r["id"] > self.cursor
+                                and self.lower <= r["created_at"] <= self.upper), key=lambda r: r["id"])
             return SimpleNamespace(data=remaining[:self.cap], count=len(remaining))
 
     ledger = spl.StrategyPerformanceLedger.__new__(spl.StrategyPerformanceLedger)
@@ -443,6 +453,11 @@ async def test_verified_cohort_read_is_scoped_complete_and_deduplicates_across_c
                        "metadata->>learning_source": composer.VERIFIED_PLAY_RESULT_SOURCE,
                        "metadata->>measurement_environment": "synthetic",
                        "metadata->>measurement_environment_id": "workspace"}
+    future = {**rows[0], "id": "future", "created_at": (clock+timedelta(seconds=1)).isoformat(),
+              "metadata": {**base, "governed_receipt_id": "future-r", "verified_result_id": "future-v"}}
+    rows.append(future)
+    assert {s["strategy_key"]: s["decided_samples"] for s in await read()} == {"play:a": 1, "play:b": 0}
+    rows.pop()
     rows.append({**rows[0], "id": "002", "strategy_key": "play:b"})
     assert all(s["decided_samples"] == 0 for s in await read())
     rows[:] = [{**rows[0], "id": f"{i:05d}"} for i in range(spl.VERIFIED_COHORT_PAGE_SIZE + 1)]
@@ -477,6 +492,7 @@ async def test_incomplete_or_mutating_cohort_never_becomes_a_ranking(monkeypatch
         def select(self, *_, **_kw): return self
         def eq(self, *_): return self
         def gte(self, *_): return self
+        def lte(self, *_): return self
         def gt(self, *_): return self
         def order(self, *_): return self
         def limit(self, *_): return self

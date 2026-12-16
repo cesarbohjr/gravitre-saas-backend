@@ -240,6 +240,7 @@ def test_actual_planner_ledger_scheduler_and_saved_successor_share_workspace(set
         def select(self, *_, count): assert count == "exact"; return self
         def eq(self, k, v): self.filters[k] = v; return self
         def gte(self, *_): return self
+        def lte(self, *_): return self
         def order(self, *_): return self
         def limit(self, *_): return self
         def execute(self):

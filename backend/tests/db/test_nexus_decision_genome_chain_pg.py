@@ -77,6 +77,7 @@ class World:
                             lambda *_a, **_k: {"metrics": []})
         # The real aggregator and the real strategy ledger, on this database.
         monkeypatch.setattr(lsa, "get_supabase_client", lambda *_a, **_k: self.client)
+        monkeypatch.setattr(spl, "_now", lambda: NOW)
         monkeypatch.setattr(spl, "get_supabase_client", lambda *_a, **_k: self.client)
         monkeypatch.setattr(lsa, "get_learning_signal_aggregator", lambda *_a, **_k: lsa.LearningSignalAggregator())
         monkeypatch.setattr(spl, "get_strategy_performance_ledger", lambda *_a, **_k: spl.StrategyPerformanceLedger())
@@ -567,3 +568,21 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
         "scanned": 1, "replanned": 0
     }
     assert len(world.rows("goal_plans")) == 2
+
+
+@requires_pg
+def test_future_receipt_vote_cannot_reorder_a_current_plan(world, monkeypatch):
+    """The upper boundary is SQL-backed; a future fifth vote is not today's evidence."""
+    for i in range(MIN_SAMPLES_FOR_UCB):
+        assert world.measure(world.act(i)).verified >= 1
+    last = world.ledger()[-1]
+    later = NOW + timedelta(seconds=1)
+    world.db.execute("UPDATE strategy_performance_records SET created_at=%s WHERE id=%s",
+                     (later, last["id"]))
+    order, used, evidence = world.plan(rivals=(RIVAL_BEFORE,))
+    assert (order, used) == ([RIVAL_BEFORE, PLAY], False)
+    assert evidence[PLAY]["decidedSamples"] == MIN_SAMPLES_FOR_UCB - 1
+    monkeypatch.setattr(spl, "_now", lambda: later)
+    order, used, evidence = world.plan(rivals=(RIVAL_BEFORE,))
+    assert (order, used) == ([PLAY, RIVAL_BEFORE], True)
+    assert evidence[PLAY]["decidedSamples"] == MIN_SAMPLES_FOR_UCB

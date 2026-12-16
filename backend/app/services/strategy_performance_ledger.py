@@ -32,6 +32,10 @@ PROVIDER_STRATEGY_KEYS = ("provider:openai", "provider:anthropic", "provider:goo
 _PLAY_LEARNING_POLICY = "verified-play-ranking/v1"
 
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _ucb_score(wins: int, losses: int, total_trials: int) -> float:
     decided = wins + losses
     if decided <= 0:
@@ -147,7 +151,7 @@ class StrategyPerformanceLedger:
             "approval_required": approval_required,
             "approval_granted": approval_granted,
             "metadata": metadata or {},
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": _now().isoformat(),
         }
         try:
             self._client().table(self.TABLE).insert(row).execute()
@@ -266,7 +270,11 @@ class StrategyPerformanceLedger:
         """Load a single scoped cohort so cross-Play receipt conflicts cannot count twice."""
         if not environment or not environment_id or not segment_key.startswith("objective:"):
             return []
-        since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
+        # Pin both ends once for every page. Future-dated evidence is not yet
+        # observable at decision time, even if its receipt otherwise qualifies.
+        at = _now()
+        since = (at - timedelta(days=since_days)).isoformat()
+        until = at.isoformat()
 
         def read():
             rows = []
@@ -279,7 +287,7 @@ class StrategyPerformanceLedger:
                          .eq("metadata->>learning_source", provenance)
                          .eq("metadata->>measurement_environment", environment)
                          .eq("metadata->>measurement_environment_id", environment_id)
-                         .gte("created_at", since).order("id"))
+                         .gte("created_at", since).lte("created_at", until).order("id"))
                 if cursor is not None:
                     query = query.gt("id", cursor)
                 response = query.limit(VERIFIED_COHORT_PAGE_SIZE).execute()
