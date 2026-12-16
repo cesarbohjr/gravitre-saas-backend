@@ -125,7 +125,7 @@ git -C "$fixture" archive HEAD docs/delivery/m1-scenario-s2/fixture | tar xf - -
 helper="$work/scripts/ci/m1-targeted-crm"
 fixdir="$scratch/src/docs/delivery/m1-scenario-s2/fixture"
 python "$helper/prepare_m1_targeted_carrier.py" "$fixdir"
-for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fixture_staging_scope.py prepare_serial_driver.py verified_play_installation.py goal_submission_boundary.py fixture_history_scope.py observe_history.py admitted_readback.py rival_state.py goal_plan_anchor.py cohort_inputs.py pending_history.py; do
+for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fixture_staging_scope.py prepare_serial_driver.py verified_play_installation.py goal_submission_boundary.py fixture_history_scope.py observe_history.py admitted_readback.py rival_state.py goal_plan_anchor.py historical_goal_prompts.py cohort_inputs.py pending_history.py; do
     install -m 644 "$helper/$file" "$fixdir/$file"
 done
 # Supply immutable source identity to the driver without copying Git credentials/config.
@@ -291,7 +291,7 @@ except (ValueError, OSError):
     x={}
 if not isinstance(x,dict):
     x={}
-checks=dict(two_distinct_outcomes=type(x.get("observed_slots")) is int and x["observed_slots"]==2,
+checks=dict(four_distinct_outcomes=type(x.get("observed_slots")) is int and x["observed_slots"]==4,
             one_workspace=x.get("same_scope") is True, independent_read=x.get("exact_readback") is True)
 stages={"submit","write_preview","approval_returned","write_evidence_checked",
         "measurement_returned","receipt_readback","verified","attested_before_approval"}
@@ -299,7 +299,7 @@ status_codes={"AssertionError","KeyError","ConnectError","ConnectTimeout","ReadT
               "RemoteProtocolError","HTTPStatusError","ImportError","ModuleNotFoundError",
               "APIRuntimeError","APIError","ValidationError","RuntimeError"}
 slots=[]
-for slot in (1,2):
+for slot in (1,2,3,4):
     preapproval=(base/f"history-preapproval-{slot}.json").is_file()
     try:
         with (base/f"history-stage-{slot}").open() as marker:
@@ -350,6 +350,14 @@ handoff=dict(http_status=status if type(status) is int and 100<=status<=599 else
     audit_verdict=audit if isinstance(audit,str) and audit in {"disabled","member_no_longer_eligible","started","not_started","refused","failed"} else None,
     audit_started_count=count if type(count) is int and 0<=count<=50 else None)
 checks["historical_metric_and_period_bound"]=handoff["goal_saved"] and handoff["metric_matches"] and handoff["target_period_matches"]
+for slot in (3,4):
+    try:
+        with (base/f"history-handoff-{slot}.json").open() as marker:
+            proof=json.loads(marker.read(4096))
+    except (OSError,ValueError):
+        proof={}
+    checks[f"historical_case_{slot}_metric_and_period_bound"]=isinstance(proof,dict) and all(
+        proof.get(k) is True for k in ("goal_saved","metric_matches","target_period_matches"))
 try:
     with (base/"history-preflight-2.json").open() as marker:
         observed=json.loads(marker.read(2048))
@@ -389,10 +397,10 @@ planner=dict(exact_scope=ledger.get("exact_scope") is True,exact_coexistence=led
              comparable_rival=rival if isinstance(rival,str) and rival in allowed_rivals else None,
     **{k:ledger.get(k) is True for k in ("goal_scope_matches","original_revision_found",
         "original_revision_scope","latest_is_original")})
-checks["two_verified_results_reach_same_planner_ledger"]=planner["exact_scope"] and planner["exact_coexistence"] and planner["runtime_decided_samples"]==2
+checks["four_verified_results_reach_same_planner_ledger"]=planner["exact_scope"] and planner["exact_coexistence"] and planner["runtime_decided_samples"]==4
 checks["usable_ranking_control_exists"]=planner["comparable_rival"]=="equal_tier_rival_ranked_ahead"
 ok=all(checks.values()) and first is None and int(egress)==0 and driver_exit==0
-print(json.dumps(dict(checkout=product,tree=tree,two_case_serial_only=True,checks=checks,
+print(json.dumps(dict(checkout=product,tree=tree,four_case_historical_only=True,checks=checks,
     slots=slots,handoff=handoff,planner=planner,approval_probe_only=False,first_unproved_slot=first,diagnostic_class=exc if isinstance(exc,str) and exc in status_codes else None,
     denied_during_test=int(egress),passed=ok,ranking_not_run=True,m1_certified=False),sort_keys=True))
 sys.exit(0 if ok else 1)

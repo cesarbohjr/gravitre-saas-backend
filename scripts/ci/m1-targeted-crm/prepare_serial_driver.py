@@ -18,7 +18,7 @@ def duplicate_scope_refused(status, body):
             and detail["reasons"]==["conflicting_active_objective"])
 
 def prepare(driver, *, limit=2):
-    if type(limit) is not int or limit != 2 or driver.count(START)!=1 or driver.count(END)!=1:
+    if type(limit) is not int or limit != 4 or driver.count(START)!=1 or driver.count(END)!=1:
         raise ValueError("unexpected serial cohort source")
     boundary='        r = http.put(f"/api/plays/{key}/installation", headers=requester,'
     if driver.count(boundary)!=1:
@@ -115,11 +115,13 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                 class _HandoffCheckpoint(Exception):
                     pass
                 def _observe_submission(created,status):
-                    if slot!=2:return
+                    if slot==1:return
+                    from historical_goal_prompts import historical_goal
                     from goal_submission_boundary import checkpoint
                     from supabase import create_client
-                    proof=checkpoint(status,created,period="quarter",metric="opportunities_created")
-                    final=os.path.join(os.environ["HOME"],"history-handoff-2.json")
+                    definition=historical_goal(slot)
+                    proof=checkpoint(status,created,period=definition["period"],metric=definition["metric"])
+                    final=os.path.join(os.environ["HOME"],f"history-handoff-{slot}.json")
                     def persist():
                         temp=final+".tmp"
                         with open(temp,"w") as stream:
@@ -182,7 +184,8 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                             json={"playVersion":play_version,"operatingMode":"RECOMMEND","status":"ready"})
                         if not change.is_success:
                             raise RuntimeError("historical alternative mode transition refused")
-                    ns["STATEMENT"]="Increase opportunities next quarter"
+                    from historical_goal_prompts import historical_goal
+                    ns["STATEMENT"]=historical_goal(slot)["statement"]
                     from app.routers import plays as fixture_plays
                     from verified_play_installation import categorize_start_error
                     from fastapi import HTTPException
@@ -225,6 +228,9 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
                             os.replace(dest+".tmp",dest)
                         return result
                     fixture_goals._execute_objective=_trace_execution
+                if slot>2:
+                    from historical_goal_prompts import historical_goal
+                    ns["STATEMENT"]=historical_goal(slot)["statement"]
                 for name in ("OBJECTIVE","OBSERVED","RESEARCH","PLAN","SAFETY_EXTRA","SET_ASIDE_MARKS","ANSWER","APPROVALS","GATE"):
                     ns[name]=dict(globals().get(name) or {})
                 try:
@@ -270,7 +276,7 @@ if os.environ.get("S2_SERIAL_HISTORY") == "1":
         exact=read_exact(scoped_client,org=org,environment_id=eid,environment="staging",metric=metric,play=play_key,
                          segment=objective_segment_key(metric),strategy=play_strategy_key(play_key),
                          at=datetime.now(timezone.utc),expected=receipts)
-        exact_coexistence=len(exact)==len(receipts)==len(history)==2
+        exact_coexistence=len(exact)==len(receipts)==len(history)==4
     except ValueError:
         exact_coexistence=False
     status=rival_state(steps,play_key) if unique else "missing_or_ambiguous_selection"

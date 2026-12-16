@@ -10,7 +10,7 @@ root=Path(sys.argv[1])
 driver=root/"s2_unattended.py"
 model=root/"s2_stand_in_model.py"
 hook=root/"s2_case_p_scheduler.py"
-driver_source=serial_prepare(adapt_driver(driver.read_bytes()), limit=2)
+driver_source=serial_prepare(adapt_driver(driver.read_bytes()), limit=4)
 model_source=adapt_model(model.read_bytes(),"f08f760d66cbff077b2c3355d9a31e53828973ead9720222bd32239c8ac28091")
 scheduler=prepare(hook.read_bytes())
 old='select("id,metadata,created_at,workflow_run_id")'
@@ -43,4 +43,5 @@ scheduler=scheduler.replace('"result": "measured", **checks, "passed": all(check
 for f,t in ((driver,driver_source),(model,model_source),(hook,scheduler)):
     compile(t,str(f),"exec")
     f.write_text(t)
+
 
