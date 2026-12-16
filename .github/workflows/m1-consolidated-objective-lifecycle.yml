@@ -1,0 +1,58 @@
+name: M1 consolidated objective lifecycle
+on:
+  push:
+    branches: [qualification/m1-registered-evidence-20261213]
+    paths: ['.github/workflows/m1-consolidated-objective-lifecycle.yml']
+permissions:
+  contents: read
+env:
+  M1_CANDIDATE: '5d89743cde4398edd6c8a0ea117690b445905adc'
+  M1_TREE: '4a4af046abafce356d1c2126837a6c57f262ee64'
+  APP_ENV: test
+  ENVIRONMENT: test
+jobs:
+  objective-lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify pin
+        run: |
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+      - name: Install offline test dependencies
+        run: |
+          python -m pip install -r backend/requirements.txt pytest==8.4.2
+      - name: Focused objective lifecycle evidence
+        working-directory: backend
+        run: |
+          mkdir -p ../evidence
+          set +e
+          python -m pytest -o addopts= -q --tb=short tests/services/test_m1_consolidated_objective_lifecycle.py tests/services/test_m1_dated_receipt_pace.py tests/services/test_objective_verified_pace.py --junitxml=../evidence/lifecycle.xml > ../evidence/lifecycle.log 2>&1
+          status=$?
+          cat ../evidence/lifecycle.log
+          python - "$status" <<'PY'
+          import json, os, sys, pathlib, xml.etree.ElementTree as ET
+          root=pathlib.Path("../evidence")
+          report=root/"lifecycle.xml"
+          cases=list(ET.parse(report).iter("testcase")) if report.exists() else []
+          required={"test_one_agreed_crm_objective_learns_replans_completes_without_duplicate_credit","test_fixture_exact_count_reflects_filtered_inventory_before_limit"}
+          names={c.get("name") for c in cases}
+          nonpassing=[c.get("name") for c in cases if any(c.find(k) is not None for k in ("failure","error","skipped"))]
+          passed=sys.argv[1]=="0" and required.issubset(names) and not nonpassing
+          verdict={"candidate":os.environ["M1_CANDIDATE"],"tree":os.environ["M1_TREE"],"tests":len(cases),"nonpassing":nonpassing,"missing_required":sorted(required-names),"passed":passed,"m1_certified":False,"fixture_provider":True}
+          (root/"verdict.json").write_text(json.dumps(verdict,indent=2))
+          print(json.dumps(verdict))
+          raise SystemExit(not passed)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m1-consolidated-objective-lifecycle
+          path: evidence/
