@@ -38,7 +38,34 @@ jobs:
           git rev-parse HEAD > migration-evidence/commit.txt
           git rev-parse HEAD^{tree} > migration-evidence/tree.txt
           git ls-tree -r HEAD -- supabase/migrations > migration-evidence/migration-inventory.txt
-          test "$(grep -c '\.sql$' migration-evidence/migration-inventory.txt)" = 357
+          git ls-tree --name-only HEAD -- supabase/migrations/ > migration-evidence/active-migration-inventory.txt
+          test "$(grep -c '\.sql
+          state="$RUNNER_TEMP/m1-replay-handoff"
+          cleanup() {
+            if [[ -s "$state" ]]; then
+              d=$(cat "$state")
+              if [[ "$d" =~ ^/tmp/msp-qualification\.[[:alnum:]]+$ ]]; then
+                (cd "$d/stack" && "$d/bin/supabase" stop --no-backup >/dev/null 2>&1) || true
+                rm -rf -- "$d"
+              fi
+            fi
+          }
+          trap cleanup EXIT
+          env -i PATH="$PATH" HOME="$HOME" DOCKER_HOST="${DOCKER_HOST:?}" \
+            GITHUB_SHA="$GITHUB_SHA" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            MSP_QUALIFICATION_CANDIDATE="$M1_CANDIDATE" MSP_QUALIFICATION_TREE="$M1_TREE" \
+            MSP_BOOTSTRAP_ONLY=1 MSP_BOOTSTRAP_STATE="$state" \
+            bash scripts/ci/qualify-msp-first-client.sh 2>&1 | tee migration-evidence/replay.log
+          test -s "$state"
+          grep -Fx 'PostgreSQL major=17 source=357 installed=357 missing=0 extra=0 source_duplicates=0 ledger_duplicates=0' migration-evidence/replay.log
+          grep -Fx 'Bootstrap verified; disposable stack handed to the caller' migration-evidence/replay.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m1-reconciled-84cf95c-migration-replay
+          path: migration-evidence
+          if-no-files-found: error
+ migration-evidence/active-migration-inventory.txt)" = 357
           state="$RUNNER_TEMP/m1-replay-handoff"
           cleanup() {
             if [[ -s "$state" ]]; then
