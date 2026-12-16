@@ -1,4 +1,4 @@
-name: M1 isolated source census regression
+name: M1 governed financial attribution regression
 on:
   push:
     branches: ['checkpoint/m1-unified-focused-qa-20261216']
@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      M1_CANDIDATE: 987adb5ea1ce29f2a9ad7afbe2a303ad64a60e20
-      M1_TREE: ecfbf43f9a77f5a2c233ea1f0a295bb958ce4508
+      M1_CANDIDATE: e52c563facbce869e1f68bf9544cefb9952fbc69
+      M1_TREE: 84e92ed845ae4a14920a188468664e49e8d59a35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -28,13 +28,13 @@ jobs:
           test "$(git -C candidate rev-parse HEAD^{tree})" = "$M1_TREE"
           python -m venv "$RUNNER_TEMP/revenue-env"
           "$RUNNER_TEMP/revenue-env/bin/pip" install -q -r candidate/backend/requirements-dev.txt 'livekit==1.2.0'
-      - name: Execute source research contract regressions without network
+      - name: Execute governed financial attribution regressions without network
         working-directory: candidate/backend
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/revenue-out"
           rc=0
-          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/revenue-out" PATH="$RUNNER_TEMP/revenue-env/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/revenue-env/bin/python" -m pytest -o addopts= -p no:cacheprovider -q --tb=short --junitxml="$RUNNER_TEMP/revenue-out/result.xml" tests/services/test_objective_governed_research.py tests/services/test_objective_research_evidence.py tests/services/test_objective_research_confirmation.py tests/services/test_objective_research_lifecycle.py tests/services/test_objective_research_continuation.py >"$RUNNER_TEMP/revenue-private.log" 2>&1 || rc=$?
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/revenue-out" PATH="$RUNNER_TEMP/revenue-env/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/revenue-env/bin/python" -m pytest -o addopts= -p no:cacheprovider -q --tb=short --junitxml="$RUNNER_TEMP/revenue-out/result.xml" tests/services/test_m1_dated_receipt_pace.py tests/services/test_objective_performance_intelligence.py >"$RUNNER_TEMP/revenue-private.log" 2>&1 || rc=$?
           echo "$rc" > "$RUNNER_TEMP/revenue-exit"
       - name: Export exact results without private logs
         if: always()
@@ -46,7 +46,7 @@ jobs:
           cases=list(ET.parse(f).iter("testcase")) if f.exists() else []
           bad=[c.get("name") for c in cases if any(c.find(k) is not None for k in ("error","failure","skipped"))]
           classes={c.get("classname","").split(".")[-2] if c.get("classname","").split(".")[-1].endswith("Tests") else c.get("classname","").split(".")[-1] for c in cases}
-          expected={"test_objective_governed_research","test_objective_research_evidence","test_objective_research_confirmation","test_objective_research_lifecycle","test_objective_research_continuation"}
+          expected={"test_m1_dated_receipt_pace","test_objective_performance_intelligence"}
           modules={m for m in expected if any(m in c.get("classname","").split(".") for c in cases)}
           rc=(t/"revenue-exit").read_text().strip() if (t/"revenue-exit").exists() else None
           passed=rc=="0" and bool(cases) and not bad and modules==expected
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: m1-revenue-census-regression
+          name: m1-financial-attribution-regression
           path: ${{ runner.temp }}/revenue-result.json
           if-no-files-found: error
           retention-days: 7
