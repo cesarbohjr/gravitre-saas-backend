@@ -22,6 +22,14 @@ fixture="$work/fixture"
 phase=product_identity
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
 test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
+phase=carrier_static_preflight
+# Fail before allocating containers or installing Python dependencies. A static
+# pass is necessary, never sufficient for signed-in acceptance.
+python "$work/scripts/ci/m1-targeted-crm/check_s2_candidate.py" "$candidate" \
+    --commit "$M1_CANDIDATE" --tree "$M1_TREE" --out "$out/preflight.json" || {
+        cp "$out/preflight.json" "$out/result.json" 2>/dev/null || true
+        exit 1
+    }
 phase=fixture_identity
 test "$(git -C "$fixture" rev-parse HEAD)" = "${S2_FIXTURE:?}"
 test "$(git -C "$fixture" rev-parse HEAD:docs/delivery/m1-scenario-s2/fixture)" = 0ab00e85a3abe596865c048dcb04236a0232cc90
