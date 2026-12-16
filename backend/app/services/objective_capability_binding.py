@@ -11,6 +11,8 @@ import re
 from typing import Any
 from uuid import UUID
 
+from postgrest.exceptions import APIError
+
 from app.connectors.freshservice_webhooks import STATUS_NAMES
 from app.connectors.repository import ACTIVE_CONNECTOR_STATUSES, get_connector
 from app.services.approval_action_binding import digest_plan_args
@@ -220,12 +222,19 @@ def persist_confirmed_binding(
                                 or binding.target_status != selected.target_status):
         raise CapabilityBindingRequired("Verified input does not match the confirmation")
     selection = digest_plan_args({"version": 1, "scope": asdict(scope), "selected": asdict(selected)})
-    result = client.rpc("confirm_objective_capability_binding", {
-        "p_org": scope.org_id, "p_actor": scope.actor_id, "p_env": scope.environment_id,
-        "p_env_name": scope.environment_name, "p_objective": scope.objective_id, "p_expected": scope.revision_id,
-        "p_connector": selected.connector_id, "p_selection": selection,
-        "p_binding": binding.seal() if binding is not None else None,
-    }).execute().data
+    try:
+        result = client.rpc("confirm_objective_capability_binding", {
+            "p_org": scope.org_id, "p_actor": scope.actor_id, "p_env": scope.environment_id,
+            "p_env_name": scope.environment_name, "p_objective": scope.objective_id, "p_expected": scope.revision_id,
+            "p_connector": selected.connector_id, "p_selection": selection,
+            "p_binding": binding.seal() if binding is not None else None,
+        }).execute().data
+    except APIError as exc:
+        # A concurrent replan may win the same predecessor's successor slot.
+        # Do not claim a binding was saved or retry against a different revision.
+        if exc.code == "23505" and "goal_plans_one_revision_successor" in str(exc):
+            return None
+        raise
     if not isinstance(result, dict) or result.get("status") not in {"prepared", "replayed"}:
         return None
     try:

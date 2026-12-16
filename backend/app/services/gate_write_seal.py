@@ -27,6 +27,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.safe_dict import safe_normalize_stored_dict
+
 GATE_SEALS_KEY = "gate_sealed_writes"
 # Keys that choose which connected provider runs the write, not what is written. The
 # approver approves the record and values; routing stays inside the org's own bindings.
@@ -152,7 +154,10 @@ def seal_gate_writes(client: Any, run_id: str, parameters: dict[str, Any], gate:
     from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
     from app.workflows.repository import merge_run_parameters
 
-    scope = dict(parameters.get(APPROVAL_SCOPE_KEY) or {})
+    raw_scope = parameters.get(APPROVAL_SCOPE_KEY)
+    if raw_scope is not None and not isinstance(raw_scope, dict):
+        raise ValueError("Approval scope must be a stored object")
+    scope = safe_normalize_stored_dict(parameters, key=APPROVAL_SCOPE_KEY)
     kept = [s for s in (scope.get(GATE_SEALS_KEY) or []) if isinstance(s, dict)
             and s.get("node_id") not in {w["node_id"] for w in writes}]
     scope[GATE_SEALS_KEY] = kept + [{**w, "gate_node_id": gate} for w in writes]

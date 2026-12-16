@@ -250,3 +250,13 @@ def test_without_a_running_attempt_or_an_unwritable_decision_row_nothing_is_admi
 
     broken = type("C", (), {"table": lambda _self, _t: Broken([_decision_row(), _write_row()])})()
     assert not gate_seal_is_current(broken, "o", "r", _SEAL)
+
+
+def test_malformed_approval_scope_cannot_be_replaced_by_new_seals():
+    from unittest.mock import MagicMock
+    from app.services.gate_write_seal import seal_gate_writes
+    from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
+    client = MagicMock()
+    with pytest.raises(ValueError, match="Approval scope"):
+        seal_gate_writes(client, "run", {APPROVAL_SCOPE_KEY: ["malformed"]}, "gate", [])
+    client.table.assert_not_called()

@@ -930,9 +930,13 @@ async def _execute_objective(
             raise HTTPException(status_code=409, detail="Objective continuation revision changed")
         member = (user, org, current_role)
     selected = body.revision_id if body else None
+    expected_revision = plan.get("id")
+    expected_status = goal.get("status")
+    if expected_status not in {"draft", "active"}:
+        raise HTTPException(status_code=409, detail="Objective is not active or draft")
     prepared = (plan.get("estimated_impact") or {}).get("bindingDispatchable") is False
-    if selected is not None and (not prepared or selected != plan.get("id")):
-        raise HTTPException(status_code=409, detail="Prepared Objective revision changed")
+    if selected is not None and selected != expected_revision:
+        raise HTTPException(status_code=409, detail="Prepared Objective revision changed" if prepared else "Objective revision changed")
     if prepared and selected is None:
         return {"objectiveId": objective_id, "started": [], "steps": [{
             "state": "clarification_required",
@@ -969,6 +973,17 @@ async def _execute_objective(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     for idx, (request, claim) in enumerate(zip(runnable, claims, strict=True)):
         try:
+            # A long-running sibling or preflight may have allowed a replan,
+            # workspace replacement or pause. Never start another Play based
+            # on the superseded strategic decision. Already accepted runs
+            # keep their canonical workflow receipts and approval authority.
+            current = load_objective(client, org, objective_id)
+            if (not current or (current.get("plan") or {}).get("id") != expected_revision
+                    or current.get("status") != expected_status
+                    or objective_environment_id(client, org, environment_name, current) != environment_id):
+                for later in runnable[idx:]:
+                    later.update(state="not_started", reason="Objective revision or workspace changed; review the current plan")
+                break
             result = await _run_play(
                 request["playKey"],
                 RunPlayRequest(
@@ -1030,8 +1045,8 @@ async def _execute_objective(
     # Do not mark an objective active merely because execution was requested.
     # A fully blocked or rejected plan has not started any governed workflow.
     # Its objective status must not claim otherwise; return the actual reasons.
-    if started:
-        client.table("goals").update({"status": "active"}).eq("id", objective_id).eq("org_id", org).execute()
+    if started and expected_status == "draft":
+        client.table("goals").update({"status": "active"}).eq("id", objective_id).eq("org_id", org).eq("status", "draft").execute()
     return {"objectiveId": objective_id, "started": started, "steps": requests}
 
 

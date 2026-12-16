@@ -162,3 +162,16 @@ def test_route_uses_authenticated_org_and_rejects_invalid_cursor(monkeypatch, sc
     with pytest.raises(HTTPException) as denied:
         goals.get_strategic_portfolio(({}, "org", "member"), "synthetic", None, after="not-a-uuid")
     assert denied.value.status_code == 422
+
+
+def test_shared_provider_scenario_and_prepared_input_hold(scoped):
+    one, two, three = goal(1), goal(2), goal(3)
+    for item in (one, two):
+        item["plan"]["estimated_impact"]["scenarioIntelligence"] = {
+            "providerOutages": [{"provider": "crm", "allPrimaryPathsLost": True}], "untestedProviders": []}
+    three["plan"]["estimated_impact"]["bindingDispatchable"] = False
+    result = portfolio.strategic_portfolio(Store([one, two, three]), "org", "synthetic")
+    assert result["sharedCriticalProviderScenarios"] == [{"provider": "crm", "objectiveIds": [uid(1), uid(2)]}]
+    held = result["objectives"][2]
+    assert held["confirmedInputsHeld"] and held["nextReview"] == "review_confirmed_execution_inputs"
+    assert held["readyPrimaryPlays"] == []

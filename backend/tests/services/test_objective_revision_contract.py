@@ -114,3 +114,67 @@ def test_concurrent_replan_collision_cannot_claim_another_writers_revision():
     store.table.return_value.insert.return_value.execute.side_effect = APIError({"code": "23505", "message": "duplicate"})
     assert composer._save_plan(store, "org", GOAL, _brief(), revision=4, reason="scheduled",
                                predecessor=CURRENT) is None
+
+
+@pytest.mark.asyncio
+async def test_execution_pins_normal_revision_and_stops_siblings_on_replan(monkeypatch):
+    from app.routers import goals, plays
+    from app.services import objective_execution_scope as scope
+
+    goal = {**_goal(), "status": "active"}
+    requests = [{"playKey": key, "installationId": key, "state": "runnable", "capabilityVendors": {}}
+                for key in ("first", "second")]
+    calls = []
+    monkeypatch.setattr(goals, "shared_service_client", lambda *_: object())
+    monkeypatch.setattr(composer, "load_objective", lambda *_: goal)
+    monkeypatch.setattr(scope, "objective_environment_id", lambda *_: "workspace")
+    monkeypatch.setattr(composer, "org_context", lambda *_a, **_k: {"playInstallations": {}})
+    monkeypatch.setattr(composer, "execution_requests", lambda *_: requests)
+    monkeypatch.setattr(scope, "objective_claims", lambda **_: [object(), object()])
+
+    async def run_play(key, *_a, **_k):
+        calls.append(key)
+        goal["plan"] = {**goal["plan"], "id": NEW}
+        return {"playRunId": "accepted", "status": "awaiting_approval",
+                "executionAuthority": "canonical_workflow_runtime", "workflowRuns": [{"runId": "canonical"}]}
+
+    monkeypatch.setattr(plays, "_run_play", run_play)
+    result = await goals._execute_objective(GOAL, ({"user_id": "member"}, "org", "member"), "synthetic",
+                                            None, None, None, goals.ObjectiveExecuteRequest(revisionId=CURRENT))
+    assert calls == ["first"]
+    assert result["started"] == ["first"]
+    assert [s["state"] for s in result["steps"]] == ["started", "not_started"]
+    assert result["steps"][0]["runStatus"] == "awaiting_approval"
+    assert "revision or workspace changed" in result["steps"][1]["reason"]
+
+
+@pytest.mark.asyncio
+async def test_stale_normal_revision_refused_before_dispatch(monkeypatch):
+    from app.routers import goals
+    from app.services import objective_execution_scope as scope
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(goals, "shared_service_client", lambda *_: object())
+    monkeypatch.setattr(composer, "load_objective", lambda *_: {**_goal(), "status": "active"})
+    monkeypatch.setattr(scope, "objective_environment_id", lambda *_: "workspace")
+    monkeypatch.setattr(composer, "org_context", lambda *_a, **_k: pytest.fail("Stale revision reached Play bindings"))
+    with pytest.raises(HTTPException) as denied:
+        await goals._execute_objective(GOAL, ({"user_id": "member"}, "org", "member"), "synthetic",
+                                       None, None, None, goals.ObjectiveExecuteRequest(revisionId=NEW))
+    assert denied.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["paused", "completed", "cancelled"])
+async def test_inactive_objective_cannot_dispatch(state, monkeypatch):
+    from app.routers import goals
+    from app.services import objective_execution_scope as scope
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(goals, "shared_service_client", lambda *_: object())
+    monkeypatch.setattr(composer, "load_objective", lambda *_: {**_goal(), "status": state})
+    monkeypatch.setattr(scope, "objective_environment_id", lambda *_: "workspace")
+    monkeypatch.setattr(composer, "org_context", lambda *_a, **_k: pytest.fail("Inactive goal reached Play bindings"))
+    with pytest.raises(HTTPException) as denied:
+        await goals._execute_objective(GOAL, ({"user_id": "member"}, "org", "member"), "synthetic", None, None, None, None)
+    assert denied.value.status_code == 409

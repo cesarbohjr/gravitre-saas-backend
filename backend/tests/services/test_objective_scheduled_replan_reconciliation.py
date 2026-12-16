@@ -318,3 +318,30 @@ def test_loss_only_evidence_can_adjust_order_without_claiming_unknown_progress_a
     assert plan["estimated_impact"]["verifiedProgress"]["current"] is None
     assert [s["playKey"] for s in plan["proposed_steps"]] == ["b", "a"]
     assert c.replan_due_objectives(db, settings=settings, org_id=ORG, now=NOW)["replanned"] == 0
+
+
+@pytest.mark.parametrize("metadata", [
+    {"bindingDispatchable": False}, {"capabilityInputBinding": {"version": 1}}, {"bindingParentId": FIRST},
+])
+def test_scheduler_preserves_confirmed_execution_inputs(setup, monkeypatch, metadata):
+    db, _, calls = setup
+    db.goal["plan"]["estimated_impact"].update(metadata, planned_at="2020-01-01T00:00:00+00:00")
+    monkeypatch.setattr(c, "objective_progress", lambda *_: pytest.fail("do not measure a held revision on this scheduler path"))
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW) == {"scanned": 1, "replanned": 0}
+    assert not calls and not db.inserts
+    assert c.replan_objective(db, ORG, GOAL, environment_name="synthetic",
+                              require_workspace_binding=True, force=True) is None
+
+
+def test_scenario_change_is_recorded_on_ordinary_replan(setup, monkeypatch):
+    db, _, _ = setup
+    db.goal["plan"]["estimated_impact"]["scenarioIntelligence"] = {"providerOutages": []}
+    planner = c.plan_objective
+    def changed(*args, **kwargs):
+        brief = planner(*args, **kwargs)
+        brief["plan"]["scenarioIntelligence"] = {"providerOutages": [{"provider": "crm", "allPrimaryPathsLost": True}]}
+        return brief
+    monkeypatch.setattr(c, "plan_objective", changed)
+    result = c.replan_objective(db, ORG, GOAL, environment_name="synthetic")
+    assert {"change": "scenario_exposure"} in result["changes"]
+    assert db.goal["plan"]["estimated_impact"]["scenarioIntelligence"] == result["plan"]["scenarioIntelligence"]

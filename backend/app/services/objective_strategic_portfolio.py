@@ -8,7 +8,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from app.services.objective_capability_composer import GOAL_CATEGORY, _revision_id, load_objective
+from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.objective_capability_composer import GOAL_CATEGORY, _holds_confirmed_inputs, _revision_id, load_objective
 from app.services.objective_execution_scope import active_environment_id, objective_environment_id
 
 
@@ -36,8 +37,14 @@ def _objective_entry(goal: dict[str, Any]) -> dict[str, Any]:
                 and direction in {"increase", "decrease"}
                 and remaining == max(0, target_value-current if direction == "increase" else current-target_value))
     ready = [s["playKey"] for s in steps if s.get("status") == "ready" and s.get("movesPrimary")]
+    prepared = _holds_confirmed_inputs(plan)
+    scenario = safe_normalize_stored_dict(impact.get("scenarioIntelligence"))
+    outages = scenario.get("providerOutages")
+    assessed = isinstance(outages, list) and all(isinstance(c, dict) and isinstance(c.get("provider"), str) for c in outages)
     if review_only or not contract.get("definitionConfirmed"):
         next_review = "confirm_definition_or_scope"
+    elif prepared:
+        next_review = "review_confirmed_execution_inputs"
     elif verified and remaining == 0:
         next_review = "target_met_at_last_planning"
     elif not ready:
@@ -56,7 +63,12 @@ def _objective_entry(goal: dict[str, Any]) -> dict[str, Any]:
         "definitionConfirmed": bool(contract.get("definitionConfirmed")), "reviewOnly": review_only,
         "planningObservation": {"current": current, "remaining": remaining,
                                 "plannedAt": impact.get("planned_at")} if verified else None,
-        "readyPrimaryPlays": [] if review_only else ready,
+        "readyPrimaryPlays": [] if review_only or prepared else ready,
+        "confirmedInputsHeld": prepared,
+        "scenarioAssessment": {
+            "plannedAt": impact.get("planned_at"), "status": "partial" if scenario.get("untestedProviders") else "assessed",
+            "criticalProviders": sorted({c["provider"] for c in outages if c.get("allPrimaryPathsLost") is True}),
+        } if assessed and not review_only else None,
         "requiresApproval": any(a.get("approval") == "always" for a in plan.get("approval_gates") or []),
         "nextReview": next_review,
     }
@@ -101,6 +113,7 @@ def strategic_portfolio(client: Any, org_id: str, environment_name: str, *,
     rows = query.order("id").limit(limit + 1).execute().data or []
     entries = []
     shared: dict[str, list[str]] = {}
+    critical: dict[str, list[str]] = {}
     for row in rows[:limit]:
         goal = load_objective(client, org_id, str(row["id"]))
         if (not goal or goal.get("org_id") != org_id or goal.get("status") != "active"
@@ -112,6 +125,8 @@ def strategic_portfolio(client: Any, org_id: str, environment_name: str, *,
         if entry["definitionConfirmed"]:
             for play in set(entry["readyPrimaryPlays"]):
                 shared.setdefault(play, []).append(entry["objectiveId"])
+            for vendor in (entry["scenarioAssessment"] or {}).get("criticalProviders", []):
+                critical.setdefault(vendor, []).append(entry["objectiveId"])
     if active_environment_id(client, org_id, environment_name) != workspace:
         raise PortfolioUnavailable()
     # A goal may be on different pages; don't imply the page is an exhaustive portfolio.
@@ -122,6 +137,8 @@ def strategic_portfolio(client: Any, org_id: str, environment_name: str, *,
         "coordinationCandidates": [{"playKey": key, "objectiveIds": ids}
                                    for key, ids in sorted(shared.items()) if len(ids) > 1],
         "alignmentConflicts": _alignment_conflicts(entries),
+        "sharedCriticalProviderScenarios": [{"provider": vendor, "objectiveIds": ids}
+                                           for vendor, ids in sorted(critical.items()) if len(ids) > 1],
         "decisionAuthority": "review_only",
         "scope": "current_page",
         "limitations": "Saved planning observations are not live metrics. Targets of different metrics are not additive. Shared Plays do not authorize combined execution or duplicate credit.",

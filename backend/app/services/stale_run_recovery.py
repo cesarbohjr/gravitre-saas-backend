@@ -38,6 +38,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.core.logging import get_logger
+from app.core.safe_dict import safe_normalize_stored_dict
 from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
 
 logger = get_logger(__name__)
@@ -353,7 +354,7 @@ def _reconcile_from_recovery_context(run: dict[str, Any], step: dict[str, Any], 
             invoke_action=str(receipt.get("invoke_action") or ""),
             # The approved measurement source is receipt provenance, never a provider argument: it is not a
             # sealed value to read back (A9, #638 7683610046).
-            args={k: v for k, v in dict(receipt.get("original_args") or {}).items() if k not in (RECEIPT_SOURCE_ARG, "_gravitre_recovery_environment")},
+            args={k: v for k, v in safe_normalize_stored_dict(receipt, key="original_args").items() if k not in (RECEIPT_SOURCE_ARG, "_gravitre_recovery_environment")},
             confirm_sealed_values=True,
             # A create found by natural key must have been made at or after this write's dispatch commit.
             created_not_before=receipt.get("dispatch_committed_at"),
@@ -433,7 +434,7 @@ def _settle_committed_write(client: Any, run: dict[str, Any], steps: list[dict[s
         if len(settled) != 1:
             return _Settlement("flag", "no_committed_write_receipt_for_step")
         receipt = settled[0]
-        evidence = dict(((receipt.get("result") or {}).get("data") or {}).get("reconciliation") or {})
+        evidence = safe_normalize_stored_dict(safe_normalize_stored_dict(safe_normalize_stored_dict(receipt, key="result"), key="data"), key="reconciliation")
         return _complete_and_continue(client, run, step, receipt, evidence, now, settings)
     receipt = open_receipts[0]
     if settings is None:
@@ -476,7 +477,7 @@ def _settle_committed_write(client: Any, run: dict[str, Any], steps: list[dict[s
             return _Settlement("flag", f"settlement_{verdict}")
         # A concurrent winner's durable evidence, not this worker's local read,
         # is what may be replayed into the workflow step.
-        evidence = dict(((current.get("result") or {}).get("data") or {}).get("reconciliation") or {})
+        evidence = safe_normalize_stored_dict(safe_normalize_stored_dict(safe_normalize_stored_dict(current, key="result"), key="data"), key="reconciliation")
         if not _valid_settlement_evidence(evidence, action):
             return _Settlement("flag", "settled_receipt_evidence_incomplete")
     _record_recovered_create(client, org_id, receipt, recon)
@@ -553,7 +554,7 @@ def _complete_and_continue(client: Any, run: dict[str, Any], step: dict[str, Any
     # sealed receipt, so the Play result's source records and outcome recipes re-read the record the write named.
     from app.services.connector_output_refs import _param_record_ids
 
-    sealed = {k: v for k, v in dict(receipt.get("original_args") or {}).items()
+    sealed = {k: v for k, v in safe_normalize_stored_dict(receipt, key="original_args").items()
               if k not in (RECEIPT_SOURCE_ARG, "connector_id")}
     ids = _param_record_ids(sealed)
     if ids:

@@ -1021,6 +1021,9 @@ def plan_objective(
             plan = recommend_plan(contract, resources)
     else:
         plan = recommend_plan(contract, resources)
+    from app.services.objective_scenario_intelligence import evaluate_scenarios
+
+    plan["scenarioIntelligence"] = evaluate_scenarios(client, org_id, contract, context=context, resources=resources)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
     return {
         "_context": context,
@@ -1364,6 +1367,8 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
             "feasibility": brief.get("feasibility"),
             "unlocks": plan.get("unlocks") or [],
             "strategyComparison": strategy_comparison(plan),
+            **({"scenarioIntelligence": plan["scenarioIntelligence"]}
+               if "scenarioIntelligence" in plan else {}),
             "revision": revision,
             **({"environmentId": brief["contract"]["environmentId"]}
                if (brief.get("contract") or {}).get("environmentId") else {}),
@@ -1509,6 +1514,13 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     }
 
 
+def _holds_confirmed_inputs(plan: Any) -> bool:
+    """A scheduled optimization must not discard member-confirmed input authority."""
+    impact = safe_normalize_stored_dict(safe_normalize_stored_dict(plan).get("estimated_impact"))
+    return (impact.get("bindingDispatchable") is False
+            or "capabilityInputBinding" in impact or "bindingParentId" in impact)
+
+
 def replan_objective(
     client: Any,
     org_id: str,
@@ -1535,6 +1547,8 @@ def replan_objective(
         if goal.get("status") != "active" or (goal.get("success_metrics") or {}).get("promotion"):
             return None
         if not objective_environment_id(client, org_id, environment_name, goal):
+            return None
+        if _holds_confirmed_inputs(goal.get("plan")):
             return None
     if bound_environment:
         from app.services.objective_execution_scope import active_environment_id
@@ -1620,6 +1634,10 @@ def replan_objective(
             if before_steps[key].get(field) != after_steps[key].get(field):
                 changes.append({"playKey": key, "change": field,
                                 "before": before_steps[key].get(field), "after": after_steps[key].get(field)})
+    previous_scenarios = previous_impact.get("scenarioIntelligence")
+    new_scenarios = (brief.get("plan") or {}).get("scenarioIntelligence")
+    if isinstance(previous_scenarios, dict) and isinstance(new_scenarios, dict) and previous_scenarios != new_scenarios:
+        changes.append({"change": "scenario_exposure"})
     if reason == "verified_strategy_change" and not any(change["change"] == "ranking" for change in changes):
         return None
     revision_id = predecessor
@@ -1630,6 +1648,7 @@ def replan_objective(
             latest = load_objective(client, org_id, objective_id)
             if (not latest or latest.get("status") != "active"
                     or _revision_id(latest.get("plan")) != predecessor
+                    or _holds_confirmed_inputs(latest.get("plan"))
                     or latest.get("success_metrics") != goal.get("success_metrics")):
                 return None
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
@@ -1740,7 +1759,7 @@ def replan_due_objectives(
                 continue
             plan = current.get("plan") or {}
             revision_id = _revision_id(plan)
-            if not revision_id:
+            if not revision_id or _holds_confirmed_inputs(plan):
                 continue
             impact = plan.get("estimated_impact") or {}
             try:
