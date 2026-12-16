@@ -1,0 +1,103 @@
+name: M1 common candidate code health
+on:
+  push:
+    branches: [qualification/m1-registered-evidence-20261213]
+    paths: ['.github/workflows/m1-common-code-health.yml']
+permissions:
+  contents: read
+concurrency:
+  group: m1-common-code-health
+  cancel-in-progress: false
+env:
+  M1_CANDIDATE: dadb0d732d244d9a6093fd06b2b4d123232f4e4f
+  M1_TREE: 0462b1847cba82f8b0cada8d850f13a449322f89
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install locked packages on the pinned product
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          pnpm --dir apps/web install --frozen-lockfile
+      - name: Run existing Front regression and source guards
+        run: |
+          set -euo pipefail
+          pnpm --dir apps/web test
+          node scripts/check-chat-surface-drift.mjs
+          node scripts/check-user-facing-status-leak.mjs
+          node scripts/check-intelligence-customer-surface.mjs
+          node scripts/cognitive-regression-suite.mjs
+      - name: Lint, typecheck and build
+        run: |
+          set -euo pipefail
+          pnpm --dir apps/web lint
+          pnpm --dir apps/web typecheck
+          pnpm --dir apps/web build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+          FASTAPI_BASE_URL: http://127.0.0.1:8000
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Check the tree and install the existing development requirements
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          test -x "$(pg_config --bindir)/initdb"
+          python -m venv "$RUNNER_TEMP/m1-health"
+          "$RUNNER_TEMP/m1-health/bin/pip" install --no-cache-dir --no-compile -r backend/requirements-dev.txt
+      - name: Run backend regression with external egress disabled
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          status=0
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i \
+            HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/m1-health/bin:/usr/bin:/bin" \
+            PYTHONPATH=. APP_ENV=dev GRAVITRE_PG_BIN="$(pg_config --bindir)" \
+            "$RUNNER_TEMP/m1-health/bin/python" -m pytest -q --junitxml="$RUNNER_TEMP/private-m1-health.xml" \
+            >"$RUNNER_TEMP/private-m1-health.log" 2>&1 || status=$?
+          python - "$status" <<'PY'
+          import json, os, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          xml = root / "private-m1-health.xml"
+          cases = list(ET.parse(xml).iter("testcase")) if xml.exists() else []
+          errors = [{"class": case.get("classname"), "test": case.get("name")}
+                    for case in cases if any(case.find(kind) is not None for kind in ("failure", "error"))]
+          result = {"checkout": os.environ["M1_CANDIDATE"], "tree": os.environ["M1_TREE"], "test_count": len(cases),
+                    "skips": sum(case.find("skipped") is not None for case in cases),
+                    "failures": errors, "exit": int(sys.argv[1]), "m1_certified": False}
+          (root / "m1-code-health.json").write_text(json.dumps(result))
+          print(json.dumps(result))
+          raise SystemExit(0 if cases and not errors and sys.argv[1]=="0" else 1)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-backend-code-health
+          path: ${{ runner.temp }}/m1-code-health.json
+          if-no-files-found: ignore
+          retention-days: 7
