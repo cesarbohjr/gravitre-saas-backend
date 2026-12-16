@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      M1_CANDIDATE: f634cf336317a240f344fe972473a707612bb90d
-      M1_TREE: 62e610403826d81509b882befa70fbcec7d92bfd
+      M1_CANDIDATE: b7b538e18f6581844d57461ee20640488d9c08b5
+      M1_TREE: 3888d4647dde127d2ba8f415aecc663c86d34b2c
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -39,6 +39,7 @@ jobs:
             "$RUNNER_TEMP/nexus-venv/bin/python" -m pytest -q --junitxml="$RUNNER_TEMP/nexus-junit.xml" \
             tests/services/test_nexus_objective_learning_spine.py \
             tests/db/test_nexus_decision_genome_chain_pg.py \
+            tests/services/test_objective_approved_research.py \
             tests/services/test_objective_revision_contract.py \
             tests/db/test_objective_actioned_observed_recommendation_pg.py \
             tests/services/test_scheduled_attribution_handoff.py \

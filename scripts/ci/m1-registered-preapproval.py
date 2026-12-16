@@ -110,6 +110,7 @@ def approve_research_run(http, *, requester, reviewer, pending, plan, source_sta
     allowed = http.post(f"{run_url}/approve", headers=reviewer, json={})
     result["run_approval_http"] = allowed.status_code
     result["separate_approver_approved"] = allowed.is_success
+    result["_approved_research_evidence"] = (allowed.json().get("objectiveResearch") or {}) if allowed.is_success else {}
     details = http.get(run_url, headers=reviewer)
     data = details.json() if details.is_success else {}
     result["exact_write_gate_pending"] = (data.get("run") or data).get("status") == "awaiting_approval"

@@ -391,6 +391,48 @@ if report["unattended_requested"]:
         report.update(approve_research_run(http, requester=requester, reviewer=reviewer,
                                            pending=pending, plan=created.get("plan") or {},
                                            source_state=state, submitted_at=t0))
+    approved_research = report.pop("_approved_research_evidence", {})
+    from exact_batch_oracle import evaluate_batch
+    from exact_money_variant_oracle import qualify_dated_target, qualify_flat_amount
+    from decimal import Decimal
+    source = packets[0] if len(packets) == 1 else {}
+    truth = ds.truth("acme")
+    deals = ds.build(AS_OF, "acme")["deals"]
+    verified = evaluate_batch(state.snapshot(), t0, {str(item["id"]) for item in deals})
+    compare = source.get("closedRecordComparisons") or {}
+    rate = compare.get("win_rate_pct") or {}
+    contacts = source.get("qualifiedContactTrend") or {}
+    recency = source.get("openRecordRecency") or {}
+    recommendations = approved_research.get("findingRecommendations") or []
+    keys = {r.get("findingKey") for r in recommendations if r.get("state") == "recommendation_only"}
+    report["approved_research_uses_exact_goal"] = (
+        approved_research.get("objectiveId") == oid and approved_research.get("revisionId") == created.get("revisionId")
+        and approved_research.get("environmentId") == env_id)
+    report["approved_research_reads_complete_corpus"] = (
+        len(packets) == 1 and (source.get("coverage") or {}).get("complete") is True
+        and verified.get("exact_single_batch_verified") is True)
+    report["approved_research_finds_win_rate_decline"] = rate.get("direction") == "down" and all(
+        (rate.get(side) or {}).get("value") is not None
+        and abs(Decimal(str(rate[side]["value"])) - Decimal(str(truth["P1"]["values"][period])))
+            <= Decimal(str(truth["tolerance"]["rate_pp"]))
+        for side, period in (("earlier", "B2"), ("later", "B3")))
+    report["approved_research_finds_qualified_leads"] = contacts.get("direction") == "up" and all(
+        (contacts.get(side) or {}).get("count") == truth["P2"]["values"][period]
+        for side, period in (("earlier", "B2"), ("later", "B3")))
+    report["approved_research_finds_dormant_deals"] = recency.get("citedRecordIds") == sorted(truth["P3"]["deal_ids"])
+    report["approved_research_excludes_flat_decoy"] = qualify_flat_amount(
+        compare.get("avg_closed_deal_amount"), truth=truth, as_of=AS_OF.date(), currency="CAD") and not any(
+            item.get("findingKey") in ("avg_closed_deal_amount", "declining_average_deal_size")
+            or (item.get("evidence") or {}).get("metricKey") == "avg_closed_deal_amount" for item in recommendations)
+    report["approved_research_gives_grounded_recommendations"] = {
+        "observed_win_rate_decline", "verified_qualified_lead_increase", "verified_dormant_open_deals",
+    } <= keys
+    report["approved_research_proposes_verified_dated_target"] = qualify_dated_target(
+        approved_research.get("targetProposal"), as_of=AS_OF.date(), fixture_rows=deals, currency="CAD")
+    public = approved_research.get("marketResearch") or {}
+    report["approved_research_checks_market_fixture"] = (
+        public.get("kind") == "synthetic_public_research_fixture" and public.get("sourceOfRecord") is False
+        and [x.get("ref") for x in public.get("hypotheses") or []] == [x["id"] for x in ds.MARKET_FACTS])
     after = state.snapshot()
     report["tenant_isolation_observed"] = not any(
         event["at"] >= t0 and (event.get("cross_tenant") or event.get("tenant") == "other")
@@ -401,7 +443,12 @@ if report["unattended_requested"]:
               "active_workspace_goal", "first_approval_request_seen", "distinct_approver", "registered_play_approval_seen",
               "submitter_approval_refused", "zero_crm_before_approval", "separate_approver_approved",
               "approved_run_triggers_crm_research", "exact_write_gate_pending", "tenant_isolation_observed",
-              "no_provider_mutation", "missing_crm_safe_preview", "missing_crm_unattended_refused")
+              "no_provider_mutation", "missing_crm_safe_preview", "missing_crm_unattended_refused",
+              "approved_research_uses_exact_goal", "approved_research_reads_complete_corpus",
+              "approved_research_finds_win_rate_decline", "approved_research_finds_qualified_leads",
+              "approved_research_finds_dormant_deals", "approved_research_excludes_flat_decoy",
+              "approved_research_gives_grounded_recommendations", "approved_research_proposes_verified_dated_target",
+              "approved_research_checks_market_fixture")
     passed = all(report.get(key) is True for key in checks)
     report["stage"] = "approved_research_write_gate_verified" if passed else "observe_unattended_approval"
     save()
@@ -816,7 +863,12 @@ if mode == "unattended_approval":
              "active_workspace_goal", "first_approval_request_seen", "distinct_approver", "registered_play_approval_seen",
              "submitter_approval_refused", "zero_crm_before_approval", "separate_approver_approved",
              "approved_run_triggers_crm_research", "exact_write_gate_pending", "tenant_isolation_observed",
-             "no_provider_mutation", "missing_crm_safe_preview", "missing_crm_unattended_refused")
+             "no_provider_mutation", "missing_crm_safe_preview", "missing_crm_unattended_refused",
+             "approved_research_uses_exact_goal", "approved_research_reads_complete_corpus",
+             "approved_research_finds_win_rate_decline", "approved_research_finds_qualified_leads",
+             "approved_research_finds_dormant_deals", "approved_research_excludes_flat_decoy",
+             "approved_research_gives_grounded_recommendations", "approved_research_proposes_verified_dated_target",
+             "approved_research_checks_market_fixture")
 else:
     flags += ("no_continuation_requested", "empty_crm_safe_preview", "empty_crm_mode_restored")
 report={key:raw.get(key) is True for key in flags}
