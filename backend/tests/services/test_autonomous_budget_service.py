@@ -84,6 +84,7 @@ def test_check_budget_blocks_when_actions_exceeded():
 
 def test_record_autonomous_usage_creates_and_increments_daily_row():
     client = MemoryStore()
+    client.tables["organizations"] = [{"id": "org-1", "settings": {}}]
     record_autonomous_usage(client, "org-1", "op-1", actions=2, tokens=100, spend_usd=1.5)
     record_autonomous_usage(client, "org-1", "op-1", actions=1, tokens=50, spend_usd=.3)
     payload, = client.rows("operator_autonomous_usage_daily")
@@ -111,6 +112,7 @@ def test_build_budget_status_returns_limits_and_usage():
 
 def test_record_autonomous_llm_usage_increments_tokens_and_spend():
     client = MemoryStore()
+    client.tables["organizations"] = [{"id": "org-1", "settings": {}}]
     record_autonomous_llm_usage(client, "org-1", "op-1", input_tokens=100, output_tokens=50, spend_usd=0.42)
     payload, = client.rows("operator_autonomous_usage_daily")
     assert payload["token_count"] == 150

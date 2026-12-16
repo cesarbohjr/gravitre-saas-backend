@@ -543,6 +543,12 @@ def create_execute_run(
         row["environment_id"] = opportunity_environment_id
     if schedule_id:
         row["schedule_id"] = schedule_id
+    if trigger_type == "schedule":
+        from app.workflows.schedule_identity import scheduled_run_id
+
+        if not schedule_id:
+            raise ValueError("Scheduled runs require a schedule identity")
+        row["id"] = scheduled_run_id(org_id, environment_name, schedule_id, parameters.get("schedule_window"))
     if rollback_of_run_id:
         row["rollback_of_run_id"] = rollback_of_run_id
     if workflow_version_id:
@@ -553,6 +559,9 @@ def create_execute_run(
     if not r.data or len(r.data) == 0:
         raise RuntimeError("workflow_runs insert returned no row")
     created = dict(r.data[0])
+    if trigger_type == "schedule" and any(str(created.get(k)) != str(row[k]) for k in
+        ("id", "org_id", "workflow_id", "environment", "schedule_id", "trigger_type")):
+        raise RuntimeError("Schedule run identity was not acknowledged")
     mirror_legacy_run_to_contract(client, str(created["id"]))
     return created
 

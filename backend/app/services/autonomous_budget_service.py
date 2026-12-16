@@ -223,6 +223,52 @@ def _increments(actions: Any, tokens: Any, spend_usd: Any) -> tuple[int, int, De
     return a, t, _spend_units(spend_usd)
 
 
+def _resource_pool_configured(client: Any, org_id: str) -> bool:
+    settings = _org_settings(client, org_id)
+    enterprise = settings.get("enterprise")
+    if enterprise is None:
+        return False
+    if not isinstance(enterprise, dict):
+        raise AutonomousBudgetUnavailableError("Invalid enterprise budget settings")
+    pool = enterprise.get("autonomousResourcePool")
+    if pool is None:
+        return False
+    if not isinstance(pool, dict):
+        raise AutonomousBudgetUnavailableError("Invalid organization resource pool")
+    for key in ("maxActionsPerDay", "maxTokensPerDay", "maxSpendUsdPerDay"):
+        value = pool.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            raise AutonomousBudgetUnavailableError("Invalid organization resource pool limit")
+        (_optional_float if key == "maxSpendUsdPerDay" else _optional_int)(value)
+    return True
+
+
+def _pool_charge(client: Any, org_id: str, operator_id: str, *, actions: int, tokens: int,
+                 spend: Decimal, usage_date: date, enforce: bool) -> None:
+    """A configured pool requires one transactional debit; never fall back to CAS."""
+    try:
+        response = client.rpc("record_enterprise_autonomous_usage", {
+            "p_org": org_id, "p_operator": operator_id, "p_day": usage_date.isoformat(),
+            "p_actions": actions, "p_tokens": tokens, "p_spend": float(spend), "p_enforce": enforce,
+        }).execute().data
+    except Exception as exc:
+        raise AutonomousBudgetUnavailableError("Enterprise resource pool debit was not acknowledged") from exc
+    if not isinstance(response, dict):
+        raise AutonomousBudgetUnavailableError("Invalid enterprise resource pool receipt")
+    if response.get("status") == "blocked" and enforce:
+        dimension = response.get("dimension")
+        if dimension not in {"actions", "tokens", "spend_usd"}:
+            raise AutonomousBudgetUnavailableError("Invalid enterprise budget denial")
+        limit, used = _optional_float(response.get("limit")), _optional_float(response.get("used"))
+        if limit is None or used is None:
+            raise AutonomousBudgetUnavailableError("Incomplete enterprise budget denial")
+        raise AutonomousBudgetExceededError(dimension=dimension, limit=limit, used=used, operator_id=operator_id)
+    if response.get("status") != "reserved" or any(str(response.get(key)) != value for key, value in (
+        ("org_id", org_id), ("operator_id", operator_id), ("usage_date", usage_date.isoformat()),
+    )):
+        raise AutonomousBudgetUnavailableError("Enterprise resource pool receipt scope mismatch")
+
+
 def _charge_usage(client: Any, org_id: str, operator_id: str, *, actions: int,
                   tokens: int, spend_usd: float, usage_date: date, enforce: bool) -> None:
     """Atomically claim quota using the existing tenant/day unique row.
@@ -233,6 +279,9 @@ def _charge_usage(client: Any, org_id: str, operator_id: str, *, actions: int,
     """
     da, dt, ds = _increments(actions, tokens, spend_usd)
     if not (da or dt or ds):
+        return
+    if _resource_pool_configured(client, org_id):
+        _pool_charge(client, org_id, operator_id, actions=da, tokens=dt, spend=ds, usage_date=usage_date, enforce=enforce)
         return
     scope = {"org_id": org_id, "operator_id": operator_id, "usage_date": usage_date.isoformat()}
 
