@@ -132,12 +132,17 @@ class Query:
     def __init__(self, db, table, before_insert):
         self.db, self.table, self.before_insert = db, sql.Identifier(table), before_insert
         self.operation, self.data, self.filters = "select", {}, []
+        self.null_filters = []
 
     def select(self, *_): return self
     def order(self, *_a, **_kw): return self
     def limit(self, *_): return self
     def eq(self, col, val):
         self.filters.append((col, val))
+        return self
+    def is_(self, col, val):
+        assert val == "null", "fixture supports SQL NULL checks only"
+        self.null_filters.append(col)
         return self
     def insert(self, data):
         self.operation, self.data = "insert", data
@@ -157,8 +162,10 @@ class Query:
                 stmt = sql.SQL("UPDATE {} SET ").format(self.table) + sql.SQL(",").join(k+sql.SQL("=%s") for k in keys)
             else:
                 stmt = sql.SQL("SELECT to_jsonb(t.*) FROM {} t").format(self.table)
-            if self.filters:
-                stmt += sql.SQL(" WHERE ")+sql.SQL(" AND ").join(sql.Identifier(k)+sql.SQL("=%s") for k,_ in self.filters)
+            if self.filters or self.null_filters:
+                clauses = [sql.Identifier(k)+sql.SQL("=%s") for k,_ in self.filters]
+                clauses.extend(sql.Identifier(k)+sql.SQL(" IS NULL") for k in self.null_filters)
+                stmt += sql.SQL(" WHERE ")+sql.SQL(" AND ").join(clauses)
                 params.extend(v for _,v in self.filters)
             if self.operation == "update": stmt += sql.SQL(" RETURNING to_jsonb({}.*)").format(self.table)
         try:

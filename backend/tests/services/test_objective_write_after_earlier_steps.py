@@ -55,7 +55,7 @@ def _candidate() -> dict:
 class _Run:
     """One approved run through the runtime's node executor, recording each dispatch."""
 
-    def __init__(self, monkeypatch, candidate: dict, *, tamper=None, run_parameters: dict | None = None):
+    def __init__(self, monkeypatch, candidate: dict, *, tamper=None, run_parameters: dict | None = None, acknowledge_journal=True):
         self.definition = candidate["definition"]
         self.parameters = run_parameters if run_parameters is not None else {
             "approval_scope": candidate["approval_scope"], "_core_objective_environment": ENV}
@@ -64,6 +64,8 @@ class _Run:
         self.dispatched: list[tuple[str, dict, dict | None]] = []
         self.merged: dict[str, dict] = {}
         self.tamper = tamper
+        self.acknowledge_journal = acknowledge_journal
+        self.journals = []
         monkeypatch.setattr(runtime, "create_step", lambda **_k: {"id": "step-uuid"})
         monkeypatch.setattr(runtime, "claim_pending_step", lambda *_a, **_k: None)  # no pre-created rows
         for name in ("set_step_running", "update_step", "emit_execute_step_completed", "enforce_interrupt"):
@@ -79,6 +81,18 @@ class _Run:
             return SimpleNamespace(supports_execute=True, execute=self._agent)
 
         monkeypatch.setattr(runtime, "get_handler", get_handler)
+
+    def _journal_rpc(self, name, args):
+        assert name == "journal_graph_dispatch"
+        assert (args["p_org_id"], args["p_run_id"], args["p_step_uuid"], args["p_recovery_token"]) == (
+            SCOPE.org_id, "run-m1e", "step-uuid", None)
+        checkpoint = deepcopy(args["p_checkpoint"])
+        assert checkpoint["pause_reason"] == "executor_in_flight"
+        self.journals.append(deepcopy(args))
+        result = {"accepted": self.acknowledge_journal, "checkpoint": {**checkpoint,
+                  "journal_step_uuid": args["p_step_uuid"],
+                  "journal_step_id": checkpoint["paused_at_node"]}}
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=result))
 
     def _agent(self, context):
         self.merged["agent"] = dict(context.parameters)
@@ -106,7 +120,7 @@ class _Run:
         ctx = runtime._GraphRunContext(
             settings=SimpleNamespace(), org_id=SCOPE.org_id, user_id="requester", run_id="run-m1e", graph=graph,
             edge_dicts=[{"from_node_id": a, "to_node_id": b} for a, b in graph.edges],
-            parameters=dict(self.parameters), client=object(), environment_name=ENV,
+            parameters=dict(self.parameters), client=SimpleNamespace(rpc=self._journal_rpc), environment_name=ENV,
             node_outputs={}, skipped_nodes=[])
         results = []
         for index, batch in enumerate(batches):
@@ -151,6 +165,15 @@ def test_unapproved_argument_change_after_earlier_steps_is_refused_before_dispat
     assert [(a, b and b["error_code"]) for a, _p, b in run.dispatched] == [
         ("freshservice.tickets.get", None), ("freshservice.tickets.activities", None), ("agent", None),
         (ACTION, "approval_scope_args_mismatch")]
+
+
+def test_unacknowledged_dispatch_journal_refuses_provider_write(monkeypatch):
+    run = _Run(monkeypatch, _candidate(), acknowledge_journal=False)
+    results = run.execute()
+    assert results[-1].halt == "failed"
+    assert results[-1].error == "graph_dispatch_journal_unavailable"
+    assert run.journals
+    assert ACTION not in [a for a, _, _ in run.dispatched]
 
 
 def test_tampered_definition_after_approval_is_still_refused(monkeypatch):

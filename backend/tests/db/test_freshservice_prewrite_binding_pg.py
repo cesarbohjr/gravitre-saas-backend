@@ -74,6 +74,12 @@ def test_sealed_freshservice_write_is_reverified_before_dispatch(case, refusal, 
         provider = Provider()
         provider.connection["tags"]["organization_id"] = ORG
         provider.connector["org_id"] = ORG
+        db.execute("""INSERT INTO connectors(id,org_id,environment,type,status,config,updated_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET
+                   org_id=excluded.org_id,environment=excluded.environment,type=excluded.type,
+                   status=excluded.status,config=excluded.config,updated_at=excluded.updated_at""",
+                   (CONNECTOR, ORG, provider.connector["environment"], provider.connector["type"],
+                    provider.connector["status"], Jsonb(provider.connector["config"]), provider.connector["updated_at"]))
         provider.install(monkeypatch)
         # What changed at the provider after the reviewer approved.
         if case == "account_moved":
