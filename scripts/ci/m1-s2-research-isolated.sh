@@ -391,7 +391,8 @@ if report["unattended_requested"]:
     save()
     if report.get("zero_crm_before_approval_request") and report.get("distinct_approver") and pending:
         report.update(approve_research_run(http, requester=requester, reviewer=reviewer,
-                                           pending=pending, source_state=state, submitted_at=t0))
+                                           pending=pending, plan=created.get("plan") or {},
+                                           source_state=state, submitted_at=t0))
     after = state.snapshot()
     report["tenant_isolation_observed"] = not any(
         event["at"] >= t0 and (event.get("cross_tenant") or event.get("tenant") == "other")
@@ -746,13 +747,20 @@ report.update(stage=raw.get("stage") if raw.get("stage") in stages else "setup_b
               m1_certified=False,registered_research_p1_p4_qualified=False,market_live_research_claimed=raw.get("market_live_research_claimed") is True)
 if mode == "unattended_approval":
     keys = ("goal_submission_http", "scoped_pending_play_count", "reviewer_http", "run_approval_http",
-            "approved_crm_read_count")
+            "approved_crm_read_count", "eligible_deal_update_runs")
     for key in keys:
         value = raw.get(key)
         report[key] = value if type(value) is int and 0 <= value <= 599 else None
+    known_plays = {"meeting-to-opportunity", "pipeline-progression", "deal-risk-review", "forecast-hygiene",
+                   "meeting-next-step-coach", "stalled-deal-recovery"}
+    report["pending_play_keys"] = [key for key in raw.get("pending_play_keys", ()) if key in known_plays]
+    report["selected_play_key"] = raw.get("selected_play_key") if raw.get("selected_play_key") in known_plays else None
+    report["selected_direct_play"] = raw.get("selected_direct_play") is True
     report["continuation_blockers"] = [code for code in raw.get("continuation_blockers", ())
                                        if code in ("continuation_not_ready", "metric_source_not_readable",
-                                                   "member_confirmation_required", "no_runnable_play", "other")]
+                                                   "no_play_in_act_mode", "play_not_startable", "play_inputs_required",
+                                                   "evidence_read_not_before_write", "metric_not_uniquely_resolved",
+                                                   "period_not_resolved", "other")]
 report["passed"]=all(report[key] for key in flags) and status=="0" and denied=="0"
 print(json.dumps(report,sort_keys=True,indent=2))
 sys.exit(not report["passed"])

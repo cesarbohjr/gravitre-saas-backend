@@ -77,13 +77,22 @@ def observe_approval(client, http, *, requester, reviewer, relationship, org, en
     return result
 
 
-def approve_research_run(http, *, requester, reviewer, pending, source_state, submitted_at):
+def approve_research_run(http, *, requester, reviewer, pending, plan, source_state, submitted_at):
     """Approve one declared Play's run; leave its separate exact-write gate pending."""
-    runs = [run_id for run_id, play in pending.items() if play == "pipeline-progression"]
-    result = {"registered_play_approval_seen": len(runs) == 1}
-    if len(runs) != 1:
+    # Choose from the runs this Goal actually opened. The fixture authorizes
+    # only deal updates, and chooses direct, ready work before supporting work.
+    matches = [(run_id, step) for step in plan.get("steps") or [] for run_id, play in pending.items()
+               if play == step.get("playKey") and step.get("status") == "ready" and
+               (step.get("capabilityActions") or {}).get("crm.deal.update") == "hubspot.deals.update"]
+    matches.sort(key=lambda match: match[1].get("movesPrimary") is not True)
+    result = {"registered_play_approval_seen": bool(matches), "eligible_deal_update_runs": len(matches),
+              "pending_play_keys": sorted(set(pending.values()))}
+    if not matches:
         return result
-    run_url = f"/api/workflows/runs/{runs[0]}"
+    run_id, step = matches[0]
+    result["selected_play_key"] = step["playKey"]
+    result["selected_direct_play"] = step.get("movesPrimary") is True
+    run_url = f"/api/workflows/runs/{run_id}"
     own_attempt = http.post(f"{run_url}/approve", headers=requester, json={})
     result["submitter_approval_refused"] = own_attempt.status_code == 403
     before = source_state.snapshot()
