@@ -1,0 +1,59 @@
+name: M1 shared candidate integration smoke
+on:
+  push:
+    branches: [qualification/m1-registered-evidence-20261213]
+    paths: ['.github/workflows/m1-common-integration-smoke.yml']
+permissions:
+  contents: read
+concurrency:
+  group: m1-common-integration-smoke
+  cancel-in-progress: false
+jobs:
+  integration-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      M1_CANDIDATE: 646feb5dc86de909ea1d1e750ba857d42bbc179d
+      M1_TREE: 68a14b43aaaa9b1a3ff073df704503ce3fe11b18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Check the tree and install backend dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          python -m venv "$RUNNER_TEMP/m1-smoke"
+          "$RUNNER_TEMP/m1-smoke/bin/pip" install --no-cache-dir --no-compile -r backend/requirements-dev.txt
+      - name: Start the exact candidate and run the repository smoke script
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$2/m1-smoke/bin:/usr/bin:/bin" \
+              APP_ENV=dev SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=anon-test \
+              SUPABASE_SERVICE_ROLE_KEY=service-role-test SUPABASE_JWT_SECRET=jwt-secret-test \
+              OPENAI_API_KEY=sk-test-openai BACKEND_URL=http://127.0.0.1:8765 \
+              bash -s
+          ' _ "$(id -un)" "$RUNNER_TEMP" <<'SH_SMOKE'
+          set -euo pipefail
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 >"$HOME/private-smoke-backend.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          start=$SECONDS
+          until curl -fsS --max-time 20 "$BACKEND_URL/health" >/dev/null; do
+            if ! kill -0 "$server_pid" 2>/dev/null || (( SECONDS - start >= 180 )); then
+              echo 'The isolated backend did not become ready for the repository smoke script.'
+              exit 1
+            fi
+            sleep 2
+          done
+          bash ../scripts/test-integration.sh
+          SH_SMOKE
