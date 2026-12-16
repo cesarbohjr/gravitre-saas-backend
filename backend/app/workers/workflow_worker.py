@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from app.config import Settings, get_settings
@@ -64,8 +65,19 @@ def _process_workflow_run_job(settings: Settings, job_raw: str, *, finalize_cras
     if is_terminal_run_status(run_status) or run_status == "rejected":
         return True
 
+    # Preserve development's terminal-state handling and continuation semantics.
+    # A redelivered in-flight graph checkpoint must not replay an uncertain
+    # provider write; only the separately fenced SQL recovery path may resume it.
+    if run_status in {"paused", "pending_approval", "awaiting_approval", "flagged_for_review"}:
+        return True
     definition = run.get("definition_snapshot") or {}
     parameters = run.get("parameters") or {}
+    checkpoint = parameters.get("_graph_execution") if isinstance(parameters, dict) else None
+    if (run_status == "running" and isinstance(checkpoint, dict)
+            and checkpoint.get("pause_reason") == "executor_in_flight"):
+        logger.warning("workflow_worker_uncertain_write_redelivery_blocked org_id=%s run_id=%s",
+                       job.org_id, job.run_id)
+        return True
     actor_id = str(run.get("triggered_by") or "system")
     environment_name = str(run.get("environment") or "default")
 
@@ -143,8 +155,20 @@ async def _renew_claim_until_done(raw: str) -> None:
 
 
 async def _worker_loop(poll_seconds: int, settings: Settings) -> None:
+    # Recovery is opt-in. The normal durable queue and its existing
+    # continuation/acknowledgement behavior remain unchanged.
+    next_orphan_check = 0.0
     while True:
         try:
+            if (bool(getattr(settings, "workflow_orphan_recovery_enabled", False))
+                    and time.monotonic() >= next_orphan_check):
+                next_orphan_check = time.monotonic() + max(
+                    30, int(getattr(settings, "workflow_orphan_recovery_interval_seconds", 60)))
+                try:
+                    from app.services.workflow_orphan_reconciler import recover_one_stale_graph_run
+                    await asyncio.to_thread(recover_one_stale_graph_run, settings)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("workflow_orphan_sweep_failed reason=%s", type(exc).__name__)
             raw = await dequeue_workflow_run(timeout_seconds=poll_seconds)
             if raw:
                 heartbeat = asyncio.create_task(_renew_claim_until_done(raw))
