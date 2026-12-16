@@ -52,7 +52,7 @@ def run(root, index, total):
     }
     (root / "backend-shard.json").write_text(json.dumps(evidence))
     print(json.dumps({key: value for key, value in evidence.items() if key != "assigned"}))
-    return int(result != 0 or not cases or bool(errors) or len(cases) != len(plugin.selected))
+    return int(result != 0 or not cases or bool(errors) or bool(skipped_cases) or len(cases) != len(plugin.selected))
 
 
 def verify(directory, checkout, tree, count):
@@ -64,7 +64,7 @@ def verify(directory, checkout, tree, count):
         and all((shard["checkout"], shard["tree"], shard["total"]) == (checkout, tree, count) for shard in evidence)
         and len(inventories) == 1 and inventories.pop() == (len(assigned), digest("\n".join(sorted(assigned))))
         and len(set(assigned)) == len(assigned) and bool(assigned)
-        and all(shard["executed"] == len(shard["assigned"]) and not shard["errors"] and shard["exit"] == 0
+        and all(shard["executed"] == len(shard["assigned"]) and not shard["errors"] and shard["skipped"] == 0 and shard["exit"] == 0
                 for shard in evidence)
     )
     print(json.dumps({"checkout": checkout, "tree": tree, "tests": len(assigned),

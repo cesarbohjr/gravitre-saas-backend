@@ -9,8 +9,8 @@ concurrency:
   group: m1-backend-sharded-health
   cancel-in-progress: false
 env:
-  M1_CANDIDATE: b44befe8905b886ad12944396e0ab8c693244eaf
-  M1_TREE: a7f7726992192ecfb4ec5e45a50fdfbbed05ed8e
+  M1_CANDIDATE: bf814825c136be85072b31c2d99e414f64db644f
+  M1_TREE: c7d0dcc87418045aa260685ce27f4543ce51bb5f
 jobs:
   backend:
     runs-on: ubuntu-24.04
@@ -41,6 +41,8 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -q --no-install-recommends ffmpeg
           fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -q --no-install-recommends postgresql-16-pgvector
           /usr/bin/ffmpeg -version | sed -n '1p'
           mkdir -p "$RUNNER_TEMP/m1-postgrest"
           curl --fail --location --silent --show-error --retry 3 --max-time 90 \
@@ -50,7 +52,9 @@ jobs:
           tar -xJf "$RUNNER_TEMP/m1-postgrest/postgrest.tar.xz" -C "$RUNNER_TEMP/m1-postgrest"
           "$RUNNER_TEMP/m1-postgrest/postgrest" --version
           python -m venv "$RUNNER_TEMP/m1-backend"
-          "$RUNNER_TEMP/m1-backend/bin/pip" install --no-cache-dir --no-compile -r candidate/backend/requirements-dev.txt
+          "$RUNNER_TEMP/m1-backend/bin/pip" install --no-cache-dir --no-compile -r candidate/backend/requirements-dev.txt 'livekit==1.2.0'
+          mkdir -p "$RUNNER_TEMP/tiktoken"
+          TIKTOKEN_CACHE_DIR="$RUNNER_TEMP/tiktoken" "$RUNNER_TEMP/m1-backend/bin/python" -c 'import tiktoken; tiktoken.encoding_for_model("gpt-4o-mini"); tiktoken.get_encoding("cl100k_base")'
       - name: Run the backend test shard without external networking
         working-directory: candidate/backend
         env:
@@ -61,7 +65,7 @@ jobs:
             set -euo pipefail
             ip link set lo up
             exec runuser -u "$1" -- env -i HOME="$2" PATH="$2/m1-backend/bin:/usr/bin:/bin" \
-              APP_ENV=dev PYTHONPATH=. GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              CI=true TIKTOKEN_CACHE_DIR="$2/tiktoken" APP_ENV=dev PYTHONPATH=. GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
               GRAVITRE_POSTGREST_BIN="$2/m1-postgrest/postgrest" \
               M1_CANDIDATE="$4" M1_TREE="$5" \
               "$2/m1-backend/bin/python" "$3" run "$2" "$6" 8
