@@ -505,6 +505,7 @@ def create_execute_run(
     schedule_id: str | None = None,
     rollback_of_run_id: str | None = None,
     *, objective_environment_id: str | None = None,
+    opportunity_environment_id: str | None = None,
 ) -> dict:
     """Create execute run with approval snapshot. workflow_id required."""
     parameters = strip_resume_state(parameters, org_id=org_id)
@@ -513,6 +514,8 @@ def create_execute_run(
         # Objective-governed run; a marker arriving in caller parameters is dropped.
         logger.warning("objective_marker_dropped org_id=%s workflow_id=%s", org_id, workflow_id)
         parameters = {k: v for k, v in parameters.items() if k != "_core_objective_environment"}
+    if opportunity_environment_id is None and isinstance(parameters, dict) and "_core_opportunity_environment" in parameters:
+        parameters = {k: v for k, v in parameters.items() if k != "_core_opportunity_environment"}
     row: dict[str, Any] = {
         "org_id": org_id,
         "workflow_id": workflow_id,
@@ -532,6 +535,12 @@ def create_execute_run(
                 or (parameters or {}).get("_core_objective_environment") != objective_environment_id):
             raise ValueError("Objective environment requires pending approval")
         row["environment_id"] = objective_environment_id
+    if opportunity_environment_id is not None:
+        if (objective_environment_id is not None or status != "pending_approval"
+                or approval_status != "pending_approval" or required_approvals < 1
+                or (parameters or {}).get("_core_opportunity_environment") != opportunity_environment_id):
+            raise ValueError("Opportunity environment requires pending approval")
+        row["environment_id"] = opportunity_environment_id
     if schedule_id:
         row["schedule_id"] = schedule_id
     if rollback_of_run_id:

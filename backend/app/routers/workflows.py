@@ -1720,7 +1720,8 @@ def _require_objective_workflow_inputs(definition: dict[str, Any], parameters: d
 async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: str | None,
                             environment_name: str, settings: Settings, *,
                             objective_environment_id: str | None = None, objective_claim=None, reviewer=None,
-                            prepared_objective_scope=None, prepared_objective_digest: str | None = None) -> dict:
+                            prepared_objective_scope=None, prepared_objective_digest: str | None = None,
+                            opportunity_environment_id: str | None = None) -> dict:
     """Create execute run. Approval required if policy requires it; else run immediately."""
     if org_id is None:
         raise HTTPException(
@@ -1782,6 +1783,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     parameters = validate_parameters(body.parameters)
     parameters.pop("_core_objective_environment", None)
+    parameters.pop("_core_opportunity_environment", None)
     parameters = enrich_vertical_workflow_parameters(
         org_id,
         workflow_id,
@@ -1901,6 +1903,14 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
         if play_binding is None or not approval_required:
             raise HTTPException(status_code=409, detail="Objective Play requires current approval policy")
         parameters["_core_objective_environment"] = objective_environment_id
+    if opportunity_environment_id is not None:
+        from app.services.objective_execution_scope import active_environment_id
+        if (objective_environment_id is not None or play_binding is None
+                or not approval_required
+                or active_environment_id(client, org_id, environment_name) != opportunity_environment_id):
+            raise HTTPException(status_code=409, detail="Opportunity Play requires current workspace and approval policy")
+        parameters["_core_opportunity_environment"] = opportunity_environment_id
+        run_hash = compute_run_hash(definition, parameters, schema_version)
     if approval_required:
         try:
             run = create_execute_run(
@@ -1917,9 +1927,14 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 approver_roles=approver_roles,
                 environment_name=environment_name,
                 **({"objective_environment_id": objective_environment_id} if objective_environment_id is not None else {}),
+                **({"opportunity_environment_id": opportunity_environment_id}
+                   if opportunity_environment_id is not None else {}),
                 workflow_version_id=workflow_version_id,
             )
         except Exception as exc:
+            if (opportunity_environment_id is not None and getattr(exc, "code", None) == "23514"
+                    and getattr(exc, "message", None) == "opportunity workflow environment or approval changed"):
+                raise HTTPException(status_code=409, detail="Opportunity execution scope changed") from exc
             if (objective_environment_id is not None and getattr(exc, "code", None) == "23514"
                     and getattr(exc, "message", None) == "objective workflow environment or approval changed"):
                 raise HTTPException(status_code=409, detail="Objective execution scope changed") from exc
@@ -2955,6 +2970,13 @@ async def approve_run(
     run = get_run_with_steps(client, org_id, run_id_str, environment_name)
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    opportunity_params = run.get("parameters")
+    opportunity_scope = opportunity_params.get("_core_opportunity_environment") if isinstance(opportunity_params, dict) else None
+    if opportunity_scope:
+        from app.services.objective_execution_scope import active_environment_id
+        if (str(run.get("environment_id")) != str(opportunity_scope)
+                or active_environment_id(client, org_id, environment_name) != opportunity_scope):
+            raise HTTPException(status_code=409, detail="Opportunity workspace changed; a new handoff is required")
     if run.get("run_type") != RUN_TYPE_EXECUTE:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -3087,7 +3109,13 @@ async def approve_run(
                     "reason": objective_review.claim_hold_detail(str(atomic.get("reason") or "")),
                 }
         else:
-            claimed = try_mark_run_running(client, run_id_str, org_id)
+            try:
+                claimed = try_mark_run_running(client, run_id_str, org_id)
+            except Exception as exc:
+                if (opportunity_scope and getattr(exc, "code", None) == "23514"
+                        and getattr(exc, "message", None) == "opportunity workflow environment or approval changed"):
+                    raise HTTPException(status_code=409, detail="Opportunity execution scope changed") from exc
+                raise
         if not claimed:
             latest = get_run_with_steps(client, org_id, run_id_str, environment_name) or run
             return {

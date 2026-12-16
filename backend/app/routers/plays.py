@@ -46,6 +46,10 @@ class RunPlayRequest(BaseModel):
     # objective, and capability steps try the plan's chosen provider first.
     objective_id: str | None = Field(default=None, alias="objectiveId", max_length=64)
     capability_vendors: dict[str, str] = Field(default_factory=dict, alias="capabilityVendors")
+    # Advisory references are accepted only by the confirmed opportunity handoff.
+    opportunity_id: str | None = Field(default=None, alias="opportunityId", max_length=100)
+    source_run_ids: dict[str, str] = Field(default_factory=dict, alias="sourceRunIds")
+
     # Set when the run serves a work object (e.g. an accepted proposal) and/or one
     # business entity. Both are checked against the org; needs work_loop_links_enabled.
     work_object_id: str | None = Field(default=None, alias="workObjectId", max_length=64)
@@ -495,6 +499,8 @@ async def run_play(
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, Any]:
+    if body.opportunity_id is not None or body.source_run_ids:
+        raise HTTPException(status_code=409, detail="Use the confirmed opportunity handoff")
     return await _run_play(play_key, body, member, environment_name, settings)
 
 
@@ -615,7 +621,9 @@ def play_start_preflight(client: Any, settings: Settings, *, org_id: str, enviro
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
                     objective_claim: ObjectivePlayClaim | None = None, reviewer=None,
-                    prepared_revision: str | None = None, continuation: bool = False) -> dict[str, Any]:
+                    prepared_revision: str | None = None, continuation: bool = False,
+                    agent_job_id: str | None = None,
+                    expected_workflow_id: str | None = None) -> dict[str, Any]:
     """Start a Play by delegating each bound workflow to canonical execution.
 
     ACT WITH APPROVAL is fail-closed: every bound workflow must already require
@@ -671,6 +679,42 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
             "require_evidence_read": True} if continuation else {}),
     )
 
+    lineage = None
+    opportunity_environment_id = None
+    opportunity_metadata = {}
+    if any((body.opportunity_id is not None, bool(body.source_run_ids), agent_job_id is not None,
+            expected_workflow_id is not None)):
+        # These are advisory references, not an Objective claim or approval.
+        if (objective_claim is not None or body.objective_id is not None
+                or not body.opportunity_id or set(body.source_run_ids) != {"crm", "analytics"}
+                or not expected_workflow_id or len(bindings) != 1
+                or str(bindings[0].get("workflowId")) != str(expected_workflow_id)):
+            raise HTTPException(status_code=409, detail="Opportunity handoff binding changed")
+        try:
+            from app.services.opportunity_handoff_scope import require_opportunity_workspace
+            if agent_job_id is not None:
+                from app.operators.agent_run_binding import resolve_completed_agent_play_lineage
+
+                lineage = resolve_completed_agent_play_lineage(
+                    client, org_id=org_id, actor_id=user.get("user_id"), environment=environment_name,
+                    job_id=agent_job_id, opportunity_id=body.opportunity_id,
+                    source_run_ids=body.source_run_ids, play_key=play.key,
+                    installation_id=body.installation_id, workflow_id=str(expected_workflow_id),
+                )
+            opportunity_environment_id = require_opportunity_workspace(
+                client, org_id=org_id, environment_name=environment_name,
+                source_run_ids=body.source_run_ids,
+                agent_run_id=lineage["agent_run_id"] if lineage else None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail="Opportunity evidence or agent lineage unavailable") from exc
+        opportunity_metadata = {
+            "opportunity_id": body.opportunity_id,
+            "source_run_ids": dict(body.source_run_ids),
+            "opportunity_environment_id": opportunity_environment_id,
+            **({"agent_lineage": lineage} if lineage else {}),
+        }
+
     prepared_kwargs = {}
     if prepared_revision is not None and (objective_claim is None or len(bindings) != 1
                                           or objective_claim.revision != prepared_revision):
@@ -724,6 +768,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "metadata": {
             "execution_authority": "canonical_workflow_runtime",
+            **opportunity_metadata,
             **({"work_object_id": work_object_id} if work_object_id else {}),
             **({"business_entity_id": business_entity_id} if business_entity_id else {}),
         },
@@ -743,7 +788,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
     try:
         for binding in bindings:
             workflow_id = str(binding.get("workflowId") or "")
-            execute = _execute_workflow if objective_claim is not None else execute_workflow
+            execute = _execute_workflow if objective_claim is not None or opportunity_environment_id is not None else execute_workflow
             result = await execute(
                 ExecuteRequest(
                     workflow_id=workflow_id,
@@ -756,6 +801,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                             "run_id": play_run_id,
                             "operating_mode": mode,
                             "execution_authority": "canonical_workflow_runtime",
+                            **opportunity_metadata,
                             "objective_id": body.objective_id,
                             "capability_vendors": dict(body.capability_vendors or {}),
                             **({"work_object_id": work_object_id} if work_object_id else {}),
@@ -768,6 +814,8 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                 environment_name=environment_name,
                 settings=settings,
                 **prepared_kwargs,
+                **({"opportunity_environment_id": opportunity_environment_id}
+                   if opportunity_environment_id is not None else {}),
                 **({"objective_environment_id": objective_claim.environment_id,
                     "objective_claim": objective_claim, "reviewer": reviewer} if objective_claim is not None else {}),
             )
