@@ -5015,6 +5015,10 @@ def _resolve_tool_executor(action: str, ctx: ToolContext | None = None) -> ToolE
     executor = _TOOL_REGISTRY.get(resolved)
     if executor:
         return executor
+    from app.connectors.sdk.registry import get_public_partner_executor
+    partner = get_public_partner_executor(action)
+    if partner is not None:
+        return partner
     if ctx and ctx.client and ctx.org_id and ctx.settings.private_connector_runtime_enabled:
         vendor = action.split(".", 1)[0] if "." in action else ""
         if vendor:
@@ -5060,7 +5064,7 @@ def list_registered_actions() -> list[str]:
     return sorted(set(_TOOL_REGISTRY.keys()) | set(list_partner_actions()))
 
 
-def registered_actions_fingerprint() -> tuple[object, frozenset[str], frozenset[str]]:
+def registered_actions_fingerprint() -> tuple[object, frozenset[str], frozenset[str], int]:
     """Capture the actual action-key sets for registry-derived discovery caches.
 
     A registry dictionary can replace or rename an action without changing its
@@ -5069,12 +5073,13 @@ def registered_actions_fingerprint() -> tuple[object, frozenset[str], frozenset[
     to detect replacement and compare immutable key snapshots to detect
     same-size mutations. This is metadata only: no credentials or provider calls.
     """
-    from app.connectors.sdk.registry import list_partner_actions
+    from app.connectors.sdk.registry import list_partner_actions, partner_registry_revision
 
     return (
         _TOOL_REGISTRY,
         frozenset(_TOOL_REGISTRY),
         frozenset(list_partner_actions()),
+        partner_registry_revision(),
     )
 
 

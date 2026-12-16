@@ -19,7 +19,7 @@ class TestRegistryChange(unittest.TestCase):
 
     def test_fingerprint_detects_one_for_one_native_and_partner_changes(self):
         initial = tool_service.registered_actions_fingerprint()
-        self.assertEqual(initial[1:], (frozenset({"synthetic.items.list"}), frozenset({"other.items.get"})))
+        self.assertEqual(initial[1:3], (frozenset({"synthetic.items.list"}), frozenset({"other.items.get"})))
         self.registry.pop("synthetic.items.list")
         self.registry["synthetic.items.get"] = object()
         native = tool_service.registered_actions_fingerprint()

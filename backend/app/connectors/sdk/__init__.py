@@ -3,6 +3,7 @@ from app.connectors.sdk.handlers import BaseConnectorHandler, ConnectorActionHan
 from app.connectors.sdk.loader import load_manifest_file, load_partner_package, register_from_manifest
 from app.connectors.sdk.manifest import ConnectorManifest, parse_manifest
 from app.connectors.sdk.registry import (
+    PartnerReadinessCheck,
     clear_partner_registry,
     get_partner_executor,
     get_partner_manifest,
@@ -14,6 +15,7 @@ __all__ = [
     "BaseConnectorHandler",
     "ConnectorActionHandler",
     "ConnectorManifest",
+    "PartnerReadinessCheck",
     "ToolExecutor",
     "clear_partner_registry",
     "get_partner_executor",

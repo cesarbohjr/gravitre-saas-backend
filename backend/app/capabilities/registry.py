@@ -106,8 +106,8 @@ def _action_capability(
 
 
 @lru_cache(maxsize=1)
-def _action_index() -> dict[str, ActionCapability]:
-    implemented = _implemented_tools()
+def _action_index_cached(implemented_keys: frozenset[str], partner_revision: int) -> dict[str, ActionCapability]:
+    implemented = set(implemented_keys)
     index: dict[str, ActionCapability] = {}
     for vendor_spec in get_vendor_catalog().values():
         for action in vendor_spec.all_actions():
@@ -116,8 +116,13 @@ def _action_index() -> dict[str, ActionCapability]:
     return index
 
 
+def _action_index() -> dict[str, ActionCapability]:
+    from app.connectors.sdk.registry import partner_registry_revision
+    return _action_index_cached(frozenset(_implemented_tools()), partner_registry_revision())
+
+
 def clear_registry_cache() -> None:
-    _action_index.cache_clear()
+    _action_index_cached.cache_clear()
 
 
 def list_actions(

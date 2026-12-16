@@ -60,4 +60,4 @@ def register_prospecting_stage_handlers()->None:
         def run(ctx:ToolContext,params:dict[str,Any],*,_name:str=name)->NormalizedResult:
             return _handle(ctx,_name,params)
         handlers[name]=run
-    register_from_manifest(manifest,handlers)
+    register_from_manifest(manifest, handlers, internal_legacy=True)

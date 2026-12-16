@@ -34,13 +34,13 @@ def registry_keyed_cache(fn: Callable[[], _T]) -> Callable[[], _T]:
     lock = threading.RLock()
     # Immutable registry-key snapshots detect one-for-one action substitutions.
     # Object identity also catches a replaced (e.g. monkeypatched) registry.
-    state: list[tuple[object, frozenset[str], frozenset[str], Any] | None] = [None]
+    state: list[tuple[object, frozenset[str], frozenset[str], int, Any] | None] = [None]
 
     def _hit(
-        fingerprint: tuple[object, frozenset[str], frozenset[str]],
-    ) -> tuple[object, frozenset[str], frozenset[str], Any] | None:
+        fingerprint: tuple[object, frozenset[str], frozenset[str], int],
+    ) -> tuple[object, frozenset[str], frozenset[str], int, Any] | None:
         cached = state[0]
-        if cached is not None and cached[0] is fingerprint[0] and cached[1:3] == fingerprint[1:]:
+        if cached is not None and cached[0] is fingerprint[0] and cached[1:4] == fingerprint[1:]:
             return cached
         return None
 
@@ -49,11 +49,11 @@ def registry_keyed_cache(fn: Callable[[], _T]) -> Callable[[], _T]:
         fingerprint = registered_actions_fingerprint()
         cached = _hit(fingerprint)
         if cached is not None:
-            return cached[3]
+            return cached[4]
         with lock:
             cached = _hit(fingerprint)
             if cached is not None:
-                return cached[3]
+                return cached[4]
             value = fn()
             state[0] = (*fingerprint, value)
             return value
@@ -205,6 +205,7 @@ def build_connector_execution_matrix() -> tuple[ConnectorActionMatrixEntry, ...]
     registered = set(list_registered_actions())
     entries: list[ConnectorActionMatrixEntry] = []
     from app.connectors.action_catalog.native_actions import NATIVE_ACTION_SPECS
+    from app.connectors.sdk.registry import public_partner_has_readiness
     actions = [(vendor, action) for vendor, spec in get_vendor_catalog().items() for action in spec.all_actions()]
     actions.extend(("platform", action) for action in NATIVE_ACTION_SPECS.values())
     for vendor, action in actions:
@@ -224,7 +225,10 @@ def build_connector_execution_matrix() -> tuple[ConnectorActionMatrixEntry, ...]
             else "not_implemented"
         )
         tool_key = _tool_registry_key(vendor, catalog_key)
-        chat_executable = implemented
+        partner_ready = public_partner_has_readiness(catalog_key)
+        chat_executable = implemented and partner_ready is not False
+        if implemented and partner_ready is False:
+            impl_status = "blocked_missing_credentials"
         needs_approval = catalog_action_requires_write_approval(
             kind=action.kind,
             destructive=action.destructive,

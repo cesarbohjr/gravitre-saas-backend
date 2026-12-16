@@ -51,7 +51,7 @@ def test_register_and_invoke_partner_action():
             data={"tickets": [{"id": "1"}]},
         )
 
-    register_partner_connector(manifest, {"tickets.list": _list})
+    register_partner_connector(manifest, {"tickets.list": _list}, internal_legacy=True)
     assert "acme_tools.tickets.list" in list_partner_actions()
     assert ACTION_REQUIRED_SCOPES["acme_tools.tickets.list"] == ["acme_tools:tickets:read"]
 

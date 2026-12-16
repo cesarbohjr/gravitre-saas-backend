@@ -47,6 +47,9 @@ class ActionDefinition(BaseModel):
     output_schema: dict[str, Any] = Field(default_factory=dict, alias="outputSchema")
     idempotent: bool = False
     destructive: bool = False
+    # Missing kind is conservative: a handler is not read-only merely by name.
+    kind: Literal["read", "write"] | None = None
+    requires_approval: bool = Field(default=False, alias="requiresApproval")
 
     model_config = {"populate_by_name": True}
 

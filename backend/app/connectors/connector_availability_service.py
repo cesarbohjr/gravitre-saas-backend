@@ -165,6 +165,34 @@ def evaluate_connector_availability(
     env = str(row.get("environment") or environment_name)
     raw_status = str(row.get("status") or "disconnected")
 
+    # An SDK registration is code availability, never account authorization.
+    # The package's trusted readiness evaluator owns this vendor's actual
+    # grant/tenant check; unknown/missing readiness must not hit the generic
+    # health path that may treat an active database row as connected.
+    from app.connectors.sdk.registry import public_partner_readiness
+
+    partner = public_partner_readiness(
+        client, org_id, row, settings, environment_name=environment_name,
+        force_live=force_live, action_key=action_key,
+    )
+    if partner is not None:
+        available = partner["available"]
+        from app.services.connector_certification_scorecard import attach_internal_readiness
+        status = "connected" if available else "disconnected"
+        return attach_internal_readiness({
+            "connector_id": connector_id, "vendor": vendor,
+            "configured": partner["configured"], "authenticated": available,
+            "token_valid": available, "scopes_valid": available,
+            "health_status": status, "execution_available": available,
+            "read_available": partner["read_available"], "write_available": partner["write_available"],
+            "last_checked_at": _utc_now(), "source_of_truth": SOURCE_OF_TRUTH,
+            "blocking_reason": partner["reason"],
+            "recovery_action": None if available else "Verify the partner connector account and requested action grant.",
+            "auth_status": "connected" if available else "pending_auth",
+            "display_status": status, "status": status, "connected": available,
+            "raw_status": raw_status, "environment": env, "name": str(row.get("name") or vendor),
+        }, action_key=action_key)
+
     auth_status = resolve_connector_auth_status(
         client,
         org_id,

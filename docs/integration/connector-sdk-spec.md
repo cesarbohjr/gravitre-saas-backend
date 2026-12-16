@@ -219,3 +219,12 @@ Declare only capabilities you implement. The platform rejects manifests that cla
 - STA-97 — Certified partner program: automated static analysis + scope review on submit; **Gravitre Certified** badge in registry when scan passes
 - STA-72 — Sandbox org for partner QA
 - STA-73 — Marketplace demo
+
+
+## Governed SDK registration
+
+New trusted server-side SDK packages register a fresh vendor namespace with `register_from_manifest(manifest, handlers, readiness=check)`. The manifest declares `kind: "read"` only when the handler is read-only; omitted or ambiguous kinds are treated as writes. Writes require a write-specific or exact-action scope and explicit human or approved-run authority. The registry publishes catalog metadata and handlers together, rejects native namespace/schema collisions, and invalidates derived discovery caches on registration changes.
+
+The readiness callback has signature `check(client, org_id, connector_row, settings, *, environment_name, force_live, action_key) -> bool`. It must verify the bound provider account and action grant; account discovery checks each advertised action separately. Returning exactly `True` is required. Registration without this callback is discoverable as catalog metadata but unavailable to agents and execution. Manifest fields, user arguments, or a healthy-looking database row never substitute for this check. Execution rechecks readiness, agent permission and exact tenant/environment/connector identity before the provider handler runs. New partner writes cannot use policy-only or shadow authority.
+
+`internal_legacy=True` is reserved for existing bundled server adapters with independent guards and sandbox demos. It is not a manifest field or a public connector onboarding option. New connectors should use the governed path above. Registration does not automatically provision OAuth clients or partner account credentials.

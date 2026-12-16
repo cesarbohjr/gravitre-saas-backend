@@ -109,6 +109,18 @@ def check_write_authority(action: str, *, settings: Any | None = None, org_id: s
 
     Reads are not checked (returns None without looking).
     """
+    from app.connectors.sdk.registry import get_public_partner_action
+
+    # New SDK writes are never eligible for the platform's migration-era
+    # shadow/off mode or policy-only authorization.
+    partner = get_public_partner_action(action)
+    if partner is not None and partner.requires_approval:
+        authority = current_write_authority()
+        if authority is None or authority.kind not in {"human", "run"} or not authority.ref:
+            raise WriteAuthorityError("Partner write requires explicit approved authority")
+        return authority
+    if partner is not None:
+        return None
     from app.services.outcome_verification import is_write_action
 
     if not is_write_action(action):

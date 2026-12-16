@@ -133,4 +133,4 @@ def register_prospecting_handlers() -> None:
             def handler(ctx:ToolContext, params:dict[str,Any], *, _action:str=tool_action)->NormalizedResult:
                 return execute_prospecting_action(ctx,_action,params)
             handlers[action.id]=handler
-        register_from_manifest(manifest,handlers)
+        register_from_manifest(manifest, handlers, internal_legacy=True)

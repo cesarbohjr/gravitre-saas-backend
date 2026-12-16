@@ -238,10 +238,16 @@ VENDOR_CATALOG_EXTENSIONS: tuple[VendorCatalogSpec, ...] = (
 # Runtime per-action schema overrides (partner SDK, MCP, admin API).
 ACTION_SCHEMA_EXTENSIONS: dict[str, dict[str, Any]] = {}
 
+# SDK registrations have a separate owner. MCP/admin extension cleanup must
+# never delete an SDK vendor or replace its canonical action/approval metadata.
+_PARTNER_VENDOR_CATALOGS: dict[str, VendorCatalogSpec] = {}
+
 
 def register_vendor_extension(spec: VendorCatalogSpec) -> None:
     """Runtime hook for MCP servers or admin APIs to append catalog entries."""
     global VENDOR_CATALOG_EXTENSIONS
+    if spec.vendor in _PARTNER_VENDOR_CATALOGS:
+        raise ValueError(f"vendor owned by partner SDK: {spec.vendor}")
     VENDOR_CATALOG_EXTENSIONS = (*VENDOR_CATALOG_EXTENSIONS, spec)
     from app.connectors.action_catalog.registry import get_vendor_catalog
 
@@ -295,10 +301,40 @@ def _invalidate_schema_caches() -> None:
     clear_action_schema_cache()
 
 
+def register_partner_catalog(spec: VendorCatalogSpec) -> None:
+    """Publish a new SDK-owned vendor (called under the SDK registration lock)."""
+    global _PARTNER_VENDOR_CATALOGS
+    from app.connectors.action_catalog.registry import get_vendor_catalog, clear_action_spec_cache
+
+    if spec.vendor in get_vendor_catalog():
+        raise ValueError(f"catalog vendor already exists: {spec.vendor}")
+    # Import/cache initialization must succeed before mutating the published map.
+    _invalidate_schema_caches()
+    _PARTNER_VENDOR_CATALOGS = {**_PARTNER_VENDOR_CATALOGS, spec.vendor: spec}
+    get_vendor_catalog.cache_clear()
+    clear_action_spec_cache()
+
+
+def unregister_partner_catalog(vendor: str) -> None:
+    global _PARTNER_VENDOR_CATALOGS
+    if vendor not in _PARTNER_VENDOR_CATALOGS:
+        return
+    from app.connectors.action_catalog.registry import get_vendor_catalog, clear_action_spec_cache
+
+    _invalidate_schema_caches()
+    _PARTNER_VENDOR_CATALOGS = {
+        key: spec for key, spec in _PARTNER_VENDOR_CATALOGS.items() if key != vendor
+    }
+    get_vendor_catalog.cache_clear()
+    clear_action_spec_cache()
+
+
 def merge_catalog_extensions(base: dict[str, VendorCatalogSpec]) -> dict[str, VendorCatalogSpec]:
     merged = dict(base)
     for spec in VENDOR_CATALOG_EXTENSIONS:
         if spec.vendor in merged:
             continue
         merged[spec.vendor] = spec
+    for vendor, spec in _PARTNER_VENDOR_CATALOGS.items():
+        merged.setdefault(vendor, spec)
     return merged

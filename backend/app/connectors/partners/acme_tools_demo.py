@@ -72,4 +72,5 @@ def ensure_acme_tools_demo_registered() -> None:
             "tickets.list": _tickets_list,
             "tickets.create": _tickets_create,
         },
+        internal_legacy=True,  # In-memory sandbox demo, not a tenant provider.
     )

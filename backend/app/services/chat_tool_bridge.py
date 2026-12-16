@@ -22,7 +22,7 @@ def build_dynamic_chat_tool_specs() -> dict[str, AgentToolSpec]:
     registered = set(list_registered_actions())
     specs: dict[str, AgentToolSpec] = {}
     for entry in build_connector_execution_matrix():
-        if entry.implementation_status == "not_implemented":
+        if not entry.chat_executable:
             continue
         registry_key = resolve_registry_action(entry.action_key, registered)
         if registry_key not in registered:

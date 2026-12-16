@@ -157,6 +157,10 @@ def invoke_action_requires_write_approval(action: str) -> bool:
     from app.connectors.action_catalog.f1_write_slice import requires_write_approval_always
     from app.connectors.action_catalog.registry import get_action_spec
 
+    from app.connectors.sdk.registry import get_public_partner_action
+    partner_spec = get_public_partner_action(action)
+    if partner_spec is not None:
+        return bool(partner_spec.requires_approval)
     spec = get_action_spec(action) if action else None
     risk_class = str(getattr(spec, "risk_class", "") or "") if spec is not None else ""
     if requires_write_approval_always(action, risk_class=risk_class):

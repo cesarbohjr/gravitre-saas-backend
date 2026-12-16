@@ -195,6 +195,10 @@ WILDCARD_SCOPE = "*"
 
 
 def required_scopes_for_action(action: str) -> list[str]:
+    from app.connectors.sdk.registry import get_public_partner_action
+    spec = get_public_partner_action(action)
+    if spec is not None:
+        return list(spec.scopes)
     if action in ACTION_REQUIRED_SCOPES:
         return list(ACTION_REQUIRED_SCOPES[action])
     prefix = action.split(".", 1)[0]

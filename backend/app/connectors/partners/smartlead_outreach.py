@@ -81,4 +81,4 @@ def ensure_smartlead_registered() -> None:
         def call(ctx:ToolContext,params:dict[str,Any],*,_name:str=name)->NormalizedResult:
             return execute_smartlead(ctx,_name,params)
         handlers[name]=call
-    register_from_manifest(manifest,handlers)
+    register_from_manifest(manifest, handlers, internal_legacy=True)
