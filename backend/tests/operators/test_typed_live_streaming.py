@@ -76,7 +76,7 @@ _TOPICS = iter(
 )
 
 
-async def _run_typed_turn(fake_live, *, streaming: bool = True, query: str | None = None, react_stream=None):
+async def _run_typed_turn(fake_live, *, streaming: bool = True, query: str | None = None, react_stream=None, requested_tools=None):
     # A fresh question per turn: in-process caches remember an org's recent
     # questions, and a repeat would skip LIVE altogether.
     query = query or next(_TOPICS)
@@ -159,7 +159,7 @@ async def _run_typed_turn(fake_live, *, streaming: bool = True, query: str | Non
             user_id="user-1",
             query=query,
             mode="fast",
-            requested_tools=["agent_status"],
+            requested_tools=["agent_status"] if requested_tools is None else requested_tools,
             client=client,
             spoken_mode=False,
         ):

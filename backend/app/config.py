@@ -672,6 +672,8 @@ class Settings(BaseSettings):
     ops_notifications_interval_seconds: int = 900
     # Phase 2A durable domain events: in-process relay for domain_event_outbox.
     # Off by default; events written by the outbox triggers wait as 'pending' until on.
+    # DEC-011: enable durable erasure replay only after isolated migration/Redis qualification.
+    cache_erasure_scheduler_enabled: bool = False
     domain_event_relay_enabled: bool = False
     # Stale run recovery: marks runs left "running"/"verifying" by a dead worker as
     # failed / flagged_for_review / verification_inconclusive. Never re-runs work.
