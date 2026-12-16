@@ -111,7 +111,7 @@ def economic_intelligence(client: Any, org: str, environment: str, *, range_key:
     for r in decisions:
         if r["workflowRunId"] in eligible:
             by_run[r["workflowRunId"]].append(r)
-    summaries, comparisons = [], []
+    summaries, comparisons, allocation_evidence = [], [], []
     for (oid, key), attempts in sorted(groups.items()):
         ids = [r for a in attempts for r in a["runs"]]
         values = defaultdict(list)
@@ -147,6 +147,27 @@ def economic_intelligence(client: Any, org: str, environment: str, *, range_key:
                    "comparableOutcomeCoverage": complete, "recordedModelCostPerVerifiedSuccessUsd": _money(unit_cost),
                    "observedValues": [{**dict(zip(("metricKey", "unit", "currency"), k)), **perf._summarize(v)}
                                       for k, v in sorted(values.items(), key=lambda item: str(item[0]))]}
+        # A planning trial is exactly one canonical Play attempt and one child
+        # run; multi-child Plays have a different cost/outcome denominator.
+        eligible_trial = (complete and len(ids) >= 5 and all(len(a["runs"]) == 1 for a in attempts)
+                          and all(c > 0 for c in known.values()) and entry["definitionConfirmed"]
+                          and not entry["confirmedInputsHeld"] and not entry["audience"]
+                          and entry["unit"] != "currency" and key in entry["readyPrimaryPlays"]
+                          and entry["metricKey"] not in report["interventionsWithheldForMetricOverrides"])
+        if eligible_trial:
+            stats = perf._summarize(primary)
+            interval = stats["historicalInterval95"]
+            quantities = [d["result"] if d["aggregation"] == "avg" else d["delta"] for d in primary if d["won"]]
+            if interval and quantities and all(math.isclose(q, quantities[0], rel_tol=1e-9, abs_tol=1e-9) for q in quantities):
+                allocation_evidence.append({"objectiveId": oid, "revisionId": entry["revisionId"], "playKey": key,
+                    "metricKey": entry["metricKey"], "unit": entry["unit"], "verifiedSuccessQuantity": quantities[0],
+                    "contractId": contract_id, "trialCount": len(ids), "verifiedSuccesses": wins,
+                    "historicalInterval95": interval, "meanRecordedModelCostUsd": _money(total/len(ids)),
+                    "maxRecordedModelCostUsd": _money(max(known.values())),
+                    "cohortId": _digest([sorted((rid, cid, _money(v)) for rid in ids for cid, v in costs[rid]),
+                                         sorted((d["receiptId"], d["resultId"]) for d in primary)]),
+                    "savedPlanningObservation": entry["planningObservation"],
+                    "savedScenarioAssessment": entry["scenarioAssessment"]})
         # Only compare all-success, independent primary cohorts with the same
         # current frozen contract; disjoint observed cost ranges, not predictions.
         summaries.append(summary)
@@ -189,6 +210,8 @@ def economic_intelligence(client: Any, org: str, environment: str, *, range_key:
     return {"environmentId": workspace, "readAt": now.isoformat(), "range": range_key,
             "nextCursor": report["nextCursor"], "scope": "current_portfolio_page_play_start_cohort",
             "executionEconomics": summaries, "investmentRecommendations": recommendations,
+            "allocationTrialEvidence": allocation_evidence if not gaps else [],
+            "alignmentConflicts": portfolio._alignment_conflicts(list(entries[oid] for oid in current)),
             "unresolvedLinkCounts": dict(gaps), "excludedOutsideLinkedCostCohort": sum(
                 d["workflowRunId"] not in eligible for d in decisions),
             "costBasis": "recorded_model_cost_estimates_only", "totalExecutionCostUsd": None,

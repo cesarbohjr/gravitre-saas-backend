@@ -12,6 +12,7 @@ from app.config import Settings, get_settings
 from app.services.confidence_honesty import CONFIDENCE_SOURCE_HEURISTIC, label_confidence
 from app.services.pending_goal_recommendation import goal_recommendation_reviewer
 from app.services.goal_service import get_goal_service
+from app.services.objective_capital_allocation import CapitalScenario
 
 router = APIRouter(prefix="/api/goals", tags=["goals"])
 
@@ -898,11 +899,35 @@ def get_strategic_economics(
         raise HTTPException(status_code=503, detail="Complete economic evidence unavailable") from None
 
 
+@router.post("/objectives/portfolio/capital-allocation/scenario")
+def get_capital_allocation_scenario(
+    body: CapitalScenario,
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    after: str | None = None,
+) -> dict[str, Any]:
+    from postgrest.exceptions import APIError
+    from app.services.objective_capital_allocation import capital_allocation
+    from app.services.objective_performance_intelligence import PerformanceUnavailable
+    from app.services.objective_strategic_portfolio import PortfolioUnavailable
+
+    try:
+        return capital_allocation(shared_service_client(settings, create_client), member[1], environment_name,
+                                  scenario=body, after=_review_uuid(after), limit=limit)
+    except PortfolioUnavailable:
+        raise HTTPException(status_code=409, detail="Objective workspace unavailable") from None
+    except (PerformanceUnavailable, APIError, RuntimeError):
+        raise HTTPException(status_code=503, detail="Complete allocation evidence unavailable") from None
+
+
 class StrategicOpportunityReviewRequest(BaseModel):
     opportunity_id: str = Field(alias="opportunityId", pattern=r"^strategy:[a-f0-9]{64}$")
     decision: Literal["prioritize_for_review", "defer", "dismiss"]
     performance_range: Literal["7d", "30d", "90d"] | None = Field(default=None, alias="performanceRange")
     economic_range: Literal["7d", "30d", "90d"] | None = Field(default=None, alias="economicRange")
+    capital_scenario: CapitalScenario | None = Field(default=None, alias="capitalScenario")
     after: str | None = None
     limit: int = Field(default=20, ge=1, le=50)
 
@@ -923,7 +948,8 @@ def create_strategic_opportunity_review(
     return _strategic_review_call(record_review, shared_service_client(settings, create_client),
                                   member[1], environment_name, member[0].get("user_id"),
                                   body.opportunity_id, body.decision, after=_review_uuid(body.after), limit=body.limit,
-                                  performance_range=body.performance_range, economic_range=body.economic_range)
+                                  performance_range=body.performance_range, economic_range=body.economic_range,
+                                  capital_scenario=body.capital_scenario.model_dump() if body.capital_scenario else None)
 
 
 def _review_uuid(value: str | None) -> str | None:

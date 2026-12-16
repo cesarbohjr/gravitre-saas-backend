@@ -63,12 +63,18 @@ def _public(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def record_review(client: Any, org: str, environment: str, actor: str, opportunity: str, decision: str,
-                  *, after: str | None = None, limit: int = 20, performance_range: str | None = None, economic_range: str | None = None) -> dict[str, Any]:
+                  *, after: str | None = None, limit: int = 20, performance_range: str | None = None, economic_range: str | None = None, capital_scenario: dict[str, Any] | None = None) -> dict[str, Any]:
     """One immutable decision per exact evidence snapshot; replay reads it back."""
     if (not isinstance(opportunity, str) or not re.fullmatch(r"strategy:[a-f0-9]{64}", opportunity)
             or decision not in DECISIONS or performance_range not in (None, "7d", "30d", "90d")
-            or economic_range not in (None, "7d", "30d", "90d") or (performance_range and economic_range) or type(limit) is not int or not 1 <= limit <= 50):
+            or economic_range not in (None, "7d", "30d", "90d") or sum(v is not None for v in (performance_range, economic_range, capital_scenario)) > 1 or type(limit) is not int or not 1 <= limit <= 50):
         raise ReviewConflict("Invalid review request")
+    if capital_scenario is not None:
+        from app.services.objective_capital_allocation import CapitalScenario
+        try:
+            capital_scenario = CapitalScenario.model_validate(capital_scenario).model_dump()
+        except ValueError as exc:
+            raise ReviewConflict("Invalid capital scenario") from exc
     try:
         org, actor = str(UUID(org)), str(UUID(actor))
         after = str(UUID(after)) if after is not None else None
@@ -83,7 +89,7 @@ def record_review(client: Any, org: str, environment: str, actor: str, opportuni
         if _workspace(client, org, environment) != workspace:
             raise PortfolioUnavailable()
         return {**_public(existing), "replayed": True}
-    assessment = _assessment(client, org, environment, after=after, limit=limit, performance_range=performance_range, economic_range=economic_range)
+    assessment = _assessment(client, org, environment, after=after, limit=limit, performance_range=performance_range, economic_range=economic_range, capital_scenario=capital_scenario)
     candidates = [c for c in assessment["opportunities"] if c["opportunityId"] == opportunity]
     if assessment["environmentId"] != workspace or len(candidates) != 1:
         raise ReviewConflict("Opportunity evidence changed or is outside this portfolio page")
@@ -110,7 +116,10 @@ def record_review(client: Any, org: str, environment: str, actor: str, opportuni
 
 
 def _assessment(client: Any, org: str, environment: str, *, after: str | None, limit: int,
-                performance_range: str | None, economic_range: str | None = None) -> dict[str, Any]:
+                performance_range: str | None, economic_range: str | None = None, capital_scenario: dict[str, Any] | None = None) -> dict[str, Any]:
+    if capital_scenario is not None:
+        from app.services.objective_capital_allocation import CapitalScenario, capital_allocation
+        return capital_allocation(client, org, environment, after=after, limit=limit, scenario=CapitalScenario.model_validate(capital_scenario))
     if economic_range is not None:
         from app.services.objective_economic_intelligence import economic_intelligence
         report = economic_intelligence(client, org, environment, after=after, limit=limit, range_key=economic_range)
@@ -178,8 +187,9 @@ def reconcile_review(client: Any, org: str, environment: str, review_id: str) ->
     snapshot = row["snapshot"]
     performance_range = snapshot["evidence"].get("performanceRange") if snapshot["kind"] == "review_relative_intervention_effectiveness" else None
     economic_range = snapshot["evidence"].get("economicRange") if snapshot["kind"] == "review_relative_model_cost_efficiency" else None
+    capital_scenario = snapshot["evidence"].get("capitalScenario") if snapshot["kind"] == "review_capital_trial_rebalancing" else None
     assessment = _assessment(client, org, environment, after=row["page_after"], limit=row["page_limit"],
-                             performance_range=performance_range, economic_range=economic_range)
+                             performance_range=performance_range, economic_range=economic_range, capital_scenario=capital_scenario)
     if assessment["environmentId"] != workspace or _workspace(client, org, environment) != workspace:
         raise PortfolioUnavailable()
     exact = [c for c in assessment["opportunities"] if c["opportunityId"] == row["opportunity_id"]]
