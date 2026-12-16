@@ -2935,7 +2935,7 @@ class ChatConnectorExecutionService:
         """Settle an uncertain prior attempt against the source of record.
 
         applied     → report it as done (with evidence) and never write again;
-        not_applied → reopen the approval so this confirmation runs it once;
+        authoritative absence → reopen the approval so this confirmation runs it once;
         unknown     → stay blocked, saying exactly what could not be confirmed.
         """
         import asyncio
@@ -2999,7 +2999,9 @@ class ChatConnectorExecutionService:
                 ),
                 pending,
             )
-        if recon.state == "not_applied":
+        if recon.state == "not_applied" and recon.evidence.get("authoritative_absence") is True:
+            # PR #611: generic empty pages or value mismatches cannot authorize
+            # a second provider dispatch. Only independently verified absence can.
             reopened = {
                 **pending,
                 "status": "awaiting_confirm",

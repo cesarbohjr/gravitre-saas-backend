@@ -7,13 +7,13 @@ stuck. This module reads the provider back and decides:
 
 * ``applied``      — the record exists / holds the requested values → do not retry;
                      record it as a verified outcome.
-* ``not_applied``  — an authoritative read shows the effect is absent → safe to retry.
+* ``not_applied``  — reserved for a provider-specific independently verified absence.
 * ``unknown``      — the source of record could not settle it → stay blocked and
                      tell the user exactly what is unconfirmed.
 
-``not_applied`` is only concluded from a positive, filtered read that returned no
-records, never from "the first page did not contain it": an unfiltered list that
-happens not to include the record is not proof of absence.
+These generic lookups can confirm a matching record. An empty search or list
+response cannot establish authoritative absence; a field mismatch may reflect
+provider formatting. Both leave a potentially committed write uncertain.
 """
 from __future__ import annotations
 
@@ -202,9 +202,11 @@ def _reconcile_by_id(
             "applied", "requested_values_present", record_id, read_action, checked.as_dict()
         )
     if not checked.verified and checked.detail == "requested_field_differs":
-        # The change is not present; re-applying an idempotent update is safe.
+        # A formatting or state mismatch is not authoritative absence. Neither
+        # ordinary recovery nor sealed readback may authorize another dispatch.
         return ReconciliationResult(
-            "not_applied", "requested_values_absent", record_id, read_action, checked.as_dict()
+            "unknown", "record_field_mismatch_not_authoritative",
+            record_id, read_action, checked.as_dict(),
         )
     return ReconciliationResult("unknown", "record_values_not_comparable", record_id, read_action)
 
@@ -287,6 +289,7 @@ def _reconcile_by_lookup(
     lookups = [a for a in (f"{vendor}.{resource}.{verb}" for verb in _LOOKUP_VERBS) if _registered(a)]
     if not lookups:
         return ReconciliationResult("unknown", "no_lookup_action")
+    empty_observed = False
     for lookup in lookups:
         param_sets: list[dict[str, Any]] = [{key: value}] + [{name: value} for name in _QUERY_PARAM_NAMES]
         for params in param_sets:
@@ -296,6 +299,13 @@ def _reconcile_by_lookup(
             if not getattr(out, "success", False):
                 continue
             payload = out.data if isinstance(getattr(out, "data", None), dict) else {}
+            # Empty generic results are never negative evidence, including when
+            # sealed readback requests uniqueness/creation-time proof. Try other
+            # supported variants for positive evidence instead.
+            records = _records(payload)
+            if records is not None and not records:
+                empty_observed = True
+                continue
             if strict:
                 strict_result = _strict_lookup_match(payload, key, value, lookup, created_not_before,
                                                      require_created_floor=require_created_floor)
@@ -320,16 +330,11 @@ def _reconcile_by_lookup(
                             "observed": value,
                         },
                     )
-            records = _records(payload)
-            if records is not None and not records:
-                return ReconciliationResult(
-                    "not_applied",
-                    f"no_record_with_{key}",
-                    None,
-                    lookup,
-                    {"verified": False, "method": "reconcile_lookup", "read_action": lookup, "field": key, "expected": value},
-                )
-    return ReconciliationResult("unknown", "lookup_inconclusive", None, lookups[0])
+    return ReconciliationResult(
+        "unknown",
+        "empty_lookup_not_authoritative" if empty_observed else "lookup_inconclusive",
+        None, lookups[0],
+    )
 
 
 def _strict_lookup_match(payload: dict[str, Any], key: str, value: str, lookup: str,
@@ -356,7 +361,7 @@ def _strict_lookup_match(payload: dict[str, Any], key: str, value: str, lookup: 
             rid = extract_entity_id(node)
             matches[str(rid) if rid else f"_anon{len(matches)}"] = node
     if not matches:
-        return ReconciliationResult("not_applied", f"no_record_with_{key}", None, lookup,
+        return ReconciliationResult("unknown", "empty_lookup_not_authoritative", None, lookup,
                                     {"verified": False, "method": "reconcile_lookup", "read_action": lookup,
                                      "field": key, "expected": value})
     if len(matches) != 1:

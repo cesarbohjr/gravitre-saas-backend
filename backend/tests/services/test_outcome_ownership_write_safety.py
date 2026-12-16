@@ -164,7 +164,7 @@ def test_reconcile_finds_created_record_by_natural_key(monkeypatch) -> None:
     assert out.evidence["method"] == "reconcile_lookup"
 
 
-def test_reconcile_empty_filtered_search_proves_absence(monkeypatch) -> None:
+def test_reconcile_empty_filtered_search_is_inconclusive(monkeypatch) -> None:
     monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith(".search") else None)
     monkeypatch.setattr(
         "app.services.sealed_read_execution.invoke_compiled_read",
@@ -173,7 +173,9 @@ def test_reconcile_empty_filtered_search_proves_absence(monkeypatch) -> None:
     out = recon.reconcile_uncertain_write(
         ctx=_lookup_ctx(), invoke_action="hubspot.contacts.create", args={"email": "new@b.co"}
     )
-    assert out.state == "not_applied"
+    assert out.state == "unknown"
+    assert out.detail == "empty_lookup_not_authoritative"
+    assert out.evidence.get("authoritative_absence") is not True
 
 
 def test_reconcile_unfiltered_page_without_record_is_not_proof(monkeypatch) -> None:
@@ -257,3 +259,37 @@ def test_read_5xx_still_retries(tool_ctx: ToolContext) -> None:
 
     result = _invoke_with(tool_ctx, action, flaky)
     assert result.success is True and calls["n"] == 2
+
+
+def test_sealed_empty_search_cannot_authorize_retry(monkeypatch) -> None:
+    monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith(".search") else None)
+    monkeypatch.setattr(
+        "app.services.sealed_read_execution.invoke_compiled_read",
+        lambda ctx, action, params: SimpleNamespace(success=True, data={"results": []}),
+    )
+    out = recon.reconcile_uncertain_write(
+        ctx=_lookup_ctx(), invoke_action="hubspot.contacts.create",
+        args={"email": "new@b.co"}, confirm_sealed_values=True,
+    )
+    assert out.state == "unknown"
+    assert out.evidence.get("authoritative_absence") is not True
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_reconcile_field_mismatch_is_never_authoritative_absence(monkeypatch, strict) -> None:
+    from app.services.outcome_verification import VerificationEvidence
+
+    monkeypatch.setattr(recon, "_registered", lambda a: a if a.endswith(".get") else None)
+    monkeypatch.setattr(
+        "app.services.outcome_verification._assert_requested_fields",
+        lambda *args, **kwargs: VerificationEvidence(
+            False, "entity_get+field_assert", detail="requested_field_differs"
+        ),
+    )
+    out = recon.reconcile_uncertain_write(
+        ctx=_lookup_ctx(), invoke_action="hubspot.contacts.update",
+        args={"contact_id": "1", "firstname": "Ada"}, confirm_sealed_values=strict,
+    )
+    assert out.state == "unknown"
+    assert out.detail == "record_field_mismatch_not_authoritative"
+    assert out.evidence.get("authoritative_absence") is not True
