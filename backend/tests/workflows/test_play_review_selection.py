@@ -66,13 +66,15 @@ def test_meeting_play_links_exact_meeting_and_stage_reads_before_approval():
     assert not validate_bindings(definition_with_sequential_graph(steps)).errors
 
 
-def test_forecast_hygiene_is_autonomous_only_with_same_run_deal_evidence():
+@pytest.mark.parametrize("play_key", ["forecast-hygiene", "pipeline-progression", "stalled-deal-recovery"])
+def test_deal_updates_are_autonomous_only_with_same_run_deal_evidence(play_key):
     from app.marketplace.pack_prewiring import definition_with_sequential_graph
-    from app.outcome_packs.manifests.sales_pipeline import PLAYS
+    from app.outcome_packs.manifests.growth_pipeline import PLAYS as GROWTH_PLAYS
+    from app.outcome_packs.manifests.sales_pipeline import PLAYS as SALES_PLAYS
     from app.workflows.binding_validation import validate_bindings
     from app.workflows.handlers import _analysis_selection
 
-    play, = [item for item in PLAYS if item["key"] == "forecast-hygiene"]
+    play, = [item for item in (*GROWTH_PLAYS, *SALES_PLAYS) if item["key"] == play_key]
     read, analysis, approval, write = play["workflow_steps"]
     assert play["runtime_inputs"] == []
     assert read["config"]["require_records"] is True
