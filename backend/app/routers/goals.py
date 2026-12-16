@@ -1205,7 +1205,8 @@ async def _execute_objective(
     blocker = execution_blocker(goal, body.revision_id if body else None)
     if blocker:
         raise HTTPException(status_code=409, detail=blocker)
-    if ((goal.get("success_metrics") or {}).get("contract") or {}).get("targetConfirmation"):
+    dispatch_contract = ((goal.get("success_metrics") or {}).get("contract") or {})
+    if dispatch_contract.get("targetConfirmation") or (dispatch_contract.get("target") or {}).get("window"):
         from datetime import datetime, timezone
         from app.services.objective_research_lifecycle import new_dispatch_blocker
         from app.services.objective_capability_composer import objective_progress

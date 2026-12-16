@@ -1747,9 +1747,13 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         "revisionId": _revision_id(goal.get("plan")),
         "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero.",
     }
+    from app.services.objective_completion import dated_completion_lifecycle
     from app.services.objective_research_lifecycle import research_lifecycle
 
     lifecycle = research_lifecycle(goal, result, now=_now())
+    completion = lifecycle if lifecycle is not None else dated_completion_lifecycle(goal, result, now=_now())
+    if completion is not None:
+        result["completionLifecycle"] = completion
     if lifecycle is not None:
         result["researchLifecycle"] = lifecycle
         if contract.get("targetConfirmation"):
@@ -2036,6 +2040,8 @@ def replan_due_objectives(
         return {"scanned": 0, "replanned": 0}
     from app.services.capability_availability import load_blocks
     from app.services.objective_execution_scope import objective_environment_id
+    from app.services.objective_completion import (agreed_dated_target, validated_dated_outcome,
+        dated_completion_lifecycle, CLOSED_OR_MET)
 
     replanned = 0
     for goal in goals:
@@ -2082,19 +2088,19 @@ def replan_due_objectives(
                                  and progress.get("period") == (target.get("period") or "month"))
             dated = target.get("window")
             signal = None
-            outcome = _dated_progress_outcome(progress, contract, bound_id) if same_progress and dated else None
+            agreed = agreed_dated_target(contract, bound_id) if dated else None
+            outcome = validated_dated_outcome(progress, contract, bound_id, objective_id=str(goal["id"]),
+                revision_id=revision_id, now=now) if same_progress and agreed else None
             if same_progress:
-                if dated and outcome and outcome["status"] in {"behind", "missed"}:
+                if dated and outcome and outcome["status"] == "behind":
                     signal = "dated:" + outcome["status"] + ":" + outcome["evidenceFingerprint"]
                 elif not dated and contract["unit"] != "currency":
                     signal = _verified_shortfall_signal(progress, direction=contract.get("direction") or "increase",
                                                         unit=contract["unit"], now=now)
             below_target = bool(signal and signal != impact.get("shortfallSignal"))
             verdict = None
-            if same_progress and dated:
-                from app.services.objective_target_window import source_record_day
-
-                end = source_record_day(dated.get("end"))
+            if same_progress and agreed:
+                _, end = agreed
                 if end and now.astimezone(timezone.utc).date() > end:
                     previous_verdict = impact.get("datedVerdict") or {}
                     if (previous_verdict.get("window") != dated or previous_verdict.get("target") != target.get("value")
@@ -2126,6 +2132,17 @@ def replan_due_objectives(
                     if verdict and lifecycle.get("status") != "confirmation_inconsistent":
                         # Record the existing dated verdict exactly once; never treat closed/missed
                         # contribution pace as authority for another execution or below-target cycle.
+                        result = replan_objective(client, goal_org, str(goal["id"]),
+                            environment_name=environment_name, settings=settings, reason="dated_outcome_verdict",
+                            force=True, require_workspace_binding=True, expected_revision=revision_id,
+                            verified_progress=progress, dated_verdict=verdict)
+                        replanned += int(bool(result and result.get("revisionId") and result["revisionId"] != revision_id))
+                    continue
+            elif dated:
+                completion = dated_completion_lifecycle(current, progress, now=now) or {}
+                if completion.get("status") in CLOSED_OR_MET:
+                    # Persist only a terminal verdict, never another shortfall/provider-driven plan.
+                    if verdict:
                         result = replan_objective(client, goal_org, str(goal["id"]),
                             environment_name=environment_name, settings=settings, reason="dated_outcome_verdict",
                             force=True, require_workspace_binding=True, expected_revision=revision_id,

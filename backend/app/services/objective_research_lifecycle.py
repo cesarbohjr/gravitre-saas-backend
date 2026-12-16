@@ -274,9 +274,14 @@ def research_lifecycle(goal: dict, progress: dict, *, now: datetime) -> dict | N
 
 
 def new_dispatch_blocker(goal: dict, *, now: datetime, progress: dict | None = None) -> str | None:
-    """Only research-confirmed targets; existing approvals and in-flight recovery untouched."""
+    """Stop new dispatch for closed or met dated targets; in-flight recovery stays untouched."""
     _, contract, impact = _parts(goal)
     if "targetConfirmation" not in contract and "targetConfirmation" not in impact:
+        from app.services.objective_completion import dated_completion_lifecycle, CLOSED_OR_MET
+
+        completion = dated_completion_lifecycle(goal, progress, now=now) or {}
+        if completion.get("status") in CLOSED_OR_MET:
+            return "Agreed dated objective target is closed or met; review before starting additional work"
         return None
     lifecycle = research_lifecycle(goal, progress or {}, now=now) or {}
     if lifecycle.get("status") in {"confirmation_inconsistent", "window_closed_target_met", "window_closed_prior_verified_target_met", "window_closed_review_required"}:
