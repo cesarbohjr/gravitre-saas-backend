@@ -519,8 +519,12 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
         assert (pace["measured"], pace["expected"], pace["target"], pace["evidenceCount"]) == (0, 2, 3, 1)
         assert pace["deferredPlayKeys"] == [PLAY]
         assert [step["playKey"] for step in plan["proposed_steps"]] == [RIVAL_BEFORE, PLAY]
-        assert not world.credit()["attributedToObjective"]
+        assert world.credit()["attributedToObjective"].get(METRIC, 0) == 0
+        # An out-of-SLA resolution still counts for separate resolution metrics.
+        assert world.credit()["attributedToObjective"]["tickets_resolved"] == 1
+        credit_before_replay = world.credit()["attributedToObjective"]
         asyncio.run(scheduler._run_promotion_eval(settings))
+        assert world.credit()["attributedToObjective"] == credit_before_replay
         assert composer.load_objective(world.client, ORG, GOAL)["plan"]["id"] == plan["id"]
         assert len(world.rows("goal_plans")) == 2
         return
