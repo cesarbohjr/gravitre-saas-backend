@@ -1,0 +1,95 @@
+name: M1 unified real PostgreSQL Redis recovery
+on:
+  push:
+    branches: ['checkpoint/m1-unified-focused-qa-20261216']
+    paths: ['.github/workflows/m1-final-real-wakeup.yml']
+permissions:
+  contents: read
+jobs:
+  real-wakeup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      M1_CANDIDATE: 92eeeaeca7e426f80f591c7692c9f120c363181b
+      M1_TREE: e9d2497c1346f5b1a0caf56c3c42a03dd65789b7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Verify exact source and provision disposable services
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git -C candidate rev-parse HEAD^{tree})" = "$M1_TREE"
+          python -m venv "$RUNNER_TEMP/wakeup-env"
+          "$RUNNER_TEMP/wakeup-env/bin/pip" install -r candidate/backend/requirements-dev.txt 'livekit==1.2.0' 'psycopg[binary]==3.2.9'
+          docker run -d --rm --name m1-dec011-pg -p 127.0.0.1:15432:5432 -e POSTGRES_DB=dec011 -e POSTGRES_PASSWORD=disposable-m1-only public.ecr.aws/docker/library/postgres:16
+          docker run -d --rm --name m1-dec011-redis -p 127.0.0.1:16379:6379 public.ecr.aws/docker/library/redis:7
+          for i in $(seq 1 60); do
+            if docker exec m1-dec011-pg pg_isready -U postgres -d dec011 >/dev/null && docker exec m1-dec011-redis redis-cli ping | grep -qx PONG; then break; fi
+            sleep 1
+          done
+          docker exec m1-dec011-pg pg_isready -U postgres -d dec011
+          docker exec m1-dec011-redis redis-cli ping | grep -qx PONG
+          docker inspect --format '{{.Image}}' m1-dec011-pg m1-dec011-redis > "$RUNNER_TEMP/wakeup-images"
+      - name: Exercise migration-backed commit, rollback, reconnect, missed notification and restart
+        working-directory: candidate/backend
+        run: |
+          set -euo pipefail
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin m1wakeup
+          uid=$(id -u m1wakeup)
+          sudo install -d -m 700 -o m1wakeup "$RUNNER_TEMP/wakeup-out"
+          for fw in iptables ip6tables; do
+            sudo "$fw" -N M1WAKEUP
+            sudo "$fw" -I OUTPUT 1 -m owner --uid-owner "$uid" -j M1WAKEUP
+          done
+          for port in 15432 16379; do
+            sudo iptables -A M1WAKEUP -p tcp -m conntrack --ctorigdst 127.0.0.1 --ctorigdstport "$port" -j ACCEPT
+          done
+          for fw in iptables ip6tables; do sudo "$fw" -A M1WAKEUP -j REJECT; done
+          rc=0
+          sudo -u m1wakeup env -i HOME="$RUNNER_TEMP/wakeup-out" PATH="$RUNNER_TEMP/wakeup-env/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 DEC011_TEST_POSTGRES_DSN=postgresql://postgres:disposable-m1-only@127.0.0.1:15432/dec011 DEC011_TEST_REDIS_URL=redis://127.0.0.1:16379/0 "$RUNNER_TEMP/wakeup-env/bin/python" -m pytest -o addopts= -p no:cacheprovider -q --tb=short --junitxml="$RUNNER_TEMP/wakeup-out/result.xml" tests/services/test_dec011_real_postgres_wakeup.py >"$RUNNER_TEMP/wakeup-private.log" 2>&1 || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/wakeup-exit"
+          denied=0
+          for fw in iptables ip6tables; do
+            count=$(sudo "$fw" -L M1WAKEUP -vxn | awk '$3=="REJECT" {seen++; sum+=$1} END {if(seen!=1) exit 2; print sum+0}')
+            denied=$((denied+count))
+          done
+          echo "$denied" > "$RUNNER_TEMP/wakeup-denied"
+          sudo chmod 755 "$RUNNER_TEMP/wakeup-out"
+          sudo chmod 644 "$RUNNER_TEMP/wakeup-out/result.xml"
+      - name: Export exact qualification verdict
+        if: always()
+        run: |
+          python - <<'PY'
+          import os, json, pathlib, xml.etree.ElementTree as ET
+          t=pathlib.Path(os.environ["RUNNER_TEMP"])
+          def read(name):
+              p=t/name
+              return p.read_text().strip() if p.exists() else None
+          expected={"test_real_commit_wakes_scheduler_and_rollback_does_not","test_committed_hint_removes_real_redis_payload_and_preserves_other_tenant","test_lost_hint_periodic_replay_and_restart_recover_retired_redis","test_real_listener_reconnect_and_missed_hint_replay","test_migration_backed_ledger_commit_rollback_and_restart"}
+          xml=t/"wakeup-out/result.xml"
+          cases=list(ET.parse(xml).iter("testcase")) if xml.exists() else []
+          actual={c.get("name") for c in cases}
+          bad=[c.get("name") for c in cases if any(c.find(k) is not None for k in ("failure","error","skipped"))]
+          passed=read("wakeup-exit")=="0" and read("wakeup-denied")=="0" and len(cases)==5 and actual==expected and not bad
+          result={"candidate":os.environ["M1_CANDIDATE"],"tree":os.environ["M1_TREE"],"passed":passed,"cases":sorted(actual),"nonpassing":bad,"exit":read("wakeup-exit"),"denied_egress":read("wakeup-denied"),"service_image_ids":read("wakeup-images")}
+          (t/"wakeup-verdict.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result))
+          raise SystemExit(not passed)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-unified-real-wakeup-verdict
+          path: ${{ runner.temp }}/wakeup-verdict.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Dispose local database and cache
+        if: always()
+        run: docker rm -f -v m1-dec011-pg m1-dec011-redis || true
