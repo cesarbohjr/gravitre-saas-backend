@@ -3029,7 +3029,7 @@ class ChatConnectorExecutionService:
                 body=(
                     f"I still can't confirm whether \"{plan.label}\" went through in {system}, "
                     "so I won't run it again and risk a duplicate. "
-                    f"Please check {system}; if it is missing, tell me and I will run it once."
+                    f"You can check {system} directly. I need independent confirmation that the original action was not applied before I can retry."
                 ),
                 integration=plan.integration,
                 task_label=plan.label,
