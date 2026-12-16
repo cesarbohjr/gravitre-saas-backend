@@ -436,13 +436,15 @@ def _write_audit(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
             emit_execute_failed,
         )
 
+        delivery = ({"delivery_id": outcome_delivery_id(event.org_id, resource_id, status, "audit")}
+                    if event.persist_run else {})
         if status == "failed":
-            emit_execute_failed(client, event.org_id, actor, resource_id, voiced_error)
+            acknowledged = emit_execute_failed(client, event.org_id, actor, resource_id, voiced_error, **delivery)
         elif status == "cancelled":
-            emit_execute_cancelled(client, event.org_id, actor, resource_id)
+            acknowledged = emit_execute_cancelled(client, event.org_id, actor, resource_id, **delivery)
         else:
-            emit_execute_completed(client, event.org_id, actor, resource_id, status)
-        return _audit_action_for(status)
+            acknowledged = emit_execute_completed(client, event.org_id, actor, resource_id, status, **delivery)
+        return _audit_action_for(status) if acknowledged is True else None
 
     # Assistant/connector paths without a workflow run still need audit integrity.
     from app.workflows.audit import write_audit_event
@@ -457,7 +459,7 @@ def _write_audit(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
         )
         return None
     action = _audit_action_for(status)
-    write_audit_event(
+    acknowledged = write_audit_event(
         client,
         org_id=event.org_id,
         actor_id=actor,
@@ -472,7 +474,7 @@ def _write_audit(client: Any, event: ExecutionOutcomeEvent, status: TerminalStat
             **dict(event.metadata or {}),
         },
     )
-    return action
+    return action if acknowledged is True else None
 
 
 def _emit_notification(
@@ -495,7 +497,7 @@ def _emit_notification(
     notify_event = _notification_event_for(status)
     verified = event.verified_output or VerifiedOutputRef()
     # Always Module D house titles — caller notification_title must not bypass voice.
-    emit_notification(
+    notification_id = emit_notification(
         client,
         org_id=event.org_id,
         user_id=actor,
@@ -505,8 +507,10 @@ def _emit_notification(
         entity_ref=verified.as_entity_ref(run_id=event.run_id),
         channel_hints=dict(event.channel_hints or {"bell": True, "email": False}),
         email_context=event.email_context,
+        **({"delivery_id": outcome_delivery_id(event.org_id, event.run_id, status, "notification")}
+           if event.persist_run and event.run_id else {}),
     )
-    return notify_event
+    return notify_event if isinstance(notification_id, str) and notification_id.strip() else None
 
 
 def _resolve_workflow_id(client: Any, event: ExecutionOutcomeEvent) -> str | None:
