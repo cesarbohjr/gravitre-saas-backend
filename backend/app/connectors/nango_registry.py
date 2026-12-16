@@ -159,6 +159,14 @@ NANGO_FALLBACK_REGISTRY = {
 }
 
 
-def get_nango_connector_spec(vendor: str) -> NangoConnectorSpec | None:
+def get_nango_connector_spec(vendor: str, *, integration_id: str | None = None) -> NangoConnectorSpec | None:
+    """Resolve the vendor default, or validate an exact persisted integration identity.
+
+    Keep the current defaults (including hosted Freshservice BASIC credential
+    entry). Alternate integrations must be explicitly registered before routing.
+    """
     key = vendor.strip().lower().replace("-", "_").replace(" ", "_")
-    return NANGO_CONNECTOR_REGISTRY.get(key) or NANGO_FALLBACK_REGISTRY.get(key)
+    spec = NANGO_CONNECTOR_REGISTRY.get(key) or NANGO_FALLBACK_REGISTRY.get(key)
+    if integration_id is None or (spec and spec.integration_id == integration_id):
+        return spec
+    return None
