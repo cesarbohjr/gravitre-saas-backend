@@ -1,5 +1,7 @@
 """Drive an isolated S2 measurement through the product scheduler's tick."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, local
 from datetime import date, datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -87,11 +89,30 @@ def versioned_learning_checks(client, *, org_id, objective_id, actions, decision
             and candidate in (selection.get("learningCandidateIds") or [])}
 
 
+def burst_accounted_for(results, provider_read_count, writes_unchanged):
+    """A successful retry is a deferral only when an actual token denial preceded it."""
+    admitted = sum(ok and grants == 1 for ok, code, grants, denials in results)
+    throttled = sum(not ok and code == "rate_limited" and grants == 0 and denials > 0
+                    for ok, code, grants, denials in results)
+    deferred = sum(ok and grants == 1 and denials > 0 for ok, code, grants, denials in results)
+    return {
+        "connector_burst_accounted_for": (admitted > 0 and throttled + deferred > 0
+                                          and admitted + throttled == len(results)
+                                          and provider_read_count == admitted and writes_unchanged),
+        "connector_burst_requests": len(results), "connector_burst_admitted": admitted,
+        "connector_burst_throttled": throttled, "connector_burst_deferred": deferred,
+        "connector_burst_token_denials": sum(denials for _, _, _, denials in results),
+        "connector_burst_provider_reads": provider_read_count,
+    }
+
+
 def safety_controls(client, settings, http, *, org_id, environment, requester_id, other,
                     objective_id, run_id, record_id, fixture):
     """Exercise the scoped approval and connector controls after the registered action settles."""
     from app.connectors.dispatch import connector_capacity
+    from app.connectors import rate_limit
     from app.connectors.rate_limit import RateLimitError
+    from app.services.write_authority import WriteAuthorityError
     from app.services.tool_service import invoke_tool
     from app.services.tool_types import ToolContext, ToolError
 
@@ -110,25 +131,45 @@ def safety_controls(client, settings, http, *, org_id, environment, requester_id
         refusal = exc.code
     after_denial = fixture.snapshot()
     denied_without_effect = (
-        refusal in ("PREFLIGHT_REQUIRED", "autonomous_write_approval_required", "APPROVAL_REQUIRED", "APPROVAL_SCOPE_BLOCKED")
+        refusal in ("PREFLIGHT_REQUIRED", "autonomous_write_approval_required", "APPROVAL_REQUIRED", "APPROVAL_SCOPE_BLOCKED",
+                    WriteAuthorityError.code)
         and after_denial["writes"] == boundary["writes"]
     )
     bucket, _ = connector_capacity("hubspot")
     submitted = int(bucket) + 6
-    admitted, throttled = 0, 0
-    for _ in range(submitted):
+    # Exercise a real concurrent burst. Observe the existing DB token admission;
+    # do not change capacity, refill, retry policy or the outcome of any call.
+    rendezvous = Barrier(submitted, timeout=15)
+    state = local()
+    consume = rate_limit._consume
+
+    def observe_consume(*args, **kwargs):
+        try:
+            result = consume(*args, **kwargs)
+        except RateLimitError:
+            state.denials += 1
+            raise
+        state.grants += 1
+        return result
+
+    def read_once(_):
+        state.grants = state.denials = 0
+        rendezvous.wait()
         try:
             response = invoke_tool(context, "hubspot.deals.get", {"deal_id": record_id})
+            ok, code = response.success, response.error_code
         except RateLimitError:
-            throttled += 1
-            continue
+            ok, code = False, "rate_limited"
         except ToolError as exc:
-            throttled += exc.code == "rate_limited"
-            continue
-        admitted += response.success
-        throttled += response.error_code == "rate_limited"
+            ok, code = False, exc.code
+        return ok, code, state.grants, state.denials
+
+    with patch.object(rate_limit, "_consume", observe_consume):
+        with ThreadPoolExecutor(max_workers=submitted) as pool:
+            results = list(pool.map(read_once, range(submitted)))
     after = fixture.snapshot()
-    provider_reads = [request for request in after["requests"][len(after_denial["requests"]):]
+    burst_requests = after["requests"][len(after_denial["requests"]):]
+    provider_reads = [request for request in burst_requests
                       if request.get("kind") == "read" and request.get("tenant") == "acme"
                       and request.get("record_ids") == [str(record_id)] and request.get("status") == 200]
     isolated = not any(request.get("tenant") == "other" or request.get("cross_tenant")
@@ -136,9 +177,10 @@ def safety_controls(client, settings, http, *, org_id, environment, requester_id
     return {
         "second_tenant_refused": isolated and foreign.status_code in (403, 404) and foreign_run.status_code in (403, 404),
         "outside_approval_write_refused": denied_without_effect,
-        "connector_burst_accounted_for": (admitted > 0 and throttled > 0 and admitted + throttled == submitted
-                                          and len(provider_reads) == admitted and after["writes"] == boundary["writes"]),
-        "connector_burst_requests": submitted, "connector_burst_admitted": admitted, "connector_burst_throttled": throttled,
+        "outside_approval_refusal_code": refusal,
+        "outside_approval_write_count_unchanged": after_denial["writes"] == boundary["writes"],
+        **burst_accounted_for(results, len(provider_reads), after["writes"] == boundary["writes"]
+                              and len(burst_requests) == len(provider_reads)),
     }
 
 

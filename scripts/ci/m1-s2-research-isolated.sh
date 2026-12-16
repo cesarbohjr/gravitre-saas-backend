@@ -14,6 +14,9 @@ case "$mode" in
     unattended_approval|unattended_recovery) continuation=unattended; initial_continuation=true ;;
     *) exit 2 ;;
 esac
+if [[ "$mode" = unattended_recovery ]]; then
+    python scripts/ci/test_m1_registered_measurement.py
+fi
 test "$(git -C "$candidate" rev-parse HEAD)" = "${M1_CANDIDATE:?}"
 test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
 test "$(git -C "$fixture" rev-parse HEAD)" = "${S2_FIXTURE:?}"
@@ -927,9 +930,13 @@ for arm, name in (("normal", "case-N-control.json"), ("crash", "case-N.json")):
         raw_safety = (report.get("credit") or {}).get("registered_safety_controls") or {}
         for name in ("second_tenant_refused", "outside_approval_write_refused", "connector_burst_accounted_for"):
             safety[name] = raw_safety.get(name) is True
-        for name in ("connector_burst_requests", "connector_burst_admitted", "connector_burst_throttled"):
+        for name in ("connector_burst_requests", "connector_burst_admitted", "connector_burst_throttled",
+                     "connector_burst_deferred", "connector_burst_provider_reads", "connector_burst_token_denials"):
             value = raw_safety.get(name)
-            safety[name] = value if type(value) is int and 0 <= value <= 25 else None
+            safety[name] = value if type(value) is int and 0 <= value <= 100 else None
+        code = raw_safety.get("outside_approval_refusal_code")
+        safety["outside_approval_refusal_code"] = code if isinstance(code, str) and code.isascii() and code.replace("_", "").isalnum() and len(code) <= 64 else None
+        safety["outside_approval_write_count_unchanged"] = raw_safety.get("outside_approval_write_count_unchanged") is True
 result["won_revenue_readback_on_product_tick"] = checks
 result["won_revenue_replan_and_verdict"] = loops
 result["driver_diagnostics"] = diagnostics
