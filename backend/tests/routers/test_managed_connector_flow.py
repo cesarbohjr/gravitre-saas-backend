@@ -22,7 +22,13 @@ class Query:
         if self.new:
             row = {**self.new, 'id':'new-connector', 'deleted_at':None}; self.store.append(row)
             return SimpleNamespace(data=[deepcopy(row)])
-        rows = [row for row in self.store if all((row.get("config",{}).get(k.split("->>")[1]) if "->>" in k else row.get(k))==v for k,v in self.filters)]
+        def stored_value(row, key):
+            if "->>" not in key:
+                return row.get(key)
+            value = row.get("config", {}).get(key.split("->>")[1])
+            # PostgREST's JSON text extraction serializes JSON booleans.
+            return str(value).lower() if isinstance(value, bool) else value
+        rows = [row for row in self.store if all(stored_value(row, k) == v for k, v in self.filters)]
         if self.change:
             for row in rows: row.update(deepcopy(self.change))
         return SimpleNamespace(data=deepcopy(rows))
@@ -236,3 +242,89 @@ async def test_business_connector_custom_kind_has_exact_vendor_and_scoped_activa
                  'tags':{'organization_id':'o1','connector_id':created['id'],'auth_attempt_id':result.json()['attemptId']}}
         assert (await post_webhook(client,payload)).status_code==200
         assert store[-1]['status']=='active'
+
+
+@pytest.mark.asyncio
+async def test_reconnect_pending_identity_and_replayed_callback_are_non_destructive(flow, monkeypatch):
+    app, store, _, _ = flow
+    audit = MagicMock()
+    monkeypatch.setattr(routes, "write_audit_event", audit)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/api/connectors/managed-auth/front/session", json={"name": "desk", "connectorId": "c1"})
+        assert response.status_code == 200
+        attempt = response.json()["attemptId"]
+        assert store[0]["config"]["managed_integration_id"] == "front"
+        assert store[0]["config"]["managed_connection_id"] == "n1"
+        assert store[0]["config"]["managed_auth_pending_integration_id"] == "front"
+        assert store[0]["config"]["managed_auth_pending_connection_id"] == "n1"
+        payload = {"type": "auth", "success": True, "operation": "override", "connectionId": "wrong",
+                   "providerConfigKey": "front", "tags": {"organization_id": "o1", "connector_id": "c1",
+                                                          "auth_attempt_id": attempt}}
+        assert (await post_webhook(client, payload)).status_code == 409
+        assert store[0]["config"]["managed_connection_id"] == "n1"
+        payload["connectionId"] = "n1"
+        assert (await post_webhook(client, payload)).status_code == 200
+        confirmed = deepcopy(store)
+        audit_count = audit.call_count
+        assert (await post_webhook(client, payload)).status_code == 200
+        assert store == confirmed and audit.call_count == audit_count
+        payload["connectionId"] = "different"
+        assert (await post_webhook(client, payload)).status_code == 409
+        assert store == confirmed and audit.call_count == audit_count
+
+
+@pytest.mark.asyncio
+async def test_freshservice_pending_account_only_pins_on_signed_confirmation(flow):
+    app, store, _, session = flow
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/api/connectors/managed-auth/freshservice/session",
+                                     json={"name": "fresh desk", "connectionConfig": {"subdomain": "acme"}})
+        assert response.status_code == 200
+        connector_id = response.json()["connectorId"]
+        attempt = response.json()["attemptId"]
+        created = store[-1]
+        assert "freshservice_subdomain" not in created["config"]
+        assert created["config"]["managed_auth_pending_connection_config"] == {"subdomain": "acme"}
+        assert session.call_args.kwargs["integration_ids"] == ["freshservice"]
+        payload = {"type": "auth", "success": True, "operation": "creation", "connectionId": "n-fresh",
+                   "providerConfigKey": "freshservice", "tags": {"organization_id": "o1",
+                   "connector_id": connector_id, "auth_attempt_id": attempt}}
+        assert (await post_webhook(client, payload)).status_code == 200
+        assert created["config"]["freshservice_subdomain"] == "acme"
+        assert "managed_auth_pending_connection_config" not in created["config"]
+        before = deepcopy(store)
+        wrong = await client.post("/api/connectors/managed-auth/freshservice/session",
+                                  json={"name": "fresh desk", "connectorId": connector_id,
+                                        "connectionConfig": {"subdomain": "another"}})
+        assert wrong.status_code == 400
+        assert store == before
+
+
+@pytest.mark.asyncio
+async def test_signed_webhook_without_current_attempt_cannot_rebind_existing_connection(flow):
+    app, store, _, _ = flow
+    before = deepcopy(store)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        payload = {"type": "auth", "success": True, "operation": "override", "connectionId": "different",
+                   "providerConfigKey": "front", "tags": {"organization_id": "o1", "connector_id": "c1"}}
+        assert (await post_webhook(client, payload)).status_code == 409
+    assert store == before
+
+
+@pytest.mark.asyncio
+async def test_reconnect_start_cannot_overwrite_concurrent_confirmation(flow, monkeypatch):
+    app, store, _, session = flow
+    store[0]["config"].update(managed_auth_attempt_id="prior", managed_auth_pending=True)
+
+    def confirm_during_scope_check(*args, **kwargs):
+        store[0]["config"].update(managed_auth_pending=False, managed_auth_confirmed_attempt_id="prior")
+        return {}
+
+    monkeypatch.setattr("app.connectors.nango_client.scoped_connection", confirm_during_scope_check)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/api/connectors/managed-auth/front/session",
+                                     json={"name": "desk", "connectorId": "c1"})
+    assert response.status_code == 409
+    assert store[0]["config"]["managed_auth_pending"] is False
+    assert store[0]["config"]["managed_auth_confirmed_attempt_id"] == "prior"
+    session.assert_not_called()
