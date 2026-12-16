@@ -64,6 +64,33 @@ def credited_recommendation_id(verified: dict[str, Any], actioned: dict[str, Any
     return None
 
 
+def _bound_learning_workspace(client: Any, org_id: str, run_id: str,
+                              workspace: Any, environment: str) -> str | None:
+    """Prove the ACTIONED workspace against the persisted, server-bound run.
+
+    An environment name can be reused; the exact run workspace ID and its
+    server-only Objective marker must agree. Never use an outcome row alone
+    to authorize planner evidence. Transport errors propagate so replay can
+    retry instead of recording an irreversible unscoped delivery.
+    """
+    if not isinstance(workspace, str) or not workspace or not run_id:
+        return None
+    rows = (client.table("workflow_runs")
+            .select("id,org_id,environment,environment_id,parameters")
+            .eq("org_id", org_id).eq("id", run_id).limit(2).execute().data or [])
+    if len(rows) != 1:
+        return None
+    run = rows[0]
+    params = run.get("parameters")
+    if (str(run.get("id")) != run_id or str(run.get("org_id")) != org_id
+            or run.get("environment_id") != workspace
+            or run.get("environment") != environment
+            or not isinstance(params, dict)
+            or params.get("_core_objective_environment") != workspace):
+        return None
+    return workspace
+
+
 def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> str:
     """Return complete, pending or ineligible, derived only from stored decisions.
 
@@ -104,8 +131,11 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
     mapped = OUTCOME_EVENT_SIGNAL_MAP.get(event)
     if not event:
         return "ineligible"
-    workspace = owner.get("objective_environment_id")
-    strategy = play_strategy_key(meta.get("play_key")) if receipt and workspace else None
+    workspace = (_bound_learning_workspace(
+        client, org_id, str(verified.get("workflow_run_id") or ""),
+        owner.get("objective_environment_id"), receipt["source"]["environment"])
+        if receipt else None)
+    strategy = play_strategy_key(meta.get("play_key")) if workspace else None
     from app.services.execution_outcome import RECOMMENDATION_BASIS, POLICY_DEFAULT_BASIS
     recommendation = verified.get("recommendation_id")
     original = actioned.get("recommendation_id")

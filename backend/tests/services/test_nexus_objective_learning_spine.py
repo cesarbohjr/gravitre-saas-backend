@@ -148,6 +148,11 @@ def _route(client, org_id, verified, *, success, actioned=None, run_workspace=WO
     verified["metadata"].update(source_of_record_verified=True,
         verification_state="VERIFIED SUCCESS" if success else "VERIFIED FAILURE", counted_in_total=success)
     client.stored.extend((pom.LEDGER, row) for row in (verified, actioned))
+    client.stored.append(("workflow_runs", {
+        "id": verified["workflow_run_id"], "org_id": org_id,
+        "environment": ENVIRONMENT, "environment_id": WORKSPACE,
+        "parameters": {"_core_objective_environment": WORKSPACE},
+    }))
     return pom._emit_learning(client, org_id, verified, success=success, actioned=actioned)
 
 
@@ -299,6 +304,61 @@ def test_learning_rejects_missing_or_unbound_workspace(world, workspace):
     (_, row), = client.rows
     assert row["metadata"]["measurement_environment_id"] is None
     assert ledger.records == [] and signals.rows == []
+
+
+@pytest.mark.parametrize("change", ["missing", "duplicate", "foreign_org", "foreign_id",
+                                    "wrong_name", "wrong_workspace", "missing_marker", "wrong_marker"])
+def test_learning_workspace_requires_independent_run_binding(change):
+    from app.services.verified_play_learning import _bound_learning_workspace
+    client = _Client()
+    run = {"id": "run-1", "org_id": ORG, "environment": ENVIRONMENT,
+           "environment_id": WORKSPACE, "parameters": {"_core_objective_environment": WORKSPACE}}
+    if change == "duplicate":
+        client.stored.append(("workflow_runs", deepcopy(run)))
+    elif change == "foreign_org":
+        run["org_id"] = "foreign"
+    elif change == "foreign_id":
+        run["id"] = "run-2"
+    elif change == "wrong_name":
+        run["environment"] = "staging"
+    elif change == "wrong_workspace":
+        run["environment_id"] = OTHER_WORKSPACE
+    elif change == "missing_marker":
+        run["parameters"] = {}
+    elif change == "wrong_marker":
+        run["parameters"]["_core_objective_environment"] = OTHER_WORKSPACE
+    if change != "missing":
+        client.stored.append(("workflow_runs", run))
+    assert _bound_learning_workspace(client, ORG, "run-1", WORKSPACE, ENVIRONMENT) is None
+
+
+def test_second_workspace_is_eligible_when_its_own_run_is_bound():
+    from app.services.verified_play_learning import _bound_learning_workspace
+    client = _Client()
+    client.stored.append(("workflow_runs", {
+        "id": "run-1", "org_id": ORG, "environment": ENVIRONMENT,
+        "environment_id": OTHER_WORKSPACE,
+        "parameters": {"_core_objective_environment": OTHER_WORKSPACE},
+    }))
+    assert _bound_learning_workspace(client, ORG, "run-1", OTHER_WORKSPACE, ENVIRONMENT) == OTHER_WORKSPACE
+    assert _bound_learning_workspace(client, ORG, "run-1", WORKSPACE, ENVIRONMENT) is None
+
+
+def test_learning_scope_read_error_retries_without_unscoped_delivery(world, monkeypatch):
+    ledger, signals = world
+    client = _Client()
+    verified = _verified("deal-followup")
+    original = client.table
+    def fault(table):
+        if table == "workflow_runs":
+            raise RuntimeError("run lookup temporarily unavailable")
+        return original(table)
+    monkeypatch.setattr(client, "table", fault)
+    assert _route(client, ORG, verified, success=True) == "pending"
+    assert not client.rows and not ledger.records and not signals.rows
+    monkeypatch.setattr(client, "table", original)
+    assert pom._emit_learning(client, ORG, verified, success=False) == "complete"
+    assert len(ledger.records) == len(signals.rows) == 1
 
 
 @pytest.mark.asyncio
@@ -521,7 +581,7 @@ def test_partial_delivery_recovers_once_without_remeasuring(world, table, ambigu
     assert pom._emit_learning(client, ORG, verified, success=False, actioned={}) == "complete"
     assert pom._emit_learning(client, ORG, verified, success=False) == "complete"
     assert len(client.rows) == len(signals.rows) == len(client.strategy_rows) == 1
-    assert ledger.records == [(ORG, "play:deal-followup", "positive", "objective:won_revenue")]
+    assert ledger.records == [(ORG, "play:deal-followup", "positive", "objective:won_revenue", ENVIRONMENT, WORKSPACE)]
     assert client.strategy_rows[0][1]["created_at"] == verified["measured_at"]
 
 
