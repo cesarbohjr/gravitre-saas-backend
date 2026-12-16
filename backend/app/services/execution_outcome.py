@@ -1144,18 +1144,19 @@ def finalize_execution_outcome(
             exc,
         )
 
+    receipt = _load_fanout_receipt(client, event)
     fanout = {
-        "run_persisted": False,
-        "audit_written": False,
-        "notification_emitted": False,
-        "learning_recorded": False,
+        "run_persisted": receipt.get("run_persisted") is True,
+        "audit_written": receipt.get("audit_written") is True,
+        "notification_emitted": receipt.get("notification_emitted") is True,
+        "learning_recorded": receipt.get("learning_recorded") is True,
         "failure_alert_correlated": False,
         "work_object_attributed": bool(event.metadata.get("work_object_id")),
         "play_actioned_recorded": False,
     }
-    audit_action: str | None = None
-    notification_event: str | None = None
-    learning_event: str | None = None
+    audit_action: str | None = _audit_action_for(terminal) if fanout["audit_written"] else None
+    notification_event: str | None = _notification_event_for(terminal) if fanout["notification_emitted"] else None
+    learning_event: str | None = _learning_event_for(terminal) if fanout["learning_recorded"] else None
 
     try:
         if not require_chat_election:
@@ -1168,8 +1169,10 @@ def finalize_execution_outcome(
             exc,
         )
 
+    fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
     try:
-        audit_action = _write_audit(client, event, terminal)
+        if not fanout["audit_written"]:
+            audit_action = _write_audit(client, event, terminal)
         fanout["audit_written"] = bool(audit_action)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
@@ -1178,8 +1181,9 @@ def finalize_execution_outcome(
             exc,
         )
 
+    fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
     try:
-        if not require_chat_election:
+        if not require_chat_election and not fanout["notification_emitted"]:
             notification_event = _emit_notification(client, event, terminal)
         fanout["notification_emitted"] = bool(notification_event)
     except Exception as exc:  # noqa: BLE001
@@ -1189,8 +1193,10 @@ def finalize_execution_outcome(
             exc,
         )
 
+    fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
     try:
-        learning_event = _record_learning(client, event, terminal, ts)
+        if not fanout["learning_recorded"]:
+            learning_event = _record_learning(client, event, terminal, ts)
         fanout["learning_recorded"] = bool(learning_event)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
@@ -1199,6 +1205,7 @@ def finalize_execution_outcome(
             exc,
         )
 
+    fanout["fanout_checkpoint_persisted"] = _checkpoint_fanout(client, event, fanout)
     fanout["play_actioned_recorded"] = _record_play_actioned_result(
         client,
         event,
