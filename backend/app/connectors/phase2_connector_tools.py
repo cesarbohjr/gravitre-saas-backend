@@ -7,6 +7,8 @@ from typing import Any, Callable
 import httpx
 
 from app.connectors.generic_oauth import ensure_generic_session
+from app.connectors.provider_adapter_authority import MANAGED_AUTH_UNAVAILABLE, is_managed_connector, shopify_store_slug
+from app.core.safe_dict import safe_normalize_stored_dict
 from app.connectors.rate_limit import enforce_rate_limit
 from app.connectors.repository import get_connector, get_connector_by_type, get_decrypted_secret
 from app.services.tool_types import (
@@ -28,21 +30,6 @@ PHASE2_BASE_URLS = {
 }
 
 
-def _format_base_url(vendor: str, conn: dict[str, Any]) -> str:
-    cfg = conn.get("config") or {}
-    base = PHASE2_BASE_URLS[vendor]
-    if vendor == "shopify":
-        shop = str(cfg.get("shop") or cfg.get("shop_domain") or cfg.get("subdomain") or "")
-        if not shop:
-            return base
-        return base.replace("{shop}", shop)
-    if vendor == "gitlab":
-        instance = str(cfg.get("instance_url") or cfg.get("gitlab_url") or "").strip().rstrip("/")
-        if instance:
-            return f"{instance}/api/v4"
-    return base.rstrip("/")
-
-
 def _resolve_connector(ctx: ToolContext, params: dict[str, Any], connector_type: str) -> dict[str, Any]:
     connector_id = params.get("connector_id") or ctx.connector_id
     if connector_id:
@@ -55,6 +42,9 @@ def _resolve_connector(ctx: ToolContext, params: dict[str, Any], connector_type:
         )
     if not conn:
         raise ToolConnectorNotConnectedError(f"No active {connector_type} connector")
+    # These phase-2 providers have no reviewed native managed-token bridge in development.
+    if is_managed_connector(conn):
+        raise ToolAuthExpiredError(MANAGED_AUTH_UNAVAILABLE)
     return conn
 
 
@@ -79,7 +69,10 @@ def _oauth_token(
 def _linear_token(ctx: ToolContext, cid: str) -> str:
     try:
         return _oauth_token(ctx, cid, "linear")
-    except ToolAuthExpiredError:
+    except ToolAuthExpiredError as exc:
+        from app.connectors.managed_oauth import managed_oauth_row
+        if str(exc) == MANAGED_AUTH_UNAVAILABLE or managed_oauth_row(ctx.client, ctx.org_id, cid) is not None:
+            raise
         token = (
             get_decrypted_secret(ctx.client, cid, "api_token", ctx.settings, org_id=ctx.org_id)
             or get_decrypted_secret(ctx.client, cid, "token", ctx.settings, org_id=ctx.org_id)
@@ -103,13 +96,13 @@ def _brevo_api_key(ctx: ToolContext, cid: str) -> str:
 
 
 def _format_base_url(vendor: str, conn: dict[str, Any]) -> str:
-    cfg = conn.get("config") or {}
+    cfg = safe_normalize_stored_dict(conn, key="config")
     base = PHASE2_BASE_URLS[vendor]
     if vendor == "shopify":
-        shop = str(cfg.get("shop") or cfg.get("shop_domain") or cfg.get("subdomain") or "")
-        if not shop:
-            return base
-        return base.replace("{shop}", shop)
+        try:
+            return base.replace("{shop}", shopify_store_slug(conn))
+        except ValueError as exc:
+            raise ToolValidationError(str(exc)) from exc
     if vendor == "gitlab":
         instance = str(cfg.get("instance_url") or cfg.get("gitlab_url") or "").strip().rstrip("/")
         if instance:
@@ -323,13 +316,9 @@ def _exec_gitlab(ctx: ToolContext, params: dict[str, Any], action: str) -> dict[
 def _exec_shopify(ctx: ToolContext, params: dict[str, Any], action: str) -> dict[str, Any]:
     conn = _resolve_connector(ctx, params, "shopify")
     cid = str(conn["id"])
-    cfg = conn.get("config") or {}
-    shop = str(cfg.get("shop") or cfg.get("shop_domain") or cfg.get("subdomain") or "").strip()
-    if not shop:
-        raise ToolValidationError("shopify connector requires shop in config")
+    base = _format_base_url("shopify", conn)
     enforce_rate_limit(ctx.client, ctx.org_id, "shopify", "shopify", cid)
     token = _oauth_token(ctx, cid, "shopify")
-    base = _format_base_url("shopify", conn)
     headers = {"X-Shopify-Access-Token": token, "Accept": "application/json"}
 
     if action == "shopify.products.list":
