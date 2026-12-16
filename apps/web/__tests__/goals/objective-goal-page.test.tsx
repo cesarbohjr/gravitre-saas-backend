@@ -177,6 +177,24 @@ describe("verified attribution", () => {
   })
 })
 
+describe("goal plan revisions", () => {
+  it("shows verified shortfalls and ranking changes using Core's recorded reasons", async () => {
+    mocks.progress.mockResolvedValue(progress({
+      planHistory: [
+        { revision: 4, reason: "unrecognized" },
+        { revision: 3, reason: "verified_evidence_order" },
+        { revision: 2, reason: "behind_target" },
+        { revision: 1, reason: "target_missed" },
+      ],
+    }))
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    expect(container.textContent).toContain("Verified progress fell behind the target pace")
+    expect(container.textContent).toContain("Verified results fell short at the end of the measurement window")
+    expect(container.textContent).toContain("Verified outcomes changed the order of the recommended Plays")
+    expect(container.textContent).toContain("Reason not recorded")
+  })
+})
+
 describe("ledger from linked records", () => {
   it("lists Core's runs with honest labels and links", async () => {
     mocks.progress.mockResolvedValue(

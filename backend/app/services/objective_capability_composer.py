@@ -1578,6 +1578,8 @@ def replan_objective(
         and selection.get("evidenceUsed") is True
     ):
         changes.append({"change": "verified_evidence_order", "before": before_order, "after": after_order})
+        if reason == "scheduled":
+            reason = "verified_evidence_order"
     if pace is not None and pace.get("environmentId") == bound_environment:
         previous_pace = previous_impact.get("measuredVsTarget") or {}
         trigger_fields = ("metricKey", "environmentId", "status", "windowStart", "windowEnd", "evidenceFingerprint")

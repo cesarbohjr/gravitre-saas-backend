@@ -13,7 +13,7 @@ describe("catalog dependency authentication coverage", () => {
     ["gong", "oauth", "oauth2", false],
     ["hibob", "oauth", "oauth2", false],
     ["cal_com", "apiKey", "api_key", true],
-  ])("%s exposes the registered managed credential path", (vendor, authType, model, shipped) => {
+  ] as const)("%s exposes the registered managed credential path", (vendor, authType, model, shipped) => {
     const entry = catalogEntry(vendor)
     expect(entry.authType).toBe(authType)
     expect(entry.credentialModel).toBe(model)
@@ -32,7 +32,7 @@ describe("catalog dependency authentication coverage", () => {
   it.each([
     ["linear", "oauth2"], ["gitlab", "oauth2"], ["shopify", "oauth2_custom"],
     ["paypal", "oauth2"], ["meta_marketing", "oauth2"],
-  ])("%s stays discoverable with the native definition and an unqualified sign-in", (vendor, model) => {
+  ] as const)("%s stays discoverable with the native definition and an unqualified sign-in", (vendor, model) => {
     const entry = catalogEntry(vendor)
     expect(entry.authType).toBe("oauth")
     expect(entry.credentialModel).toBe(model)

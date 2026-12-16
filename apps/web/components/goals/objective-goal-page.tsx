@@ -48,6 +48,9 @@ const STEP_READINESS: Record<string, string> = {
 const REVISION_REASON: Record<string, string> = {
   initial: "First plan",
   scheduled: "Scheduled review",
+  behind_target: "Verified progress fell behind the target pace",
+  target_missed: "Verified results fell short at the end of the measurement window",
+  verified_evidence_order: "Verified outcomes changed the order of the recommended Plays",
   provider_unavailable: "A connected provider became unavailable",
   legacy_promotion: "Made measurable from an earlier goal",
 }
