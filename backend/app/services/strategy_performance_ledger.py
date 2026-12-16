@@ -38,7 +38,8 @@ def _ucb_score(wins: int, losses: int, total_trials: int) -> float:
     return exploitation + exploration
 
 
-def _receipted_rows(rows: list[dict[str, Any]], provenance: str, environment: str | None = None) -> list[dict[str, Any]]:
+def _receipted_rows(rows: list[dict[str, Any]], provenance: str, environment: str | None = None,
+                     environment_id: str | None = None) -> list[dict[str, Any]]:
     """Rows written from one learning source with a governed receipt, one per verified result."""
     kept: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -47,6 +48,8 @@ def _receipted_rows(rows: list[dict[str, Any]], provenance: str, environment: st
         if meta.get("learning_source") != provenance or not meta.get("governed_receipt_id") or not result_id:
             continue
         if environment is not None and meta.get("measurement_environment") != environment:
+            continue
+        if environment_id is not None and meta.get("measurement_environment_id") != environment_id:
             continue
         kept.setdefault(result_id, row)
     return list(kept.values())
@@ -133,6 +136,7 @@ class StrategyPerformanceLedger:
         since_days: int = 30,
         provenance: str | None = None,
         environment: str | None = None,
+        environment_id: str | None = None,
     ) -> dict[str, Any]:
         since = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
 
@@ -156,7 +160,7 @@ class StrategyPerformanceLedger:
         except Exception:  # noqa: BLE001
             rows = []
         if provenance:
-            rows = _receipted_rows(rows, provenance, environment)
+            rows = _receipted_rows(rows, provenance, environment, environment_id)
         wins = sum(1 for r in rows if r.get("outcome_polarity") == "win")
         losses = sum(1 for r in rows if r.get("outcome_polarity") == "loss")
         decided = wins + losses
@@ -181,12 +185,13 @@ class StrategyPerformanceLedger:
         segment_key: str = "default",
         provenance: str | None = None,
         environment: str | None = None,
+        environment_id: str | None = None,
     ) -> list[dict[str, Any]]:
         # Independent reads: run them together instead of one round trip each.
         ranked: list[dict[str, Any]] = list(
             await asyncio.gather(
                 *(self.get_strategy_stats(org_id, key, segment_key=segment_key, provenance=provenance,
-                                          environment=environment)
+                                          environment=environment, environment_id=environment_id)
                   for key in candidate_keys)
             )
         )

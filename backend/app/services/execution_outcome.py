@@ -861,6 +861,7 @@ def _record_play_actioned_result(
                         {record_key(c["system"], c["record_type"], c["record_id"]) for c in candidates}
                     ),
                     "objective_id": play.get("objective_id"),
+                    "objective_environment_id": params.get("_core_objective_environment"),
                     **receipt_meta,
                 },
                 recommendation_id=recommendation_id,

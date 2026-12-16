@@ -5,7 +5,7 @@ The registered end-to-end path is in ``tests/db/test_objective_revision_handoff_
 from __future__ import annotations
 
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, NAMESPACE_URL, uuid5
 
 import pytest
 
@@ -67,11 +67,12 @@ def test_replan_without_changes_returns_the_current_revision_and_stores_nothing(
 
 
 def test_forced_replan_returns_the_new_revision(monkeypatch):
-    store = _Store([{"id": NEW}])
+    expected = str(uuid5(NAMESPACE_URL, f"gravitre:objective-replan:org:{GOAL}:{CURRENT}"))
+    store = _Store([{"id": expected}])
     monkeypatch.setattr(composer, "load_objective", lambda *_a: _goal())
     monkeypatch.setattr(composer, "plan_objective", lambda *_a, **_k: _brief())
     result = composer.replan_objective(store, "org", GOAL, force=True, reason="requested")
-    assert (result["revision"], result["revisionId"]) == (4, NEW)
+    assert (result["revision"], result["revisionId"]) == (4, expected)
     assert [name for name, _ in store.inserted] == ["goal_plans"]
 
 
@@ -97,3 +98,19 @@ def test_assistant_progress_read_does_not_carry_the_revision(monkeypatch):
     result = read.assistant_objective_progress(object(), org_id="org", environment_name="production", actor_id=None,
                                                conversation_id="c", turn_id="t", objective_id=GOAL)
     assert result["objectiveId"] == GOAL and "revisionId" not in result
+
+
+def test_replan_refuses_mismatched_insert_acknowledgement(monkeypatch):
+    store = _Store([{"id": NEW}])
+    monkeypatch.setattr(composer, "load_objective", lambda *_a: _goal())
+    monkeypatch.setattr(composer, "plan_objective", lambda *_a, **_k: _brief())
+    assert composer.replan_objective(store, "org", GOAL, force=True) is None
+
+
+def test_concurrent_replan_collision_cannot_claim_another_writers_revision():
+    from unittest.mock import MagicMock
+    from postgrest.exceptions import APIError
+    store = MagicMock()
+    store.table.return_value.insert.return_value.execute.side_effect = APIError({"code": "23505", "message": "duplicate"})
+    assert composer._save_plan(store, "org", GOAL, _brief(), revision=4, reason="scheduled",
+                               predecessor=CURRENT) is None

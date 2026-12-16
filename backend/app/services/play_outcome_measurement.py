@@ -381,6 +381,7 @@ def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, succes
                     "objective_id": meta.get("objective_id"),
                     "governed_receipt_id": receipt.get("receiptId") if eligible else None,
                     "measurement_environment": receipt["source"]["environment"] if eligible else None,
+                    "measurement_environment_id": ((actioned or {}).get("metadata") or {}).get("objective_environment_id") if eligible else None,
                     "plan_revision_id": lineage.get("planRevisionId") if eligible else None,
                     "decision_id": lineage.get("decisionId") if eligible else None,
                     "verified_result_id": verified.get("id"),

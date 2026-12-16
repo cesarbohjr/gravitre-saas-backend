@@ -122,3 +122,15 @@ def test_assistant_carries_the_same_states_and_never_the_revision(case, monkeypa
     assert {k: spoken[k] for k in STATE_FIELDS} == expected
     assert "revisionId" not in spoken and "plan" not in spoken and "planHistory" not in spoken
     assert set(spoken["resultStates"]) == {*STATE_FIELDS, "current"}
+
+
+def test_duplicate_and_cross_run_decisions_cannot_add_credit_or_clear_pending():
+    from copy import deepcopy
+    decision = _decision("tickets_resolved")
+    duplicate = deepcopy(decision)
+    duplicate["id"] = "replayed"
+    forged = deepcopy(_decision("mtta"))
+    forged["workflow_run_id"] = "another-run"
+    out = credit_objective_results([_action(), decision, duplicate, forged], GOAL)
+    assert out["attributedToObjective"] == {"tickets_resolved": 1.0}
+    assert out["measurementsAwaitingVerification"] == 4

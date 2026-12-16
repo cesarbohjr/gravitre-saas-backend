@@ -287,6 +287,9 @@ def source_verified_action_receipt(
             or str(receipt.get("runId") or "") != run_id
             or str(actioned.get("workflow_run_id") or "") != run_id
             or not owner.get("objective_id")
+            or (meta.get("objective_id") and meta.get("objective_id") != owner.get("objective_id"))
+            or (owner.get("play_key") and meta.get("play_key") != owner.get("play_key"))
+            or (verified.get("org_id") and actioned.get("org_id") and verified["org_id"] != actioned["org_id"])
             or receipt != owner.get("governed_receipt")):
         return None
     approved_source = measurement_source(receipt.get("source"))
@@ -333,7 +336,23 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
         action = actions.get(str(meta.get("verified_from_actioned_outcome_id") or ""))
         if action is None or state not in {"VERIFIED SUCCESS", "VERIFIED FAILURE", "INCONCLUSIVE"}:
             continue
-        decided.setdefault(str(action["id"]), set()).add(str(meta.get("decision_key") or row.get("id")))
+        if (not action.get("workflow_run_id") or row.get("workflow_run_id") != action.get("workflow_run_id")
+                or (meta.get("objective_id") and meta["objective_id"] != objective_id)
+                or (row.get("org_id") and action.get("org_id") and row["org_id"] != action["org_id"])):
+            # Ambiguous/cross-run decisions cannot clear pending measurements.
+            # Preserve visibility of uncredited successes rather than pretending
+            # the copied result was never present.
+            if (state == "VERIFIED SUCCESS" and counts_in_total(meta)
+                    and isinstance(meta.get("delta_value"), (int, float))):
+                uncredited += 1
+            continue
+        decision = str(meta.get("decision_key") or row.get("id") or "")
+        if not decision:
+            continue
+        action_decisions = decided.setdefault(str(action["id"]), set())
+        if decision in action_decisions:
+            continue
+        action_decisions.add(decision)
         if state != "VERIFIED SUCCESS" or not counts_in_total(meta) or not isinstance(meta.get("delta_value"), (int, float)):
             closed += 1
             continue
@@ -344,7 +363,10 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
         key = str(meta.get("metric_key") or "")
         # The outcome ledger's claim index already allows one counted result
         # per metric and source record, so a replay cannot add credit here.
-        credited.add((str(receipt["receiptId"]), key))
+        identity = (str(receipt["receiptId"]), key)
+        if identity in credited:
+            continue
+        credited.add(identity)
         attributed[key] = attributed.get(key, 0.0) + float(meta["delta_value"])
 
     awaiting_actions = awaiting_measurements = 0

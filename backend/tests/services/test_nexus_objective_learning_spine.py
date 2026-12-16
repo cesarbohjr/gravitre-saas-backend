@@ -242,3 +242,16 @@ def test_ledger_counts_one_row_per_verified_receipted_result():
     ]
     kept = spl._receipted_rows(rows, composer.VERIFIED_PLAY_RESULT_SOURCE)
     assert [r["metadata"]["verified_result_id"] for r in kept] == ["v1"]
+
+
+def test_workspace_id_fences_learning_even_when_workspace_name_is_reused():
+    meta = {"learning_source": composer.VERIFIED_PLAY_RESULT_SOURCE,
+            "governed_receipt_id": "r", "verified_result_id": "v",
+            "measurement_environment": "synthetic", "measurement_environment_id": "workspace-current"}
+    own = {"outcome_polarity": "win", "metadata": meta}
+    old = {"outcome_polarity": "win", "metadata": {**meta, "verified_result_id": "old",
+                                                   "measurement_environment_id": "workspace-old"}}
+    legacy = {"outcome_polarity": "win", "metadata": {**meta, "verified_result_id": "legacy",
+                                                      "measurement_environment_id": None}}
+    assert spl._receipted_rows([own, old, legacy, own], composer.VERIFIED_PLAY_RESULT_SOURCE,
+                              "synthetic", "workspace-current") == [own]

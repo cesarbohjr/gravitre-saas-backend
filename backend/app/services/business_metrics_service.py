@@ -80,8 +80,59 @@ def business_metric_catalog(client: Any, org_id: str) -> dict[str, Any]:
     }
 
 
-def _verified_rows(client: Any, org_id: str, range_key: str | None) -> list[dict[str, Any]]:
-    rows = list_play_business_results(client, org_id, limit=5000, since=range_since(range_key), max_limit=5000)
+def workspace_play_results(client: Any, org_id: str, rows: list[dict[str, Any]], *,
+                           environment_id: str, environment_name: str) -> list[dict[str, Any]]:
+    """Admit only ledger rows whose originating run is bound to this workspace ID.
+
+    A display name, copied result metadata, or reused environment name is not
+    workspace authority. Legacy/unbound results remain in org-wide reporting,
+    but cannot drive a scoped Objective's automatic replan.
+    """
+    ids = sorted({str(r["workflow_run_id"]) for r in rows if r.get("workflow_run_id")})
+    runs = {}
+    for offset in range(0, len(ids), 100):
+        batch = ids[offset:offset + 100]
+        query = client.table("workflow_runs").select("id,org_id,environment,parameters").eq("org_id", org_id)
+        if hasattr(query, "in_"):
+            found = query.in_("id", batch).execute().data or []
+        else:
+            # Small storage adapters may expose only equality filtering.
+            found = [r for run_id in batch for r in (
+                client.table("workflow_runs").select("id,org_id,environment,parameters")
+                .eq("org_id", org_id).eq("id", run_id).limit(1).execute().data or [])]
+        for run in found:
+            params = run.get("parameters") or {}
+            if (str(run.get("org_id")) == org_id and run.get("environment") == environment_name
+                    and isinstance(params, dict) and str(params.get("_core_objective_environment")) == environment_id):
+                runs[str(run["id"])] = params
+    scoped = []
+    for row in rows:
+        params = runs.get(str(row.get("workflow_run_id")))
+        if params is None or str(row.get("org_id")) != org_id:
+            continue
+        meta = row.get("metadata") or {}
+        if not isinstance(meta, dict):
+            continue
+        play = params.get("play") or {}
+        if (not isinstance(play, dict)
+                or (meta.get("objective_id") and meta.get("objective_id") != play.get("objective_id"))
+                or (meta.get("play_key") and meta.get("play_key") != play.get("key"))):
+            continue
+        source = meta.get("measurement_source") or {}
+        if source and (not isinstance(source, dict) or source.get("environment") != environment_name):
+            continue
+        scoped.append(row)
+    return scoped
+
+
+def _verified_rows(client: Any, org_id: str, range_key: str | None, *,
+                   environment_id: str | None = None, environment_name: str | None = None) -> list[dict[str, Any]]:
+    rows = list_play_business_results(client, org_id, limit=5000, since=range_since(range_key), max_limit=5000,
+                                      **({"paginate": True} if environment_id else {}))
+    if environment_id:
+        if not environment_name:
+            return []
+        rows = workspace_play_results(client, org_id, rows, environment_id=environment_id, environment_name=environment_name)
     out = []
     for row in rows:
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
@@ -126,9 +177,11 @@ def compute_business_metrics(
     *,
     range_key: str | None = "30d",
     metric_keys: list[str] | None = None,
+    environment_id: str | None = None,
+    environment_name: str | None = None,
 ) -> dict[str, Any]:
     defs = _definitions(client, org_id)
-    rows = _verified_rows(client, org_id, range_key)
+    rows = _verified_rows(client, org_id, range_key, environment_id=environment_id, environment_name=environment_name)
     by_metric: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         key = str((row.get("metadata") or {}).get("metric_key") or "").lower()

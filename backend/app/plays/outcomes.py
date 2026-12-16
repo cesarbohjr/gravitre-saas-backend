@@ -183,22 +183,49 @@ def list_play_business_results(
     limit: int = 50,
     since: str | None = None,
     max_limit: int = 200,
+    paginate: bool = False,
 ) -> list[dict[str, Any]]:
-    """Read Play results only; all queries are explicitly org-scoped."""
-    q = (
-        client.table("intelligence_outcome_events")
-        .select(
-            "id, org_id, outcome_event, entity_type, entity_id, workflow_id, "
-            "workflow_run_id, agent_id, connector_id, confidence_score, "
-            "before_value, after_value, measured_at, measurement_status, metadata, created_at"
+    """Read Play results only; all queries are explicitly org-scoped.
+
+    Scoped Objective measurements request a complete bounded read; if the
+    bound is exceeded, fail rather than use a truncated total to replan.
+    """
+    def base_query():
+        q = (
+            client.table("intelligence_outcome_events")
+            .select(
+                "id, org_id, outcome_event, entity_type, entity_id, workflow_id, "
+                "workflow_run_id, agent_id, connector_id, confidence_score, "
+                "before_value, after_value, measured_at, measurement_status, metadata, created_at"
+            )
+            .eq("org_id", org_id)
+            .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
         )
-        .eq("org_id", org_id)
-        .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
-    )
-    if since:
-        q = q.gte("created_at", since)
-    q = q.order("created_at", desc=True).limit(max(1, min(int(limit), int(max_limit))))
-    rows = list(q.execute().data or [])
+        if since:
+            q = q.gte("created_at", since)
+        return q
+
+    cap = max(1, min(int(limit), int(max_limit)))
+    if not paginate:
+        rows = list(base_query().order("created_at", desc=True).limit(cap).execute().data or [])
+    else:
+        rows = []
+        cursor = None
+        page_size = min(250, cap + 1)
+        while True:
+            q = base_query().order("id")
+            if cursor:
+                q = q.gt("id", cursor)
+            page = list(q.limit(page_size).execute().data or [])
+            rows.extend(page)
+            if len(rows) > cap:
+                raise RuntimeError("Objective measurement exceeds the complete evidence bound")
+            if len(page) < page_size:
+                break
+            next_cursor = str(page[-1].get("id") or "")
+            if not next_cursor or (cursor and next_cursor <= cursor):
+                raise RuntimeError("Objective measurement pagination did not advance")
+            cursor = next_cursor
     if play_key:
         wanted = play_key.strip().lower()
         rows = [

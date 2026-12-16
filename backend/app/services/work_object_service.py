@@ -599,43 +599,48 @@ def record_execution_work_object(
         if existing_event:
             event_id = _as_str(existing_event[0].get("id")) or None
     if event_id is None:
-        event_row = (
-            client.table("work_object_events")
-            .insert(
-                {
-                    "org_id": org_id,
-                    "work_object_id": existing.get("id"),
-                    "run_id": run_id,
-                    "business_outcome_id": run_id,
-                    "conversation_id": conversation_id or None,
-                    "event_type": "action_attributed",
-                    "action_name": invoke_action or None,
-                    "action_status": terminal_status,
-                    "system_name": integration or None,
-                    "agent_id": _as_str(meta.get("agent_id")) or None,
-                    "human_approval": safe_normalize_stored_dict(meta, key="human_approvals"),
-                    "evidence": evidence,
-                    "outcome": {
-                        "summary": _as_str(verified.get("summary") or error_summary) or None,
-                        "status": terminal_status,
-                    },
-                    "roi": safe_normalize_stored_dict(meta, key="roi"),
-                    "audit_ref": {
-                        "source": _as_str(meta.get("source")),
-                        "workflow_id": workflow_id,
-                    },
-                    "metadata": {
-                        "invoke_action": invoke_action or None,
-                        "integration": integration or None,
-                        "outcome_effect": _as_str(meta.get("outcome_effect")) or None,
-                    },
-                }
-            )
-            .execute()
-            .data
-            or []
-        )
-        event_id = _as_str((event_row[0] if event_row else {}).get("id")) or None
+        payload = {
+            "org_id": org_id,
+            "work_object_id": existing.get("id"),
+            "run_id": run_id,
+            "business_outcome_id": run_id,
+            "conversation_id": conversation_id or None,
+            "event_type": "action_attributed",
+            "action_name": invoke_action or None,
+            "action_status": terminal_status,
+            "system_name": integration or None,
+            "agent_id": _as_str(meta.get("agent_id")) or None,
+            "human_approval": safe_normalize_stored_dict(meta, key="human_approvals"),
+            "evidence": evidence,
+            "outcome": {
+                "summary": _as_str(verified.get("summary") or error_summary) or None,
+                "status": terminal_status,
+            },
+            "roi": safe_normalize_stored_dict(meta, key="roi"),
+            "audit_ref": {
+                "source": _as_str(meta.get("source")),
+                "workflow_id": workflow_id,
+            },
+            "metadata": {
+                "invoke_action": invoke_action or None,
+                "integration": integration or None,
+                "outcome_effect": _as_str(meta.get("outcome_effect")) or None,
+            },
+        }
+        if run_id:
+            from app.core.durable_insert import insert_once, outcome_delivery_id
+
+            # The existing read preserves legacy event IDs. Concurrent first
+            # writers for the same resolved object/run share a single new ID.
+            payload["id"] = outcome_delivery_id(org_id, run_id, "attributed", str(existing["id"]))
+            acknowledged, _ = insert_once(client, "work_object_events", payload,
+                identity=("org_id", "run_id", "work_object_id", "event_type", "business_outcome_id"))
+            if not acknowledged:
+                raise RuntimeError("WorkObject attribution event was not acknowledged")
+            event_id = payload["id"]
+        else:
+            event_row = client.table("work_object_events").insert(payload).execute().data or []
+            event_id = _as_str((event_row[0] if event_row else {}).get("id")) or None
 
     # Attach explainable department signal score so WorkObjects carry
     # score + rationale in list/detail views.

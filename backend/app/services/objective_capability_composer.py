@@ -14,6 +14,10 @@ recipes come from the Outcome Pack registry.
 from __future__ import annotations
 
 import re
+import math
+import hashlib
+import json
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -816,7 +820,8 @@ def assess_feasibility(contract: dict[str, Any], resources: list[dict[str, Any]]
     }
 
 
-def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, environment_name: str = "production", settings: Any = None) -> dict[str, dict[str, Any]]:
+def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, environment_name: str = "production",
+                      environment_id: str | None = None, settings: Any = None) -> dict[str, dict[str, Any]]:
     """Verified-outcome record of each candidate Play on this metric, from the strategy ledger.
 
     Read-only and best-effort: an unreadable ledger yields no evidence, never a guess.
@@ -834,7 +839,7 @@ def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, env
         stats = run_coro_sync(
             get_strategy_performance_ledger(settings).rank_strategies(
                 org_id, sorted(set(keys.values())), segment_key=segment, provenance=VERIFIED_PLAY_RESULT_SOURCE,
-                environment=environment_name),
+                environment=environment_name, **({"environment_id": environment_id} if environment_id else {})),
             timeout=3,
         )
     except Exception:  # noqa: BLE001
@@ -914,8 +919,10 @@ def plan_objective(
     environment_name: str = "production",
     settings: Any = None,
     constraints: dict[str, Any] | None = None,
+    existing_contract: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    contract = build_objective_contract(
+    # A replan adjusts the approach, not the agreed metric/target/baseline.
+    contract = deepcopy(existing_contract) if existing_contract is not None else build_objective_contract(
         client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints
     )
     if contract.get("status") == "needs_metric":
@@ -932,11 +939,17 @@ def plan_objective(
         and getattr(settings, "objective_verified_reuse_qualification_enabled", False) is True
     )
     if qualification:
-        evidence = strategy_evidence(
-            org_id, contract.get("metricKey"), [r["playKey"] for r in resources],
-            environment_name=environment_name, settings=settings,
-        )
-        plan = recommend_plan(contract, resources, evidence=evidence)
+        from app.services.objective_execution_scope import active_environment_id
+
+        workspace_id = active_environment_id(client, org_id, environment_name)
+        if workspace_id and (not contract.get("environmentId") or contract["environmentId"] == workspace_id):
+            evidence = strategy_evidence(
+                org_id, contract.get("metricKey"), [r["playKey"] for r in resources],
+                environment_name=environment_name, environment_id=workspace_id, settings=settings,
+            )
+            plan = recommend_plan(contract, resources, evidence=evidence)
+        else:
+            plan = recommend_plan(contract, resources)
     else:
         plan = recommend_plan(contract, resources)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
@@ -1284,13 +1297,15 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
             **({"environmentId": brief["contract"]["environmentId"]}
                if (brief.get("contract") or {}).get("environmentId") else {}),
             "reason": reason,
+            **({"verifiedProgress": brief["verifiedProgress"]} if brief.get("verifiedProgress") else {}),
             "planned_at": _now().isoformat(),
         },
     }
 
 
 def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
-               revision: int, reason: str, promotion_root_id: str | None = None) -> str | None:
+               revision: int, reason: str, promotion_root_id: str | None = None,
+               predecessor: str | None = None, shortfall_signal: str | None = None) -> str | None:
     """Insert one plan revision and return its id: the ``revisionId`` clients confirm against.
 
     ``None`` when the store returned no row; callers then report the revision as
@@ -1299,8 +1314,23 @@ def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
     fields = objective_plan_fields(brief, revision=revision, reason=reason)
     if promotion_root_id:
         fields["estimated_impact"]["promotionRootId"] = promotion_root_id
-    rows = client.table("goal_plans").insert({"org_id": org_id, "goal_id": goal_id, **fields}).execute().data or []
-    return _revision_id(rows[0]) if rows else None
+    if shortfall_signal:
+        fields["estimated_impact"]["shortfallSignal"] = shortfall_signal
+    row = {"org_id": org_id, "goal_id": goal_id, **fields}
+    if predecessor:
+        from uuid import NAMESPACE_URL, uuid5
+        # One successor slot per current revision, shared by scheduled and
+        # requested replans. A concurrent loser never claims a saved revision.
+        row["id"] = str(uuid5(NAMESPACE_URL, f"gravitre:objective-replan:{org_id}:{goal_id}:{predecessor}"))
+        fields["estimated_impact"]["predecessorId"] = predecessor
+    try:
+        rows = client.table("goal_plans").insert(row).execute().data or []
+    except Exception as exc:
+        if predecessor and getattr(exc, "code", None) == "23505":
+            return None
+        raise
+    acknowledged = _revision_id(rows[0]) if len(rows) == 1 else None
+    return acknowledged if not predecessor or acknowledged == row["id"] else None
 
 
 def _revision_id(plan: Any) -> str | None:
@@ -1343,7 +1373,7 @@ def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any
 def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str, Any] | None:
     """Verified progress on the objective's canonical metrics, plus what this objective's Plays verified."""
     from app.plays.outcomes import list_play_business_results
-    from app.services.business_metrics_service import compute_business_metrics
+    from app.services.business_metrics_service import compute_business_metrics, workspace_play_results
     from app.services.objective_outcome_receipts import credit_objective_results
 
     goal = load_objective(client, org_id, objective_id)
@@ -1352,11 +1382,27 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     contract = ((goal.get("success_metrics") or {}).get("contract")) or {}
     period = (contract.get("target") or {}).get("period") or "month"
     keys = list(contract.get("successMetrics") or [contract.get("metricKey")])
-    metrics = compute_business_metrics(client, org_id, range_key=PERIOD_RANGE.get(period, "30d"), metric_keys=keys)["metrics"]
-    credit = credit_objective_results(
-        list_play_business_results(client, org_id, limit=5000, since=goal.get("created_at"), max_limit=5000),
-        objective_id,
-    )
+    workspace = {}
+    bound = contract.get("environmentId")
+    if bound:
+        from app.services.objective_execution_scope import objective_environment_id
+
+        envs = (client.table("environments").select("name").eq("org_id", org_id).eq("id", bound)
+                .eq("is_active", True).limit(2).execute().data or [])
+        name = envs[0].get("name") if len(envs) == 1 else None
+        if not name or objective_environment_id(client, org_id, name, goal) != bound:
+            return None
+        workspace = {"environment_id": bound, "environment_name": name}
+    metrics = compute_business_metrics(client, org_id, range_key=PERIOD_RANGE.get(period, "30d"),
+                                       metric_keys=keys, **workspace)["metrics"]
+    rows = list_play_business_results(client, org_id, limit=5000, since=goal.get("created_at"), max_limit=5000,
+                                      **({"paginate": True} if workspace else {}))
+    if workspace:
+        rows = workspace_play_results(client, org_id, rows, **workspace)
+        # Recheck after reads so a removed/replaced workspace never receives progress.
+        if objective_environment_id(client, org_id, workspace["environment_name"], goal) != bound:
+            return None
+    credit = credit_objective_results(rows, objective_id)
     primary = next((m for m in metrics if m["metricKey"] == contract.get("metricKey")), None) or {}
     target = (contract.get("target") or {}).get("value")
     value = primary.get("value")
@@ -1402,6 +1448,9 @@ def replan_objective(
     reason: str = "scheduled",
     force: bool = False,
     require_workspace_binding: bool = False,
+    shortfall_signal: str | None = None,
+    expected_revision: str | None = None,
+    verified_progress: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Re-resolve resources against current availability; save a new plan revision when it changed."""
     goal = load_objective(client, org_id, objective_id)
@@ -1420,6 +1469,12 @@ def replan_objective(
         if active_environment_id(client, org_id, environment_name) != bound_environment:
             return None
     previous = (goal.get("plan") or {}).get("proposed_steps") or []
+    predecessor = _revision_id(goal.get("plan"))
+    previous_impact = (goal.get("plan") or {}).get("estimated_impact") or {}
+    if expected_revision is not None and predecessor != expected_revision:
+        return None
+    if shortfall_signal and previous_impact.get("shortfallSignal") == shortfall_signal:
+        return None
     revision = int((((goal.get("plan") or {}).get("estimated_impact") or {}).get("revision")) or 1)
     target = (contract.get("target") or {})
     brief = plan_objective(
@@ -1432,7 +1487,12 @@ def replan_objective(
         environment_name=environment_name,
         settings=settings,
         constraints=contract.get("constraints"),
+        existing_contract=contract,
     )
+    if verified_progress and shortfall_signal:
+        # The agreed target and baseline stay frozen; the new plan exposes the
+        # independently verified shortfall separately as a planning input.
+        brief["verifiedProgress"] = {key: verified_progress.get(key) for key in ("current", "remaining", "currentStatus")}
     if bound_environment:
         # Recheck after resolving dynamic connectors; never label a replaced
         # environment as the workspace of an earlier plan.
@@ -1450,13 +1510,44 @@ def replan_objective(
             changes.append({"playKey": key, "change": "added"})
         elif before[key] != after[key]:
             changes.append({"playKey": key, "change": "providers", "before": before[key], "after": after[key]})
-    revision_id = _revision_id(goal.get("plan"))
+    before_order = [s["playKey"] for s in previous]
+    after_order = [s["playKey"] for s in new_steps]
+    if before_order != after_order and set(before_order) == set(after_order):
+        changes.append({"change": "ranking", "before": before_order, "after": after_order})
+    before_steps = {s["playKey"]: s for s in previous}
+    after_steps = {s["playKey"]: s for s in new_steps}
+    for key in sorted(set(before_steps) & set(after_steps)):
+        for field in ("capabilityActions", "status", "approvals"):
+            if before_steps[key].get(field) != after_steps[key].get(field):
+                changes.append({"playKey": key, "change": field,
+                                "before": before_steps[key].get(field), "after": after_steps[key].get(field)})
+    revision_id = predecessor
     if changes or force:
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
         revision_id = _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
-                                 promotion_root_id=promotion.get("revisionId"))
+                                 promotion_root_id=promotion.get("revisionId"), predecessor=predecessor,
+                                 shortfall_signal=shortfall_signal or previous_impact.get("shortfallSignal"))
+        if revision_id is None:
+            return None
     return {"objectiveId": objective_id, "changed": bool(changes), "changes": changes,
             "revision": revision + (1 if changes or force else 0), **public_brief(brief), "revisionId": revision_id}
+
+
+def _verified_shortfall_signal(progress: dict[str, Any] | None) -> str | None:
+    """Stable evidence identity: unknown, NaN, bool and stale payloads cannot trigger."""
+    if not isinstance(progress, dict) or progress.get("currentStatus") != "verified":
+        return None
+    remaining, current, target = (progress.get(k) for k in ("remaining", "current", "target"))
+    if not all(type(v) in (int, float) and math.isfinite(v) for v in (remaining, current, target)) or remaining <= 0:
+        return None
+    primary = next((m for m in progress.get("metrics") or []
+                    if m.get("metricKey") == progress.get("metricKey")), {})
+    if primary.get("status") != "verified" or not primary.get("verifiedResultCount"):
+        return None
+    evidence = [progress.get("metricKey"), progress.get("period"), float(target),
+                float(current), float(remaining), primary.get("verifiedResultCount"),
+                primary.get("latestVerifiedAt")]
+    return hashlib.sha256(json.dumps(evidence, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 def replan_due_objectives(
@@ -1467,51 +1558,72 @@ def replan_due_objectives(
     now: datetime | None = None,
     limit: int = 50,
 ) -> dict[str, int]:
-    """Scheduled sweep: replan active objectives whose plan is stale or whose providers became unavailable."""
+    """Replan aged, provider-blocked, or verifiably below-target bound objectives."""
     now = now or _now()
     try:
         q = client.table("goals").select("id, org_id, status, updated_at").eq("category", GOAL_CATEGORY).eq("status", "active")
         if org_id:
             q = q.eq("org_id", org_id)
         goals = q.limit(limit).execute().data or []
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("objective_replan_scan_failed err=%s", exc)
         return {"scanned": 0, "replanned": 0}
     from app.services.capability_availability import load_blocks
+    from app.services.objective_execution_scope import objective_environment_id
 
     replanned = 0
     for goal in goals:
         goal_org = str(goal.get("org_id") or "")
+        if not goal_org or (org_id and goal_org != org_id):
+            continue
         try:
             current = load_objective(client, goal_org, str(goal["id"]))
-            plan = (current or {}).get("plan") or {}
-            planned_at = str(((plan.get("estimated_impact") or {}).get("planned_at")) or "")
+            if not current or current.get("status") != "active":
+                continue
+            metrics = current.get("success_metrics") or {}
+            # Review-only promoted objectives have no authorized measurement path.
+            if metrics.get("promotion"):
+                continue
+            contract = metrics.get("contract") or {}
+            bound_id = contract.get("environmentId")
+            if not bound_id:
+                continue  # never guess production for a scheduled write
+            rows = client.table("environments").select("name").eq("org_id", goal_org).eq(
+                "id", bound_id).eq("is_active", True).limit(2).execute().data or []
+            if len(rows) != 1 or not isinstance(rows[0].get("name"), str) or not rows[0]["name"].strip():
+                continue
+            environment_name = rows[0]["name"]
+            if objective_environment_id(client, goal_org, environment_name, current) != bound_id:
+                continue
+            plan = current.get("plan") or {}
+            revision_id = _revision_id(plan)
+            if not revision_id:
+                continue
+            impact = plan.get("estimated_impact") or {}
+            planned_at = str(impact.get("planned_at") or "")
             stale = not planned_at or planned_at < (now - REPLAN_EVERY).isoformat()
+            progress = objective_progress(client, goal_org, str(goal["id"]))
+            # A measurement read for a concurrently changed plan cannot trigger this revision.
+            signal = _verified_shortfall_signal(progress) if progress and progress.get("revisionId") == revision_id else None
+            below_target = bool(signal and signal != impact.get("shortfallSignal"))
             active_blocks = load_blocks(client, goal_org, now=now)
             blocked = {b.vendor for b in active_blocks if b.action == "*"}
             blocked_actions = {b.action for b in active_blocks if b.action != "*"}
             uses_blocked = any(
-                v in blocked for s in plan.get("proposed_steps") or [] for v in (s.get("capabilityVendors") or {}).values()
+                v in blocked for step in plan.get("proposed_steps") or [] for v in (step.get("capabilityVendors") or {}).values()
             ) or any(
-                a in blocked_actions for s in plan.get("proposed_steps") or [] for a in (s.get("capabilityActions") or {}).values()
+                a in blocked_actions for step in plan.get("proposed_steps") or [] for a in (step.get("capabilityActions") or {}).values()
             )
-            if stale or uses_blocked:
-                contract = ((current or {}).get("success_metrics") or {}).get("contract") or {}
-                bound_id = contract.get("environmentId")
-                environment_name = "production"
-                if bound_id:
-                    rows = client.table("environments").select("name").eq("org_id", goal_org).eq(
-                        "id", bound_id
-                    ).eq("is_active", True).limit(2).execute().data or []
-                    if len(rows) != 1 or not isinstance(rows[0].get("name"), str) or not rows[0]["name"].strip():
-                        continue
-                    environment_name = rows[0]["name"]
+            if stale or uses_blocked or below_target:
                 result = replan_objective(
                     client, goal_org, str(goal["id"]), environment_name=environment_name, settings=settings,
-                    reason="provider_unavailable" if uses_blocked else "scheduled", force=stale,
+                    reason="provider_unavailable" if uses_blocked else "below_target" if below_target else "scheduled",
+                    force=stale or below_target, require_workspace_binding=True,
+                    shortfall_signal=signal if below_target else None, expected_revision=revision_id,
+                    verified_progress=progress if below_target else None,
                 )
-                replanned += 1 if result and result.get("revisionId") and (result["changed"] or stale) else 0
-        except Exception as exc:  # noqa: BLE001
+                replanned += int(bool(result and result.get("revisionId") and result["revisionId"] != revision_id))
+        except Exception as exc:
             logger.warning("objective_replan_failed goal_id=%s err=%s", goal.get("id"), exc)
     return {"scanned": len(goals), "replanned": replanned}
 

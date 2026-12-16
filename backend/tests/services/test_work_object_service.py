@@ -167,3 +167,17 @@ def test_record_execution_work_object_creates_and_appends_events() -> None:
     assert row["department"] == "sales"
     assert "run-1" in row["business_outcome_refs"]
     assert "run-2" in row["business_outcome_refs"]
+
+
+def test_work_object_event_is_stable_and_replay_does_not_append():
+    from app.core.durable_insert import outcome_delivery_id
+    client = _Client()
+    kwargs = dict(org_id="org-1", run_id="run-1", terminal_status="completed",
+                  metadata={"invoke_action": "hubspot.create_deal"},
+                  verified_output={"entity_type": "deal", "entity_id": "deal-42"})
+    first = record_execution_work_object(client, **kwargs)
+    second = record_execution_work_object(client, **kwargs)
+    assert first["work_object_id"] == second["work_object_id"]
+    assert len(client.store["work_object_events"]) == 1
+    assert client.store["work_object_events"][0]["id"] == outcome_delivery_id(
+        "org-1", "run-1", "attributed", first["work_object_id"])
