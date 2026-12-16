@@ -17,7 +17,7 @@ git -C "$bootstrap" switch --quiet -c development
 boot_ref=$(git -C "$bootstrap" symbolic-ref HEAD)
 test "$boot_ref" = refs/heads/development
 test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = ee0861906ef72bcb18fc48554295400c91f7511d
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 1d02ecd9bbafaf63da862ea9a6024454e26907ca
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 87c03ff4903a1ef0320db06f383e0946608c321d
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
 state="$scratch/bootstrap-state"
@@ -58,6 +58,7 @@ additions = {
     "20261214040000_write_receipt_verified_create_record.sql",
     "20261214140000_objective_continuation_unique_active.sql",
     "20261215031000_nexus_exact_scope_state_reader.sql",
+    "20261215182000_nexus_policy_default_receipt_lineage.sql",
 }
 if (set(new) - set(old) != additions or set(old) - set(new)
         or any(new[key].read_bytes() != file.read_bytes() for key, file in old.items())

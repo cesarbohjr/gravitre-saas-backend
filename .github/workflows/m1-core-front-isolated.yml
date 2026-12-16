@@ -1,0 +1,114 @@
+name: M1 Core shortfall and Front contract qualification
+on:
+  push:
+    branches: [qualification/m1-registered-evidence-20261213]
+    paths: ['.github/workflows/m1-core-front-isolated.yml']
+permissions:
+  contents: read
+concurrency:
+  group: m1-core-front-isolated
+  cancel-in-progress: false
+env:
+  M1_CANDIDATE: dadb0d732d244d9a6093fd06b2b4d123232f4e4f
+  M1_TREE: 0462b1847cba82f8b0cada8d850f13a449322f89
+jobs:
+  core-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Check the product pin and install the locked backend requirements
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          test -x "$(pg_config --bindir)/initdb"
+          python -m venv "$RUNNER_TEMP/m1-core-venv"
+          "$RUNNER_TEMP/m1-core-venv/bin/python" -m pip install -q -r backend/requirements.txt 'psycopg[binary]==3.2.9' 'pytest==8.4.2'
+      - name: Measure and replan through PostgreSQL with providers isolated
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          status=0
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i \
+            HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/m1-core-venv/bin:/usr/bin:/bin" \
+            GRAVITRE_PG_BIN="$(pg_config --bindir)" PYTHONPATH=. PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+            "$RUNNER_TEMP/m1-core-venv/bin/python" -m pytest -o addopts= -q \
+            --junitxml="$RUNNER_TEMP/private-m1-core.xml" \
+            tests/db/test_nexus_decision_genome_chain_pg.py \
+            tests/db/test_objective_continuation_scope_pg.py \
+            >"$RUNNER_TEMP/private-m1-core.log" 2>&1 || status=$?
+          python - "$status" <<'PY'
+          import json, os, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          run = Path(os.environ["RUNNER_TEMP"])
+          report = run / "private-m1-core.xml"
+          cases = list(ET.parse(report).iter("testcase")) if report.exists() else []
+          required = {
+              "test_scheduled_tick_measures_then_persists_one_scoped_revision[verified_rank]",
+              "test_scheduled_tick_measures_then_persists_one_scoped_revision[fresh_shortfall]",
+          }
+          grades = {}
+          for case in cases:
+              name = case.get("name", "")
+              if name in grades:
+                  grades[name] = "duplicate"
+              else:
+                  grades[name] = next((flag for flag in ("failure","error","skipped") if case.find(flag) is not None), "pass")
+          passed = sys.argv[1] == "0" and required.issubset(grades) and all(v == "pass" for v in grades.values())
+          result = {"candidate": os.environ["M1_CANDIDATE"], "tree": os.environ["M1_TREE"],
+                    "tests": len(cases), "required": {name: grades.get(name, "not_run") for name in sorted(required)},
+                    "non_passing": {key: value for key, value in grades.items() if value != "pass"},
+                    "pytest_exit": int(sys.argv[1]), "passed": passed, "m1_certified": False}
+          (run / "m1-core-result.json").write_text(json.dumps(result, sort_keys=True))
+          print(json.dumps(result, sort_keys=True))
+          raise SystemExit(0 if passed else 1)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-core-shortfall-proof
+          path: ${{ runner.temp }}/m1-core-result.json
+          if-no-files-found: ignore
+          retention-days: 7
+  front-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate the candidate and install Front dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          pnpm --dir apps/web install --frozen-lockfile
+      - name: Verify Front projections of approval, completion, and receipt state
+        working-directory: apps/web
+        run: |
+          set -euo pipefail
+          pnpm exec vitest run \
+            __tests__/lib/f01-governed-write-completion.test.ts \
+            __tests__/cross-client/shared-stage-consumers.test.ts \
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/m1-front-result.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-front-contract-proof
+          path: ${{ runner.temp }}/m1-front-result.json
+          if-no-files-found: ignore
+          retention-days: 7
