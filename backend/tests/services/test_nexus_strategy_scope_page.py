@@ -27,6 +27,10 @@ class Query:
             return (r["metadata"].get(field.split("->>",1)[1]) if "->>" in field else r.get(field))
         self.rows = [r for r in self.rows if get(r) == expected]
         return self
+    def or_(self, clause):
+        assert clause == f"metadata->>learning_source.is.null,metadata->>learning_source.neq.{SOURCE}"
+        self.rows = [r for r in self.rows if r["metadata"].get("learning_source") != SOURCE]
+        return self
     def limit(self, value):
         self.rows = self.rows[:min(value,1000)]
         return self
@@ -57,7 +61,7 @@ def test_replay_still_counts_once_and_other_metric_is_excluded(monkeypatch):
     stats, _ = read(monkeypatch,[row("one"),row("one"),row("different",segment="goal:meetings")])
     assert stats["decided_samples"] == 1
 
-def test_non_provenance_call_keeps_existing_global_behavior(monkeypatch):
+def test_non_provenance_call_excludes_workspace_verified_credit(monkeypatch):
     stats, keys = read(monkeypatch,[row("one",workspace="beta"),row("two",provenance="user_feedback")],scoped=False)
-    assert stats["decided_samples"] == 2
+    assert stats["decided_samples"] == 1
     assert not any(k.startswith("metadata->>") for k,_ in keys)
