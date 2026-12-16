@@ -113,8 +113,9 @@ def write_audit_event(
     resource_type: str,
     resource_id: UUID | str,
     metadata: dict[str, Any] | None = None,
-) -> None:
-    """Insert audit rows. Never raises — audit must not break product flows."""
+    *, delivery_id: str | None = None,
+) -> bool:
+    """Insert audit rows; acknowledge durable audit storage without raising."""
     from app.services.speculative_execution import defer_if_speculative
 
     if defer_if_speculative(
@@ -127,9 +128,10 @@ def write_audit_event(
         resource_type,
         resource_id,
         metadata,
+        **({"delivery_id": delivery_id} if delivery_id else {}),
     ):
         # Speculative (unconfirmed) voice run: the row lands only if adopted.
-        return
+        return False
     resource_id_str = str(resource_id)
     pii_mode = _get_org_pii_mode(client, org_id)
     meta = redact_metadata(metadata or {}, mode=pii_mode)
@@ -143,6 +145,8 @@ def write_audit_event(
     events_ok = False
     events_attempted = False
     logs_ok = False
+    logs_created = False
+    from app.core.durable_insert import insert_once
     if actor_uuid and resource_uuid:
         events_attempted = True
         events_row: dict[str, Any] = {
@@ -154,8 +158,13 @@ def write_audit_event(
             "metadata": meta,
         }
         try:
-            client.table("audit_events").insert(events_row).execute()
-            events_ok = True
+            if delivery_id:
+                events_row["id"] = delivery_id
+                events_ok, _ = insert_once(client, "audit_events", events_row,
+                    identity=("org_id", "action", "resource_type", "resource_id", "actor_id"))
+            else:
+                client.table("audit_events").insert(events_row).execute()
+                events_ok = True
         except Exception as exc:  # noqa: BLE001
             logger.warning("audit_events insert failed action=%s: %s", action, exc)
     else:
@@ -190,8 +199,17 @@ def write_audit_event(
 
     for row in (contract_row, legacy_row):
         try:
-            client.table("audit_logs").insert(row).execute()
-            logs_ok = True
+            if delivery_id:
+                row["id"] = delivery_id
+                keys = tuple(key for key in ("org_id", "action", "resource_type", "actor_id", "resource_id", "actor", "resource") if key in row)
+                logs_ok, logs_created = insert_once(client, "audit_logs", row, identity=keys)
+                # An ambiguous acknowledgement or identity conflict is not a schema
+                # mismatch. Retry this delivery, not a different row representation.
+                if not logs_ok:
+                    break
+            else:
+                client.table("audit_logs").insert(row).execute()
+                logs_ok = logs_created = True
             break
         except Exception as exc:  # noqa: BLE001
             logger.debug("audit_logs insert attempt failed action=%s: %s", action, exc)
@@ -209,8 +227,16 @@ def write_audit_event(
             action,
         )
 
-    if events_ok or logs_ok:
-        _schedule_siem_dispatch(client, org_id, action, resource_type, resource_id_str, meta)
+    # Export only on the newly created canonical row for durable deliveries.
+    # For legacy callers retain the existing best-effort export contract.
+    if (logs_created if delivery_id else (events_ok or logs_ok)):
+        try:
+            _schedule_siem_dispatch(client, org_id, action, resource_type, resource_id_str, meta)
+        except Exception as exc:  # noqa: BLE001 — optional export cannot undo durable audit storage
+            logger.warning("audit_siem_schedule_failed action=%s error=%s", action, type(exc).__name__)
+    # A persisted run may retry a partial dual-write; never checkpoint it
+    # complete while an eligible audit_events row is still missing.
+    return logs_ok and (not delivery_id or not events_attempted or events_ok)
 
 
 _OFF_LOOP_WRITES: set["asyncio.Future[Any]"] = set()
