@@ -473,6 +473,7 @@ done
 for fw in iptables ip6tables; do sudo "$fw" -A MSPFIXTURE -j REJECT; done
 cd "$d/backend"
 rc=0
+seed_rc=0
 # Run the original isolated SQL, REST and live delegation authorization tests
 # using this same verified disposable stack. No second cluster or Docker access
 # is required by these application tests.
@@ -488,13 +489,15 @@ qualification_tests=(
 offline_env=(env -i PATH=/usr/bin:/bin HOME="$d/config" MSP_LOCAL_CONFIG="$d/config/local.json"
   GRAVITRE_PG_BIN="$pg_bin" PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1)
 sudo -u mspfixture "${offline_env[@]}" "$d/venv/bin/python" \
-  tests/integration/seed_msp_test_organizations.py >"$d/seed.log" 2>&1 || rc=$?
-if (( rc == 0 )); then
+  tests/integration/seed_msp_test_organizations.py >"$d/seed.log" 2>&1 || seed_rc=$?
+if (( seed_rc == 0 )); then
   sudo -u mspfixture "${offline_env[@]}" "$d/venv/bin/python" \
     -m pytest --noconftest -p no:cacheprovider --tb=no -q -rfEs \
     --junitxml="$d/config/junit.xml" "${qualification_tests[@]}" >"$d/test.log" 2>&1 || rc=$?
 else
-  echo "Disposable organization seeding failed (exit $rc); no acceptance result"
+  echo "Disposable organization seeding failed (exit $seed_rc); no acceptance result"
+  # Emit only bounded, safe classifications. Never dump raw database logs.
+  grep -E '^MSP seed failure: (sqlstate ([A-Z0-9]{5}|UNKNOWN)|invalid-disposable-config|ambiguous-fixture)$' "$d/seed.log" | head -1 || true
 fi
 denied4=$(sudo iptables -L MSPFIXTURE -vxn | awk '$3=="REJECT" {seen++; attempts+=$1} END {if (seen!=1) exit 1; print attempts+0}')
 denied6=$(sudo ip6tables -L MSPFIXTURE -vxn | awk '$3=="REJECT" {seen++; attempts+=$1} END {if (seen!=1) exit 1; print attempts+0}')
@@ -502,12 +505,12 @@ echo "denied packets: IPv4=$denied4 IPv6=$denied6"
 # Preserve only test identities and outcomes, never assertion bodies, logs,
 # local credentials, JWTs, or provider data. Any absent or nonpassing case,
 # missing module, failed process or network denial rejects qualification.
-python3 - "$source_commit" "$source_tree" "$migration_tree" "$tracked" "$rc" \
+python3 - "$source_commit" "$source_tree" "$migration_tree" "$tracked" "$seed_rc" "$rc" \
   "$denied4" "$denied6" "$d/config/junit.xml" "${MSP_QUALIFICATION_EVIDENCE:-}" "${qualification_tests[@]}" <<'PYCODE'
 import json, subprocess, sys, xml.etree.ElementTree as ET
 from pathlib import Path
 
-commit, tree, migration_tree, tracked, rc, denied4, denied6, junit, output, *files = sys.argv[1:]
+commit, tree, migration_tree, tracked, seed_rc, rc, denied4, denied6, junit, output, *files = sys.argv[1:]
 modules = {f[:-3].replace("/", "."): f for f in files}
 counts = {f: [0, 0] for f in files}
 cases = []
@@ -528,12 +531,13 @@ else:
     print("No disposable qualification JUnit result")
 for f, (ok, bad) in counts.items():
     print(f"{f}: {ok} passed, {bad} not passed")
-passed = (int(rc) == int(denied4) == int(denied6) == 0
+passed = (int(seed_rc) == int(rc) == int(denied4) == int(denied6) == 0
           and not unrecognized and all(ok and not bad for ok, bad in counts.values()))
 if output:
     Path(output).write_text(json.dumps({
         "candidate": commit, "tree": tree, "migration_tree": migration_tree,
-        "migration_count": int(tracked), "pytest_exit": int(rc),
+        "migration_count": int(tracked), "seed_exit": int(seed_rc),
+        "pytest_exit": int(rc) if int(seed_rc) == 0 else None,
         "denied_ipv4_packets": int(denied4), "denied_ipv6_packets": int(denied6),
         "passed": passed, "unexpected_tests": unrecognized, "cases": cases,
         "per_file": {f: {"passed": ok, "nonpassing": bad} for f, (ok, bad) in counts.items()},
