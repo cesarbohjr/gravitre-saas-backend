@@ -47,3 +47,7 @@ Authoritative [Master Plan](https://github.com/cesarbohjr/gravitre-saas-backend/
 | Independent reviewer / owner acceptance | Independent disposition requested but not obtained. Owner reconfirmed no model spend, not a scope waiver. |
 
 Independent M1 certification remains HOLD under the controlling requirements. No S1 pin change, paid model call, managed migration, release or protected branch change.
+
+## Signed-in causal strategic learning results
+
+[Run 49952628529](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49952628529) completed and exact candidate/tree verified in [artifact 17071046389](artifact-17071046389.json): **21/21 PASS**, 5 independently verified outcomes, actual scheduler saved order changes only at the fifth, stable scope/bindings, zero denied egress, replay unchanged. This is count-objective causal reuse, not the actual revenue primary loss scenario. Total verified focused evidence now **316 checks**. Forecast-hygiene and pipeline-progression reported needs_action_mode, not executed; leading primary revenue eligibility is separately under test. No independent signoff or historical model audit waiver.
