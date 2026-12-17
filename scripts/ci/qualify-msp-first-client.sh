@@ -2,7 +2,10 @@
 set -euo pipefail
 if [[ ${M1_MIGRATION_ONLY:-} == 1 ]]; then
   test "${RUNNER_ENVIRONMENT:?}" = github-hosted
-  test "${GITHUB_REF:?}" = refs/heads/checkpoint/m1-development-reconciliation-20261216
+  case "${GITHUB_REF:?}" in
+    refs/heads/checkpoint/m1-development-reconciliation-20261216|refs/heads/checkpoint/m1-revenue-census-20261216) ;;
+    *) echo 'Unregistered disposable migration qualification ref' >&2; exit 1 ;;
+  esac
   test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
   git diff --quiet HEAD --
   git show -s --format='source %H tree %T'

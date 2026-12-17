@@ -3,7 +3,7 @@ name: M1 isolated research and execution qualification
 on:
   push:
     branches: [checkpoint/m1-development-reconciliation-20261216, checkpoint/m1-revenue-census-20261216]
-    paths: ['.github/workflows/m1-isolated-research-qualification.yml', 'backend/app/services/objective_in_run_confirmation.py', 'supabase/migrations/20261216170000_settle_objective_in_run_target.sql']
+    paths: ['.github/workflows/m1-isolated-research-qualification.yml', 'backend/app/services/objective_in_run_confirmation.py', 'supabase/migrations/20261216170000_settle_objective_in_run_target.sql', 'scripts/ci/qualify-msp-first-client.sh']
   workflow_dispatch:
 
 permissions:
