@@ -827,8 +827,9 @@ def _only_json_object(text: str) -> dict[str, Any] | None:
 
 def _stage_guard_spec(step_def: dict[str, Any]) -> dict[str, str] | None:
     """The Play's declared stage guard (``select_stage``): which selected object carries the stage and
-    pipeline keys, which read of this run vouches for them, and which write step they are for. None when
-    the step declares none."""
+    pipeline keys, which read of this run vouches for them, and which write step they are for. A
+    ``record`` selection binds a stage-only update to the selected record\'s current pipeline instead.
+    None when the step declares none."""
     metadata = step_def.get("metadata") if isinstance(step_def.get("metadata"), dict) else {}
     spec = metadata.get("select_stage")
     if not isinstance(spec, dict):
@@ -836,9 +837,12 @@ def _stage_guard_spec(step_def: dict[str, Any]) -> dict[str, str] | None:
     out = {k: str(spec.get(k) or "").strip() for k in ("field", "stage", "pipeline", "read", "write")}
     if not all(out.values()):
         return {**out, "invalid": "1"}
-    if "evidence" in spec:
-        evidence = str(spec.get("evidence") or "").strip()
-        return {**out, "evidence": evidence} if evidence else {**out, "invalid": "1"}
+    for key in ("evidence", "record"):
+        if key in spec:
+            value = str(spec.get(key) or "").strip()
+            if not value:
+                return {**out, "invalid": "1"}
+            out[key] = value
     return out
 
 
@@ -868,6 +872,36 @@ def _stage_guard_verdict(
     if spec.get("invalid"):
         return verdict("guard_misdeclared")
     read = (step_outputs or {}).get(spec["read"])
+    chosen = selection.get(spec["field"])
+    record_pipeline = None
+    record_stage = None
+    if "record" in spec:
+        # Existing-record updates use the record's own pipeline, not a model-
+        # supplied pipeline. Non-stage payloads retain their existing contracts.
+        if not isinstance(chosen, dict):
+            return verdict("selection_missing")
+        if spec["stage"] not in chosen and spec["pipeline"] not in chosen:
+            return verdict("not_applicable")
+        if (set(chosen) != {spec["stage"]} or not isinstance(chosen[spec["stage"]], str)
+                or not chosen[spec["stage"]] or chosen[spec["stage"]] != chosen[spec["stage"]].strip()):
+            return verdict("stage_update_payload_unqualified")
+        if (not isinstance(read, dict) or read.get("truncated") is not False
+                or not isinstance(read.get("coverage"), dict) or read["coverage"].get("complete") is not True):
+            return verdict("stage_read_incomplete")
+        record_id = selection.get(spec["record"])
+        rows = read.get("results")
+        records = ([row for row in rows if isinstance(row, dict) and str(row.get("id")) == str(record_id)]
+                   if isinstance(rows, list) and record_id else [])
+        if len(records) != 1:
+            return verdict("stage_record_not_unique")
+        props = records[0].get("properties")
+        if not isinstance(props, dict):
+            return verdict("stage_record_missing")
+        record_pipeline = props.get(spec["pipeline"])
+        record_stage = props.get(spec["stage"])
+        if (not isinstance(record_pipeline, str) or not record_pipeline
+                or not isinstance(record_stage, str) or not record_stage):
+            return verdict("stage_record_missing")
     catalog = read.get("stage_catalog") if isinstance(read, dict) else None
     if not isinstance(catalog, dict) or not isinstance(catalog.get("pipelines"), list):
         return verdict("stage_read_missing")
@@ -889,10 +923,10 @@ def _stage_guard_verdict(
     pipelines = [p for p in catalog["pipelines"] if isinstance(p, dict) and str(p.get("id") or "").strip()]
     if not pipelines:
         return verdict("no_pipelines", connector_id=connector)
-    chosen = selection.get(spec["field"])
     if not isinstance(chosen, dict):
         return verdict("selection_missing", connector_id=connector)
-    stage, pipeline = str(chosen.get(spec["stage"]) or "").strip(), str(chosen.get(spec["pipeline"]) or "").strip()
+    stage = str(chosen.get(spec["stage"]) or "").strip()
+    pipeline = record_pipeline if record_pipeline is not None else str(chosen.get(spec["pipeline"]) or "").strip()
     if not pipeline:
         return verdict("pipeline_ambiguous" if len(pipelines) > 1 else "pipeline_missing", connector_id=connector)
     if not stage:
@@ -908,6 +942,20 @@ def _stage_guard_verdict(
         return verdict("stage_closed", connector_id=connector, pipeline=pipeline, stage=stage)
     if found.get("is_closed") is not False:
         return verdict("stage_open_state_unknown", connector_id=connector, pipeline=pipeline, stage=stage)
+    if "record" in spec:
+        source = read.get("record_read_source")
+        if not isinstance(source, dict) or source.get("connector_id") != connector:
+            return verdict("stage_record_other_connection", connector_id=connector)
+        matched_pipelines = [p for p in pipelines if str(p["id"]).strip() == pipeline]
+        if len(matched_pipelines) != 1:
+            return verdict("pipeline_ambiguous", connector_id=connector, pipeline=pipeline)
+        stages = match.get("stages") or []
+        old = [st for st in stages if isinstance(st, dict) and st.get("id") == record_stage]
+        new = [st for st in stages if isinstance(st, dict) and st.get("id") == stage]
+        if (len(old) != 1 or len(new) != 1 or old[0].get("is_closed") is not False
+                or type(old[0].get("order")) is not int or type(new[0].get("order")) is not int
+                or new[0]["order"] <= old[0]["order"]):
+            return verdict("stage_progression_unqualified", connector_id=connector, pipeline=pipeline, stage=stage)
     if "evidence" in spec:
         prior = (step_outputs or {}).get(spec["evidence"])
         candidate = prior.get("opportunity_candidate") if isinstance(prior, dict) else None
@@ -948,7 +996,7 @@ def _analysis_selection_and_guard(
     if spec is None:
         return selection, None
     guard = _stage_guard_verdict(spec, selection, step_outputs, write_for)
-    if guard["verdict"] != "accepted":
+    if guard["verdict"] not in {"accepted", "not_applicable"}:
         selection.pop(spec.get("field") or "", None)
     return selection, guard
 
@@ -1088,7 +1136,10 @@ def _with_selection_instruction(step_def: dict[str, Any]) -> dict[str, Any]:
     if members:
         note += " Use only record ids that appear in the records read earlier in this run."
     guard = _stage_guard_spec(step_def)
-    if guard and not guard.get("invalid"):
+    if guard and not guard.get("invalid") and "record" in guard:
+        note += (f" For a stage change, include only {guard['stage']} in {guard['field']}, using an open "
+                 "stage later in the selected record's own pipeline as read in this run.")
+    elif guard and not guard.get("invalid"):
         note += (f" In {guard['field']}, set {guard['pipeline']} to a pipeline id and {guard['stage']} to the id "
                  "of a stage the pipeline stages read earlier in this run lists as open (is_closed false) in "
                  "that pipeline.")

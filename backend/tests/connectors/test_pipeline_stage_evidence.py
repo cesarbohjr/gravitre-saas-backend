@@ -104,3 +104,65 @@ def test_a_crm_without_a_stage_read_binding_fails_closed(vendor):
             {"_connected_integrations": [vendor], "_capability_fallback": True},
             invoke=lambda *a: invoked.append(a))
     assert getattr(err.value, "code", "") == "CAPABILITY_UNRESOLVED" and invoked == []
+
+# This is an analysis-boundary test, not a signed-in mutation or sandbox proof.
+def test_pipeline_progression_stage_proposal_is_bound_to_the_researched_record(monkeypatch):
+    from app.workflows.handlers import _analysis_selection_and_guard
+    from app.outcome_packs.manifests import growth_pipeline
+    import copy
+    import json
+
+    # Pull the actual Play declaration; a forgotten manifest binding must fail.
+    plays = growth_pipeline.PLAYS
+    play = next(p for p in plays if p["key"] == "pipeline-progression")
+    step = next(s for s in play["workflow_steps"] if s["id"] == "pipeline-progression-analyze")
+    assert step["metadata"]["select_stage"]["record"] == "deal_id"
+    rows = [
+        {"id": "1", "properties": {"pipeline": "default", "dealstage": "appointmentscheduled"}},
+        {"id": "2", "properties": {"pipeline": "default", "dealstage": "closedlost"}},
+        {"id": "3", "properties": {"pipeline": "default", "dealstage": "qualifiedtobuy"}},
+    ]
+    monkeypatch.setattr(tool_service, "_hubspot_connector_and_token", lambda ctx, params: (CONN, "token"))
+    monkeypatch.setattr(tool_service, "_resolve_hubspot_search", lambda *a: None)
+    monkeypatch.setattr(tool_service, "hubspot_search_crm_objects_all",
+                        lambda *a, **k: {"results": rows, "total": len(rows), "pages": 1, "truncated": False})
+    monkeypatch.setattr(tool_service, "list_deal_pipelines", lambda token: HUBSPOT_PIPELINES)
+    read = tool_service._exec_hubspot_deals_search(SimpleNamespace(), {"max_records": 2000, "open_only": True}).to_step_output()
+    read["record_read_source"] = {"connector_id": CONN}
+
+    def select(properties, *, evidence=read, record="1", connector=CONN, vendors=None):
+        result = {"answer": json.dumps({"deal_id": record, "properties": properties})}
+        return _analysis_selection_and_guard(step, result, {"read-pipeline": evidence},
+                    lambda _: {"vendor": "hubspot", "vendors": vendors or ["hubspot"], "connector_id": connector})
+
+    stage = {"dealstage": "qualifiedtobuy"}
+    selection, guard = select(stage)
+    assert selection == {"deal_id": "1", "properties": stage} and guard["verdict"] == "accepted"
+    for properties in ({"dealstage": "invented"}, {"dealstage": "closedwon"},
+                       {"dealstage": "legacy"}, {"dealstage": "appointmentscheduled"},
+                       {"dealstage": "qualifiedtobuy", "amount": "100"},
+                       {"pipeline": "other"}, {"dealstage": " qualifiedtobuy "}, {"dealstage": ["qualifiedtobuy"]}):
+        selection, guard = select(properties)
+        assert "properties" not in selection and guard["verdict"] != "accepted"
+    assert "properties" not in select(stage, record="2")[0]
+    assert "properties" not in select({"dealstage": "appointmentscheduled"}, record="3")[0]
+    assert "properties" not in select(stage, connector="another")[0]
+    assert "properties" not in select(stage, vendors=["hubspot", "salesforce"])[0]
+    for variant in ("partial", "missing_catalog", "duplicate_record", "foreign_source", "duplicate_pipeline"):
+        bad = copy.deepcopy(read)
+        if variant == "partial":
+            bad["coverage"]["complete"] = False
+        elif variant == "missing_catalog":
+            bad.pop("stage_catalog")
+        elif variant == "duplicate_record":
+            bad["results"] *= 2
+        elif variant == "foreign_source":
+            bad["record_read_source"]["connector_id"] = "another"
+        elif variant == "duplicate_pipeline":
+            bad["stage_catalog"]["pipelines"] *= 2
+        assert "properties" not in select(stage, evidence=bad)[0], variant
+    # Non-stage proposals keep the pre-existing provider-specific contract, with
+    # no fabricated stage-guard success.
+    selection, guard = select({"hs_next_step": "Confirm requirements"})
+    assert selection["properties"] == {"hs_next_step": "Confirm requirements"}
+    assert guard["verdict"] == "not_applicable"

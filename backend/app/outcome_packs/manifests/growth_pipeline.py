@@ -700,6 +700,8 @@ PLAYS: list[dict[str, Any]] = [
         ],
         select=["deal_id", "properties"],
         select_members={"deal_id": "read-pipeline"},
+        select_stage={"field": "properties", "pipeline": "pipeline", "stage": "dealstage",
+                      "read": "read-pipeline", "write": "advance-deal", "record": "deal_id"},
         capability_groups=[["crm.pipeline.open.read"], ["crm.deal.update"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],
     ),
