@@ -13,13 +13,14 @@ def read(arm):
 
 a,b=map(read,("approve","crash"))
 checks={
-    "both_pins_exact":all(v.get("checkout")=="a55ac2c0460bebe87b9b4e3c9a47e3b37b6d854d"
-        and v.get("tree")=="78d347e5c72abb617823fadd5079dcb5292224d3" for v in (a,b)),
+    "both_pins_exact":all(v.get("checkout")=="6dfc74ebf4f592402c18076c7642d12637dab256"
+        and v.get("tree")=="f04e52c8b9fb438d9191272cdf702ae90ca06804" for v in (a,b)),
     "distinct_arms":a.get("arm")=="approve" and b.get("arm")=="crash",
     "uninterrupted_control_mechanics":a.get("mechanics_pass") is True,
     "forced_restart_mechanics":b.get("mechanics_pass") is True,
     "same_terminal_status":a.get("terminal_status")==b.get("terminal_status")=="completed",
     "same_terminal_reasons":bool(a.get("terminal_reason_digest") and a.get("terminal_reason_digest")==b.get("terminal_reason_digest")),
+    "adaptive_observed_in_control_journey":a.get("adaptive_observed") is True,
     "adaptive_observed_in_recovered_journey":b.get("adaptive_observed") is True,
 }
 print(json.dumps(dict(checks=checks,paired_mechanics_and_adaptation=all(checks.values()),

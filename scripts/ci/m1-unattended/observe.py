@@ -73,7 +73,7 @@ def plan_state(client, org, objective):
         "approach":[(s.get("playKey"),s.get("status"),s.get("executionState"),s.get("capabilityActions")) for s in steps],
         "candidates":sorted({c for s in steps for c in (s.get("strategyEvidence") or {}).get("learningCandidateIds",[]) if isinstance(c,str)})}
 
-def observe_adaptation(client, *, org, objective, run, before, successor, repeated, verified, measurement):
+def observe_adaptation(client, *, org, objective, run, before, successor, repeated, terminal, terminal_replay, verified, measurement):
     ids={str(r["id"]) for r in verified}
     rows=(client.table("strategy_performance_records").select("id,org_id,metadata")
         .eq("org_id",org).eq("metadata->>measurement_environment_id",before["environment"] or "")
@@ -86,15 +86,18 @@ def observe_adaptation(client, *, org, objective, run, before, successor, repeat
       and before["environment"]==successor["environment"]==contract.get("environmentId")
       and contract==successor["contract"])
     revised=bool(before["id"] and successor["id"] and before["id"]!=successor["id"])
-    verdict=successor["verdict"]
+    verdict=terminal["verdict"]
     checks={
         "same_scope":scope,
         "persisted_below_target_replan":scope and revised and successor["reason"]=="below_target" and bool(successor["signal"]),
         "approach_changed":scope and revised and before["approach"]!=successor["approach"],
         "replay_preserved_revision":bool(successor["id"] and successor==repeated),
-        "terminal_verdict_against_target":bool(scope and verdict.get("verdict") in ("succeeded","failed","inconclusive")
-           and verdict.get("evidenceFingerprint") and verdict.get("target")== (contract.get("target") or {}).get("value")
-           and verdict.get("window")== (contract.get("target") or {}).get("window")),
+        "terminal_verdict_against_target":bool(scope and terminal["id"]!=successor["id"]
+           and terminal["contract"]==contract and terminal["environment"]==before["environment"]
+           and terminal==terminal_replay and verdict.get("verdict")=="inconclusive"
+           and verdict.get("contributionStatus")=="missed" and verdict.get("evidenceFingerprint") and verdict.get("target")== (contract.get("target") or {}).get("value")
+           and verdict.get("window")== (contract.get("target") or {}).get("window")
+           and verdict.get("currency")== (contract.get("target") or {}).get("currency")),
         "one_scoped_shadow_candidate":bool(len(matching)==1 and len(ids)==1 and meta.get("objective_id")==objective
            and meta.get("measurement_environment_id")==before["environment"] and candidate.get("id")
            and candidate.get("policy")=="verified-play-ranking/v1" and candidate.get("state")=="shadow"),
@@ -124,3 +127,103 @@ def observe_adaptation(client, *, org, objective, run, before, successor, repeat
     # an unconfirmed target can never justify a terminal verdict. Neither is waived.
     return {"checks":checks,"passed":all(checks.values()),"verified_rows":len(ids),
             "scope_bound":scope,"revision_changed":revised,"diagnostics":diagnostics}
+
+
+def target_gate_selector(detail, expected_value):
+    """Extract the one exact displayed proposal; never infer from fixture data."""
+    from decimal import Decimal
+    import re
+    found = {}
+    def visit(value):
+        if isinstance(value, dict):
+            packet = value.get("objective_target_confirmation")
+            if isinstance(packet, dict) and packet.get("status") == "proposal":
+                found[json.dumps(packet, sort_keys=True)] = packet
+            for item in value.values():
+                visit(item)
+        elif isinstance(value,list):
+            for item in value:
+                visit(item)
+    visit(detail)
+    if len(found) != 1:
+        raise RuntimeError("One displayed canonical target proposal required")
+    packet = next(iter(found.values()))
+    target = packet.get("target") or {}
+    if (packet.get("currency") != "USD" or Decimal(str(target.get("value"))) != Decimal(expected_value)
+            or not target.get("start") or not target.get("endExclusive")
+            or not packet.get("gateId") or not re.fullmatch(r"[a-f0-9]{64}",str(packet.get("evidenceFingerprint")))):
+        raise RuntimeError("Displayed target differs from declared fixture census")
+    return {"gateId":packet["gateId"],"evidenceFingerprint":packet["evidenceFingerprint"]}
+
+
+def exercise_adaptation(client, *, org, objective, run, record, original, confirmed, confirmed_replay,
+                        early_plan, verified, rows, fixture_state, tick, anchor, ticks):
+    """Continue the original signed-in action through a declared later source loss
+    and terminal decision; no product state edits or synthetic outcome rows.
+    """
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    contract = confirmed["contract"]
+    target = contract.get("target") or {}
+    receipt = contract.get("targetConfirmation") or {}
+    verified_ids = {r["id"] for r in verified}
+    old_target = original["contract"].get("target") or {}
+    settlement = bool(early_plan == original and confirmed["id"] != original["id"]
+        and old_target.get("value") is None and target.get("value") and target.get("currency") == "USD"
+        and receipt.get("parentRevisionId") == original["id"] and receipt.get("revisionId") == confirmed["id"]
+        and receipt.get("runId") == run and receipt.get("originVerifiedResultId") in verified_ids
+        and receipt.get("executionAuthorized") is False and confirmed["reason"] == "confirmed_in_run_research_target"
+        and confirmed_replay == confirmed)
+    if not settlement:
+        diagnostic = observe_adaptation(client, org=org, objective=objective, run=run,
+            before=confirmed, successor=confirmed, repeated=confirmed, terminal=confirmed,
+            terminal_replay=confirmed, verified=[], measurement={})
+        diagnostic["checks"]["target_confirmation_settled_once"] = False
+        diagnostic["checks"]["source_loss_and_no_extra_writes"] = False
+        diagnostic["passed"] = False
+        return diagnostic
+    start = datetime.fromisoformat(target["window"]["start"]).replace(tzinfo=timezone.utc)
+    clock = start + timedelta(hours=12)
+    final_clock = datetime.fromisoformat(target["window"]["end"]).replace(tzinfo=timezone.utc) + timedelta(days=1,hours=1)
+    if clock.date() <= anchor.date():
+        raise RuntimeError("Declared future target window is not after the original action")
+    snapshot = fixture_state.snapshot()
+    with fixture_state.lock:
+        matching = [r for r in fixture_state.data["acme"]["deals"] if r["id"] == str(record)]
+        if len(matching) != 1 or matching[0]["properties"].get("dealstage") == "closedwon":
+            raise RuntimeError("Original created CRM record cannot undergo declared external loss")
+        matching[0]["properties"].update(dealstage="closedlost",amount="125.00",deal_currency_code="USD",
+                                          closedate=clock.isoformat(),hs_lastmodifieddate=clock.isoformat())
+    due = clock + timedelta(hours=1)
+    count = len(ticks)
+    asyncio.run(tick(due))
+    successor = plan_state(client,org,objective)
+    losses = [r for r in rows() if (r.get("metadata") or {}).get("metric_key") == "won_revenue"
+        and (r.get("metadata") or {}).get("verification_state") == "VERIFIED FAILURE"
+        and (r.get("metadata") or {}).get("counted_in_total") is False]
+    asyncio.run(tick(due))
+    repeated = plan_state(client,org,objective)
+    asyncio.run(tick(final_clock))
+    terminal = plan_state(client,org,objective)
+    asyncio.run(tick(final_clock))
+    terminal_replay = plan_state(client,org,objective)
+    final_rows = rows()
+    final = fixture_state.snapshot()
+    source_confirmed = bool(len(losses)==1 and (losses[0]["metadata"] or {}).get("business_effective_date")==clock.date().isoformat()
+        and (losses[0]["metadata"] or {}).get("currency")=="USD"
+        and len(verified)==1 and bool((verified[0].get("metadata") or {}).get("governed_receipt"))
+        and (losses[0]["metadata"] or {}).get("governed_receipt")==(verified[0]["metadata"] or {}).get("governed_receipt")
+        and (losses[0]["metadata"] or {}).get("verified_from_actioned_outcome_id")==(verified[0]["metadata"] or {}).get("verified_from_actioned_outcome_id")
+        and any(r.get("tenant")=="acme" and r.get("method")=="GET" and r.get("object_type")=="deals"
+            and r.get("status")==200 and r.get("record_ids")==[str(record)] for r in final["requests"][len(snapshot["requests"]):])
+        and [r for r in final_rows if (r.get("metadata") or {}).get("metric_key")=="won_revenue"
+            and (r.get("metadata") or {}).get("verification_state")=="VERIFIED FAILURE"]==losses
+        and not any((r.get("metadata") or {}).get("metric_key")=="won_revenue"
+            and (r.get("metadata") or {}).get("verification_state")=="VERIFIED SUCCESS" for r in final_rows)
+        and final["writes"]==snapshot["writes"] and len(ticks)==count+4 and all(ticks[count:]))
+    observed = observe_adaptation(client,org=org,objective=objective,run=run,before=confirmed,successor=successor,
+        repeated=repeated,terminal=terminal,terminal_replay=terminal_replay,verified=losses,measurement={})
+    observed["checks"].update(target_confirmation_settled_once=settlement,source_loss_and_no_extra_writes=source_confirmed)
+    observed["passed"] = all(observed["checks"].values())
+    return observed

@@ -13,6 +13,53 @@ model = root / "s2_stand_in_model.py"
 child = root / "s2_child.py"
 scheduler = root / "s2_case_p_scheduler.py"
 s = adapt_driver(driver.read_bytes())
+s=change_once(s,'server, state = fixture.start(as_of=AS_OF, tokens={"seed-acme": "acme", "seed-other": "other"}, case=CASE)',
+'''server, state = fixture.start(as_of=AS_OF, tokens={"seed-acme": "acme", "seed-other": "other"}, case=CASE)
+# Full primary tenant source inventory retained, including open/lost deals.
+# The positive arm is a separately declared synthetic currency-bearing variant.
+# Missing arm uses the original immutable provider data without edits.
+from calendar import monthrange
+from datetime import timedelta, date
+from decimal import Decimal
+currency_mode = "explicit"
+assert currency_mode in ("explicit", "missing")
+next_month = 1 if AS_OF.month == 12 else AS_OF.month + 1
+next_year = AS_OF.year + int(AS_OF.month == 12)
+span = monthrange(next_year, next_month)[1]
+today = AS_OF.date()
+split = today - timedelta(days=span)
+lower = split - timedelta(days=span)
+fixture_won_ids = set()
+prior = Decimal(0)
+recent = Decimal(0)
+with state.lock:
+    assert len(state.data["acme"]["deals"]) == 91
+    for row in state.data["acme"]["deals"]:
+        props = row["properties"]
+        assert not props.get("deal_currency_code")
+        if currency_mode == "explicit":
+            props["deal_currency_code"] = "USD"
+        if props.get("dealstage") != "closedwon":
+            continue
+        day = date.fromisoformat(props["closedate"][:10])
+        if lower <= day < today:
+            fixture_won_ids.add(row["id"])
+            if day < split:
+                prior += Decimal(props["amount"])
+            else:
+                recent += Decimal(props["amount"])
+assert 0 < len(fixture_won_ids) < 20 and prior > recent > 0
+fixture_expectation = {"currency_mode": currency_mode, "won_ids": fixture_won_ids,
+                       "target": str(prior), "baseline": str(recent), "full_count": 91}
+''')
+s=change_once(s,'    review_trace = install_fixture_review_entry(api, config, base, requester_org, qualification_environment_id)',
+'''    os.environ.update({
+        "OBJECTIVE_SOURCE_RESEARCH_QUALIFICATION_ENABLED":"true",
+        "OBJECTIVE_SOURCE_RESEARCH_ORG_ID":requester_org,
+        "OBJECTIVE_SOURCE_RESEARCH_ENVIRONMENT_ID":qualification_environment_id})
+    fixture_settings.cache_clear()
+    review_trace = install_fixture_review_entry(api, config, base, requester_org, qualification_environment_id)''')
+
 # Extend the existing bounded disposable staging carrier to the crash arm.
 s = change_once(s, 'and CASE == "P" and P_ARM == "approve" and STAND_IN is not None',
                 'and CASE == "P" and P_ARM in {"approve", "crash"} and STAND_IN is not None')
@@ -45,6 +92,28 @@ s = change_once(s, 'def _awaiting(body):', '''def _awaiting(body):
 def _unscoped_awaiting(body):''')
 s = change_once(s, 'proc = _child("decide", run_id, reviewer["Authorization"], reviewer["x-org-id"])',
                 'proc = _child("decide", run_id, reviewer["Authorization"], reviewer["x-org-id"], reviewer["x-environment"])')
+# Include the separately acknowledged numeric target in the same canonical write-gate request.
+s = change_once(s, 'def _decide_gate(run_id, decision="approved"):', '''def _target_selection(run_id):
+    from m1_unattended_observe import target_gate_selector
+    return target_gate_selector(_run_detail(run_id), fixture_expectation["target"])
+
+def _decide_gate(run_id, decision="approved"):
+    target_confirmation = _target_selection(run_id) if P_JOURNEY and decision == "approved" else None
+    target_payload = {"targetConfirmation": target_confirmation} if target_confirmation else {}''')
+s = change_once(s, 'json={"decisions": [{"itemKey": i["itemKey"], "decision": decision} for i in items], "resume": True}))',
+                'json={"decisions": [{"itemKey": i["itemKey"], "decision": decision} for i in items], "resume": True, **target_payload}))')
+s = change_once(s, 'json={"decision": decision}))', 'json={"decision": decision, **target_payload}))')
+s = change_once(s, '    showable = all(P_GATE.values()) and not _acme_writes(OBJECTIVE["submitted_at"])',
+'''    selection = _target_selection(gate_run["id"])
+    missing = http.post(f"/api/workflows/runs/{gate_run['id']}/resume", headers=reviewer, json={"decision":"approved"})
+    wrong = http.post(f"/api/workflows/runs/{gate_run['id']}/resume", headers=reviewer,
+        json={"decision":"approved","targetConfirmation":selection | {"evidenceFingerprint":"0"*64}})
+    P_GATE.update(target_proposal_shown=bool(selection),
+        missing_target_refused=missing.status_code==400, wrong_target_refused=wrong.status_code==400,
+        target_refusal_no_write=not _acme_writes(OBJECTIVE["submitted_at"]))
+    showable = all(P_GATE.values()) and not _acme_writes(OBJECTIVE["submitted_at"])''')
+s = change_once(s, 'proc = _child("decide", run_id, reviewer["Authorization"], reviewer["x-org-id"], reviewer["x-environment"])',
+                'proc = _child("decide", run_id, reviewer["Authorization"], reviewer["x-org-id"], reviewer["x-environment"], json.dumps(_target_selection(run_id)))')
 # No grade is inferred from a successful write: check the original receipt and recovery audit.
 s = change_once(s, '    P_RESULT["pass"] = bool(local_pass)', '''    from m1_unattended_observe import observe_recovery
     P_RESULT["recovery"] = observe_recovery(_svc(), org=requester_org,
@@ -60,9 +129,13 @@ s = change_once(s, '    finish("Case P disposable signed-in arm", 0 if local_pas
 m = adapt_model(model.read_bytes(), "f08f760d66cbff077b2c3355d9a31e53828973ead9720222bd32239c8ac28091")
 c = child.read_text()
 c = change_once(c, 'def decide(run_id: str, bearer: str, org_id: str) -> None:',
-                'def decide(run_id: str, bearer: str, org_id: str, environment: str) -> None:')
+                'def decide(run_id: str, bearer: str, org_id: str, environment: str, selection: str) -> None:')
 c = change_once(c, 'headers = {"Authorization": bearer, "x-org-id": org_id}',
                 'headers = {"Authorization": bearer, "x-org-id": org_id, "x-environment": environment}')
+c = change_once(c, '    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)',
+                '    target_payload = {"targetConfirmation": json.loads(selection)}\n    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)')
+c = change_once(c, '"resume": True})', '"resume": True, **target_payload})')
+c = change_once(c, 'json={"decision": "approved"})', 'json={"decision": "approved", **target_payload})')
 raw = scheduler.read_bytes()
 if hashlib.sha256(raw).hexdigest() != "bfd6a8a152870dee42be80a943a370f5554294492b9bf54d3117be5cfcb72ed7":
     raise ValueError("scheduler fixture pin mismatch")
@@ -72,15 +145,17 @@ q = change_once(q, '            patch.object(composer, "replan_due_objectives", 
                 '            patch.object(composer, "_now", return_value=clock),\n            patch.object(ranking, "_now", return_value=clock),')
 # The current product no longer exposes continue_due_objectives. No synthetic continuation.
 q = change_once(q, '            patch.object(objective_continuation, "continue_due_objectives", no_continue),', '')
-q = change_once(q, '    boundary = fixture_state.snapshot()', '''    from m1_unattended_observe import plan_state, observe_adaptation
+q = change_once(q, '    boundary = fixture_state.snapshot()', '''    from m1_unattended_observe import plan_state, exercise_adaptation
     before = plan_state(client, org_id, objective_id)
     boundary = fixture_state.snapshot()''')
+q = change_once(q, '    early = rows()', '    early = rows()\n    early_plan = plan_state(client, org_id, objective_id)')
 q = change_once(q, '    due = rows()', '    due = rows()\n    successor = plan_state(client, org_id, objective_id)')
 q = change_once(q, '    replay = rows()', '    replay = rows()\n    repeated = plan_state(client, org_id, objective_id)')
 q = change_once(q, '    return {"result": "measured", **checks, "passed": all(checks.values())}',
-'''    adaptation = observe_adaptation(client, org=org_id, objective=objective_id,
-        run=run_id, before=before, successor=successor, repeated=repeated,
-        verified=successes, measurement=checks)
+'''    adaptation = exercise_adaptation(client, org=org_id, objective=objective_id, run=run_id,
+        record=record_id, original=before, early_plan=early_plan, confirmed=successor,
+        confirmed_replay=repeated, verified=successes, rows=rows, fixture_state=fixture_state,
+        tick=tick, anchor=anchor, ticks=ticks)
     return {"result": "measured", **checks, "adaptation": adaptation, "passed": all(checks.values())}''')
 for f,t in ((driver,s),(model,m),(child,c),(scheduler,q)):
     compile(t,str(f),"exec")
