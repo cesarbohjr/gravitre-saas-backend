@@ -1,0 +1,81 @@
+{
+  "id": "NEXUS-DG-001/router-intelligences/live-pairwise/v3-framed-forecast",
+  "registered_at": "2026-12-13",
+  "decision": "workspace assistant answer: intelligence_context_block evidence fed to the production default chat model",
+  "components": [
+    "predictive",
+    "control_identical_input"
+  ],
+  "component_notes": {
+    "predictive": "Forecast evidence framed with current value, unit, horizon, is_fact=false and a short reading that it is a projection, not an observed result. Ablated = slot removed. Present in every case.",
+    "control_identical_input": "Negative control as in v2; must be no_value or no verdict is certified."
+  },
+  "not_measured": {
+    "other capabilities": "Unchanged from v2; present in prompts but not ablated here.",
+    "sentiment": "Never runs on workspace surfaces (founder decision 2026-12-13); every chat surface is a workspace surface, so there is nothing to ablate."
+  },
+  "metric": "net_pairwise_preference",
+  "metric_definition": "For each case and arm, 3 independent full/ablated generation pairs are judged (each pair blinded, both A/B orders; +1 / -1 only if both orders agree, else 0). Case score = mean of the 3 pair scores. Arm score = mean of case scores; 95% CI by seeded bootstrap (2000 resamples).",
+  "cohort": "intelligence_cohort_v3.json",
+  "cohort_sha256": "4f2738ef1291d189ecc9fc252bf3bb41a6e638c99aeee3b691f9e6008ad78118",
+  "cohort_generator": "scripts/generate_intelligence_ablation_cohort.py framed 20261216 100 (fresh seed, 100 synthetic cases, no customer, employee or HR data)",
+  "generator": {
+    "model": "gpt-4o-mini",
+    "why": "production default for unified chat turns (unified_turn_task_model_tier empty)",
+    "params": {
+      "temperature": 0,
+      "max_completion_tokens": 350,
+      "seed": 7
+    }
+  },
+  "judge": {
+    "model": "gpt-5.5",
+    "why": "stronger than the generator; blinded to which answer had full evidence; both orders",
+    "params": {
+      "reasoning_effort": "low",
+      "max_completion_tokens": 1500
+    }
+  },
+  "matched_budget": "Full and ablated answers use the same generator model, temperature, seed and token cap; every pair gets exactly two judge calls with the same cap.",
+  "thresholds": {
+    "min_cases": 100,
+    "min_cases_per_arm": 40,
+    "min_influence_rate": 0.1,
+    "min_quality_gain": 0.1,
+    "max_regression": 0.0
+  },
+  "verdict_rules": {
+    "contributes": "net >= min_quality_gain and CI low > 0",
+    "regresses": "net < 0 and CI high < 0",
+    "no_value": "CI inside (-min_quality_gain, +min_quality_gain)",
+    "inconclusive": "otherwise, or fewer than min_cases_per_arm cases"
+  },
+  "analysis_seed": 20261213,
+  "budget": {
+    "max_calls": 2200,
+    "max_usd": 15.0,
+    "note": "Owner-approved 2026-12-13 (~$15). Hard stop before the next call once either limit is reached (USD may overshoot by in-flight calls only)."
+  },
+  "prices": {
+    "gpt-4o-mini": {
+      "input_per_mtok": 0.15,
+      "output_per_mtok": 0.6
+    },
+    "gpt-5.5": {
+      "input_per_mtok": 5.0,
+      "output_per_mtok": 40.0
+    }
+  },
+  "prices_note": "Conservative per-million-token assumptions used only to enforce the cap; actual billing is read from the provider dashboard by the owner.",
+  "hypothesis": "Framed forecast evidence no longer regresses: verdict is not 'regresses'. Contributes if net >= min_quality_gain with CI low > 0.",
+  "limitations": [
+    "Evidence is synthetic and fixture-shaped: this measures whether the prompt evidence helps the model answer, not the quality of the services that produce it.",
+    "A model judge is not a customer outcome; outcome lineage is still required before any manifest entry leaves BLOCKED."
+  ],
+  "synthetic": true,
+  "gateClosure": false,
+  "supersedes": "NEXUS-DG-001/router-intelligences/live-pairwise/v1 (control inconclusive: generator variance; v1 is not edited)",
+  "samples": 3,
+  "follows": "v2 (predictive regresses: net -0.196, CI [-0.333, -0.058]); v1 and v2 are not edited",
+  "decision_rule_for_followup": "If framed is not 'regresses', propose the framing for the router's predictive evidence (owner decision). If it still regresses, propose keeping predictive evidence out of chat prompts (owner decision). Neither is applied by this run."
+}

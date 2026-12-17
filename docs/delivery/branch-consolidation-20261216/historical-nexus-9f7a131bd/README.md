@@ -1,0 +1,3 @@
+# Historical Nexus custody (not active implementation)
+
+Exact source: 9f7a131bd59bab422c4872bd1dba73972775c613. Python is stored as inert `.py.txt` to prevent execution or test discovery. The source branch remains intact. These records preserve reproducibility and context; they do not certify the present candidate. Historical coverage manifest records 117 blocked entries. Model ablations are not fresh matched evaluations and paid model calls remain unauthorized. The old resource registry, external research and calculator services require semantic reconciliation against the current shared planner and privacy/workspace contracts, not wholesale reactivation. The product candidate, registered target and workflows are unchanged by this archival commit.

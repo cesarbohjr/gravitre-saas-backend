@@ -1,0 +1,58 @@
+{
+  "preregistration": "NEXUS-DG-001/router-intelligences/live-pairwise/v3-framed-forecast",
+  "cohort_sha256": "4f2738ef1291d189ecc9fc252bf3bb41a6e638c99aeee3b691f9e6008ad78118",
+  "generator": "gpt-4o-mini",
+  "judge": "gpt-5.5",
+  "arms": {
+    "predictive": {
+      "cases": 94,
+      "net_preference": -0.0638,
+      "ci95": [
+        -0.2021,
+        0.078
+      ],
+      "influence_rate": 0.883,
+      "verdict": "inconclusive",
+      "full_wins": 37,
+      "ablated_wins": 46,
+      "ties": 11
+    },
+    "control_identical_input": {
+      "cases": 94,
+      "net_preference": -0.0106,
+      "ci95": [
+        -0.1135,
+        0.0851
+      ],
+      "influence_rate": 0.7128,
+      "verdict": "inconclusive",
+      "full_wins": 29,
+      "ablated_wins": 38,
+      "ties": 27
+    }
+  },
+  "not_measured": {
+    "other capabilities": "Unchanged from v2; present in prompts but not ablated here.",
+    "sentiment": "Never runs on workspace surfaces (founder decision 2026-12-13); every chat surface is a workspace surface, so there is nothing to ablate."
+  },
+  "spend": {
+    "calls": 2055,
+    "usd_estimate": 15.0876,
+    "per_model": {
+      "gpt-4o-mini": {
+        "calls": 887,
+        "input_tokens": 388447,
+        "output_tokens": 162247
+      },
+      "gpt-5.5": {
+        "calls": 1168,
+        "input_tokens": 1073469,
+        "output_tokens": 239116
+      }
+    }
+  },
+  "stopped_early": "max_usd:15.0",
+  "complete": false,
+  "gateClosure": false,
+  "synthetic": true
+}
