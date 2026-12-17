@@ -9,21 +9,11 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "backend"))
 
 from app.main import app  # noqa: E402
+from app.billing.route_entitlement_registry import inventory_runtime_routes  # noqa: E402
 
 
 def main() -> None:
-    rows: list[dict[str, str]] = []
-    for route in app.routes:
-        path = getattr(route, "path", None)
-        methods = getattr(route, "methods", None) or set()
-        name = getattr(route, "name", "")
-        if not path or path.startswith("/openapi") or path.startswith("/docs"):
-            continue
-        for method in sorted(methods):
-            if method in {"HEAD", "OPTIONS"}:
-                continue
-            rows.append({"method": method, "path": path, "name": name})
-    rows.sort(key=lambda r: (r["path"], r["method"]))
+    rows = inventory_runtime_routes(app.routes)
     out = REPO / "docs" / "delivery" / "route-inventory.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rows, indent=2), encoding="utf-8")

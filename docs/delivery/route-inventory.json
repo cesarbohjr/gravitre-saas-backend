@@ -5,6 +5,21 @@
     "name": "root"
   },
   {
+    "method": "GET",
+    "path": "/api/activity/recent",
+    "name": "recent_activity"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/ai-architecture/registry",
+    "name": "get_ai_architecture_registry"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/ai-os/status",
+    "name": "get_ai_os_status"
+  },
+  {
     "method": "POST",
     "path": "/api/admin/billing/attach-all-metered-prices",
     "name": "attach_all_metered_prices_admin"
@@ -21,8 +36,133 @@
   },
   {
     "method": "POST",
+    "path": "/api/admin/billing/plan",
+    "name": "admin_set_org_plan"
+  },
+  {
+    "method": "POST",
     "path": "/api/admin/billing/sync-usage",
     "name": "sync_usage_admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/chat/conversation-health",
+    "name": "get_conversation_health"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/chat/dialogue-settings",
+    "name": "get_dialogue_settings"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/chat/dialogue-settings",
+    "name": "update_dialogue_settings"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/chat/evaluation-feedback",
+    "name": "get_evaluation_feedback"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/chat/personas",
+    "name": "list_chat_personas"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/chat/personas/default",
+    "name": "set_default_chat_persona"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/cognitive-metrics",
+    "name": "list_cognitive_metrics"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/cognitive-metrics/{metric_key}",
+    "name": "upsert_cognitive_metric"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/cognitive-metrics/{metric_key}/resolve",
+    "name": "resolve_cognitive_metric"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/cognitive-simulation/what-if",
+    "name": "cognitive_simulation_what_if"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/cognitive-turns",
+    "name": "list_cognitive_turn_traces"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/cognitive-turns/{turn_id}",
+    "name": "get_cognitive_turn_trace"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/feedback-mode",
+    "name": "get_feedback_mode_settings"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/admin/feedback-mode",
+    "name": "set_feedback_mode_settings"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/feedback-mode/events",
+    "name": "list_mode_b_autonomous_events"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/feedback-mode/mutations/{mutation_id}/rollback",
+    "name": "rollback_mode_b_mutation"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/feedback-mode/replan-cycle",
+    "name": "run_mode_b_replanning_cycle"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/adaptive-learning",
+    "name": "get_adaptive_learning_summary"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/business-impact",
+    "name": "get_business_impact_snapshot"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/connector-writes",
+    "name": "get_connector_writes_ops"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/consensus-history",
+    "name": "get_consensus_history_admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/domain-optimization",
+    "name": "get_domain_optimization_summary"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/engine-settings",
+    "name": "get_engine_settings"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/admin/intelligence/engine-settings",
+    "name": "update_engine_settings"
   },
   {
     "method": "GET",
@@ -31,8 +171,88 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/intelligence/evaluations/intelligence",
+    "name": "get_intelligence_evaluations"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/golden-signals",
+    "name": "get_golden_signals"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/knowledge-freshness",
+    "name": "get_knowledge_freshness_summary"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/knowledge-graph",
+    "name": "get_knowledge_graph_admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/knowledge-graph/traverse",
+    "name": "traverse_knowledge_graph_admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/knowledge-nodes",
+    "name": "list_knowledge_nodes"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/intelligence/knowledge-nodes",
+    "name": "create_knowledge_node"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/knowledge-nodes/match",
+    "name": "match_knowledge_nodes"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/intelligence/knowledge-nodes/{node_id}",
+    "name": "delete_knowledge_node"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/admin/intelligence/knowledge-nodes/{node_id}",
+    "name": "update_knowledge_node"
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/intelligence/learning-progress",
     "name": "get_learning_progress"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/learning/bandit-status",
+    "name": "get_bandit_status"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/learning/live-dashboard",
+    "name": "get_learning_live_dashboard"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/learning/memory-conflicts",
+    "name": "get_memory_conflicts"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/learning/signals/summary",
+    "name": "get_learning_signals_summary"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/meta-learning",
+    "name": "get_meta_learning_summary"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/intelligence/ml-upgrades/run",
+    "name": "run_ml_upgrades"
   },
   {
     "method": "GET",
@@ -41,13 +261,133 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/intelligence/outcomes/delivery",
+    "name": "get_outcome_delivery"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/outcomes/trace",
+    "name": "get_assignment_outcome_trace"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/performance",
+    "name": "get_performance_dashboard"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/performance-mode",
+    "name": "get_performance_mode"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/admin/intelligence/performance-mode",
+    "name": "update_performance_mode"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/predictive-ops",
+    "name": "get_predictive_ops"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/predictive-ops/domain/{domain}",
+    "name": "get_predictive_ops_domain"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/predictive-ops/resource-plan",
+    "name": "get_operational_resource_plan"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/process-conformance",
+    "name": "get_process_conformance_admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/process-mining",
+    "name": "get_process_mining_admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/intelligence/process-mining/suggest-sequences",
+    "name": "suggest_process_sequences_admin"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/intelligence/process-mining/suggestions/{suggestion_id}/accept",
+    "name": "accept_process_sequence_suggestion_admin"
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/intelligence/relationships",
     "name": "get_entity_relationships"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/intelligence/relationships",
+    "name": "create_entity_relationship"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/admin/intelligence/relationships/{relationship_id}",
+    "name": "patch_entity_relationship"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/research-monitors",
+    "name": "get_research_monitors_admin"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/routing",
+    "name": "get_routing_summary"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/simulations",
+    "name": "get_simulations_summary"
   },
   {
     "method": "GET",
     "path": "/api/admin/intelligence/snapshot",
     "name": "get_intelligence_snapshot"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/strategy-performance",
+    "name": "get_strategy_performance"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/training-readiness",
+    "name": "get_training_readiness"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/trust-summary",
+    "name": "get_trust_summary"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/intelligence/world-model-status",
+    "name": "get_world_model_status_admin"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/knowledge/connectors/{connector_id}/durable-source-copy",
+    "name": "admin_revoke_durable_source_copy"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/knowledge/connectors/{connector_id}/durable-source-copy",
+    "name": "admin_durable_source_copy_status"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/knowledge/connectors/{connector_id}/durable-source-copy",
+    "name": "admin_approve_durable_source_copy"
   },
   {
     "method": "POST",
@@ -61,6 +401,51 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/learning/status",
+    "name": "get_continuous_learning_status"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/mcp/servers",
+    "name": "list_mcp_servers"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/mcp/servers",
+    "name": "create_mcp_server"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/admin/mcp/servers/{server_id}",
+    "name": "delete_mcp_server"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/admin/mcp/servers/{server_id}",
+    "name": "patch_mcp_server"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/admin/mcp/servers/{server_id}/auth",
+    "name": "patch_mcp_server_auth"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/mcp/servers/{server_id}/discover",
+    "name": "discover_mcp_tools"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/mcp/tools",
+    "name": "list_mcp_tools"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/admin/mcp/tools/{tool_id}",
+    "name": "patch_mcp_tool"
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/memory-promotion/audit",
     "name": "list_promotion_audit"
   },
@@ -70,9 +455,19 @@
     "name": "list_promotion_candidates"
   },
   {
+    "method": "PATCH",
+    "path": "/api/admin/memory-promotion/candidates/{candidate_id}",
+    "name": "edit_promotion_candidate"
+  },
+  {
     "method": "POST",
     "path": "/api/admin/memory-promotion/candidates/{candidate_id}/approve",
     "name": "approve_promotion_candidate"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/memory-promotion/candidates/{candidate_id}/correction",
+    "name": "request_memory_correction"
   },
   {
     "method": "POST",
@@ -91,6 +486,46 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/ml/federation/consent/{tenant_id}",
+    "name": "federation_consent_readback"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/ml/lifecycle",
+    "name": "list_model_lifecycle"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/ml/models",
+    "name": "list_ml_catalog"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/ml/models/{model_name}/status",
+    "name": "get_ml_model_status"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/ml/models/{model_name}/train",
+    "name": "train_ml_model"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/ml/models/{model_name}/verify-inference",
+    "name": "verify_ml_inference"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/ml/training-permissions",
+    "name": "list_training_permissions"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/ml/training-permissions/{model_name}",
+    "name": "update_training_permission"
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/optimization-suggestions",
     "name": "list_optimization_suggestions"
   },
@@ -98,6 +533,16 @@
     "method": "POST",
     "path": "/api/admin/optimization-suggestions/detect",
     "name": "detect_optimization_suggestions"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/optimization-suggestions/{suggestion_id}",
+    "name": "get_optimization_suggestion"
+  },
+  {
+    "method": "POST",
+    "path": "/api/admin/optimization-suggestions/{suggestion_id}/accept",
+    "name": "accept_process_sequence_suggestion"
   },
   {
     "method": "POST",
@@ -118,6 +563,16 @@
     "method": "POST",
     "path": "/api/admin/optimization-suggestions/{suggestion_id}/mark-applied",
     "name": "mark_optimization_suggestion_applied"
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/optimization/summary",
+    "name": "get_optimization_summary"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agent-collaboration/handoff",
+    "name": "start_internal_collaboration_handoff"
   },
   {
     "method": "POST",
@@ -155,9 +610,24 @@
     "name": "cancel"
   },
   {
+    "method": "PATCH",
+    "path": "/api/agent-jobs/{job_id}/deliverable",
+    "name": "update_deliverable_endpoint"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/agent-jobs/{job_id}/goal",
+    "name": "link_goal"
+  },
+  {
     "method": "POST",
     "path": "/api/agent-jobs/{job_id}/pause",
     "name": "pause"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agent-jobs/{job_id}/push",
+    "name": "push_deliverable_endpoint"
   },
   {
     "method": "POST",
@@ -168,6 +638,11 @@
     "method": "POST",
     "path": "/api/agent-jobs/{job_id}/retry",
     "name": "retry"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agent-jobs/{job_id}/retry-failed",
+    "name": "retry_failed"
   },
   {
     "method": "GET",
@@ -205,6 +680,11 @@
     "name": "create_agent_route"
   },
   {
+    "method": "GET",
+    "path": "/api/agents/demo-knowledge-workflows",
+    "name": "list_demo_knowledge_workflows"
+  },
+  {
     "method": "POST",
     "path": "/api/agents/suggest-icon",
     "name": "suggest_agent_icon"
@@ -228,6 +708,91 @@
     "method": "PUT",
     "path": "/api/agents/{agent_id}/auto-execute",
     "name": "configure_agent_auto_execute_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/agents/{agent_id}/capabilities",
+    "name": "get_agent_capabilities"
+  },
+  {
+    "method": "GET",
+    "path": "/api/agents/{agent_id}/delegations",
+    "name": "get_agent_delegations"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agents/{agent_id}/delegations",
+    "name": "post_agent_delegation"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/agents/{agent_id}/delegations/{grant_id}",
+    "name": "delete_agent_delegation"
+  },
+  {
+    "method": "GET",
+    "path": "/api/agents/{agent_id}/identity",
+    "name": "get_agent_identity"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/agents/{agent_id}/identity",
+    "name": "put_agent_identity"
+  },
+  {
+    "method": "GET",
+    "path": "/api/agents/{agent_id}/improvements",
+    "name": "get_agent_improvement_state"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agents/{agent_id}/improvements",
+    "name": "post_agent_improvements"
+  },
+  {
+    "method": "GET",
+    "path": "/api/agents/{agent_id}/knowledge-assignments",
+    "name": "list_knowledge_assignments"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agents/{agent_id}/knowledge-assignments",
+    "name": "create_knowledge_assignment"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agents/{agent_id}/knowledge-assignments/test-retrieval",
+    "name": "test_knowledge_retrieval"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/agents/{agent_id}/knowledge-assignments/{assignment_id}",
+    "name": "delete_knowledge_assignment"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/agents/{agent_id}/knowledge-assignments/{assignment_id}",
+    "name": "update_knowledge_assignment"
+  },
+  {
+    "method": "GET",
+    "path": "/api/agents/{agent_id}/knowledge-assignments/{assignment_id}/provenance",
+    "name": "get_assignment_provenance"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agents/{agent_id}/knowledge-assignments/{assignment_id}/sync",
+    "name": "sync_knowledge_assignment"
+  },
+  {
+    "method": "GET",
+    "path": "/api/agents/{agent_id}/knowledge-sources",
+    "name": "list_knowledge_sources_alias"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agents/{agent_id}/knowledge-sources",
+    "name": "create_knowledge_source_alias"
   },
   {
     "method": "GET",
@@ -258,6 +823,11 @@
     "method": "PATCH",
     "path": "/api/agents/{agent_id}/memories/{memory_id}",
     "name": "update_memory_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/agents/{agent_id}/memory-lineage",
+    "name": "get_memory_lineage"
   },
   {
     "method": "GET",
@@ -311,8 +881,28 @@
   },
   {
     "method": "GET",
+    "path": "/api/approvals/delegates",
+    "name": "list_approval_delegates"
+  },
+  {
+    "method": "GET",
     "path": "/api/approvals/pending",
     "name": "list_pending_approvals_alias"
+  },
+  {
+    "method": "POST",
+    "path": "/api/approvals/{approval_id}/delegate",
+    "name": "delegate_approval_request"
+  },
+  {
+    "method": "POST",
+    "path": "/api/approvals/{approval_id}/edit",
+    "name": "edit_approval_request"
+  },
+  {
+    "method": "POST",
+    "path": "/api/approvals/{approval_id}/snooze",
+    "name": "snooze_approval_request"
   },
   {
     "method": "POST",
@@ -325,14 +915,64 @@
     "name": "reject_run_alias"
   },
   {
+    "method": "GET",
+    "path": "/api/assistant/advisor-brief",
+    "name": "assistant_advisor_brief"
+  },
+  {
+    "method": "GET",
+    "path": "/api/assistant/advisor-brief/executive",
+    "name": "assistant_executive_advisor_brief"
+  },
+  {
+    "method": "GET",
+    "path": "/api/assistant/business-signals",
+    "name": "assistant_business_signals"
+  },
+  {
+    "method": "GET",
+    "path": "/api/assistant/business-signals/priorities",
+    "name": "assistant_business_signal_priorities"
+  },
+  {
+    "method": "GET",
+    "path": "/api/assistant/business-signals/source-audit",
+    "name": "assistant_business_signal_source_audit"
+  },
+  {
     "method": "POST",
     "path": "/api/assistant/chat",
     "name": "assistant_chat"
   },
   {
     "method": "GET",
+    "path": "/api/assistant/chat/replay",
+    "name": "assistant_chat_replay"
+  },
+  {
+    "method": "POST",
+    "path": "/api/assistant/chat/stop",
+    "name": "assistant_chat_stop"
+  },
+  {
+    "method": "POST",
+    "path": "/api/assistant/conversation/{conversation_id}/execute",
+    "name": "execute_conversation_task"
+  },
+  {
+    "method": "GET",
+    "path": "/api/assistant/conversation/{conversation_id}/state",
+    "name": "get_conversation_task_state"
+  },
+  {
+    "method": "GET",
     "path": "/api/assistant/daily-briefing",
     "name": "assistant_daily_briefing"
+  },
+  {
+    "method": "POST",
+    "path": "/api/assistant/feedback",
+    "name": "submit_assistant_feedback"
   },
   {
     "method": "GET",
@@ -348,6 +988,11 @@
     "method": "PATCH",
     "path": "/api/assistant/preferences",
     "name": "update_assistant_preferences"
+  },
+  {
+    "method": "POST",
+    "path": "/api/assistant/recommendation-feedback",
+    "name": "assistant_recommendation_feedback"
   },
   {
     "method": "GET",
@@ -370,6 +1015,11 @@
     "name": "get_audit_log"
   },
   {
+    "method": "DELETE",
+    "path": "/api/auth/avatar",
+    "name": "delete_avatar"
+  },
+  {
     "method": "POST",
     "path": "/api/auth/avatar",
     "name": "upload_avatar"
@@ -378,6 +1028,26 @@
     "method": "POST",
     "path": "/api/auth/change-password",
     "name": "change_password"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/companion-handoff",
+    "name": "redeem_companion_handoff"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/companion-logout",
+    "name": "logout_companion"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/companion-refresh",
+    "name": "refresh_companion_session"
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/companion-session",
+    "name": "create_companion_session"
   },
   {
     "method": "GET",
@@ -451,8 +1121,68 @@
   },
   {
     "method": "GET",
+    "path": "/api/auth/sso/service-provider",
+    "name": "sso_service_provider"
+  },
+  {
+    "method": "GET",
     "path": "/api/billing",
     "name": "billing_overview"
+  },
+  {
+    "method": "POST",
+    "path": "/api/billing/admin/billing-reconciliation",
+    "name": "reconcile_billing"
+  },
+  {
+    "method": "GET",
+    "path": "/api/billing/admin/billing-safety",
+    "name": "billing_safety_status"
+  },
+  {
+    "method": "GET",
+    "path": "/api/billing/admin/commercial-accounts",
+    "name": "list_commercial_accounts"
+  },
+  {
+    "method": "GET",
+    "path": "/api/billing/admin/commercial-accounts/{org_id}/stripe",
+    "name": "inspect_commercial_stripe_account"
+  },
+  {
+    "method": "POST",
+    "path": "/api/billing/admin/customer-segments",
+    "name": "set_customer_category"
+  },
+  {
+    "method": "GET",
+    "path": "/api/billing/admin/promotion-codes",
+    "name": "admin_list_promotion_codes"
+  },
+  {
+    "method": "POST",
+    "path": "/api/billing/admin/promotion-codes",
+    "name": "admin_create_promotion_code"
+  },
+  {
+    "method": "POST",
+    "path": "/api/billing/admin/promotion-codes/{code_id}/deactivate",
+    "name": "admin_deactivate_promotion_code"
+  },
+  {
+    "method": "POST",
+    "path": "/api/billing/admin/promotional-offers",
+    "name": "create_founder_offer"
+  },
+  {
+    "method": "POST",
+    "path": "/api/billing/admin/promotional-offers/{grant_id}/release",
+    "name": "admin_release_founder_checkout"
+  },
+  {
+    "method": "POST",
+    "path": "/api/billing/admin/promotional-offers/{grant_id}/revoke",
+    "name": "revoke_founder_offer"
   },
   {
     "method": "POST",
@@ -495,6 +1225,16 @@
     "name": "create_portal"
   },
   {
+    "method": "GET",
+    "path": "/api/billing/promo-codes/validate",
+    "name": "validate_promo_code"
+  },
+  {
+    "method": "GET",
+    "path": "/api/billing/promotions/current",
+    "name": "current_promotions"
+  },
+  {
     "method": "POST",
     "path": "/api/billing/reactivate",
     "name": "reactivate_subscription"
@@ -511,8 +1251,203 @@
   },
   {
     "method": "POST",
+    "path": "/api/billing/subscribe",
+    "name": "create_subscription_payment"
+  },
+  {
+    "method": "POST",
+    "path": "/api/billing/top-up/voice-minutes",
+    "name": "create_voice_minutes_topup"
+  },
+  {
+    "method": "POST",
     "path": "/api/billing/webhook",
     "name": "handle_webhook"
+  },
+  {
+    "method": "GET",
+    "path": "/api/billing/webhook/health",
+    "name": "billing_webhook_health"
+  },
+  {
+    "method": "GET",
+    "path": "/api/business-outcomes",
+    "name": "list_business_outcomes"
+  },
+  {
+    "method": "GET",
+    "path": "/api/business-outcomes/{outcome_id}",
+    "name": "get_business_outcome"
+  },
+  {
+    "method": "GET",
+    "path": "/api/business-outcomes/{outcome_id}/export",
+    "name": "export_business_outcome"
+  },
+  {
+    "method": "POST",
+    "path": "/api/business-outcomes/{outcome_id}/undo",
+    "name": "undo_business_outcome"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities",
+    "name": "get_capabilities"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities/community-catalog",
+    "name": "get_community_capability_catalog"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/community-catalog/{source_key}/stage",
+    "name": "stage_community_capability_catalog"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities/developer-kit",
+    "name": "get_capability_developer_kit"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities/marketplace-candidates",
+    "name": "get_capability_marketplace_candidates"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/marketplace-candidates/{candidate_id}/install",
+    "name": "install_capability_marketplace_candidate"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/marketplace-candidates/{candidate_id}/review",
+    "name": "review_capability_marketplace_candidate"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities/marketplaces",
+    "name": "get_capability_marketplaces"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/marketplaces",
+    "name": "add_capability_marketplace"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/marketplaces/{source_id}/sync",
+    "name": "sync_capability_marketplace"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities/packages",
+    "name": "get_portable_packages"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/packages/inspect",
+    "name": "inspect_portable_package"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/packages/inspect-bundle",
+    "name": "inspect_portable_bundle"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/packages/inspect-zip",
+    "name": "inspect_portable_zip"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/packages/install",
+    "name": "install_portable_package"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/packages/install-bundle",
+    "name": "install_portable_bundle"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/packages/install-zip",
+    "name": "install_portable_zip"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities/packages/{package_id}/bindings",
+    "name": "get_portable_component_bindings"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/packages/{package_id}/bindings",
+    "name": "create_portable_component_binding"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/capabilities/packages/{package_id}/bindings/{binding_id}",
+    "name": "delete_portable_component_binding"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/packages/{package_id}/marketplace-draft",
+    "name": "create_portable_capability_marketplace_draft"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/packages/{package_id}/prepare-mcp",
+    "name": "prepare_portable_package_mcp"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities/packages/{package_id}/resources",
+    "name": "get_portable_package_resources"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/packages/{package_id}/review",
+    "name": "review_portable_package"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities/packages/{package_id}/validate",
+    "name": "validate_portable_capability_for_publish"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities/packages/{package_id}/versions",
+    "name": "get_portable_package_versions"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/packages/{package_id}/versions/{version_id}/rollback",
+    "name": "rollback_portable_package_version"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities/trusted-publishers",
+    "name": "get_trusted_capability_publishers"
+  },
+  {
+    "method": "POST",
+    "path": "/api/capabilities/trusted-publishers",
+    "name": "add_trusted_capability_publisher"
+  },
+  {
+    "method": "GET",
+    "path": "/api/capabilities/usage",
+    "name": "get_portable_capability_usage"
+  },
+  {
+    "method": "GET",
+    "path": "/api/connected-files/browse",
+    "name": "browse_files"
+  },
+  {
+    "method": "GET",
+    "path": "/api/connected-files/vendors",
+    "name": "get_connected_file_vendors"
   },
   {
     "method": "GET",
@@ -536,8 +1471,53 @@
   },
   {
     "method": "GET",
+    "path": "/api/connectors/catalog/capability-recipes",
+    "name": "list_capability_department_recipes"
+  },
+  {
+    "method": "POST",
+    "path": "/api/connectors/catalog/capability-recipes/{recipe_id}/resolve",
+    "name": "resolve_capability_department_recipe"
+  },
+  {
+    "method": "GET",
+    "path": "/api/connectors/catalog/execution-matrix",
+    "name": "list_connector_execution_matrix"
+  },
+  {
+    "method": "GET",
     "path": "/api/connectors/catalog/simulation-coverage",
     "name": "list_connector_simulation_coverage"
+  },
+  {
+    "method": "GET",
+    "path": "/api/connectors/catalog/source-action-destination",
+    "name": "list_connector_source_action_destination_coverage"
+  },
+  {
+    "method": "GET",
+    "path": "/api/connectors/data-removal",
+    "name": "connector_data_removal_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/connectors/managed-auth/catalog",
+    "name": "managed_auth_catalog"
+  },
+  {
+    "method": "POST",
+    "path": "/api/connectors/managed-auth/webhook/nango",
+    "name": "handle_nango_auth_webhook"
+  },
+  {
+    "method": "GET",
+    "path": "/api/connectors/managed-auth/{connector_id}/status",
+    "name": "managed_auth_status"
+  },
+  {
+    "method": "POST",
+    "path": "/api/connectors/managed-auth/{vendor}/session",
+    "name": "create_managed_auth_session"
   },
   {
     "method": "GET",
@@ -555,6 +1535,21 @@
     "name": "oauth_provider_status"
   },
   {
+    "method": "POST",
+    "path": "/api/connectors/plaid/exchange",
+    "name": "plaid_exchange_public_token"
+  },
+  {
+    "method": "POST",
+    "path": "/api/connectors/plaid/link-token",
+    "name": "plaid_create_link_token"
+  },
+  {
+    "method": "GET",
+    "path": "/api/connectors/plaid/status",
+    "name": "plaid_status"
+  },
+  {
     "method": "DELETE",
     "path": "/api/connectors/{connector_id}",
     "name": "delete_connector_route"
@@ -568,6 +1563,21 @@
     "method": "PATCH",
     "path": "/api/connectors/{connector_id}",
     "name": "update_connector_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/connectors/{connector_id}/activate-gravitre",
+    "name": "activate_gravitre_connector_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/connectors/{connector_id}/activate-gravitree",
+    "name": "activate_gravitree_connector_route_alias"
+  },
+  {
+    "method": "GET",
+    "path": "/api/connectors/{connector_id}/activity",
+    "name": "connector_activity_route"
   },
   {
     "method": "GET",
@@ -601,6 +1611,26 @@
   },
   {
     "method": "GET",
+    "path": "/api/connectors/{connector_id}/freshservice-triggers",
+    "name": "list_freshservice_triggers"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/connectors/{connector_id}/freshservice-triggers",
+    "name": "update_freshservice_triggers"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/connectors/{connector_id}/google-ads/customer",
+    "name": "link_google_ads_customer_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/connectors/{connector_id}/google-ads/customers",
+    "name": "list_google_ads_customers"
+  },
+  {
+    "method": "GET",
     "path": "/api/connectors/{connector_id}/google-analytics/properties",
     "name": "list_google_analytics_properties"
   },
@@ -608,6 +1638,16 @@
     "method": "PUT",
     "path": "/api/connectors/{connector_id}/google-analytics/property",
     "name": "link_google_analytics_property"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/connectors/{connector_id}/google-search-console/site",
+    "name": "link_google_search_console_site"
+  },
+  {
+    "method": "GET",
+    "path": "/api/connectors/{connector_id}/google-search-console/sites",
+    "name": "list_google_search_console_sites"
   },
   {
     "method": "GET",
@@ -720,6 +1760,21 @@
     "name": "bulk_delete_conversations"
   },
   {
+    "method": "GET",
+    "path": "/api/conversations/saved-questions",
+    "name": "list_saved_questions"
+  },
+  {
+    "method": "POST",
+    "path": "/api/conversations/saved-questions",
+    "name": "save_question"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/conversations/saved-questions/{saved_question_id}",
+    "name": "delete_saved_question"
+  },
+  {
     "method": "DELETE",
     "path": "/api/conversations/{conversation_id}",
     "name": "delete_conversation"
@@ -746,8 +1801,98 @@
   },
   {
     "method": "POST",
+    "path": "/api/conversations/{conversation_id}/messages",
+    "name": "append_conversation_messages"
+  },
+  {
+    "method": "POST",
+    "path": "/api/conversations/{conversation_id}/pin",
+    "name": "pin_conversation"
+  },
+  {
+    "method": "POST",
+    "path": "/api/conversations/{conversation_id}/unarchive",
+    "name": "unarchive_conversation"
+  },
+  {
+    "method": "POST",
+    "path": "/api/conversations/{conversation_id}/unpin",
+    "name": "unpin_conversation"
+  },
+  {
+    "method": "GET",
+    "path": "/api/dashboard-templates",
+    "name": "list_dashboard_templates"
+  },
+  {
+    "method": "POST",
     "path": "/api/decisions/evaluate",
     "name": "evaluate_decision"
+  },
+  {
+    "method": "GET",
+    "path": "/api/department-pipelines",
+    "name": "list_pipelines"
+  },
+  {
+    "method": "GET",
+    "path": "/api/department-pipelines/by-department/{department}",
+    "name": "get_pipeline_by_department"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/department-pipelines/sync-back-policy",
+    "name": "update_sync_back_policy"
+  },
+  {
+    "method": "GET",
+    "path": "/api/department-pipelines/{pipeline_id}",
+    "name": "get_pipeline"
+  },
+  {
+    "method": "POST",
+    "path": "/api/department-subagents",
+    "name": "spawn_department_subagent"
+  },
+  {
+    "method": "GET",
+    "path": "/api/department-subagents/{umbrella_agent_id}",
+    "name": "list_department_subagents"
+  },
+  {
+    "method": "GET",
+    "path": "/api/departments/assigned/{resource_type}",
+    "name": "list_my_assigned_resources"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/departments/assignments",
+    "name": "unassign_department_resource"
+  },
+  {
+    "method": "POST",
+    "path": "/api/departments/assignments",
+    "name": "assign_department_resource"
+  },
+  {
+    "method": "GET",
+    "path": "/api/departments/me",
+    "name": "get_my_department_scope"
+  },
+  {
+    "method": "GET",
+    "path": "/api/departments/{department_id}/assignments",
+    "name": "list_department_assignments"
+  },
+  {
+    "method": "GET",
+    "path": "/api/departments/{department_id}/members",
+    "name": "list_department_members"
+  },
+  {
+    "method": "GET",
+    "path": "/api/enterprise/agent-roi",
+    "name": "agent_roi"
   },
   {
     "method": "GET",
@@ -826,6 +1971,36 @@
   },
   {
     "method": "GET",
+    "path": "/api/enterprise/insights/agent-roi",
+    "name": "agent_roi"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/enterprise/insights/agent-roi",
+    "name": "update_agent_roi_inputs"
+  },
+  {
+    "method": "GET",
+    "path": "/api/enterprise/insights/cost",
+    "name": "cost_attribution"
+  },
+  {
+    "method": "GET",
+    "path": "/api/enterprise/insights/knowledge-sync",
+    "name": "knowledge_sync_overview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/enterprise/insights/residency",
+    "name": "residency"
+  },
+  {
+    "method": "GET",
+    "path": "/api/enterprise/insights/workforce",
+    "name": "workforce"
+  },
+  {
+    "method": "GET",
     "path": "/api/enterprise/integration-health",
     "name": "get_integration_health_route"
   },
@@ -853,6 +2028,11 @@
     "method": "POST",
     "path": "/api/enterprise/integration-suggestions/{suggestion_id}/apply",
     "name": "apply_integration_suggestion_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/enterprise/integration-suggestions/{suggestion_id}/confirm",
+    "name": "confirm_integration_suggestion_route"
   },
   {
     "method": "POST",
@@ -891,6 +2071,26 @@
   },
   {
     "method": "GET",
+    "path": "/api/entities/health",
+    "name": "list_account_health_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/entities/{entity_id}/health",
+    "name": "get_account_health"
+  },
+  {
+    "method": "GET",
+    "path": "/api/entities/{entity_id}/observations",
+    "name": "list_entity_observations"
+  },
+  {
+    "method": "POST",
+    "path": "/api/entities/{entity_id}/observations/{observation_id}/correction",
+    "name": "correct_entity_observation"
+  },
+  {
+    "method": "GET",
     "path": "/api/entitlements",
     "name": "get_entitlements_route"
   },
@@ -905,14 +2105,49 @@
     "name": "create_environment"
   },
   {
+    "method": "DELETE",
+    "path": "/api/environments/{env_id}",
+    "name": "delete_environment"
+  },
+  {
     "method": "PATCH",
     "path": "/api/environments/{env_id}",
     "name": "update_environment"
   },
   {
     "method": "POST",
-    "path": "/api/execution/workflows/execute",
-    "name": "execute_workflow"
+    "path": "/api/extension/actions/execute",
+    "name": "extension_execute_action"
+  },
+  {
+    "method": "POST",
+    "path": "/api/extension/chat",
+    "name": "extension_chat"
+  },
+  {
+    "method": "POST",
+    "path": "/api/extension/enrich",
+    "name": "extension_enrich"
+  },
+  {
+    "method": "GET",
+    "path": "/api/extension/session",
+    "name": "extension_session"
+  },
+  {
+    "method": "POST",
+    "path": "/api/extension/usage-signal",
+    "name": "extension_usage_signal"
+  },
+  {
+    "method": "GET",
+    "path": "/api/extension/workflows",
+    "name": "extension_list_workflows"
+  },
+  {
+    "method": "POST",
+    "path": "/api/extension/workflows/execute",
+    "name": "extension_execute_workflow"
   },
   {
     "method": "GET",
@@ -1045,9 +2280,159 @@
     "name": "post_partnership_revoke"
   },
   {
+    "method": "GET",
+    "path": "/api/goals",
+    "name": "list_goals_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals",
+    "name": "create_goal_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/diagnostics/analytics/runs/{run_id}",
+    "name": "analytics_run_diagnosis"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/diagnostics/opportunities",
+    "name": "preview_cross_source_opportunities"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/diagnostics/opportunities/handoff",
+    "name": "handoff_cross_source_opportunity"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/diagnostics/opportunities/play-runs/{play_run_id}/acceptance",
+    "name": "inspect_opportunity_acceptance"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/diagnostics/sales/runs/{run_id}",
+    "name": "sales_run_diagnosis"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives",
+    "name": "create_objective"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives/plan",
+    "name": "preview_objective_plan"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/objectives/portfolio",
+    "name": "get_strategic_portfolio"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives/portfolio/capital-allocation/scenario",
+    "name": "get_capital_allocation_scenario"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/objectives/portfolio/economics",
+    "name": "get_strategic_economics"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/objectives/portfolio/intelligence",
+    "name": "get_strategic_intelligence"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/objectives/portfolio/performance",
+    "name": "get_strategic_performance"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/objectives/portfolio/reviews",
+    "name": "get_strategic_opportunity_reviews"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives/portfolio/reviews",
+    "name": "create_strategic_opportunity_review"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/objectives/portfolio/reviews/{review_id}",
+    "name": "get_strategic_opportunity_review"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives/promote/{goal_id}",
+    "name": "promote_goal_objective"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives/resolve/{goal_id}",
+    "name": "resolve_goal_objective"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives/{objective_id}/execute",
+    "name": "execute_objective"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives/{objective_id}/inputs/confirm",
+    "name": "confirm_objective_inputs"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/objectives/{objective_id}/progress",
+    "name": "get_objective_progress"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives/{objective_id}/replan",
+    "name": "replan_objective_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives/{objective_id}/research/confirm",
+    "name": "confirm_objective_research_target"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives/{objective_id}/research/continuation",
+    "name": "enable_research_objective_continuation"
+  },
+  {
+    "method": "POST",
+    "path": "/api/goals/objectives/{objective_id}/research/refresh",
+    "name": "refresh_objective_research"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/templates",
+    "name": "list_goal_templates_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/{goal_id}",
+    "name": "get_goal_route"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/goals/{goal_id}",
+    "name": "update_goal_route"
+  },
+  {
     "method": "POST",
     "path": "/api/goals/{goal_id}/generate-plan",
     "name": "generate_plan"
+  },
+  {
+    "method": "GET",
+    "path": "/api/goals/{goal_id}/linked-progress",
+    "name": "goal_linked_progress_route"
   },
   {
     "method": "GET",
@@ -1081,6 +2466,236 @@
   },
   {
     "method": "POST",
+    "path": "/api/intelligence-packs/plumbing/smoke",
+    "name": "intelligence_packs_plumbing_smoke"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence-packs/tools/invoke-smoke",
+    "name": "intelligence_packs_phase3_invoke_smoke"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence-packs/{pack_id}/kpis",
+    "name": "intelligence_pack_kpis"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/ask",
+    "name": "intelligence_ask"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/churn-risk/advisory",
+    "name": "intelligence_churn_risk_advisory"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/churn-risk/labels",
+    "name": "intelligence_churn_risk_label"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/core/state",
+    "name": "intelligence_core_state"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/execute",
+    "name": "intelligence_execute"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/explain",
+    "name": "intelligence_explain"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/forecast",
+    "name": "intelligence_forecast"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/forecasts/snooze",
+    "name": "forecast_snooze"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/forecasts/snoozes",
+    "name": "forecast_snoozes"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/forecasts/unsnooze",
+    "name": "forecast_unsnooze"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/models/catalog",
+    "name": "intelligence_models_catalog"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/optimize",
+    "name": "intelligence_optimize"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/overview",
+    "name": "overview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/overview/action-candidates",
+    "name": "action_candidates"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/overview/evidence-recommendations",
+    "name": "evidence_recommendations"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/overview/evidence-recommendations/{recommendation_id}/handoffs",
+    "name": "evidence_recommendation_handoffs"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/overview/evidence-recommendations/{recommendation_id}/play-runs",
+    "name": "execute_evidence_recommendation"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/intelligence/overview/profile",
+    "name": "update_profile"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/overview/sweep-usage",
+    "name": "intelligence_sweep_usage"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/overview/sweeps",
+    "name": "request_sweep"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/overview/sweeps/{sweep_id}",
+    "name": "sweep_status"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/page-context",
+    "name": "intelligence_page_context"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/plan",
+    "name": "intelligence_plan"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/recommend",
+    "name": "intelligence_recommend"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/recommendations/heuristics",
+    "name": "intelligence_heuristic_recommendations"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/recommendations/heuristics/{card_id}/dismiss",
+    "name": "intelligence_heuristic_dismiss"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/reports/schedule",
+    "name": "reports_get_schedule"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/intelligence/reports/schedule",
+    "name": "reports_put_schedule"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/reports/views",
+    "name": "reports_list_views"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/reports/views",
+    "name": "reports_save_view"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/intelligence/reports/views/{view_id}",
+    "name": "reports_delete_view"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/revenue-opportunities",
+    "name": "revenue_opportunities"
+  },
+  {
+    "method": "POST",
+    "path": "/api/intelligence/share",
+    "name": "share_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/share/options",
+    "name": "share_options_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/training-readiness",
+    "name": "intelligence_training_readiness"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/visibility/agents/{agent_id}",
+    "name": "get_visibility_agent_profile"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/visibility/domain-health",
+    "name": "get_visibility_domain_health"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/visibility/executive",
+    "name": "get_visibility_executive_summary"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/visibility/explainability",
+    "name": "get_visibility_explainability"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/visibility/knowledge-health",
+    "name": "get_visibility_knowledge_health"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/visibility/learning-health",
+    "name": "get_visibility_learning_health"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/visibility/maturity",
+    "name": "get_visibility_maturity"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intelligence/visibility/trust-health",
+    "name": "get_visibility_trust_health"
+  },
+  {
+    "method": "POST",
     "path": "/api/internal/billing/budget-enforcement",
     "name": "set_budget_enforcement_internal"
   },
@@ -1091,8 +2706,48 @@
   },
   {
     "method": "POST",
+    "path": "/api/internal/knowledge-fabric/refresh-due",
+    "name": "internal_refresh_due"
+  },
+  {
+    "method": "POST",
     "path": "/api/internal/knowledge/sync-due",
     "name": "internal_sync_due"
+  },
+  {
+    "method": "POST",
+    "path": "/api/internal/ops/agent-delegation-smoke",
+    "name": "agent_delegation_smoke"
+  },
+  {
+    "method": "POST",
+    "path": "/api/internal/ops/agent-identity-spend-smoke",
+    "name": "agent_identity_spend_smoke"
+  },
+  {
+    "method": "POST",
+    "path": "/api/internal/ops/capability-conversational-grace-smoke",
+    "name": "capability_conversational_grace_smoke"
+  },
+  {
+    "method": "POST",
+    "path": "/api/internal/ops/capability-recipes-smoke",
+    "name": "capability_recipes_smoke"
+  },
+  {
+    "method": "POST",
+    "path": "/api/internal/ops/capability-write-gate-smoke",
+    "name": "capability_write_gate_smoke"
+  },
+  {
+    "method": "POST",
+    "path": "/api/internal/ops/clickhouse-apply-schema",
+    "name": "clickhouse_apply_schema_cron"
+  },
+  {
+    "method": "POST",
+    "path": "/api/internal/ops/cognitive-one-brain-smoke",
+    "name": "cognitive_one_brain_smoke"
   },
   {
     "method": "POST",
@@ -1106,6 +2761,26 @@
   },
   {
     "method": "POST",
+    "path": "/api/internal/ops/department-pipeline-smoke",
+    "name": "department_pipeline_smoke"
+  },
+  {
+    "method": "GET",
+    "path": "/api/internal/ops/domain-events",
+    "name": "domain_event_outbox_status"
+  },
+  {
+    "method": "GET",
+    "path": "/api/internal/ops/infrastructure-health",
+    "name": "infrastructure_health_cron"
+  },
+  {
+    "method": "GET",
+    "path": "/api/internal/ops/ingestion-interlock",
+    "name": "ingestion_interlock_status"
+  },
+  {
+    "method": "POST",
     "path": "/api/internal/ops/memory-expiration-run",
     "name": "memory_expiration_run_cron"
   },
@@ -1113,6 +2788,16 @@
     "method": "POST",
     "path": "/api/internal/ops/memory-promotion-run",
     "name": "memory_promotion_run_cron"
+  },
+  {
+    "method": "POST",
+    "path": "/api/internal/ops/phase2-connector-smoke",
+    "name": "phase2_connector_smoke"
+  },
+  {
+    "method": "POST",
+    "path": "/api/internal/ops/pre-action-card-smoke",
+    "name": "pre_action_card_smoke"
   },
   {
     "method": "POST",
@@ -1128,6 +2813,36 @@
     "method": "POST",
     "path": "/api/internal/workflows/schedules/dispatch-due",
     "name": "internal_dispatch_due_schedules"
+  },
+  {
+    "method": "POST",
+    "path": "/api/knowledge-fabric/admin/ingest",
+    "name": "admin_ingest"
+  },
+  {
+    "method": "GET",
+    "path": "/api/knowledge-fabric/admin/quality",
+    "name": "admin_quality_dashboard"
+  },
+  {
+    "method": "POST",
+    "path": "/api/knowledge-fabric/admin/register-sources",
+    "name": "admin_register_sources"
+  },
+  {
+    "method": "POST",
+    "path": "/api/knowledge-fabric/classify",
+    "name": "classify_query"
+  },
+  {
+    "method": "GET",
+    "path": "/api/knowledge-fabric/packs",
+    "name": "list_packs"
+  },
+  {
+    "method": "POST",
+    "path": "/api/knowledge-fabric/retrieve",
+    "name": "retrieve"
   },
   {
     "method": "POST",
@@ -1223,6 +2938,21 @@
     "method": "POST",
     "path": "/api/marketplace/assets/{asset_ref}/approve",
     "name": "approve_marketplace_asset_for_internal_publish"
+  },
+  {
+    "method": "GET",
+    "path": "/api/marketplace/assets/{asset_ref}/certification",
+    "name": "certification_status"
+  },
+  {
+    "method": "POST",
+    "path": "/api/marketplace/assets/{asset_ref}/certification/install",
+    "name": "prepare_certification_install"
+  },
+  {
+    "method": "POST",
+    "path": "/api/marketplace/assets/{asset_ref}/certification/run",
+    "name": "run_certification"
   },
   {
     "method": "POST",
@@ -1341,6 +3071,21 @@
   },
   {
     "method": "GET",
+    "path": "/api/marketplace/connector-category-templates",
+    "name": "marketplace_list_connector_category_templates"
+  },
+  {
+    "method": "POST",
+    "path": "/api/marketplace/connector-category-templates/{template_id}/install",
+    "name": "marketplace_connector_category_template_install"
+  },
+  {
+    "method": "GET",
+    "path": "/api/marketplace/dashboard-packs/installed",
+    "name": "list_installed_dashboard_packs"
+  },
+  {
+    "method": "GET",
     "path": "/api/marketplace/federated-connectors",
     "name": "list_federated_connectors"
   },
@@ -1353,6 +3098,16 @@
     "method": "GET",
     "path": "/api/marketplace/org/assets",
     "name": "list_org_marketplace_assets"
+  },
+  {
+    "method": "GET",
+    "path": "/api/marketplace/outcome-pack-blueprints",
+    "name": "list_outcome_pack_blueprints"
+  },
+  {
+    "method": "POST",
+    "path": "/api/marketplace/outcome-pack-blueprints/{pack_id}/draft",
+    "name": "create_blueprint_draft"
   },
   {
     "method": "POST",
@@ -1536,6 +3291,26 @@
   },
   {
     "method": "POST",
+    "path": "/api/meson/edit",
+    "name": "meson_edit_propose_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/meson/edit/apply",
+    "name": "meson_edit_apply_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/meson/edit/history/{workflow_id}",
+    "name": "meson_edit_history_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/meson/explain/{workflow_id}",
+    "name": "meson_explain_workflow_route"
+  },
+  {
+    "method": "POST",
     "path": "/api/meson/feedback",
     "name": "meson_feedback_route"
   },
@@ -1556,8 +3331,23 @@
   },
   {
     "method": "GET",
+    "path": "/api/meson/node-reliability/{workflow_id}",
+    "name": "meson_node_reliability_route"
+  },
+  {
+    "method": "GET",
     "path": "/api/meson/optimizations/{workflow_id}",
     "name": "meson_workflow_optimizations_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/meson/optimizations/{workflow_id}",
+    "name": "meson_workflow_optimizations_with_canvas_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/meson/page-context",
+    "name": "meson_page_context_route"
   },
   {
     "method": "GET",
@@ -1571,6 +3361,26 @@
   },
   {
     "method": "GET",
+    "path": "/api/metrics/agent-roster",
+    "name": "agent_roster"
+  },
+  {
+    "method": "GET",
+    "path": "/api/metrics/business",
+    "name": "get_business_metrics"
+  },
+  {
+    "method": "GET",
+    "path": "/api/metrics/business/catalog",
+    "name": "get_business_metric_catalog"
+  },
+  {
+    "method": "GET",
+    "path": "/api/metrics/business/{metric_key}/evidence",
+    "name": "get_business_metric_evidence"
+  },
+  {
+    "method": "GET",
     "path": "/api/metrics/connectors",
     "name": "connectors"
   },
@@ -1578,6 +3388,11 @@
     "method": "GET",
     "path": "/api/metrics/export",
     "name": "export_metrics"
+  },
+  {
+    "method": "GET",
+    "path": "/api/metrics/home-reports",
+    "name": "home_reports"
   },
   {
     "method": "GET",
@@ -1645,9 +3460,104 @@
     "name": "predict"
   },
   {
+    "method": "GET",
+    "path": "/api/ml/models/{model_id}/realized-performance",
+    "name": "get_realized_performance"
+  },
+  {
     "method": "POST",
     "path": "/api/ml/train/start",
     "name": "start_training"
+  },
+  {
+    "method": "GET",
+    "path": "/api/models/llm-catalog",
+    "name": "get_llm_catalog"
+  },
+  {
+    "method": "POST",
+    "path": "/api/msp/delegations",
+    "name": "grant_access"
+  },
+  {
+    "method": "GET",
+    "path": "/api/msp/delegations/customer/{customer_org_id}/health",
+    "name": "delegated_customer_health"
+  },
+  {
+    "method": "GET",
+    "path": "/api/msp/delegations/customer/{customer_org_id}/management",
+    "name": "customer_delegation_management"
+  },
+  {
+    "method": "POST",
+    "path": "/api/msp/delegations/{delegation_id}/revoke",
+    "name": "revoke_access"
+  },
+  {
+    "method": "GET",
+    "path": "/api/msp/program",
+    "name": "program_overview"
+  },
+  {
+    "method": "GET",
+    "path": "/api/msp/program/billed-by",
+    "name": "billed_by"
+  },
+  {
+    "method": "POST",
+    "path": "/api/msp/program/billing/checkout",
+    "name": "start_wholesale_billing"
+  },
+  {
+    "method": "POST",
+    "path": "/api/msp/program/billing/sync",
+    "name": "sync_wholesale_billing"
+  },
+  {
+    "method": "GET",
+    "path": "/api/msp/program/clients",
+    "name": "list_clients"
+  },
+  {
+    "method": "POST",
+    "path": "/api/msp/program/clients",
+    "name": "create_client_workspace"
+  },
+  {
+    "method": "POST",
+    "path": "/api/msp/program/clients/link",
+    "name": "link_existing_workspace"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/msp/program/clients/{relationship_id}",
+    "name": "update_client"
+  },
+  {
+    "method": "POST",
+    "path": "/api/msp/program/clients/{relationship_id}/detach",
+    "name": "detach_client"
+  },
+  {
+    "method": "POST",
+    "path": "/api/msp/program/enroll",
+    "name": "enroll"
+  },
+  {
+    "method": "POST",
+    "path": "/api/msp/program/requests/{relationship_id}/approve",
+    "name": "approve_request"
+  },
+  {
+    "method": "POST",
+    "path": "/api/msp/program/requests/{relationship_id}/decline",
+    "name": "decline_request"
+  },
+  {
+    "method": "GET",
+    "path": "/api/msp/program/statement.csv",
+    "name": "rebilling_statement"
   },
   {
     "method": "GET",
@@ -1668,6 +3578,11 @@
     "method": "POST",
     "path": "/api/notifications/read-all",
     "name": "mark_all_read"
+  },
+  {
+    "method": "GET",
+    "path": "/api/notifications/stream",
+    "name": "stream_notifications"
   },
   {
     "method": "GET",
@@ -1716,6 +3631,11 @@
   },
   {
     "method": "POST",
+    "path": "/api/onboarding/welcome-complete",
+    "name": "complete_welcome"
+  },
+  {
+    "method": "POST",
     "path": "/api/operator/action-plan",
     "name": "create_action_plan"
   },
@@ -1753,6 +3673,11 @@
     "method": "POST",
     "path": "/api/operators",
     "name": "create_operator_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/operators/execute-action",
+    "name": "execute_operator_action_route"
   },
   {
     "method": "GET",
@@ -1821,8 +3746,28 @@
   },
   {
     "method": "POST",
+    "path": "/api/operators/{operator_type}/confirm",
+    "name": "confirm"
+  },
+  {
+    "method": "POST",
+    "path": "/api/operators/{operator_type}/recommend",
+    "name": "recommend"
+  },
+  {
+    "method": "POST",
     "path": "/api/optimization/analyze",
     "name": "analyze_workflow"
+  },
+  {
+    "method": "GET",
+    "path": "/api/org/invites",
+    "name": "list_pending_invites"
+  },
+  {
+    "method": "POST",
+    "path": "/api/org/invites/{user_id}/resend",
+    "name": "resend_invite"
   },
   {
     "method": "GET",
@@ -1843,6 +3788,16 @@
     "method": "PATCH",
     "path": "/api/org/members/{member_id}",
     "name": "update_member"
+  },
+  {
+    "method": "GET",
+    "path": "/api/org/role-permissions",
+    "name": "get_role_permissions"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/org/role-permissions",
+    "name": "update_role_permissions"
   },
   {
     "method": "GET",
@@ -1930,6 +3885,86 @@
     "name": "snooze_platform_cs_tenant"
   },
   {
+    "method": "GET",
+    "path": "/api/plays",
+    "name": "list_plays"
+  },
+  {
+    "method": "GET",
+    "path": "/api/plays/customer-rescue/observe",
+    "name": "observe_customer_rescue_play"
+  },
+  {
+    "method": "GET",
+    "path": "/api/plays/impact",
+    "name": "get_play_impact"
+  },
+  {
+    "method": "GET",
+    "path": "/api/plays/marketing-performance/observe",
+    "name": "observe_marketing_performance"
+  },
+  {
+    "method": "GET",
+    "path": "/api/plays/qualified-prospecting/reviews",
+    "name": "list_prospect_reviews"
+  },
+  {
+    "method": "POST",
+    "path": "/api/plays/qualified-prospecting/webhooks/smartlead",
+    "name": "smartlead_delivery_webhook"
+  },
+  {
+    "method": "GET",
+    "path": "/api/plays/revenue-recovery/observe",
+    "name": "observe_revenue_recovery"
+  },
+  {
+    "method": "GET",
+    "path": "/api/plays/{play_key}/installation",
+    "name": "get_play_installation"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/plays/{play_key}/installation",
+    "name": "save_play_installation"
+  },
+  {
+    "method": "GET",
+    "path": "/api/plays/{play_key}/outcomes",
+    "name": "get_play_outcomes"
+  },
+  {
+    "method": "GET",
+    "path": "/api/plays/{play_key}/outcomes/{outcome_id}/evidence",
+    "name": "get_play_outcome_evidence"
+  },
+  {
+    "method": "GET",
+    "path": "/api/plays/{play_key}/readiness",
+    "name": "get_play_readiness"
+  },
+  {
+    "method": "POST",
+    "path": "/api/plays/{play_key}/runs",
+    "name": "run_play"
+  },
+  {
+    "method": "GET",
+    "path": "/api/plays/{play_key}/workflow-bindings",
+    "name": "get_play_workflow_bindings"
+  },
+  {
+    "method": "POST",
+    "path": "/api/plays/{play_key}/workflow-bindings",
+    "name": "create_play_workflow_binding"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/plays/{play_key}/workflow-bindings/{workflow_id}",
+    "name": "delete_play_workflow_binding"
+  },
+  {
     "method": "POST",
     "path": "/api/rag-enhanced/ingest",
     "name": "ingest_document"
@@ -2001,6 +4036,16 @@
   },
   {
     "method": "GET",
+    "path": "/api/recommendations/feed",
+    "name": "recommendation_feed"
+  },
+  {
+    "method": "GET",
+    "path": "/api/reporting/honesty-audit",
+    "name": "reporting_honesty_audit"
+  },
+  {
+    "method": "GET",
     "path": "/api/runs",
     "name": "list_runs_alias"
   },
@@ -2018,6 +4063,16 @@
     "method": "POST",
     "path": "/api/runs/{run_id}/compensate",
     "name": "compensate_run_alias"
+  },
+  {
+    "method": "GET",
+    "path": "/api/runs/{run_id}/cost",
+    "name": "get_run_cost"
+  },
+  {
+    "method": "GET",
+    "path": "/api/runs/{run_id}/observability",
+    "name": "get_run_observability"
   },
   {
     "method": "POST",
@@ -2121,8 +4176,68 @@
   },
   {
     "method": "GET",
+    "path": "/api/settings/api-keys",
+    "name": "list_api_keys_route"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/settings/api-keys",
+    "name": "update_api_key_status_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/settings/api-keys",
+    "name": "create_api_key_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/settings/api-keys/{key_id}/rotate",
+    "name": "rotate_api_key_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/approval-rules",
+    "name": "get_approval_rules_route"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/settings/approval-rules",
+    "name": "update_approval_rules_route"
+  },
+  {
+    "method": "GET",
     "path": "/api/settings/billing-usage",
     "name": "get_billing_usage_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/grounding-volume",
+    "name": "get_grounding_volume_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/hitl-policies",
+    "name": "list_hitl_policies_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/settings/hitl-policies",
+    "name": "create_hitl_policy_route"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/settings/hitl-policies/{policy_id}",
+    "name": "delete_hitl_policy_route"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/settings/hitl-policies/{policy_id}",
+    "name": "update_hitl_policy_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/lite-membership",
+    "name": "get_lite_membership_route"
   },
   {
     "method": "DELETE",
@@ -2145,6 +4260,26 @@
     "name": "create_lite_seat_department_route"
   },
   {
+    "method": "DELETE",
+    "path": "/api/settings/lite-seats/members",
+    "name": "remove_department_member_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/settings/lite-seats/members",
+    "name": "add_department_member_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/memory-entity-embeddings",
+    "name": "get_memory_entity_embeddings_route"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/settings/memory-entity-embeddings",
+    "name": "update_memory_entity_embeddings_route"
+  },
+  {
     "method": "GET",
     "path": "/api/settings/meson-addons",
     "name": "get_meson_addons_route"
@@ -2163,6 +4298,76 @@
     "method": "PUT",
     "path": "/api/settings/model-policy",
     "name": "update_model_policy_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/security",
+    "name": "get_security_controls_route"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/settings/security",
+    "name": "update_security_controls_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/source-governance",
+    "name": "get_source_governance_route"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/settings/source-governance",
+    "name": "update_source_governance_route"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/settings/storage/byo",
+    "name": "delete_byo_target"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/storage/byo",
+    "name": "get_byo_target"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/settings/storage/byo",
+    "name": "put_byo_target"
+  },
+  {
+    "method": "POST",
+    "path": "/api/settings/storage/byo/test",
+    "name": "test_byo_target"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/storage/files/download-url",
+    "name": "get_file_download_url"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/storage/usage",
+    "name": "get_storage_usage"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/voice-access",
+    "name": "get_voice_access_route"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/settings/voice-access",
+    "name": "update_voice_access_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/workspace",
+    "name": "get_workspace_defaults_route"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/settings/workspace",
+    "name": "update_workspace_defaults_route"
   },
   {
     "method": "POST",
@@ -2208,6 +4413,11 @@
     "method": "PATCH",
     "path": "/api/sources/{source_id}",
     "name": "update_source_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/sources/{source_id}/agent-assignments",
+    "name": "list_source_agent_assignments"
   },
   {
     "method": "POST",
@@ -2280,9 +4490,64 @@
     "name": "get_dataset"
   },
   {
+    "method": "GET",
+    "path": "/api/training/datasets/{dataset_id}/bindings",
+    "name": "list_dataset_bindings"
+  },
+  {
+    "method": "POST",
+    "path": "/api/training/datasets/{dataset_id}/bindings",
+    "name": "create_dataset_binding"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/training/datasets/{dataset_id}/bindings/{binding_id}",
+    "name": "delete_dataset_binding"
+  },
+  {
+    "method": "POST",
+    "path": "/api/training/datasets/{dataset_id}/import-documents",
+    "name": "import_documents"
+  },
+  {
+    "method": "POST",
+    "path": "/api/training/datasets/{dataset_id}/import-feedback",
+    "name": "import_feedback"
+  },
+  {
     "method": "POST",
     "path": "/api/training/datasets/{dataset_id}/records",
     "name": "upload_dataset_records"
+  },
+  {
+    "method": "GET",
+    "path": "/api/training/external-datasets/inspect",
+    "name": "inspect_external_dataset_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/training/external-datasets/providers",
+    "name": "list_external_dataset_provider_routes"
+  },
+  {
+    "method": "GET",
+    "path": "/api/training/external-datasets/references",
+    "name": "list_external_dataset_references"
+  },
+  {
+    "method": "POST",
+    "path": "/api/training/external-datasets/references",
+    "name": "create_external_dataset_reference"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/training/external-datasets/references/{reference_id}",
+    "name": "delete_external_dataset_reference"
+  },
+  {
+    "method": "GET",
+    "path": "/api/training/external-datasets/search",
+    "name": "search_external_dataset_routes"
   },
   {
     "method": "GET",
@@ -2371,6 +4636,146 @@
   },
   {
     "method": "POST",
+    "path": "/api/voice-gateway/sessions",
+    "name": "start_voice_session_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/voice-gateway/sessions/{session_id}",
+    "name": "get_voice_session_route"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/voice/agents/{agent_id}/voice-profile",
+    "name": "put_agent_voice_profile"
+  },
+  {
+    "method": "GET",
+    "path": "/api/voice/cogs",
+    "name": "get_voice_cogs"
+  },
+  {
+    "method": "GET",
+    "path": "/api/voice/custom-voices",
+    "name": "list_custom_voices"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/design",
+    "name": "post_design_voice"
+  },
+  {
+    "method": "GET",
+    "path": "/api/voice/design/examples",
+    "name": "get_design_examples"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/design/save",
+    "name": "post_save_custom_voice"
+  },
+  {
+    "method": "GET",
+    "path": "/api/voice/library",
+    "name": "get_voice_library"
+  },
+  {
+    "method": "GET",
+    "path": "/api/voice/library/multiplier-audit",
+    "name": "get_voice_multiplier_audit"
+  },
+  {
+    "method": "GET",
+    "path": "/api/voice/library/recommendations",
+    "name": "get_voice_recommendations"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/meter/minutes",
+    "name": "post_meter_voice_minutes"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/mic-diagnostics",
+    "name": "post_mic_diagnostics"
+  },
+  {
+    "method": "GET",
+    "path": "/api/voice/ml/missing-capabilities",
+    "name": "get_missing_ml_capabilities"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/output-diagnostics",
+    "name": "post_output_diagnostics"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/preview",
+    "name": "post_voice_preview"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/session/cancel",
+    "name": "post_session_cancel"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/session/turn",
+    "name": "post_session_turn"
+  },
+  {
+    "method": "GET",
+    "path": "/api/voice/status",
+    "name": "get_voice_status"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/stt",
+    "name": "post_stt"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/stt-form",
+    "name": "post_stt_form"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/stt/live-token",
+    "name": "post_stt_live_token"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/tts",
+    "name": "post_tts"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/tts/stream",
+    "name": "post_tts_stream"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice/turn-taking/event",
+    "name": "post_turn_taking_event"
+  },
+  {
+    "method": "POST",
+    "path": "/api/watchers/agent",
+    "name": "create_watcher_agent_job"
+  },
+  {
+    "method": "POST",
+    "path": "/api/watchers/agent/signal",
+    "name": "create_watcher_agent_job_from_signal"
+  },
+  {
+    "method": "POST",
+    "path": "/api/webhooks/freshservice/inbound/{connector_id}",
+    "name": "freshservice_inbound_webhook"
+  },
+  {
+    "method": "POST",
     "path": "/api/webhooks/hubspot/inbound",
     "name": "hubspot_inbound_webhook"
   },
@@ -2408,6 +4813,61 @@
     "method": "GET",
     "path": "/api/webhooks/triggers/{workflow_id}/config",
     "name": "get_webhook_config"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/webhooks/triggers/{workflow_id}/config",
+    "name": "update_webhook_config"
+  },
+  {
+    "method": "POST",
+    "path": "/api/webhooks/twilio/voice/connect/{session_id}",
+    "name": "twilio_connect_twiml"
+  },
+  {
+    "method": "POST",
+    "path": "/api/webhooks/twilio/voice/inbound",
+    "name": "twilio_inbound_voice"
+  },
+  {
+    "method": "POST",
+    "path": "/api/webhooks/twilio/voice/status",
+    "name": "twilio_status_webhook"
+  },
+  {
+    "method": "GET",
+    "path": "/api/work-objects",
+    "name": "list_work_objects_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/work-objects",
+    "name": "create_work_object_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/work-objects/coverage",
+    "name": "work_object_coverage_route"
+  },
+  {
+    "method": "GET",
+    "path": "/api/work-objects/{work_object_id}",
+    "name": "get_work_object_route"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/work-objects/{work_object_id}",
+    "name": "patch_work_object_links_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/work-objects/{work_object_id}/accept",
+    "name": "accept_proposal_route"
+  },
+  {
+    "method": "POST",
+    "path": "/api/work-objects/{work_object_id}/dismiss",
+    "name": "dismiss_proposal_route"
   },
   {
     "method": "GET",
@@ -2461,6 +4921,16 @@
   },
   {
     "method": "GET",
+    "path": "/api/workflows/execution-outcomes/executive-digest",
+    "name": "execution_outcomes_executive_digest"
+  },
+  {
+    "method": "GET",
+    "path": "/api/workflows/execution-outcomes/ops-summary",
+    "name": "execution_outcomes_ops_summary"
+  },
+  {
+    "method": "GET",
     "path": "/api/workflows/failure-predictions",
     "name": "list_workflow_failure_predictions"
   },
@@ -2498,6 +4968,16 @@
     "method": "GET",
     "path": "/api/workflows/runs/{run_id}",
     "name": "get_run"
+  },
+  {
+    "method": "GET",
+    "path": "/api/workflows/runs/{run_id}/approval-batch",
+    "name": "get_run_approval_batch"
+  },
+  {
+    "method": "POST",
+    "path": "/api/workflows/runs/{run_id}/approval-batch/decide",
+    "name": "decide_run_approval_batch"
   },
   {
     "method": "POST",

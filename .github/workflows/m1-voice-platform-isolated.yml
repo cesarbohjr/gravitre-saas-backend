@@ -2,7 +2,7 @@ name: M1 Voice platform readback isolation
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-voice-platform-isolated.yml']
+    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-voice-platform-isolated.yml', 'backend/tests/services/pipecat_voice/test_phase1_perception.py', 'backend/tests/services/test_no_employee_sentiment.py']
 permissions:
   contents: read
 concurrency:
@@ -57,7 +57,9 @@ jobs:
             tests/services/pipecat_voice/test_reconnect_and_approval_contract.py \
             tests/services/pipecat_voice/test_turn_scoped_cancellation.py \
             tests/services/pipecat_voice/test_phase3_provider_commit_gate.py \
-            tests/services/pipecat_voice/test_dialogue_library.py
+            tests/services/pipecat_voice/test_dialogue_library.py \
+            tests/services/pipecat_voice/test_phase1_perception.py \
+            tests/services/test_no_employee_sentiment.py
           python - "$RUNNER_TEMP/voice-junit.xml" "$RUNNER_TEMP/voice-result.json" <<'PY'
           import json, os, sys, xml.etree.ElementTree as ET
           root=ET.parse(sys.argv[1]).getroot()

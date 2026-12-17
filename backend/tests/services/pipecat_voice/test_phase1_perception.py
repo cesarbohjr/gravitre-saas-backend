@@ -9,7 +9,9 @@ from pipecat.frames.frames import InputAudioRawFrame
 from app.services.contextual_understanding_service import perceive_turn
 from app.services.pipecat_voice.acoustic_tap import AcousticTapProcessor
 from app.services.voice_acoustic_signal import extract_acoustic_features, _persist_acoustic_signal
-from app.services.sentiment_friction_service import conversational_adaptation_instruction
+from app.services.sentiment_friction_service import (
+    CUSTOMER_AUDIENCE, analyze_for_audience, conversational_adaptation_instruction,
+)
 
 
 @pytest.mark.asyncio
@@ -32,10 +34,21 @@ async def test_perception_survives_shortcuts_and_respects_org_setting(monkeypatc
     dialogue.assert_awaited_once_with("org-1", settings, client=client)
     understanding.assert_awaited_once_with("I am confused", history, "org-1", spoken_mode=spoken)
     assert result["already_known_from_history"] == ["it"]
-    assert sentiment["recommended_adaptation"] == ("offer_options" if enabled else "none")
-    assert detector.analyze.call_count == int(enabled)
-    if not enabled:
-        assert sentiment["status"] == "disabled"
+    # Founder privacy decision: neither text nor spoken workspace turns
+    # analyze employee sentiment, even if org-level customer tone is enabled.
+    assert sentiment == {"status": "not_supported", "reason": "employee_conversation",
+                         "recommended_adaptation": "none", "frustration_score": 0.0, "signals": []}
+    detector.analyze.assert_not_called()
+
+    # Preserve the old setting's positive and negative assertions at its
+    # authorized audience boundary: an external customer, not an employee.
+    customer = analyze_for_audience("I am confused", history, audience=CUSTOMER_AUDIENCE, enabled=enabled)
+    assert customer["recommended_adaptation"] == ("offer_options" if enabled else "none")
+    if enabled:
+        detector.analyze.assert_called_once_with("I am confused", history)
+    else:
+        detector.analyze.assert_not_called()
+        assert customer["status"] == "disabled"
 
 
 def test_live_pcm_preserves_rate_scope_and_clears_buffer(monkeypatch):

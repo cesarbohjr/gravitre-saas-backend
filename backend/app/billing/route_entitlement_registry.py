@@ -158,3 +158,33 @@ def classify_all_routes(routes: list[dict[str, str]]) -> list[RouteEntitlementDe
 
 def gaps(decisions: list[RouteEntitlementDecision]) -> list[RouteEntitlementDecision]:
     return [d for d in decisions if d.status == "gap_needs_guard"]
+
+
+def inventory_runtime_routes(routes) -> list[dict[str, str]]:
+    """Enumerate the actual effective HTTP route/method pairs for the audit.
+
+    FastAPI versions with lazy included routers expose prefixed, nested route
+    contexts rather than flattened APIRoute objects in app.routes.  Use those
+    contexts when supplied, including routes hidden from OpenAPI. Older versions
+    expose the concrete routes directly. Unknown pathless wrappers fail closed.
+    """
+    from starlette.routing import WebSocketRoute
+
+    rows = []
+    for route in routes:
+        effective = getattr(route, "effective_route_contexts", None)
+        contexts = effective() if callable(effective) else (route,)
+        for context in contexts:
+            # HTTP-tier inventory does not classify WebSocket protocols.
+            # Lazy WebSocket contexts intentionally have no HTTP path/methods.
+            if isinstance(getattr(context, "original_route", context), WebSocketRoute):
+                continue
+            path = getattr(context, "path", None)
+            if not isinstance(path, str) or not path:
+                raise ValueError(f"Cannot enumerate route context: {type(context).__name__}")
+            if path.startswith(("/openapi", "/docs")):
+                continue
+            for method in sorted(getattr(context, "methods", None) or ()):
+                if method not in {"HEAD", "OPTIONS"}:
+                    rows.append({"method": method, "path": path, "name": getattr(context, "name", "")})
+    return sorted(rows, key=lambda row: (row["path"], row["method"]))

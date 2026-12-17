@@ -17,7 +17,11 @@ import pytest
 from app.services.agent_tool_permissions import assert_agent_tool_permission
 from app.services.apollo_tools import APOLLO_TOOL_EXECUTORS
 from app.services.tool_service import invoke_tool
-from app.services.tool_types import ToolContext
+from app.services.tool_types import ToolConnectorNotConnectedError, ToolContext
+from tests.services.connector_binding_fixture import bound_connector_fixture
+
+ORG = "11111111-1111-1111-1111-111111111111"
+APOLLO_CONNECTOR = {"id": "30f734a2-dbdb-45aa-9112-19c6d604d451", "type": "apollo"}
 
 
 def _ctx(*, agent_id: str | None) -> ToolContext:
@@ -27,7 +31,7 @@ def _ctx(*, agent_id: str | None) -> ToolContext:
             private_connector_runtime_enabled=False,
         ),
         client=MagicMock(),
-        org_id="11111111-1111-1111-1111-111111111111",
+        org_id=ORG,
         actor_id="user-1",
         agent_id=agent_id,
         environment_name="production",
@@ -44,7 +48,7 @@ def test_synthetic_default_permission_check_does_not_query_uuid_table():
     ctx = ToolContext(
         settings=SimpleNamespace(disable_connectors=False, private_connector_runtime_enabled=False),
         client=client,
-        org_id="11111111-1111-1111-1111-111111111111",
+        org_id=ORG,
         actor_id="user-1",
         agent_id="synthetic-default",
         environment_name="production",
@@ -66,17 +70,31 @@ def test_invoke_tool_apollo_lists_create_with_synthetic_agent_reaches_apollo(
     mock_session.return_value = ("30f734a2-dbdb-45aa-9112-19c6d604d451", {"Authorization": "Bearer tok"})
     mock_create_label.return_value = {"label": {"id": "l1", "name": "MSP Prospects"}}
 
-    result = invoke_tool(
-        _ctx(agent_id="synthetic-default"),
-        "apollo.lists.create",
-        {"name": "MSP Prospects", "modality": "contacts"},
-    )
+    # The original regression predated canonical tenant/account binding.
+    # Mock only repository reads and the provider boundary, not the binder.
+    ctx = _ctx(agent_id="synthetic-default")
+    with bound_connector_fixture(APOLLO_CONNECTOR, org_id=ORG):
+        result = invoke_tool(ctx, "apollo.lists.create", {"name": "MSP Prospects", "modality": "contacts"})
 
     assert result.success is True
+    mock_session.assert_called_once_with(ctx.client, ORG, APOLLO_CONNECTOR["id"], ctx.settings,
+                                         environment_name="production")
     assert result.action == "apollo.lists.create"
     mock_create_label.assert_called_once()
     assert any(call.args[3] == "tool.invoke.requested" for call in mock_audit.call_args_list)
     assert any(call.args[3] == "tool.invoke.completed" for call in mock_audit.call_args_list)
+
+
+def test_synthetic_agent_cannot_create_on_foreign_apollo_account():
+    ctx = _ctx(agent_id="synthetic-default")
+    with (bound_connector_fixture(APOLLO_CONNECTOR, org_id="foreign-org"),
+          patch("app.services.apollo_tools.resolve_apollo_connector") as session,
+          patch("app.services.apollo_tools.create_label") as effect):
+        with pytest.raises(ToolConnectorNotConnectedError):
+            invoke_tool(ctx, "apollo.lists.create",
+                        {"name": "MSP Prospects", "modality": "contacts", "connector_id": APOLLO_CONNECTOR["id"]})
+    session.assert_not_called()
+    effect.assert_not_called()
 
 
 @pytest.mark.asyncio

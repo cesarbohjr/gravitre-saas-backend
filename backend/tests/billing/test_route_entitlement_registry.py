@@ -6,26 +6,37 @@ from pathlib import Path
 
 import pytest
 
-from app.billing.route_entitlement_registry import classify_all_routes, classify_route, gaps
+from app.billing.route_entitlement_registry import classify_all_routes, classify_route, gaps, inventory_runtime_routes
 from app.main import app
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 INVENTORY = REPO / "docs" / "delivery" / "route-inventory.json"
 
 
 def _runtime_routes() -> list[dict[str, str]]:
-    rows: list[dict[str, str]] = []
-    for route in app.routes:
-        path = getattr(route, "path", None)
-        methods = getattr(route, "methods", None) or set()
-        if not path or str(path).startswith("/openapi") or str(path).startswith("/docs"):
-            continue
-        for method in sorted(methods):
-            if method in {"HEAD", "OPTIONS"}:
-                continue
-            rows.append({"method": method, "path": str(path)})
-    rows.sort(key=lambda r: (r["path"], r["method"]))
-    return rows
+    return inventory_runtime_routes(app.routes)
+
+
+def test_inventory_enumerates_nested_and_hidden_http_routes():
+    from fastapi import APIRouter, FastAPI
+
+    nested = APIRouter(prefix="/nested")
+    nested.add_api_route("/hidden", lambda: None, methods=["POST"], include_in_schema=False, name="hidden")
+    nested.add_api_websocket_route("/socket", lambda: None, name="socket")
+    parent = APIRouter(prefix="/parent")
+    parent.add_api_route("/visible", lambda: None, methods=["GET"], name="visible")
+    parent.include_router(nested, prefix="/group")
+    sample = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    sample.include_router(parent, prefix="/api")
+    assert inventory_runtime_routes(sample.routes) == [
+        {"method": "POST", "path": "/api/parent/group/nested/hidden", "name": "hidden"},
+        {"method": "GET", "path": "/api/parent/visible", "name": "visible"},
+    ]
+
+
+def test_inventory_refuses_an_unrecognized_pathless_route_wrapper():
+    with pytest.raises(ValueError, match="Cannot enumerate route context"):
+        inventory_runtime_routes([object()])
 
 
 def test_every_route_has_explicit_tier_classification():
@@ -46,15 +57,17 @@ def test_no_route_in_codebase_lacks_explicit_tier_decision():
 
 
 def test_runtime_inventory_matches_saved_snapshot():
-    if not INVENTORY.is_file():
-        pytest.skip("Run scripts/extract-api-routes.py to refresh route-inventory.json")
+    assert INVENTORY.is_file(), "Run scripts/extract-api-routes.py to refresh route-inventory.json"
     saved = json.loads(INVENTORY.read_text(encoding="utf-8"))
     runtime = _runtime_routes()
     saved_keys = {(r["method"], r["path"]) for r in saved}
     runtime_keys = {(r["method"], r["path"]) for r in runtime}
+    assert len(runtime) == len(runtime_keys), "Duplicate runtime HTTP route registrations"
+    assert len(saved) == len(saved_keys) > 500, "Incomplete or duplicate tracked HTTP snapshot"
     assert runtime_keys == saved_keys, (
         f"Route inventory drift: added={runtime_keys - saved_keys} removed={saved_keys - runtime_keys}"
     )
+    assert runtime == saved, "HTTP route handler identity/order drift"
 
 
 @pytest.mark.parametrize(
