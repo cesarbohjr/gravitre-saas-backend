@@ -585,7 +585,13 @@ _ledger: StrategyPerformanceLedger | None = None
 
 def get_strategy_performance_ledger(settings: Settings | None = None) -> StrategyPerformanceLedger:
     global _ledger
-    if _ledger is None or settings is not None:
-        _ledger = StrategyPerformanceLedger(settings)
+    # Cached service instances must follow the current settings identity.
+    # In particular a process can initialize before scoped qualification is
+    # configured; an implicit later caller must not write a non-shadow
+    # learning row using that earlier profile (the append-only delivery
+    # receipt cannot safely be upgraded on replay).
+    current = settings if settings is not None else get_settings()
+    if _ledger is None or settings is not None or _ledger.settings is not current:
+        _ledger = StrategyPerformanceLedger(current)
     return _ledger
 
