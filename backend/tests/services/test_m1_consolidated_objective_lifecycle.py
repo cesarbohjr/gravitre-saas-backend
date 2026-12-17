@@ -30,27 +30,27 @@ def resource(key):
             "movesPrimary": True, "capabilities": [], "approvals": [], "measurement": {}}
 
 
-def approved_action(db, plan, n, acted):
+def approved_action(db, plan, n, acted, *, environment="synthetic", play=PLAY):
     """Fixture boundary: one distinct, approval-bound, already committed CRM write."""
     run, receipt_id, action_id, installation = (uid(n*10+i+20000) for i in range(4))
     claim = objective_claims(org_id=ORG, environment_id=ENV, actor_id=ACTOR, objective_id=OBJ,
-                             plan=plan, requests=[{"playKey": PLAY}], key=f"synthetic-lifecycle-{n}")[0]
+                             plan=plan, requests=[{"playKey": play}], key=f"synthetic-lifecycle-{n}")[0]
     db.table("play_runs").insert({"started_at": (acted-timedelta(minutes=5)).isoformat(),
-        "id": claim.run_id, "org_id": ORG, "play_key": PLAY, "created_by": ACTOR,
+        "id": claim.run_id, "org_id": ORG, "play_key": play, "created_by": ACTOR,
         "installation_id": installation, "workflow_run_ids": [run],
         "metadata": {"objective_id": OBJ, "objective_execution": claim.marker(),
                      "execution_authority": "canonical_workflow_runtime"}}).execute()
-    db.table("workflow_runs").insert({"id": run, "org_id": ORG, "environment": "synthetic",
+    db.table("workflow_runs").insert({"id": run, "org_id": ORG, "environment": environment,
         "environment_id": ENV, "created_at": (acted-timedelta(minutes=4)).isoformat(),
         "completed_at": acted.isoformat(), "status": "completed", "triggered_by": ACTOR,
         "approval_status": "approved", "required_approvals": 1,
         "parameters": {"_core_objective_environment": ENV, "play": {
-            "run_id": claim.run_id, "key": PLAY, "installation_id": installation,
+            "run_id": claim.run_id, "key": play, "installation_id": installation,
             "objective_id": OBJ, "execution_authority": "canonical_workflow_runtime"}}}).execute()
     db.table("run_approvals").insert({"org_id": ORG, "run_id": run, "approver_id": REVIEWER,
         "status": "approved", "created_at": (acted-timedelta(minutes=2)).isoformat()}).execute()
     record = str(9000+n)
-    source = {"connector_id": CONN, "environment": "synthetic", "account": "test-account", "record_id": record}
+    source = {"connector_id": CONN, "environment": environment, "account": "test-account", "record_id": record}
     db.table("write_invoke_idempotency").insert({"id": receipt_id, "org_id": ORG, "authority_run_id": run,
         "invoke_action": "hubspot.deals.update", "status": "completed", "claim_generation": 1,
         "dispatch_claim_generation": 1, "dispatch_committed_at": (acted-timedelta(minutes=1)).isoformat(),
@@ -61,13 +61,13 @@ def approved_action(db, plan, n, acted):
     action = db.table("intelligence_outcome_events").insert({"id": action_id, "org_id": ORG,
         "outcome_event": "play_business_result", "workflow_run_id": run, "created_at": acted.isoformat(),
         "metadata": {"verification_state": "ACTIONED", "objective_id": OBJ, "objective_environment_id": ENV,
-            "play_key": PLAY, "play_version": "1", "governed_receipt": receipt,
+            "play_key": play, "play_version": "1", "governed_receipt": receipt,
             "source_record_candidates": [{"recipe_key": "crm-deal-progress", "system": "hubspot",
                                                 "record_type": "deal", "record_id": record}]}}).execute().data[0]
     return action, source
 
 
-def measure(db, action, source, amount, at):
+def measure(db, action, source, amount, at, *, stage="won"):
     reads = []
     # Existing-record updates require a later independently dated won event.
     business_date = (datetime.fromisoformat(action["created_at"]).date() + timedelta(days=1)).isoformat()
@@ -75,7 +75,7 @@ def measure(db, action, source, amount, at):
     def reader(_recipe, record, _windows):
         assert record == source["record_id"]
         reads.append(record)
-        return {"current": {"evidence": {"stage_outcome": "won", "amount": amount,
+        return {"current": {"evidence": {"stage_outcome": stage, "amount": amount,
             "currency": "USD", "closedate": business_date}}, "measurement_source": source}
     summary = measurement.measure_actioned_row(db, ORG, action, reader=reader, now=at)
     assert summary.verified and not summary.errors, summary.as_dict()
@@ -85,7 +85,7 @@ def measure(db, action, source, amount, at):
             if row["outcome_event"] == "play_business_result" and
             (row.get("metadata") or {}).get("verified_from_actioned_outcome_id") == action["id"]]
     result, = [row for row in rows if row["metadata"].get("metric_key") == METRIC and
-                row["metadata"].get("verification_state") == "VERIFIED SUCCESS"]
+                row["metadata"].get("verification_state") == ("VERIFIED SUCCESS" if stage == "won" else "VERIFIED FAILURE")]
     for row in rows:
         db.table("intelligence_outcome_events").update({"created_at": at.isoformat()}).eq("id", row["id"]).execute()
     assert deliver_verified_play_learning(db, ORG, result["id"]) == "complete"
@@ -105,7 +105,7 @@ def test_one_agreed_crm_objective_learns_replans_completes_without_duplicate_cre
     db.table("goal_plans").update({"estimated_impact":{**initial["estimated_impact"],
         "planned_at":clock[0].isoformat()}}).eq("id",initial["id"]).execute()
     monkeypatch.setattr(composer,"_now",lambda:clock[0])
-    monkeypatch.setattr(ledger,"_now",lambda:clock[0])
+    monkeypatch.setattr(ledger,"_now",lambda:NOW-timedelta(days=30))
     monkeypatch.setattr(ledger,"get_supabase_client",lambda *_a,**_k:db)
     monkeypatch.setattr(ledger,"get_strategy_performance_ledger",lambda *_a,**_k:ledger.StrategyPerformanceLedger())
     monkeypatch.setattr("app.services.capability_availability.load_blocks",lambda *_a,**_k:[])
@@ -198,3 +198,111 @@ def test_fixture_exact_count_reflects_filtered_inventory_before_limit():
     assert len(result.data)==2 and result.count==4
     next_page=db.table("fixture").select("id",count="exact").eq("tenant","a").gt("id","1").limit(2).execute()
     assert next_page.count==2
+
+
+def test_staging_loss_replan_references_exact_shadow_candidate_at_scheduler_decision_clock(monkeypatch):
+    """Reproduce the hosted clock split with real receipt/measurement/learner/plan."""
+    db, contract = fixture()
+    db.table("environments").update({"name": "staging"}).eq("id", ENV).execute()
+    contract.update(metricKey=METRIC, unit="currency", sourceSystem="hubspot",
+        verificationRecipe="crm-deal-progress", definition="Won revenue", direction="increase",
+        target={"value": 200, "currency": "USD", "period": "month", "window": {
+            "kind": "dated", "timezone": "UTC", "start": "2027-01-01", "end": "2027-01-31"}})
+    # A previous definition-confirmed, same-workspace metric; the qualification
+    # separately proves explicit researched target confirmation.
+    db.table("goals").update({"success_metrics": {"contract": contract},
+                             "created_at": NOW.isoformat()}).eq("id", OBJ).execute()
+    initial = add_plan(db, contract, 1)
+    acted = NOW + timedelta(hours=1)
+    due = datetime(2027, 1, 1, 13, tzinfo=timezone.utc)
+    db.table("goal_plans").update({"estimated_impact": {**initial["estimated_impact"],
+        "planned_at": due.isoformat()}}).eq("id", initial["id"]).execute()
+
+    settings = SimpleNamespace(app_env="test", supabase_url="http://127.0.0.1:54321",
+        objective_verified_reuse_qualification_enabled=True,
+        objective_verified_reuse_qualification_org_id=ORG,
+        objective_verified_reuse_qualification_environment_id=ENV)
+    monkeypatch.setattr(composer, "_now", lambda: NOW)
+    monkeypatch.setattr(ledger, "_now", lambda: NOW)
+    monkeypatch.setattr(ledger, "get_supabase_client", lambda *_a, **_k: db)
+    monkeypatch.setattr(ledger, "get_strategy_performance_ledger",
+                        lambda *_a, **_k: ledger.StrategyPerformanceLedger(settings))
+    monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
+    monkeypatch.setattr(composer, "org_context", lambda *_a, **_k: {"connected": [], "blocks": [], "webResearch": {}, "plan": {}})
+    monkeypatch.setattr(composer, "discover_resources", lambda *_a, **_k: [resource(RIVAL), resource(PLAY)])
+    monkeypatch.setattr(composer, "compose", lambda *_a, **_k: {})
+    monkeypatch.setattr(composer, "assess_feasibility", lambda *_a, **_k: {})
+    monkeypatch.setattr(composer, "summarize", lambda *_a, **_k: "")
+
+    action, source = approved_action(db, initial, 21, acted, environment="staging", play=RIVAL)
+    # Fixture source clock: the loss occurs in the future target window,
+    # not on the day the original existing-record update ran.
+    def reader(_recipe, record, _windows):
+        assert record == source["record_id"]
+        return {"current": {"evidence": {"stage_outcome": "lost", "amount": 125,
+            "currency": "USD", "closedate": "2027-01-01"}}, "measurement_source": source}
+    summary = measurement.measure_actioned_row(db, ORG, action, reader=reader, now=due)
+    assert not summary.errors
+    rows = [r for r in db.rows("intelligence_outcome_events")
+            if r.get("metadata", {}).get("verified_from_actioned_outcome_id") == action["id"]]
+    loss, = [r for r in rows if r["metadata"].get("metric_key") == METRIC
+             and r["metadata"].get("verification_state") == "VERIFIED FAILURE"]
+    for row in rows:
+        db.table("intelligence_outcome_events").update({"created_at": due.isoformat()}).eq("id", row["id"]).execute()
+    assert deliver_verified_play_learning(db, ORG, loss["id"]) == "complete"
+    learned, = [r for r in db.rows("strategy_performance_records") if r["segment_key"] == "objective:"+METRIC]
+    shadow = learned["metadata"]["learning_candidate"]
+    assert shadow["state"] == "shadow" and learned["metadata"]["governed_receipt_id"] == action["metadata"]["governed_receipt"]["receiptId"]
+    assert learned["metadata"]["measurement_environment_id"] == ENV
+    before = composer.strategy_evidence(ORG, METRIC, [RIVAL, PLAY], environment_name="staging",
+        environment_id=ENV, settings=settings, decision_at=NOW)
+    assert before[RIVAL]["decidedSamples"] == 0 and "learningCandidateIds" not in before[RIVAL]
+
+    # Negative controls: a future row and a foreign workspace/metric cannot
+    # contribute votes or candidate IDs at the exact decision instant.
+    for i, overrides in enumerate((
+        {"created_at": (due+timedelta(seconds=1)).isoformat()},
+        {"metadata": {**learned["metadata"], "measurement_environment_id": uid(999)}},
+        {"segment_key": "objective:deals_won"},
+        {"org_id": uid(998)},
+    ), start=1):
+        fake = deepcopy(learned)
+        fake.update({"id": uid(88000+i), **overrides})
+        fake["metadata"].update({"governed_receipt_id": uid(88100+i),
+                                 "verified_result_id": uid(88200+i),
+                                 "learning_candidate": {**shadow, "id": uid(88300+i)}})
+        db.table("strategy_performance_records").insert(fake).execute()
+
+    assert composer.replan_due_objectives(db, org_id=ORG, settings=settings, now=due)["replanned"] == 1
+    goal = composer.load_objective(db, ORG, OBJ)
+    successor = goal["plan"]
+    assert successor["id"] != initial["id"] and goal["success_metrics"]["contract"] == contract
+    impact = successor["estimated_impact"]
+    assert impact["reason"] == "below_target" and impact["predecessorId"] == initial["id"]
+    assert impact["environmentId"] == ENV and impact["planned_at"] == due.isoformat()
+    assert impact["strategySelection"]["decisionAt"] == due.isoformat()
+    assert impact["strategySelection"]["evidenceUsed"] is False  # one loss is not a promoted preference
+    assert impact["strategySelection"]["learningCandidateIds"] == [shadow["id"]]
+    assert [s["playKey"] for s in successor["proposed_steps"]] == [PLAY, RIVAL]
+    step = successor["proposed_steps"][1]["strategyEvidence"]
+    assert step["decidedSamples"] == 1 and step["winRate"] == 0
+    assert step["learningCandidateIds"] == [shadow["id"]]
+    assert impact["strategyComparison"]["shortfallAdaptation"]["executionAuthorized"] is False
+    assert impact["verifiedProgress"]["datedOutcome"]["evidenceRefs"] == [
+        {"receiptId": action["metadata"]["governed_receipt"]["receiptId"], "resultId": loss["id"]}]
+
+    assert deliver_verified_play_learning(db, ORG, loss["id"]) == "complete"
+    assert composer.replan_due_objectives(db, org_id=ORG, settings=settings, now=due)["replanned"] == 0
+    assert composer.load_objective(db, ORG, OBJ)["plan"]["id"] == successor["id"]
+    assert len([r for r in db.rows("strategy_performance_records")
+                if r["metadata"].get("verified_result_id") == loss["id"]]) == 1
+    # Final verdict uses the same contract, not the outcome contribution as a
+    # census: missed receipted contribution stays an inconclusive business result.
+    closed = datetime(2027, 2, 1, 1, tzinfo=timezone.utc)
+    assert composer.replan_due_objectives(db, org_id=ORG, settings=settings, now=closed)["replanned"] == 1
+    terminal = composer.load_objective(db, ORG, OBJ)["plan"]
+    verdict = terminal["estimated_impact"]["datedVerdict"]
+    assert verdict["verdict"] == "inconclusive" and verdict["contributionStatus"] == "missed"
+    assert verdict["target"] == 200 and verdict["evidenceFingerprint"]
+    assert terminal["estimated_impact"]["predecessorId"] == successor["id"]
+    assert composer.replan_due_objectives(db, org_id=ORG, settings=settings, now=closed)["replanned"] == 0

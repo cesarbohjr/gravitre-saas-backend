@@ -266,13 +266,20 @@ class StrategyPerformanceLedger:
     async def _rank_verified_cohort(
         self, org_id: str, candidate_keys: list[str], *, segment_key: str,
         provenance: str, environment: str | None, environment_id: str | None, since_days: int = 30,
+        decision_at: datetime | None = None,
     ) -> list[dict[str, Any]]:
         """Load a single scoped cohort so cross-Play receipt conflicts cannot count twice."""
         if not environment or not environment_id or not segment_key.startswith("objective:"):
             return []
         # Pin both ends once for every page. Future-dated evidence is not yet
         # observable at decision time, even if its receipt otherwise qualifies.
-        at = _now()
+        # A scheduled plan consumes exactly the evidence visible at its own
+        # trusted server-side decision instant. This is not a client/API clock
+        # or permission to admit evidence after that instant.
+        at = decision_at if decision_at is not None else _now()
+        if not isinstance(at, datetime) or at.utcoffset() is None:
+            return []
+        at = at.astimezone(timezone.utc)
         since = (at - timedelta(days=since_days)).isoformat()
         until = at.isoformat()
 
@@ -334,11 +341,12 @@ class StrategyPerformanceLedger:
         provenance: str | None = None,
         environment: str | None = None,
         environment_id: str | None = None,
+        decision_at: datetime | None = None,
     ) -> list[dict[str, Any]]:
         if provenance:
             ranked = await self._rank_verified_cohort(
                 org_id, candidate_keys, segment_key=segment_key, provenance=provenance,
-                environment=environment, environment_id=environment_id)
+                environment=environment, environment_id=environment_id, decision_at=decision_at)
             return sorted(ranked, key=lambda item: (item["win_rate"] is not None,
                           item["win_rate"] or 0.0, item["sample_size"]), reverse=True)
         # Independent reads: run them together instead of one round trip each.

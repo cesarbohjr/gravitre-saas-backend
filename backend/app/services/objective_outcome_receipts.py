@@ -370,14 +370,22 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
             uncredited += 1
             continue
         if key == "won_revenue":
-            from app.outcome_packs.monetary import governed_won_revenue_basis_valid
+            from app.outcome_packs.monetary import governed_won_revenue_basis_valid, governed_won_revenue_timing_valid
             import math
             delta = meta.get("delta_value")
-            if (not governed_won_revenue_basis_valid(
-                amount=row.get("after_value"), baseline=row.get("before_value"),
-                business_date=meta.get("business_effective_date"), actioned_at=action.get("created_at"),
-                measured_at=row.get("measured_at"), authority_action=receipt.get("action"),
-            ) or not finite_number(delta) or not math.isclose(delta, row["after_value"]-row["before_value"], rel_tol=1e-9, abs_tol=1e-9)):
+            timing = {"business_date": meta.get("business_effective_date"), "actioned_at": action.get("created_at"),
+                      "measured_at": row.get("measured_at"), "authority_action": receipt.get("action")}
+            if not governed_won_revenue_timing_valid(**timing):
+                # Historical or temporally unqualified rows never contribute.
+                uncredited += 1
+                continue
+            if (not governed_won_revenue_basis_valid(amount=row.get("after_value"), baseline=row.get("before_value"),
+                                                    **timing)
+                    or not finite_number(delta)
+                    or not math.isclose(delta, row["after_value"]-row["before_value"], rel_tol=1e-9, abs_tol=1e-9)):
+                # An otherwise in-scope counted decision with invalid money
+                # makes the attribution incomplete; never report a partial sum.
+                unavailable[key] = "missing_or_nonfinite_value"
                 uncredited += 1
                 continue
             if currency_code(meta.get("currency")) is None:

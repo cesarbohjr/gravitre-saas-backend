@@ -1,5 +1,6 @@
 """Aggregate verified Play impact without converting execution into business success."""
 from __future__ import annotations
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from app.outcome_packs.monetary import currency_code, finite_number
 from app.plays.outcomes import list_play_business_results
@@ -10,13 +11,11 @@ VERIFIED_FAILURE = "VERIFIED FAILURE"
 RANGE_DAYS = {"7d": 7, "30d": 30, "90d": 90, "365d": 365}
 
 
-def range_since(range_key: str | None) -> str | None:
-    from datetime import datetime, timedelta, timezone
-
+def range_since(range_key: str | None, *, decision_at: datetime | None = None) -> str | None:
     days = RANGE_DAYS.get(str(range_key or "").strip().lower())
     if not days:
         return None
-    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    return ((decision_at if decision_at is not None else datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
 
 
 def counts_in_total(meta: dict[str, Any]) -> bool:

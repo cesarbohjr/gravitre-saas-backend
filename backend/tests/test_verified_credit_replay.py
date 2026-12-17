@@ -45,7 +45,7 @@ def test_same_scheduler_tick_does_not_resave_plan(monkeypatch):
     db.goal["plan"]["estimated_impact"]["planned_at"] = (NOW - timedelta(days=8)).isoformat()
     monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
     monkeypatch.setattr(composer, "load_objective", lambda *_: deepcopy(db.goal))
-    monkeypatch.setattr(composer, "objective_progress", lambda *_: {})
+    monkeypatch.setattr(composer, "objective_progress", lambda *_, **_kw: {})
     calls = []
 
     def replan(*args, **kwargs):
@@ -53,6 +53,7 @@ def test_same_scheduler_tick_does_not_resave_plan(monkeypatch):
         assert kwargs["expected_revision"] == db.goal["plan"]["id"]
         assert kwargs["require_workspace_binding"]
         assert kwargs["reason"] == "scheduled"
+        assert kwargs["decision_at"] == NOW
         calls.append(kwargs)
         db.goal["plan"]["id"] = "new"
         db.goal["plan"]["estimated_impact"]["planned_at"] = NOW.isoformat()

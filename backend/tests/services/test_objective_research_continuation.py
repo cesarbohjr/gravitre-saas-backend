@@ -48,7 +48,7 @@ def setup(monkeypatch):
     monkeypatch.setattr(composer,"load_objective",lambda *_: goal)
     monkeypatch.setattr(scope,"objective_environment_id",lambda *_: ENV)
     monkeypatch.setattr(continuation,"current_execution_role",role)
-    monkeypatch.setattr(composer,"objective_progress",lambda *_: {})
+    monkeypatch.setattr(composer,"objective_progress",lambda *_, **_kw: {})
     monkeypatch.setattr(lifecycle,"new_dispatch_blocker",lambda *_a,**_k: None)
     monkeypatch.setattr(composer,"org_context",lambda *_a,**_k: {"playInstallations":{}})
     monkeypatch.setattr(continuation,"continuation_blockers",preflight)
@@ -158,7 +158,7 @@ async def test_internal_selected_revision_reaches_canonical_approval_only(monkey
     monkeypatch.setattr(scope,"objective_environment_id",lambda *_: ENV)
     monkeypatch.setattr(continuation,"current_execution_role",lambda *_: "admin")
     monkeypatch.setattr(lifecycle,"new_dispatch_blocker",lambda *_a,**_k: None)
-    monkeypatch.setattr(composer,"objective_progress",lambda *_: {})
+    monkeypatch.setattr(composer,"objective_progress",lambda *_, **_kw: {})
     monkeypatch.setattr(composer,"org_context",lambda *_a,**_k: {"playInstallations":{}})
     monkeypatch.setattr(composer,"execution_requests",lambda *_:[{
         "playKey":"crm","state":"runnable","installationId":OTHER,"capabilityVendors":{}}])

@@ -95,7 +95,7 @@ class _Ledger:
                              metadata["measurement_environment"], metadata["measurement_environment_id"]))
 
     async def rank_strategies(self, org_id, candidate_keys, *, segment_key="default", provenance=None,
-                              environment=None, environment_id=None):
+                              environment=None, environment_id=None, decision_at=None):
         assert provenance == composer.VERIFIED_PLAY_RESULT_SOURCE  # planning reads verified Play results only
         out = []
         for key in candidate_keys:
@@ -159,6 +159,7 @@ def _route(client, org_id, verified, *, success, actioned=None, run_workspace=WO
 def _actioned(verified):
     m = verified["metadata"]
     return {"id": m["verified_from_actioned_outcome_id"], "workflow_run_id": verified["workflow_run_id"],
+            "created_at": "2026-11-29T00:00:00+00:00",
             "metadata": {"verification_state": "ACTIONED", "objective_id": m["objective_id"],
                          "objective_environment_id": WORKSPACE,
                          "governed_receipt": deepcopy(m["governed_receipt"])}}
@@ -168,6 +169,7 @@ def _verified(play_key: str, i: int = 0) -> dict[str, Any]:
     return {"id": f"ver-{play_key}-{i}", "entity_type": "deal", "entity_id": f"o-{i}", "workflow_run_id": f"run-{i}",
             "before_value": 100.0, "after_value": 150.0, "measured_at": "2026-12-01T00:00:00+00:00",
             "metadata": {"metric_key": "won_revenue", "play_key": play_key, "objective_id": "obj-1",
+                         "currency": "USD", "business_effective_date": "2026-11-30",
                          "verified_from_actioned_outcome_id": f"act-{i}", "measurement_source": dict(SOURCE),
                          "governed_receipt": {"receiptId": f"rcpt-{i}", "runId": f"run-{i}",
                                               "action": "crm.deals.update", "source": dict(SOURCE)}}}
@@ -261,8 +263,9 @@ def test_verified_outcomes_change_the_next_plan(world):
         assert {key: entry["decidedSamples"] for key, entry in other.items()} == {"a-play": 0, "b-play": 0}
 
 
+@pytest.mark.parametrize("success", [True, False])
 @pytest.mark.parametrize("change", ["no_receipt", "other_run", "source_mismatch", "receipt_without_source", "different_receipt", "neither_source"])
-def test_result_without_its_own_receipt_or_source_is_recorded_but_never_routed(world, change):
+def test_result_without_its_own_receipt_or_source_is_never_routed(world, change, success):
     """Ineligible for Objective credit means ineligible for learning (NEXUS-DG-001 stage 8)."""
     ledger, signals = world
     verified = _verified("deal-followup")
@@ -283,9 +286,16 @@ def test_result_without_its_own_receipt_or_source_is_recorded_but_never_routed(w
         meta.pop("measurement_source")
         actioned = _actioned(verified)
     client = _Client()
-    _route(client, ORG, verified, success=True, actioned=actioned)
-    (_table, row), = client.rows
-    assert row["metadata"]["strategy_key"] is None and row["metadata"]["governed_receipt_id"] is None
+    status = _route(client, ORG, verified, success=success, actioned=actioned)
+    if success:
+        # Governed won revenue without its own sealed provenance cannot even
+        # emit an informational positive learning event.
+        assert status == "ineligible" and not client.rows
+    else:
+        # Retain the generic informational-only negative delivery invariant.
+        assert status == "complete"
+        (_table, row), = client.rows
+        assert row["metadata"]["strategy_key"] is None and row["metadata"]["governed_receipt_id"] is None
     assert ledger.records == [] and signals.rows == []
 
 
@@ -594,3 +604,20 @@ def test_conflicting_legacy_delivery_does_not_create_another_signal(world):
     client.rows[0][1]["metadata"]["strategy_key"] = "play:other"
     assert pom._emit_learning(client, ORG, verified, success=True) == "pending"
     assert len(client.rows) == 1
+
+
+@pytest.mark.parametrize("change", ["same_day", "before_action", "after_read", "missing_currency", "zero_delta"])
+def test_governed_revenue_learning_rejects_unverified_monetary_basis(world, change):
+    ledger, signals = world
+    verified = _verified("deal-followup")
+    if change == "zero_delta":
+        verified["after_value"] = verified["before_value"]
+    elif change == "missing_currency":
+        verified["metadata"].pop("currency")
+    else:
+        verified["metadata"]["business_effective_date"] = {
+            "same_day": "2026-11-29", "before_action": "2026-11-28", "after_read": "2026-12-02",
+        }[change]
+    client = _Client()
+    assert _route(client, ORG, verified, success=True) == "ineligible"
+    assert client.rows == signals.rows == ledger.records == []

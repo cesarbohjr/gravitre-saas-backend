@@ -67,7 +67,7 @@ def setup(monkeypatch):
                 "current": 4, "remaining": 6, "target": 10,
                 "metrics": [{"metricKey": "tickets_resolved", "status": "verified", "verifiedResultCount": 4,
                              "latestVerifiedAt": NOW.isoformat(), "unit": "count", "value": 4}]}
-    monkeypatch.setattr(c, "objective_progress", lambda *_: {**progress, "revisionId": db.goal["plan"]["id"]})
+    monkeypatch.setattr(c, "objective_progress", lambda *_, **_kw: {**progress, "revisionId": db.goal["plan"]["id"]})
     calls = []
 
     def plan(*_a, **kwargs):
@@ -217,7 +217,7 @@ def test_actual_planner_ledger_scheduler_and_saved_successor_share_workspace(set
     monkeypatch.undo()
     monkeypatch.setattr(c, "_now", lambda: NOW)
     monkeypatch.setattr(c, "load_objective", lambda *_: deepcopy(db.goal))
-    monkeypatch.setattr(c, "objective_progress", lambda *_: {**progress, "revisionId": db.goal["plan"]["id"]})
+    monkeypatch.setattr(c, "objective_progress", lambda *_, **_kw: {**progress, "revisionId": db.goal["plan"]["id"]})
     monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
     monkeypatch.setattr(c, "org_context", lambda *_a, **_k: {"connected": [], "blocks": [], "webResearch": {}, "plan": {}})
     resources = [{"playKey": key, "name": key, "objective": key, "status": "ready", "movesPrimary": True,
@@ -280,7 +280,7 @@ def test_actual_planner_ledger_scheduler_and_saved_successor_share_workspace(set
 ])
 def test_scheduler_rejects_a_shortfall_from_another_contract_or_revision(setup, monkeypatch, patch):
     db, progress, calls = setup
-    monkeypatch.setattr(c, "objective_progress", lambda *_: {
+    monkeypatch.setattr(c, "objective_progress", lambda *_, **_kw: {
         **progress, "revisionId": db.goal["plan"]["id"], **patch})
     assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 0
     assert not calls and not db.inserts
@@ -328,7 +328,7 @@ def test_loss_only_evidence_can_adjust_order_without_claiming_unknown_progress_a
 def test_scheduler_preserves_confirmed_execution_inputs(setup, monkeypatch, metadata):
     db, _, calls = setup
     db.goal["plan"]["estimated_impact"].update(metadata, planned_at="2020-01-01T00:00:00+00:00")
-    monkeypatch.setattr(c, "objective_progress", lambda *_: pytest.fail("do not measure a held revision on this scheduler path"))
+    monkeypatch.setattr(c, "objective_progress", lambda *_, **_kw: pytest.fail("do not measure a held revision on this scheduler path"))
     assert c.replan_due_objectives(db, org_id=ORG, now=NOW) == {"scanned": 1, "replanned": 0}
     assert not calls and not db.inserts
     assert c.replan_objective(db, ORG, GOAL, environment_name="synthetic",
