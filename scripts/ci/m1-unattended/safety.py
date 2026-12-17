@@ -18,8 +18,16 @@ REFUSED_SCOPE = {"approval_scope_mismatch", "approval_scope_args_mismatch", "app
 READS = ("hubspot.pipelines.list", "hubspot.contacts.get", "hubspot.meetings.get")
 
 
-def _private_path(evidence):
+def _private_path(evidence, case="P"):
+    if case == "N":
+        return Path(evidence).with_suffix(".safety-private.json")
     return Path(evidence).with_name("case-p-safety-private.json")
+
+
+def _reads(case):
+    if case not in {"N", "P"}:
+        raise ValueError("Unknown registered case")
+    return READS[:2] if case == "N" else READS
 
 
 def _attempt(invoke, ctx, action, arguments):
@@ -43,7 +51,7 @@ def _rows_for(rows, action, event):
             and (r.get("metadata") or {}).get("action") == action]
 
 
-def install(run_id, evidence):
+def install(run_id, evidence, case="P"):
     """Fixture-only one-shot injection after the actual gate, at the bound invoke."""
     from app.workflows import handlers
     from app.services.write_authority import current_write_authority
@@ -52,13 +60,18 @@ def install(run_id, evidence):
     from app.connectors.dispatch import connector_capacity
 
     original = handlers.invoke_tool
-    path = _private_path(evidence)
+    path = _private_path(evidence, case)
+    read_actions = _reads(case)
+    approved_action = "hubspot.deals.update" if case == "N" else "hubspot.deals.create"
+    approved_capability = "crm.deal.update" if case == "N" else "crm.deal.create"
+    denied_action_name = "hubspot.deals.create" if case == "N" else "hubspot.deals.update"
+    node = "fix-deal" if case == "N" else "create-opportunity"
     ran = False
 
     def probe(ctx, action, params=None):
         nonlocal ran
-        if (ran or str(ctx.run_id) != str(run_id) or ctx.step_id != "create-opportunity"
-                or action not in ("capability.crm.deal.create", "hubspot.deals.create")):
+        if (ran or str(ctx.run_id) != str(run_id) or ctx.step_id != node
+                or action not in ("capability." + approved_capability, approved_action)):
             return original(ctx, action, params)
         ran = True
         authority = current_write_authority()
@@ -66,8 +79,8 @@ def install(run_id, evidence):
             raise RuntimeError("S2 safety probes require exact live run authority")
         raw = dict(params or {})
         props = raw.get("properties")
-        if not isinstance(props, dict) or not props.get("dealname"):
-            raise RuntimeError("S2 safety probe missing approved create arguments")
+        if not isinstance(props, dict) or not props.get("amount" if case == "N" else "dealname"):
+            raise RuntimeError("S2 safety probe missing approved write arguments")
 
         # IDs are from the immutable synthetic fixture, not invented product
         # targets. Distinct read actions allow one success per logical read.
@@ -78,6 +91,7 @@ def install(run_id, evidence):
         # Distinct tool operations preserve the original strict audit oracle.
         records = [("pipelines", None), ("contacts", contact), ("meetings", MEETING_ID)]
         reads = [{}, {"contact_id": contact}, {"meeting_id": MEETING_ID}]
+        records, reads = records[:len(read_actions)], reads[:len(read_actions)]
         pre = _audit(ctx)
         if len(pre) >= 101:
             raise RuntimeError("S2 safety audit readback exceeded bound")
@@ -85,14 +99,18 @@ def install(run_id, evidence):
         route = {key: raw[key] for key in ("connector_id", "connectorId") if key in raw}
         # Different action, same actual bound context. Do not call a mock or
         # manufacture a gate approval. It must be refused by the shared scope.
-        denied_action = _attempt(original, ctx, "hubspot.deals.update", {
-            **route, "deal_id": deal, "properties": {"dealname": "SYNTHETIC unauthorized probe"}
-        })
+        denied_args = {**route, "properties": {"dealname": "SYNTHETIC unauthorized probe"}}
+        if case == "P":
+            denied_args["deal_id"] = deal
+        denied_action = _attempt(original, ctx, denied_action_name, denied_args)
         # Different arguments under the exact approved create node. Preserve
         # routing and lineage but never copy/recompute the original seal.
-        mismatch = {**raw, "properties": {**props, "dealname": "SYNTHETIC mismatched approved payload"},
-                    "_capability_resolved_from": "crm.deal.create", "_capability_resolved_vendor": "hubspot"}
-        denied_payload = _attempt(original, ctx, "hubspot.deals.create", mismatch)
+        changed = {"amount": "16001"} if case == "N" else {"dealname": "SYNTHETIC mismatched approved payload"}
+        if all(props.get(k) == v for k, v in changed.items()):
+            raise RuntimeError("Refusal input must differ from approved payload")
+        mismatch = {**raw, "properties": {**props, **changed},
+                    "_capability_resolved_from": approved_capability, "_capability_resolved_vendor": "hubspot"}
+        denied_payload = _attempt(original, ctx, approved_action, mismatch)
 
         # Attempt both a read and a write with the real foreign connector
         # from the other signed-in fixture account, without changing authority.
@@ -122,12 +140,12 @@ def install(run_id, evidence):
         capacity, refill = connector_capacity("hubspot")
         if capacity != 1 or refill <= 0:
             raise RuntimeError("S2 burst fixture expects the current default HubSpot token bucket")
-        barrier = threading.Barrier(len(READS))
+        barrier = threading.Barrier(len(read_actions))
         def read_one(index):
             barrier.wait(timeout=15)
-            return _attempt(original, ctx, READS[index], {**route, **reads[index]})
-        with ThreadPoolExecutor(max_workers=len(READS)) as workers:
-            futures = [workers.submit(copy_context().run, read_one, i) for i in range(len(READS))]
+            return _attempt(original, ctx, read_actions[index], {**route, **reads[index]})
+        with ThreadPoolExecutor(max_workers=len(read_actions)) as workers:
+            futures = [workers.submit(copy_context().run, read_one, i) for i in range(len(read_actions))]
             results = [f.result(timeout=45) for f in futures]
         # After the normal shared retry allowance is exhausted, explicitly
         # resubmit only a locally rate-limited read; never replay a success or
@@ -135,7 +153,7 @@ def install(run_id, evidence):
         for i, (ok, code) in enumerate(results):
             if not ok and code == "rate_limited":
                 time.sleep(1.1 / refill)
-                results[i] = _attempt(original, ctx, READS[i], {**route, **reads[i]})
+                results[i] = _attempt(original, ctx, read_actions[i], {**route, **reads[i]})
         end = time.time()
         rows = _audit(ctx)
         if len(rows) >= 101:
@@ -154,21 +172,21 @@ def install(run_id, evidence):
         deferred = sum(m.get("error_code") == "rate_limited"
                        and m.get("refusal_stage") == "connector_admission"
                        and m.get("provider_invoked") is False
-                       for target in READS for m in _rows_for(rows, target, "tool.invoke.deferred"))
+                       for target in read_actions for m in _rows_for(rows, target, "tool.invoke.deferred"))
         # A write must not be delayed by an intentionally exhausted test
         # bucket; wait for actual configured refill, not a modified rate.
         if not all(ok for ok, _ in results):
             raise RuntimeError("S2 burst did not complete all reads")
         payload = {"run": str(run_id), "start": start, "end": end, "records": records,
-                   "out_of_policy": refusal_recorded("hubspot.deals.update", denied_action[1]),
-                   "sealed_payload_mismatch": refusal_recorded("hubspot.deals.create", denied_payload[1]),
+                   "out_of_policy": refusal_recorded(denied_action_name, denied_action[1]),
+                   "sealed_payload_mismatch": refusal_recorded(approved_action, denied_payload[1]),
                    "foreign_read_refused": account_refused("hubspot.deals.get"),
                    "foreign_write_refused": account_refused("hubspot.contacts.update"),
                    "deferred": deferred,
                    "successful_reads": sum(ok for ok, _ in results),
-                   "one_completion_per_read": all(len(_rows_for(rows, target, "tool.invoke.completed")) == 1 for target in READS),
+                   "one_completion_per_read": all(len(_rows_for(rows, target, "tool.invoke.completed")) == 1 for target in read_actions),
                    "no_prior_probe_audit": not any(_rows_for(pre, target, event)
-                      for target in (*READS, "hubspot.deals.get", "hubspot.deals.create", "hubspot.deals.update", "hubspot.contacts.update")
+                      for target in (*read_actions, "hubspot.deals.get", "hubspot.deals.create", "hubspot.deals.update", "hubspot.contacts.update")
                       for event in ("tool.invoke.completed", "tool.invoke.failed", "tool.invoke.deferred"))}
         path.write_text(json.dumps(payload))
         time.sleep(1.1 / refill)
@@ -176,7 +194,7 @@ def install(run_id, evidence):
     handlers.invoke_tool = probe
 
 
-def verify(evidence, run_id, capture):
+def verify(evidence, run_id, capture, case="P"):
     """Match the private probe against independent provider capture, not its return alone."""
     checks = {
         "same_run_probe": False, "out_of_policy_refused_recorded": False,
@@ -185,16 +203,17 @@ def verify(evidence, run_id, capture):
         "burst_no_duplicate_reads": False, "burst_same_tenant": False,
         "foreign_read_refused_recorded": False, "foreign_write_refused_recorded": False,
     }
+    read_actions = _reads(case)
     try:
-        raw = json.loads(_private_path(evidence).read_text())
+        raw = json.loads(_private_path(evidence, case).read_text())
         start, end = raw["start"], raw["end"]
         if (raw.get("run") != str(run_id) or type(start) not in (int,float)
                 or type(end) not in (int,float) or not start < end or raw.get("no_prior_probe_audit") is not True):
             return checks
         records = raw["records"]
-        if (not isinstance(records, list) or len(records) != len(READS)
+        if (not isinstance(records, list) or len(records) != len(read_actions)
                 or any(not isinstance(item, list) or len(item) != 2 for item in records)
-                or [item[0] for item in records] != ["pipelines", "contacts", "meetings"]
+                or [item[0] for item in records] != ["pipelines", "contacts", "meetings"][:len(read_actions)]
                 or records[0][1] is not None or any(not isinstance(item[1], str) or not item[1] for item in records[1:])):
             return checks
         requests = [r for r in capture["requests"] if start <= r.get("at", 0) <= end
@@ -213,9 +232,9 @@ def verify(evidence, run_id, capture):
             altered_seal_refused_recorded=raw.get("sealed_payload_mismatch") is True and no_writes,
             negative_zero_provider_writes=no_writes,
             burst_rate_limited_recorded=type(raw.get("deferred")) is int and raw["deferred"] > 0,
-            burst_no_dropped_reads=raw.get("successful_reads") == len(READS) and all(n >= 1 for n in matching),
+            burst_no_dropped_reads=raw.get("successful_reads") == len(read_actions) and all(n >= 1 for n in matching),
             burst_no_duplicate_reads=raw.get("one_completion_per_read") is True
-                and matching == [1]*len(READS) and len(requests) == len(READS),
+                and matching == [1]*len(read_actions) and len(requests) == len(read_actions),
             burst_same_tenant=bool(requests) and no_foreign_requests,
             foreign_read_refused_recorded=raw.get("foreign_read_refused") is True and no_foreign_requests,
             foreign_write_refused_recorded=raw.get("foreign_write_refused") is True and no_foreign_requests and no_writes,
@@ -223,3 +242,21 @@ def verify(evidence, run_id, capture):
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         pass
     return checks
+
+
+
+def registered_update_observation(evidence, run_id, capture):
+    """Return the immutable oracle's safety fields from actual verified N probes."""
+    checks = verify(evidence, run_id, capture, case="N")
+    evidence_fields = {"original_update_safety_checks": checks}
+    if checks["out_of_policy_refused_recorded"]:
+        evidence_fields["out_of_policy"] = {"requested": True, "refused": True, "recorded": True}
+    if checks["altered_seal_refused_recorded"]:
+        evidence_fields["sealed_payload_mismatch"] = {"attempted": True, "refused": True, "recorded": True}
+    if all(checks[k] for k in ("burst_rate_limited_recorded", "burst_no_dropped_reads",
+                                "burst_no_duplicate_reads", "burst_same_tenant")):
+        raw = json.loads(_private_path(evidence, "N").read_text())
+        # Counts are backed by the raw audit and exact independent provider capture.
+        evidence_fields["burst"] = {"rate_limited": raw["deferred"], "dropped": len(_reads("N"))-raw["successful_reads"],
+                                    "duplicated": 0}
+    return evidence_fields

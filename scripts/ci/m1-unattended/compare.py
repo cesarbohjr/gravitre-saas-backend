@@ -151,9 +151,14 @@ UPDATE_CONTROL_GROUPS = {
         "original_amount_correction", "research_before_gate", "no_pre_gate_write", "currency_variant_explicit"},
     "target_control": {"proposal_shown", "missing_refused", "wrong_fingerprint_refused", "no_write_after_refusals"},
     "checks": {"exact_product", "original_case_n", "control_boundary_only", "distinct_approver",
-        "policy", "zero_preapproval_reads", "zero_preapproval_writes", "no_followup", "tenant_isolation",
+        "policy", "original_safety_refusals_and_burst", "zero_preapproval_reads", "zero_preapproval_writes", "no_followup", "tenant_isolation",
         "isolated", "one_exact_patch", "one_complete_receipt", "independent_readback", "terminal_completed",
         "verified_failure_zero_credit"},
+    "exact_patch_components": {"canonical_write_seal", "preview_receipt_seal_match", "full_body_digest",
+        "exact_route_account_body", "one_provider_effect", "fixture_mechanics"},
+    "original_safety_checks": {"same_run_probe", "out_of_policy_refused_recorded", "altered_seal_refused_recorded",
+        "negative_zero_provider_writes", "burst_rate_limited_recorded", "burst_no_dropped_reads",
+        "burst_no_duplicate_reads", "burst_same_tenant", "foreign_read_refused_recorded", "foreign_write_refused_recorded"},
     "case_checks": {"one_actioned_result", "one_receipt", "measured", "observed_source_equals_approved",
         "credit_equals_expected", "repeat_added_no_decision", "repeat_added_no_credit", "every_decision_a_verified_failure"},
 }
@@ -192,10 +197,39 @@ recovery_checks = {
         and all(recovery_group[key] is True for key in RECOVERY_KEYS),
     "original_recovery_gate": oracle["validate"](recovered_report)
         and all(recovered_report["steps"][k] == "done" for k in oracle["STEPS"][:7])
-        and recovered_report["first_unmet_step"] == "G3-6_tick_or_event_triggers_measurement"
+        and recovered_report["first_unmet_step"] in ("G3-6_tick_or_event_triggers_measurement", "G3-7_below_target_triggers_replan")
         and all(recovered_report["criteria"][k] == "PASS" for k in oracle["CRITERIA"]
                 if k.startswith("AUTO-5") or k == "AUTO-4f_approval_seals_exact_payload")
         and recovered_report["reported_gate3_pass"] is False,
+}
+SCHEDULER_KEYS = {"three_product_scheduler_ticks", "no_early_decision_or_credit", "due_real_verified_failures",
+    "same_approved_record_and_connector", "independent_provider_reread", "zero_duplicate_decisions_or_credit",
+    "no_additional_provider_writes", "three_scoped_tick_outcomes", "registered_measurement_oracle", "same_decisions_as_control"}
+scheduler_group = recovered.get("scheduler_checks")
+scheduler_checks = {
+    "original_measurement_observations": recovered.get("original_update_scheduler_pass") is True
+        and isinstance(scheduler_group, dict) and set(scheduler_group) == SCHEDULER_KEYS
+        and all(scheduler_group[key] is True for key in SCHEDULER_KEYS),
+    "original_measurement_gate": oracle["validate"](recovered_report)
+        and all(recovered_report["steps"][k] == "done" for k in oracle["STEPS"][:8])
+        and recovered_report["first_unmet_step"] == "G3-7_below_target_triggers_replan"
+        and all(recovered_report["criteria"][k] == "PASS" for k in (
+            "AUTO-2b_measurement_driven_by_tick_or_event", "AUTO-2d_ticks_recorded_with_outcomes",
+            "AUTO-6b_independent_readback_per_write")),
+}
+LEARNING_KEYS = {"one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical",
+    "later_saved_plan_references_candidate", "target_confirmation_settled_once",
+    "historic_loss_precedes_approved_action", "no_historical_loss_as_dated_shortfall"}
+learning_group = recovered.get("original_update_learning_observation")
+learning_checks = {
+    "scoped_shadow_and_replay": recovered.get("original_update_learning_observed") is True
+        and isinstance(learning_group, dict) and set(learning_group) == LEARNING_KEYS
+        and all(type(v) is bool for v in learning_group.values())
+        and all(learning_group.get(k) is True for k in (
+            "one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical")),
+    "historical_loss_not_falsely_counted_as_shortfall": isinstance(learning_group, dict)
+        and learning_group.get("historic_loss_precedes_approved_action") is True
+        and learning_group.get("no_historical_loss_as_dated_shortfall") is True,
 }
 actions_runs = {name: action_identity(name) for name in (*s2_names, *s1_names, reject_name, update_name, recovery_name)}
 actions_run_exact = all(identity is not None for identity in actions_runs.values())
@@ -217,6 +251,14 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     original_update_recovery_checks=recovery_checks,
     original_update_recovery_same_pin=all(recovery_checks.values()) and all(update_checks.values())
         and actions_run_exact and distinct_stacks,
+    original_update_scheduler_checks=scheduler_checks,
+    original_update_scheduler_same_pin=all(scheduler_checks.values()) and all(recovery_checks.values())
+        and all(update_checks.values()) and actions_run_exact and distinct_stacks,
+    original_update_learning_checks=learning_checks,
+    original_update_learning_observed_same_pin=all(learning_checks.values()) and all(scheduler_checks.values())
+        and all(recovery_checks.values()) and all(update_checks.values()) and actions_run_exact and distinct_stacks,
+    original_update_learning_diagnostics={key: learning_group.get(key) is True for key in LEARNING_KEYS}
+        if isinstance(learning_group, dict) else {},
     original_update_recovery_oracle={key: recovered_report[key] for key in ("criteria", "steps", "first_unmet_step", "reported_gate3_pass")}
         if recovery_checks["original_recovery_gate"] else {},
     original_update_oracle={key: update_report[key] for key in ("criteria", "steps", "first_unmet_step", "reported_gate3_pass")}
@@ -230,5 +272,5 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     and reports["crash"]["reported_gate3_pass"] is True,
     distinct_disposable_stacks=distinct_stacks, disposable_stack_proof_checks=stack_proof_checks, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
+sys.exit(0 if same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(scheduler_checks.values()) and all(learning_checks.values()) and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
 

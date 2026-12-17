@@ -160,6 +160,34 @@ class PairTests(unittest.TestCase):
             self.assertTrue(result["original_update_control_same_pin"])
             self.assertFalse(result["gate3_certified"])
 
+    def test_scheduler_failure_does_not_erase_recovery_or_certify(self):
+        for change in (
+            lambda r: r.update(original_update_scheduler_pass=False),
+            lambda r: r["scheduler_checks"].pop("independent_provider_reread"),
+            lambda r: r["scheduler_checks"].update(same_decisions_as_control=False),
+        ):
+            def mutate(root):
+                path = root / NAMES[-3] / "result.json"
+                result = json.loads(path.read_text()); change(result)
+                path.write_text(json.dumps(result))
+            code, result = self.run_case(mutate)
+            self.assertEqual(code, 1)
+            self.assertTrue(result["original_update_recovery_same_pin"])
+            self.assertFalse(result["original_update_scheduler_same_pin"])
+            self.assertFalse(result["m1_certified"])
+
+    def test_real_learning_cannot_be_inferred_from_tick_pass(self):
+        def mutate(root):
+            path = root / NAMES[-3] / "result.json"
+            result = json.loads(path.read_text())
+            result["original_update_learning_observation"]["learning_replay_identical"] = False
+            path.write_text(json.dumps(result))
+        code, result = self.run_case(mutate)
+        self.assertEqual(code, 1)
+        self.assertTrue(result["original_update_scheduler_same_pin"])
+        self.assertFalse(result["original_update_learning_observed_same_pin"])
+        self.assertFalse(result["gate3_certified"])
+
     def test_mismatched_inventory(self):
         code, result = self.run_case(lambda root: (root / NAMES[2] / "migration-inventory.txt").write_bytes(b"other"))
         self.assertEqual(code, 1)

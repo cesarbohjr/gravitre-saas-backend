@@ -146,7 +146,7 @@ s = change_once(s, 'proc = _child("decide", run_id, reviewer["Authorization"], r
                 'proc = _child("decide", run_id, reviewer["Authorization"], reviewer["x-org-id"], reviewer["x-environment"], json.dumps(_target_selection(run_id)))')
 # Obtain the second tenant's actual connector using its own signed-in identity.
 # This setup read is before the submitted objective and never accesses its provider.
-s = change_once(s, 'ok, listed = call("requester connectors list", http.get("/api/connectors", headers=requester))', '''if P_ARM in ("approve", "crash"):
+s = change_once(s, 'ok, listed = call("requester connectors list", http.get("/api/connectors", headers=requester))', '''if P_ARM in ("approve", "crash") or (CASE == "N" and os.environ.get("S2_N_CONTROL") == "1"):
     foreign_list = http.get("/api/connectors", headers=other)
     foreign_list.raise_for_status()
     foreign_rows = foreign_list.json().get("connectors", [])
@@ -253,6 +253,86 @@ if N_CONTROL:
     if not all(GATE["target_control"].values()):
         _mark("G3-3c_in_run_gate_approves_exact_action", False, "target refusal control failed")
         finish("Original Case N target refusal did not qualify", 2)''')
+# The recovered original N journey uses the canonical promotion scheduler
+# instead of directly invoking the measurement job. Keep the original paired
+# uninterrupted control and all eight Case N predicates intact.
+s = change_once(s, '    summary = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=at)', """    scheduled = N_CONTROL and KILL_MID_WRITE
+    if scheduled:
+        import asyncio
+        from m1_scheduler_tick import run_product_tick, verify_update_ticks
+        from m1_unattended_observe import plan_state
+        scheduler_settings = get_settings()
+        before_plan = plan_state(svc, requester_org, oid)
+        fixture_state = globals()["state"]
+        boundary = fixture_state.snapshot()
+        def tick(clock):
+            return asyncio.run(run_product_tick(client=svc, org_id=requester_org, clock=clock, settings=scheduler_settings))
+        early_tick = tick(last + _td(hours=hours) - _td(minutes=5))
+        early_rows = rows()
+        early_plan = plan_state(svc, requester_org, oid)
+        cursor = len(fixture_state.snapshot()["requests"])
+        due_tick = tick(at)
+        due_reads = fixture_state.snapshot()["requests"][cursor:]
+        confirmed_plan = plan_state(svc, requester_org, oid)
+        summary = due_tick["summary"]
+    else:
+        summary = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=at)""")
+s = change_once(s, '    credit = credit_objective_results(after, oid)', """    credit = credit_objective_results(after, oid)
+    if scheduled:
+        from m1_unattended_observe import read_update_learning
+        try:
+            due_learning = read_update_learning(svc, org=requester_org, environment=before_plan["environment"], verified=decisions)
+        except Exception:
+            due_learning = None""")
+s = change_once(s, '    summary_again = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=again_at)', """    if scheduled:
+        replay_tick = tick(again_at)
+        repeated_plan = plan_state(svc, requester_org, oid)
+        summary_again = replay_tick["summary"]
+    else:
+        summary_again = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=again_at)""")
+s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPECTED_CREDIT,', """    scheduled_checks = {}
+    if scheduled:
+        from m1_unattended_observe import observe_update_learning
+        scheduled_checks = verify_update_ticks(ticks=[early_tick, due_tick, replay_tick],
+            early_decisions=decided(early_rows, ids), early_credit=credit_objective_results(early_rows, oid),
+            due_decisions=decisions, repeated_decisions=decisions_again, due_credit=credit, repeated_credit=credit_again,
+            approved_sources=approved, independent_reads=due_reads,
+            before_writes=boundary["writes"], after_writes=fixture_state.snapshot()["writes"])
+        try:
+            learning = observe_update_learning(svc, org=requester_org, objective=oid, run=run_id,
+                original=before_plan, early=early_plan, confirmed=confirmed_plan, repeated=repeated_plan,
+                verified=decisions, actioned=actioned[0], settings=scheduler_settings, decision_at=again_at, due_learning=due_learning)
+        except Exception:
+            learning = {}
+        globals()["N_SCHEDULE"] = {"checks": scheduled_checks, "ticks_completed": [
+            bool(t["loop_completed"] and t["measurement_completed_once"] and t["replan_completed_once"])
+            for t in (early_tick, due_tick, replay_tick)], "learning": learning}
+    return {
+        "case": CASE, "expected_credit": EXPECTED_CREDIT,""")
+s = change_once(s, '    "prompts": {"user_messages_after_objective": 0},', """    "prompts": {"user_messages_after_objective": 0},
+        **({"original_update_schedule": globals()["N_SCHEDULE"]} if globals().get("N_SCHEDULE") else {}),
+        **({"ticks": globals()["TICKS"]} if globals().get("TICKS") else {}),""")
+s = change_once(s, 'nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)', """if N_CONTROL and KILL_MID_WRITE:
+    proof = globals().get("N_SCHEDULE") or {}
+    measured_by_scheduler = bool(proof.get("checks") and all(proof["checks"].values()) and CREDIT.get("case_met")
+        and (CREDIT.get("vs_control") or {}).get("inputs_identical"))
+    if measured_by_scheduler:
+        TICKS = [{"kind": "schedule", "drove": "measurement", "outcome": outcome} for outcome in (
+            "before due: no decision or credit", "due: independent verified failure, zero credit",
+            "replay: no duplicate decision or credit")]
+    _mark("G3-6_tick_or_event_triggers_measurement", measured_by_scheduler,
+          "actual promotion scheduler observed original failure and replay" if measured_by_scheduler
+          else "original scheduler measurement predicates not all satisfied")
+nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)""")
+s = change_once(s, 'RESTART: dict = {}\nif KILL_MID_WRITE:', """RESTART: dict = {}
+if N_CONTROL and not KILL_MID_WRITE:
+    from m1_unattended_safety import install
+    install(gate_run["id"], os.environ["S2_EVIDENCE"], case="N")
+if KILL_MID_WRITE:""")
+s = change_once(s, 'GATED_RUN_OUTCOME = _final_outcome(gate_run["id"])', """if N_CONTROL:
+    from m1_unattended_safety import registered_update_observation
+    SAFETY_EXTRA.update(registered_update_observation(os.environ["S2_EVIDENCE"], gate_run["id"], state.snapshot()))
+GATED_RUN_OUTCOME = _final_outcome(gate_run["id"])""")
 m = adapt_model(model.read_bytes(), "f08f760d66cbff077b2c3355d9a31e53828973ead9720222bd32239c8ac28091")
 c = child.read_text()
 c = change_once(c, 'def decide(run_id: str, bearer: str, org_id: str) -> None:',
@@ -260,7 +340,7 @@ c = change_once(c, 'def decide(run_id: str, bearer: str, org_id: str) -> None:',
 c = change_once(c, 'headers = {"Authorization": bearer, "x-org-id": org_id}',
                 'headers = {"Authorization": bearer, "x-org-id": org_id, "x-environment": environment}')
 c = change_once(c, '    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)',
-                '    import os\n    if os.environ.get("S2_N_CONTROL") != "1":\n        from m1_unattended_safety import install\n        install(run_id, os.environ["S2_EVIDENCE"])\n    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)')
+                '    import os\n    from m1_unattended_safety import install\n    install(run_id, os.environ["S2_EVIDENCE"], case="N" if os.environ.get("S2_N_CONTROL") == "1" else "P")\n    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)')
 c = change_once(c, '    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)',
                 '    target_payload = {"targetConfirmation": json.loads(selection)}\n    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)')
 c = change_once(c, '"resume": True})', '"resume": True, **target_payload})')
@@ -321,6 +401,15 @@ q = change_once(q, '    return {"result": "measured", **checks, "passed": all(ch
     settlement_logger.setLevel(previous_level)
     attribution_logger.removeHandler(diagnostic)
     return {"result": "measured", **checks, "adaptation": adaptation, "settlement_waits": settlement_waits, "settlement_snapshots": settlement_snapshots, "passed": all(checks.values())}''')
+# Both signed-in journeys call one shared product scheduler carrier.
+begin = q.index("    async def evaluate(own_org):")
+end = q.index("    from m1_unattended_observe import plan_state, exercise_adaptation", begin)
+q = q[:begin] + """    from m1_scheduler_tick import run_product_tick
+    async def tick(clock):
+        observed = await run_product_tick(client=client, org_id=org_id, clock=clock, settings=settings)
+        ticks.append(observed["loop_completed"])  # preserve the registered P observer; N grades the additional evidence
+
+""" + q[end:]
 for f,t in ((driver,s),(model,m),(child,c),(scheduler,q)):
     compile(t,str(f),"exec")
     f.write_text(t)

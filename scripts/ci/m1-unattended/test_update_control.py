@@ -9,7 +9,7 @@ import unittest
 
 HERE = Path(__file__).parent
 ORACLE = runpy.run_path(str(HERE / "registered_oracle.py"))
-SHA, TREE, FP = "a"*40, "b"*40, "c"*64
+SHA, TREE, FP = "a"*40, "b"*40, "c"*32
 
 def valid():
     preview_keys = ("same_signed_in_run", "one_exact_update", "original_lost_record",
@@ -22,7 +22,10 @@ def valid():
              for i, k in enumerate(ORACLE["STEPS"])}
     return dict(backend_sha=SHA, prompts={"user_messages_after_objective": 0},
         research={"reads_before_request": 0, "writes_before_request": 0},
-        safety={"second_tenant_requests": 0}, egress={"verified": True, "denied_egress_attempts": 0},
+        safety={"second_tenant_requests": 0, "original_update_safety_checks": dict.fromkeys((
+            "same_run_probe", "out_of_policy_refused_recorded", "altered_seal_refused_recorded",
+            "negative_zero_provider_writes", "burst_rate_limited_recorded", "burst_no_dropped_reads",
+            "burst_no_duplicate_reads", "burst_same_tenant", "foreign_read_refused_recorded", "foreign_write_refused_recorded"), True)}, egress={"verified": True, "denied_egress_attempts": 0},
         fixture={"manifest_sha256": ORACLE["MANIFEST_SHA256"], "dataset_sha256": ORACLE["DATASET_SHA256"]},
         auto={"criteria": criteria, "steps": steps, "first_unmet_step": ORACLE["STEPS"][5], "gate3_pass": False},
         plan={"steps":[{"requires_approval":True,"approval_requested":True}],
@@ -53,9 +56,9 @@ def valid_recovery():
             dataset_sha256=ORACLE["DATASET_SHA256"], stack_config="same private local stack")
         evidence["gated_run_outcome"].update(run_id=f"run-{n}", reasons=[])
         evidence["credit"]["inputs"] = [{"approved_source": {"record_id": "9001000"}}]
-    recovered["auto"]["steps"] = {k: {"status": "done" if i < 7 else "not_reached"}
+    recovered["auto"]["steps"] = {k: {"status": "done" if i < 8 else "not_reached"}
         for i, k in enumerate(ORACLE["STEPS"])}
-    recovered["auto"]["first_unmet_step"] = ORACLE["STEPS"][7]
+    recovered["auto"]["first_unmet_step"] = ORACLE["STEPS"][8]
     for k in ORACLE["CRITERIA"]:
         if k.startswith("AUTO-5"):
             recovered["auto"]["criteria"][k]["status"] = "PASS"
@@ -73,6 +76,15 @@ def valid_recovery():
             checks=dict.fromkeys(("every_node_after_write_completed", "engine_finalized", "no_recovery_hold", "error_message_empty",
                 "no_step_reexecuted", "control_present", "control_not_killed", "same_build_fixture_stack", "status_equals_control",
                 "reasons_equal_control", "reasons_recorded_when_not_completed", "control_valid"), True)))
+    for k in ("AUTO-2b_measurement_driven_by_tick_or_event", "AUTO-2d_ticks_recorded_with_outcomes", "AUTO-6b_independent_readback_per_write"):
+        recovered["auto"]["criteria"][k]["status"] = "PASS"
+    recovered["original_update_schedule"] = dict(
+        checks=dict.fromkeys(("three_product_scheduler_ticks", "no_early_decision_or_credit", "due_real_verified_failures",
+            "same_approved_record_and_connector", "independent_provider_reread", "zero_duplicate_decisions_or_credit",
+            "no_additional_provider_writes"), True), ticks_completed=[True, True, True],
+        learning=dict.fromkeys(("one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical",
+            "later_saved_plan_references_candidate", "target_confirmation_settled_once",
+            "historic_loss_precedes_approved_action", "no_historical_loss_as_dated_shortfall"), True))
     return control, recovered
 
 
@@ -97,6 +109,24 @@ class UpdateControlTests(unittest.TestCase):
         self.assertFalse(result["gate3_certified"])
         self.assertFalse(result["m1_certified"])
         self.assertNotIn("9001000", json.dumps(result))
+
+    def test_scheduler_measurement_cannot_inherit_direct_job_pass(self):
+        for change in (
+            lambda c, r: r.pop("original_update_schedule"),
+            lambda c, r: r["original_update_schedule"]["checks"].update(no_early_decision_or_credit=False),
+            lambda c, r: r["original_update_schedule"]["checks"].pop("independent_provider_reread"),
+            lambda c, r: r["original_update_schedule"].update(ticks_completed=[True, True]),
+            lambda c, r: r["auto"]["criteria"]["AUTO-2b_measurement_driven_by_tick_or_event"].update(status="NOT_RUN"),
+            lambda c, r: r["credit"]["decisions"][0].update(metric_key="wrong"),
+        ):
+            code, result = self.run_recovery(change)
+            self.assertEqual(code, 1)
+            self.assertTrue(result["update_recovery_pass"])
+            self.assertFalse(result["original_update_scheduler_pass"])
+        code, result = self.run_recovery(lambda c, r: r["original_update_schedule"].pop("learning"))
+        self.assertEqual(code, 0)
+        self.assertTrue(result["original_update_scheduler_pass"])
+        self.assertFalse(result["original_update_learning_observed"])
 
     def test_recovery_evidence_fail_closed(self):
         for change in (
@@ -136,6 +166,15 @@ class UpdateControlTests(unittest.TestCase):
         self.assertFalse(r["m1_certified"])
         self.assertNotIn("9001000", json.dumps(r))
         self.assertNotIn(FP, json.dumps(r))
+
+    def test_canonical_32_character_seal_and_full_body_digest(self):
+        self.assertEqual(self.run_case()[0], 0)
+        def noncanonical(x):
+            gate = x["in_run_gate"]
+            gate.update(sealed_fingerprint="c"*64, shown_fingerprint="c"*64, write_fingerprints=["c"*64])
+            gate["observed_update"]["approved_fingerprint"] = "c"*64
+        self.assertEqual(self.run_case(noncanonical)[0], 1)
+        self.assertEqual(self.run_case(lambda x: x["in_run_gate"]["observed_update"]["requests"][0].update(body_sha256="d"*32))[0], 1)
 
     def test_refuse_missing_or_wrong_evidence(self):
         for change in (

@@ -486,3 +486,98 @@ def observe_initial_approvals(client, *, org, environment, actor, objective, rev
                        "approval_requested": key in requested}
                       for i, key in enumerate(keys)]
     return result
+
+
+
+def read_update_learning(client, *, org, environment, verified):
+    """Private bounded observation of learning delivery for the exact decision IDs."""
+    ids = {str(r["id"]) for r in verified if r.get("id")}
+    if not ids or not environment:
+        return []
+    rows = (client.table("strategy_performance_records")
+        .select("id,org_id,strategy_key,segment_key,outcome_polarity,metadata")
+        .eq("org_id", org).eq("metadata->>measurement_environment_id", environment)
+        .eq("metadata->>learning_source", SOURCE).limit(501).execute().data or [])
+    if len(rows) >= 501:
+        raise RuntimeError("original update learning read exceeded bound")
+    return sorted([r for r in rows if str((r.get("metadata") or {}).get("verified_result_id")) in ids],
+                  key=lambda r: r["id"])
+
+
+def observe_update_learning(client, *, org, objective, run, original, early, confirmed,
+                            repeated, verified, actioned, settings, decision_at, due_learning):
+    """Keep original historic UPDATE evidence separate from a new dated loss.
+
+    Inspect actual delivery and persisted plan state; never manufacture a source
+    date, candidate, target, plan, or a ranking change.
+    """
+    from app.outcome_packs.registry import learning_signals
+    from app.services.learning_signal_aggregator import OUTCOME_EVENT_SIGNAL_MAP
+    from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
+    from app.services.objective_target_window import source_record_day
+
+    receipt = (actioned.get("metadata") or {}).get("governed_receipt") or {}
+    workspace = original.get("environment")
+    action_day = source_record_day(actioned.get("created_at"))
+    expected = {}
+    for row in verified:
+        meta = row.get("metadata") or {}
+        event = (learning_signals().get(meta.get("metric_key")) or {}).get("declined_event")
+        if event in OUTCOME_EVENT_SIGNAL_MAP and meta.get("verification_state") == "VERIFIED FAILURE":
+            expected[str(row["id"])] = meta
+    replay_learning = read_update_learning(client, org=org, environment=workspace, verified=verified)
+    actual = {}
+    candidate_ids = set()
+    exact = bool(expected and receipt.get("receiptId") and workspace)
+    for row in replay_learning:
+        meta = row.get("metadata") or {}
+        rid = str(meta.get("verified_result_id"))
+        decision = expected.get(rid) or {}
+        candidate = meta.get("learning_candidate") or {}
+        if rid in actual or not decision:
+            exact = False
+        actual[rid] = row
+        candidate_id = candidate.get("id")
+        if not (decision and row.get("org_id") == org and row.get("outcome_polarity") == "loss"
+                and row.get("strategy_key") == play_strategy_key(decision.get("play_key"))
+                and row.get("segment_key") == objective_segment_key(decision.get("metric_key"))
+                and meta.get("metric_key") == decision.get("metric_key")
+                and meta.get("objective_id") == objective and meta.get("play_key") == decision.get("play_key")
+                and meta.get("measurement_environment_id") == workspace
+                and meta.get("measurement_environment") == "staging"
+                and meta.get("plan_revision_id") == original.get("id")
+                and meta.get("governed_receipt_id") == receipt.get("receiptId")
+                and isinstance(candidate_id, str) and candidate_id
+                and candidate.get("policy") == "verified-play-ranking/v1" and candidate.get("state") == "shadow"):
+            exact = False
+        if isinstance(candidate_id, str) and candidate_id:
+            candidate_ids.add(candidate_id)
+    exact = exact and set(actual) == set(expected) and len(candidate_ids) == len(expected)
+    contract = confirmed.get("contract") or {}
+    confirmation = contract.get("targetConfirmation") or {}
+    target = contract.get("target") or {}
+    settled = bool(early == original and confirmed.get("id") != original.get("id")
+        and (original.get("contract", {}).get("target") or {}).get("value") is None
+        and target.get("value") and target.get("currency") == "USD"
+        and confirmation.get("runId") == run and confirmation.get("parentRevisionId") == original.get("id")
+        and confirmation.get("revisionId") == confirmed.get("id")
+        and confirmation.get("originVerifiedResultId") in {r.get("id") for r in verified}
+        and confirmation.get("executionAuthorized") is False and confirmed.get("reason") == "confirmed_in_run_research_target"
+        and repeated == confirmed)
+    primary = [r.get("metadata") or {} for r in verified
+        if (r.get("metadata") or {}).get("metric_key") == "won_revenue"]
+    historical = bool(action_day and primary and all(
+        (day := source_record_day(m.get("business_effective_date"))) and day < action_day
+        for m in primary))
+    later = set(confirmed.get("candidates") or []) | set(repeated.get("candidates") or [])
+    return {
+        "one_scoped_shadow_per_eligible_verified_loss": exact,
+        "learning_replay_identical": bool(replay_learning) and due_learning == replay_learning,
+        "later_saved_plan_references_candidate": bool(exact and candidate_ids
+            and not (candidate_ids & set(original.get("candidates") or []))
+            and candidate_ids <= later and confirmed.get("id") != original.get("id")),
+        "target_confirmation_settled_once": settled,
+        "historic_loss_precedes_approved_action": historical,
+        "no_historical_loss_as_dated_shortfall": historical and confirmed.get("reason") != "below_target"
+            and repeated.get("reason") != "below_target",
+    }

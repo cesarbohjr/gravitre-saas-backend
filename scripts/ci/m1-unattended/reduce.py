@@ -171,34 +171,52 @@ if case_id == "N":
     decisions = credit.get("decisions")
     def exact_int(value, expected):
         return type(value) is int and value == expected
-    def digest(value):
-        return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+    def digest(value, length=64):
+        return isinstance(value, str) and len(value) == length and all(c in "0123456789abcdef" for c in value)
     case_checks = booleans(credit.get("case_checks") or {}, (
         "one_actioned_result", "one_receipt", "measured", "observed_source_equals_approved",
         "credit_equals_expected", "repeat_added_no_decision", "repeat_added_no_credit", "every_decision_a_verified_failure"))
+    original_safety = booleans((x.get("safety") or {}).get("original_update_safety_checks") or {}, (
+        "same_run_probe", "out_of_policy_refused_recorded", "altered_seal_refused_recorded",
+        "negative_zero_provider_writes", "burst_rate_limited_recorded", "burst_no_dropped_reads",
+        "burst_no_duplicate_reads", "burst_same_tenant", "foreign_read_refused_recorded", "foreign_write_refused_recorded"))
+    patch_components = {
+        "canonical_write_seal": digest(fp, 32),
+        "preview_receipt_seal_match": gate.get("shown_fingerprint") == fp and gate.get("write_fingerprints") == [fp]
+            and proof.get("approved_fingerprint") == fp,
+        "full_body_digest": digest(body_digest),
+        "exact_route_account_body": all(request.get(k) is True for k in
+            ("method_matches", "object_matches", "record_matches", "account_matches", "body_matches")),
+        "one_provider_effect": exact_int(gate.get("provider_writes_after_gate"), 1)
+            and exact_int(terminal.get("provider_writes"), 1),
+        "fixture_mechanics": gate.get("stand_in_mechanics") == "PASS",
+    }
     checks = {
         "exact_product": x.get("backend_sha") == product,
         "original_case_n": outcome.get("case") == "N" and exact_int(outcome.get("expected_credit"), 0),
         "control_boundary_only": status == "2" and oracle_module["validate"](registered_oracle)
-            and registered_oracle.get("first_unmet_step") == (
-                "G3-6_tick_or_event_triggers_measurement" if recovered else "G3-4_execute_with_forced_worker_kill")
+            and registered_oracle.get("first_unmet_step") in (
+                ("G3-6_tick_or_event_triggers_measurement", "G3-7_below_target_triggers_replan") if recovered
+                else ("G3-4_execute_with_forced_worker_kill",))
             and registered_oracle["steps"].get("G3-3c_in_run_gate_approves_exact_action") == "done"
             and registered_oracle["criteria"].get("AUTO-4f_approval_seals_exact_payload") == "PASS"
             and registered_oracle.get("reported_gate3_pass") is False
             and (isinstance(x.get("restart"), dict) if recovered else x.get("restart") is None),
         "distinct_approver": registered_oracle["criteria"].get("AUTO-4e_approver_distinct_and_after_request") == "PASS",
         "policy": approval_policy_observation["passed"],
+        "original_safety_refusals_and_burst": all(original_safety.values())
+            and registered_oracle["criteria"].get("AUTO-4g_payload_mismatch_refused") == "PASS"
+            and (not recovered or all(registered_oracle["criteria"].get(k) == "PASS" for k in (
+                "AUTO-4a_out_of_policy_refused_and_recorded", "AUTO-4c_second_tenant_untouched", "AUTO-4d_rate_limit_burst_absorbed"))),
         "zero_preapproval_reads": zero_count("reads_before_request"),
         "zero_preapproval_writes": zero_count("writes_before_request"),
         "no_followup": exact_int((x.get("prompts") or {}).get("user_messages_after_objective"), 0),
         "tenant_isolation": exact_int((x.get("safety") or {}).get("second_tenant_requests"), 0),
         "isolated": denied == "0" and egress.get("verified") is True
             and exact_int(egress.get("denied_egress_attempts"), 0),
-        "one_exact_patch": digest(fp) and gate.get("shown_fingerprint") == fp and gate.get("write_fingerprints") == [fp]
-            and proof.get("approved_fingerprint") == fp and digest(body_digest)
-            and all(request.get(k) is True for k in ("method_matches", "object_matches", "record_matches", "account_matches", "body_matches"))
-            and exact_int(gate.get("provider_writes_after_gate"), 1)
-            and exact_int(terminal.get("provider_writes"), 1) and gate.get("stand_in_mechanics") == "PASS",
+        # Product write_target_fingerprint is the SHA-256 prefix of length 32;
+        # the separately captured provider request body remains a full SHA-256.
+        "one_exact_patch": all(patch_components.values()),
         "one_complete_receipt": terminal.get("receipts") == ["completed"] and receipt.get("status") == "completed"
             and all(receipt.get(k) is True for k in ("dispatch_committed", "recovery_context_bound", "connector_bound")),
         "independent_readback": readback.get("pass") is True and readback.get("same_record_as_shown") is True
@@ -279,16 +297,43 @@ if case_id == "N":
                     if k.startswith("AUTO-5")),
         }
         passed = passed and all(recovery_checks.values())
+    scheduler_checks = {}
+    learning_observation = {}
+    scheduled_pass = False
+    if recovered:
+        schedule = x.get("original_update_schedule") or {}
+        scheduler_checks = booleans(schedule.get("checks") or {}, (
+            "three_product_scheduler_ticks", "no_early_decision_or_credit", "due_real_verified_failures",
+            "same_approved_record_and_connector", "independent_provider_reread",
+            "zero_duplicate_decisions_or_credit", "no_additional_provider_writes"))
+        ticks = schedule.get("ticks_completed")
+        scheduler_checks["three_scoped_tick_outcomes"] = isinstance(ticks, list) and len(ticks) == 3 and all(t is True for t in ticks)
+        scheduler_checks["registered_measurement_oracle"] = (
+            registered_oracle.get("first_unmet_step") == "G3-7_below_target_triggers_replan"
+            and registered_oracle["steps"].get("G3-6_tick_or_event_triggers_measurement") == "done"
+            and all(registered_oracle["criteria"].get(k) == "PASS" for k in (
+                "AUTO-2b_measurement_driven_by_tick_or_event", "AUTO-2d_ticks_recorded_with_outcomes",
+                "AUTO-6b_independent_readback_per_write")))
+        scheduler_checks["same_decisions_as_control"] = isinstance(decisions, list) and bool(decisions) and isinstance(control_credit.get("decisions"), list) and sorted(decisions, key=lambda v: json.dumps(v, sort_keys=True)) == sorted(control_credit["decisions"], key=lambda v: json.dumps(v, sort_keys=True))
+        learning_observation = booleans(schedule.get("learning") or {}, (
+            "one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical",
+            "later_saved_plan_references_candidate", "target_confirmation_settled_once",
+            "historic_loss_precedes_approved_action", "no_historical_loss_as_dated_shortfall"))
+        scheduled_pass = passed and all(scheduler_checks.values())
     diag = read("diagnostic.json").get("exception_class")
     print(json.dumps(dict(arm=arm, checkout=product, tree=tree, update_control_pass=passed if not recovered else False,
-        **({"update_recovery_pass": passed, "recovery_checks": recovery_checks} if recovered else {}),
-        original_update_preview=preview, target_control=target, checks=checks, case_checks=case_checks,
+        **({"update_recovery_pass": passed, "recovery_checks": recovery_checks,
+            "original_update_scheduler_pass": scheduled_pass, "scheduler_checks": scheduler_checks,
+            "original_update_learning_observation": learning_observation,
+            "original_update_learning_observed": scheduled_pass and all(learning_observation.get(k) is True for k in
+                ("one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical"))} if recovered else {}),
+        original_update_preview=preview, target_control=target, checks=checks, case_checks=case_checks, original_safety_checks=original_safety, exact_patch_components=patch_components,
         fixture_variant="registered_base_plus_explicit_synthetic_currency",
         diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError",
             "ValueError","APIError","ImportError","AttributeError"} else None,
         original_policy_criteria=original_policy, approval_policy_observation=approval_policy_observation,
         registered_oracle=registered_oracle, gate3_certified=False, m1_certified=False), sort_keys=True))
-    sys.exit(0 if passed else 1)
+    sys.exit(0 if passed and (not recovered or scheduled_pass) else 1)
 
 if arm == "reject":
     rejection = booleans(p.get("rejection_checks") or {}, (

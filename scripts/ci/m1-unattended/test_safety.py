@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from safety import verify, _private_path
+from safety import verify, _private_path, registered_update_observation
 
 
 class TestSafetyEvidence(unittest.TestCase):
@@ -63,6 +63,28 @@ class TestSafetyEvidence(unittest.TestCase):
         self.raw["no_prior_probe_audit"] = False
         self.assertFalse(any(self.evaluate().values()))
 
+    def test_original_update_profiles_are_separate_and_fail_closed(self):
+        # N uses its immutable fixture's two supported reads; P meeting is not
+        # added to its dataset. The paired control and recovered files differ.
+        self.raw.update(records=self.raw["records"][:2], successful_reads=2)
+        self.capture["requests"] = self.capture["requests"][:2]
+        path = _private_path(self.path, "N")
+        path.write_text(json.dumps(self.raw))
+        self.assertNotEqual(path, _private_path(self.path))
+        self.assertTrue(all(verify(self.path, "same-run", self.capture, "N").values()))
+        observation = registered_update_observation(self.path, "same-run", self.capture)
+        self.assertEqual(observation["burst"], {"rate_limited": 2, "dropped": 0, "duplicated": 0})
+        self.assertTrue(observation["sealed_payload_mismatch"]["recorded"])
+        self.raw["deferred"] = 0
+        path.write_text(json.dumps(self.raw))
+        observation = registered_update_observation(self.path, "same-run", self.capture)
+        self.assertNotIn("burst", observation)
+        self.assertTrue(observation["sealed_payload_mismatch"]["recorded"])
+        self.capture["writes"] = [{"at": 160}]
+        self.assertNotIn("sealed_payload_mismatch", registered_update_observation(self.path, "same-run", self.capture))
+        self.assertFalse(any(verify(self.path, "same-run", self.capture, "P").values()))
+
     def test_invalid_private_record(self):
         self.raw["records"] = [["deals", "1"]] * 3
         self.assertFalse(any(self.evaluate().values()))
+
