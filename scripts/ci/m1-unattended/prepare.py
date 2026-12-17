@@ -62,9 +62,9 @@ s=change_once(s,'    review_trace = install_fixture_review_entry(api, config, ba
 
 # Extend the existing bounded disposable staging carrier to the crash arm.
 s = change_once(s, 'and CASE == "P" and P_ARM == "approve" and STAND_IN is not None',
-                'and CASE == "P" and P_ARM in {"approve", "crash", "reject"} and STAND_IN is not None')
+                'and ((CASE == "P" and P_ARM in {"approve", "crash", "reject"}) or (CASE == "N" and os.environ.get("S2_N_CONTROL") == "1")) and STAND_IN is not None')
 s = change_once(s, 'if CASE != "P" or P_ARM != "approve" or STAND_IN is None:',
-                'if CASE != "P" or P_ARM not in {"approve", "crash", "reject"} or STAND_IN is None:')
+                'if not ((CASE == "P" and P_ARM in {"approve", "crash", "reject"}) or (CASE == "N" and os.environ.get("S2_N_CONTROL") == "1")) or STAND_IN is None:')
 s = change_once(s, '        r = http.put(f"/api/plays/{key}/installation", headers=requester,',
 '''        from verified_play_installation import allow_action_mode
         binding_response = http.get(f"/api/plays/{key}/workflow-bindings", headers=requester)
@@ -72,6 +72,17 @@ s = change_once(s, '        r = http.put(f"/api/plays/{key}/installation", heade
             not_earned.append(key)
             continue
         r = http.put(f"/api/plays/{key}/installation", headers=requester,''')
+# Original Case N uses Forecast Hygiene's full bounded census, not the open-
+# pipeline read from the later stage-progression example. Restrict discovery
+# and resume to the saved workflow identity in both cases.
+s = change_once(s, 'P_WORKFLOW_IDS = set()\nif P_JOURNEY:', '''P_WORKFLOW_IDS = set()
+N_CONTROL = CASE == "N" and os.environ.get("S2_N_CONTROL") == "1"
+SELECTED_PLAY = "forecast-hygiene" if N_CONTROL else "meeting-to-opportunity"
+if P_JOURNEY or N_CONTROL:''')
+s = change_once(s, 'http.get("/api/plays/meeting-to-opportunity/workflow-bindings", headers=requester)',
+                'http.get(f"/api/plays/{SELECTED_PLAY}/workflow-bindings", headers=requester)')
+s = change_once(s, 'and (not P_JOURNEY or (r.get("id") == run_id',
+                'and (not (P_JOURNEY or N_CONTROL) or (r.get("id") == run_id')
 s = change_once(s, 'def _awaiting(body):', '''def _awaiting(body):
     from pending_history import pending_workflow
     revision = (created or {}).get("revisionId")
@@ -82,7 +93,7 @@ s = change_once(s, 'def _awaiting(body):', '''def _awaiting(body):
     from supabase import create_client
     scoped = pending_workflow(create_client(base, config["SERVICE_ROLE_KEY"]), org=requester_org,
         environment=qualification_environment_id, objective=oid, revision=revision,
-        play="meeting-to-opportunity", workflow_id=next(iter(P_WORKFLOW_IDS)))
+        play=SELECTED_PLAY, workflow_id=next(iter(P_WORKFLOW_IDS)))
     if scoped is None:
         return []
     return [r for r in ((body or {}).get("runs") or []) if r.get("id")==scoped["id"]
@@ -117,7 +128,7 @@ s = change_once(s, 'def _decide_gate(run_id, decision="approved"):', '''def _tar
     return target_gate_selector(_run_detail(run_id), fixture_expectation["target"])
 
 def _decide_gate(run_id, decision="approved"):
-    target_confirmation = _target_selection(run_id) if P_JOURNEY and decision == "approved" else None
+    target_confirmation = _target_selection(run_id) if (P_JOURNEY or N_CONTROL) and decision == "approved" else None
     target_payload = {"targetConfirmation": target_confirmation} if target_confirmation else {}''')
 s = change_once(s, 'json={"decisions": [{"itemKey": i["itemKey"], "decision": decision} for i in items], "resume": True}))',
                 'json={"decisions": [{"itemKey": i["itemKey"], "decision": decision} for i in items], "resume": True, **target_payload}))')
@@ -205,6 +216,43 @@ s = change_once(s, '    finish("Case P disposable signed-in arm", 0 if local_pas
             isinstance(P_RESULT["measurement"], dict) and P_RESULT["measurement"].get("passed") is True)
         P_RESULT["pass"] = bool(local_pass)
     finish("Case P disposable signed-in arm", 0 if local_pass else 2)''')
+s = change_once(s, 'rid = next((str(v) for k, v in sorted(args.items()) if k.endswith("_id") and v not in (None, "")), None)',
+                'rid = str(args["deal_id"]) if args.get("deal_id") not in (None, "") else None')
+# Before the original N write, independently check the registered case. The
+# R1-R5 model still selects from the run's own full read; never inject the ID
+# or payload into the model, workflow or approval. The explicit currency
+# overlay is the same disclosed synthetic variant already used by Case P.
+s = change_once(s, 'pre_props = {k: _fixture_props(shown_rid).get(k) for k in shown_props} if shown_rid else {}',
+'''pre_props = {k: _fixture_props(shown_rid).get(k) for k in shown_props} if shown_rid else {}
+if N_CONTROL:
+    baseline = _fixture_props(shown_rid)
+    GATE["original_update_preview"] = {
+        "same_signed_in_run": gate_run["id"] == run_id and str(gate_run.get("workflow_id")) in P_WORKFLOW_IDS,
+        "one_exact_update": len(shown) == 1 and len(shown_fp) == 1
+            and shown[0].get("invoke_action") in {"capability.crm.deal.update", "hubspot.deals.update"},
+        "original_lost_record": shown_rid == "9001000" and baseline.get("dealstage") == "closedlost",
+        "original_amount_correction": pre_props == {"amount": "8000"} and shown_props == {"amount": "16000"},
+        "research_before_gate": bool(after_reads and first_read and GATE.get("requested_at")
+            and first_read < GATE["requested_at"]),
+        "no_pre_gate_write": not state.snapshot()["writes"],
+        "currency_variant_explicit": fixture_expectation["currency_mode"] == "explicit" and baseline.get("deal_currency_code") == "USD",
+    }
+    if not all(GATE["original_update_preview"].values()):
+        _mark("G3-3c_in_run_gate_approves_exact_action", False, "original Case N preview not qualified; no write")
+        finish("Original Case N refused before mutation", 2)
+    try:
+        selection = _target_selection(gate_run["id"])
+    except (RuntimeError, ValueError, ArithmeticError):
+        _mark("G3-3c_in_run_gate_approves_exact_action", False, "target proposal unavailable; no write")
+        finish("Original Case N target not qualified", 2)
+    missing = http.post(f"/api/workflows/runs/{gate_run['id']}/resume", headers=reviewer, json={"decision":"approved"})
+    wrong = http.post(f"/api/workflows/runs/{gate_run['id']}/resume", headers=reviewer,
+        json={"decision":"approved","targetConfirmation":selection | {"evidenceFingerprint":"0"*64}})
+    GATE["target_control"] = {"proposal_shown": bool(selection), "missing_refused": missing.status_code == 400,
+        "wrong_fingerprint_refused": wrong.status_code == 400, "no_write_after_refusals": not state.snapshot()["writes"]}
+    if not all(GATE["target_control"].values()):
+        _mark("G3-3c_in_run_gate_approves_exact_action", False, "target refusal control failed")
+        finish("Original Case N target refusal did not qualify", 2)''')
 m = adapt_model(model.read_bytes(), "f08f760d66cbff077b2c3355d9a31e53828973ead9720222bd32239c8ac28091")
 c = child.read_text()
 c = change_once(c, 'def decide(run_id: str, bearer: str, org_id: str) -> None:',
@@ -276,3 +324,4 @@ q = change_once(q, '    return {"result": "measured", **checks, "passed": all(ch
 for f,t in ((driver,s),(model,m),(child,c),(scheduler,q)):
     compile(t,str(f),"exec")
     f.write_text(t)
+

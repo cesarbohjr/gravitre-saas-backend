@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [approve, crash, reject]
+        arm: [approve, crash, reject, update-approve]
     env:
       UNATTENDED_ARM: ${{ matrix.arm }}
       M1_CANDIDATE: ${{ github.sha }}
@@ -58,6 +58,7 @@ jobs:
         run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_observe.py'
       - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_safety.py'
       - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_reject.py'
+      - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_update_control.py'
       - run: bash scripts/ci/m1-unattended/run.sh
       - name: Record registered Actions run identity
         if: always()
@@ -160,3 +161,4 @@ jobs:
           path: ${{ runner.temp }}/unattended-pair.json
           if-no-files-found: ignore
           retention-days: 7
+

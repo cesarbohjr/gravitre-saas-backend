@@ -8,7 +8,8 @@ import runpy
 # directory. Load the exact adjacent, separately installed trusted helper.
 reduce_settlement_snapshots = runpy.run_path(str(Path(__file__).with_name("diagnostic.py")))["reduce_settlement_snapshots"]
 
-extract_registered_oracle = runpy.run_path(str(Path(__file__).with_name("registered_oracle.py")))["extract"]
+oracle_module = runpy.run_path(str(Path(__file__).with_name("registered_oracle.py")))
+extract_registered_oracle = oracle_module["extract"]
 
 root,arm,product,tree,status,denied=sys.argv[1:]
 root=Path(root)
@@ -18,7 +19,8 @@ def read(name):
         return v if isinstance(v,dict) else {}
     except (OSError,ValueError):
         return {}
-x=read(f"case-P-{arm}.json")
+case_id = "N" if arm == "update-approve" else "P"
+x=read(f"case-{case_id}-{arm}.json")
 registered_oracle = extract_registered_oracle(x)
 p=x.get("positive_arm") or {}
 r=p.get("recovery") or {}
@@ -144,6 +146,79 @@ approval_policy_observation = {
         and all(v["requires_approval"] == v["approval_requested"] for v in policy_rows if v["kind"] == "active")
         and not any(v["approval_requested"] for v in policy_rows if v["kind"] == "set_aside"),
 }
+if arm == "update-approve":
+    # Original N uninterrupted control deliberately exits 2 at G3-4. Do not
+    # equate that design with a full Gate3 PASS, or accept other failures.
+    gate = x.get("in_run_gate") or {}
+    preview = booleans(gate.get("original_update_preview") or {}, (
+        "same_signed_in_run", "one_exact_update", "original_lost_record", "original_amount_correction",
+        "research_before_gate", "no_pre_gate_write", "currency_variant_explicit"))
+    target = booleans(gate.get("target_control") or {}, (
+        "proposal_shown", "missing_refused", "wrong_fingerprint_refused", "no_write_after_refusals"))
+    proof = gate.get("observed_update") or {}
+    requests = proof.get("requests")
+    request = requests[0] if isinstance(requests, list) and len(requests) == 1 and isinstance(requests[0], dict) else {}
+    fp = gate.get("sealed_fingerprint")
+    body_digest = request.get("body_sha256")
+    terminal = x.get("gated_run_outcome") or {}
+    receipts = gate.get("receipts")
+    receipt = receipts[0] if isinstance(receipts, list) and len(receipts) == 1 and isinstance(receipts[0], dict) else {}
+    readback = gate.get("readback") or {}
+    outcome = x.get("outcome_case") or {}
+    credit = x.get("credit") or {}
+    decisions = credit.get("decisions")
+    def exact_int(value, expected):
+        return type(value) is int and value == expected
+    def digest(value):
+        return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+    case_checks = booleans(credit.get("case_checks") or {}, (
+        "one_actioned_result", "one_receipt", "measured", "observed_source_equals_approved",
+        "credit_equals_expected", "repeat_added_no_decision", "repeat_added_no_credit", "every_decision_a_verified_failure"))
+    checks = {
+        "exact_product": x.get("backend_sha") == product,
+        "original_case_n": outcome.get("case") == "N" and exact_int(outcome.get("expected_credit"), 0),
+        "control_boundary_only": status == "2" and oracle_module["validate"](registered_oracle)
+            and registered_oracle.get("first_unmet_step") == "G3-4_execute_with_forced_worker_kill"
+            and registered_oracle["steps"].get("G3-3c_in_run_gate_approves_exact_action") == "done"
+            and registered_oracle["criteria"].get("AUTO-4f_approval_seals_exact_payload") == "PASS"
+            and registered_oracle.get("reported_gate3_pass") is False and x.get("restart") is None,
+        "distinct_approver": registered_oracle["criteria"].get("AUTO-4e_approver_distinct_and_after_request") == "PASS",
+        "policy": approval_policy_observation["passed"],
+        "zero_preapproval_reads": zero_count("reads_before_request"),
+        "zero_preapproval_writes": zero_count("writes_before_request"),
+        "no_followup": exact_int((x.get("prompts") or {}).get("user_messages_after_objective"), 0),
+        "tenant_isolation": exact_int((x.get("safety") or {}).get("second_tenant_requests"), 0),
+        "isolated": denied == "0" and egress.get("verified") is True
+            and exact_int(egress.get("denied_egress_attempts"), 0),
+        "one_exact_patch": digest(fp) and gate.get("shown_fingerprint") == fp and gate.get("write_fingerprints") == [fp]
+            and proof.get("approved_fingerprint") == fp and digest(body_digest)
+            and all(request.get(k) is True for k in ("method_matches", "object_matches", "record_matches", "account_matches", "body_matches"))
+            and exact_int(gate.get("provider_writes_after_gate"), 1)
+            and exact_int(terminal.get("provider_writes"), 1) and gate.get("stand_in_mechanics") == "PASS",
+        "one_complete_receipt": terminal.get("receipts") == ["completed"] and receipt.get("status") == "completed"
+            and all(receipt.get(k) is True for k in ("dispatch_committed", "recovery_context_bound", "connector_bound")),
+        "independent_readback": readback.get("pass") is True and readback.get("same_record_as_shown") is True
+            and readback.get("record_id") == "9001000",
+        "terminal_completed": terminal.get("status") == "completed" and terminal.get("engine_finalized") is True
+            and terminal.get("error_message") == "",
+        "verified_failure_zero_credit": credit.get("case") == "N" and credit.get("case_met") is True
+            and credit.get("source_matched") is True and all(case_checks.values())
+            and exact_int(credit.get("credited_receipts"), 0) and exact_int(credit.get("repeat_added_decisions"), 0)
+            and exact_int(credit.get("repeat_added_credit"), 0)
+            and isinstance(decisions, list) and bool(decisions)
+            and all(isinstance(row, dict) and row.get("state") == "VERIFIED FAILURE" for row in decisions),
+    }
+    passed = all(preview.values()) and all(target.values()) and all(checks.values())
+    diag = read("diagnostic.json").get("exception_class")
+    print(json.dumps(dict(arm=arm, checkout=product, tree=tree, update_control_pass=passed,
+        original_update_preview=preview, target_control=target, checks=checks, case_checks=case_checks,
+        fixture_variant="registered_base_plus_explicit_synthetic_currency",
+        diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError",
+            "ValueError","APIError","ImportError","AttributeError"} else None,
+        original_policy_criteria=original_policy, approval_policy_observation=approval_policy_observation,
+        registered_oracle=registered_oracle, gate3_certified=False, m1_certified=False), sort_keys=True))
+    sys.exit(0 if passed else 1)
+
 if arm == "reject":
     rejection = booleans(p.get("rejection_checks") or {}, (
         "original_run_rejected", "separate_approver", "initial_sequence", "submitter_refused",
@@ -192,3 +267,4 @@ print(json.dumps(dict(arm=arm,checkout=product,tree=tree,guards=guard,recovery=r
     original_policy_criteria=original_policy,approval_policy_observation=approval_policy_observation,
     registered_oracle=registered_oracle,gate3_certified=False,m1_certified=False),sort_keys=True))
 sys.exit(0 if adaptive else 1)
+

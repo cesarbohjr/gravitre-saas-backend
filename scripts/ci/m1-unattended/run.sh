@@ -16,7 +16,15 @@ test "${RUNNER_ENVIRONMENT:?}" = github-hosted
 test "${GITHUB_REF:?}" = refs/heads/development
 test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
 arm="${UNATTENDED_ARM:?}"
-[[ "$arm" == approve || "$arm" == crash || "$arm" == reject ]]
+[[ "$arm" == approve || "$arm" == crash || "$arm" == reject || "$arm" == update-approve ]]
+case_id=P
+p_arm="$arm"
+n_control=0
+if [[ "$arm" == update-approve ]]; then
+    case_id=N
+    p_arm=
+    n_control=1
+fi
 work=$PWD
 candidate="$work/candidate"
 bootstrap="$work/bootstrap"
@@ -257,11 +265,11 @@ status=0
     cd "$scratch/src/backend"
     as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
         NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE=P \
+        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE="$case_id" S2_N_CONTROL="$n_control" \
         S2_TARGET_RECOMMENDATION_CHAIN=1 M1_TEST_REF="$GITHUB_REF" M1_TEST_RUNNER="$RUNNER_ENVIRONMENT" \
-        S2_P_ARM="$arm" S2_P_SCHEDULER=1 OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
+        S2_P_ARM="$p_arm" S2_P_SCHEDULER=1 OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
         S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
-        S2_EVIDENCE="$scratch/home/case-P-$arm.json" \
+        S2_EVIDENCE="$scratch/home/case-$case_id-$arm.json" \
         "$scratch/venv/bin/python" "$driver"
 ) >"$scratch/private-run-$arm.log" 2>&1 || status=$?
 end=$(denied_count)
@@ -276,7 +284,7 @@ cmp -s "$scratch/stack-identity-start.json" "$scratch/stack-identity-end.json"
 install -m 644 "$scratch/stack-identity-start.json" "$out/stack-proof-start.json"
 install -m 644 "$scratch/stack-identity-end.json" "$out/stack-proof.json"
 phase=reduce_unattended
-if [[ ! -s "$scratch/home/case-P-$arm.json" ]]; then
+if [[ ! -s "$scratch/home/case-$case_id-$arm.json" ]]; then
     "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" driver-diagnostic \
         "$scratch/private-run-$arm.log" >"$scratch/private-diagnostic.json"
     sudo install -m 600 -o "$service" "$scratch/private-diagnostic.json" "$scratch/home/diagnostic.json"
@@ -285,3 +293,4 @@ install -m 644 "$work/scripts/ci/m1-unattended/reduce.py" "$scratch/reduce.py"
 install -m 644 "$work/scripts/ci/m1-unattended/diagnostic.py" "$scratch/diagnostic.py"
 install -m 644 "$work/scripts/ci/m1-unattended/registered_oracle.py" "$scratch/registered_oracle.py"
 as_fixture "$scratch/venv/bin/python" -I "$scratch/reduce.py" "$scratch/home" "$arm" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" > "$out/result.json"
+

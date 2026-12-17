@@ -141,7 +141,39 @@ oracle_checks = {
     for arm, v in (("approve", a), ("crash", b), ("reject", reject))
 }
 oracle_summary = {arm: oracle["summarize"](report) for arm, report in reports.items()}
-actions_runs = {name: action_identity(name) for name in (*s2_names, *s1_names, reject_name)}
+update_name = "m1-unattended-update-approve"
+update = read(update_name)
+update_report = update.get("registered_oracle")
+# The reducer's independent predicate groups must all be present and true.
+# A lone update_control_pass field is not sufficient.
+UPDATE_CONTROL_GROUPS = {
+    "original_update_preview": {"same_signed_in_run", "one_exact_update", "original_lost_record",
+        "original_amount_correction", "research_before_gate", "no_pre_gate_write", "currency_variant_explicit"},
+    "target_control": {"proposal_shown", "missing_refused", "wrong_fingerprint_refused", "no_write_after_refusals"},
+    "checks": {"exact_product", "original_case_n", "control_boundary_only", "distinct_approver",
+        "policy", "zero_preapproval_reads", "zero_preapproval_writes", "no_followup", "tenant_isolation",
+        "isolated", "one_exact_patch", "one_complete_receipt", "independent_readback", "terminal_completed",
+        "verified_failure_zero_credit"},
+    "case_checks": {"one_actioned_result", "one_receipt", "measured", "observed_source_equals_approved",
+        "credit_equals_expected", "repeat_added_no_decision", "repeat_added_no_credit", "every_decision_a_verified_failure"},
+}
+def exact_update_groups(result):
+    return all(isinstance(result.get(group), dict) and set(result[group]) == keys
+               and all(result[group][key] is True for key in keys)
+               for group, keys in UPDATE_CONTROL_GROUPS.items())
+update_checks = {
+    "pin_exact": update.get("checkout") == commit and update.get("tree") == tree,
+    "migration_inventory_exact": migration_matches(update_name),
+    "original_control_arm": update.get("arm") == "update-approve",
+    "original_control_mechanics": update.get("update_control_pass") is True and exact_update_groups(update)
+        and update.get("fixture_variant") == "registered_base_plus_explicit_synthetic_currency",
+    "original_update_gate": oracle["validate"](update_report)
+        and update_report["steps"]["G3-3c_in_run_gate_approves_exact_action"] == "done"
+        and update_report["criteria"]["AUTO-4f_approval_seals_exact_payload"] == "PASS"
+        and update_report["first_unmet_step"] == "G3-4_execute_with_forced_worker_kill"
+        and update_report["reported_gate3_pass"] is False,
+}
+actions_runs = {name: action_identity(name) for name in (*s2_names, *s1_names, reject_name, update_name)}
 actions_run_exact = all(identity is not None for identity in actions_runs.values())
 stack_proofs = {name: stack_proof(name, identity) for name, identity in actions_runs.items()}
 stack_proof_checks = {name: proof is not None for name, proof in stack_proofs.items()}
@@ -156,6 +188,10 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     s1_checks=s1_checks, registered_journeys_same_pin=same_pin,
     rejection_checks=reject_checks, registered_rejection_same_pin=all(reject_checks.values()),
     approval_policy_checks=policy_checks, approval_policy_same_pin=same_pin and all(reject_checks.values()) and all(policy_checks.values()),
+    original_update_control_checks=update_checks, original_update_control_same_pin=all(update_checks.values())
+    and actions_run_exact and distinct_stacks,
+    original_update_oracle={key: update_report[key] for key in ("criteria", "steps", "first_unmet_step", "reported_gate3_pass")}
+        if update_checks["original_update_gate"] else {},
     registered_oracle_checks=oracle_checks, registered_oracle_status_by_auto=oracle_summary,
     actions_run_exact=actions_run_exact, actions_run_evidence=actions_runs,
     registered_oracle_sub_invariants={arm: report["criteria"] if oracle_checks[arm] else {} for arm, report in reports.items()},
@@ -165,4 +201,5 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     and reports["crash"]["reported_gate3_pass"] is True,
     distinct_disposable_stacks=distinct_stacks, disposable_stack_proof_checks=stack_proof_checks, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if same_pin and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
+sys.exit(0 if same_pin and all(update_checks.values()) and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
+

@@ -16,7 +16,8 @@ COMMIT, TREE, MIGRATION = "a"*40, "b"*40, "c"*40
 INVENTORY = b"candidate inventory\n"
 HASH = hashlib.sha256(INVENTORY).hexdigest()
 NAMES = ("m1-unattended-approve", "m1-unattended-crash",
-         "m1-signed-in-clean", "m1-signed-in-restart_reinstall", "m1-unattended-reject")
+         "m1-signed-in-clean", "m1-signed-in-restart_reinstall",
+         "m1-unattended-update-approve", "m1-unattended-reject")
 
 
 class PairTests(unittest.TestCase):
@@ -66,6 +67,10 @@ class PairTests(unittest.TestCase):
                        "fixture": {"manifest_sha256": ORACLE["MANIFEST_SHA256"],
                                    "dataset_sha256": ORACLE["DATASET_SHA256"]}}
                 result["registered_oracle"] = ORACLE["extract"](raw)
+            if name == "m1-unattended-update-approve":
+                from test_update_control import UpdateControlTests
+                status, result = UpdateControlTests().run_case()
+                assert status == 0
             (directory / "result.json").write_text(json.dumps(result))
 
     def run_case(self, mutator=None):
@@ -83,6 +88,7 @@ class PairTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(result["registered_journeys_same_pin"])
         self.assertTrue(result["registered_rejection_same_pin"])
+        self.assertTrue(result["original_update_control_same_pin"])
         self.assertTrue(result["distinct_disposable_stacks"])
         self.assertTrue(all(result["disposable_stack_proof_checks"].values()))
         for field in ("same_engine_certified", "gate3_certified", "m1_certified"):
@@ -94,7 +100,8 @@ class PairTests(unittest.TestCase):
                 with self.subTest(name=name, file=file):
                     code, result = self.run_case(lambda root: (root / name / file).unlink())
                     self.assertEqual(code, 1)
-                    self.assertFalse(result["registered_rejection_same_pin" if name == NAMES[-1] else "registered_journeys_same_pin"])
+                    self.assertFalse(result["registered_rejection_same_pin" if name == NAMES[-1] else
+                        "original_update_control_same_pin" if name == NAMES[-2] else "registered_journeys_same_pin"])
 
     def test_wrong_sha_tree_or_measurement_fails(self):
         for name, field, value in ((NAMES[0], "checkout", "e"*40), (NAMES[1], "tree", "e"*40),
@@ -109,6 +116,25 @@ class PairTests(unittest.TestCase):
                 code, result = self.run_case(mutate)
                 self.assertEqual(code, 1)
                 self.assertFalse(result["registered_journeys_same_pin"])
+
+    def test_original_update_control_cannot_inherit_create_or_wrong_gate(self):
+        for change in (
+            lambda r: r.update(update_control_pass=False),
+            lambda r: r.update(arm="approve"),
+            lambda r: r["checks"].update(one_exact_patch=False),
+            lambda r: r.pop("original_update_preview"),
+            lambda r: r["registered_oracle"]["criteria"].update({"AUTO-4f_approval_seals_exact_payload": "NOT_RUN"}),
+            lambda r: r["registered_oracle"].update(first_unmet_step=ORACLE["STEPS"][4]),
+        ):
+            def mutate(root):
+                path = root / NAMES[-2] / "result.json"
+                result = json.loads(path.read_text()); change(result)
+                path.write_text(json.dumps(result))
+            code, result = self.run_case(mutate)
+            self.assertEqual(code, 1)
+            self.assertFalse(result["original_update_control_same_pin"])
+            self.assertTrue(result["registered_journeys_same_pin"])
+            self.assertFalse(result["gate3_certified"])
 
     def test_mismatched_inventory(self):
         code, result = self.run_case(lambda root: (root / NAMES[2] / "migration-inventory.txt").write_bytes(b"other"))
@@ -259,3 +285,4 @@ class PairTests(unittest.TestCase):
             code, result = self.run_case(mutate)
             self.assertEqual(code, 1)
             self.assertFalse(result["distinct_disposable_stacks"])
+
