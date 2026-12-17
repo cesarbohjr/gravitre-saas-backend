@@ -199,7 +199,7 @@
       "remediation": "Own all ECO-001 ingress, canonical authority, approval/denial/cancellation/revocation/replay/durable outcome and independent provider-readback acceptance; additionally record router-stage p50/p95 and dependency DAG, and parallelize only independent stages after baseline and governance parity.",
       "dependencies": [],
       "regression_candidate": "backend/tests/master_qa/test_eco002_route_stage_metrics.py",
-      "regression_state": "EXPANDED_TARGETED_REGRESSIONS_HOSTED_PENDING",
+      "regression_state": "RESTORED_OPT_IN_ROUTER_STAGE_AND_REPORT_REGRESSIONS_LOCAL_PASS_HOSTED_PENDING",
       "implementation_state": "PARTIAL_ENGINEERING_IMPLEMENTED_HOSTED_VERIFICATION_PENDING",
       "implemented_commit": null,
       "synthetic_status": "NOT_CERTIFIED",
@@ -598,6 +598,23 @@
         "source_dependency_trace": true,
         "live_p50_p95": null,
         "production_speedup_claimed": false,
+        "finding_certified": false
+      },
+      "development_regression_mapping_20261217": {
+        "base_sha": "cbe45a75bcc9616de493ca10a61d5e34663f6e01",
+        "previous_candidate": "backend/tests/master_qa/test_eco002_route_stage_metrics.py",
+        "previous_state": "EXPANDED_TARGETED_REGRESSIONS_HOSTED_PENDING",
+        "candidate": "backend/tests/master_qa/test_eco002_route_stage_metrics.py",
+        "companion_tests": [
+          "backend/tests/master_qa/test_eco002_route_stage_latency_report.py",
+          "backend/tests/master_qa/test_eco003_context_scope_parity.py",
+          "backend/tests/test_intelligence_engine.py"
+        ],
+        "source_trace": "docs/delivery/eco-002-routing-latency-baseline.md",
+        "scope": "Restore the opt-in stage instrumentation on the current IntelligenceRouter.route (16 existing awaits, four sync gates, route_total), fixed labels, shared ECO-003 timing helper, no order or authority change. Offline identity-free sample report p50/p95 only when enough valid samples, no live baseline or parallelization.",
+        "local_cases_passed": 10,
+        "hosted_exact_head_verified": false,
+        "measured_runtime_baseline": null,
         "finding_certified": false
       }
     },

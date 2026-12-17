@@ -94,7 +94,7 @@ class PgClient:
         return SqlRpc(self.sock, self.port, name, args)
 
 
-def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker: str, *, lineage=False, local_executor=None, check_result=None, write_params=None, settings_override=None):
+def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker: str, *, lineage=False, local_executor=None, check_result=None, write_params=None, settings_override=None, run_status="running"):
     from app.services import tool_service
     from app.workers.workflow_worker import process_workflow_run_job
     from app.workers.workflow_queue import WorkflowRunJob
@@ -107,7 +107,9 @@ def child_worker(sock: str, port: str, receiver_origin: str, stage: str, marker:
         private_connector_runtime_enabled=False, nexus_durable_core_handoff_enabled=lineage,
     )
     run = {
-        "id": RUN, "status": "running", "triggered_by": "actor",
+        # Fixture caller may bind this snapshot to its actual disposable run
+        # row. Other interrupted-worker probes retain their running default.
+        "id": RUN, "status": run_status, "triggered_by": "actor",
         "definition_snapshot": {"steps": []},
         "parameters": {} if lineage else {"_autonomous_run": True},
         "environment": "acceptance",

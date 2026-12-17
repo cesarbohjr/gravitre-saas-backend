@@ -18,6 +18,7 @@ Nothing here certifies a live provider.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -188,12 +189,36 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             handled.append(_truncate_output_snapshot(_attach_step_verification(context, ACTION, params, result, snapshot)))
 
         def run_worker():
+            # The synthetic worker's readback must reflect the actual run row.
+            # A terminal redelivery is not an in-flight receipt replay.
+            run_status, = db.execute("SELECT status FROM workflow_runs WHERE id=%s AND org_id=%s",
+                                     (RUN, ORG)).fetchone()
             try:
                 return worker.child_worker(pg.host, pg.port, "", "lineage", "", lineage=True,
                                            local_executor=freshservice, write_params=dict(WRITE),
-                                           check_result=handler_snapshot)
+                                           check_result=handler_snapshot, run_status=run_status)
             except AssertionError:
                 return None  # the handler saw an unsuccessful write; the ledger says why
+
+        @contextmanager
+        def in_flight_receipt_probe(terminal_status):
+            """Only the disposable fixture recreates the interrupted engine boundary.
+
+            The existing SQL staging gate requires running/approved. Preserve
+            the original terminal disposition and independently recorded approval
+            before/after the separate in-flight receipt replay test.
+            """
+            assert terminal_status in {"completed", "failed"}
+            restored = db.execute(
+                "UPDATE workflow_runs SET status='running' WHERE id=%s AND org_id=%s "
+                "AND status=%s AND approval_status='approved' RETURNING id::text",
+                (RUN, ORG, terminal_status),
+            ).fetchone()
+            assert restored == (RUN,)
+            try:
+                yield
+            finally:
+                _persist_substituted_execution_status(db, ORG, RUN, terminal_status)
 
         noop = lambda *_a, **_k: None  # noqa: E731
         for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started",
@@ -265,12 +290,8 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             assert approved.json()["status"] == "failed" and status == "uncertain"
             # Restart: a fresh worker on the same durable ledger must not write again.
             db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")
-            # The substitute worker represents an in-flight attempt; mirror the
-            # pre-terminal state only within this explicit recovery probe.
-            assert db.execute("UPDATE workflow_runs SET status='running' WHERE id=%s AND org_id=%s "
-                              "AND status='failed' AND approval_status='approved' RETURNING id", (RUN, ORG)).fetchone()
-            assert not run_worker()
-            _persist_substituted_execution_status(db, ORG, RUN, "failed")
+            with in_flight_receipt_probe("failed"):
+                assert not run_worker()
             assert provider_writes == [RUN]
             assert ("claim_approved_autonomous_write", "blocked") in rpc_trace
             assert db.execute("SELECT count(*), min(status) FROM write_invoke_idempotency").fetchone() == (1, "uncertain")
@@ -359,9 +380,23 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             assert credited == {} and progress()["actionsAwaitingVerification"] == 1
         ids = verified_ids()
 
-        # Replay and restart: a fresh worker replays the receipt without a second provider write,
-        # and re-recording and re-measuring keep the same receipt, the same results and the same credit.
+        # A redelivered terminal run must be acknowledged without entering the
+        # handler, staging an RPC or touching the provider. Test that separately
+        # from a worker interrupted before the run's terminal status persisted.
+        terminal_status = approved.json()["status"]
+        assert db.execute("SELECT status, approval_status FROM workflow_runs WHERE id=%s AND org_id=%s",
+                          (RUN, ORG)).fetchone() == (terminal_status, "approved")
+        terminal_trace, terminal_handled = list(rpc_trace), list(handled)
         assert run_worker()
+        assert rpc_trace == terminal_trace and handled == terminal_handled
+        assert provider_writes == [RUN]
+
+        # An in-flight replay reaches the real receipt fence, but does not
+        # repeat the write. Then restore the canonical terminal state.
+        with in_flight_receipt_probe(terminal_status):
+            assert run_worker()
+        assert db.execute("SELECT status, approval_status FROM workflow_runs WHERE id=%s AND org_id=%s",
+                          (RUN, ORG)).fetchone() == (terminal_status, "approved")
         assert provider_writes == [RUN]
         assert rpc_trace.count(("claim_approved_autonomous_write", "replay")) == 1
         assert db.execute("SELECT id::text, status FROM write_invoke_idempotency").fetchall() == [(receipt_id, "completed")]

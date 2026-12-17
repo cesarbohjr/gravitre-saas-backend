@@ -82,7 +82,8 @@ jobs:
               'test_confirmed_turn_cancels_a_non_adoptable_run_immediately',
               'test_strict_rejection_records_the_delta',
               'test_turn_after_a_barge_in_is_answered',
-              'test_zero_played_is_never_audible_even_with_a_short_timed_word',
+              'test_zero_played_is_never_audible_even_with_a_short_timed_word[True]',
+              'test_zero_played_is_never_audible_even_with_a_short_timed_word[False]',
           }
           assert required.issubset({c.get('name') for c in cases})
           with open(sys.argv[2],'w') as f:

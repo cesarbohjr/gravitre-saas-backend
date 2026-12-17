@@ -130,7 +130,7 @@ def test_regression_file_presence_is_not_test_execution_or_closure(data):
 def test_reconciled_development_candidates_remain_present(data):
     original, ledger = data
     outcome = evaluate(ROOT, original=original, register=ledger)
-    assert {"ECO-004", "ECO-006", "DEC-009", "DEC-010"}.isdisjoint(
+    assert {"ECO-002", "ECO-004", "ECO-006", "DEC-009", "DEC-010"}.isdisjoint(
         outcome["missing_regression_candidates"]
     )
     assert outcome["closure_count"] == 0
