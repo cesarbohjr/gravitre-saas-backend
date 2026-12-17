@@ -156,6 +156,44 @@ def target_gate_selector(detail, expected_value):
     return {"gateId":packet["gateId"],"evidenceFingerprint":packet["evidenceFingerprint"]}
 
 
+def verify_unstarted_alternatives(client, *, org, objective, run, original, confirmation):
+    """Check durable terminal, no-decision, no-effect proof for every sibling in this fixture."""
+    key = "objective_unstarted_supersession"
+    siblings = (client.table("workflow_runs").select("id,status,approval_status,parameters")
+        .eq("org_id", org).eq("environment_id", original["environment"])
+        .eq("parameters->play->>objective_id", objective).limit(101).execute().data or [])
+    other = [row for row in siblings if row.get("id") != run]
+    if not 0 < len(other) < 100 or len(siblings) != len(other)+1:
+        return False
+    for row in other:
+        rid = row["id"]
+        params = row.get("parameters") or {}
+        marker = params.get(key) or {}
+        play = params.get("play") or {}
+        if (row.get("status") != "cancelled" or row.get("approval_status") != "pending_approval"
+                or params.get("terminal_outcome_version") != 2 or marker.get("version") != 1
+                or marker.get("originRunId") != run or marker.get("objectiveId") != objective
+                or marker.get("environmentId") != original["environment"]
+                or marker.get("parentRevisionId") != original["id"] or marker.get("runId") != rid
+                or marker.get("originVerifiedResultId") != confirmation.get("originVerifiedResultId")
+                or marker.get("playRunId") != play.get("run_id") or marker.get("executionAuthorized") is not False
+                or marker.get("providerEffect") is not False):
+            return False
+        approvals = (client.table("run_approvals").select("run_id").eq("org_id",org).eq("run_id",rid).limit(1).execute().data or [])
+        receipts = (client.table("write_invoke_idempotency").select("authority_run_id")
+                    .eq("org_id",org).eq("authority_run_id",rid).limit(1).execute().data or [])
+        steps = (client.table("workflow_steps").select("status,started_at,completed_at")
+                 .eq("org_id",org).eq("run_id",rid).limit(501).execute().data or [])
+        audit = (client.table("audit_events").select("metadata").eq("org_id",org)
+                 .eq("resource_type","workflow_run").eq("resource_id",rid)
+                 .eq("action","objective.unstarted_alternative_superseded").limit(2).execute().data or [])
+        if (approvals or receipts or not 0 < len(steps)<501
+                or any(s.get("status")!="pending" or s.get("started_at") or s.get("completed_at") for s in steps)
+                or len(audit)!=1 or audit[0].get("metadata")!=marker):
+            return False
+    return True
+
+
 def exercise_adaptation(client, *, org, objective, run, record, original, confirmed, confirmed_replay,
                         early_plan, verified, rows, fixture_state, tick, anchor, ticks):
     """Continue the original signed-in action through a declared later source loss
@@ -181,8 +219,11 @@ def exercise_adaptation(client, *, org, objective, run, record, original, confir
             terminal_replay=confirmed, verified=[], measurement={})
         diagnostic["checks"]["target_confirmation_settled_once"] = False
         diagnostic["checks"]["source_loss_and_no_extra_writes"] = False
+        diagnostic["checks"]["unstarted_alternatives_retired_without_effect"] = False
         diagnostic["passed"] = False
         return diagnostic
+    alternatives = verify_unstarted_alternatives(client, org=org, objective=objective, run=run,
+        original=original, confirmation=receipt)
     start = datetime.fromisoformat(target["window"]["start"]).replace(tzinfo=timezone.utc)
     clock = start + timedelta(hours=12)
     final_clock = datetime.fromisoformat(target["window"]["end"]).replace(tzinfo=timezone.utc) + timedelta(days=1,hours=1)
@@ -224,6 +265,7 @@ def exercise_adaptation(client, *, org, objective, run, record, original, confir
         and final["writes"]==snapshot["writes"] and len(ticks)==count+4 and all(ticks[count:]))
     observed = observe_adaptation(client,org=org,objective=objective,run=run,before=confirmed,successor=successor,
         repeated=repeated,terminal=terminal,terminal_replay=terminal_replay,verified=losses,measurement={})
-    observed["checks"].update(target_confirmation_settled_once=settlement,source_loss_and_no_extra_writes=source_confirmed)
+    observed["checks"].update(target_confirmation_settled_once=settlement,source_loss_and_no_extra_writes=source_confirmed,
+        unstarted_alternatives_retired_without_effect=alternatives)
     observed["passed"] = all(observed["checks"].values())
     return observed

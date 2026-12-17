@@ -355,6 +355,7 @@ _OUTCOME_PROOF_KEYS = (
     "requires_outcome_verification",
     "verification_status",
     "execution_lifecycle",
+    "objective_unstarted_supersession",
 )
 
 def _apply_committed_outcome(event: ExecutionOutcomeEvent, result: dict[str, Any], proof_keys: tuple[str, ...]) -> None:

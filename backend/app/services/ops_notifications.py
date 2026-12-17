@@ -148,6 +148,7 @@ def _pending_requests(client: Any, org_id: str, *, now: datetime | None = None) 
         .select("id, created_at, definition_snapshot")
         .eq("org_id", org_id)
         .eq("approval_status", "pending_approval")
+        .eq("status", "pending_approval")
         .order("created_at"),
         cutoff,
         "created_at",

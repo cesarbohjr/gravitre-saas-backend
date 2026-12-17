@@ -36,7 +36,7 @@ measurement=booleans(m,("product_ticks_completed","no_early_credit","expected_op
  "no_duplicate_credit","no_won_credit","no_provider_writes"))
 adaptation=booleans(a.get("checks") or {},("same_scope","persisted_below_target_replan","approach_changed",
  "replay_preserved_revision","terminal_verdict_against_target","one_scoped_shadow_candidate","later_saved_plan_references_candidate",
- "target_confirmation_settled_once","source_loss_and_no_extra_writes"))
+ "target_confirmation_settled_once","source_loss_and_no_extra_writes","unstarted_alternatives_retired_without_effect"))
 raw_diagnostics = a.get("diagnostics") or {}
 adaptation_diagnostics = {k: raw_diagnostics.get(k) for k in (
     "numeric_target_present","definition_confirmed","target_confirmation_required","target_confirmation_present",

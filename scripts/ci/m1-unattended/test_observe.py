@@ -127,3 +127,28 @@ class SettlementTraceTests(unittest.TestCase):
         self.assertNotIn("sensitive",result)
         self.assertNotIn(org,result)
         self.assertNotIn(origin,result)
+
+class SupersessionEvidenceTests(unittest.TestCase):
+    def test_unstarted_alternative_requires_audit_and_no_effect_or_vote(self):
+        from observe import verify_unstarted_alternatives
+        org, objective, run, sibling, play, revision, env, result = map(str, range(8))
+        marker = {"version":1, "objectiveId":objective, "environmentId":env,
+                  "parentRevisionId":revision, "originRunId":run, "originVerifiedResultId":result,
+                  "runId":sibling, "playRunId":play, "providerEffect":False, "executionAuthorized":False}
+        tables = {"workflow_runs":[{"id":run}, {"id":sibling,"status":"cancelled","approval_status":"pending_approval",
+                   "parameters":{"play":{"run_id":play},"terminal_outcome_version":2,
+                                 "objective_unstarted_supersession":marker}}],
+                  "run_approvals":[], "write_invoke_idempotency":[],
+                  "workflow_steps":[{"status":"pending","started_at":None,"completed_at":None}],
+                  "audit_events":[{"metadata":marker}]}
+        def observe():
+            return verify_unstarted_alternatives(SimpleNamespace(table=lambda t:Query(tables[t])),
+                org=org, objective=objective, run=run, original={"environment":env,"id":revision},
+                confirmation={"originVerifiedResultId":result})
+        self.assertTrue(observe())
+        for table in ("run_approvals", "write_invoke_idempotency"):
+            tables[table].append({"unexpected":"evidence"})
+            self.assertFalse(observe())
+            tables[table].clear()
+        tables["audit_events"].clear()
+        self.assertFalse(observe())

@@ -3031,14 +3031,20 @@ async def approve_run(
             client, org_id, run, current_user["user_id"], has_capability=has_capability)
         if reason is not None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=objective_review.denied_detail(reason))
-    insert_run_approval(
-        client=client,
-        run_id=run_id_str,
-        org_id=org_id,
-        approver_id=current_user["user_id"],
-        status="approved",
-        comment=body.comment,
-    )
+    try:
+        insert_run_approval(
+            client=client,
+            run_id=run_id_str,
+            org_id=org_id,
+            approver_id=current_user["user_id"],
+            status="approved",
+            comment=body.comment,
+        )
+    except Exception as exc:
+        if (getattr(exc, "code", None) == "23514"
+                and getattr(exc, "message", None) == "Objective approval proposal superseded or scope changed"):
+            raise HTTPException(status_code=409, detail="Objective approval proposal superseded or scope changed") from exc
+        raise
     emit_execute_approval_recorded(client, org_id, current_user["user_id"], run_id_str, "approved")
     from app.services.approval_record_service import finalize_contract_approval
 
@@ -3271,14 +3277,20 @@ async def reject_run(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=capability_denied_detail("approve_writes"),
         )
-    insert_run_approval(
-        client=client,
-        run_id=run_id_str,
-        org_id=org_id,
-        approver_id=current_user["user_id"],
-        status="rejected",
-        comment=body.comment,
-    )
+    try:
+        insert_run_approval(
+            client=client,
+            run_id=run_id_str,
+            org_id=org_id,
+            approver_id=current_user["user_id"],
+            status="rejected",
+            comment=body.comment,
+        )
+    except Exception as exc:
+        if (getattr(exc, "code", None) == "23514"
+                and getattr(exc, "message", None) == "Objective approval proposal superseded or scope changed"):
+            raise HTTPException(status_code=409, detail="Objective approval proposal superseded or scope changed") from exc
+        raise
     from app.services.approval_record_service import finalize_contract_approval
 
     finalize_contract_approval(

@@ -228,9 +228,18 @@ def test_escalation_notifies_admins_once():
                     "id": "run-1",
                     "org_id": "org-1",
                     "approval_status": "pending_approval",
+                    "status": "pending_approval",
                     "created_at": "2026-10-09T08:00:00+00:00",
                     "definition_snapshot": {"name": "Send renewals"},
-                }
+                },
+                {
+                    "id": "superseded-alternative",
+                    "org_id": "org-1",
+                    "approval_status": "pending_approval",
+                    "status": "cancelled",
+                    "created_at": "2026-10-09T08:00:00+00:00",
+                    "definition_snapshot": {"name": "Superseded proposal"},
+                },
             ],
             "approvals": [],
             "organization_members": [
@@ -280,6 +289,7 @@ def test_escalation_keeps_settings_saved_meanwhile_and_reaches_old_requests():
             "id": f"run-{i:03d}",
             "org_id": "org-1",
             "approval_status": "pending_approval",
+            "status": "pending_approval",
             "created_at": f"2026-10-0{1 + i // 100}T{i % 24:02d}:00:00+00:00",
             "definition_snapshot": {"name": f"Run {i}"},
         }
@@ -323,6 +333,7 @@ def test_more_than_500_overdue_requests_escalate_once():
             "id": f"run-{i:04d}",
             "org_id": "org-1",
             "approval_status": "pending_approval",
+            "status": "pending_approval",
             "created_at": f"2026-09-{1 + i // 100:02d}T{i % 24:02d}:{i % 60:02d}:00+00:00",
         }
         for i in range(700)
@@ -341,7 +352,7 @@ def test_more_than_500_overdue_requests_escalate_once():
         assert ops_notifications.escalate_past_due_approvals(db, "org-1", now=now) == 0
         # The next escalation forgets requests that were decided meanwhile.
         runs[0]["approval_status"] = "approved"
-        runs.append({"id": "run-new", "org_id": "org-1", "approval_status": "pending_approval", "created_at": "2026-10-09T09:00:00+00:00"})
+        runs.append({"id": "run-new", "org_id": "org-1", "approval_status": "pending_approval", "status": "pending_approval", "created_at": "2026-10-09T09:00:00+00:00"})
         assert ops_notifications.escalate_past_due_approvals(db, "org-1", now=now) == 1
     escalated = db.tables["organizations"][0]["settings"]["opsNotifications"]["escalated"]
     assert "run-0000" not in escalated and "run-0699" in escalated and "run-new" in escalated

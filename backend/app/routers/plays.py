@@ -647,6 +647,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         if prior is not None:
             return replay(prior)
 
+    researched = None
     if body.objective_id:
         from app.services.objective_research_confirmation import execution_blocker, valid_id
         from app.services.objective_capability_composer import load_objective
@@ -804,7 +805,8 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
             blocker = prior_play_blocker(
                 history_for_objective(client, org=org_id, objective=objective_claim.objective_id),
                 org=org_id, objective=objective_claim.objective_id, workspace=objective_claim.environment_id,
-                play_key=play.key)
+                play_key=play.key,
+                confirmation=((researched or {}).get("success_metrics") or {}).get("contract", {}).get("targetConfirmation"))
             if blocker:
                 # A same-revision concurrent winner may have arrived after the initial replay check.
                 prior = existing_objective_claim(client, objective_claim, play_key=play.key)
