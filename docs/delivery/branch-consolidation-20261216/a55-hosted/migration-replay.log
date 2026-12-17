@@ -1,0 +1,21 @@
+source a55ac2c0460bebe87b9b4e3c9a47e3b37b6d854d tree 78d347e5c72abb617823fadd5079dcb5292224d3
+/tmp/msp-qualification.RskNP2/cli.tar.gz: OK
+A new version of Supabase CLI is available: v3.6.0 (currently installed v2.121.0)
+We recommend updating regularly for new features and bug fixes: https://supabase.com/docs/guides/cli/getting-started#updating-the-supabase-cli
+
+[notice] A new release of pip is available: 25.0.1 -> 26.3.1
+[notice] To update, run: /tmp/msp-qualification.RskNP2/venv/bin/python -m pip install --upgrade pip
+A new version of Supabase CLI is available: v3.6.0 (currently installed v2.121.0)
+We recommend updating regularly for new features and bug fixes: https://supabase.com/docs/guides/cli/getting-started#updating-the-supabase-cli
+Auth image prefetch: cached
+Starting disposable issuer and database
+Applying repository migrations to local database
+PostgreSQL major=17 source=46 installed=46 missing=0 extra=0 source_duplicates=0 ledger_duplicates=0
+Bootstrap prerequisite applied: boundary=20260703170000
+Bootstrap prerequisite applied: boundary=20260705050000
+Bootstrap prerequisite applied: boundary=20260719180000
+Bootstrap prerequisite applied: boundary=20260805221000
+Bootstrap prerequisite applied: boundary=20260811175745
+Local pending migration replay completed
+PostgreSQL major=17 source=359 installed=359 missing=0 extra=0 source_duplicates=0 ledger_duplicates=0
+Bootstrap verified; disposable stack handed to the caller
