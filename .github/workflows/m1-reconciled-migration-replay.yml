@@ -14,12 +14,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      M1_CANDIDATE: bf814825c136be85072b31c2d99e414f64db644f
-      M1_TREE: c7d0dcc87418045aa260685ce27f4543ce51bb5f
+      M1_CANDIDATE: 3c1ce02e9bcb9338a2dc9a89160ac11fc3620951
+      M1_TREE: ca212f5c8181b4cdec17c1b030eb3ee793840183
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: bf814825c136be85072b31c2d99e414f64db644f
+          ref: 3c1ce02e9bcb9338a2dc9a89160ac11fc3620951
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -39,7 +39,7 @@ jobs:
           git rev-parse HEAD^{tree} > migration-evidence/tree.txt
           git ls-tree -r HEAD -- supabase/migrations > migration-evidence/migration-inventory.txt
           git ls-tree --name-only HEAD -- supabase/migrations/ > migration-evidence/active-migration-inventory.txt
-          test "$(grep -c '\.sql$' migration-evidence/active-migration-inventory.txt)" = 357
+          test "$(grep -c '\.sql$' migration-evidence/active-migration-inventory.txt)" = 359
           state="$RUNNER_TEMP/m1-replay-handoff"
           cleanup() {
             if [[ -s "$state" ]]; then
@@ -57,11 +57,11 @@ jobs:
             MSP_BOOTSTRAP_ONLY=1 MSP_BOOTSTRAP_STATE="$state" \
             bash scripts/ci/qualify-msp-first-client.sh 2>&1 | tee migration-evidence/replay.log
           test -s "$state"
-          grep -Fx 'PostgreSQL major=17 source=357 installed=357 missing=0 extra=0 source_duplicates=0 ledger_duplicates=0' migration-evidence/replay.log
+          grep -Fx 'PostgreSQL major=17 source=359 installed=359 missing=0 extra=0 source_duplicates=0 ledger_duplicates=0' migration-evidence/replay.log
           grep -Fx 'Bootstrap verified; disposable stack handed to the caller' migration-evidence/replay.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: m1-reconciled-b44befe-migration-replay
+          name: m1-reconciled-3c1ce02-migration-replay
           path: migration-evidence
           if-no-files-found: error
