@@ -58,3 +58,80 @@ class S1ReducerTests(unittest.TestCase):
                    {"readback": {"selftest_switches": None}}, {"readback": {"recovery": {"scenario": "restart"}}}):
             with self.subTest(kw=kw):
                 self.assertFalse(self.reduce(**kw)["scenario_pass"])
+
+
+class StackIdentityTests(unittest.TestCase):
+    """Actual command construction and strict result parsing; no Docker or DB in this unit suite."""
+    def probe(self, *, responses=None, override=None, config=None, artifact="m1-unattended-crash"):
+        import os
+        import subprocess
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        fn = runpy.run_path(str(Path(__file__).with_name("m1-isolated-evidence.py")))["stack_identity"]
+        identity = "c"*64
+        environment = {"RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_REF": "refs/heads/development",
+                       "GITHUB_SHA": SHA, "GITHUB_RUN_ID": "123456", "GITHUB_RUN_ATTEMPT": "2"}
+        environment.update(override or {})
+        data = {"API_URL": "http://127.0.0.1:54321", "DB_URL": "postgresql://local@127.0.0.1:54322/postgres"}
+        data.update(config or {})
+        values = responses if responses is not None else [identity+" true", "7546827486428201045", identity+" true"]
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "config.json"
+            path.write_text(json.dumps(data))
+            output = io.StringIO()
+            with patch.dict(os.environ, environment, clear=True), patch.object(
+                subprocess, "run", side_effect=[x if isinstance(x, Exception) else SimpleNamespace(stdout=x+"\n") for x in values]
+            ) as mocked, contextlib.redirect_stdout(output):
+                fn(path, SHA, TREE, artifact)
+            return json.loads(output.getvalue()), mocked.call_args_list
+
+    def test_actual_read_only_inspection_and_redaction(self):
+        row, calls = self.probe()
+        self.assertEqual(row["schema"], 1)
+        self.assertEqual(row["candidate"], SHA)
+        self.assertEqual(row["tree"], TREE)
+        self.assertEqual(row["run_id"], "123456")
+        self.assertEqual(row["attempt"], 2)
+        self.assertEqual(row["artifact"], "m1-unattended-crash")
+        self.assertNotEqual(row["container_digest"], "c"*64)
+        self.assertNotIn("7546827486428201045", json.dumps(row))
+        self.assertNotEqual(row["cluster_digest"], row["container_digest"])
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0].args[0], calls[2].args[0])
+        self.assertEqual(calls[1].args[0][:5], ["docker","exec","-e","PGOPTIONS=-cdefault_transaction_read_only=on","c"*64])
+        self.assertEqual(calls[1].args[0][-1], "SELECT system_identifier::text FROM pg_control_system()")
+        self.assertTrue(all(c.kwargs["check"] and c.kwargs["capture_output"] and c.kwargs["timeout"] == 20 for c in calls))
+
+    def test_stability_and_independent_identity(self):
+        first, _ = self.probe()
+        again, _ = self.probe()
+        self.assertEqual(first, again)
+        new_container, _ = self.probe(responses=["d"*64+" true", "7546827486428201045", "d"*64+" true"])
+        self.assertNotEqual(first["container_digest"], new_container["container_digest"])
+        self.assertEqual(first["cluster_digest"], new_container["cluster_digest"])
+        new_cluster, _ = self.probe(responses=["c"*64+" true", "7546827486428201046", "c"*64+" true"])
+        self.assertNotEqual(first["cluster_digest"], new_cluster["cluster_digest"])
+
+    def test_refuses_non_hosted_or_nondisposable_context(self):
+        for override in ({"RUNNER_ENVIRONMENT":"self-hosted"}, {"GITHUB_REF":"refs/heads/main"},
+                         {"GITHUB_SHA":"e"*40}, {"GITHUB_RUN_ID":""}, {"GITHUB_RUN_ATTEMPT":"0"}):
+            with self.subTest(override=override), self.assertRaises(SystemExit):
+                self.probe(override=override, responses=[])
+        with self.assertRaises(SystemExit):
+            self.probe(config={"API_URL":"https://example.invalid"}, responses=[])
+        with self.assertRaises(SystemExit):
+            self.probe(artifact="unregistered", responses=[])
+
+    def test_refuses_container_not_running_replaced_or_invalid_cluster(self):
+        import subprocess
+        for responses in (
+            ["c"*64+" false"],
+            ["invalid true"],
+            ["c"*64+" true", "0"],
+            ["c"*64+" true", "18446744073709551616"],
+            ["c"*64+" true", "123\n456"],
+            ["c"*64+" true", "7546827486428201045", "d"*64+" true"],
+            [subprocess.CalledProcessError(1, "docker")],
+        ):
+            with self.subTest(responses=responses), self.assertRaises(SystemExit):
+                self.probe(responses=responses)

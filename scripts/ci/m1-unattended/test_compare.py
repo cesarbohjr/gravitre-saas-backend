@@ -21,19 +21,31 @@ NAMES = ("m1-unattended-approve", "m1-unattended-crash",
 
 class PairTests(unittest.TestCase):
     def setup(self, root):
-        for name in NAMES:
+        for index, name in enumerate(NAMES):
             directory = root / name
             directory.mkdir()
             (directory / "actions-run-id.txt").write_text("123456\n")
             (directory / "actions-run-attempt.txt").write_text("1\n")
             (directory / "migration-tree.txt").write_text(f"040000 tree {MIGRATION}\tsupabase/migrations\n")
             (directory / "migration-inventory.txt").write_bytes(INVENTORY)
+            (directory / "stack-proof.json").write_text(json.dumps({
+                "schema": 1, "candidate": COMMIT, "tree": TREE, "artifact": name,
+                "run_id": "123456", "attempt": 1,
+                "container_digest": hashlib.sha256(f"test container {index}".encode()).hexdigest(),
+                "cluster_digest": hashlib.sha256(f"test cluster {index}".encode()).hexdigest()}))
+            (directory / "stack-proof-start.json").write_bytes((directory / "stack-proof.json").read_bytes())
+
             if name == "m1-unattended-reject":
                 result = dict(checkout=COMMIT, tree=TREE, arm="reject", rejection_pass=True)
             elif name.startswith("m1-unattended-"):
                 result = dict(checkout=COMMIT, tree=TREE, arm=name.removeprefix("m1-unattended-"),
                               mechanics_pass=True, adaptive_observed=True, terminal_status="completed",
                               terminal_reason_digest="d"*64)
+                result["exact_create_capture"] = {k: True for k in (
+                    "one_exact_create_seal", "durable_approved_gate", "receipt_fingerprint_matches_seal",
+                    "one_correlated_provider_post", "full_provider_body_matches_approval",
+                    "approval_and_dispatch_precede_provider_post")}
+                result["guards"] = {"exact_sealed_create": True}
             else:
                 result = dict(candidate=COMMIT, tree=TREE, scenario=name.removeprefix("m1-signed-in-"),
                               migration_tree=MIGRATION, migration_inventory_sha256=HASH,
@@ -71,6 +83,8 @@ class PairTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(result["registered_journeys_same_pin"])
         self.assertTrue(result["registered_rejection_same_pin"])
+        self.assertTrue(result["distinct_disposable_stacks"])
+        self.assertTrue(all(result["disposable_stack_proof_checks"].values()))
         for field in ("same_engine_certified", "gate3_certified", "m1_certified"):
             self.assertFalse(result[field])
 
@@ -174,3 +188,74 @@ class PairTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertFalse(result["actions_run_exact"])
             self.assertFalse(result["registered_oracle_complete_same_pin"])
+
+    def test_stack_proof_missing_malformed_or_wrong_pin_refused(self):
+        for name in NAMES:
+            code, result = self.run_case(lambda root: (root / name / "stack-proof.json").unlink())
+            self.assertEqual(code, 1)
+            self.assertFalse(result["distinct_disposable_stacks"])
+            self.assertFalse(result["disposable_stack_proof_checks"][name])
+        for field, value in (
+            ("schema", True), ("candidate", "e"*40), ("tree", "e"*40),
+            ("artifact", NAMES[0]), ("run_id", "123457"), ("attempt", 2),
+            ("container_digest", "bad"), ("cluster_digest", None), ("extra", "untrusted"),
+        ):
+            def mutate(root):
+                file = root / NAMES[1] / "stack-proof.json"
+                proof = json.loads(file.read_text())
+                proof[field] = value
+                file.write_text(json.dumps(proof))
+                (root / NAMES[1] / "stack-proof-start.json").write_text(json.dumps(proof))
+            code, result = self.run_case(mutate)
+            self.assertEqual(code, 1)
+            self.assertFalse(result["distinct_disposable_stacks"])
+            self.assertFalse(result["registered_oracle_complete_same_pin"])
+
+    def test_distinct_container_and_database_independently_required(self):
+        for field in ("container_digest", "cluster_digest"):
+            def mutate(root):
+                source = json.loads((root / NAMES[0] / "stack-proof.json").read_text())
+                file = root / NAMES[-1] / "stack-proof.json"
+                proof = json.loads(file.read_text())
+                proof[field] = source[field]
+                file.write_text(json.dumps(proof))
+                (root / NAMES[-1] / "stack-proof-start.json").write_text(json.dumps(proof))
+            code, result = self.run_case(mutate)
+            self.assertEqual(code, 1)
+            self.assertTrue(all(result["disposable_stack_proof_checks"].values()))
+            self.assertFalse(result["distinct_disposable_stacks"])
+            self.assertFalse(result["gate3_certified"])
+
+    def test_exact_capture_cannot_be_inferred_from_mechanics_pass(self):
+        for name in NAMES[:2]:
+            for change in (
+                lambda r: r.pop("exact_create_capture"),
+                lambda r: r["exact_create_capture"].pop("full_provider_body_matches_approval"),
+                lambda r: r["exact_create_capture"].update(full_provider_body_matches_approval=1),
+                lambda r: r["exact_create_capture"].update(approval_and_dispatch_precede_provider_post=False),
+                lambda r: r["exact_create_capture"].update(extra=True),
+                lambda r: r["guards"].update(exact_sealed_create=False),
+            ):
+                def mutate(root):
+                    file = root / name / "result.json"
+                    result = json.loads(file.read_text())
+                    change(result)
+                    file.write_text(json.dumps(result))
+                code, result = self.run_case(mutate)
+                self.assertEqual(code, 1)
+                self.assertFalse(result["checks"]["both_exact_create_captures"])
+                self.assertFalse(result["gate3_certified"])
+
+    def test_start_end_evidence_required_and_must_match(self):
+        for name in NAMES:
+            code, result = self.run_case(lambda root: (root / name / "stack-proof-start.json").unlink())
+            self.assertEqual(code, 1)
+            self.assertFalse(result["disposable_stack_proof_checks"][name])
+        for field, value in (("cluster_digest", "e"*64), ("container_digest", "f"*64), ("attempt", True), ("schema", True)):
+            def mutate(root):
+                path = root / NAMES[1] / "stack-proof-start.json"
+                row = json.loads(path.read_text()); row[field] = value
+                path.write_text(json.dumps(row))
+            code, result = self.run_case(mutate)
+            self.assertEqual(code, 1)
+            self.assertFalse(result["distinct_disposable_stacks"])

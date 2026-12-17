@@ -49,7 +49,13 @@ def observe_exact_create(client, *, org, run, preview, seals, receipts, fingerpr
         return [r for r in rows if epoch(r.get("at")) is not None and since is not None and epoch(r.get("at")) >= since]
 
     writes = since_submission(capture.get("writes") or [])
-    requests = [r for r in since_submission(capture.get("requests") or []) if r.get("kind") == "write"]
+    # Match the original update oracle's capture boundary: a refused/unknown
+    # mutating attempt is not a second committed effect, but it still violates
+    # the one exact outbound request proof. Legitimate POST searches are reads.
+    requests = [r for r in since_submission(capture.get("requests") or [])
+                if r.get("kind") == "write" or (
+                    r.get("kind") in ("unknown", "rate_limited", "auth")
+                    and r.get("method") in ("POST", "PATCH", "PUT", "DELETE"))]
     write = writes[0] if len(writes) == 1 else {}
     request = requests[0] if len(requests) == 1 else {}
     mutation_at, request_at = epoch(write.get("at")), epoch(request.get("at"))

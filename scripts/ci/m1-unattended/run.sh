@@ -15,6 +15,8 @@ trap record_early_failure EXIT
 test "${RUNNER_ENVIRONMENT:?}" = github-hosted
 test "${GITHUB_REF:?}" = refs/heads/development
 test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
+arm="${UNATTENDED_ARM:?}"
+[[ "$arm" == approve || "$arm" == crash || "$arm" == reject ]]
 work=$PWD
 candidate="$work/candidate"
 bootstrap="$work/bootstrap"
@@ -105,6 +107,9 @@ PY_LEDGER
 # Only emit the candidate migration evidence after byte and journal checks succeeded.
 git ls-tree HEAD -- supabase/migrations >"$out/migration-tree.txt"
 git ls-tree HEAD -- supabase/migrations/ | grep -E '\.sql$' >"$out/migration-inventory.txt"
+# Observe the actual migrated, local disposable DB before any journey runs.
+python "$work/scripts/ci/m1-isolated-evidence.py" stack-identity "$stack/config/local.json" \
+    "$M1_CANDIDATE" "$M1_TREE" "m1-unattended-$arm" >"$scratch/stack-identity-start.json"
 
 phase=prepare_fixture
 echo 'Installing candidate backend requirements before isolation'
@@ -247,8 +252,6 @@ start=$(denied_count)
 ) >"$scratch/private-seed.log" 2>&1
 after_seed_dns=$(dns_count)
 phase=run_driver
-arm="${UNATTENDED_ARM:?}"
-[[ "$arm" == approve || "$arm" == crash || "$arm" == reject ]]
 status=0
 (
     cd "$scratch/src/backend"
@@ -266,6 +269,12 @@ end_dns=$(dns_count)
 test "$end" -ge "$start"
 test "$end_dns" -ge "$after_seed_dns"
 kill -0 "$proxy_pid"
+# Bind the completed journey to the same actual local DB container and cluster.
+python "$work/scripts/ci/m1-isolated-evidence.py" stack-identity "$stack/config/local.json" \
+    "$M1_CANDIDATE" "$M1_TREE" "m1-unattended-$arm" >"$scratch/stack-identity-end.json"
+cmp -s "$scratch/stack-identity-start.json" "$scratch/stack-identity-end.json"
+install -m 644 "$scratch/stack-identity-start.json" "$out/stack-proof-start.json"
+install -m 644 "$scratch/stack-identity-end.json" "$out/stack-proof.json"
 phase=reduce_unattended
 if [[ ! -s "$scratch/home/case-P-$arm.json" ]]; then
     "$scratch/venv/bin/python" -I "$scratch/m1-s2-evidence.py" driver-diagnostic \

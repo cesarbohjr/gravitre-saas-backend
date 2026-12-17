@@ -359,3 +359,13 @@ class ExactCreateTests(unittest.TestCase):
                     self.assertFalse(reduce())
             evidence["positive_arm"].pop("exact_create_capture")
             self.assertFalse(reduce())
+
+    def test_refuses_extra_failed_mutating_attempts_but_not_post_reads(self):
+        for kind in ("unknown", "rate_limited", "auth"):
+            for method in ("POST", "PATCH", "PUT", "DELETE"):
+                with self.subTest(kind=kind, method=method):
+                    check = self.observe(lambda a, r: a["capture"]["requests"].append(
+                        {"at": 3.5, "kind": kind, "method": method, "status": 403}))
+                    self.assertFalse(check["one_correlated_provider_post"])
+        self.assertTrue(self.observe(lambda a, r: a["capture"]["requests"].append(
+            {"at": 3.5, "kind": "read", "method": "POST", "status": 200}))["one_correlated_provider_post"])

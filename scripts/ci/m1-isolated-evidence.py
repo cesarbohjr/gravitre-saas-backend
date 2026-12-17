@@ -1,5 +1,7 @@
 """Validate M1 runner pins and emit a minimal allowlisted evidence receipt."""
 import json
+import hashlib
+import subprocess
 import os
 from pathlib import Path
 import re
@@ -44,6 +46,58 @@ def check_local(path):
             or db.query or db.fragment):
         raise SystemExit("Refusing non-disposable Supabase endpoints")
     return config
+
+
+def stack_identity(config_path, sha, tree, artifact):
+    """Read the actual disposable DB container and cluster, not a generated run label.
+
+    Called on the hosted runner after exact migration replay and again after
+    the journey. Export domain-separated digests only; never raw IDs, secrets,
+    URLs, container environment or provider data.
+    """
+    check_local(config_path)
+    run = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    allowed = {"m1-unattended-approve", "m1-unattended-crash", "m1-unattended-reject",
+               "m1-signed-in-clean", "m1-signed-in-restart_reinstall"}
+    if (os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+            or os.environ.get("GITHUB_REF") != "refs/heads/development"
+            or os.environ.get("GITHUB_SHA") != sha
+            or not SHA.fullmatch(sha) or not SHA.fullmatch(tree)
+            or artifact not in allowed
+            or not re.fullmatch(r"[1-9][0-9]{0,19}", run)
+            or not re.fullmatch(r"[1-9][0-9]{0,9}", attempt)):
+        raise SystemExit("Invalid registered disposable stack identity context")
+
+    def read(command):
+        # Do not include subprocess stderr or arguments in exported evidence.
+        try:
+            return subprocess.run(command, check=True, capture_output=True, text=True, timeout=20).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            raise SystemExit("Disposable stack identity read failed") from None
+
+    raw = read(["docker", "inspect", "--type=container", "--format", "{{.Id}} {{.State.Running}}",
+                "supabase_db_stack"])
+    match = re.fullmatch(r"([0-9a-f]{64}) true", raw)
+    if not match:
+        raise SystemExit("Expected exactly one running disposable DB container")
+    container = match.group(1)
+    # Execute on the inspected container ID, not on a name that could be
+    # rebound between inspection and the read. No writes or managed endpoints.
+    cluster = read(["docker", "exec", "-e", "PGOPTIONS=-cdefault_transaction_read_only=on", container,
+                    "psql", "-XqAtw", "-h", "/var/run/postgresql", "-U", "postgres", "-d", "postgres",
+                    "-v", "ON_ERROR_STOP=1", "-c", "SELECT system_identifier::text FROM pg_control_system()"])
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", cluster) or int(cluster) >= 2**64:
+        raise SystemExit("Invalid disposable database system identifier")
+    if read(["docker", "inspect", "--type=container", "--format", "{{.Id}} {{.State.Running}}",
+             "supabase_db_stack"]) != raw:
+        raise SystemExit("Disposable DB container changed during identity read")
+    def fingerprint(domain, value):
+        return hashlib.sha256((domain + ":" + value).encode("ascii")).hexdigest()
+    print(json.dumps({"schema": 1, "candidate": sha, "tree": tree, "artifact": artifact,
+                      "run_id": run, "attempt": int(attempt),
+                      "container_digest": fingerprint("m1-db-container/v1", container),
+                      "cluster_digest": fingerprint("m1-pg-system/v1", cluster)}, sort_keys=True))
 
 
 def seed_sla(config_path, backend):
@@ -124,4 +178,4 @@ def summary(root, scenario, sha, tree, code, denied, private_log=None, migration
 
 
 if __name__ == "__main__":
-    {"pin": pin, "check-local": check_local, "seed-sla": seed_sla, "summary": summary}[sys.argv[1]](*sys.argv[2:])
+    {"pin": pin, "check-local": check_local, "stack-identity": stack_identity, "seed-sla": seed_sla, "summary": summary}[sys.argv[1]](*sys.argv[2:])

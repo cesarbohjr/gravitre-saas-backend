@@ -77,6 +77,8 @@ jobs:
             m1-s2-evidence/migration-inventory.txt
             m1-s2-evidence/actions-run-id.txt
             m1-s2-evidence/actions-run-attempt.txt
+            m1-s2-evidence/stack-proof-start.json
+            m1-s2-evidence/stack-proof.json
           if-no-files-found: ignore
           retention-days: 7
 

@@ -48,12 +48,52 @@ def action_identity(name):
     return None
 
 
+def stack_proof(name, identity):
+    """Accept only a pin- and run-bound proof, observed before and after the journey."""
+    if identity is None:
+        return None
+    try:
+        proof = json.loads((root / name / "stack-proof.json").read_text())
+        initial = json.loads((root / name / "stack-proof-start.json").read_text())
+    except (OSError, ValueError):
+        return None
+    fields = {"schema", "candidate", "tree", "artifact", "run_id", "attempt",
+              "container_digest", "cluster_digest"}
+    if (not isinstance(proof, dict) or not isinstance(initial, dict) or initial != proof or set(proof) != fields
+            or type(initial.get("schema")) is not int or type(initial.get("attempt")) is not int
+            or type(proof.get("schema")) is not int or proof["schema"] != 1
+            or proof["candidate"] != commit or proof["tree"] != tree or proof["artifact"] != name
+            or proof["run_id"] != identity["run_id"] or type(proof["attempt"]) is not int
+            or proof["attempt"] != identity["attempt"]
+            or any(not isinstance(proof[key], str) or not re.fullmatch(r"[0-9a-f]{64}", proof[key])
+                   for key in ("container_digest", "cluster_digest"))
+            or proof["container_digest"] == proof["cluster_digest"]):
+        return None
+    return proof
+
+
+EXACT_CREATE_KEYS = {
+    "one_exact_create_seal", "durable_approved_gate", "receipt_fingerprint_matches_seal",
+    "one_correlated_provider_post", "full_provider_body_matches_approval",
+    "approval_and_dispatch_precede_provider_post",
+}
+
+
+def exact_create_evidence(result):
+    proof = result.get("exact_create_capture")
+    guard = result.get("guards")
+    return (isinstance(proof, dict) and set(proof) == EXACT_CREATE_KEYS
+            and all(proof[key] is True for key in EXACT_CREATE_KEYS)
+            and isinstance(guard, dict) and guard.get("exact_sealed_create") is True)
+
+
 s2_names = ("m1-unattended-approve", "m1-unattended-crash")
 a, b = map(read, s2_names)
 checks = {
     "both_pins_exact": all(v.get("checkout") == commit and v.get("tree") == tree for v in (a, b)),
     "both_migration_inventories_exact": all(migration_matches(name) for name in s2_names),
     "distinct_arms": a.get("arm") == "approve" and b.get("arm") == "crash",
+    "both_exact_create_captures": all(exact_create_evidence(v) for v in (a, b)),
     "uninterrupted_control_mechanics": a.get("mechanics_pass") is True,
     "forced_restart_mechanics": b.get("mechanics_pass") is True,
     "same_terminal_status": a.get("terminal_status") == b.get("terminal_status") == "completed",
@@ -103,6 +143,14 @@ oracle_checks = {
 oracle_summary = {arm: oracle["summarize"](report) for arm, report in reports.items()}
 actions_runs = {name: action_identity(name) for name in (*s2_names, *s1_names, reject_name)}
 actions_run_exact = all(identity is not None for identity in actions_runs.values())
+stack_proofs = {name: stack_proof(name, identity) for name, identity in actions_runs.items()}
+stack_proof_checks = {name: proof is not None for name, proof in stack_proofs.items()}
+# A different container backed by the same cloned/reused database is not
+# sufficient evidence of separate fresh disposable clusters.
+distinct_stacks = all(stack_proof_checks.values()) and all(
+    len({proof[key] for proof in stack_proofs.values()}) == len(stack_proofs)
+    for key in ("container_digest", "cluster_digest"))
+
 same_pin = all(checks.values()) and all(s1_checks.values())
 print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.values()),
     s1_checks=s1_checks, registered_journeys_same_pin=same_pin,
@@ -111,8 +159,10 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     registered_oracle_checks=oracle_checks, registered_oracle_status_by_auto=oracle_summary,
     actions_run_exact=actions_run_exact, actions_run_evidence=actions_runs,
     registered_oracle_sub_invariants={arm: report["criteria"] if oracle_checks[arm] else {} for arm, report in reports.items()},
-    registered_oracle_complete_same_pin=same_pin and all(reject_checks.values()) and all(oracle_checks.values()) and actions_run_exact,
-    registered_original_crash_gate3_pass=same_pin and actions_run_exact and oracle_checks["crash"] and reports["crash"]["reported_gate3_pass"] is True,
-    distinct_disposable_stacks=True, same_engine_certified=False,
+    registered_oracle_complete_same_pin=same_pin and all(reject_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks,
+    registered_original_crash_gate3_pass=same_pin and actions_run_exact and distinct_stacks
+    and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values())
+    and reports["crash"]["reported_gate3_pass"] is True,
+    distinct_disposable_stacks=distinct_stacks, disposable_stack_proof_checks=stack_proof_checks, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if same_pin and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact else 1)
+sys.exit(0 if same_pin and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)

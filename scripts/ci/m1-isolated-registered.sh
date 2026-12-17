@@ -82,6 +82,9 @@ PY_LEDGER
 # A manifest is only published after the disposable database inventory is verified.
 git ls-tree HEAD -- supabase/migrations >"$out/migration-tree.txt"
 git ls-tree HEAD -- supabase/migrations/ | grep -E '\.sql$' >"$out/migration-inventory.txt"
+# Observe the actual migrated, local disposable DB before any journey runs.
+python "$work/scripts/ci/m1-isolated-evidence.py" stack-identity "$stack/config/local.json" \
+    "$M1_CANDIDATE" "$M1_TREE" "m1-signed-in-$scenario" >"$scratch/stack-identity-start.json"
 inventory_sha=$(sha256sum "$out/migration-inventory.txt" | cut -d" " -f1)
 
 phase=install_requirements
@@ -169,6 +172,12 @@ chmod 640 "$scratch/private-run.log"
 end=$(denied_count)
 test "$end" -ge "$baseline"
 denied=$((end - baseline))
+# Bind the completed journey to the same actual local DB container and cluster.
+python "$work/scripts/ci/m1-isolated-evidence.py" stack-identity "$stack/config/local.json" \
+    "$M1_CANDIDATE" "$M1_TREE" "m1-signed-in-$scenario" >"$scratch/stack-identity-end.json"
+cmp -s "$scratch/stack-identity-start.json" "$scratch/stack-identity-end.json"
+install -m 644 "$scratch/stack-identity-start.json" "$out/stack-proof-start.json"
+install -m 644 "$scratch/stack-identity-end.json" "$out/stack-proof.json"
 phase=reduce_evidence
 # Raw output and readback can contain disposable auth tokens or tenant data.
 # Copy nothing except the explicit aggregate summary produced by this reducer.
