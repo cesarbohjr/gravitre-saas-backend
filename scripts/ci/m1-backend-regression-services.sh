@@ -8,7 +8,7 @@ shard_script=$2
 shard_index=$3
 [[ ${CI:-} == true && ${APP_ENV:-} == dev && $EUID != 0 ]]
 [[ ${M1_CANDIDATE:-} =~ ^[0-9a-f]{40}$ && ${M1_TREE:-} =~ ^[0-9a-f]{40}$ ]]
-[[ $shard_index =~ ^[0-7]$ && $runner_temp == "$HOME" && -d $runner_temp ]]
+[[ $shard_index =~ ^[0-9]$ && $runner_temp == "$HOME" && -d $runner_temp ]]
 # No advertised external interface in the enclosing network namespace.
 # Even a down non-loopback interface is rejected, not silently tolerated.
 /usr/sbin/ip -j link show | "$runner_temp/m1-backend/bin/python" -c 'import json,sys; assert [link["ifname"] for link in json.load(sys.stdin)] == ["lo"]'
@@ -48,4 +48,4 @@ export DEC011_TEST_REDIS_URL=redis://127.0.0.1:6379/14
 # Queue integration uses its existing default redis://127.0.0.1:6379/15;
 # do not switch on application-wide Redis or alter unrelated runtime defaults.
 # No APP_ENV or model credentials are relaxed; all network remains loopback-only.
-"$runner_temp/m1-backend/bin/python" "$shard_script" run "$runner_temp" "$shard_index" 8
+"$runner_temp/m1-backend/bin/python" "$shard_script" run "$runner_temp" "$shard_index" 10

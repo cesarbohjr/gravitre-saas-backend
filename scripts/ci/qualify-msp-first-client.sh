@@ -492,7 +492,7 @@ sudo -u mspfixture "${offline_env[@]}" "$d/venv/bin/python" \
   tests/integration/seed_msp_test_organizations.py >"$d/seed.log" 2>&1 || seed_rc=$?
 if (( seed_rc == 0 )); then
   sudo -u mspfixture "${offline_env[@]}" "$d/venv/bin/python" \
-    -m pytest --noconftest -p no:cacheprovider --tb=no -q -rfEs \
+    -m pytest --noconftest -p no:cacheprovider -p tests.integration.msp_qualification_nodeids --tb=no -q -rfEs \
     --junitxml="$d/config/junit.xml" "${qualification_tests[@]}" >"$d/test.log" 2>&1 || rc=$?
 else
   echo "Disposable organization seeding failed (exit $seed_rc); no acceptance result"
@@ -507,13 +507,14 @@ echo "denied packets: IPv4=$denied4 IPv6=$denied6"
 # missing module, failed process or network denial rejects qualification.
 python3 - "$source_commit" "$source_tree" "$migration_tree" "$tracked" "$seed_rc" "$rc" \
   "$denied4" "$denied6" "$d/config/junit.xml" "${MSP_QUALIFICATION_EVIDENCE:-}" "${qualification_tests[@]}" <<'PYCODE'
-import json, subprocess, sys, xml.etree.ElementTree as ET
+import json, re, subprocess, sys, xml.etree.ElementTree as ET
 from pathlib import Path
 
 commit, tree, migration_tree, tracked, seed_rc, rc, denied4, denied6, junit, output, *files = sys.argv[1:]
 modules = {f[:-3].replace("/", "."): f for f in files}
 counts = {f: [0, 0] for f in files}
 cases = []
+seen_ids = set()
 unrecognized = False
 # The test directory is readable only by mspfixture; read it through sudo.
 result = subprocess.run(["sudo", "cat", junit], capture_output=True)
@@ -525,8 +526,13 @@ if result.returncode == 0:
             unrecognized = True
             continue
         state = next((t for t in ("failure", "error", "skipped") if case.find(t) is not None), "passed")
+        ids = [p.get("value", "") for p in case.findall("properties/property[@name='m1_nodeid_sha256']")]
+        if len(ids) != 1 or not re.fullmatch(r"[0-9a-f]{64}", ids[0]) or ids[0] in seen_ids:
+            unrecognized = True
+        else:
+            seen_ids.add(ids[0])
         counts[f][state != "passed"] += 1
-        cases.append({"file": f, "name": name, "status": state})
+        cases.append({"file": f, "name": name, "status": state, "case_id": ids[0] if len(ids) == 1 else None})
 else:
     print("No disposable qualification JUnit result")
 for f, (ok, bad) in counts.items():

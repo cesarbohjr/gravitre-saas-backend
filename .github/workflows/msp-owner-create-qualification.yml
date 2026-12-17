@@ -17,6 +17,7 @@ on:
       - 'backend/tests/integration/test_msp_live_acceptance.py'
       - 'backend/tests/integration/test_msp_local_config.py'
       - 'backend/tests/integration/msp_local_config.py'
+      - 'backend/tests/integration/msp_qualification_nodeids.py'
       - 'backend/tests/integration/seed_msp_test_organizations.py'
       - 'backend/app/routers/msp_delegations.py'
       - 'backend/app/services/msp_delegat*.py'

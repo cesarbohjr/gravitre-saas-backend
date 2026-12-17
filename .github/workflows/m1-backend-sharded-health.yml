@@ -2,7 +2,7 @@ name: M1 complete backend regression on the shared candidate
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-backend-sharded-health.yml', 'scripts/ci/m1-backend-regression-shard.py', 'scripts/ci/m1-backend-regression-services.sh']
+    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-backend-sharded-health.yml', 'scripts/ci/m1-backend-regression-shard.py', 'scripts/ci/m1-backend-regression-services.sh', 'scripts/ci/test_m1_backend_regression.py', 'scripts/ci/qualify-msp-first-client.sh', 'backend/tests/integration/msp_qualification_nodeids.py']
 permissions:
   contents: read
 concurrency:
@@ -13,11 +13,11 @@ env:
 jobs:
   backend:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -68,7 +68,7 @@ jobs:
           SHARD_INDEX: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          sudo unshare --net -- bash -c '
+          timeout --signal=TERM --kill-after=30s 70m sudo unshare --net -- bash -c '
             set -euo pipefail
             ip link set lo up
             exec runuser -u "$1" -- env -i HOME="$2" PATH="$2/m1-backend/bin:/usr/bin:/bin" \
@@ -78,6 +78,7 @@ jobs:
               /bin/bash "$7" "$2" "$3" "$6"
           ' _ "$(id -un)" "$RUNNER_TEMP" "$GITHUB_WORKSPACE/scripts/ci/m1-backend-regression-shard.py" \
             "$M1_CANDIDATE" "$M1_TREE" "$SHARD_INDEX" "$GITHUB_WORKSPACE/scripts/ci/m1-backend-regression-services.sh" >"$RUNNER_TEMP/private-backend-shard.log" 2>&1 || {
+              test ! -s "$RUNNER_TEMP/backend-progress.json" || cat "$RUNNER_TEMP/backend-progress.json"
               test ! -s "$RUNNER_TEMP/backend-shard.json" || tail -n 1 "$RUNNER_TEMP/private-backend-shard.log"
               exit 1
           }
@@ -89,8 +90,17 @@ jobs:
           path: ${{ runner.temp }}/backend-shard.json
           if-no-files-found: ignore
           retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: backend-progress-${{ matrix.shard }}
+          path: ${{ runner.temp }}/backend-progress.json
+          if-no-files-found: ignore
+          retention-days: 7
+  msp-stack:
+    uses: ./.github/workflows/msp-owner-create-qualification.yml
   complete-inventory:
-    needs: backend
+    needs: [backend, msp-stack]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -108,11 +118,19 @@ jobs:
         with:
           pattern: backend-shard-*
           path: ${{ runner.temp }}/backend-regression
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: msp-qualification-result
+          path: ${{ runner.temp }}/backend-regression/msp-qualification-result
       - name: Verify the shards covered the same full inventory without overlap
         run: |
           set -euo pipefail
+          migration_tree=$(git rev-parse HEAD:supabase/migrations)
+          migration_count=$(git ls-tree --name-only HEAD -- supabase/migrations/ | grep -c '\.sql$')
+          python -m unittest discover -s scripts/ci -p 'test_m1_backend_regression.py'
           python scripts/ci/m1-backend-regression-shard.py verify "$RUNNER_TEMP/backend-regression" \
-            "$M1_CANDIDATE" "$M1_TREE" 8 >"$RUNNER_TEMP/backend-regression-summary.json" || {
+            "$M1_CANDIDATE" "$M1_TREE" 10 "$migration_tree" "$migration_count" >"$RUNNER_TEMP/backend-regression-summary.json" || {
               cat "$RUNNER_TEMP/backend-regression-summary.json"
               exit 1
           }
