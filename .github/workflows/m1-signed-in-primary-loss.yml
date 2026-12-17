@@ -1,4 +1,4 @@
-name: M1 signed-in primary failure and adaptive execution qualification (named fixture admission)
+name: M1 signed-in primary failure and adaptive execution qualification (provider-confirmed open pipeline)
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -20,10 +20,10 @@ jobs:
     env:
       UNATTENDED_ARM: approve
       REVENUE_CURRENCY_MODE: ${{ matrix.currency }}
-      M1_CANDIDATE: 4817ece77192ba9173ae34b4019f9d8634822d63
-      M1_TREE: 10a277c71dd12d19cae7581d33b97ba6b4b0874b
+      M1_CANDIDATE: f07cc80aedb0ef544e1a67bef0e2e1a76532de94
+      M1_TREE: f6ab6574768bedb68f5cad368818a170b105a850
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
-      S2_BOOTSTRAP: 4817ece77192ba9173ae34b4019f9d8634822d63
+      S2_BOOTSTRAP: f07cc80aedb0ef544e1a67bef0e2e1a76532de94
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
