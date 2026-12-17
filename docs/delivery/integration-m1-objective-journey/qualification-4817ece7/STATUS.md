@@ -11,3 +11,7 @@
 
 ## Independent disposition
 Nexus/Integration to inspect the implementation and exact artifacts before any acceptance. Signed-in shortfall with verified loss and an eligible alternative, positive revenue result, original S2 composite AUTO-1–6, S1 Freshservice clean/restart after authorized pin reconciliation, full regression/security/runtime on final same tree, historical matched model audit (no spend), and formal independent Master Plan/owner disposition remain unclosed. No main/development/production/managed migration or paid model change. No formal S1 repin.
+
+## Targeted same-build reconciliation initiated
+
+The prior exact-pin proof is not transferable. Targeted requalification of the changed candidate is in progress: [native PostgreSQL/Redis recovery](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49952618064), [Decision Genome](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49952617950), [security/MSP](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49952628328), [signed-in fifth-outcome ranking](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49952628529). Independent review requested in [Command Centre](https://github.com/cesarbohjr/gravitre-saas-backend/pull/638#issuecomment-7791904779). These runs are not counted as passing until exact-pin artifacts are reviewed. Focused verified total: 224 (182 backend / 42 Front). No approval to advance S1, protected branches or M1 certification.
