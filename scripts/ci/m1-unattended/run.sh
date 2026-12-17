@@ -102,7 +102,9 @@ if expected != actual or len(expected) != len(set(expected)):
     raise SystemExit("Exact S2 disposable migration ledger mismatch")
 print(f"Disposable S2 migration ledger verified: {len(actual)}")
 PY_LEDGER
-
+# Only emit the candidate migration evidence after byte and journal checks succeeded.
+git ls-tree HEAD -- supabase/migrations >"$out/migration-tree.txt"
+git ls-tree HEAD -- supabase/migrations/ | grep -E '\.sql$' >"$out/migration-inventory.txt"
 
 phase=prepare_fixture
 echo 'Installing candidate backend requirements before isolation'

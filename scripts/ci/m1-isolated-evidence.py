@@ -69,7 +69,7 @@ def load(path, fallback):
         return fallback
 
 
-def summary(root, scenario, sha, tree, code, denied, private_log=None):
+def summary(root, scenario, sha, tree, code, denied, private_log=None, migration_tree=None, inventory_sha256=None):
     evidence = load(Path(root) / "readback.json", {})
     trace = load(Path(root) / "journey.json", [])
     verdict = next((x["checkpoint_9b_sla_verdict"] for x in reversed(trace)
@@ -95,19 +95,26 @@ def summary(root, scenario, sha, tree, code, denied, private_log=None):
     dispatch_steps = [row for entry in trace if isinstance(entry, dict)
                       for row in entry.get("steps_8", []) if isinstance(row, list)]
     failure_codes = [c for c in FAILURE_CODES if any(c in row for row in dispatch_steps)]
-    required = {"A1_one_run_separately_approved", "A2_one_confirmed_effect", "A3_one_durable_receipt",
+    required = {"A0_frozen_sla_scope", "A1_one_run_separately_approved", "A2_one_confirmed_effect", "A3_one_durable_receipt",
                 "A4_actioned_bound_to_receipt_action", "A4_frozen_sla_no_nexus", "A5_independent_measurement_bound",
-                "A8_replay_evidence", "A9_measurement_source_matches_write"}
+                "A6_no_duplicate_credit", "A7_no_unbound_credit", "A8_replay_identical",
+                "A8_recovery_scenario", "A8_replay_evidence", "A9_measurement_source_matches_write"}
     if scenario == "restart_reinstall":
         required |= {"A8_restart_evidence", "A8_install_retry_evidence", "A8_reinstall_evidence"}
-    passed = (code == "0" and denied == "0" and recovery.get("scenario") == scenario
+    pins_exact = (all(isinstance(v, str) and SHA.fullmatch(v) for v in (sha, tree, migration_tree))
+                  and isinstance(inventory_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", inventory_sha256))
+    passed = (bool(pins_exact) and scenario in {"clean", "restart_reinstall"}
+              and code == "0" and denied == "0" and recovery.get("scenario") == scenario
               and verdict.get("assertions_pass") is True and all(gates.get(k) is True for k in required)
-              and nexus.get("model_calls") == nexus.get("attestations") == 0
-              and not evidence.get("selftest_switches"))
+              and all(gates.values()) and (verdict.get("diagnostic_substitutes") or {}).get("parts") == []
+              and all(type(nexus.get(k)) is int and nexus[k] == 0 for k in ("model_calls", "attestations"))
+              and evidence.get("selftest_switches") == [])
     receipt_summary = re.fullmatch(r"8b receipt status=(in_progress|uncertain|completed|failed) committed=(True|False)", terminal)
     print(json.dumps({"receipt_status": receipt_summary.group(1) if receipt_summary else None,
                       "receipt_committed": receipt_summary.group(2) == "True" if receipt_summary else None,
-                      "candidate": sha, "tree": tree, "scenario": scenario, "scenario_pass": passed,
+                      "candidate": sha, "tree": tree, "migration_tree": migration_tree,
+                      "migration_inventory_sha256": inventory_sha256, "scenario": scenario, "scenario_pass": passed,
+                      "m1_certified": False,
                       "exit_code": int(code), "denied_egress_attempts": int(denied),
                       "checkpoint": checkpoint.group() if checkpoint else None,
                       "http_status": int(terminal_status.group(1)) if terminal_status else None,

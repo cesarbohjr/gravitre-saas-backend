@@ -1,32 +1,66 @@
-"""Compare independent disposable control/recovery stacks; never certify M1 here."""
+"""Compare four registered disposable journeys without claiming M1 certification."""
+import hashlib
 import json
 import sys
 import re
 from pathlib import Path
 
-if len(sys.argv) != 4 or any(not re.fullmatch(r"[a-f0-9]{40}", value) for value in sys.argv[2:]):
-    raise SystemExit("Exact development commit and tree required")
-root=Path(sys.argv[1])
-commit,tree=sys.argv[2:]
-def read(arm):
+if (len(sys.argv) != 6
+        or any(not re.fullmatch(r"[a-f0-9]{40}", value) for value in sys.argv[2:5])
+        or not re.fullmatch(r"[a-f0-9]{64}", sys.argv[5])):
+    raise SystemExit("Exact development commit, tree, migration tree and inventory digest required")
+root = Path(sys.argv[1])
+commit, tree, migration_tree, inventory_hash = sys.argv[2:]
+
+def read(name):
     try:
-        x=json.loads((root/f"m1-unattended-{arm}"/"result.json").read_text())
-        return x if isinstance(x,dict) else {}
-    except (OSError,ValueError):
+        x = json.loads((root / name / "result.json").read_text())
+        return x if isinstance(x, dict) else {}
+    except (OSError, ValueError):
         return {}
 
-a,b=map(read,("approve","crash"))
-checks={
-    "both_pins_exact":all(v.get("checkout")==commit
-        and v.get("tree")==tree for v in (a,b)),
-    "distinct_arms":a.get("arm")=="approve" and b.get("arm")=="crash",
-    "uninterrupted_control_mechanics":a.get("mechanics_pass") is True,
-    "forced_restart_mechanics":b.get("mechanics_pass") is True,
-    "same_terminal_status":a.get("terminal_status")==b.get("terminal_status")=="completed",
-    "same_terminal_reasons":bool(a.get("terminal_reason_digest") and a.get("terminal_reason_digest")==b.get("terminal_reason_digest")),
-    "adaptive_observed_in_control_journey":a.get("adaptive_observed") is True,
-    "adaptive_observed_in_recovered_journey":b.get("adaptive_observed") is True,
+def migration_matches(name):
+    try:
+        directory = root / name
+        return (
+            (directory / "migration-tree.txt").read_text().strip()
+            == f"040000 tree {migration_tree}\tsupabase/migrations"
+            and hashlib.sha256((directory / "migration-inventory.txt").read_bytes()).hexdigest()
+            == inventory_hash
+        )
+    except (OSError, ValueError):
+        return False
+
+s2_names = ("m1-unattended-approve", "m1-unattended-crash")
+a, b = map(read, s2_names)
+checks = {
+    "both_pins_exact": all(v.get("checkout") == commit and v.get("tree") == tree for v in (a, b)),
+    "both_migration_inventories_exact": all(migration_matches(name) for name in s2_names),
+    "distinct_arms": a.get("arm") == "approve" and b.get("arm") == "crash",
+    "uninterrupted_control_mechanics": a.get("mechanics_pass") is True,
+    "forced_restart_mechanics": b.get("mechanics_pass") is True,
+    "same_terminal_status": a.get("terminal_status") == b.get("terminal_status") == "completed",
+    "same_terminal_reasons": bool(a.get("terminal_reason_digest") and a.get("terminal_reason_digest") == b.get("terminal_reason_digest")),
+    "adaptive_observed_in_control_journey": a.get("adaptive_observed") is True,
+    "adaptive_observed_in_recovered_journey": b.get("adaptive_observed") is True,
 }
-print(json.dumps(dict(checks=checks,paired_mechanics_and_adaptation=all(checks.values()),
-    distinct_disposable_stacks=True,gate3_certified=False,m1_certified=False),sort_keys=True))
-sys.exit(0 if all(checks.values()) else 1)
+scenarios = ("clean", "restart_reinstall")
+s1_names = tuple(f"m1-signed-in-{scenario}" for scenario in scenarios)
+s1 = tuple(map(read, s1_names))
+s1_checks = {
+    "both_pins_exact": all(v.get("candidate") == commit and v.get("tree") == tree for v in s1),
+    "both_migration_inventories_exact": all(migration_matches(name) for name in s1_names)
+        and all(v.get("migration_tree") == migration_tree
+                and v.get("migration_inventory_sha256") == inventory_hash for v in s1),
+    "distinct_scenarios": all(v.get("scenario") == scenario for v, scenario in zip(s1, scenarios)),
+    "freshservice_clean": s1[0].get("scenario_pass") is True,
+    "freshservice_restart_reinstall": s1[1].get("scenario_pass") is True,
+    "isolated_no_egress": all(type(v.get("denied_egress_attempts")) is int
+                             and v["denied_egress_attempts"] == 0 for v in s1),
+}
+same_pin = all(checks.values()) and all(s1_checks.values())
+print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.values()),
+    s1_checks=s1_checks, registered_journeys_same_pin=same_pin,
+    distinct_disposable_stacks=True, same_engine_certified=False,
+    gate3_certified=False, m1_certified=False), sort_keys=True))
+sys.exit(0 if same_pin else 1)

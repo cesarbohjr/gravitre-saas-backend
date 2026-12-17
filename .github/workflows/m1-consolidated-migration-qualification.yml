@@ -2,7 +2,7 @@ name: M1 consolidated disposable migration replay
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-consolidated-migration-qualification.yml', 'supabase/migrations/**', 'scripts/ci/qualify-msp-first-client.sh']
+    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-consolidated-migration-qualification.yml', 'supabase/migrations/**', 'scripts/ci/qualify-msp-first-client.sh']
   workflow_dispatch:
 permissions:
   contents: read
