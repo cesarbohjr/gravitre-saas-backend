@@ -34,6 +34,20 @@ describe("ChatExecutionPanel follows Core's lifecycle, not success alone", () =>
     expect(out).not.toContain("Task completed")
   })
 
+  it("does not let an accepted lifecycle mask explicit uncertainty", () => {
+    const out = html(write({ ...env("accepted", "APPROVED"), error_code: "outcome_uncertain" }))
+    expect(out).toContain("Outcome unconfirmed")
+    expect(out).not.toContain("Ready to execute")
+    expect(out).not.toContain("Task completed")
+  })
+
+  it("does not display verified when explicit governed evidence contradicts it", () => {
+    const out = html(write({ ...env("verified", "VERIFIED", true), governed_write: true, outcome_verified: false }))
+    expect(out).toContain("Checking result")
+    expect(out).not.toContain("Result verified")
+    expect(out).not.toContain("Task completed")
+  })
+
   it("a verified write still gets its result card", () => {
     const out = html(write(env("verified", "VERIFIED", true)))
     expect(out).toContain("Sent the follow-up to Dana.")

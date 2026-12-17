@@ -30,12 +30,12 @@ def test_registered_execute_requires_exact_prepared_revision(monkeypatch):
     GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO service_role;
     """
     migration = MIGRATIONS / "20261210007000_confirm_objective_ticket_deadline.sql"
-    with pg_cluster(DDL, "CREATE TABLE organizations(id uuid PRIMARY KEY);", (MIGRATIONS/"20261016032018_write_invoke_idempotency.sql").read_text(), schema, migration.read_text()) as pg, psycopg.connect(
+    with pg_cluster(DDL, "CREATE TABLE organizations(id uuid PRIMARY KEY);", (MIGRATIONS/"20261016032018_write_invoke_idempotency.sql").read_text(), schema, migration.read_text(), (MIGRATIONS/"20261116160849_atomic_workflow_run_parameters.sql").read_text()) as pg, psycopg.connect(
         host=pg.host,port=pg.port,dbname="postgres",user="postgres",autocommit=True
     ) as db:
         db.execute("INSERT INTO organization_members VALUES (%s,%s,'admin')",(ORG,ACTOR))
         db.execute("INSERT INTO environments(id,org_id,name,is_active) VALUES (%s,%s,'synthetic',true)",(ENV,ORG))
-        db.execute("INSERT INTO goals VALUES (%s,%s,'objective',%s,'planned')",(GOAL,ORG,Jsonb({"contract":{"environmentId":ENV}})))
+        db.execute("INSERT INTO goals VALUES (%s,%s,'objective',%s,'draft')",(GOAL,ORG,Jsonb({"contract":{"environmentId":ENV}})))
         db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps) VALUES (%s,%s,%s,%s,%s)",(PLAN,ORG,GOAL,Jsonb({"revision":1,"environmentId":ENV}),Jsonb([{"playKey":"sla-rescue","capabilityActions":{"status":"freshservice.tickets.update_status"},"capabilityVendors":{"status":"freshservice"}}])))
         db.execute("INSERT INTO connectors(id,org_id,environment,type,status,config) VALUES (%s,%s,'synthetic','freshservice','active',%s)",(connector,ORG,Jsonb({"auth_provider":"managed","freshservice_workspace_id":7,"freshservice_client_id":9,"freshservice_subdomain":"acme-msp"})))
         db.execute("SET ROLE service_role")
@@ -54,6 +54,13 @@ def test_registered_execute_requires_exact_prepared_revision(monkeypatch):
                 rows = db.execute(query, [v for _, v in self.filters]).fetchall()
                 return SimpleNamespace(data=[row[0] for row in rows])
         def rpc(name,args):
+            if name == "merge_workflow_run_parameters":
+                assert set(args) == {"p_run_id", "p_patch"}
+                def execute_merge():
+                    result = db.execute("SELECT public.merge_workflow_run_parameters(%s,%s)",
+                                        (args["p_run_id"], Jsonb(args["p_patch"]))).fetchone()[0]
+                    return SimpleNamespace(data=result)
+                return SimpleNamespace(execute=execute_merge)
             assert name=="confirm_objective_capability_binding"
             keys=("p_org","p_actor","p_env","p_env_name","p_objective","p_expected","p_connector","p_selection","p_binding")
             def execute():

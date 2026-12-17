@@ -21,6 +21,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from app.services import execution_outcome as eo
+from app.services.business_metrics_service import compute_business_metrics as real_business_metrics
 from app.services import learning_signal_aggregator as lsa
 from app.services import objective_capability_composer as composer
 from app.services import play_outcome_measurement as measurement
@@ -76,6 +77,7 @@ class World:
                             lambda *_a, **_k: {"metrics": []})
         # The real aggregator and the real strategy ledger, on this database.
         monkeypatch.setattr(lsa, "get_supabase_client", lambda *_a, **_k: self.client)
+        monkeypatch.setattr(spl, "_now", lambda: NOW)
         monkeypatch.setattr(spl, "get_supabase_client", lambda *_a, **_k: self.client)
         monkeypatch.setattr(lsa, "get_learning_signal_aggregator", lambda *_a, **_k: lsa.LearningSignalAggregator())
         monkeypatch.setattr(spl, "get_strategy_performance_ledger", lambda *_a, **_k: spl.StrategyPerformanceLedger())
@@ -95,12 +97,12 @@ class World:
                                                   "scope": {"org_id": ORG, "environment_name": "synthetic",
                                                             "objective_id": GOAL, "revision_id": PLAN},
                                                   "arguments": args}}
-        self.db.execute("""INSERT INTO workflow_runs(id,org_id,workflow_id,run_type,status,approval_status,definition_snapshot,parameters,environment)
-                      VALUES (%s,%s,%s,'execute','completed','approved',%s,%s,'synthetic')""",
+        self.db.execute("""INSERT INTO workflow_runs(id,org_id,workflow_id,run_type,status,approval_status,definition_snapshot,parameters,environment,environment_id)
+                      VALUES (%s,%s,%s,'execute','completed','approved',%s,%s,'synthetic',%s)""",
                         (run, ORG, WF, Jsonb(definition), Jsonb({
                             "_core_objective_environment": ENV,
                             "play": {"key": play, "version": "1", "objective_id": GOAL,
-                                     "plan_revision_id": PLAN, "decision_id": _decision(play)}})))
+                                     "plan_revision_id": PLAN, "decision_id": _decision(play)}}), ENV))
         if attest:
             self.register_attestation(i, run)
         if receipt:
@@ -213,6 +215,7 @@ def test_one_action_traces_from_plan_to_receipt_to_measurement_to_one_credit(wor
     # This fixture inserts an approved run and receipt but no model attestation.
     # The current bridge must not infer a recommendation from fixture parameters.
     assert not actioned.get("recommendation_id") and not verified.get("recommendation_id")
+    assert meta.get("verified_recommendation_id") is None
     assert "lineage" not in vmeta["governed_receipt"]
     assert meta.get("plan_revision_id") is None
     assert vmeta["measurement_source"] == vmeta["governed_receipt"]["source"] == _source(ticket)
@@ -396,6 +399,10 @@ def test_real_attestation_measurement_exact_credit_and_later_plan(attested_world
     [verified] = [row for row in rows if row["metadata"]["verification_state"] == "VERIFIED SUCCESS"
                   and row["metadata"]["metric_key"] == METRIC]
     assert verified["recommendation_id"] == "rec-97"
+    rows = [r for r in world.ledger() if r["metadata"].get("verified_result_id") == str(verified["id"])]
+    [strategy_vote] = rows
+    assert strategy_vote["metadata"]["verified_recommendation_id"] == "rec-97"
+    assert strategy_vote["metadata"]["governed_receipt_id"] == _ids(97)[1]
     assert verified["metadata"]["measurement_source"] == actioned["metadata"]["governed_receipt"]["source"]
     assert world.credit()["attributedToObjective"][METRIC] == prior + 1
     assert world.plan(rivals=(RIVAL_BEFORE,))[:2] == ([PLAY, RIVAL_BEFORE], True)
@@ -403,7 +410,8 @@ def test_real_attestation_measurement_exact_credit_and_later_plan(attested_world
 
 
 @requires_pg
-def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_world, monkeypatch):
+@pytest.mark.parametrize("below_target", [False, True], ids=["verified_rank", "fresh_shortfall"])
+def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_world, monkeypatch, below_target):
     """Run the real promotion tick and persisted replan with a synthetic provider read."""
     import asyncio
 
@@ -417,10 +425,32 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
     world.db.execute("ALTER TABLE goal_plans ALTER COLUMN id SET DEFAULT gen_random_uuid(), "
                      "ADD COLUMN required_connectors jsonb, ADD COLUMN approval_gates jsonb")
     world.db.execute("CREATE TABLE agent_action_outcomes(org_id uuid, measured_at timestamptz)")
-    old_steps = [{"playKey": key, "capabilityVendors": {}} for key in (RIVAL_BEFORE, PLAY)]
+    old_steps = [{"playKey": key, "capabilityVendors": {}} for key in
+                 ((PLAY, RIVAL_BEFORE) if below_target else (RIVAL_BEFORE, PLAY))]
     world.db.execute("UPDATE goal_plans SET proposed_steps=%s, estimated_impact="
                      "estimated_impact || %s WHERE id=%s",
-                     (Jsonb(old_steps), Jsonb({"planned_at": (NOW-timedelta(days=8)).isoformat()}), PLAN))
+                     (Jsonb(old_steps), Jsonb({"planned_at": (NOW if below_target else NOW-timedelta(days=8)).isoformat()}),
+                      PLAN))
+    if below_target:
+        # Freshservice's registered SLA recipe has no business-effective date.
+        # Retain the actual rolling count contract; never fabricate a dated
+        # observation. Dated CRM evidence is tested against its registered recipe.
+        world.db.execute("UPDATE goals SET success_metrics=%s WHERE id=%s", (Jsonb({"contract": {
+            "environmentId": ENV, "metricKey": METRIC, "unit": "count", "direction": "increase",
+            "definitionConfirmed": True, "definitionSource": "platform",
+            "target": {"value": 3, "period": "week"},
+        }}), GOAL))
+        world.db.execute("CREATE TABLE org_metric_definitions(org_id uuid, metric_key text)")
+        from app.services import business_metrics_service as metrics
+        # Only the synthetic clock is fixed; the metric is aggregated from the
+        # real SQL-backed independently verified outcomes, not a canned count.
+        class FixedClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return NOW if tz else NOW.replace(tzinfo=None)
+        monkeypatch.setattr(metrics, "datetime", FixedClock)
+        monkeypatch.setattr(metrics, "range_since", lambda _range: (NOW-timedelta(days=7)).isoformat())
+        monkeypatch.setattr(metrics, "compute_business_metrics", real_business_metrics)
     eq = _Query.eq
 
     def pg_eq(query, key, val):
@@ -452,9 +482,17 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
     monkeypatch.setattr(composer, "assess_feasibility", lambda *_a, **_k: {})
     monkeypatch.setattr(composer, "summarize", lambda *_a, **_k: "")
 
-    for i in range(MIN_SAMPLES_FOR_UCB - 1):
-        assert world.measure(world.act(i, attest=True)).verified > 0
-    prior_credit = world.credit()["attributedToObjective"][METRIC]
+    if below_target:
+        # A separately verified counted success establishes real progress;
+        # an out-of-SLA resolution alone is not a zero-valued counted result.
+        assert world.measure(world.act(150, attest=True)).verified > 0
+        baseline = world.credit()
+        assert baseline["currentStatus"] == "verified" and baseline["current"] == 1
+        assert baseline["remaining"] == 2
+    else:
+        for i in range(MIN_SAMPLES_FOR_UCB - 1):
+            assert world.measure(world.act(i, attest=True)).verified > 0
+    prior_credit = world.credit()["attributedToObjective"].get(METRIC, 0)
     actioned = world.act(151, attest=True)
     world.db.execute("UPDATE intelligence_outcome_events SET created_at=%s WHERE id=%s",
                      (NOW - timedelta(hours=12), actioned["id"]))
@@ -466,7 +504,8 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
             return {"current": {"ticket": {"id": int(record_id),
                                             "created_at": "2026-12-08T08:00:00Z",
                                             "due_by": "2026-12-08T14:00:00Z",
-                                            "stats": {"resolved_at": "2026-12-08T12:00:00Z"}}},
+                                            "stats": {"resolved_at": ("2026-12-08T20:00:00Z" if below_target
+                                                                       else "2026-12-08T12:00:00Z")}}},
                     "baseline": None, "measurement_source": _source(int(record_id))}
         return read
 
@@ -487,12 +526,39 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
     plan = composer.load_objective(world.client, ORG, GOAL)["plan"]
     assert plan["id"] != PLAN and plan["estimated_impact"]["revision"] == 2
     assert plan["estimated_impact"]["environmentId"] == ENV
+    if below_target:
+        impact = plan["estimated_impact"]
+        progress = impact["verifiedProgress"]
+        assert impact["reason"] == "below_target"
+        assert impact["predecessorId"] == PLAN and impact["shortfallSignal"]
+        assert progress == {"current": 1, "remaining": 2, "currentStatus": "verified"}
+        assert "datedOutcome" not in progress
+        assert [step["playKey"] for step in plan["proposed_steps"]] == [RIVAL_BEFORE, PLAY]
+        assert world.credit()["attributedToObjective"].get(METRIC, 0) == prior_credit == 1
+        # The out-of-SLA resolution is still independently recorded for the
+        # separate resolution metric, but must not earn another SLA credit.
+        assert world.credit()["attributedToObjective"]["tickets_resolved"] == 2
+        credit_before_replay = world.credit()["attributedToObjective"]
+        asyncio.run(scheduler._run_promotion_eval(settings))
+        assert world.credit()["attributedToObjective"] == credit_before_replay
+        assert composer.load_objective(world.client, ORG, GOAL)["plan"]["id"] == plan["id"]
+        assert len(world.rows("goal_plans")) == 2
+        return
     assert [step["playKey"] for step in plan["proposed_steps"]] == [PLAY, RIVAL_BEFORE]
     assert plan["proposed_steps"][0]["strategyEvidence"]["decidedSamples"] == MIN_SAMPLES_FOR_UCB
+    [verified] = [row for row in world.rows("intelligence_outcome_events",
+                      "metadata->>'verified_from_actioned_outcome_id'=%s", (actioned["id"],))
+                  if row["metadata"]["verification_state"] == "VERIFIED SUCCESS"
+                  and row["metadata"]["metric_key"] == METRIC]
+    [vote] = [r for r in world.ledger() if r["metadata"].get("verified_result_id") == str(verified["id"])]
+    assert actioned["recommendation_id"] == verified["recommendation_id"] == vote["metadata"]["verified_recommendation_id"] == "rec-151"
+    assert vote["metadata"]["governed_receipt_id"] == _ids(151)[1]
+    assert len(world.ledger()) == MIN_SAMPLES_FOR_UCB
     assert world.credit()["attributedToObjective"][METRIC] == prior_credit + 1
     asyncio.run(scheduler._run_promotion_eval(settings))
     assert world.credit()["attributedToObjective"][METRIC] == prior_credit + 1
     assert composer.load_objective(world.client, ORG, GOAL)["plan"]["id"] == plan["id"]
+    assert len(world.ledger()) == MIN_SAMPLES_FOR_UCB
     assert len(world.rows("goal_plans")) == 2
     # A new environment with a reused name cannot inherit the old Objective.
     world.db.execute("UPDATE environments SET is_active=false WHERE id=%s", (ENV,))
@@ -502,3 +568,21 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
         "scanned": 1, "replanned": 0
     }
     assert len(world.rows("goal_plans")) == 2
+
+
+@requires_pg
+def test_future_receipt_vote_cannot_reorder_a_current_plan(world, monkeypatch):
+    """The upper boundary is SQL-backed; a future fifth vote is not today's evidence."""
+    for i in range(MIN_SAMPLES_FOR_UCB):
+        assert world.measure(world.act(i)).verified >= 1
+    last = world.ledger()[-1]
+    later = NOW + timedelta(seconds=1)
+    world.db.execute("UPDATE strategy_performance_records SET created_at=%s WHERE id=%s",
+                     (later, last["id"]))
+    order, used, evidence = world.plan(rivals=(RIVAL_BEFORE,))
+    assert (order, used) == ([RIVAL_BEFORE, PLAY], False)
+    assert evidence[PLAY]["decidedSamples"] == MIN_SAMPLES_FOR_UCB - 1
+    monkeypatch.setattr(spl, "_now", lambda: later)
+    order, used, evidence = world.plan(rivals=(RIVAL_BEFORE,))
+    assert (order, used) == ([PLAY, RIVAL_BEFORE], True)
+    assert evidence[PLAY]["decidedSamples"] == MIN_SAMPLES_FOR_UCB

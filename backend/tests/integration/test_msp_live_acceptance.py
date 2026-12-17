@@ -214,7 +214,20 @@ def test_live_customer_owner_management_and_audit_isolation(live_environment):
     body = before.json()
     assert body["customer_org_id"] == a
     assert body["provider"] == {"id": provider, "name": "Disposable MSP provider"}
-    assert {"user_id": grantee, "role": "member"} in body["provider_members"]
+    # The management projection includes scoped labels. Verify the entire
+    # authorized roster and labels independently instead of matching an
+    # obsolete two-field dictionary (or ignoring unexpected member data).
+    with db.cursor() as cur:
+        cur.execute(
+            "SELECT full_name, email FROM public.users WHERE auth_user_id=%s",
+            (grantee,),
+        )
+        label = cur.fetchone()
+    expected_name, expected_email = label if label else (None, None)
+    assert body["provider_members"] == [{
+        "user_id": grantee, "role": "member",
+        "name": expected_name or None, "email": expected_email or None,
+    }]
     assert body["grants"] == [] and body["audit"] == []
 
     created = _grant(client, provider, a, grantee, owner_token)

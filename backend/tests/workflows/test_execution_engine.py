@@ -1,6 +1,8 @@
 """STA-135/136/139/140: WorkflowExecutionEngine graph-native runtime tests."""
 from __future__ import annotations
 
+from tests.workflows.terminal_outcome_fixture import acknowledge_test_terminal
+
 from unittest.mock import MagicMock
 
 import pytest
@@ -80,7 +82,7 @@ def _patch_runtime(monkeypatch, handler_factory):
     # Terminal fanout moved to execution_outcome → repository (not imported on runtime).
     monkeypatch.setattr(
         "app.services.execution_outcome.finalize_execution_outcome",
-        lambda *a, **k: None,
+        acknowledge_test_terminal,
     )
     monkeypatch.setattr(f"{_RUNTIME}.merge_run_parameters", lambda *a, **k: {})
 

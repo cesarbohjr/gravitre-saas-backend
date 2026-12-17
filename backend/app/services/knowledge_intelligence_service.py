@@ -114,6 +114,12 @@ async def resolve_query_cluster_for_bandit(
     normalized = normalize_query(query_text)
     if not normalized:
         return None
+    # query_clusterer is consent-managed: clusters persisted before a pause or
+    # revocation must not keep steering live selection.
+    from app.ml.training_consent import training_is_approved
+
+    if not await training_is_approved(org_id, "query_clusterer", settings):
+        return None
     db = client or get_supabase_client(settings)
     try:
         rows = (
@@ -184,9 +190,10 @@ async def enrich_classification_with_query_cluster(
     *,
     client: Any | None = None,
 ) -> dict[str, Any]:
-    if classification.get("query_cluster_id"):
-        return classification
     active = settings or get_settings()
+    if classification.get("query_cluster_id"):
+        from app.services.learning_strategy_keys import enforce_query_cluster_consent
+        return await enforce_query_cluster_consent(classification, org_id, active)
     match = await resolve_query_cluster_for_bandit(active, org_id, query_text, client=client)
     if not match:
         return classification

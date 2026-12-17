@@ -1,6 +1,8 @@
 """Phase 1: HubSpot knowledge sync advances its cursor only to the last processed record."""
 from __future__ import annotations
 
+import pytest
+
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
@@ -129,3 +131,12 @@ def test_full_page_at_one_timestamp_reports_stall_instead_of_silently_looping():
     ingest.assert_not_called()
     assert any("cursor_stalled" in e for e in result["errors"])
     assert _saved_config(client)["hubspot_sync_cursors"]["note"]["since_ms"] == 5000
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

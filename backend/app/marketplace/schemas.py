@@ -243,6 +243,20 @@ class RecipeContributionConfig(BaseModel):
     value: ValueExpressionConfig = Field(default_factory=lambda: ValueExpressionConfig(const=1))
     baseline: ValueExpressionConfig = Field(default_factory=lambda: ValueExpressionConfig(const=0))
     currency_field: str | None = Field(default=None, max_length=120)
+    effective_date_field: str | None = Field(default=None, max_length=120)
+    # Optional date evidence for a count only when the exact approved write
+    # is a named action (e.g. creation). Rolling verification is unchanged.
+    effective_date_actions: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_action_scoped_date(self):
+        if self.effective_date_actions and (
+            not self.effective_date_field or self.currency_field
+            or self.value.const != 1 or self.baseline.const != 0
+            or len(set(self.effective_date_actions)) != len(self.effective_date_actions)
+        ):
+            raise ValueError("action-scoped date evidence requires a distinct count recipe with a date field")
+        return self
 
 
 class VerificationRecipeConfig(BaseModel):
@@ -273,6 +287,12 @@ class VerificationRecipeConfig(BaseModel):
     measure_after_hours: float = Field(default=0, ge=0)
     measure_window_days: float = Field(default=30, gt=0)
     contributions: list[RecipeContributionConfig] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_date_actions(self):
+        if any(not set(c.effective_date_actions).issubset(self.match_actions) for c in self.contributions):
+            raise ValueError("date evidence actions must be registered write actions")
+        return self
 
 
 class ObjectiveConfig(BaseModel):

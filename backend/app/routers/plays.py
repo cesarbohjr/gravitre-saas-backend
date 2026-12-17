@@ -647,6 +647,28 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         if prior is not None:
             return replay(prior)
 
+    if body.objective_id:
+        from app.services.objective_research_confirmation import execution_blocker, valid_id
+        from app.services.objective_capability_composer import load_objective
+
+        if valid_id(body.objective_id):
+            researched = load_objective(client, org_id, body.objective_id)
+            if researched:
+                blocker = execution_blocker(researched, objective_claim.revision if objective_claim else None)
+                if blocker:
+                    raise HTTPException(status_code=409, detail=blocker)
+                from app.services.objective_research_lifecycle import new_dispatch_blocker
+
+                blocker = new_dispatch_blocker(researched, now=datetime.now(timezone.utc))
+                if (not blocker and researched.get("status") == "active"
+                        and ((researched.get("success_metrics") or {}).get("contract") or {}).get("targetConfirmation")):
+                    from app.services.objective_capability_composer import objective_progress
+
+                    progress = objective_progress(client, org_id, body.objective_id)
+                    blocker = new_dispatch_blocker(researched, now=datetime.now(timezone.utc), progress=progress)
+                if blocker:
+                    raise HTTPException(status_code=409, detail=blocker)
+
     installation = _load_installation(
         client,
         org_id=org_id,
@@ -776,6 +798,19 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
     if objective_claim is not None:
         play_row["metadata"]["objective_id"] = objective_claim.objective_id
         play_row["metadata"]["objective_execution"] = objective_claim.marker()
+        if objective_claim.intervention_slot:
+            from app.services.objective_intervention_policy import history_for_objective, prior_play_blocker
+
+            blocker = prior_play_blocker(
+                history_for_objective(client, org=org_id, objective=objective_claim.objective_id),
+                org=org_id, objective=objective_claim.objective_id, workspace=objective_claim.environment_id,
+                play_key=play.key)
+            if blocker:
+                # A same-revision concurrent winner may have arrived after the initial replay check.
+                prior = existing_objective_claim(client, objective_claim, play_key=play.key)
+                if prior is not None:
+                    return replay(prior)
+                raise ObjectiveClaimConflict(blocker)
         prior = reserve_objective_play(client, play_row, objective_claim)
         if prior is not None:
             return replay(prior)

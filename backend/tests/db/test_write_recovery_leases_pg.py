@@ -127,6 +127,7 @@ def test_scheduled_recovery_settles_independent_receiver_without_redispatch(
 
     key = "scheduled-recovery-" + ("applied" if provider_applied else "absent")
     args = {"email": "qa@example.invalid"}
+    sealed_args = {**args, "_gravitre_recovery_environment": "acceptance"}
     claim = _json(
         pg, f"public.claim_write_invoke_idempotency("
         f"'{ORG}'::uuid,'{key}','hubspot.contacts.create','test-approval',60)",
@@ -136,7 +137,7 @@ def test_scheduled_recovery_settles_independent_receiver_without_redispatch(
         pg, f"public.bind_write_recovery_context("
         f"'{ORG}'::uuid,'{key}','{claim['claim_token']}'::uuid,"
         f"'hubspot.contacts.create','conn-a',"
-        f"'{{\"email\":\"qa@example.invalid\"}}'::jsonb)",
+        f"'{json.dumps(sealed_args)}'::jsonb)",
     )
     assert bound["outcome"] == "bound"
 
@@ -166,11 +167,12 @@ def test_scheduled_recovery_settles_independent_receiver_without_redispatch(
         service = PgRecoveryClient(pg)
         original = ToolContext(
             settings=SimpleNamespace(), client=service, org_id=ORG,
-            actor_id="system:write-recovery", connector_id="conn-a",
+            actor_id="system:write-recovery", connector_id="conn-a", environment_name="acceptance",
         )
 
         def readback(*, ctx, invoke_action, args, confirm_sealed_values, created_not_before):
             assert ctx.org_id == ORG and ctx.connector_id == "conn-a"
+            assert ctx.environment_name == "acceptance"
             assert confirm_sealed_values is True and created_not_before
             assert invoke_action == "hubspot.contacts.create"
             assert args == {"email": "qa@example.invalid"}

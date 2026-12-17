@@ -28,22 +28,35 @@ def compute_source_reliability(helpful_count: int, total_count: int) -> float | 
 
 
 async def fetch_source_reliability_scores(org_id: str, client: Any) -> dict[str, float]:
-    """Aggregate helpful/total per source_document_id from scored chunk outcomes."""
+    """Aggregate one resolved feedback observation per document and message.
+
+    The feedback writer labels every retrieved chunk from the same message.
+    Counting those rows independently lets chunk fan-out or replay manufacture
+    confidence. Conflicting or unattributed labels are not usable evidence.
+    This is a response-quality proxy, not a verified business outcome.
+    """
     result = (
         client.table("rag_chunk_outcomes")
-        .select("source_document_id, outcome_helpful")
+        .select("source_document_id, message_id, outcome_helpful")
         .eq("org_id", org_id)
         .not_.is_("outcome_helpful", "null")
         .execute()
     )
-    totals: dict[str, list[bool]] = {}
+    observations: dict[str, dict[str, set[bool]]] = {}
     for row in result.data or []:
-        doc_id = str(row.get("source_document_id") or "").strip()
-        if not doc_id:
+        if not isinstance(row, dict):
             continue
-        totals.setdefault(doc_id, []).append(bool(row.get("outcome_helpful")))
+        doc_id = str(row.get("source_document_id") or "").strip()
+        message_id = str(row.get("message_id") or "").strip()
+        helpful = row.get("outcome_helpful")
+        if not doc_id or not message_id or type(helpful) is not bool:
+            continue
+        observations.setdefault(doc_id, {}).setdefault(message_id, set()).add(helpful)
     scores: dict[str, float] = {}
-    for doc_id, outcomes in totals.items():
+    for doc_id, messages in observations.items():
+        # A corrected message may temporarily have conflicting chunk labels.
+        # Exclude that message until its feedback is consistent again.
+        outcomes = [next(iter(labels)) for labels in messages.values() if len(labels) == 1]
         reliability = compute_source_reliability(sum(1 for v in outcomes if v), len(outcomes))
         if reliability is not None:
             scores[doc_id] = reliability

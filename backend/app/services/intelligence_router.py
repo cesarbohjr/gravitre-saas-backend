@@ -36,13 +36,15 @@ from app.services.optimization_suggestion_service import get_optimization_sugges
 from app.services.outcome_tracker import get_outcome_tracker
 from app.services.proactive_guidance_service import get_proactive_guidance_service
 from app.services.risk_approval_evaluator import get_risk_approval_evaluator
-from app.services.sentiment_friction_service import get_sentiment_friction_service
+from app.services.sentiment_friction_service import (
+    analyze_for_audience, audience_for_surface, get_sentiment_friction_service,
+)
+from app.services.intelligence_overview_policy import CAPABILITIES as CAPABILITY_NAMES
 from app.services.task_classifier import get_task_classifier
 from app.services.tool_connector_selector import get_tool_connector_selector
 
 logger = get_logger(__name__)
 
-CAPABILITY_NAMES = ("contextual", "sentiment", "causal", "temporal", "relational", "adaptive", "predictive")
 ENRICHMENT_TIMEOUT_SECONDS = 1.5
 # Preserve known evidence uncertainty labels, never their payloads.
 _STATUS_ONLY_EVIDENCE = frozenset({
@@ -217,10 +219,9 @@ class IntelligenceRouter:
         from app.core.io_pool import run_io
         overview_policy = await run_io(lambda: load_overview_policy(org_id, self.settings))
         dialogue_settings = await load_chat_dialogue_settings(org_id, self.settings)
-        sentiment = (
-            self._sentiment.analyze(request, conversation_history or [])
-            if dialogue_settings.get("sentiment_detection_enabled", True)
-            else {"recommended_adaptation": "none", "frustration_score": 0.0}
+        sentiment = analyze_for_audience(
+            request, conversation_history, audience=audience_for_surface(surface),
+            enabled=dialogue_settings.get("sentiment_detection_enabled", True),
         )
 
         understanding = await self._understanding.understand(

@@ -239,8 +239,29 @@ def create_client_workspace(
     """
     require_msp_manager(client, msp_org_id, user["user_id"])
     _validate_terms(plan_code, resale_price_cents, resale_interval)
+    name = name.strip()
+    if not name:
+        raise HTTPException(422, "Enter a workspace name")
     created = create_org(name)
-    client_org_id = str(created["id"])
+
+    # The workspace transaction may have committed. All further refusals must
+    # signal uncertainty (503), not an early 403/422 that the client treats as
+    # safe to submit again. Do not attach or bill from a stale manager check or
+    # from an unverified workspace response.
+    held = "Client workspace creation could not be confirmed as linked; review your workspaces before retrying"
+    client_org_id = str(created.get("id") or "") if isinstance(created, dict) else ""
+    if not client_org_id or client_org_id == msp_org_id:
+        raise HTTPException(503, held)
+    try:
+        require_msp_manager(client, msp_org_id, user["user_id"])
+    except HTTPException:
+        raise HTTPException(503, held) from None
+    child = org_row(client, client_org_id)
+    if (not child or child.get("account_type") != "standard" or child.get("status") != "active"
+            or child.get("parent_org_id") is not None
+            or member_role(client, client_org_id, user["user_id"]) != "owner"
+            or live_relationship_for_client(client, client_org_id)):
+        raise HTTPException(503, held)
     now = _now().isoformat()
     inserted = (
         client.table("msp_clients")
@@ -263,10 +284,25 @@ def create_client_workspace(
         .data
         or []
     )
-    if not inserted:
-        raise HTTPException(503, "Client workspace was created but could not be linked; try linking it")
+    if len(inserted) != 1:
+        raise HTTPException(503, held)
     rel = dict(inserted[0])
-    client.table("organizations").update({"parent_org_id": msp_org_id}).eq("id", client_org_id).execute()
+    if (not rel.get("id") or str(rel.get("msp_org_id")) != msp_org_id
+            or str(rel.get("client_org_id")) != client_org_id or rel.get("status") != "active"
+            or rel.get("origin") != "created" or str(rel.get("created_by")) != user["user_id"]
+            or rel.get("plan_code") != plan_code):
+        raise HTTPException(503, held)
+
+    # Never overwrite another parent. A suppressed write, missing response or
+    # mismatched persisted linkage must stop before entitlement and Stripe sync.
+    parent_rows = (client.table("organizations").update({"parent_org_id": msp_org_id})
+                   .eq("id", client_org_id).is_("parent_org_id", "null").execute().data or [])
+    if (len(parent_rows) != 1 or str(parent_rows[0].get("id")) != client_org_id
+            or str(parent_rows[0].get("parent_org_id")) != msp_org_id):
+        raise HTTPException(503, held)
+    linked = org_row(client, client_org_id)
+    if not linked or str(linked.get("parent_org_id")) != msp_org_id:
+        raise HTTPException(503, held)
     msp_billing.write_client_entitlement(
         client,
         msp_org_id=msp_org_id,
@@ -504,6 +540,10 @@ def update_terms(
         raise HTTPException(404, "Client not found")
     if rel.get("status") == "detached":
         raise HTTPException(409, "This client is detached")
+    if rel.get("status") == "active":
+        child = org_row(client, str(rel["client_org_id"]))
+        if not child or str(child.get("parent_org_id")) != msp_org_id or child.get("account_type") != "standard":
+            raise HTTPException(409, "Client attachment needs review before terms can change")
     new_plan = plan_code or str(rel["plan_code"])
     new_interval = resale_interval or str(rel.get("resale_interval") or "month")
     new_price = None if clear_resale else (resale_price_cents if resale_price_cents is not None else rel.get("resale_price_cents"))
@@ -592,7 +632,16 @@ def list_clients(
     period_start, period_end = period or get_current_period()
     # Names only for workspaces whose owner approved (or that the MSP created).
     active_ids = [str(r["client_org_id"]) for r in rows if r.get("approved_at")]
-    names = org_names(client, active_ids)
+    # Fetch the current workspace attachment with its name. A relationship
+    # labeled active is not sufficient to assert a completed attachment.
+    details = {}
+    for offset in range(0, len(active_ids), 100):
+        batch = active_ids[offset:offset + 100]
+        for item in (client.table("organizations").select("id,name,parent_org_id,account_type")
+                     .in_("id", batch).execute().data or []):
+            if str(item.get("id")) in batch:
+                details[str(item["id"])] = item
+    names = {cid: str(item.get("name") or "Workspace") for cid, item in details.items()}
     prices = {tier: msp_billing.wholesale_price_info(settings, tier) for tier in msp_billing.MSP_TIERS}
     items: list[dict[str, Any]] = []
     totals = {"wholesale_monthly_cents": 0, "resale_monthly_cents": 0, "margin_monthly_cents": 0, "active_clients": 0}
@@ -603,6 +652,16 @@ def list_clients(
         wholesale = (prices.get(tier) or {}).get("monthly_cents")
         resale = _resale_monthly(row)
         margin = resale - wholesale if (resale is not None and wholesale is not None) else None
+        attachment_verified = None
+        if row.get("status") == "active":
+            child = details.get(cid) or {}
+            attachment_verified = (str(child.get("parent_org_id")) == msp_org_id
+                                   and child.get("account_type") == "standard")
+            if not attachment_verified:
+                # Do not show an estimate as billable, include it in totals or
+                # fetch scoped operational data until the parent is confirmed.
+                wholesale = margin = None
+                totals_complete = False
         item: dict[str, Any] = {
             "id": str(row["id"]),
             "client_org_id": cid,
@@ -612,6 +671,7 @@ def list_clients(
             "plan_name": _plan_name(tier),
             "list_price_usd": (DEFAULT_PLANS.get(tier) or {}).get("price_usd"),
             "status": row.get("status"),
+            "attachment_verified": attachment_verified,
             "origin": row.get("origin"),
             "access_level": row.get("access_level"),
             "resale_price_cents": row.get("resale_price_cents"),
@@ -628,7 +688,7 @@ def list_clients(
             "usage": None,
             "health": None,
         }
-        if row.get("status") == "active":
+        if row.get("status") == "active" and attachment_verified:
             vis = _visibility(client, msp_org_id=msp_org_id, client_org_id=cid, user_id=user_id)
             item["can_open"] = vis["member"]
             if vis["usage"]:
@@ -705,7 +765,8 @@ def statement_csv(client: Any, settings: Any, *, msp_org_id: str, user_id: str, 
             continue
         usage = item.get("usage") or {}
         writer.writerow([
-            item.get("name") or "Workspace", item["client_org_id"], item["plan_name"], item["status"],
+            item.get("name") or "Workspace", item["client_org_id"], item["plan_name"],
+            "attachment_unverified" if item.get("attachment_verified") is False else item["status"],
             money(item["wholesale_monthly_cents"]), money(item["resale_price_cents"]), item["resale_interval"],
             money(item["resale_monthly_cents"]), money(item["margin_monthly_cents"]), item["resale_currency"],
             usage.get("ai_credits", ""), usage.get("workflow_runs", ""),

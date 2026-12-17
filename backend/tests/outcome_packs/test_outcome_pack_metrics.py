@@ -93,3 +93,12 @@ def test_valid_measured_zero_is_not_confused_with_missing_evidence():
     _row(store, "qualified_leads", delta=0)
     assert _value(store, "qualified_leads")["value"] == 0
     assert _value(store, "qualified_leads")["status"] == "verified"
+
+def test_currencyless_result_does_not_add_to_a_known_currency():
+    store = MemoryStore()
+    _row(store, "won_revenue", delta=100, unit="currency", currency="USD")
+    _row(store, "won_revenue", delta=50, unit="currency", currency=None)
+    result = _value(store, "won_revenue")
+    assert result["status"] == "insufficient_data" and result["value"] is None
+    impact = play_impact_summary(store, ORG)
+    assert all(row["currency"] is not None for row in impact["verifiedMetrics"] if row["metricKey"] == "won_revenue")

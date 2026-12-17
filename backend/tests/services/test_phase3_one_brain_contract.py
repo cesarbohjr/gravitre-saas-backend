@@ -3,9 +3,10 @@
 The data providers are fixtures. The router, adapter, kernel, prompt fencing and
 handoff consumer are real. Each JUnit cell requires every current role/channel.
 """
+import json
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -20,19 +21,24 @@ from app.services.intelligence_router import CAPABILITY_NAMES, IntelligenceRoute
 SURFACES = ("flows", "plays", "agents", "workflows", "connectors", "knowledge", "memory", "governance")
 
 
+def _prompt_slot(section, capability):
+    fenced = section.split("<intelligence_evidence>", 1)[1].split("</intelligence_evidence>", 1)[0]
+    return json.loads(fenced)[capability]
+
+
 @pytest.fixture
 def shared_router():
     router = object.__new__(IntelligenceRouter)
     router._understanding = SimpleNamespace(understand=AsyncMock(return_value={"goal": "context-marker", "temporal_references": ["temporal-marker"]}))
     router._task_classifier = SimpleNamespace(classify=AsyncMock(return_value={"requires_prediction": True, "requires_causal": True, "requires_graph": True, "department": "sales"}))
-    router._sentiment = SimpleNamespace(analyze=lambda *a: {"label": "sentiment-marker"})
+    router._sentiment = SimpleNamespace(analyze=Mock(return_value={"label": "sentiment-marker"}))
     router._get_predictions = AsyncMock(return_value={"status": "available", "forecast": "predictive-marker"})
     router._get_causal_analysis = AsyncMock(return_value={"status": "available", "finding": "causal-marker", "causation_established": False})
     router._get_relational_context = AsyncMock(return_value={"status": "available", "relationships": ["relational-marker"]})
     router._get_adaptive_context = AsyncMock(return_value={"status": "available", "recommendation": "adaptive-marker"})
     facade = object.__new__(ChatIntelligenceFacade)
     facade._router = router
-    with patch("app.services.chat_intelligence_facade.get_chat_intelligence_facade", return_value=facade), patch("app.services.execution_intelligence_context.load_chat_dialogue_settings", new_callable=AsyncMock, return_value={"sentiment_detection_enabled": True}):
+    with patch("app.services.chat_intelligence_facade.get_chat_intelligence_facade", return_value=facade), patch("app.services.execution_intelligence_context.load_chat_dialogue_settings", new_callable=AsyncMock, return_value={"sentiment_detection_enabled": True}), patch("app.services.sentiment_friction_service.get_sentiment_friction_service", return_value=router._sentiment):
         yield router
 
 
@@ -58,16 +64,32 @@ async def test_shared_adapter_capabilities_reach_consumers(capability, surface, 
     assert ctx.plan["executable"] is False
     marker = "context-marker" if capability == "contextual" else capability + "-marker"
     sections = to_prompt_sections(ctx)
-    assert marker in sections["intelligence_section"]
     bag = attach_kernel_pack_to_evidence({}, ctx)
-    assert marker in bag["cognitiveIntelligenceSection"]
-    assert bag["cognitiveIntelligenceStatus"][capability] == "available"
+    expected_status = "not_supported" if capability == "sentiment" else "available"
+    if capability == "sentiment":
+        # The founder's no-employee-sentiment policy applies to every workspace
+        # role, surface and channel. Check the actual fenced prompt payload,
+        # rather than merely accepting a missing data provider.
+        expected = {"status": "not_supported", "source": "sentiment_friction", "advisory_only": True}
+        assert _prompt_slot(sections["intelligence_section"], capability) == expected
+        assert _prompt_slot(bag["cognitiveIntelligenceSection"], capability) == expected
+        assert marker not in sections["intelligence_section"]
+        assert marker not in bag["cognitiveIntelligenceSection"]
+        shared_router._sentiment.analyze.assert_not_called()
+    else:
+        assert marker in sections["intelligence_section"]
+        assert marker in bag["cognitiveIntelligenceSection"]
+    assert bag["cognitiveIntelligenceStatus"][capability] == expected_status
     assert "Use staging" in bag["cognitiveSessionContinuitySection"]
     assert "Contextual understanding" in bag["cognitiveDialogueSection"]
     target = SimpleNamespace(retrieval=SimpleNamespace(memory_section=""), entity_relationship_section="")
     assert merge_kernel_sections(target, ctx)
-    assert marker in target.entity_relationship_section
-    assert ctx.stages[0].meta["capabilities"][capability] == "available"
+    if capability == "sentiment":
+        assert _prompt_slot(target.entity_relationship_section, capability) == expected
+        assert marker not in target.entity_relationship_section
+    else:
+        assert marker in target.entity_relationship_section
+    assert ctx.stages[0].meta["capabilities"][capability] == expected_status
     assert marker not in str(ctx.stages[0].meta["capabilities"])
     assert parameters == before
     assert shared_router._get_predictions.call_args.args[0] == "org-a"
@@ -78,7 +100,7 @@ async def test_shared_adapter_capabilities_reach_consumers(capability, surface, 
     elif capability == "temporal":
         shared_router._understanding.understand.return_value = {"goal": "context-marker", "temporal_references": ["changed-marker"]}
     elif capability == "sentiment":
-        shared_router._sentiment.analyze = lambda *a: {"label": "changed-marker"}
+        shared_router._sentiment.analyze.return_value = {"label": "changed-marker"}
     else:
         provider = {"predictive": "_get_predictions", "causal": "_get_causal_analysis", "relational": "_get_relational_context", "adaptive": "_get_adaptive_context"}[capability]
         getattr(shared_router, provider).return_value = {"status": "available", "finding": "changed-marker"}
@@ -86,8 +108,15 @@ async def test_shared_adapter_capabilities_reach_consumers(capability, surface, 
     from app.services.cognitive_turn_kernel import CognitiveTurnContext
     other = CognitiveTurnContext(turn_id="changed", intelligence_pack=changed)
     changed_bag = attach_kernel_pack_to_evidence({}, other)
-    assert changed_bag["cognitiveIntelligenceSection"] != bag["cognitiveIntelligenceSection"]
-    assert "changed-marker" in changed_bag["cognitiveIntelligenceSection"]
+    if capability == "sentiment":
+        assert _prompt_slot(changed_bag["cognitiveIntelligenceSection"], capability) == expected
+        assert changed_bag["cognitiveIntelligenceStatus"][capability] == "not_supported"
+        assert "changed-marker" not in changed_bag["cognitiveIntelligenceSection"]
+        shared_router._sentiment.analyze.assert_not_called()
+        assert _prompt_slot(changed_bag["cognitiveIntelligenceSection"], capability) == _prompt_slot(bag["cognitiveIntelligenceSection"], capability)
+    else:
+        assert changed_bag["cognitiveIntelligenceSection"] != bag["cognitiveIntelligenceSection"]
+        assert "changed-marker" in changed_bag["cognitiveIntelligenceSection"]
     assert "changed-marker" not in bag["cognitiveIntelligenceSection"]
     assert ctx.govern["requires_approval"] and ctx.plan["executable"] is False
 

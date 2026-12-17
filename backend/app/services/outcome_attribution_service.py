@@ -238,6 +238,10 @@ class OutcomeAttributionService:
             from app.services.objective_capability_composer import replan_due_objectives
 
             await asyncio.to_thread(replan_due_objectives, client, settings=self.settings, org_id=org_id)
+            if getattr(self.settings, "objective_source_research_qualification_enabled", False) is True:
+                from app.services.objective_research_lifecycle import refresh_due_drafts
+
+                await asyncio.to_thread(refresh_due_drafts, client, self.settings, org=org_id)
         except Exception as exc:  # noqa: BLE001
             logger.warning("objective_replan_tick_failed org_id=%s error=%s", org_id, exc)
         return int(summary.get("verified") or 0)

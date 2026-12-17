@@ -39,6 +39,15 @@ def governed_won_revenue_basis_valid(*, amount: Any, baseline: Any, business_dat
                                      actioned_at: Any, measured_at: Any,
                                      authority_action: Any) -> bool:
     """Validate independent time and amount evidence without inferring a currency."""
+    return bool(governed_won_revenue_timing_valid(
+        business_date=business_date, actioned_at=actioned_at, measured_at=measured_at,
+        authority_action=authority_action,
+    ) and finite_number(amount) and finite_number(baseline) and amount > baseline >= 0)
+
+
+def governed_won_revenue_timing_valid(*, business_date: Any, actioned_at: Any,
+                                      measured_at: Any, authority_action: Any) -> bool:
+    """Distinguish a non-attributable historical close from invalid in-scope money."""
     from app.services.objective_target_window import source_record_day
 
     acted = source_record_day(actioned_at)
@@ -50,6 +59,4 @@ def governed_won_revenue_basis_valid(*, amount: Any, baseline: Any, business_dat
     # a later business day or a future governed transition-history recipe.
     new_record = authority_action in ("hubspot.deals.create", "salesforce.opportunities.create")
     return bool(acted and measured and day and acted <= day <= measured
-                and (day > acted or new_record)
-                and finite_number(amount)
-                and finite_number(baseline) and amount > baseline >= 0)
+                and (day > acted or new_record))

@@ -366,3 +366,12 @@ def test_defaults_keep_automatic_live_deletion_off():
     assert fields["source_purge_dry_run"].default is True
     assert sl.deletion_propagation_enabled(SimpleNamespace()) is False
     assert sl.deletion_dry_run(SimpleNamespace()) is True
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

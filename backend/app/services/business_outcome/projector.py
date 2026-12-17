@@ -290,6 +290,13 @@ def _verification(
     result_url = str(er.get("result_url") or "").strip()
     structured = er.get("structured") if isinstance(er.get("structured"), dict) else {}
     params = params if isinstance(params, dict) else {}
+    if structured.get("durable_confirmation_pending") is True:
+        return VerificationSection(
+            verified=False,
+            confidence="accepted_unproven",
+            method="durable_run_confirmation_pending",
+            detail="The provider accepted the request, but the durable run has not confirmed completion.",
+        )
     from app.services.connector_outcome_effects import (
         classify_write_effect,
         has_effect_proof,

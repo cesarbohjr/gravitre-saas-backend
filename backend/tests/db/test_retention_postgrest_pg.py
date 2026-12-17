@@ -21,6 +21,8 @@ def test_retention_audit_matches_committed_deletions(monkeypatch, race):
     binary = os.environ.get("GRAVITRE_POSTGREST_BIN")
     if not binary:
         pytest.skip("set GRAVITRE_POSTGREST_BIN for disposable PostgREST")
+    # This fixture's PostgREST URI uses TCP, unlike the default PG harness.
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
     schema = """
         CREATE ROLE retention_reader;
         CREATE TABLE organizations(id text PRIMARY KEY, settings jsonb);

@@ -1,0 +1,67 @@
+name: M1 reconciled candidate disposable migration replay
+on:
+  push:
+    branches: [qualification/m1-registered-evidence-20261213]
+    paths: ['.github/workflows/m1-reconciled-migration-replay.yml']
+permissions:
+  contents: read
+concurrency:
+  group: m1-reconciled-migration-replay
+  cancel-in-progress: false
+jobs:
+  replay:
+    if: github.ref == 'refs/heads/qualification/m1-registered-evidence-20261213'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      M1_CANDIDATE: bf814825c136be85072b31c2d99e414f64db644f
+      M1_TREE: c7d0dcc87418045aa260685ce27f4543ce51bb5f
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: bf814825c136be85072b31c2d99e414f64db644f
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - uses: docker/setup-docker-action@b60f85385d03ac8acfca6d9996982511d8620a19
+        with:
+          version: v28.5.1
+          set-host: true
+      - name: Replay complete candidate inventory and verify ledger
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          mkdir -p migration-evidence
+          git rev-parse HEAD > migration-evidence/commit.txt
+          git rev-parse HEAD^{tree} > migration-evidence/tree.txt
+          git ls-tree -r HEAD -- supabase/migrations > migration-evidence/migration-inventory.txt
+          git ls-tree --name-only HEAD -- supabase/migrations/ > migration-evidence/active-migration-inventory.txt
+          test "$(grep -c '\.sql$' migration-evidence/active-migration-inventory.txt)" = 357
+          state="$RUNNER_TEMP/m1-replay-handoff"
+          cleanup() {
+            if [[ -s "$state" ]]; then
+              d=$(cat "$state")
+              if [[ "$d" =~ ^/tmp/msp-qualification\.[[:alnum:]]+$ ]]; then
+                (cd "$d/stack" && "$d/bin/supabase" stop --no-backup >/dev/null 2>&1) || true
+                rm -rf -- "$d"
+              fi
+            fi
+          }
+          trap cleanup EXIT
+          env -i PATH="$PATH" HOME="$HOME" DOCKER_HOST="${DOCKER_HOST:?}" \
+            GITHUB_SHA="$GITHUB_SHA" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            MSP_QUALIFICATION_CANDIDATE="$M1_CANDIDATE" MSP_QUALIFICATION_TREE="$M1_TREE" \
+            MSP_BOOTSTRAP_ONLY=1 MSP_BOOTSTRAP_STATE="$state" \
+            bash scripts/ci/qualify-msp-first-client.sh 2>&1 | tee migration-evidence/replay.log
+          test -s "$state"
+          grep -Fx 'PostgreSQL major=17 source=357 installed=357 missing=0 extra=0 source_duplicates=0 ledger_duplicates=0' migration-evidence/replay.log
+          grep -Fx 'Bootstrap verified; disposable stack handed to the caller' migration-evidence/replay.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m1-reconciled-b44befe-migration-replay
+          path: migration-evidence
+          if-no-files-found: error

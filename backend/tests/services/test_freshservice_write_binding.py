@@ -56,9 +56,7 @@ class Provider:
         monkeypatch.setattr(desk, "enforce_rate_limit", lambda *_a, **_k: None)
         monkeypatch.setattr(desk, "scoped_connection", self._scoped)
         monkeypatch.setattr(desk, "proxy_request", self._proxy)
-        from app.connectors import nango_registry
-        monkeypatch.setattr(nango_registry, "get_nango_connector_spec",
-                            lambda vendor: SimpleNamespace(integration_id="freshservice"))
+        # Use the real static Nango catalog, including integration and fallback rules.
 
     def _scoped(self, _settings, *, connection_id, integration_id, org_id, connector_id):
         body = self.connection
@@ -247,3 +245,33 @@ def test_unpinned_connectors_keep_their_existing_behaviour(provider):
     provider.connection["connection_config"]["subdomain"] = "anything"
     result = desk._freshservice_ticket_update_status(_ctx(), _params())
     assert result.success and provider.calls == [("PUT", "/api/v2/tickets/4242")]
+
+
+@pytest.mark.parametrize("change", [None, "config_workspace", "config_client", "record_workspace",
+                                    "record_client", "missing_workspace", "missing_client", "binding_ticket"])
+def test_prepared_objective_read_retains_sealed_provider_scope(provider, change):
+    ctx = _measure_ctx(_source())
+    ctx.expected_measurement_binding = _binding()
+    if change == "config_workspace":
+        provider.connector["config"]["freshservice_workspace_id"] = 8
+    elif change == "config_client":
+        provider.connector["config"]["freshservice_client_id"] = 10
+    elif change == "record_workspace":
+        provider.ticket["ticket"]["workspace_id"] = 8
+    elif change == "record_client":
+        provider.ticket["ticket"]["client_id"] = 10
+    elif change == "missing_workspace":
+        provider.ticket["ticket"].pop("workspace_id")
+    elif change == "missing_client":
+        provider.ticket["ticket"].pop("client_id")
+    elif change == "binding_ticket":
+        ctx.expected_measurement_binding["arguments"]["ticket_id"] = 4243
+    params = {"connector_id": CONNECTOR, "ticket_id": 4242}
+    if change is None:
+        assert desk._freshservice_tickets_get(ctx, params).measurement_source == _source()
+    else:
+        with pytest.raises(ToolValidationError):
+            desk._freshservice_tickets_get(ctx, params)
+        if change.startswith("config") or change == "binding_ticket":
+            assert provider.calls == []
+    assert all(method == "GET" for method, _ in provider.calls)

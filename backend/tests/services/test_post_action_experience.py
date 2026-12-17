@@ -330,3 +330,30 @@ def test_turn_from_execution_wires_enrich_not_direct_execute_of_recommendation()
             assert "enrich_execution_turn" in calls
             return
     raise AssertionError("_turn_from_execution not found")
+
+
+def test_provider_readback_cannot_override_pending_durable_confirmation():
+    plan = ConnectorActionPlan(
+        tool_name="gmail_messages_send", invoke_action="gmail.messages.send",
+        integration="gmail", kind="write", label="Send email", args={},
+    )
+    result = ExecutionResult(
+        success=True, entity_type="connector", entity_id="message-1",
+        title="Send email", body="The provider accepted the request. Run confirmation is pending.",
+        integration="gmail", outcome_verified=False, result_url="/runs/run-1",
+        structured={
+            "durable_confirmation_pending": True,
+            "verification": {"required": True, "verified": True},
+            "verification_status": "verified",
+        },
+    )
+    turn = enrich_execution_turn(message="", execution=result, plan=plan, task_state={})
+    assert "I've confirmed" not in turn["message"]
+    assert "pending" in turn["message"]
+    assert turn["execution_result"]["recommendation"] is None
+    card = turn["execution_result"]["structured"]["completionCard"]
+    assert not card["verified"]
+    assert card["status"] == "verification_pending"
+    outcome = turn["execution_result"]["business_outcome"]
+    assert outcome["status"] == "verifying"
+    assert outcome["sections"]["verification"]["verified"] is False

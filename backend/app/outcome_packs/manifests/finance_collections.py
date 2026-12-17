@@ -1,8 +1,8 @@
 """Finance Collections Outcome Pack.
 
 Collections are verified from the accounting system of record: an invoice
-counts as collected only when a re-read shows its open balance at zero after
-Gravitre's reminder. Declarative only — no runtime code was added for this
+counts as collected only when accounting payment allocations establish full
+payment and a positive post-action allocation; zero balance alone is insufficient. Declarative only — no runtime code was added for this
 department; it runs on the same objective planner, capability resolver, Play
 runtime, measurement engine and evidence model as every other pack.
 """
@@ -19,7 +19,7 @@ KPIS: list[dict[str, Any]] = [
     {
         "key": "invoices_collected",
         "label": "Overdue invoices collected",
-        "description": "Overdue invoices a Play followed up on whose open balance is zero when re-read in accounting.",
+        "description": "Overdue invoices with independently reconciled full payment and a positive post-action allocation.",
         "unit": "count",
         "direction": "increase",
         "kind": "business",
@@ -29,17 +29,17 @@ KPIS: list[dict[str, Any]] = [
         "source_system": "quickbooks",
         "source_record_type": "invoice",
         "verification_recipe": "accounting-invoice-collection",
-        "evidence_strategy": "Re-read the invoice in accounting and require a zero open balance.",
+        "evidence_strategy": "Reconcile the invoice to its linked accounting payments; a zero balance alone is insufficient.",
         "synonyms": [
             "collections", "improve collections", "collect invoices", "overdue invoices", "overdue receivables",
             "accounts receivable", "receivables", "late payments", "unpaid invoices", "past due invoices",
         ],
-        "definition_prompt": "I'll count an invoice as collected when your accounting system shows a zero open balance after we followed up.",
+        "definition_prompt": "I'll count an invoice only when linked accounting payments establish full payment after follow-up.",
     },
     {
         "key": "cash_collected",
         "label": "Overdue cash collected",
-        "description": "Invoice value collected on overdue invoices a Play followed up on, from accounting.",
+        "description": "Post-action applied payment amounts on fully paid invoices; not invoice face value or bank settlement.",
         "unit": "currency",
         "direction": "increase",
         "kind": "business",
@@ -49,7 +49,7 @@ KPIS: list[dict[str, Any]] = [
         "source_system": "quickbooks",
         "source_record_type": "invoice",
         "verification_recipe": "accounting-invoice-collection",
-        "evidence_strategy": "Sum the invoice total once accounting shows a zero open balance.",
+        "evidence_strategy": "Sum independently reconciled post-action payment allocations, excluding historical payments and credits.",
         "synonyms": ["cash collected", "collected revenue", "receivables collected", "reduce dso", "dso"],
     },
 ]
@@ -69,18 +69,18 @@ RECIPES: list[dict[str, Any]] = [
         "contributions": [
             {
                 "metric_key": "invoices_collected",
-                "when": {"field": "current.invoice.Balance", "op": "eq", "value": 0},
+                "when": {"field": "current.payment_reconciliation.fully_paid", "op": "eq", "value": True},
             },
             {
                 "metric_key": "cash_collected",
                 "when": {
                     "all": [
-                        {"field": "current.invoice.Balance", "op": "eq", "value": 0},
-                        {"field": "current.invoice.TotalAmt", "op": "exists"},
+                        {"field": "current.payment_reconciliation.fully_paid", "op": "eq", "value": True},
+                        {"field": "current.payment_reconciliation.post_action_amount", "op": "gt", "value": 0},
                     ]
                 },
-                "value": {"field": "current.invoice.TotalAmt"},
-                "currency_field": "current.invoice.CurrencyRef.value",
+                "value": {"field": "current.payment_reconciliation.post_action_amount"},
+                "currency_field": "current.payment_reconciliation.currency",
             },
         ],
     },
@@ -244,7 +244,7 @@ def build() -> dict[str, Any]:
             "target_outcome": "Collect more overdue invoices, verified in the accounting system.",
             "baseline_metric": "invoices_collected",
             "success_criteria": [
-                "An invoice counts only when accounting shows a zero open balance after follow-up.",
+                "An invoice counts only after linked payments reconcile the full balance and establish a post-action allocation.",
                 "A sent reminder is an action, never a collected result.",
             ],
             "outcome_events": sorted({p["outcome_events"][0] for p in PLAYS}),
@@ -298,7 +298,8 @@ def build() -> dict[str, Any]:
             "fixtures": {
                 "accounting-invoice-collection": {
                     "record_id": "inv-1042",
-                    "current": {"invoice": {"Balance": 0, "TotalAmt": 1250.0, "CurrencyRef": {"value": "USD"}}},
+                    "current": {"invoice": {"Balance": 0, "TotalAmt": 1250.0, "CurrencyRef": {"value": "USD"}},
+                                "payment_reconciliation": {"fully_paid": True, "post_action_amount": 750.0, "currency": "USD"}},
                 },
             },
             "degraded_scenarios": [
@@ -326,3 +327,4 @@ def build() -> dict[str, Any]:
         },
         "config": config,
     }
+

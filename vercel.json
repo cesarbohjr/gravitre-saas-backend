@@ -3,7 +3,8 @@
   "git": {
     "deploymentEnabled": {
       "feat/phase2-dialogue-intelligence": false,
-      "feature/unified-agent-capability-manifest-recovery": false
+      "feature/unified-agent-capability-manifest-recovery": false,
+      "development": false
     }
   }
 }

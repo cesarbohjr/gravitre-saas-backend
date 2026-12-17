@@ -175,6 +175,7 @@ def test_outcome_bias_ignores_tool_success() -> None:
     rows = [
         {"outcome_event": "connector_action_executed", "entity_id": "hubspot", "recommendation_id": None},
         {"outcome_event": "business_metric_improved", "entity_id": "pipeline", "recommendation_id": None},
+        {"outcome_event": "user_feedback_positive", "entity_id": "pipeline", "recommendation_id": None},
     ]
     client = MagicMock()
     client.table.return_value.select.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = SimpleNamespace(
@@ -183,7 +184,8 @@ def test_outcome_bias_ignores_tool_success() -> None:
     bias = bias_from_outcomes(client, "org-1", "pipeline", SimpleNamespace())
     notes = " ".join(bias["bias_notes"])
     assert "connector_action_executed" not in notes
-    assert "business_metric_improved" in notes
+    assert "business_metric_improved" not in notes
+    assert "user_feedback_positive" in notes
     assert bias["weight_delta"] > 0
 
 

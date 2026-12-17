@@ -155,3 +155,73 @@ def test_provider_handler_only_passes_the_reviewed_arguments(monkeypatch, same_s
         with pytest.raises(handlers.ToolStepFailedError, match="differ from the approved write"):
             handlers.InvokeToolHandler().execute(context)
         assert not dispatched
+
+
+@pytest.mark.parametrize("case", ["confirmed", "missing", "audit_failure", "gate_row_failure", "rejected"])
+def test_research_target_uses_same_gate_claim_and_durable_step(monkeypatch, case):
+    from app.services import objective_in_run_confirmation as target
+    from app.services.objective_research_confirmation import ResearchConfirmationBlocked
+
+    ctx = _gate_context(selection={"chosen": {"id": "record-1"}})
+    receipt = {"runId": ctx.run_id, "gateId": "review", "executionAuthorized": False}
+    offer = {"status": "proposal", "gateId": "review", "evidenceFingerprint": "a" * 64}
+    shown = gate_write_seal.proposed_writes(ctx.graph, ctx.edge_dicts, "review", ctx.node_outputs, {})
+    context = {"proposed_writes": shown, target.KEY: offer}
+    events = []
+    checkpoint = {"paused_at_node": "review", "node_outputs": ctx.node_outputs,
+                  "approval_context": context}
+    monkeypatch.setattr(runtime, "get_run_with_steps", lambda *a: {
+        "status": runtime.RUN_STATUS_AWAITING_APPROVAL, "parameters": {runtime._CHECKPOINT_KEY: checkpoint}})
+    monkeypatch.setattr(runtime, "_bind_checkpoint_to_definition",
+                        lambda *a, **k: (ctx.graph, [["selection"], ["review"], ["write"]], 1))
+    monkeypatch.setattr(runtime, "_trusted_approval_context", lambda *a: {**context, "on_reject": "fail_workflow"})
+    monkeypatch.setattr(runtime, "_claim_resume", lambda *a: events.append("claimed"))
+    monkeypatch.setattr(runtime, "_gate_batch", lambda *a: None)
+    monkeypatch.setattr(runtime, "merge_run_parameters", lambda *a: None)
+    monkeypatch.setattr(runtime, "_finalize_run",
+                        lambda _ctx, *, final_status, errors, **kw: (final_status, errors))
+
+    def confirm(*args):
+        assert args[-2] == offer
+        events.append("checked")
+        if case == "missing":
+            raise ResearchConfirmationBlocked("Explicit research target confirmation required")
+        return receipt
+
+    def audit(*args):
+        assert args[-1] == receipt
+        events.append("audit")
+        if case == "audit_failure":
+            raise RuntimeError("unavailable")
+
+    def record(_ctx, gate, decision, *, skipped):
+        if case == "rejected":
+            assert target.KEY not in decision and decision["approved"] is False
+        else:
+            assert decision[target.KEY] == receipt and decision["approved"] is True
+        events.append("recorded")
+        if case == "gate_row_failure":
+            raise RuntimeError("unavailable")
+
+    monkeypatch.setattr(target, "confirm_gate", confirm)
+    monkeypatch.setattr(target, "record_gate_confirmation", audit)
+    monkeypatch.setattr(gate_write_seal, "seal_gate_writes", lambda *args: events.append("sealed") or {})
+    monkeypatch.setattr(runtime, "_record_gate_decision", record)
+    monkeypatch.setattr(runtime, "_run_graph_batches", lambda *a, **kw: (events.append("continued") or "completed", [], False))
+    kwargs = dict(decision="rejected" if case == "rejected" else "approved", client=ctx.client,
+                  target_confirmation=None if case in {"missing", "rejected"} else {
+                      "gateId": "review", "evidenceFingerprint": "a" * 64})
+    if case == "missing":
+        with pytest.raises(runtime.GraphValidationError):
+            runtime.resume_workflow_graph(ctx.settings, ctx.org_id, ctx.user_id, ctx.run_id, **kwargs)
+        assert events == ["checked"]
+        return
+    status, _ = runtime.resume_workflow_graph(ctx.settings, ctx.org_id, ctx.user_id, ctx.run_id, **kwargs)
+    expected = {
+        "confirmed": ["checked", "claimed", "audit", "sealed", "recorded", "continued"],
+        "audit_failure": ["checked", "claimed", "audit"],
+        "gate_row_failure": ["checked", "claimed", "audit", "sealed", "recorded"],
+        "rejected": ["claimed", "recorded"],
+    }
+    assert events == expected[case]
+    assert status == ("completed" if case == "confirmed" else runtime.RUN_STATUS_FAILED)

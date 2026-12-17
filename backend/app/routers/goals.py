@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
 from pydantic import AwareDatetime, BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
@@ -469,6 +469,7 @@ class ObjectiveRequest(BaseModel):
     statement: str = Field(..., min_length=3, max_length=800)
     metric_key: str | None = Field(default=None, alias="metricKey", max_length=120)
     target: float | None = None
+    target_currency: str | None = Field(default=None, alias="targetCurrency", pattern=r"^[A-Z]{3}$")
     period: str | None = Field(default=None, pattern="^(week|month|quarter|year)$")
     definition_confirmed: bool = Field(default=False, alias="definitionConfirmed")
     continuation: Literal["unattended"] | None = None
@@ -482,8 +483,21 @@ def _objective_org(org_id: str | None) -> str:
     return org_id
 
 
-def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environment_name: str, settings: Settings) -> dict[str, Any]:
+def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environment_name: str, settings: Settings,
+                     *, requester_id: str | None = None, market_reader: Any = None, research_actor_id: str | None = None) -> dict[str, Any]:
     from app.services.objective_capability_composer import plan_objective
+    from app.services.objective_qualification_scope import planning_read_context
+
+    planning_context = None
+    # An unattended run must obtain its workflow approval before it reads the
+    # provider. Explicit research previews still use the disposable profile.
+    if body.continuation is None:
+        planning_context = planning_read_context(client, org_id, environment_name, settings, requester_id)
+    else:
+        # A research capability flag is not approval to read a provider.
+        # The unattended route starts from the catalog and stored scope;
+        # source research can only run in its approved workflow.
+        research_actor_id = None
 
     brief = plan_objective(
         client,
@@ -491,12 +505,21 @@ def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environme
         body.statement,
         metric_key=body.metric_key,
         target=body.target,
+        **({"target_currency": body.target_currency} if body.target_currency else {}),
+        **({"research_actor_id": research_actor_id} if research_actor_id else {}),
         period=body.period,
         environment_name=environment_name,
         settings=settings,
+        planning_context=planning_context,
     )
     if body.definition_confirmed and isinstance(brief.get("contract"), dict):
         brief["contract"]["definitionConfirmed"] = True
+    if market_reader is not None and planning_context is not None:
+        from app.services.objective_execution_scope import active_environment_id
+        from app.services.objective_public_research import observe_market_context
+
+        if active_environment_id(client, org_id, environment_name) == planning_context.planning_environment_id:
+            brief["marketResearch"] = observe_market_context(brief.get("contract") or {}, market_reader)
     return brief
 
 
@@ -507,11 +530,17 @@ def preview_objective_plan(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    request: Request = None,
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import public_brief
+    from app.services.objective_public_research import qualified_reader
 
     client = shared_service_client(settings, create_client)
-    return public_brief(_objective_brief(body, client, _objective_org(org_id), environment_name, settings))
+    return public_brief(_objective_brief(
+        body, client, _objective_org(org_id), environment_name, settings, requester_id=_user.get("user_id"),
+        research_actor_id=_user.get("user_id") if getattr(settings, "objective_source_research_qualification_enabled", False) else None,
+        market_reader=qualified_reader(request) if environment_name == "staging" and request is not None else None,
+    ))
 
 
 @router.post("/objectives")
@@ -523,16 +552,23 @@ def create_objective(
     settings: Annotated[Settings, Depends(get_settings)],
     background: BackgroundTasks = None,
     reviewer: Annotated[Any, Depends(goal_recommendation_reviewer)] = None,
+    request: Request = None,
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import save_objective
     from app.services.objective_execution_scope import active_environment_id
+
+    from app.services.objective_public_research import qualified_reader
 
     org = _objective_org(org_id)
     client = shared_service_client(settings, create_client)
     environment_id = active_environment_id(client, org, environment_name)
     if not environment_id:
         raise HTTPException(status_code=409, detail="Objective workspace is unavailable")
-    brief = _objective_brief(body, client, org, environment_name, settings)
+    brief = _objective_brief(
+        body, client, org, environment_name, settings, requester_id=_user.get("user_id"),
+        research_actor_id=_user.get("user_id") if getattr(settings, "objective_source_research_qualification_enabled", False) else None,
+        market_reader=qualified_reader(request) if environment_name == "staging" and request is not None else None,
+    )
     if not brief.get("plan"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=brief.get("summary") or "Objective needs a metric")
     baseline_environment = (brief["contract"].get("baseline") or {}).get("environmentId")
@@ -540,6 +576,10 @@ def create_objective(
             or (baseline_environment and baseline_environment != environment_id)):
         raise HTTPException(status_code=409, detail="Objective workspace changed during planning")
     brief["contract"]["environmentId"] = environment_id
+    if brief["contract"].get("targetConfirmationRequired") is True:
+        if body.continuation is not None:
+            raise HTTPException(status_code=409, detail="Confirm the researched target before requesting continuation")
+        return save_objective(client, org, brief, status="draft")
     if body.continuation is None:
         return save_objective(client, org, brief, status="active" if body.definition_confirmed else "draft")
 
@@ -735,6 +775,120 @@ def promote_goal_objective(
     return {"objectiveId": goal_id, "status": result}
 
 
+class ResearchRefreshRequest(BaseModel):
+    revision_id: str = Field(alias="revisionId", min_length=36, max_length=36)
+    mode: Literal["manual", "enable_daily", "stop_daily"]
+    confirmed: Literal[True]
+
+
+@router.post("/objectives/{objective_id}/research/refresh")
+def refresh_objective_research(
+    objective_id: str,
+    body: ResearchRefreshRequest,
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    from datetime import datetime, timezone
+    from app.services.objective_research_confirmation import ResearchConfirmationBlocked
+    from app.services.objective_research_evidence import qualification_enabled
+    from app.services.objective_research_lifecycle import refresh_draft_research
+
+    user, org, role = member
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Organization administrator required")
+    workspace = getattr(settings, "objective_source_research_environment_id", None)
+    if not qualification_enabled(settings, org, workspace, environment_name):
+        raise HTTPException(status_code=404, detail="Research qualification unavailable")
+    try:
+        return refresh_draft_research(shared_service_client(settings, create_client), settings,
+            org=org, workspace=workspace, environment=environment_name, actor=user.get("user_id"),
+            objective=objective_id, revision=body.revision_id, mode=body.mode, now=datetime.now(timezone.utc))
+    except ResearchConfirmationBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+class ResearchTargetConfirmRequest(BaseModel):
+    revision_id: str = Field(alias="revisionId", min_length=36, max_length=36)
+    evidence_fingerprint: str = Field(alias="evidenceFingerprint", pattern=r"^[a-f0-9]{64}$")
+    confirmed: Literal[True]
+    definition_confirmed: Literal[True] = Field(alias="definitionConfirmed")
+
+
+@router.post("/objectives/{objective_id}/research/confirm")
+def confirm_objective_research_target(
+    objective_id: str,
+    body: ResearchTargetConfirmRequest,
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    from datetime import datetime, timezone
+    from app.services.objective_research_confirmation import ResearchConfirmationBlocked, confirm_researched_target
+    from app.services.objective_execution_scope import active_environment_id
+    from app.services.objective_research_evidence import qualification_enabled
+
+    user, org, role = member
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Organization administrator required")
+    workspace = settings.objective_source_research_environment_id
+    if not qualification_enabled(settings, org, workspace, environment_name):
+        raise HTTPException(status_code=404, detail="Research qualification unavailable")
+    client = shared_service_client(settings, create_client)
+    if active_environment_id(client, org, environment_name) != workspace:
+        raise HTTPException(status_code=404, detail="Research qualification unavailable")
+    try:
+        return confirm_researched_target(client, settings, org=org, workspace=workspace,
+            environment=environment_name, actor=user.get("user_id"), objective=objective_id,
+            revision=body.revision_id, selection=body.evidence_fingerprint, now=datetime.now(timezone.utc))
+    except ResearchConfirmationBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+class ResearchContinuationRequest(BaseModel):
+    revision_id: str = Field(alias="revisionId", min_length=36, max_length=36)
+    evidence_fingerprint: str = Field(alias="evidenceFingerprint", pattern=r"^[a-f0-9]{64}$")
+    confirmed: Literal[True]
+    continuation: Literal["unattended"]
+
+
+@router.post("/objectives/{objective_id}/research/continuation")
+def enable_research_objective_continuation(
+    objective_id: str,
+    body: ResearchContinuationRequest,
+    member: Annotated[tuple[dict, str, str], Depends(require_org_member)],
+    environment_name: Annotated[str, Depends(get_environment_context)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    background: BackgroundTasks,
+    reviewer: Annotated[Any, Depends(goal_recommendation_reviewer)] = None,
+) -> dict[str, Any]:
+    """Explicit consent for the existing confirmed revision, never a write approval."""
+    from datetime import datetime, timezone
+    from app.services.objective_research_confirmation import ResearchConfirmationBlocked
+    from app.services.objective_research_continuation import enable_confirmed_continuation
+    from app.services.objective_research_evidence import qualification_enabled
+
+    user, org, role = member
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Organization administrator required")
+    workspace = getattr(settings, "objective_source_research_environment_id", None)
+    if not qualification_enabled(settings, org, workspace, environment_name):
+        raise HTTPException(status_code=404, detail="Research qualification unavailable")
+    client = shared_service_client(settings, create_client)
+    try:
+        result = enable_confirmed_continuation(client, settings, org=org, workspace=workspace,
+            environment=environment_name, actor=user.get("user_id"), objective=objective_id,
+            revision=body.revision_id, selection=body.evidence_fingerprint, now=datetime.now(timezone.utc))
+    except ResearchConfirmationBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    # A retry may recover a lost initial response. Canonical objective claims
+    # fence duplicate workflow starts, and dispatch rechecks the exact consent.
+    if getattr(settings, "objective_initial_continuation_enabled", False):
+        background.add_task(_start_initial_continuation, client, settings, org, environment_name,
+                            objective_id, result["revisionId"], user["user_id"], reviewer)
+    return result
+
+
 class ObjectiveInputConfirmRequest(BaseModel):
     revision_id: str | None = Field(default=None, alias="revisionId", max_length=36)
     play_key: str | None = Field(default=None, alias="playKey", max_length=120)
@@ -777,6 +931,10 @@ def confirm_objective_inputs(
         raise HTTPException(status_code=404, detail="Objective not found")
     if isinstance((objective.get("success_metrics") or {}).get("promotion"), dict):
         raise HTTPException(status_code=409, detail="Promoted Objective input preparation is unavailable")
+    from app.services.objective_research_confirmation import pending_research
+
+    if pending_research(objective):
+        raise HTTPException(status_code=409, detail="Confirm the researched target first")
     fields = {"revisionId": body.revision_id, "playKey": body.play_key, "action": body.action,
               "connectorId": body.connector_id, "ticketId": body.ticket_id, "targetStatus": body.target_status}
     missing = [key for key, value in fields.items() if value is None or value == ""]
@@ -1022,6 +1180,14 @@ def get_objective_progress(
         if refused.code == MEASUREMENT_UNAVAILABLE:
             raise HTTPException(status_code=409, detail="Promoted Objective measurement is unavailable") from None
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found") from None
+    if progress.get("researchLifecycle"):
+        from app.services.objective_research_front_controls import front_research_control
+
+        control = front_research_control(client, settings, org=_objective_org(org_id),
+            environment=environment_name, actor=_user.get("user_id"), objective=objective_id,
+            progress=progress)
+        if control is not None:
+            progress["researchControl"] = control
     return progress
 
 
@@ -1091,6 +1257,24 @@ async def _execute_objective(
     if isinstance((goal.get("success_metrics") or {}).get("promotion"), dict):
         raise HTTPException(status_code=409, detail="Promoted Objective execution is unavailable")
     plan = goal.get("plan") or {}
+    from app.services.objective_research_confirmation import execution_blocker
+
+    selected = body.revision_id if body else initial_continuation_revision
+    blocker = execution_blocker(goal, selected)
+    if blocker:
+        raise HTTPException(status_code=409, detail=blocker)
+    dispatch_contract = ((goal.get("success_metrics") or {}).get("contract") or {})
+    if dispatch_contract.get("targetConfirmation") or (dispatch_contract.get("target") or {}).get("window"):
+        from datetime import datetime, timezone
+        from app.services.objective_research_lifecycle import new_dispatch_blocker
+        from app.services.objective_capability_composer import objective_progress
+
+        blocker = new_dispatch_blocker(goal, now=datetime.now(timezone.utc))
+        if not blocker:
+            progress = objective_progress(client, org, objective_id)
+            blocker = new_dispatch_blocker(goal, now=datetime.now(timezone.utc), progress=progress)
+        if blocker:
+            raise HTTPException(status_code=409, detail=blocker)
     if initial_continuation_revision is not None:
         from app.services.objective_continuation import current_execution_role, read_continuation_consent
 
@@ -1102,8 +1286,20 @@ async def _execute_objective(
             raise HTTPException(status_code=403, detail="Objective continuation member is no longer eligible")
         if plan.get("id") != initial_continuation_revision:
             raise HTTPException(status_code=409, detail="Objective continuation revision changed")
+        if dispatch_contract.get("targetConfirmation"):
+            from app.services.objective_research_continuation import confirmed_continuation_binding, matches_bound_consent
+            from app.services.objective_research_evidence import qualification_enabled
+
+            selection = dispatch_contract["targetConfirmation"].get("evidenceFingerprint")
+            if (current_role not in {"owner", "admin"}
+                    or not qualification_enabled(settings, org, environment_id, environment_name)
+                    or not confirmed_continuation_binding(goal, actor=consent["actorId"], workspace=environment_id,
+                        revision=initial_continuation_revision, selection=selection)
+                    or not matches_bound_consent((goal.get("success_metrics") or {}).get("continuation"),
+                        actor=consent["actorId"], workspace=environment_id,
+                        revision=initial_continuation_revision, selection=selection)):
+                raise HTTPException(status_code=409, detail="Research continuation consent changed")
         member = (user, org, current_role)
-    selected = body.revision_id if body else None
     expected_revision = plan.get("id")
     expected_status = goal.get("status")
     if expected_status not in {"draft", "active"}:
@@ -1158,6 +1354,19 @@ async def _execute_objective(
                 for later in runnable[idx:]:
                     later.update(state="not_started", reason="Objective revision or workspace changed; review the current plan")
                 break
+            if initial_continuation_revision is not None:
+                current_consent = read_continuation_consent(current, environment_id=environment_id)
+                role_now = current_execution_role(client, org, user.get("user_id"))
+                if (current_consent != consent or role_now is None
+                        or (current.get("success_metrics") or {}) != (goal.get("success_metrics") or {})):
+                    for later in runnable[idx:]:
+                        later.update(state="not_started", reason="Objective continuation consent or role changed")
+                    break
+                if dispatch_contract.get("targetConfirmation") and role_now not in {"owner", "admin"}:
+                    for later in runnable[idx:]:
+                        later.update(state="not_started", reason="Research continuation role changed")
+                    break
+                member = (user, org, role_now)
             result = await _run_play(
                 request["playKey"],
                 RunPlayRequest(
@@ -1320,3 +1529,4 @@ def update_goal_route(
     if goal is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Goal not found")
     return {"goal": goal}
+

@@ -60,9 +60,16 @@ class ObjectivePlayClaim:
     key_digest: str
     request_digest: str
     index: int
+    intervention_slot: str | None = None
 
     @property
     def run_id(self) -> str:
+        if self.intervention_slot:
+            # A researched intervention is one reserved Play per confirmation,
+            # across actors, ordering changes and plan revisions.
+            return str(uuid5(NAMESPACE_URL, "gravitre:objective-intervention:v1:" + _digest((
+                self.org_id, self.environment_id, self.objective_id, self.intervention_slot,
+            ))))
         return str(uuid5(NAMESPACE_URL, "gravitre:objective-play:v1:" + _digest((
             self.org_id, self.environment_id, self.actor_id, self.objective_id,
             self.revision, self.index,
@@ -70,7 +77,20 @@ class ObjectivePlayClaim:
 
     def marker(self) -> dict[str, Any]:
         return {"version": 1, "environment_id": self.environment_id, "revision": self.revision,
-                "request_digest": self.request_digest, "index": self.index, "key_digest": self.key_digest}
+                "request_digest": self.request_digest, "index": self.index, "key_digest": self.key_digest,
+                **({"intervention_slot": self.intervention_slot} if self.intervention_slot else {})}
+
+
+def research_intervention_slot(plan: dict, play_key: Any, environment_id: str) -> str | None:
+    impact = _dict(plan.get("estimated_impact"))
+    if "targetConfirmation" not in impact:
+        return None
+    receipt = _dict(impact["targetConfirmation"])
+    if (not _id(receipt.get("revisionId")) or receipt.get("environmentId") != environment_id
+            or receipt.get("executionAuthorized") is not False
+            or not isinstance(play_key, str) or not play_key.strip()):
+        raise ObjectiveClaimConflict("Research intervention confirmation identity unavailable")
+    return _digest(["research_intervention_v1", receipt["revisionId"], play_key])
 
 
 def objective_claims(
@@ -84,8 +104,13 @@ def objective_claims(
         raise ObjectiveClaimConflict("Invalid Idempotency-Key")
     digest = _digest((revision, plan.get("proposed_steps"), requests))
     key_digest = _digest(("explicit", key)) if key else _digest(("implicit", revision))
-    return [ObjectivePlayClaim(org_id, environment_id, actor_id, objective_id, revision, key_digest, digest, i)
-            for i in range(len(requests))]
+    claims = [ObjectivePlayClaim(org_id, environment_id, actor_id, objective_id, revision, key_digest, digest, i,
+                                 research_intervention_slot(plan, request.get("playKey"), environment_id))
+              for i, request in enumerate(requests)]
+    slots = [claim.intervention_slot for claim in claims if claim.intervention_slot]
+    if len(slots) != len(set(slots)):
+        raise ObjectiveClaimConflict("Duplicate researched intervention in this plan")
+    return claims
 
 
 def existing_objective_claim(client: Any, claim: ObjectivePlayClaim, *, play_key: str) -> dict | None:

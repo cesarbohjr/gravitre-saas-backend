@@ -137,6 +137,10 @@ def test_play_readiness_and_run_gate_read_the_verified_set():
     from app.routers import plays
 
     assert plays.connected_vendors is connected_vendors
+    # The actual run delegates to the centralized preflight; verify the chain
+    # rather than depending on the duplicated inline implementation.
     source = inspect.getsource(plays._run_play)
-    assert "connected = connected_vendors(client, org_id, environment_name)" in source
-    assert "act_with_approval_ready" in source
+    preflight = inspect.getsource(plays.play_start_preflight)
+    assert "bindings = play_start_preflight(" in source
+    assert "connected = connected_vendors(client, org_id, environment_name)" in preflight
+    assert "act_with_approval_ready" in preflight

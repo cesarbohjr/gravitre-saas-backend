@@ -43,8 +43,11 @@ def add_plan(db, contract, n, *, scoped=True):
     return plan
 
 
-def add_result(db, contract, n, play_key="a", won=True, *, legacy=False, old_parent=False):
+def add_result(db, contract, n, play_key="a", won=True, *, legacy=False, old_parent=False, dated=False):
     plan = add_plan(db, contract, n, scoped=not legacy)
+    action = "hubspot.deals.update" if dated else ACTION
+    system, record_type, recipe = ("hubspot", "deal", "crm-deal-progress") if dated else ("freshservice", "ticket", "freshservice-ticket-resolution")
+    metric, unit = ("won_revenue", "currency") if dated else (METRIC, "count")
     run_id, receipt_id, action_id, installation = (uid(n*10+i+10000) for i in range(4))
     claim = objective_claims(org_id=ORG, environment_id=ENV, actor_id=ACTOR, objective_id=OBJ,
                              plan=plan, requests=[{"playKey": play_key}], key=None)[0]
@@ -63,23 +66,25 @@ def add_result(db, contract, n, play_key="a", won=True, *, legacy=False, old_par
     record = str(5000+n)
     source = {"connector_id": CONN, "environment": "synthetic", "account": "test-account", "record_id": record}
     db.table("write_invoke_idempotency").insert({"id": receipt_id, "org_id": ORG, "authority_run_id": run_id,
-        "invoke_action": ACTION, "status": "completed", "claim_generation": 1, "dispatch_claim_generation": 1,
+        "invoke_action": action, "status": "completed", "claim_generation": 1, "dispatch_claim_generation": 1,
         "dispatch_committed_at": (acted-timedelta(minutes=1)).isoformat(), "connector_id": CONN,
-        "original_args": {"connector_id": CONN, "ticket_id": record, RECEIPT_SOURCE_ARG: source}}).execute()
-    receipt = committed_run_receipt(db, ORG, run_id, ACTION)
+        "original_args": {"connector_id": CONN, ("deal_id" if dated else "ticket_id"): record, RECEIPT_SOURCE_ARG: source}}).execute()
+    receipt = committed_run_receipt(db, ORG, run_id, action)
     assert receipt["source"] == source
     db.table("intelligence_outcome_events").insert({"id": action_id, "org_id": ORG, "outcome_event": "play_business_result",
         "workflow_run_id": run_id, "created_at": acted.isoformat(), "metadata": {"verification_state": "ACTIONED",
         "objective_id": OBJ, "objective_environment_id": ENV, "play_key": play_key, "play_version": "1",
-        "governed_receipt": receipt, "source_record_candidates": [{"recipe_key": "freshservice-ticket-resolution",
-        "system": "freshservice", "record_type": "ticket", "record_id": record}]}}).execute()
-    ck = claim_key(METRIC, "freshservice", "ticket", record)
+        "governed_receipt": receipt, "source_record_candidates": [{"recipe_key": recipe,
+        "system": system, "record_type": record_type, "record_id": record}]}}).execute()
+    ck = claim_key(metric, system, record_type, record)
     result = record_source_verified_play_result(db, org_id=ORG, actioned_outcome_id=action_id,
-        evidence=SourceVerificationEvidence(system="freshservice", record_type="ticket", record_id=record,
+        evidence=SourceVerificationEvidence(system=system, record_type=record_type, record_id=record,
             method="service_desk_ticket_reread", observed_at=(NOW-timedelta(hours=1)).isoformat(),
-            baseline_value=0, result_value=1 if won else 0, outcome_type="business_metric", metric_key=METRIC, unit="count"),
+            baseline_value=0, result_value=(10 if dated else 1) if won else 0, outcome_type="business_metric", metric_key=metric, unit=unit,
+            currency="USD" if dated else None, business_effective_date="2026-12-15" if dated else None),
         success=won, extra_metadata={"objective_id": OBJ, "governed_receipt": receipt, "measurement_source": source,
-                                    "claim_key": ck, "decision_key": f"{action_id}|{ck}", "counted_in_total": won})
+                                    "claim_key": ck, "decision_key": f"{action_id}|{ck}", "counted_in_total": won,
+                                    **({"recipe_key": recipe} if dated else {})})
     # The writer's storage creation time is host-dependent; pin fixture clock only.
     db.table("intelligence_outcome_events").update({"created_at": (NOW-timedelta(hours=1)).isoformat()}).eq("id", result["id"]).execute()
     return result, run_id, receipt_id
@@ -252,3 +257,4 @@ def test_same_metric_receipts_are_not_counted_twice_across_duplicate_claims():
     assert accepted == [item] and rejected == 0
     accepted, rejected = perf._deduplicate([item, {**replay, "receiptId": "r2", "objectiveId": "goal2"}])
     assert accepted == [] and rejected == 2
+

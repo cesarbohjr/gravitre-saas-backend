@@ -627,9 +627,18 @@ export function ChatExecutionPanel({
   // "Task completed" card (F-01). A plain failure keeps its detailed card below.
   const runtimeOutcome = deriveAiRuntimeState({ status: "ready", executionResult })
   if (runtimeOutcome === "uncertain" || runtimeOutcome === "verifying") {
+    // Retain Core's more specific pre-dispatch stage, without letting it mask
+    // an uncertain outcome or a separately contradicted verification claim.
+    const useLifecycleLabel = lifecycle && (
+      lifecycle.customerStage === runtimeOutcome ||
+      (runtimeOutcome === "verifying" && (
+        lifecycle.customerStage === "accepted" ||
+        (lifecycle.customerStage === "verified" && !lifecycle.executionVerified)
+      ))
+    )
     return (
       <div role="status" className={cn("mt-3 text-sm text-muted-foreground", className)}>
-        <p>{lifecycle && lifecycle.customerStage === runtimeOutcome ? lifecycleStatusLabel({ lifecycle_envelope: executionResult?.lifecycle_envelope }) : AI_RUNTIME_STATE_COPY[runtimeOutcome].label}</p>
+        <p>{useLifecycleLabel ? lifecycleStatusLabel({ lifecycle_envelope: executionResult?.lifecycle_envelope }) : AI_RUNTIME_STATE_COPY[runtimeOutcome].label}</p>
         {executionResult?.result_url ? <Link href={executionResult.result_url} className="underline">Review execution evidence</Link> : null}
       </div>
     )

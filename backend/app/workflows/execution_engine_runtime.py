@@ -835,6 +835,15 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
             return _gate_not_offered(ctx, node_id, step_index, unresolved)
         if writes:
             approval_context["proposed_writes"] = writes
+            from app.services.objective_in_run_confirmation import KEY, gate_offer
+            try:
+                offer = gate_offer(ctx.client, ctx.settings, ctx.org_id, ctx.environment_name,
+                                   ctx.run_id, ctx.parameters, node_id)
+            except Exception:
+                logger.warning("objective_target_offer_unavailable run_id=%s", ctx.run_id)
+                offer = {"status": "unavailable", "gateId": node_id}
+            if offer is not None:
+                approval_context[KEY] = offer
         try:
             from app.workflows.approval_batch_service import create_approval_batch
 
@@ -2068,6 +2077,7 @@ def resolve_approval_batch_and_resume(
     batch_id: str,
     client: Any,
     environment_name: str = "default",
+    target_confirmation: dict[str, str] | None = None,
 ) -> tuple[str, list[dict], list[str], bool]:
     """Resolve a batch approval gate after per-item decisions (STA-290)."""
     from app.workflows.approval_batch_service import (
@@ -2091,6 +2101,7 @@ def resolve_approval_batch_and_resume(
             decision="approved",
             client=client,
             environment_name=environment_name,
+            **({"target_confirmation": target_confirmation} if target_confirmation is not None else {}),
         )
     if summary["all_rejected"]:
         return resume_workflow_graph(
@@ -2118,6 +2129,15 @@ def resolve_approval_batch_and_resume(
     if str(batch.get("node_id") or "") != str(paused_at):
         raise GraphValidationError("Approval batch does not belong to the paused gate")
     approval_context = _trusted_approval_context(graph, str(paused_at), checkpoint, params)
+    from app.services.objective_in_run_confirmation import KEY, confirm_gate
+    try:
+        if KEY in approval_context or confirm_gate(client, settings, org_id, environment_name, run,
+                                                    user_id, str(paused_at), None, None) is not None:
+            raise GraphValidationError("Research target requires a complete gate decision")
+    except GraphValidationError:
+        raise
+    except Exception as exc:
+        raise GraphValidationError("Research target requires a complete gate decision") from exc
     on_reject = approval_context["on_reject"]
 
     rejected = summary["rejected"]
@@ -2234,6 +2254,7 @@ def resume_workflow_graph(
     client: Any,
     environment_name: str = "default",
     comment: str | None = None,
+    target_confirmation: dict[str, str] | None = None,
 ) -> tuple[str, list[dict], list[str], bool]:
     """Resume a graph run paused at an approval node (STA-139)."""
     run = get_run_with_steps(client, org_id, run_id, environment_name)
@@ -2258,6 +2279,17 @@ def resume_workflow_graph(
     normalized = str(decision or "").lower()
     if normalized not in {"approved", "rejected"}:
         raise GraphValidationError("decision must be approved or rejected")
+    from app.services.objective_in_run_confirmation import KEY, confirm_gate, record_gate_confirmation
+    target_receipt = None
+    if normalized == "approved" and (stored_context.get("proposed_writes") or KEY in stored_context
+                                      or target_confirmation is not None):
+        try:
+            target_receipt = confirm_gate(client, settings, org_id, environment_name, run, user_id,
+                                          str(paused_at), stored_context.get(KEY), target_confirmation)
+        except Exception as exc:
+            from app.services.objective_research_confirmation import ResearchConfirmationBlocked
+            message = str(exc) if isinstance(exc, ResearchConfirmationBlocked) else "Target confirmation unavailable"
+            raise GraphValidationError(message) from exc
     _claim_resume(client, org_id, run_id, RUN_STATUS_AWAITING_APPROVAL)
 
     ctx = _GraphRunContext(
@@ -2331,6 +2363,8 @@ def resume_workflow_graph(
         _resolve_gate_batch(client, org_id, run_id, str(gate_batch["id"]))
 
     try:
+        if target_receipt is not None:
+            record_gate_confirmation(client, settings, org_id, environment_name, user_id, run_id, target_receipt)
         approval_context = _seal_approved_gate_writes(ctx, str(paused_at), approval_context, stored_context,
                                                       rejected_item=rejected_item)
     except _ApprovedWritesChanged as exc:
@@ -2344,6 +2378,8 @@ def resume_workflow_graph(
         "comment": comment,
         "approval_context": approval_context,
     }
+    if target_receipt is not None:
+        ctx.node_outputs[str(paused_at)][KEY] = target_receipt
     try:
         _record_gate_decision(ctx, str(paused_at), ctx.node_outputs[str(paused_at)], skipped=False)
     except Exception as exc:  # noqa: BLE001 - the decision must not be carried unrecorded

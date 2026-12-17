@@ -408,6 +408,18 @@ def test_crash_after_settlement_is_completed_by_the_next_sweep_without_a_readbac
     assert db.step()["status"] == "completed" and provider.reads == []
 
 
+
+def test_malformed_settlement_evidence_cannot_complete_the_step():
+    receipt = _receipt(status="completed", result={
+        "success": True, "action": ACTION, "settlement": "reconciliation",
+        "data": {"reconciliation": ["invalid"]}})
+    db, provider = _DB(receipt), _Provider(dict(SEALED))
+    out, enqueued, _ = _sweep(db, provider)
+    assert out["by_outcome"] == {"flagged_for_review": 1}
+    assert db.step()["status"] != "completed" and enqueued == []
+    assert provider.reads == []
+
+
 def test_without_settings_an_interrupted_write_is_flagged_as_today():
     db, provider = _DB(_receipt()), _Provider(dict(SEALED))
     with patch("app.config.get_settings", side_effect=RuntimeError("no env")), \

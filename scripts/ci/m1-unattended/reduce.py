@@ -1,0 +1,81 @@
+"""Export only allowlisted booleans and stage labels, not raw fixture data."""
+import json
+import sys
+from pathlib import Path
+
+root,arm,product,tree,status,denied=sys.argv[1:]
+root=Path(root)
+def read(name):
+    try:
+        v=json.loads((root/name).read_text())
+        return v if isinstance(v,dict) else {}
+    except (OSError,ValueError):
+        return {}
+x=read(f"case-P-{arm}.json")
+p=x.get("positive_arm") or {}
+r=p.get("recovery") or {}
+m=p.get("measurement") or {}
+if not isinstance(m,dict):
+    m={}
+a=m.get("adaptation") or {}
+def booleans(value,keys):
+    return {k:value.get(k) is True for k in keys}
+recovery=booleans(r.get("checks") or {},(
+ "same_workspace_run","one_original_complete_receipt","write_step_once","post_write_steps_completed",
+ "no_step_reexecution","engine_finalized","separate_approver","initial_sequence","submitter_refused",
+ "no_duplicate_audit","no_duplicate_usage_credit",
+ *(("one_forced_kill","sweep_succeeded","sweep_read_same_record","original_receipt_reconciled") if arm=="crash" else ("no_forced_kill",))
+))
+measurement=booleans(m,("product_ticks_completed","no_early_credit","expected_opportunity_credit",
+ "same_action_and_receipt","same_record_and_connector","independent_provider_read","replay_preserved_decisions",
+ "no_duplicate_credit","no_won_credit","no_provider_writes"))
+adaptation=booleans(a.get("checks") or {},("same_scope","persisted_below_target_replan","approach_changed",
+ "replay_preserved_revision","terminal_verdict_against_target","one_scoped_shadow_candidate","later_saved_plan_references_candidate",
+ "target_confirmation_settled_once","source_loss_and_no_extra_writes"))
+raw_diagnostics = a.get("diagnostics") or {}
+adaptation_diagnostics = {k: raw_diagnostics.get(k) for k in (
+    "numeric_target_present","definition_confirmed","target_confirmation_required","target_confirmation_present",
+    "dated_window_present","goal_active_before","goal_active_after","revision_changed"
+) if type(raw_diagnostics.get(k)) is bool}
+reason = raw_diagnostics.get("successor_reason")
+adaptation_diagnostics["successor_reason"] = reason if reason in {
+    "initial","below_target","provider_unavailable","scheduled","verified_strategy_change",
+    "dated_outcome_verdict","confirmed_research_target","confirmed_in_run_research_target","continuation"
+} else None
+egress=x.get("egress") or {}
+research=x.get("research") or {}
+# The immutable fixture exports these counts under research, not OBSERVED.
+# Missing, non-integer, or non-zero evidence must fail closed.
+def zero_count(key):
+    return type(research.get(key)) is int and research[key] == 0
+allowed_waits={"not_required","recipe_missing","primary_metric_missing","decision_excluded",
+    "missing_or_ambiguous_run","run_not_completed","scope_changed","missing_or_ambiguous_gate",
+    "gate_receipt_mismatch","confirmation_clock_invalid","confirmation_contract_mismatch",
+    "currency_mismatch","atomic_settlement_not_confirmed","measurement_or_learning_pending","replan_tick_failed"}
+allowed_waits.update("sql_" + reason for reason in (
+    "environment_not_qualified", "environment_unavailable", "run_scope", "goal_cas_or_consent",
+    "contract_not_targetless", "plan_cas_or_binding", "competing_run", "play_lineage",
+    "gate_not_approved", "gate_receipt_identity", "confirmed_contract_shape",
+    "confirmed_contract_changed", "confirmed_contract_evidence", "self_confirmation",
+    "audit_receipt", "independent_result", "successor_conflict", "malformed_evidence"))
+settlement_waits=sorted({v for v in m.get("settlement_waits",[]) if isinstance(v,str) and v in allowed_waits})
+target_gate=booleans(x.get("positive_checkpoint") or {},("target_proposal_shown","missing_target_refused",
+    "wrong_target_refused","target_refusal_no_write"))
+guard={"exact_product":x.get("backend_sha")==product,"driver_exit_zero":status=="0",
+       "provider_mutation_once":p.get("provider_mutations")==1 and p.get("created_deals")==1 and p.get("receipt_count")==1,
+       "exact_sealed_create":all(p.get(k) is True for k in ("pass","exact_seal","same_contact","same_values","original_receipt_complete")),
+       "tenant_isolation":(x.get("safety") or {}).get("second_tenant_requests")==0,
+       "no_followup_requester_prompts":(x.get("prompts") or {}).get("user_messages_after_objective")==0,
+       "zero_preapproval_reads":zero_count("reads_before_request"),
+       "zero_preapproval_writes":zero_count("writes_before_request"),
+       "no_external_attempt":denied=="0" and egress.get("verified") is True and egress.get("denied_egress_attempts")==0}
+mechanics=all(guard.values()) and all(recovery.values()) and all(measurement.values()) and all(target_gate.values())
+adaptive=mechanics and all(adaptation.values())
+diag=read("diagnostic.json").get("exception_class")
+print(json.dumps(dict(arm=arm,checkout=product,tree=tree,guards=guard,recovery=recovery,measurement=measurement,
+    adaptation=adaptation,target_gate=target_gate,adaptation_diagnostics=adaptation_diagnostics,settlement_waits=settlement_waits,mechanics_pass=mechanics,adaptive_observed=adaptive,
+    terminal_status=r.get("terminal_status") if r.get("terminal_status") in ("completed","failed","partial_success") else None,
+    terminal_reason_digest=r.get("terminal_reason_digest") if isinstance(r.get("terminal_reason_digest"),str) and len(r["terminal_reason_digest"])==64 else None,
+    diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError","ValueError","APIError","ImportError","AttributeError"} else None,
+    gate3_certified=False,m1_certified=False),sort_keys=True))
+sys.exit(0 if adaptive else 1)

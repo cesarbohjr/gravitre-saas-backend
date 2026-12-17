@@ -84,6 +84,10 @@ class _Query:
         self.filters.append((col, ">=", val))
         return self
 
+    def lte(self, col, val):
+        self.filters.append((col, "<=", val))
+        return self
+
     def gt(self, col, val):
         self.filters.append((col, ">", val))
         return self
@@ -119,7 +123,9 @@ class _Query:
         params = []
         if self.filters:
             stmt += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(
-                self._col(c) + sql.SQL(f" {op} %s") for c, op, _ in self.filters)
+                (sql.Identifier(c) + sql.SQL(f" {op} %s::timestamptz")
+                 if c == "created_at" and op in {">=", "<="} else
+                 self._col(c) + sql.SQL(f" {op} %s")) for c, op, _ in self.filters)
             params = [str(v).lower() if isinstance(v, bool) else str(v) for _, _, v in self.filters]
         count = None
         if getattr(self, "count_mode", None) == "exact":
@@ -292,8 +298,16 @@ def test_objective_credit_requires_same_run_durable_receipt(case, monkeypatch):
 
             # Concurrent bridges: both pass the application check before either inserts.
             # The partial unique index admits one ACTIONED row and the loser counts it as recorded.
-            monkeypatch.setattr(eo, "_receipted_action_recorded", lambda *_a, **_k: False)
+            # Force only the initial read to miss; the conflict handler must read the
+            # actual persisted row again, not have its verification disabled.
+            recorded = eo._receipted_action_recorded
+            checks = []
+            def stale_first_read(*args, **kwargs):
+                checks.append(True)
+                return recorded(*args, **kwargs) if len(checks) > 1 else False
+            monkeypatch.setattr(eo, "_receipted_action_recorded", stale_first_read)
             raced = actioned()
+            assert len(checks) == 2
             assert [r["id"] for r in raced] == [first["id"]]
             assert progress()["attributedToObjective"] == credited
             return

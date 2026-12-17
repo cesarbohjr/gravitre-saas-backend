@@ -5,6 +5,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.services.connector_binding_fixture import bound_connector_fixture
+
 from app.services.tool_service import invoke_tool, list_registered_actions
 from app.services.tool_types import ToolContext
 
@@ -43,7 +45,7 @@ def test_salesforce_actions_registered():
 
 def test_salesforce_opportunities_update_stage_success(tool_ctx: ToolContext):
     conn = {"id": "sf-conn", "type": "salesforce", "status": "active", "environment": "production"}
-    with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+    with bound_connector_fixture(conn):
         with patch("app.services.tool_service.enforce_rate_limit"):
             with patch(
                 "app.services.tool_service.ensure_salesforce_session",
@@ -78,7 +80,7 @@ def test_salesforce_opportunities_update_stage_success(tool_ctx: ToolContext):
 
 def test_salesforce_leads_update_requires_fields(tool_ctx: ToolContext):
     conn = {"id": "sf-conn", "type": "salesforce", "status": "active", "environment": "production"}
-    with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+    with bound_connector_fixture(conn):
         with patch("app.services.tool_service.enforce_rate_limit"):
             with patch(
                 "app.services.tool_service.ensure_salesforce_session",

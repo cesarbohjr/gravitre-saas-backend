@@ -1,0 +1,192 @@
+From 0f38476f67c103af1713017c8dbac41105c395d3 Mon Sep 17 00:00:00 2001
+From: Claude Nexus <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 05:43:17 +0000
+Subject: [PATCH] M1 harness: name the restart invariants behind
+ A8_restart_evidence (Q03)
+
+A8_restart_evidence folded 16 invariants into one boolean, so hosted run
+49064216815 could say only that restart failed, not which invariant broke.
+
+- restart_subchecks() names each invariant. The gate is exactly all() of
+  them: the acceptance rule is unchanged (4000 randomized mutations, 0
+  mismatches against the previous expression, exceptions included).
+- A failed gate carries "failed": [names] in the verdict, and the public
+  summary adds "failed_subchecks" (names only, never raw values).
+- Harness tests: 144 passed, 13 new.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XzMELRAFu8iahDPwKTRavK
+---
+ .../m1_acceptance.py                          | 74 ++++++++++++-------
+ .../test_m1_acceptance_assertions.py          | 33 +++++++++
+ scripts/ci/m1-isolated-evidence.py            |  7 +-
+ 3 files changed, 86 insertions(+), 28 deletions(-)
+
+diff --git a/docs/delivery/integration-m1-objective-journey/m1_acceptance.py b/docs/delivery/integration-m1-objective-journey/m1_acceptance.py
+index 2bd5553a0..357a81625 100644
+--- a/docs/delivery/integration-m1-objective-journey/m1_acceptance.py
++++ b/docs/delivery/integration-m1-objective-journey/m1_acceptance.py
+@@ -133,7 +133,46 @@ RECOVERY_SCENARIOS = {
+ }
+ 
+ 
+-def _recovery_checks(readback: dict[str, Any], run_id: str) -> dict[str, bool]:
++def restart_subchecks(entry: dict[str, Any], before: dict[str, Any], after: dict[str, Any],
++                      baseline: dict[str, Any], run_id: str) -> dict[str, bool]:
++    """The restart invariants, each named, so a failure says which one broke.
++
++    ``A8_restart_evidence`` is exactly ``all()`` of these: the acceptance rule is
++    unchanged, only reported per invariant (names only, never raw values).
++    """
++    earlier, later = before["receipts"], after["receipts"]
++    killed = entry.get("killed_pid")
++    workers = entry.get("worker_pids")
++    identity = ("id", "authority_run_id", "idempotency_key", "invoke_action", "connector_id")
++    one_receipt = len(earlier) == len(later) == 1
++    one_run = len(before["runs"]) == len(after["runs"]) == 1
++    return {
++        "worker_killed_sigkill": type(killed) is int and killed > 0 and entry.get("kill_returncode") == -9,
++        "replacement_worker_distinct": (isinstance(workers, list) and bool(workers)
++                                        and all(type(pid) is int and pid > 0 and pid != killed for pid in workers)),
++        "replacement_worker_processed": entry.get("worker_processed") is True,
++        "one_receipt_before_after_baseline": one_receipt and len(baseline["receipts"] or []) == 1,
++        "one_provider_write_before_kill": len(before["provider_writes"]) == 1,
++        "provider_writes_unchanged_by_restart": (before["provider_writes"] == after["provider_writes"]
++                                                 == baseline["provider_writes"]),
++        "one_run_same_id": (one_run and before["runs"][0].get("id") == after["runs"][0].get("id") == run_id),
++        "run_incomplete_before": one_run and before["runs"][0].get("status") != "completed",
++        "run_completed_after": one_run and after["runs"][0].get("status") == "completed",
++        "receipt_in_progress_uncommitted_before": (one_receipt and earlier[0].get("status") == "in_progress"
++                                                   and not earlier[0].get("dispatch_committed_at")),
++        "receipt_completed_committed_after": (one_receipt and later[0].get("status") == "completed"
++                                              and bool(later[0].get("dispatch_committed_at"))),
++        "receipt_after_equals_baseline": later == baseline["receipts"],
++        "receipt_identity_preserved": one_receipt and all(earlier[0].get(k) and earlier[0][k] == later[0].get(k)
++                                                          for k in identity),
++        "no_ledger_before": not before["ledger"],
++        "one_actioned_ledger_after": len(after["ledger"]) == 1 and _state(after["ledger"][0]) == "ACTIONED",
++        "ledger_after_in_baseline": bool(after["ledger"]) and after["ledger"][0] in (baseline["ledger"] or []),
++    }
++
++
++def _recovery_checks(readback: dict[str, Any], run_id: str,
++                     details: dict[str, list[str]] | None = None) -> dict[str, bool]:
+     recovery = readback.get("recovery") or {}
+     scenario = recovery.get("scenario")
+     expected = RECOVERY_SCENARIOS.get(scenario)
+@@ -155,30 +194,10 @@ def _recovery_checks(readback: dict[str, Any], run_id: str) -> dict[str, bool]:
+             ok = (before == entry.get("interrupted") == after and not any(before[k] for k in RECOVERY_KEYS)
+                   and all(entry.get(k) is True for k in ("fault_reached", "reused_workflow", "policy_unchanged")))
+         elif ok and name == "restart":
+-            earlier, later = before["receipts"], after["receipts"]
+-            killed = entry.get("killed_pid")
+-            workers = entry.get("worker_pids")
+-            identity = ("id", "authority_run_id", "idempotency_key", "invoke_action", "connector_id")
+-            ok = (
+-                type(killed) is int and killed > 0 and entry.get("kill_returncode") == -9
+-                and isinstance(workers, list) and bool(workers)
+-                and all(type(pid) is int and pid > 0 and pid != killed for pid in workers)
+-                and entry.get("worker_processed") is True
+-                and len(earlier) == len(later) == 1 and len(baseline["receipts"] or []) == 1
+-                and len(before["provider_writes"]) == 1
+-                and before["provider_writes"] == after["provider_writes"] == baseline["provider_writes"]
+-                and len(before["runs"]) == len(after["runs"]) == 1
+-                and before["runs"][0].get("id") == after["runs"][0].get("id") == run_id
+-                and before["runs"][0].get("status") != "completed"
+-                and after["runs"][0].get("status") == "completed"
+-                and earlier[0].get("status") == "in_progress" and not earlier[0].get("dispatch_committed_at")
+-                and later[0].get("status") == "completed" and bool(later[0].get("dispatch_committed_at"))
+-                and later == baseline["receipts"]
+-                and all(earlier[0].get(k) and earlier[0][k] == later[0].get(k) for k in identity)
+-                and not before["ledger"]
+-                and len(after["ledger"]) == 1 and _state(after["ledger"][0]) == "ACTIONED"
+-                and after["ledger"][0] in (baseline["ledger"] or [])
+-            )
++            subchecks = restart_subchecks(entry, before, after, baseline, run_id)
++            ok = all(subchecks.values())
++            if details is not None:
++                details[f"A8_{name}_evidence"] = sorted(k for k, v in subchecks.items() if not v)
+         result[f"A8_{name}_evidence"] = bool(ok)
+     return result
+ 
+@@ -362,8 +381,9 @@ def evaluate(readback: dict[str, Any]) -> dict[str, Any]:
+               actioned=len(r_actioned), credited=len(r_credited))
+ 
+     if sla:
+-        for key, ok in _recovery_checks(readback, run_id).items():
+-            check(key, ok)
++        failed: dict[str, list[str]] = {}
++        for key, ok in _recovery_checks(readback, run_id, failed).items():
++            check(key, ok, **({"failed": failed[key]} if failed.get(key) else {}))
+ 
+     assertions_pass = all(c["pass"] for c in checks.values())
+     source = readback.get("source")
+diff --git a/docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py b/docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py
+index 5e25bb056..3c96ba7d7 100644
+--- a/docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py
++++ b/docs/delivery/integration-m1-objective-journey/test_m1_acceptance_assertions.py
+@@ -708,3 +708,36 @@ def test_a9_actioned_source_comes_from_the_receipt_and_sealed_write():
+     store.row["connector_id"] = CONNECTOR
+     args["ticket_id"] = 9999
+     assert source() is None
++
++
++@pytest.mark.parametrize("mutate,subcheck", [
++    (lambda r: r.update(kill_returncode=-15), "worker_killed_sigkill"),
++    (lambda r: r.update(worker_pids=[12]), "replacement_worker_distinct"),
++    (lambda r: r.update(worker_processed=False), "replacement_worker_processed"),
++    (lambda r: r["before"]["provider_writes"].clear(), "one_provider_write_before_kill"),
++    (lambda r: r["before"]["runs"][0].update(status="completed"), "run_incomplete_before"),
++    (lambda r: r["after"]["runs"][0].update(status="running"), "run_completed_after"),
++    (lambda r: r["before"]["receipts"][0].update(dispatch_committed_at="2026-12-13T00:00:00Z"),
++     "receipt_in_progress_uncommitted_before"),
++    (lambda r: r["after"]["receipts"][0].update(dispatch_committed_at=None), "receipt_completed_committed_after"),
++    (lambda r: r["before"]["receipts"][0].update(idempotency_key="other-key"), "receipt_identity_preserved"),
++    (lambda r: r["before"].update(ledger=[_actioned()]), "no_ledger_before"),
++    (lambda r: r["after"].update(ledger=[]), "one_actioned_ledger_after"),
++])
++def test_restart_failure_names_the_broken_invariant(mutate, subcheck):
++    """A8_restart_evidence is unchanged; a failure now names which invariant broke (names only)."""
++    rb = _recovery_fixture()
++    mutate(rb["recovery"]["restart"])
++    v = evaluate(rb)
++    gate = v["assertions"]["A8_restart_evidence"]
++    assert gate["pass"] is False and subcheck in gate["failed"]
++
++
++def test_restart_subchecks_all_pass_on_fixture_and_equal_the_gate():
++    from m1_acceptance import restart_subchecks
++    rb = _recovery_fixture()
++    r = rb["recovery"]["restart"]
++    baseline = {k: rb.get(k) for k in ("provider_writes", "receipts", "runs", "ledger")}
++    sub = restart_subchecks(r, r["before"], r["after"], baseline, RUN)
++    assert all(sub.values()) and len(sub) == 16
++    assert "failed" not in evaluate(rb)["assertions"]["A8_restart_evidence"]
+diff --git a/scripts/ci/m1-isolated-evidence.py b/scripts/ci/m1-isolated-evidence.py
+index 3584065fb..be7ca2fcc 100644
+--- a/scripts/ci/m1-isolated-evidence.py
++++ b/scripts/ci/m1-isolated-evidence.py
+@@ -91,6 +91,10 @@ def summary(root, scenario, sha, tree, code, denied, private_log=None):
+     candidate_gates = verdict.get("assertions", {})
+     gates = {k: v.get("pass") is True for k, v in candidate_gates.items()
+              if isinstance(v, dict) and re.fullmatch(r"A[0-9]_[a-z0-9_]+", k)}
++    # Named failing invariants of a failed gate: names only, never raw values.
++    failed_subchecks = {k: [n for n in v.get("failed") or [] if re.fullmatch(r"[a-z0-9_]+", str(n))]
++                        for k, v in candidate_gates.items()
++                        if isinstance(v, dict) and v.get("pass") is not True and v.get("failed")}
+     dispatch_steps = [row for entry in trace if isinstance(entry, dict)
+                       for row in entry.get("steps_8", []) if isinstance(row, list)]
+     failure_codes = [c for c in FAILURE_CODES if any(c in row for row in dispatch_steps)]
+@@ -109,7 +113,8 @@ def summary(root, scenario, sha, tree, code, denied, private_log=None):
+                       "http_status": int(terminal_status.group(1)) if terminal_status else None,
+                       "last_success_checkpoint": last_success.group() if last_success else None,
+                       "terminal_class": terminal_class,
+-                      "failure_codes": failure_codes, "gates": gates}, indent=2))
++                      "failure_codes": failure_codes, "gates": gates,
++                      "failed_subchecks": failed_subchecks}, indent=2))
+ 
+ 
+ if __name__ == "__main__":
+-- 
+2.43.0
+

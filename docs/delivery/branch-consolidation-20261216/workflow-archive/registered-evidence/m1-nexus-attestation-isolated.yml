@@ -1,0 +1,64 @@
+name: M1 isolated Nexus attestation evidence
+on:
+  push:
+    branches: [qualification/m1-registered-evidence-20261213]
+    paths: ['.github/workflows/m1-nexus-attestation-isolated.yml']
+permissions:
+  contents: read
+concurrency:
+  group: m1-nexus-isolated-attestation
+  cancel-in-progress: false
+jobs:
+  nexus-receipt-lineage:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      M1_CANDIDATE: bf814825c136be85072b31c2d99e414f64db644f
+      M1_TREE: c7d0dcc87418045aa260685ce27f4543ce51bb5f
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Install qualification dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          test -x /usr/lib/postgresql/16/bin/initdb
+          python -m venv "$RUNNER_TEMP/nexus-venv"
+          "$RUNNER_TEMP/nexus-venv/bin/pip" install -q --no-cache-dir -r backend/requirements-dev.txt
+      - name: Verify consent-pinned attestation, receipt, outcome and later planning with no network
+        working-directory: backend
+        run: |
+          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/nexus-venv/bin:/usr/bin:/bin" \
+            GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin PYTHONPATH=. \
+            "$RUNNER_TEMP/nexus-venv/bin/python" -m pytest -q --junitxml="$RUNNER_TEMP/nexus-junit.xml" \
+            tests/services/test_nexus_objective_learning_spine.py \
+            tests/db/test_nexus_decision_genome_chain_pg.py \
+            tests/services/test_objective_approved_research.py \
+            tests/workflows/test_play_review_selection.py \
+            tests/services/test_objective_verified_pace.py \
+            tests/services/test_objective_revision_contract.py \
+            tests/db/test_objective_actioned_observed_recommendation_pg.py \
+            tests/services/test_scheduled_attribution_handoff.py \
+            tests/services/test_verified_recommendation_lineage.py \
+            tests/test_play_source_verification.py
+          python - "$RUNNER_TEMP/nexus-junit.xml" "$RUNNER_TEMP/nexus-result.json" <<'PY'
+          import json, os, sys, xml.etree.ElementTree as ET
+          suites = list(ET.parse(sys.argv[1]).getroot().iter('testsuite'))
+          counts = {k: sum(int(s.get(k, '0')) for s in suites) for k in ('tests','errors','failures','skipped')}
+          assert counts['tests'] >= 61 and not any(counts[k] for k in ('errors','failures','skipped')), counts
+          with open(sys.argv[2], 'w') as f:
+              json.dump(dict(candidate=os.environ['M1_CANDIDATE'], tree=os.environ['M1_TREE'], **counts), f)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nexus-attested-receipt-proof
+          path: ${{ runner.temp }}/nexus-result.json
+          if-no-files-found: error
+          retention-days: 7
+

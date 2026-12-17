@@ -26,11 +26,13 @@ from threading import Lock
 from typing import Any
 
 from app.core.logging import get_logger
+from app.services.verified_play_learning import credited_recommendation_id as _credited_recommendation_id
 from app.marketplace.schemas import (
     PredicateConfig,
     RecipeContributionConfig,
     VerificationRecipeConfig,
 )
+from app.outcome_packs.monetary import currency_code, finite_number
 from app.outcome_packs.predicates import (
     evaluate_predicate,
     evaluate_value,
@@ -53,6 +55,8 @@ logger = get_logger(__name__)
 LEDGER = "intelligence_outcome_events"
 MEASUREMENT_ACTOR = "outcome-measurement"
 MAX_LOOKBACK_DAYS = 400
+_RECOMMENDATION_BASIS = "recommendation_selection_basis"
+_POLICY_DEFAULT = "policy_default"
 
 # Scheduling hints only, not execution authority. A restart begins another
 # scan; stored decisions and stable learning IDs make cycling safe.
@@ -200,6 +204,7 @@ def tool_reader(
     *,
     environment_name: str,
     connector_id: str | None = None,
+    provider_binding: dict[str, Any] | None = None,
 ) -> RecordReader:
     """Re-read records through the canonical catalog read path (audited, rate limited).
 
@@ -234,7 +239,8 @@ def tool_reader(
                 return {"current": None, "baseline": None}
             freshservice = recipe.read_action == "freshservice.tickets.get"
             bound = replace(ctx, connector_id=source["connector_id"], environment_name=source["environment"],
-                            expected_measurement_source=source if freshservice else None)
+                            expected_measurement_source=source if freshservice else None,
+                            expected_measurement_binding=provider_binding if freshservice else None)
             args = read_params(recipe, record_id, windows, baseline=False)
             current = invoke_compiled_read(bound, recipe.read_action, {**args, "connector_id": source["connector_id"]})
             if freshservice:
@@ -251,15 +257,30 @@ def tool_reader(
             return {"current": current.data, "baseline": None, "measurement_source": observed}
 
         current = invoke_compiled_read(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=False))
+        # A scoped read must return from the same connector, not merely a
+        # successful record with a matching ID. Apply this to both operands.
+        if connector_id is not None and getattr(current, "connector_id", None) != connector_id:
+            return {"current": None, "baseline": None}
+        if recipe.key == "accounting-invoice-collection" and current.success:
+            from app.services.accounting_payment_evidence import reconcile_scoped_invoice_read
+            data = reconcile_scoped_invoice_read(client, org_id, ctx, current, record_id, windows, invoke_compiled_read)
+            return {"current": data, "baseline": None}
         baseline = None
         if recipe.baseline_read:
             baseline = invoke_compiled_read(ctx, recipe.read_action,
                                             read_params(recipe, record_id, windows, baseline=True))
+            if connector_id is not None and getattr(baseline, "connector_id", None) != connector_id:
+                return {"current": None, "baseline": None}
         return {
             "current": current.data if current.success else None,
             "baseline": (baseline.data if baseline.success else None) if baseline is not None else None,
         }
 
+    # Bind observations as well as the provider read. The observation ledger
+    # currently proves organization/entity, not connector or environment.
+    # Injected test readers are explicit; the production reader must not
+    # combine these unscoped operands with a scoped source result.
+    read._requires_scoped_observations = True
     return read
 
 
@@ -273,6 +294,7 @@ class ContributionDecision:
     baseline: float | None = None
     currency: str | None = None
     reason: str = ""
+    effective_date: str | None = None
 
 
 def _apply_org_definition(pred: PredicateConfig | None, semantics: dict[str, Any]) -> PredicateConfig | None:
@@ -308,30 +330,46 @@ def evaluate_contribution(
     *,
     direction: str = "increase",
     semantics: dict[str, Any] | None = None,
+    authority_action: str | None = None,
 ) -> ContributionDecision:
+    from app.outcome_packs.monetary import currency_code, finite_number
+    from app.services.objective_target_window import source_record_day
+
     semantics = semantics or {}
     when = _apply_org_definition(contribution.when, semantics)
     metric = contribution.metric_key
     if record.get("current") is None:
         return ContributionDecision(metric, "undecided", reason="source record could not be read")
-    if contribution.fail_when is not None and evaluate_predicate(contribution.fail_when, record):
-        value = evaluate_value(contribution.value, record)
-        baseline = evaluate_value(contribution.baseline, record)
-        return ContributionDecision(metric, "failure", value if value is not None else 0.0,
-                                    baseline if baseline is not None else 0.0, reason="failure condition met")
-    if not evaluate_predicate(when, record):
+    failed = contribution.fail_when is not None and evaluate_predicate(contribution.fail_when, record)
+    if not failed and not evaluate_predicate(when, record):
         return ContributionDecision(metric, "undecided", reason="success condition not met yet")
     value = evaluate_value(contribution.value, record)
     baseline = evaluate_value(contribution.baseline, record)
-    if value is None:
-        return ContributionDecision(metric, "undecided", reason="the source record has no value for this metric")
-    if baseline is None:
-        return ContributionDecision(metric, "undecided", value=value, reason="no baseline measurement")
+    date_actions = contribution.effective_date_actions
+    date_allowed = not date_actions or authority_action in date_actions
+    day = (source_record_day(read_field(record, contribution.effective_date_field))
+           if contribution.effective_date_field and date_allowed else None)
+    if contribution.effective_date_field and not date_actions and day is None:
+        return ContributionDecision(metric, "undecided", reason="source business date unavailable")
+    currency = currency_code(read_field(record, contribution.currency_field)) if contribution.currency_field else None
+    if contribution.currency_field and currency is None and (not failed or contribution.effective_date_field):
+        return ContributionDecision(metric, "undecided", reason="source currency unavailable")
+    if failed:
+        # A source-declared loss need not contain an amount, but must not
+        # manufacture positive credit or persist a nonfinite number.
+        return ContributionDecision(metric, "failure", value if finite_number(value) else 0.0,
+                                    baseline if finite_number(baseline) else 0.0, currency,
+                                    reason="failure condition met", effective_date=str(day) if day else None)
+    if not finite_number(value):
+        return ContributionDecision(metric, "undecided", reason="the source record has no finite value for this metric")
+    if not finite_number(baseline):
+        return ContributionDecision(metric, "undecided", value=value, reason="no finite baseline measurement")
     compared = contribution.baseline.const is None
     if compared and not _direction_ok(direction, value, baseline):
-        return ContributionDecision(metric, "failure", value, baseline, reason="metric moved the wrong way")
-    currency = read_field(record, contribution.currency_field) if contribution.currency_field else None
-    return ContributionDecision(metric, "success", value, baseline, str(currency).upper() if currency else None)
+        return ContributionDecision(metric, "failure", value, baseline, currency,
+                                    reason="metric moved the wrong way", effective_date=str(day) if day else None)
+    return ContributionDecision(metric, "success", value, baseline, currency,
+                                effective_date=str(day) if day else None)
 
 
 # --------------------------------------------------------------------------- ledger helpers
@@ -444,6 +482,7 @@ def _write_decision(
         "objective_id": candidate.get("objective_id"),
         "governed_receipt": candidate.get("governed_receipt"),
         "measurement_engine": "outcome_pack_recipe/v1",
+        **({"business_effective_date": decision.effective_date} if decision.effective_date else {}),
         **({"measurement_source": candidate["measurement_source"]} if candidate.get("measurement_source") else {}),
     }
     evidence = SourceVerificationEvidence(
@@ -458,6 +497,7 @@ def _write_decision(
         metric_key=decision.metric_key,
         unit=unit,
         currency=decision.currency if unit == "currency" else None,
+        business_effective_date=decision.effective_date,
     )
     success = decision.decision == "success"
     counted = success and not _claimed(client, org_id, ck)
@@ -565,7 +605,9 @@ def measure_actioned_row(
                 record = {}
             else:
                 candidate["measurement_source"] = observed
-        if recipe_uses_observations(recipe) and isinstance(record, dict) and not receipt:
+        uses_observations = recipe_uses_observations(recipe)
+        observation_scope_unavailable = uses_observations and getattr(reader, "_requires_scoped_observations", False) is True
+        if uses_observations and isinstance(record, dict) and not receipt and not observation_scope_unavailable:
             record = {
                 **record,
                 "observations": observation_operands(
@@ -585,11 +627,31 @@ def measure_actioned_row(
             definition = metric_definition(metric) or {}
             if receipt and not candidate.get("measurement_source"):
                 decision = ContributionDecision(metric, "undecided", reason="approved measurement source unavailable")
+            elif observation_scope_unavailable:
+                # Do not issue success or failure from organization-only
+                # observations. Standard deadline handling records inconclusive.
+                decision = ContributionDecision(metric, "undecided", reason="observation connector and workspace provenance unavailable")
             else:
                 decision = evaluate_contribution(
                     contribution, record, direction=str(definition.get("direction") or "increase"),
                     semantics=semantics_cache[metric],
+                    authority_action=receipt.get("action") if isinstance(receipt, dict) and candidate.get("measurement_source") else None,
                 )
+            if decision.effective_date and decision.effective_date > now.astimezone(UTC).date().isoformat():
+                decision = ContributionDecision(metric, "undecided", reason="source business date is after readback")
+            if metric in {"cash_collected", "invoices_collected"} and decision.decision == "success":
+                # An accounting read establishes allocation, not that a reminder
+                # caused payment. Cross-provider approval/measurement receipts
+                # require a separately qualified authority contract.
+                decision = ContributionDecision(metric, "undecided", reason="cross-system collection attribution not qualified")
+            if receipt and metric == "won_revenue" and decision.decision == "success":
+                from app.outcome_packs.monetary import governed_won_revenue_valid
+                if not governed_won_revenue_valid(
+                    amount=decision.value, baseline=decision.baseline, currency=decision.currency,
+                    business_date=decision.effective_date, actioned_at=actioned_at.isoformat(),
+                    measured_at=observed_at, authority_action=receipt.get("action"),
+                ):
+                    decision = ContributionDecision(metric, "undecided", reason="positive post-action revenue evidence unavailable")
             if decision.decision in {"success", "failure"}:
                 try:
                     _write_decision(client, org_id, row, candidate, recipe, decision,
@@ -626,7 +688,7 @@ def _actioned_rows(client: Any, *, org_id: str | None, since: datetime, limit: i
                    rotate: bool = False, after_id: str | None = None) -> list[dict[str, Any]]:
     q = (
         client.table(LEDGER)
-        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, metadata, created_at")
+        .select("id, org_id, outcome_event, entity_type, entity_id, workflow_id, workflow_run_id, agent_id, connector_id, recommendation_id, metadata, created_at")
         .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
         .eq("metadata->>verification_state", "ACTIONED")
         .gte("created_at", since.isoformat())
@@ -644,43 +706,70 @@ class MeasurementScopeUnavailable(ValueError):
     """The run that made a write, or its environment or connector, can't be proven."""
 
 
-def originating_read_scope(client: Any, org_id: str, row: dict[str, Any]) -> tuple[str, str | None]:
-    """Environment and connector of the run that wrote an ACTIONED result (C02).
+def originating_read_scope(client: Any, org_id: str, row: dict[str, Any]) -> tuple[str, str]:
+    """Resolve the original live workspace and exact connector, never a fallback.
 
-    The default re-read must look where the write happened. The run is read by id and
-    organization; a row without one, or a run without an environment, is refused rather
-    than read in some default environment. A connector recorded on the row must still
-    belong to that organization and environment and not be deleted.
+    A governed ACTIONED event may have a null display-level connector_id; its
+    sealed receipt provides the canonical source. If both are present they
+    must agree. Historical unbound rows cannot prove a measurement scope.
     """
+    from app.connectors.constants import is_connector_usable
+
     run_id = row.get("workflow_run_id")
     if not run_id or str(row.get("org_id") or "") != str(org_id):
         raise MeasurementScopeUnavailable("measurement requires the originating run")
     runs = (
-        client.table("workflow_runs").select("environment").eq("org_id", org_id).eq("id", run_id)
+        client.table("workflow_runs").select("environment, environment_id").eq("org_id", org_id).eq("id", run_id)
         .limit(2).execute().data or []
     )
     environment = runs[0].get("environment") if len(runs) == 1 else None
-    if not isinstance(environment, str) or not environment.strip():
-        raise MeasurementScopeUnavailable("originating run has no environment")
-    connector_id = row.get("connector_id")
-    if not connector_id:
-        return environment, None
-    connectors = (
-        client.table("connectors").select("id, deleted_at").eq("org_id", org_id)
-        .eq("id", str(connector_id)).eq("environment", environment).limit(2).execute().data or []
+    environment_id = runs[0].get("environment_id") if len(runs) == 1 else None
+    if not isinstance(environment, str) or not environment or environment != environment.strip() or not environment_id:
+        raise MeasurementScopeUnavailable("originating run has no bound environment")
+    workspaces = (
+        client.table("environments").select("id").eq("org_id", org_id).eq("id", environment_id)
+        .eq("name", environment).eq("is_active", True).limit(2).execute().data or []
     )
-    if len(connectors) != 1 or connectors[0].get("deleted_at") is not None:
+    if len(workspaces) != 1:
+        raise MeasurementScopeUnavailable("originating environment is no longer active")
+    connector_id = row.get("connector_id")
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    receipt = meta.get("governed_receipt")
+    if receipt is not None:
+        source = measurement_source(receipt.get("source")) if isinstance(receipt, dict) else None
+        if not source or source["environment"] != environment or (connector_id and str(connector_id) != source["connector_id"]):
+            raise MeasurementScopeUnavailable("originating receipt scope unavailable or inconsistent")
+        connector_id = source["connector_id"]
+    if not isinstance(connector_id, str) or not connector_id or connector_id != connector_id.strip():
+        raise MeasurementScopeUnavailable("measurement requires the originating connector")
+    connectors = (
+        client.table("connectors").select("id, status, deleted_at").eq("org_id", org_id)
+        .eq("id", connector_id).eq("environment", environment).limit(2).execute().data or []
+    )
+    if (len(connectors) != 1 or connectors[0].get("deleted_at") is not None
+            or not is_connector_usable(connectors[0].get("status"))):
         raise MeasurementScopeUnavailable("originating connector unavailable in its environment")
-    return environment, str(connector_id)
+    return environment, connector_id
 
 
 def _default_reader(
-    client: Any, org_id: str, row: dict[str, Any], settings: Any, cache: dict[tuple[str, str, str], RecordReader]
+    client: Any, org_id: str, row: dict[str, Any], settings: Any, cache: dict[tuple[str, ...], RecordReader]
 ) -> RecordReader:
     environment, connector_id = originating_read_scope(client, org_id, row)
-    key = (org_id, environment, connector_id or "")
+    meta = row.get("metadata") or {}
+    receipt = meta.get("governed_receipt") or {}
+    binding = None
+    if meta.get("objective_id") and receipt.get("action") == "freshservice.tickets.update_status":
+        runs = (client.table("workflow_runs").select("definition_snapshot").eq("org_id", org_id)
+                .eq("id", row["workflow_run_id"]).limit(2).execute().data or [])
+        definition = runs[0].get("definition_snapshot") if len(runs) == 1 else None
+        binding = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
+        if not isinstance(binding, dict) or binding.get("action") != receipt["action"]:
+            raise MeasurementScopeUnavailable("measurement requires original sealed provider binding")
+    key = (org_id, environment, connector_id or "", str(row["workflow_run_id"]) if binding else "")
     if key not in cache:
-        cache[key] = tool_reader(client, org_id, settings, environment_name=environment, connector_id=connector_id)
+        kwargs = {"provider_binding": binding} if binding else {}
+        cache[key] = tool_reader(client, org_id, settings, environment_name=environment, connector_id=connector_id, **kwargs)
     return cache[key]
 
 
@@ -702,7 +791,7 @@ def measure_record_now(
         now = now or _now()
         types = [record_type] if record_type else sorted({r.record_type for _, r in verification_recipes() if r.source_system == system})
         total = MeasurementSummary()
-        readers: dict[tuple[str, str, str], RecordReader] = {}
+        readers: dict[tuple[str, ...], RecordReader] = {}
         for rtype in types:
             key = record_key(system, rtype, record_id)
             for row in _actioned_rows(client, org_id=org_id, since=now - timedelta(days=MAX_LOOKBACK_DAYS), limit=50, record=key):
@@ -775,7 +864,7 @@ def measure_pending_play_results(
         logger.warning("play_measurement_scan_failed org_id=%s err=%s", org_id, exc)
         return {**total.as_dict(), "scanned": 0, "measurement_scan_failed": True,
                 "learning_delivery": recover_play_learning(client, org_id=org_id, limit=limit, now=now)}
-    readers: dict[tuple[str, str, str], RecordReader] = {}
+    readers: dict[tuple[str, ...], RecordReader] = {}
     for row in rows:
         row_org = str(row.get("org_id") or "")
         if not row_org or (org_id and row_org != org_id):
@@ -790,3 +879,4 @@ def measure_pending_play_results(
     _advance("measurement", org_id, previous, rows, limit)
     return {**total.as_dict(), "scanned": len(rows), "measurement_scan_failed": False,
             "learning_delivery": recover_play_learning(client, org_id=org_id, limit=limit, now=now)}
+

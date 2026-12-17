@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from tests.services.connector_binding_fixture import bound_connector_fixture
 
 import pytest
 
@@ -94,8 +95,13 @@ def test_execution_result_verifiable_requires_body_or_result_url():
 
 
 @pytest.mark.asyncio
-async def test_verified_slack_post_message_summary_is_non_empty():
+@pytest.mark.parametrize("durable_status", ["completed", None])
+async def test_verified_slack_post_message_summary_is_non_empty(durable_status):
     service = ChatConnectorExecutionService()
+    client = MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = (
+        [{"status": durable_status}] if durable_status else []
+    )
     plan = ConnectorActionPlan(
         tool_name="slack_send_message",
         invoke_action="slack.post_message",
@@ -105,7 +111,7 @@ async def test_verified_slack_post_message_summary_is_non_empty():
         args={"channel": "sales", "message": "Hello"},
         requires_approval=True,
     )
-    with patch.object(
+    with bound_connector_fixture({"id": "conn-slack", "type": "slack", "vendor": "slack"}), patch.object(
         service,
         "_registry",
         MagicMock(
@@ -121,7 +127,9 @@ async def test_verified_slack_post_message_summary_is_non_empty():
                 }
             )
         ),
-    ), patch.object(service, "_record_outcomes", AsyncMock()), patch(
+    ), patch.object(service, "_record_outcomes", AsyncMock()), patch.object(
+        service, "_finalize_connector_outcome", return_value="fixture-run"
+    ), patch(
         "app.services.chat_connector_execution_service.emit_notification"
     ):
         result = await service.execute_plan(
@@ -129,17 +137,27 @@ async def test_verified_slack_post_message_summary_is_non_empty():
             user_id="user-1",
             conversation_id="conv-1",
             plan=plan,
-            client=MagicMock(),
+            client=client,
             classification={},
         )
 
     assert_execution_result_verifiable(result)
-    assert "sales" in result.body.lower()
+    if durable_status == "completed":
+        assert "sales" in result.body.lower()
+    else:
+        assert not result.outcome_verified
+        assert result.notification_type == "system"
+        assert result.body == "The provider accepted the request. Run confirmation is pending."
 
 
 @pytest.mark.asyncio
-async def test_verified_engagebay_contact_create_summary_is_non_empty():
+@pytest.mark.parametrize("durable_status", ["completed", None])
+async def test_verified_engagebay_contact_create_summary_is_non_empty(durable_status):
     service = ChatConnectorExecutionService()
+    client = MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = (
+        [{"status": durable_status}] if durable_status else []
+    )
     plan = ConnectorActionPlan(
         tool_name="engagebay_contacts_create",
         invoke_action="engagebay.contacts.create",
@@ -161,7 +179,9 @@ async def test_verified_engagebay_contact_create_summary_is_non_empty():
                 }
             )
         ),
-    ), patch.object(service, "_record_outcomes", AsyncMock()), patch(
+    ), patch.object(service, "_record_outcomes", AsyncMock()), patch.object(
+        service, "_finalize_connector_outcome", return_value="fixture-run"
+    ), patch(
         "app.services.chat_connector_execution_service.emit_notification"
     ):
         result = await service.execute_plan(
@@ -169,11 +189,17 @@ async def test_verified_engagebay_contact_create_summary_is_non_empty():
             user_id="user-1",
             conversation_id="conv-1",
             plan=plan,
-            client=MagicMock(),
+            client=client,
             classification={},
         )
 
     assert_execution_result_verifiable(result)
+    if durable_status is None:
+        assert not result.outcome_verified
+        assert result.notification_type == "system"
+        assert result.result_url == "/runs/fixture-run"
+        assert result.body == "The provider accepted the request. Run confirmation is pending."
+        return
     assert result.result_url == "/ai?c=conv-1"
     assert result.external_url is None  # EngageBay: summary-only is the verified contract
     assert "Ada" in result.body

@@ -5,6 +5,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.services.connector_binding_fixture import bound_connector_fixture
+
 from app.services.tool_service import invoke_tool, list_registered_actions
 from app.services.tool_types import ToolContext, ToolValidationError
 
@@ -92,7 +94,7 @@ def test_hubspot_contacts_list_success(tool_ctx: ToolContext):
 
 def test_hubspot_associations_create_success(tool_ctx: ToolContext):
     conn = {"id": "hub-conn", "type": "hubspot", "status": "active", "environment": "production"}
-    with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+    with bound_connector_fixture(conn):
         with patch("app.services.tool_service.enforce_rate_limit"):
             with patch(
                 "app.services.tool_service.ensure_hubspot_access_token",
@@ -130,7 +132,7 @@ def test_hubspot_associations_create_success(tool_ctx: ToolContext):
 
 def test_hubspot_deals_update_stage_success(tool_ctx: ToolContext):
     conn = {"id": "hub-conn", "type": "hubspot", "status": "active", "environment": "production"}
-    with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+    with bound_connector_fixture(conn):
         with patch("app.services.tool_service.enforce_rate_limit"):
             with patch(
                 "app.services.tool_service.ensure_hubspot_access_token",
@@ -165,7 +167,7 @@ def test_hubspot_deals_update_stage_success(tool_ctx: ToolContext):
 
 def test_hubspot_companies_create_success(tool_ctx: ToolContext):
     conn = {"id": "hub-conn", "type": "hubspot", "status": "active", "environment": "production"}
-    with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+    with bound_connector_fixture(conn):
         with patch("app.services.tool_service.enforce_rate_limit"):
             with patch(
                 "app.services.tool_service.ensure_hubspot_access_token",
@@ -260,7 +262,7 @@ def test_hubspot_tickets_get_success(tool_ctx: ToolContext):
 
 def test_hubspot_contacts_update_requires_properties(tool_ctx: ToolContext):
     conn = {"id": "hub-conn", "type": "hubspot", "status": "active", "environment": "production"}
-    with patch("app.services.tool_service.get_connector_by_type", return_value=conn):
+    with bound_connector_fixture(conn):
         with patch("app.services.tool_service.enforce_rate_limit"):
             with patch(
                 "app.services.tool_service.ensure_hubspot_access_token",

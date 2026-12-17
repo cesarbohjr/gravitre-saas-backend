@@ -54,13 +54,57 @@ def test_meeting_play_links_exact_meeting_and_stage_reads_before_approval():
     steps = play["workflow_steps"]
     ids = [s["id"] for s in steps]
     assert ids == ["read-meeting-context", "read-pipeline-stages", "meeting-to-opportunity-analyze",
-                   "approve-opportunity", "create-opportunity"]
+                   "approve-opportunity", "create-opportunity", "confirm-created-opportunity"]
     assert all(step["config"]["require_records"] is True for step in steps[:2])
     assert steps[2]["metadata"]["select_stage"]["evidence"] == ids[0]
     assert steps[2]["metadata"]["select_stage"]["read"] == ids[1]
-    assert steps[-1]["config"]["param_sources"] == {
+    assert steps[-2]["config"]["param_sources"] == {
         "properties": {"from_step": ids[2], "path": ["selection", "properties"]},
         "contact_id": {"from_step": ids[0], "path": ["opportunity_candidate", "contact_id"]},
         "connector_id": {"from_step": ids[0], "path": ["opportunity_candidate", "connector_id"]},
     }
+    # The newer continuation must be a read of the exact created record,
+    # not an unapproved second mutation or an ambient identifier.
+    assert steps[-1]["config"]["action"] == "capability.crm.deal.read"
+    assert steps[-1]["config"]["receipt_readback_from"] == ids[-2]
     assert not validate_bindings(definition_with_sequential_graph(steps)).errors
+
+
+@pytest.mark.parametrize("play_key", ["forecast-hygiene", "pipeline-progression", "stalled-deal-recovery"])
+def test_deal_updates_are_autonomous_only_with_same_run_deal_evidence(play_key):
+    from app.marketplace.pack_prewiring import definition_with_sequential_graph
+    from app.outcome_packs.manifests.growth_pipeline import PLAYS as GROWTH_PLAYS
+    from app.outcome_packs.manifests.sales_pipeline import PLAYS as SALES_PLAYS
+    from app.workflows.binding_validation import validate_bindings
+    from app.workflows.handlers import _analysis_selection
+
+    play, = [item for item in (*GROWTH_PLAYS, *SALES_PLAYS) if item["key"] == play_key]
+    read, analysis, approval, write = play["workflow_steps"]
+    assert play["runtime_inputs"] == []
+    assert read["config"]["require_records"] is True
+    assert approval["type"] == "approval"
+    assert write["config"]["param_sources"] == {
+        **{k: {"from_step": analysis["id"], "path": ["selection", k]}
+           for k in ("deal_id", "properties")},
+        "connector_id": {"from_step": read["id"], "path": ["record_read_source", "connector_id"]},
+    }
+    assert not validate_bindings(definition_with_sequential_graph(play["workflow_steps"])).errors
+    proposal = {"deal_id": "123", "properties": {"amount": "16000"}}
+    answer = {"answer": json.dumps(proposal)}
+    assert _analysis_selection(analysis, answer, {read["id"]: {"results": [{"id": "123"}]}}) == proposal
+    for evidence in ({}, {"results": [{"id": "999"}]}):
+        assert "deal_id" not in _analysis_selection(analysis, answer, {read["id"]: evidence})
+
+
+def test_approved_connection_cannot_be_substituted_at_dispatch():
+    from app.services.gate_write_seal import GATE_SEALS_KEY, _fingerprint, matching_gate_seal
+
+    action = "capability.crm.deal.update"
+    approved = {"deal_id": "123", "properties": {"amount": "16000"}, "connector_id": "crm-a"}
+    seal = {"node_id": "write", "invoke_action": action, "arguments": approved,
+            "fingerprint": _fingerprint(action, approved)}
+    assert seal["fingerprint"]
+    scope = {GATE_SEALS_KEY: [seal]}
+    assert matching_gate_seal(scope, action, approved, "write") == seal
+    assert matching_gate_seal(scope, action, {**approved, "connector_id": "crm-b"}, "write") is None
+    assert matching_gate_seal(scope, action, {k: v for k, v in approved.items() if k != "connector_id"}, "write") is None

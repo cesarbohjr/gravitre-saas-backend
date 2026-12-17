@@ -26,6 +26,7 @@ from typing import Any
 
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
+from app.services.learning_strategy_keys import VERIFIED_PLAY_RESULT_SOURCE as VERIFIED_PLAY_RESULT_SOURCE
 
 logger = get_logger(__name__)
 
@@ -124,6 +125,7 @@ def compose_capability_resources(
 PERIOD_RANGE = {"week": "7d", "month": "30d", "quarter": "90d", "year": "365d"}
 PERIOD_DAYS = {"week": 7, "month": 30, "quarter": 90, "year": 365}
 REPLAN_EVERY = timedelta(days=7)
+_WINDOW_UNSET = object()
 
 _PERIOD_PATTERNS = (
     (r"\b(per|a|each|every|this|next|in a)\s+week\b|\bweekly\b|/\s*w(ee)?k\b", "week"),
@@ -272,6 +274,7 @@ def parse_objective(text: str) -> dict[str, Any]:
     target_value: float | None = None
     relative = False
     time_unit = None
+    stated_currency = None
     target_text = lowered
     for start, end in sorted(_constraint_spans(lowered), reverse=True):
         target_text = target_text[:start] + " " * (end - start) + target_text[end:]
@@ -285,6 +288,12 @@ def parse_objective(text: str) -> dict[str, Any]:
             number *= 1_000_000
         relative = suffix in {"%", "percent"}
         target_value = number
+        # Only an explicit, uppercase currency code immediately next to the
+        # numeric target can establish the denomination. A dollar sign alone cannot.
+        before_code = re.search(r"\b([A-Z]{3})\s*\$?\s*$", raw[:match.start()])
+        after_code = re.match(r"\s+([A-Z]{3})\b", raw[match.end():])
+        if not relative and (before_code or after_code) and not (before_code and after_code and before_code[1] != after_code[1]):
+            stated_currency = (before_code or after_code)[1]
         after = target_text[match.end():match.end() + 12].strip()
         time_unit = next((u for u in _TIME_UNITS if after.startswith(u)), None)
     period = next((p for pattern, p in _PERIOD_PATTERNS if re.search(pattern, lowered)), None)
@@ -301,6 +310,7 @@ def parse_objective(text: str) -> dict[str, Any]:
         "period": period,
         "directionHint": direction_hint,
         "timeUnit": time_unit,
+        "currency": stated_currency,
         "candidates": candidates,
         "constraints": extract_constraints(raw),
     }
@@ -371,8 +381,10 @@ def _baseline(client: Any, org_id: str, metric_key: str, period: str | None, *,
         "status": row.get("status"),
         "reason": row.get("reason"),
         "range": range_key,
+        **({"currency": row.get("currency")} if row.get("unit") == "currency" else {}),
         "verifiedResultCount": row.get("verifiedResultCount", 0),
         **({"environmentId": workspace_id} if workspace_id else {}),
+        **({"currency": row.get("currency")} if row.get("unit") == "currency" else {}),
     }
     # What the objective is measured against; progress is reported on the same basis.
     return {**baseline, "basis": baseline_basis(baseline)}
@@ -401,7 +413,11 @@ def build_objective_contract(
     period: str | None = None,
     constraints: dict[str, Any] | None = None,
     environment_name: str | None = None,
+    target_window: Any = _WINDOW_UNSET,
+    target_currency: str | None = None,
 ) -> dict[str, Any]:
+    from app.services.objective_target_window import explicit_calendar_window
+
     parsed = parse_objective(statement)
     key = (metric_key or (parsed["candidates"][0]["metricKey"] if parsed["candidates"] else "")).strip().lower()
     if not key:
@@ -415,7 +431,14 @@ def build_objective_contract(
             ),
         }
     definition = _definition_for(client, org_id, key)
-    period = period or parsed["period"] or "month"
+    window = explicit_calendar_window(parsed["statement"], _now()) if target_window is _WINDOW_UNSET else target_window
+    period = period or (window or {}).get("period") or parsed["period"] or "month"
+    if window and window.get("period") != period:
+        window = None
+    from app.outcome_packs.registry import get_recipe
+    recipe_key = definition.get("verification_recipe")
+    registered_recipe = get_recipe(str(recipe_key)) if recipe_key else None
+    recipe = registered_recipe[1] if registered_recipe else None
     target_value = target if target is not None else parsed["target"]
     direction = str(definition.get("direction") or "increase")
     audience = constraints if constraints is not None else parsed["constraints"]
@@ -432,8 +455,14 @@ def build_objective_contract(
             absolute = None  # a % change needs a verified baseline before it becomes a number
     else:
         absolute = target_value
+    from app.outcome_packs.monetary import currency_code
+    baseline_currency = currency_code(baseline.get("currency"))
+    explicit_currency = currency_code(target_currency or parsed.get("currency"))
+    target_currency = (explicit_currency or (baseline_currency if parsed["relative"] else None)) if unit == "currency" else None
+    if unit == "currency" and parsed["relative"] and (not target_currency or target_currency != baseline_currency):
+        absolute = None
     gap = None
-    if isinstance(absolute, (int, float)) and isinstance(baseline["value"], (int, float)):
+    if (unit != "currency" or (target_currency is not None and target_currency == baseline_currency)) and isinstance(absolute, (int, float)) and isinstance(baseline["value"], (int, float)):
         gap = (baseline["value"] - absolute) if direction == "decrease" else (absolute - baseline["value"])
         gap = max(gap, 0.0)
     definition_text = definition.get("definition_prompt") or definition.get("description") or definition.get("label")
@@ -456,8 +485,18 @@ def build_objective_contract(
             "requested": target_value,
             "relative": parsed["relative"],
             "period": period,
+            **({"window": window} if window else {}),
+            **({"currency": target_currency} if target_currency else {}),
+            "numericStatus": "specified" if absolute is not None else
+                ("needs_verified_baseline" if parsed["relative"] else "not_established"),
         },
         "baseline": baseline,
+        **({"measurement": {
+            "method": "registered_verification_recipe",
+            "recipe": recipe.key,
+            "sourceSystem": recipe.source_system,
+            "recordType": recipe.record_type,
+        }} if recipe else {}),
         "gap": gap,
         "successMetrics": [key, *_supporting_metrics(key)],
         "alternatives": [c for c in parsed["candidates"] if c["metricKey"] != key],
@@ -845,7 +884,8 @@ def assess_feasibility(contract: dict[str, Any], resources: list[dict[str, Any]]
 
 
 def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, environment_name: str = "production",
-                      environment_id: str | None = None, settings: Any = None) -> dict[str, dict[str, Any]]:
+                      environment_id: str | None = None, settings: Any = None,
+                      decision_at: datetime | None = None) -> dict[str, dict[str, Any]]:
     """Verified-outcome record of each candidate Play on this metric, from the strategy ledger.
 
     Read-only and best-effort: an unreadable ledger yields no evidence, never a guess.
@@ -853,7 +893,7 @@ def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, env
     from app.services.learning_strategy_keys import objective_segment_key, play_strategy_key
 
     keys = {pk: play_strategy_key(pk) for pk in play_keys if play_strategy_key(pk)}
-    if not keys:
+    if not keys or not environment_id:
         return {}
     segment = objective_segment_key(metric_key)
     try:
@@ -863,7 +903,8 @@ def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, env
         stats = run_coro_sync(
             get_strategy_performance_ledger(settings).rank_strategies(
                 org_id, sorted(set(keys.values())), segment_key=segment, provenance=VERIFIED_PLAY_RESULT_SOURCE,
-                environment=environment_name, **({"environment_id": environment_id} if environment_id else {})),
+                environment=environment_name, environment_id=environment_id,
+                **({"decision_at": decision_at} if decision_at is not None else {})),
             timeout=3,
         )
     except Exception:  # noqa: BLE001
@@ -881,11 +922,9 @@ def strategy_evidence(org_id: str, metric_key: Any, play_keys: list[str], *, env
                 or (count > 0 and (type(rate) not in (int, float) or not math.isfinite(rate) or not 0 <= rate <= 1))):
             return {}
         out[pk] = {"strategyKey": key, "segment": segment, "decidedSamples": count, "winRate": rate}
+        if item.get("learning_candidate_ids"):
+            out[pk]["learningCandidateIds"] = item["learning_candidate_ids"]
     return out
-
-
-# Planning reads only ledger rows written from a source-of-record verified, receipted Play result.
-VERIFIED_PLAY_RESULT_SOURCE = "source_of_record_verified_play_result"
 
 
 def _evidence_rank(evidence: dict[str, Any] | None) -> float:
@@ -935,18 +974,39 @@ def strategy_comparison(plan: dict[str, Any]) -> dict[str, Any]:
         "blockedAlternatives": [u["playKey"] for u in plan.get("unlocks") or []],
         "forecast": None,
         "decisionAuthority": "recommendation_only",
+        **({"shortfallAdaptation": plan["shortfallAdaptation"]} if plan.get("shortfallAdaptation") else {}),
         "limitations": "Historical outcome proportions are not predictions, causal lift or authorization. Stale evidence may preserve prior order.",
     }
 
 
 def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
-                   evidence: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+                   evidence: dict[str, dict[str, Any]] | None = None,
+                   source_evidence: dict[str, Any] | None = None) -> dict[str, Any]:
     """Strongest achievable plan: direct, ready Plays first; no evidence overrides readiness."""
     order = {"ready": 0, "degraded": 1, "blocked": 2}
     include_evidence = evidence is not None
     evidence = evidence or {}
-    ranked = sorted(resources, key=lambda r: (order[r["status"]], 0 if r["movesPrimary"] else 1,
-                                              -_evidence_rank(evidence.get(r["playKey"])), r["playKey"]))
+    packet = source_evidence or {}
+    source = packet.get("source") or {}
+    coverage = packet.get("coverage") or {}
+    read = coverage.get("read")
+    adequate = (
+        packet.get("status") == "ok" and coverage.get("complete") is True and type(read) is int and read > 0
+        and source.get("metricKey") == contract.get("metricKey")
+        and source.get("recipe") and source.get("system")
+        and bool(packet.get("verifiedFindings"))
+    )
+
+    def grounded(resource: dict[str, Any]) -> bool:
+        return bool(adequate and contract["metricKey"] in resource.get("kpiKeys", []) and any(
+            m.get("recipe") == source["recipe"] and m.get("sourceSystem") == source["system"]
+            for m in resource.get("measurement") or []
+        ))
+
+    ranked = sorted(resources, key=lambda r: (
+        order[r["status"]], 0 if r["movesPrimary"] else 1,
+        -_evidence_rank(evidence.get(r["playKey"])), not grounded(r), r["playKey"],
+    ))
     steps = []
     unlocks = []
     for resource in ranked:
@@ -969,24 +1029,33 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
                 **({"strategyEvidence": evidence.get(resource["playKey"])} if resource["playKey"] in evidence else {}),
             }
         )
+    candidate_ids = sorted({candidate_id for step in steps for candidate_id in
+                            (step.get("strategyEvidence") or {}).get("learningCandidateIds", ())})
     result = {
         "steps": steps,
         "unlocks": unlocks,
         "capabilityLedger": capability_ledger(resources),
         "cadence": {"measure": "daily", "replanEveryDays": REPLAN_EVERY.days},
         "requiresApproval": any(a["approval"] == "always" for s in steps for a in s["approvals"]),
+        **({"sourceGrounding": {
+            "status": packet.get("status"), "metricKey": contract.get("metricKey"),
+            "rankedPlayKeys": [r["playKey"] for r in ranked if r["status"] != "blocked" and grounded(r)],
+            "completeSurvey": coverage.get("complete") is True,
+        }} if source_evidence is not None else {}),
         **({"strategySelection": {"source": "strategy_performance_ledger", "evidenceUsed": any(
-            _evidence_rank(evidence.get(s["playKey"])) != 0.5 for s in steps)}} if include_evidence else {}),
+            _evidence_rank(evidence.get(s["playKey"])) != 0.5 for s in steps),
+            **({"learningCandidateIds": candidate_ids} if candidate_ids else {})}} if include_evidence else {}),
     }
 
     result["strategyComparison"] = strategy_comparison(result)
     return result
 
 
-def _verified_reuse_qualification(environment_name: str, settings: Any) -> bool:
-    """Preserve the synthetic-only, explicit opt-in admission boundary."""
-    return (environment_name == "synthetic" and getattr(settings, "app_env", "") == "test"
-            and getattr(settings, "objective_verified_reuse_qualification_enabled", False) is True)
+def _verified_reuse_qualification(environment_name: str, settings: Any, *, client: Any = None, org_id: str | None = None) -> bool:
+    """Explicit synthetic or exact loopback staging scope; no production admission."""
+    from app.services.objective_execution_scope import active_environment_id
+    from app.services.objective_qualification_scope import allows_verified_reuse
+    return allows_verified_reuse(client, org_id, environment_name, settings, active_environment=active_environment_id)
 
 
 def _has_rankable_evidence(plan: dict[str, Any]) -> bool:
@@ -1012,12 +1081,22 @@ def plan_objective(
     environment_name: str = "production",
     settings: Any = None,
     constraints: dict[str, Any] | None = None,
+    planning_context: Any = None,
     existing_contract: dict[str, Any] | None = None,
+    target_window: Any = _WINDOW_UNSET,
+    target_currency: str | None = None,
+    research_actor_id: str | None = None,
+    decision_at: datetime | None = None,
 ) -> dict[str, Any]:
+    # A single internal decision clock is shared by the planner and ledger.
+    decision_at = decision_at if decision_at is not None else _now()
+    if decision_at.utcoffset() is None:
+        raise ValueError("Objective decision clock must be timezone-aware")
+    decision_at = decision_at.astimezone(timezone.utc)
     # A replan adjusts the approach, not the agreed metric/target/baseline.
     contract = deepcopy(existing_contract) if existing_contract is not None else build_objective_contract(
         client, org_id, statement, metric_key=metric_key, target=target, period=period, constraints=constraints,
-        environment_name=environment_name,
+        environment_name=environment_name, target_window=target_window, target_currency=target_currency,
     )
     if contract.get("status") == "needs_metric":
         return {"contract": contract, "resources": [], "feasibility": None, "plan": None, "summary": contract["question"]}
@@ -1027,7 +1106,29 @@ def plan_objective(
     feasibility = assess_feasibility(contract, resources, composition)
     # Offline qualification only. No live/customer environment is eligible until
     # the consent and Nexus admission policy are independently qualified.
-    qualification = _verified_reuse_qualification(environment_name, settings)
+    from app.services.objective_execution_scope import active_environment_id
+    from app.services.objective_qualification_scope import allows_verified_reuse
+
+    qualification = allows_verified_reuse(
+        client, org_id, environment_name, settings, active_environment=active_environment_id
+    )
+    source_packet = None
+    plan_target_proposal = None
+    if qualification and environment_name == "staging" and planning_context is not None and existing_contract is None and not research_actor_id:
+        from app.services.objective_source_evidence import source_evidence
+
+        if planning_context.environment_name == environment_name:
+            target = contract.get("target") or {}
+            can_propose = target.get("value") is None and target.get("requested") is None
+            source_packet = source_evidence(
+                client, org_id, contract.get("metricKey"),
+                connected=context["connected"], planning_context=planning_context, settings=settings,
+                proposal_contract=contract if can_propose else None, now=_now(),
+            )
+            if can_propose:
+                plan_target_proposal = source_packet.get("targetProposal") or {
+                    "status": "unknown", "reason": "no_verified_comparable_baseline",
+                }
     evidence_complete = False
     if qualification:
         from app.services.objective_execution_scope import active_environment_id
@@ -1037,17 +1138,72 @@ def plan_objective(
             evidence = strategy_evidence(
                 org_id, contract.get("metricKey"), [r["playKey"] for r in resources],
                 environment_name=environment_name, environment_id=workspace_id, settings=settings,
+                decision_at=decision_at,
             )
             evidence_complete = bool(evidence) and set(evidence) == {r["playKey"] for r in resources}
-            plan = recommend_plan(contract, resources, evidence=evidence if evidence_complete else None)
+            plan = recommend_plan(contract, resources, evidence=evidence if evidence_complete else None, **({"source_evidence": source_packet} if source_packet is not None else {}))
         else:
             plan = recommend_plan(contract, resources)
     else:
         plan = recommend_plan(contract, resources)
+    if evidence_complete:
+        plan["strategySelection"]["decisionAt"] = decision_at.isoformat()
     from app.services.objective_scenario_intelligence import evaluate_scenarios
 
     plan["scenarioIntelligence"] = evaluate_scenarios(client, org_id, contract, context=context, resources=resources)
     plan["audience"] = safe_normalize_stored_dict(contract.get("constraints"))
+    summary = summarize(contract, feasibility, plan)
+    # Research is advisory. Never change the agreed target, rank writes by
+    # unconfirmed targets, or feed provider record IDs into execution inputs.
+    if research_actor_id and existing_contract is None:
+        from app.services.objective_governed_research import research_objective
+
+        research = research_objective(client, org_id, contract, environment_name, settings, research_actor_id, now=_now())
+        if research is not None:
+            from app.services.objective_research_evidence import requires_research_confirmation, strategic_candidates
+
+            plan["targetResearch"] = research
+            # A failed or incomplete source census is not a consent shortcut.
+            # Keep the same goal as a refreshable draft until evidence resolves.
+            if requires_research_confirmation(research):
+                contract["targetConfirmationRequired"] = True
+            if research.get("status") == "proposal":
+                research["candidateStrategies"] = strategic_candidates(research, plan)
+                from app.services.objective_multi_source_research import discover_research_context
+
+                research["crossSourceContext"] = discover_research_context(
+                    client, settings, org=org_id, environment=environment_name, actor=research_actor_id,
+                    proposal=research, now=_now())
+                proposal = research["target"]
+                summary += (f"\nResearch suggestion only: {research['currency']} {proposal['value']} "
+                            f"for {proposal['start']} through the day before {proposal['endExclusive']}. "
+                            "This restores a previously observed CRM revenue level; it is not a forecast or an approved target. "
+                            "Confirm the amount and currency before using it to judge success.")
+                if research["crossSourceContext"].get("status") == "observational_context":
+                    summary += "\nRecent CRM and analytics diagnostics offer separate context, not verified cross-platform revenue attribution."
+            elif research.get("status") == "unknown":
+                summary += "\nSource research could not establish a comparable target. No target was invented."
+    option_evidence = None
+    finding_recommendations = []
+    if source_packet is not None:
+        from app.services.objective_recommendation_evidence import describe_finding_recommendations, describe_recommendations
+
+        option_evidence = describe_recommendations(contract, plan, source_packet)
+        finding_recommendations = describe_finding_recommendations(contract, source_packet)
+        if option_evidence["status"] == "survey_basis_available":
+            count = len(option_evidence["options"])
+            steps = {row["playKey"]: row for row in plan.get("steps") or []}
+            names = ", ".join(str(steps[item["playKey"]]["name"]) for item in option_evidence["options"][:3])
+            summary += f"\nSource evidence supports reviewing {count} distinct ready option(s): {names}. This is not an impact forecast."
+    if (plan_target_proposal or {}).get("status") == "proposal":
+        item = plan_target_proposal
+        summary += (
+            f"\nSuggested target: {item['currency']} {item['target']['value']}. "
+            f"The latest verified baseline was {item['currency']} {item['baseline']['value']}, "
+            "and the target matches a previously verified period. Confirm before using it."
+        )
+    elif plan_target_proposal is not None:
+        summary += "\nNo numeric target suggested: there is no verified comparable baseline."
     return {
         "_context": context,
         "_strategy_evidence_complete": evidence_complete,
@@ -1063,7 +1219,10 @@ def plan_objective(
         "resources": resources,
         "feasibility": feasibility,
         "plan": plan,
-        "summary": summarize(contract, feasibility, plan),
+        "summary": summary,
+        **({"targetProposal": plan_target_proposal} if plan_target_proposal is not None else {}),
+        **({"recommendationEvidence": option_evidence,
+            "findingRecommendations": finding_recommendations} if option_evidence is not None else {}),
     }
 
 
@@ -1096,6 +1255,8 @@ def objective_state(brief: dict[str, Any], *, prior: dict[str, Any] | None = Non
         "verificationRecipe": contract.get("verificationRecipe"),
         "sourceSystem": contract.get("sourceSystem"),
         "baseline": contract.get("baseline"),
+        **({"targetConfirmationRequired": True} if contract.get("targetConfirmationRequired") is True else {}),
+        **({"targetResearch": plan["targetResearch"]} if plan.get("targetResearch") else {}),
         "feasibility": (brief.get("feasibility") or {}).get("verdict"),
         "planSteps": [s.get("playKey") for s in plan.get("steps") or []],
         "unlocks": [u.get("playKey") for u in plan.get("unlocks") or []],
@@ -1135,6 +1296,8 @@ def _describe_change(before: dict[str, Any], after: dict[str, Any]) -> str:
         parts.append(f"target is now {_fmt((after.get('target') or {}).get('value'), after.get('unit'))}")
     if (before.get("target") or {}).get("period") != (after.get("target") or {}).get("period"):
         parts.append(f"period is now per {(after.get('target') or {}).get('period')}")
+    if (before.get("target") or {}).get("window") != (after.get("target") or {}).get("window"):
+        parts.append("calendar horizon changed")
     return "; ".join(parts) or "no material change"
 
 
@@ -1148,7 +1311,10 @@ def revise_objective(
     settings: Any = None,
 ) -> dict[str, Any]:
     """Apply a correction to the active objective, preserving everything it does not name."""
+    from app.services.objective_target_window import explicit_calendar_window
+
     parsed = parse_objective(text)
+    stated_window = explicit_calendar_window(text, _now())
     prior_constraints = safe_normalize_stored_dict(active.get("constraints"))
     merged = {**prior_constraints, **parsed["constraints"]}
     prior_target = active.get("target") or {}
@@ -1162,10 +1328,13 @@ def revise_objective(
         str(active.get("statement") or ""),
         metric_key=active.get("metricKey"),
         target=target,
-        period=parsed["period"] or prior_target.get("period"),
+        period=(stated_window or {}).get("period") or parsed["period"] or prior_target.get("period"),
         environment_name=environment_name,
         settings=settings,
         constraints=merged,
+        target_currency=parsed.get("currency") or prior_target.get("currency"),
+        target_window=stated_window if stated_window is not None else
+            (prior_target.get("window") if not parsed["period"] or parsed["period"] == prior_target.get("period") else None),
     )
     before = {"constraints": prior_constraints, "target": prior_target}
     change = _describe_change(before, brief.get("contract") or {})
@@ -1181,13 +1350,13 @@ def public_brief(brief: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in brief.items() if not k.startswith("_")}
 
 
-def _fmt(value: Any, unit: str | None) -> str:
+def _fmt(value: Any, unit: str | None, currency: str | None = None) -> str:
     if value is None:
         return "unknown"
     number = float(value)
     text = f"{number:,.0f}" if abs(number) >= 10 or number == int(number) else f"{number:,.2f}"
     if unit == "currency":
-        return f"${text}"
+        return f"{currency} {text}" if currency else f"{text} (currency unconfirmed)"
     if unit in {"percent"}:
         return f"{text}%"
     if unit in {"minutes", "hours", "days"}:
@@ -1278,9 +1447,9 @@ def summarize(contract: dict[str, Any], feasibility: dict[str, Any], plan: dict[
     aggregation = "avg" if unit in {"minutes", "hours", "days", "position", "percent", "score", "ratio"} else "sum"
     more = "lower" if contract.get("direction") == "decrease" else "more"
     if target is not None and aggregation == "avg":
-        lines = [f"Goal: {label} of {_fmt(target, unit)}, measured over each {period}."]
+        lines = [f"Goal: {label} of {_fmt(target, unit, tgt.get('currency'))}, measured over each {period}."]
     elif target is not None:
-        lines = [f"Goal: {_fmt(target, unit)} {label} per {period}."]
+        lines = [f"Goal: {_fmt(target, unit, tgt.get('currency'))} {label} per {period}."]
     elif tgt.get("relative") and tgt.get("requested") is not None:
         lines = [f"Goal: {_fmt(tgt['requested'], None)}% {more} {label} per {period}, set against the baseline once it is verified."]
     elif aggregation == "avg":
@@ -1288,6 +1457,9 @@ def summarize(contract: dict[str, Any], feasibility: dict[str, Any], plan: dict[
         lines = [f"Goal: a {better} {label}, measured over each {period}."]
     else:
         lines = [f"Goal: {more} {label} per {period}."]
+    if tgt.get("window"):
+        window = tgt["window"]
+        lines[0] = lines[0].replace(f"per {period}", f"from {window['start']} through {window['end']} (UTC)").replace(f"over each {period}", f"from {window['start']} through {window['end']} (UTC)")
     who = describe_constraints(contract.get("constraints"))
     if who:
         lines.append(f"Who: {who}.")
@@ -1297,7 +1469,7 @@ def summarize(contract: dict[str, Any], feasibility: dict[str, Any], plan: dict[
                                                  "No verified baseline is available."))
     else:
         gap = contract.get("gap")
-        lines.append(f"Baseline: {_fmt(baseline, unit)} in the last {period}; gap {_fmt(gap, unit)}.")
+        lines.append(f"Baseline: {_fmt(baseline, unit, (contract.get('baseline') or {}).get('currency'))} in the last {period}; gap {_fmt(gap, unit, tgt.get('currency'))}.")
     ready = [s for s in plan["steps"] if s["movesPrimary"]][:3] or plan["steps"][:3]
     if ready:
         lines.append("Plan: " + "; ".join(s["name"] for s in ready) + ".")
@@ -1380,11 +1552,13 @@ def save_continuing_objective(
     }
 
 
-def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) -> dict[str, Any]:
+def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str, planned_at: datetime | None = None) -> dict[str, Any]:
     from app.services.objective_performance_identity import performance_contract_identity
 
     plan = brief.get("plan") or {}
-    performance_identity = performance_contract_identity(brief.get("contract"))
+    contract = brief.get("contract")
+    contract = contract if isinstance(contract, dict) else {}
+    performance_identity = performance_contract_identity(contract)
     connectors = sorted({v for s in plan.get("steps") or [] for v in s["capabilityVendors"].values() if v and v != "gravitre"})
     return {
         "proposed_steps": plan.get("steps") or [],
@@ -1395,32 +1569,43 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str) 
             "unlocks": plan.get("unlocks") or [],
             "strategyComparison": strategy_comparison(plan),
             **({"performanceContractId": performance_identity} if performance_identity else {}),
+            **({"targetResearch": plan["targetResearch"]} if plan.get("targetResearch") else {}),
+            **({"targetConfirmation": contract["targetConfirmation"]}
+               if contract.get("targetConfirmation") else {}),
             **({"scenarioIntelligence": plan["scenarioIntelligence"]}
                if "scenarioIntelligence" in plan else {}),
             "revision": revision,
-            **({"environmentId": brief["contract"]["environmentId"]}
-               if (brief.get("contract") or {}).get("environmentId") else {}),
+            **({"environmentId": contract["environmentId"]}
+               if contract.get("environmentId") else {}),
             "reason": reason,
             **({"verifiedProgress": brief["verifiedProgress"]} if brief.get("verifiedProgress") else {}),
-            "planned_at": _now().isoformat(),
+            **({"datedVerdict": brief["datedVerdict"]} if brief.get("datedVerdict") else {}),
+            "planned_at": (planned_at or _now()).isoformat(),
+            **({"strategySelection": plan["strategySelection"]} if isinstance(plan.get("strategySelection"), dict) else {}),
         },
     }
 
 
 def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
                revision: int, reason: str, promotion_root_id: str | None = None,
-               predecessor: str | None = None, shortfall_signal: str | None = None) -> str | None:
+               predecessor: str | None = None, shortfall_signal: str | None = None,
+               planned_at: datetime | None = None,
+               required_agents: list[str] | None = None) -> str | None:
     """Insert one plan revision and return its id: the ``revisionId`` clients confirm against.
 
     ``None`` when the store returned no row; callers then report the revision as
     unknown rather than guessing it from a later read that may be another writer's.
     """
-    fields = objective_plan_fields(brief, revision=revision, reason=reason)
+    fields = objective_plan_fields(brief, revision=revision, reason=reason, planned_at=planned_at)
     if promotion_root_id:
         fields["estimated_impact"]["promotionRootId"] = promotion_root_id
     if shortfall_signal:
         fields["estimated_impact"]["shortfallSignal"] = shortfall_signal
     row = {"org_id": org_id, "goal_id": goal_id, **fields}
+    # The planner only recomposes Plays/connectors; it owns no authority to
+    # remove independently recorded agent dependencies from an existing plan.
+    if required_agents is not None:
+        row["required_agents"] = list(required_agents)
     if predecessor:
         from uuid import NAMESPACE_URL, uuid5
         # One successor slot per current revision, shared by scheduled and
@@ -1474,8 +1659,13 @@ def load_objective(client: Any, org_id: str, objective_id: str) -> dict[str, Any
     return goal
 
 
-def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str, Any] | None:
+def objective_progress(client: Any, org_id: str, objective_id: str, *,
+                       decision_at: datetime | None = None) -> dict[str, Any] | None:
     """Verified progress on the objective's canonical metrics, plus what this objective's Plays verified."""
+    decision_at = decision_at if decision_at is not None else _now()
+    if decision_at.utcoffset() is None:
+        return None
+    decision_at = decision_at.astimezone(timezone.utc)
     from app.plays.outcomes import list_play_business_results
     from app.services.business_metrics_service import compute_business_metrics, workspace_play_results
     from app.services.objective_outcome_receipts import credit_objective_results
@@ -1498,9 +1688,10 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
             return None
         workspace = {"environment_id": bound, "environment_name": name}
     metrics = compute_business_metrics(client, org_id, range_key=PERIOD_RANGE.get(period, "30d"),
-                                       metric_keys=keys, **workspace)["metrics"]
+                                       metric_keys=keys, decision_at=decision_at, **workspace)["metrics"]
     rows = list_play_business_results(client, org_id, limit=5000, since=goal.get("created_at"), max_limit=5000,
                                       **({"paginate": True} if workspace else {}))
+    all_rows = rows
     if workspace:
         rows = workspace_play_results(client, org_id, rows, **workspace)
         # Recheck after reads so a removed/replaced workspace never receives progress.
@@ -1515,9 +1706,38 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
     audience_unverified = bool(contract.get("constraints"))
     value = primary.get("value") if not audience_unverified else None
     from app.services.objective_baseline import progress_on_basis
+    from app.outcome_packs.monetary import currency_code
 
-    measured = progress_on_basis(contract.get("baseline"), value, contract.get("direction"))
-    return {
+    from app.outcome_packs.monetary import currency_code, finite_number
+
+    money = contract.get("unit") == "currency" or primary.get("unit") == "currency"
+    target_currency = currency_code((contract.get("target") or {}).get("currency"))
+    current_currency = currency_code(primary.get("currency"))
+    baseline_currency = currency_code((contract.get("baseline") or {}).get("currency"))
+    comparable = not money or (current_currency is not None and current_currency == target_currency)
+    window = (contract.get("target") or {}).get("window")
+    status = "scope_not_verified" if audience_unverified else primary.get("status")
+    pace = None
+    if window:
+        # Dated progress uses only the existing receipt/approval/lineage join.
+        value = None
+        if not audience_unverified:
+            status = "not_started" if decision_at.date().isoformat() < window.get("start", "") else "dated_measurement_unavailable"
+            if bound and workspace:
+                from app.services.objective_verified_pace import scoped_target_pace
+
+                pace = scoped_target_pace(client, org_id, goal, workspace["environment_name"],
+                                          bound, all_rows, decision_at)
+                if pace:
+                    value, status = pace["measured"], "verified"
+                    current_currency = pace["currency"]
+                    comparable = not money or current_currency == target_currency
+    if not finite_number(value):
+        value = None
+    # A rolling workspace baseline is not comparable to dated objective-only contributions.
+    baseline_value = value if not window and (not money or (current_currency is not None and current_currency == baseline_currency)) else None
+    measured = progress_on_basis(contract.get("baseline"), baseline_value, contract.get("direction"))
+    result = {
         "objectiveId": objective_id,
         "statement": goal.get("objective"),
         "status": goal.get("status"),
@@ -1525,17 +1745,23 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         "target": target,
         "period": period,
         "current": value,
-        "currentStatus": "scope_not_verified" if audience_unverified else primary.get("status"),
+        "currentStatus": status,
+        **({"targetWindow": window, "supportingMetricScope": "rolling_not_dated_target"} if window else {}),
+        **({"currentCurrency": current_currency if not window or pace else None, "targetCurrency": target_currency} if money else {}),
+        **({"datedOutcome": pace} if pace else {}),
+        **({"datedVerdict": (goal.get("plan") or {}).get("estimated_impact", {}).get("datedVerdict")}
+           if ((goal.get("plan") or {}).get("estimated_impact") or {}).get("datedVerdict") else {}),
         "measurementScope": "workspace_aggregate_not_audience" if audience_unverified else (
-            "workspace" if workspace else "organization_legacy"),
+            "receipted_objective_contribution" if pace else ("dated_measurement_unavailable" if window else ("workspace" if workspace else "organization_legacy"))),
         "remaining": (max(float(target) - float(value), 0.0) if contract.get("direction") != "decrease" else max(float(value) - float(target), 0.0))
-        if isinstance(target, (int, float)) and isinstance(value, (int, float))
+        if comparable and finite_number(target) and finite_number(value)
         else None,
         "metrics": metrics,
         "baselineBasis": measured["basis"],
         "changeFromBaseline": measured["change"],
         "measuredAs": measured["measuredAs"],
         "attributedToObjective": credit["attributedToObjective"],
+        **{k: credit[k] for k in ("attributedCurrencies", "attributionUnavailable") if k in credit},
         "actionsAwaitingVerification": credit["actionsAwaitingVerification"],
         "measurementsAwaitingVerification": credit["measurementsAwaitingVerification"],
         "measurementsClosedWithoutCredit": credit["measurementsClosedWithoutCredit"],
@@ -1546,6 +1772,21 @@ def objective_progress(client: Any, org_id: str, objective_id: str) -> dict[str,
         "revisionId": _revision_id(goal.get("plan")),
         "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero.",
     }
+    from app.services.objective_completion import dated_completion_lifecycle
+    from app.services.objective_research_lifecycle import research_lifecycle
+
+    lifecycle = research_lifecycle(goal, result, now=decision_at)
+    completion = lifecycle if lifecycle is not None else dated_completion_lifecycle(goal, result, now=decision_at)
+    if completion is not None:
+        result["completionLifecycle"] = completion
+    if lifecycle is not None:
+        result["researchLifecycle"] = lifecycle
+        if contract.get("targetConfirmation"):
+            from app.services.objective_intervention_policy import history_for_objective, intervention_review
+
+            result["interventionReview"] = intervention_review(
+                goal, lifecycle, history_for_objective(client, org=org_id, objective=objective_id), org=org_id)
+    return result
 
 
 def _holds_confirmed_inputs(plan: Any) -> bool:
@@ -1553,6 +1794,51 @@ def _holds_confirmed_inputs(plan: Any) -> bool:
     impact = safe_normalize_stored_dict(safe_normalize_stored_dict(plan).get("estimated_impact"))
     return (impact.get("bindingDispatchable") is False
             or "capabilityInputBinding" in impact or "bindingParentId" in impact)
+
+
+def _apply_dated_shortfall_review(plan: dict[str, Any], outcome: dict[str, Any]) -> bool:
+    """Defer a failed-only primary approach behind a ready, unfailed alternative.
+
+    This is a planning review, not a learned win-rate ranking or new authority.
+    A pace gap alone does not identify a failed strategy; preserve the order
+    when no qualifying alternative exists or the strategy cohort is qualified.
+    """
+    from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
+
+    failed, successful = outcome.get("failedPlayKeys"), outcome.get("successfulPlayKeys")
+    if (outcome.get("status") != "behind" or not isinstance(failed, list)
+            or not isinstance(successful, list)
+            or not all(isinstance(key, str) and key for key in failed + successful)
+            or _has_rankable_evidence(plan)):
+        return False
+    steps = plan.get("steps") or []
+    # Do not override stale, previously qualified strategic evidence either.
+    if any(type((s.get("strategyEvidence") or {}).get("decidedSamples")) is int
+           and s["strategyEvidence"]["decidedSamples"] >= MIN_SAMPLES_FOR_UCB for s in steps):
+        return False
+    failed_only = set(failed) - set(successful)
+    slots = [i for i, step in enumerate(steps)
+             if step.get("status") == "ready" and step.get("movesPrimary") is True]
+    eligible = [steps[i] for i in slots]
+    alternatives = [step for step in eligible if step["playKey"] not in failed]
+    deferred = [step for step in eligible if step["playKey"] in failed_only]
+    if not alternatives or not deferred:
+        return False
+    # Stable partition within ready primary slots only. Mixed-success
+    # approaches are not deferred, and no unavailable step is promoted.
+    ordered = [step for step in eligible if step["playKey"] not in failed_only] + deferred
+    if [step["playKey"] for step in ordered] == [step["playKey"] for step in eligible]:
+        return False
+    for i, step in zip(slots, ordered):
+        steps[i] = step
+    plan["shortfallAdaptation"] = {
+        "policy": "verified_failed_only_approach_review",
+        "evidenceFingerprint": outcome["evidenceFingerprint"],
+        "deferredPlayKeys": [step["playKey"] for step in deferred],
+        "alternativePlayKeys": [step["playKey"] for step in alternatives],
+        "executionAuthorized": False, "causalSuperiorityEstablished": False,
+    }
+    return True
 
 
 def replan_objective(
@@ -1568,11 +1854,21 @@ def replan_objective(
     shortfall_signal: str | None = None,
     expected_revision: str | None = None,
     verified_progress: dict[str, Any] | None = None,
+    dated_verdict: dict[str, Any] | None = None,
+    decision_at: datetime | None = None,
 ) -> dict[str, Any] | None:
     """Re-resolve resources against current availability; save a new plan revision when it changed."""
+    decision_at = decision_at if decision_at is not None else _now()
+    if decision_at.utcoffset() is None:
+        return None
+    decision_at = decision_at.astimezone(timezone.utc)
     goal = load_objective(client, org_id, objective_id)
     if goal is None:
         return None
+    from app.services.objective_research_confirmation import pending_research
+
+    if pending_research(goal):
+        return None  # preserve the exact proposal until member confirmation or explicit replacement
     contract = ((goal.get("success_metrics") or {}).get("contract")) or {}
     bound_environment = contract.get("environmentId")
     if require_workspace_binding:
@@ -1589,12 +1885,18 @@ def replan_objective(
 
         if active_environment_id(client, org_id, environment_name) != bound_environment:
             return None
-    previous = (goal.get("plan") or {}).get("proposed_steps") or []
-    predecessor = _revision_id(goal.get("plan"))
+    prior_plan = goal.get("plan") or {}
+    previous = prior_plan.get("proposed_steps") or []
+    required_agents = prior_plan.get("required_agents")
+    if required_agents is not None and not isinstance(required_agents, list):
+        return None  # malformed persisted dependencies cannot be safely replaced
+    predecessor = _revision_id(prior_plan)
     previous_impact = (goal.get("plan") or {}).get("estimated_impact") or {}
     if expected_revision is not None and predecessor != expected_revision:
         return None
     if shortfall_signal and previous_impact.get("shortfallSignal") == shortfall_signal:
+        return None
+    if dated_verdict and (previous_impact.get("datedVerdict") or {}).get("identity") == dated_verdict.get("identity"):
         return None
     revision = int((((goal.get("plan") or {}).get("estimated_impact") or {}).get("revision")) or 1)
     target = (contract.get("target") or {})
@@ -1608,19 +1910,26 @@ def replan_objective(
         environment_name=environment_name,
         settings=settings,
         constraints=contract.get("constraints"),
-        existing_contract=contract,
+        existing_contract=contract, decision_at=decision_at,
     )
+    prior_verdict = previous_impact.get("datedVerdict") or {}
+    if dated_verdict or (prior_verdict and prior_verdict.get("window") == target.get("window")
+                         and prior_verdict.get("target") == target.get("value")
+                         and prior_verdict.get("currency") == target.get("currency")):
+        brief["datedVerdict"] = dated_verdict or prior_verdict
     if reason == "verified_strategy_change":
         # Adaptive ticks are planning-only. No saved change may originate from
         # an incomplete/unreadable cohort or an under-sampled strategy.
-        if not (_verified_reuse_qualification(environment_name, settings)
+        if not (_verified_reuse_qualification(environment_name, settings, client=client, org_id=org_id)
                 and brief.get("_strategy_evidence_complete")
                 and _has_rankable_evidence(brief.get("plan") or {})):
             return None
-    if verified_progress and (shortfall_signal or reason == "verified_strategy_change"):
+    if verified_progress and (shortfall_signal or reason in {"verified_strategy_change", "dated_outcome_verdict"}):
         # The agreed target and baseline stay frozen; the new plan exposes the
         # independently verified shortfall separately as a planning input.
         brief["verifiedProgress"] = {key: verified_progress.get(key) for key in ("current", "remaining", "currentStatus")}
+        if verified_progress.get("datedOutcome"):
+            brief["verifiedProgress"]["datedOutcome"] = verified_progress["datedOutcome"]
     if bound_environment:
         # Recheck after resolving dynamic connectors; never label a replaced
         # environment as the workspace of an earlier plan.
@@ -1631,7 +1940,7 @@ def replan_objective(
     # A failed evidence read must not undo established learned preferences on
     # unrelated scheduled/shortfall ticks. Keep the previous relative order
     # among still equally eligible steps; readiness always wins.
-    if (_verified_reuse_qualification(environment_name, settings)
+    if (_verified_reuse_qualification(environment_name, settings, client=client, org_id=org_id)
             and not brief.get("_strategy_evidence_complete")
             and any(s.get("strategyEvidence") for s in previous)):
         old_order = {s["playKey"]: i for i, s in enumerate(previous)}
@@ -1644,6 +1953,19 @@ def replan_objective(
                                      not bool(s.get("movesPrimary")),
                                      old_order.get(s["playKey"], len(old_order)), s["playKey"]))
         if isinstance(brief.get("feasibility"), dict):
+            brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
+    if (require_workspace_binding and bound_environment and verified_progress
+            and reason in {"below_target", "provider_unavailable", "scheduled"}
+            and _verified_reuse_qualification(environment_name, settings, client=client, org_id=org_id)):
+        from app.services.objective_completion import validated_dated_outcome
+
+        outcome = validated_dated_outcome(verified_progress, contract, bound_environment,
+            objective_id=objective_id, revision_id=predecessor, now=decision_at)
+        if (outcome and outcome["status"] == "behind"
+                and (shortfall_signal or previous_impact.get("shortfallSignal"))
+                == "dated:behind:" + outcome["evidenceFingerprint"]
+                and _apply_dated_shortfall_review(brief.get("plan") or {}, outcome)
+                and isinstance(brief.get("feasibility"), dict)):
             brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
     if brief.get("plan"):
         brief["plan"]["strategyComparison"] = strategy_comparison(brief["plan"])
@@ -1660,7 +1982,8 @@ def replan_objective(
     before_order = [s["playKey"] for s in previous]
     after_order = [s["playKey"] for s in new_steps]
     if before_order != after_order and set(before_order) == set(after_order):
-        changes.append({"change": "ranking", "before": before_order, "after": after_order})
+        changes.append({"change": "shortfall_review_order" if (brief.get("plan") or {}).get("shortfallAdaptation") else "ranking",
+                        "before": before_order, "after": after_order})
     before_steps = {s["playKey"]: s for s in previous}
     after_steps = {s["playKey"]: s for s in new_steps}
     for key in sorted(set(before_steps) & set(after_steps)):
@@ -1683,12 +2006,14 @@ def replan_objective(
             if (not latest or latest.get("status") != "active"
                     or _revision_id(latest.get("plan")) != predecessor
                     or _holds_confirmed_inputs(latest.get("plan"))
+                    or (latest.get("plan") or {}).get("required_agents") != required_agents
                     or latest.get("success_metrics") != goal.get("success_metrics")):
                 return None
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
         revision_id = _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
                                  promotion_root_id=promotion.get("revisionId"), predecessor=predecessor,
-                                 shortfall_signal=shortfall_signal or previous_impact.get("shortfallSignal"))
+                                 shortfall_signal=shortfall_signal or previous_impact.get("shortfallSignal"),
+                                 planned_at=decision_at, required_agents=required_agents)
         if revision_id is None:
             return None
     return {"objectiveId": objective_id, "changed": bool(changes), "changes": changes,
@@ -1728,6 +2053,34 @@ def _verified_shortfall_signal(progress: dict[str, Any] | None, *, direction: st
                 float(current), float(remaining), primary.get("verifiedResultCount"),
                 primary.get("latestVerifiedAt")]  # retain persisted replay identity across upgrades
     return hashlib.sha256(json.dumps(evidence, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def _dated_progress_outcome(progress: dict, contract: dict, workspace: str) -> dict | None:
+    """Check the dated measurement packet before using it as a planning signal."""
+    from app.outcome_packs.monetary import currency_code, finite_number
+
+    target = contract.get("target") or {}
+    window = target.get("window") or {}
+    outcome = progress.get("datedOutcome") or {}
+    if (progress.get("currentStatus") != "verified"
+            or progress.get("measurementScope") != "receipted_objective_contribution"
+            or outcome.get("basis") != "receipted_objective_contribution"
+            or outcome.get("status") not in {"behind", "missed", "met", "on_pace"}
+            or outcome.get("environmentId") != workspace
+            or outcome.get("windowStart") != window.get("start")
+            or outcome.get("windowEnd") != window.get("end")
+            or outcome.get("target") != target.get("value")
+            or outcome.get("metricKey") != contract.get("metricKey")
+            or outcome.get("currency") != currency_code(target.get("currency"))
+            or not all(finite_number(outcome.get(k)) for k in ("measured", "expected", "target"))
+            or outcome["target"] <= 0 or outcome["measured"] != progress.get("current")
+            or (outcome["status"] == "met") != (outcome["measured"] >= outcome["target"])
+            or (outcome["status"] == "behind" and outcome["measured"] >= outcome["expected"])
+            or type(outcome.get("evidenceCount")) is not int or outcome["evidenceCount"] <= 0
+            or not isinstance(outcome.get("evidenceFingerprint"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", outcome["evidenceFingerprint"])):
+        return None
+    return outcome
 
 
 # Bounded process-local rotation; a restart resets the cursor, not plan state.
@@ -1774,7 +2127,10 @@ def replan_due_objectives(
     limit: int = 50,
 ) -> dict[str, int]:
     """Replan aged, provider-blocked, or verifiably below-target bound objectives."""
-    now = now or _now()
+    now = now if now is not None else _now()
+    if now.utcoffset() is None:
+        return {"scanned": 0, "replanned": 0}
+    now = now.astimezone(timezone.utc)
     try:
         goals = _scan_active_objectives(client, org_id, limit)
     except Exception as exc:
@@ -1782,6 +2138,8 @@ def replan_due_objectives(
         return {"scanned": 0, "replanned": 0}
     from app.services.capability_availability import load_blocks
     from app.services.objective_execution_scope import objective_environment_id
+    from app.services.objective_completion import (agreed_dated_target, validated_dated_outcome,
+        dated_completion_lifecycle, CLOSED_OR_MET)
 
     replanned = 0
     for goal in goals:
@@ -1811,24 +2169,92 @@ def replan_due_objectives(
             revision_id = _revision_id(plan)
             if not revision_id or _holds_confirmed_inputs(plan):
                 continue
+            # For the qualified unattended targetless path, settlement must
+            # win the same successor fence before any scheduled strategy change.
+            # No authority or measurement is inferred while the gate is pending.
+            from app.services.objective_in_run_confirmation import target_settlement_required, settle_confirmed_target
+
+            if target_settlement_required(settings, goal_org, environment_name, current):
+                replanned += int(settle_confirmed_target(client, settings, goal_org, environment_name, current, now=now))
+                continue
             impact = plan.get("estimated_impact") or {}
             try:
                 planned_at = datetime.fromisoformat(str(impact.get("planned_at") or "").replace("Z", "+00:00"))
                 stale = planned_at.tzinfo is None or planned_at < now - REPLAN_EVERY
             except (TypeError, ValueError):
                 stale = True
-            progress = objective_progress(client, goal_org, str(goal["id"]))
+            progress = objective_progress(client, goal_org, str(goal["id"]), decision_at=now)
             # A measurement read for a concurrently changed plan cannot trigger this revision.
             target = contract.get("target") or {}
             same_progress = bool(contract.get("definitionConfirmed") and not contract.get("constraints")
-                                 and contract.get("unit") and contract.get("unit") != "currency"
+                                 and contract.get("unit")
                                  and progress and progress.get("revisionId") == revision_id
                                  and progress.get("metricKey") == contract.get("metricKey")
                                  and progress.get("target") == target.get("value")
                                  and progress.get("period") == (target.get("period") or "month"))
-            signal = _verified_shortfall_signal(progress, direction=contract.get("direction") or "increase",
-                                                unit=contract["unit"], now=now) if same_progress else None
+            dated = target.get("window")
+            signal = None
+            agreed = agreed_dated_target(contract, bound_id) if dated else None
+            outcome = validated_dated_outcome(progress, contract, bound_id, objective_id=str(goal["id"]),
+                revision_id=revision_id, now=now) if same_progress and agreed else None
+            if same_progress:
+                if dated and outcome and outcome["status"] == "behind":
+                    signal = "dated:" + outcome["status"] + ":" + outcome["evidenceFingerprint"]
+                elif not dated and contract["unit"] != "currency":
+                    signal = _verified_shortfall_signal(progress, direction=contract.get("direction") or "increase",
+                                                        unit=contract["unit"], now=now)
             below_target = bool(signal and signal != impact.get("shortfallSignal"))
+            verdict = None
+            if same_progress and agreed:
+                _, end = agreed
+                if end and now.astimezone(timezone.utc).date() > end:
+                    previous_verdict = impact.get("datedVerdict") or {}
+                    if (previous_verdict.get("window") != dated or previous_verdict.get("target") != target.get("value")
+                            or previous_verdict.get("currency") != target.get("currency")):
+                        previous_verdict = {}
+                    conclusively_measured = bool(outcome and outcome["status"] in {"met", "missed"})
+                    # A failed read never overwrites previously verified evidence.
+                    if conclusively_measured or not previous_verdict.get("evidenceFingerprint"):
+                        from app.services.objective_strategic_intelligence import _digest
+
+                        # Receipted contributions are not a census of all business results.
+                        # Meeting the absolute target establishes a lower bound; a missed
+                        # contribution target is not proof the whole business missed it.
+                        status = "succeeded" if conclusively_measured and outcome["status"] == "met" else "inconclusive"
+                        fingerprint = outcome.get("evidenceFingerprint") if conclusively_measured else None
+                        identity = _digest([bound_id, goal["id"], contract.get("metricKey"), target, status, fingerprint])
+                        if identity != previous_verdict.get("identity"):
+                            verdict = {"identity": identity, "verdict": status, "window": dated,
+                                       "target": target.get("value"), "currency": target.get("currency"),
+                                       "scope": "receipted_objective_contribution",
+                                       "evidenceFingerprint": fingerprint, "recordedAt": now.isoformat(),
+                                       **({"contributionStatus": outcome["status"], "evidence": outcome} if conclusively_measured else {})}
+            if contract.get("targetConfirmation"):
+                from app.services.objective_research_lifecycle import research_lifecycle
+
+                lifecycle = research_lifecycle(current, progress or {}, now=now) or {}
+                if lifecycle.get("status") in {"verified_target_met", "window_closed_target_met",
+                                               "window_closed_review_required", "window_closed_prior_verified_target_met", "confirmation_inconsistent"}:
+                    if verdict and lifecycle.get("status") != "confirmation_inconsistent":
+                        # Record the existing dated verdict exactly once; never treat closed/missed
+                        # contribution pace as authority for another execution or below-target cycle.
+                        result = replan_objective(client, goal_org, str(goal["id"]),
+                            environment_name=environment_name, settings=settings, reason="dated_outcome_verdict",
+                            force=True, require_workspace_binding=True, expected_revision=revision_id,
+                            verified_progress=progress, dated_verdict=verdict, decision_at=now)
+                        replanned += int(bool(result and result.get("revisionId") and result["revisionId"] != revision_id))
+                    continue
+            elif dated:
+                completion = dated_completion_lifecycle(current, progress, now=now) or {}
+                if completion.get("status") in CLOSED_OR_MET:
+                    # Persist only a terminal verdict, never another shortfall/provider-driven plan.
+                    if verdict:
+                        result = replan_objective(client, goal_org, str(goal["id"]),
+                            environment_name=environment_name, settings=settings, reason="dated_outcome_verdict",
+                            force=True, require_workspace_binding=True, expected_revision=revision_id,
+                            verified_progress=progress, dated_verdict=verdict, decision_at=now)
+                        replanned += int(bool(result and result.get("revisionId") and result["revisionId"] != revision_id))
+                    continue
             active_blocks = load_blocks(client, goal_org, now=now)
             blocked = {b.vendor for b in active_blocks if b.action == "*"}
             blocked_actions = {b.action for b in active_blocks if b.action != "*"}
@@ -1841,18 +2267,20 @@ def replan_due_objectives(
             # metric has any counted success. Unknown progress is not claimed
             # as a shortfall; a complete, qualified strategy cohort can still
             # improve the proposed order. A met target does not trigger this.
-            unknown_progress = (same_progress and progress.get("currentStatus") == "no_verified_evidence"
+            unknown_progress = (same_progress and not dated and contract["unit"] != "currency" and progress.get("currentStatus") == "no_verified_evidence"
                                 and progress.get("current") is None and progress.get("remaining") is None)
             adaptive = bool((signal or unknown_progress)
-                            and _verified_reuse_qualification(environment_name, settings))
-            if stale or uses_blocked or below_target or adaptive:
+                            and _verified_reuse_qualification(environment_name, settings, client=client, org_id=goal_org))
+            if stale or uses_blocked or below_target or adaptive or verdict:
                 result = replan_objective(
                     client, goal_org, str(goal["id"]), environment_name=environment_name, settings=settings,
                     reason=("provider_unavailable" if uses_blocked else "below_target" if below_target
-                            else "scheduled" if stale else "verified_strategy_change"),
-                    force=stale or below_target, require_workspace_binding=True,
+                            else "dated_outcome_verdict" if verdict else "scheduled" if stale else "verified_strategy_change"),
+                    force=stale or below_target or bool(verdict), require_workspace_binding=True,
                     shortfall_signal=signal if below_target else None, expected_revision=revision_id,
-                    verified_progress=progress if below_target or adaptive else None,
+                    verified_progress=progress if signal or adaptive or verdict else None,
+                    decision_at=now,
+                    **({"dated_verdict": verdict} if verdict else {}),
                 )
                 replanned += int(bool(result and result.get("revisionId") and result["revisionId"] != revision_id))
         except Exception as exc:
@@ -1926,3 +2354,5 @@ def capability_resources_for_planner(brief: dict[str, Any]) -> dict[str, Any]:
         },
         "capability_resources": resources,
     }
+
+

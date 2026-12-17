@@ -180,7 +180,7 @@ def project_pending_task_from_plan(
         "failed": "failed",
         "blocked": "cancelled",
         "cancelled": "cancelled",
-        "verification_inconclusive": "failed",
+        "verification_inconclusive": "executed",
     }
     if plan.terminal_status in terminal_projection:
         pending["status"] = terminal_projection[plan.terminal_status]

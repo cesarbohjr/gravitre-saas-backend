@@ -65,6 +65,8 @@ def _schema() -> tuple[str, ...]:
         CREATE TABLE organization_members(org_id uuid, user_id uuid, role text);
         CREATE TABLE run_approvals(run_id uuid, org_id uuid, approver_id uuid, status text, comment text,
             UNIQUE(run_id, approver_id));
+        CREATE TABLE connectors(id uuid PRIMARY KEY, org_id uuid, environment text, vendor text,
+            type text, status text, config jsonb, created_at timestamptz, updated_at timestamptz, deleted_at timestamptz);
         CREATE TABLE fixture_tickets(id int PRIMARY KEY, status int);""",
         ATOMIC_CLAIM,
     )
@@ -149,8 +151,12 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             return worker.NormalizedResult(success=True, action=ACTION, data={"ticket": {"id": TICKET, "status": 4}})
 
         def read_ticket(ctx, read_action, params):
+            assert read_action == "freshservice.tickets.get"
+            assert str(params.get("ticket_id")) == str(TICKET)
+            assert ctx.connector_id == WRITE["connector_id"]
             status, = db.execute("SELECT status FROM fixture_tickets WHERE id=%s", (TICKET,)).fetchone()
-            return worker.NormalizedResult(success=True, action=read_action, data={"ticket": {"id": TICKET, "status": status}})
+            return worker.NormalizedResult(success=True, action=read_action, connector_id=ctx.connector_id,
+                                           data={"ticket": {"id": TICKET, "status": status}})
         monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", read_ticket)
         reverified = []
 
@@ -175,6 +181,9 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
         def handler_snapshot(context, result, params):
             # The step snapshot exactly as InvokeToolHandler stores it, read-back verification included.
             from app.workflows.handlers import _attach_step_verification, _truncate_output_snapshot
+            # The compiled graph carries the selected connector at step level.
+            assert params["connector_id"] == WRITE["connector_id"]
+            context.config = {**context.config, "connector_id": params["connector_id"]}
             snapshot = enrich_invoke_tool_snapshot(action=ACTION, data=result.to_step_output(), success=True, params=params)
             handled.append(_truncate_output_snapshot(_attach_step_verification(context, ACTION, params, result, snapshot)))
 
@@ -274,6 +283,12 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             config = {"action": ACTION, "params": dict(WRITE)}
             lost = ToolOutcomeUncertainError("provider did not confirm the change", details={
                 "action": ACTION, "params": dict(WRITE), "requires_reconciliation": True})
+            missing = runtime._reconcile_step(runtime_ctx, step_type="invoke_tool", config=config, exc=lost)
+            assert (missing.state, missing.detail) == ("unknown", "durable_recovery_key_missing")
+            key, = db.execute("SELECT idempotency_key FROM write_invoke_idempotency WHERE org_id=%s "
+                              "AND authority_run_id=%s AND invoke_action=%s", (ORG, RUN, ACTION)).fetchone()
+            lost = ToolOutcomeUncertainError("provider did not confirm the change", details={
+                "action": ACTION, "params": dict(WRITE), "requires_reconciliation": True, "idempotency_key": key})
             recon = runtime._reconcile_step(runtime_ctx, step_type="invoke_tool", config=config, exc=lost)
             assert recon.state == "applied", recon.as_dict()
             output = runtime._reconciled_step_output(runtime_ctx, recon, config, {}, lost)

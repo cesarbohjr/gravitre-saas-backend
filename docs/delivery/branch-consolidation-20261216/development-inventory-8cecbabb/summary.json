@@ -1,0 +1,16 @@
+{
+  "generated_utc": "2026-12-17T06:06:52.019459+00:00",
+  "development_sha": "8cecbabb43c972f02733d64508730678ecfdc2de",
+  "total": 630,
+  "counts": {
+    "requires_semantic_review": 470,
+    "ancestry_contained": 159,
+    "baseline": 1
+  },
+  "notes": [
+    "Ancestry containment is safe historical evidence, not proof of semantic feature equivalence.",
+    "Tree-exact means identical full tree, not necessarily identical history.",
+    "Requires semantic review does not mean unique functionality.",
+    "No branches or PRs were deleted."
+  ]
+}

@@ -490,8 +490,6 @@ def _record_recovered_create(client: Any, org_id: str, receipt: dict[str, Any], 
     from app.services.write_invoke_idempotency import record_verified_create
 
     action = str(receipt.get("invoke_action") or "")
-    from app.core.safe_dict import safe_normalize_stored_dict
-
     sealed = {k: v for k, v in safe_normalize_stored_dict(receipt, key="original_args").items()
               if k != RECEIPT_SOURCE_ARG}
     if is_create_write(action, sealed) and recon.resource_id:

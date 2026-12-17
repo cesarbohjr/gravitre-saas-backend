@@ -90,6 +90,22 @@ def read_objective_progress(
     progress = objective_progress(client, org_id, objective_id)
     if progress is None:
         raise ObjectiveReadRefused(NOT_FOUND)
+    # The REST and assistant (including Voice) read the same authoritative
+    # objective measurement. Supporting workspace metrics are not its value.
+    restricted = bool(progress.get("targetWindow") or progress.get("measurementScope") == "workspace_aggregate_not_audience")
+    progress["primaryMeasurement"] = {
+        "value": progress.get("current"), "status": progress.get("currentStatus"),
+        "currency": progress.get("currentCurrency"), "scope": progress.get("measurementScope"),
+        "window": progress.get("targetWindow"),
+        "supportingMetricsAreTargetEvidence": not restricted,
+        "executionAuthorized": False,
+    }
+    if restricted:
+        progress["truthRule"] = (
+            "Use current/currentStatus and primaryMeasurement for this objective. "
+            "Supporting rolling workspace metrics are context only, not evidence of this target. "
+            "Unknown is never zero. A progress read grants no execution or approval authority."
+        )
     return progress
 
 
@@ -167,9 +183,17 @@ def assistant_objective_progress(
         "current": progress["current"],
         "currentStatus": progress["currentStatus"],
         "measurementScope": progress.get("measurementScope"),
+        "primaryMeasurement": progress["primaryMeasurement"],
+        **{key: progress[key] for key in ("targetWindow", "supportingMetricScope", "currentCurrency",
+             "targetCurrency", "attributedCurrencies", "attributionUnavailable", "datedOutcome", "datedVerdict", "researchLifecycle", "interventionReview") if key in progress},
+        **({"completionLifecycle": {k: v for k, v in progress["completionLifecycle"].items()
+             if k in {"status", "window", "evidenceFingerprint", "executionAuthorized", "targetChangedAutomatically",
+                      "currentEvidenceUnavailable", "priorEvidenceFingerprint"}}}
+           if isinstance(progress.get("completionLifecycle"), dict) else {}),
         "remaining": progress["remaining"],
         "metrics": progress["metrics"],
         "attributedToObjective": progress["attributedToObjective"],
+        **{k: progress[k] for k in ("attributedCurrencies", "attributionUnavailable", "currentCurrency", "targetCurrency") if k in progress},
         "actionsAwaitingVerification": progress["actionsAwaitingVerification"],
         "measurementsAwaitingVerification": progress["measurementsAwaitingVerification"],
         "measurementsClosedWithoutCredit": progress["measurementsClosedWithoutCredit"],

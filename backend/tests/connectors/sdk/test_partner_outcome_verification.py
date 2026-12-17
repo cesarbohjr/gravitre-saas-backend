@@ -180,3 +180,29 @@ def test_result_account_binding_does_not_fallback_to_an_entity_id():
     assert bind_partner_verification_context(ctx(connector_id=None), WRITE, "acct-1").connector_id == "acct-1"
     assert bind_partner_verification_context(ctx(), WRITE, "other") is None
     assert bind_partner_verification_context(ctx(), WRITE, None) is None
+
+
+@pytest.mark.parametrize("org, environment", [("other-org", "development"), ("org-1", "production")])
+def test_workflow_sdk_proof_refuses_mismatched_authoritative_scope(org, environment):
+    register_partner_connector(manifest(), handler_map(), readiness=Mock(return_value=True))
+    with patch("app.services.sealed_read_execution.invoke_compiled_read") as read:
+        evidence = verify_write_now(invoke_action=WRITE, result_data={}, request_params=ARGS,
+                                    ctx=ctx(), org_id=org, environment_name=environment)
+        assert not evidence.verified
+        assert evidence.detail == "sdk_verification_scope_mismatch"
+        read.assert_not_called()
+
+
+def test_sdk_proof_internal_failure_stays_inconclusive_on_all_paths():
+    register_partner_connector(manifest(), handler_map(), readiness=Mock(return_value=True))
+    with patch("app.connectors.sdk.verification.get_public_partner_verification",
+               side_effect=RuntimeError("registry temporarily unavailable")), \
+         patch("app.services.sealed_read_execution.invoke_compiled_read") as read:
+        normal = verify_write_now(invoke_action=WRITE, result_data={}, request_params=ARGS, ctx=ctx())
+        sealed = verify_sealed_write_readback(ctx=ctx(), invoke_action=WRITE, sealed_args=ARGS, result_data={})
+        recovered = reconcile_uncertain_write(ctx=ctx(), invoke_action=WRITE, args=ARGS)
+        assert not normal.verified and not sealed.verified
+        assert normal.detail == sealed.detail == "sdk_verification_unavailable"
+        assert recovered.state == "unknown" and recovered.evidence["verified"] is False
+        assert recovered.evidence.get("authoritative_absence") is not True
+        read.assert_not_called()

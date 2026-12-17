@@ -562,6 +562,27 @@ else:
         if report.get("attempt") != int(attempt):
             finish("FIRST_BREAK: 7b worker redelivery attempt did not match", 2)
         worker_processed |= report.get("processed") is True
+        if attempt == "1":
+            # A redelivered in-flight graph is not allowed to replay a provider
+            # write. Exercise the separately fenced recovery owner on the real
+            # elapsed stale threshold, then redeliver twice to prove replay safety.
+            with psycopg.connect(config["DB_URL"], autocommit=True) as db:
+                status = db.execute("SELECT status FROM workflow_runs WHERE id=%s", (run_id,)).fetchone()[0]
+                age = db.execute("""SELECT extract(epoch FROM (now()-greatest(r.created_at,
+                       coalesce(max(s.created_at),r.created_at),coalesce(max(s.started_at),r.created_at),
+                       coalesce(max(s.completed_at),r.created_at))))
+                       FROM workflow_runs r LEFT JOIN workflow_steps s ON s.run_id=r.id
+                       WHERE r.id=%s GROUP BY r.created_at""", (run_id,)).fetchone()[0]
+            if status != "completed":
+                time.sleep(max(0, 305 - float(age)))
+                sweep = _child("recover", run_id, client_org)
+                out = sweep.communicate(timeout=600)[0]
+                lines = [line.removeprefix("CHILD_RECOVERY ") for line in out.splitlines()
+                         if line.startswith("CHILD_RECOVERY ")]
+                proof = json.loads(lines[0]) if len(lines) == 1 else {}
+                log.append({"recovery_service": {"returncode": sweep.returncode, "proof": proof}})
+                if sweep.returncode or proof.get("exact_scope") is not True or proof.get("continued") is not True:
+                    finish("FIRST_BREAK: 8b fenced recovery service did not continue the interrupted run", 2)
     record_recovery("restart", before=before_restart, after=recovery_snapshot(),
                     killed_pid=proc.pid, kill_returncode=proc.returncode, worker_pids=worker_pids,
                     worker_processed=worker_processed)

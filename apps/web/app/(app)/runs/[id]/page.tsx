@@ -3,6 +3,7 @@
 import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ProposedWritesPanel } from "@/components/runs/proposed-writes-panel"
 import { proposedWritesGateClosed, readProposedWrites } from "@/lib/proposed-writes"
+import { readInRunTargetConfirmation } from "@/lib/in-run-target-confirmation"
 import { reportedCount } from "@/lib/workflow-evidence"
 import useSWR from "swr"
 import Link from "next/link"
@@ -369,6 +370,11 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   // F1b option a: the approver sees each exact write before Approve can be used.
   const proposedWrites = readProposedWrites(run.approvalContext)
   const [shownWritesKey, setShownWritesKey] = useState<string | null>(null)
+  const targetOffer = readInRunTargetConfirmation(run.approvalContext)
+  const [confirmedTargetKey, setConfirmedTargetKey] = useState<string | null>(null)
+  const targetKey = targetOffer.state === "ready" ? JSON.stringify([identity.key, id, targetOffer.key]) : null
+  const targetGateClosed = canResolveGraphApproval && targetOffer.state !== "none" &&
+    (targetOffer.state !== "ready" || confirmedTargetKey !== targetKey)
   const writesGateClosed = canResolveGraphApproval && proposedWritesGateClosed(proposedWrites, shownWritesKey)
   const approvalBatch = approvalMode === "batch" ? approvalBatchData?.batch : null
   const retry = runRetryPresentation(run.status)
@@ -605,13 +611,16 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const handleGraphApproval = async (decision: "approved" | "rejected") => {
     if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "single") return
     // Backstop for the button: never approve writes that weren't shown in full.
-    if (decision === "approved" && writesGateClosed) return
+    if (decision === "approved" && (writesGateClosed || targetGateClosed)) return
     if (unconfirmedDecisions.has(id)) return
     if (mutationLock.current) return
     mutationLock.current = true
     setIsResolvingApproval(true)
     try {
-      const result = await workflowsApi.resumeRun(id, { decision }, scope)
+      const result = await workflowsApi.resumeRun(id, {
+        decision,
+        ...(decision === "approved" && targetOffer.state === "ready" ? { targetConfirmation: targetOffer.selection } : {}),
+      }, scope)
       if (!canActInCurrentScope()) return
       showApprovalReceipt(result)
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
@@ -631,7 +640,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     decisions: Array<{ itemKey: string; decision: "approved" | "rejected"; comment?: string }>,
   ) => {
     if (!canActInCurrentScope() || !canResolveGraphApproval || authLoading || approvalMode !== "batch" || !approvalBatch?.batchId) return
-    if (writesGateClosed && decisions.some((entry) => entry.decision === "approved")) return
+    if ((writesGateClosed || targetGateClosed) && decisions.some((entry) => entry.decision === "approved")) return
     if (unconfirmedDecisions.has(id)) return
     if (mutationLock.current) return
     mutationLock.current = true
@@ -645,6 +654,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
           comment: entry.comment,
         })),
         resume: true,
+        ...(targetOffer.state === "ready" && !targetGateClosed && decisions.every(entry => entry.decision === "approved")
+          ? { targetConfirmation: targetOffer.selection } : {}),
       }, scope)
       if (!canActInCurrentScope()) return
       showApprovalReceipt(result)
@@ -927,6 +938,17 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                 ) : (
                   <p>This run needs an admin&apos;s approval before it can start. Approve to run it now, or reject to stop it.</p>
                 )}
+                {canResolveGraphApproval && targetOffer.state === "ready" ? (
+                  <label className="flex items-start gap-2">
+                    <input type="checkbox" checked={confirmedTargetKey === targetKey}
+                      onChange={event => setConfirmedTargetKey(event.target.checked ? targetKey : null)} />
+                    <span>Confirm measurement target of {targetOffer.currency} {targetOffer.amount} from {targetOffer.start} through the day before {targetOffer.endExclusive} (UTC).
+                      This is not a forecast or permission to make any additional changes.</span>
+                  </label>
+                ) : null}
+                {canResolveGraphApproval && targetOffer.state === "unavailable" ? (
+                  <p role="alert" className="err">A verified measurement target is unavailable. Approval is paused; reject stays available.</p>
+                ) : null}
                 {canResolveGraphApproval && proposedWrites.state === "ready" ? (
                   <ProposedWritesPanel writes={proposedWrites.writes} writesKey={proposedWrites.key} onShown={setShownWritesKey} />
                 ) : null}
@@ -955,7 +977,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   <ApprovalBatchPanel
                     batch={approvalBatch}
                     disabled={!isAdmin || authLoading || decisionUnconfirmed}
-                    approveDisabled={writesGateClosed}
+                    approveDisabled={writesGateClosed || targetGateClosed}
                     approveDisabledReasonId={writesGateClosed ? WRITES_GATE_REASON_ID : undefined}
                     isSubmitting={isResolvingApproval}
                     onSubmit={handleBatchApproval}
@@ -975,7 +997,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                       type="button"
                       className="ov-btn sm dark"
                       data-review-cta="approve"
-                      disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed || writesGateClosed}
+                      disabled={!isAdmin || authLoading || isResolvingApproval || decisionUnconfirmed || writesGateClosed || targetGateClosed}
                       aria-describedby={writesGateClosed ? WRITES_GATE_REASON_ID : undefined}
                       onClick={() => canResolveGraphApproval ? handleGraphApproval("approved") : handleExecuteApproval("approved")}
                     >

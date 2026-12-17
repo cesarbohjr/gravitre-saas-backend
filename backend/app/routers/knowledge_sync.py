@@ -86,6 +86,70 @@ async def admin_trigger_connector_sync(
     )
 
 
+class DurableSourceCopyApprovalRequest(BaseModel):
+    purpose: str = Field(min_length=1, max_length=280)
+    expires_at: str = Field(alias="expiresAt")
+
+    model_config = {"populate_by_name": True}
+
+
+@admin_router.get("/connectors/{connector_id}/durable-source-copy")
+async def admin_durable_source_copy_status(
+    connector_id: str,
+    org_id: Annotated[str, Depends(get_org_context)],
+    _admin: Annotated[tuple, Depends(require_admin)],
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """DATA-RETENTION-001: whether this connector may keep a copy of its source content."""
+    from app.services.source_copy_policy import _load, public_approval
+
+    client = shared_service_client(settings, create_client)
+    try:
+        return public_approval(await asyncio.to_thread(_load, client, org_id, connector_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@admin_router.post("/connectors/{connector_id}/durable-source-copy")
+async def admin_approve_durable_source_copy(
+    connector_id: str,
+    body: DurableSourceCopyApprovalRequest,
+    org_id: Annotated[str, Depends(get_org_context)],
+    user_admin: Annotated[tuple, Depends(require_admin)],
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """An org admin approves a purpose-scoped, expiring durable copy for one connector."""
+    from app.services.source_copy_policy import approve_durable_source_copy
+
+    user, _org = user_admin
+    client = shared_service_client(settings, create_client)
+    try:
+        return await asyncio.to_thread(
+            approve_durable_source_copy, client, org_id, connector_id,
+            actor_id=str(user["user_id"]), purpose=body.purpose, expires_at=body.expires_at,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@admin_router.delete("/connectors/{connector_id}/durable-source-copy")
+async def admin_revoke_durable_source_copy(
+    connector_id: str,
+    org_id: Annotated[str, Depends(get_org_context)],
+    user_admin: Annotated[tuple, Depends(require_admin)],
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    from app.services.source_copy_policy import revoke_durable_source_copy
+
+    user, _org = user_admin
+    client = shared_service_client(settings, create_client)
+    try:
+        return await asyncio.to_thread(revoke_durable_source_copy, client, org_id, connector_id,
+                                       actor_id=str(user["user_id"]))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 async def _list_sync_jobs_handler(
     org_id: str,
     settings: Settings,

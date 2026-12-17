@@ -10,7 +10,9 @@ import { describeGoalLoadError } from "@/lib/goals/goal-load-error"
 import { Illustration } from "@/components/gravitre/illustration"
 import { WsPage } from "@/components/workspace/ws-page"
 import { ObjectivePlanActions } from "@/components/goals/objective-plan-actions"
+import { ObjectiveResearchAction } from "@/components/goals/objective-research-action"
 import { objectivesApi, type ObjectiveProgress } from "@/lib/api"
+import { objectiveMeasurement, objectiveScopeLabel, researchRequiresReview } from "@/lib/goals/objective-measurement"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import { businessEvidenceHref, describeBusinessValue, formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
 import {
@@ -48,6 +50,11 @@ const STEP_READINESS: Record<string, string> = {
 const REVISION_REASON: Record<string, string> = {
   initial: "First plan",
   scheduled: "Scheduled review",
+  behind_target: "Verified progress fell behind the target pace",
+  target_missed: "Verified results fell short at the end of the measurement window",
+  behind_proposed_target: "Verified progress fell behind the proposed target",
+  proposed_target_missed: "Verified results fell short of the proposed target",
+  verified_evidence_order: "Verified outcomes changed the order of the recommended Plays",
   provider_unavailable: "A connected provider became unavailable",
   legacy_promotion: "Made measurable from an earlier goal",
 }
@@ -66,7 +73,10 @@ function objectiveStatusNote(status: string | null | undefined): string | null {
 }
 
 function remainingHint(data: ObjectiveProgress): string {
-  if (typeof data.remaining !== "number") return "Remaining is unknown until both the target and the verified value are known."
+  if (typeof data.remaining !== "number") {
+    if (data.currentCurrency !== undefined && (!data.currentCurrency || data.currentCurrency !== data.targetCurrency)) return "Remaining is unknown until the target and verified value have the same currency."
+    return "Remaining is unknown until both the target and the verified value are known."
+  }
   if (data.remaining === 0) return "The verified value has reached the target."
   return "Remaining is the gap between the verified value and the target."
 }
@@ -77,6 +87,7 @@ function remainingHint(data: ObjectiveProgress): string {
  */
 function confirmedText(value: AttributedValue, unit?: string | null, currency?: string | null): string {
   if (value.state === "unknown") return "Unknown"
+  if (unit === "currency" && !currency) return "Currency unavailable"
   const text = formatBusinessValue(value.value, unit, currency)
   return value.state === "partial" ? `${text} · ${INCOMPLETE_LABEL}` : text
 }
@@ -328,18 +339,23 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
     { refreshInterval: 60_000, keepPreviousData: false },
   )
   const primary = data?.metrics.find((row) => row.metricKey === data.metricKey) ?? null
-  const display = describeBusinessValue(primary, { loading: !data && !error, failed: Boolean(error) })
+  const display = objectiveMeasurement(data, primary, Boolean(error))
   const runs = useMemo(() => buildLedger(data?.linkedRecords), [data?.linkedRecords])
   const available = data?.linkedRecords?.status === "available"
   const notes = data ? ledgerNotes(data, runs) : []
-  const action = data ? nextAction({ progress: data, runs }) : null
+  const researchReview = data ? researchRequiresReview(data) : false
+  const action = data ? researchReview ? { kind: "define" as const, title: "Review the objective", detail: "The confirmed research target or lifecycle requires review. No new execution is authorized here." } : nextAction({ progress: data, runs }) : null
   const share = data ? currentShare(data) : null
   const confirmed = data ? attributedValue(data, data.metricKey) : null
   const measures = data ? measurementStatus(data) : null
   const goToPlan = () => document.getElementById("plan-actions")?.scrollIntoView({ behavior: "smooth", block: "center" })
   const unit = primary?.unit
-  const currency = primary?.currency
-  const windowLabel = data ? (PERIOD_WINDOW[data.period] ?? `this ${data.period}`) : ""
+  const currency = data?.currentCurrency ?? (data?.targetWindow ? null : primary?.currency)
+  const targetCurrency = unit === "currency" ? data?.targetCurrency : currency
+  const creditedCurrency = unit === "currency" ? data?.attributedCurrencies?.[data?.metricKey ?? ""] : currency
+  const targetText = typeof data?.target === "number" ? (unit === "currency" && !targetCurrency ? `${formatBusinessValue(data.target, unit)} (currency unspecified)` : formatBusinessValue(data.target, unit, targetCurrency)) : ""
+  const targetLabel = unit === "currency" && (!targetCurrency || targetCurrency !== currency) ? "target" : "of"
+  const windowLabel = data ? objectiveScopeLabel(data, PERIOD_WINDOW[data.period] ?? `this ${data.period}`) : ""
   const statusNote = data ? objectiveStatusNote(data.status) : null
   const problem = error ? describeGoalLoadError(error) : null
   // One persistent polite region: it stays mounted from loading to the outcome, so the change is announced
@@ -349,7 +365,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
     : !data
       ? "Loading goal progress"
       : [
-          `Goal progress loaded: ${display.value}${typeof data.target === "number" ? ` of ${formatBusinessValue(data.target, unit, currency)}` : ""}.`,
+          `Goal progress loaded: ${display.value}${typeof data.target === "number" ? ` ${targetLabel} ${targetText}` : ""}.`,
           action ? `Next step: ${action.title}.` : "",
         ].filter(Boolean).join(" ")
 
@@ -401,16 +417,16 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                     <div>
                       <p className="gl-num">
                         <strong>{display.value}</strong>
-                        {typeof data.target === "number" ? <span>of {formatBusinessValue(data.target, unit, currency)}</span> : null}
+                        {typeof data.target === "number" ? <span>{targetLabel} {targetText}</span> : null}
                       </p>
                       <p className="gl-measure">
                         {humanizeMetricKey(data.metricKey)}, verified in the source system, {windowLabel}
                       </p>
                       <p className="gl-measure gl-fresh">
-                        {primary?.latestVerifiedAt ? (
+                        {!data.targetWindow && primary?.latestVerifiedAt ? (
                           <time dateTime={primary.latestVerifiedAt}>{lastVerifiedLine(primary.latestVerifiedAt, true)}</time>
                         ) : (
-                          lastVerifiedLine(null, primary?.status === "verified")
+                          data.targetWindow ? display.hint : lastVerifiedLine(null, primary?.status === "verified")
                         )}
                       </p>
                     </div>
@@ -421,7 +437,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                       </div>
                       <div>
                         <dt>Confirmed from this goal&rsquo;s Plays</dt>
-                        <dd>{confirmed ? confirmedText(confirmed, unit, currency) : "Unknown"}</dd>
+                        <dd>{confirmed ? confirmedText(confirmed, unit, creditedCurrency) : "Unknown"}</dd>
                       </div>
                       {/* Separate states (Core 907b6b3c1): never added together. */}
                       <div>
@@ -444,7 +460,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={Math.round(share * 100)}
-                      aria-valuetext={`${display.value} of ${formatBusinessValue(data.target, unit, currency)}`}
+                      aria-valuetext={`${display.value} ${targetLabel} ${targetText}`}
                     >
                       <span style={{ width: `${share * 100}%` }} />
                     </div>
@@ -512,19 +528,19 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                     </details>
                   ) : null}
                   <div id="plan-actions" className="mt-4">
-                    <ObjectivePlanActions
+                    {researchReview ? <><ObjectiveResearchAction progress={data} scope={scope} onChanged={() => void mutate()} /><p>Research review required before starting another plan.</p></> : <ObjectivePlanActions
                       objectiveId={data.objectiveId}
                       scope={scope}
                       hasReadyStep={data.plan.some((step) => step.status !== "blocked")}
                       onChanged={() => void mutate()}
-                    />
+                    />}
                   </div>
                 </section>
 
                 {data.metrics.some((row) => row.metricKey !== data.metricKey) ? (
                   <section aria-labelledby="goal-supporting">
                     <div className="gl-sec-head">
-                      <h2 id="goal-supporting">Supporting results</h2>
+                      <h2 id="goal-supporting">{data.supportingMetricScope ? "Rolling workspace context (not target evidence)" : "Supporting results"}</h2>
                     </div>
                     <div className="gv-card">
                       <ul className="gl-list">
@@ -541,7 +557,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                                 <span className="gl-step-n">
                                   {value.value}
                                   {fromGoal.state !== "unknown" ? (
-                                    <span className="block">Confirmed from this goal: {confirmedText(fromGoal, row.unit, row.currency)}</span>
+                                    <span className="block">Confirmed from this goal: {confirmedText(fromGoal, row.unit, row.unit === "currency" ? data.attributedCurrencies?.[row.metricKey] : row.currency)}</span>
                                   ) : null}
                                 </span>
                               </li>

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.outcome_packs.builders import approval_step, dashboard, play, runtime_profile_actions, tool_step
+from app.outcome_packs.builders import approval_step, dashboard, play, runtime_profile_actions, selected, tool_step
 
 PACK_ID = "sales-pipeline"
 DEPARTMENT = "sales"
@@ -175,7 +175,9 @@ RECIPES: list[dict[str, Any]] = [
         "measure_after_hours": 24,
         "measure_window_days": 120,
         "contributions": [
-            {"metric_key": "opportunities_created", "when": _SF_OPEN_OR_WON, "fail_when": _SF_LOST},
+            {"metric_key": "opportunities_created", "when": _SF_OPEN_OR_WON, "fail_when": _SF_LOST,
+             "effective_date_field": "current.opportunity.CreatedDate",
+             "effective_date_actions": ["salesforce.opportunities.create"]},
             {
                 "metric_key": "qualified_pipeline_value",
                 "when": {"all": [_SF_OPEN_OR_WON, {"field": "current.opportunity.Amount", "op": "exists"}]},
@@ -186,8 +188,10 @@ RECIPES: list[dict[str, Any]] = [
             {
                 "metric_key": "won_revenue",
                 "when": {"all": [_SF_WON, {"field": "current.opportunity.Amount", "op": "exists"}]},
+                "fail_when": _SF_LOST,
                 "value": {"field": "current.opportunity.Amount"},
                 "currency_field": "current.opportunity.CurrencyIsoCode",
+                "effective_date_field": "current.opportunity.CloseDate",
             },
             {
                 "metric_key": "sales_cycle_days",
@@ -211,17 +215,23 @@ PLAYS: list[dict[str, Any]] = [
         outcome_event="stalled_deal_restarted",
         trigger={"type": "scheduled", "cadence": "daily"},
         agent_seed=_SEED_AE,
-        task="Rank stalled deals by value and age. For each, recommend one next step tied to deal evidence.",
+        task=("Rank the open deals just read by value and age. Select one verified stalled deal and the exact "
+              "properties for its next step. Leave the selection empty when the evidence supports no update."),
         evidence_steps=[
-            tool_step("read-stalled", "Read open pipeline", "capability.crm.pipeline.read", param_sources={"max_records": 2000}),
+            tool_step("read-stalled", "Read open pipeline", "capability.crm.pipeline.read",
+                      connector="hubspot", param_sources={"max_records": 2000, "open_only": True, "_capability_required_vendor": "hubspot"}, require_records=True),
         ],
         action_steps_after=[
             approval_step("approve-next-step", "Approve deal next step", "Updates the deal"),
             tool_step("update-deal", "Record the next step on the deal", "capability.crm.deal.update",
-                      param_sources={"deal_id": "$DEAL_ID", "properties": "$DEAL_PROPERTIES"}),
+                      param_sources={"deal_id": selected("stalled-deal-recovery-analyze", "deal_id"),
+                                     "properties": selected("stalled-deal-recovery-analyze", "properties"),
+                                     "connector_id": {"from_step": "read-stalled", "path": ["record_read_source", "connector_id"]}}),
         ],
+        select=["deal_id", "properties"],
+        select_members={"deal_id": "read-stalled"},
         capability_groups=[["crm.pipeline.read"], ["crm.deal.update"]],
-        required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
+        required_connector_groups=[["hubspot"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],
     ),
     play(
@@ -282,13 +292,17 @@ PLAYS: list[dict[str, Any]] = [
         agent_seed=_SEED_OPS,
         task="List deals with data problems and propose exact field corrections with the evidence for each.",
         evidence_steps=[
-            tool_step("read-forecast", "Read pipeline for hygiene", "capability.crm.pipeline.read", param_sources={"max_records": 2000}),
+            tool_step("read-forecast", "Read pipeline for hygiene", "capability.crm.pipeline.read", param_sources={"max_records": 2000}, require_records=True),
         ],
         action_steps_after=[
             approval_step("approve-corrections", "Approve field corrections", "Updates CRM deals"),
             tool_step("fix-deal", "Apply the approved correction", "capability.crm.deal.update",
-                      param_sources={"deal_id": "$DEAL_ID", "properties": "$DEAL_PROPERTIES"}),
+                      param_sources={"deal_id": selected("forecast-hygiene-analyze", "deal_id"),
+                                     "properties": selected("forecast-hygiene-analyze", "properties"),
+                                     "connector_id": {"from_step": "read-forecast", "path": ["record_read_source", "connector_id"]}}),
         ],
+        select=["deal_id", "properties"],
+        select_members={"deal_id": "read-forecast"},
         capability_groups=[["crm.pipeline.read"], ["crm.deal.update"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],

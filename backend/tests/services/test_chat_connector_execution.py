@@ -751,7 +751,8 @@ def test_summarize_apollo_list_create_already_existed_is_honest(connector_servic
 
 
 @pytest.mark.asyncio
-async def test_execute_plan_apollo_list_create_sets_apollo_result_url(connector_service):
+@pytest.mark.parametrize("durable_status", [None, "verifying", "verification_inconclusive", "failed", "flagged_for_review", "partial_success", "cancelled"])
+async def test_execute_plan_apollo_list_create_keeps_links_when_confirmation_pending(connector_service, durable_status):
     from app.services.tool_registry import get_tool_registry
 
     plan = ConnectorActionPlan(
@@ -762,6 +763,10 @@ async def test_execute_plan_apollo_list_create_sets_apollo_result_url(connector_
         label="Create Apollo contact list",
         args={"name": "MSP Prospects", "modality": "contacts"},
         requires_approval=True,
+    )
+    client = MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = (
+        [{"status": durable_status}] if durable_status else []
     )
     registry = get_tool_registry()
     registry.execute_invoke_action = AsyncMock(
@@ -787,17 +792,28 @@ async def test_execute_plan_apollo_list_create_sets_apollo_result_url(connector_
             user_id="user-1",
             conversation_id="conv-1",
             plan=plan,
-            client=MagicMock(),
+            client=client,
             classification={},
         )
 
     assert result.success is True
-    assert result.result_url == "/ai?c=conv-1"
+    assert result.result_url == "/runs/run-test-1"
+    assert result.outcome_verified is False
+    assert result.notification_type == "system"
     assert result.external_url == "https://app.apollo.io/#/lists/list-123"
     assert result.connector_management_url == "/connectors/conn-apollo"
     assert result.integration == "apollo"
-    assert "MSP Prospects" in result.body
-    assert "list-123" in result.body
+    assert result.structured["durable_run_status"] == (durable_status or "unavailable")
+    pending = durable_status in {None, "verifying"}
+    assert result.structured["durable_confirmation_pending"] is pending
+    assert result.structured["durable_run_id"] == "run-test-1"
+    assert result.structured["verification_status"] == ("unverified" if pending else "inconclusive")
+    assert result.body == (
+        "The provider accepted the request. Run confirmation is pending."
+        if pending else
+        "The provider accepted the request, but independent confirmation did not establish success. I did not retry it."
+    )
+    registry.execute_invoke_action.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -11,6 +11,8 @@ from app.services.agent_tool_permissions import (
     required_scopes_for_action,
     upsert_agent_tool_permission,
 )
+from tests.services.connector_binding_fixture import bound_connector_fixture
+
 from app.services.tool_service import invoke_tool
 from app.services.tool_types import ToolContext, ToolPermissionDeniedError
 
@@ -121,7 +123,7 @@ def test_invoke_denies_agent_without_permission(tool_ctx: ToolContext):
     tool_ctx.client.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value = (
         MagicMock(data=[])
     )
-    with patch("app.services.write_preflight.enforce_invoke_write_preflight", side_effect=lambda _c, _a, p: p):
+    with bound_connector_fixture({"id": "slack-1", "type": "slack"}), patch("app.services.write_preflight.enforce_invoke_write_preflight", side_effect=lambda _c, _a, p: p):
         with patch("app.services.tool_service.write_audit_event"):
             result = invoke_tool(tool_ctx, "slack.post_message", {"channel": "#x", "message": "hi"})
     assert result.success is False

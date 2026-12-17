@@ -48,6 +48,49 @@ def _deliver(client: Any, table: str, row: dict[str, Any], identity: tuple[str, 
     return acknowledged
 
 
+def credited_recommendation_id(verified: dict[str, Any], actioned: dict[str, Any], org_id: str) -> str | None:
+    """Credit only original, counted, verified positive recommendation identity."""
+    from app.services.execution_outcome import RECOMMENDATION_BASIS, POLICY_DEFAULT_BASIS
+    meta = safe_normalize_stored_dict(verified, key="metadata")
+    owner = safe_normalize_stored_dict(actioned, key="metadata")
+    value = verified.get("recommendation_id")
+    if (isinstance(value, str) and 0 < len(value) <= 120 and value == value.strip()
+            and actioned.get("recommendation_id") == value
+            and verified.get("org_id") == actioned.get("org_id") == org_id
+            and meta.get("counted_in_total") is True and meta.get("verification_state") == "VERIFIED SUCCESS"
+            and meta.get(RECOMMENDATION_BASIS) == owner.get(RECOMMENDATION_BASIS)
+            and meta.get(RECOMMENDATION_BASIS) in (None, POLICY_DEFAULT_BASIS)):
+        return value
+    return None
+
+
+def _bound_learning_workspace(client: Any, org_id: str, run_id: str,
+                              workspace: Any, environment: str) -> str | None:
+    """Prove the ACTIONED workspace against the persisted, server-bound run.
+
+    An environment name can be reused; the exact run workspace ID and its
+    server-only Objective marker must agree. Never use an outcome row alone
+    to authorize planner evidence. Transport errors propagate so replay can
+    retry instead of recording an irreversible unscoped delivery.
+    """
+    if not isinstance(workspace, str) or not workspace or not run_id:
+        return None
+    rows = (client.table("workflow_runs")
+            .select("id,org_id,environment,environment_id,parameters")
+            .eq("org_id", org_id).eq("id", run_id).limit(2).execute().data or [])
+    if len(rows) != 1:
+        return None
+    run = rows[0]
+    params = run.get("parameters")
+    if (str(run.get("id")) != run_id or str(run.get("org_id")) != org_id
+            or run.get("environment_id") != workspace
+            or run.get("environment") != environment
+            or not isinstance(params, dict)
+            or params.get("_core_objective_environment") != workspace):
+        return None
+    return workspace
+
+
 def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> str:
     """Return complete, pending or ineligible, derived only from stored decisions.
 
@@ -83,13 +126,40 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
     owner = safe_normalize_stored_dict(actioned, key="metadata")
     receipt = source_verified_action_receipt(verified, actioned)
     metric = str(meta.get("metric_key") or "")
+    if metric in {"cash_collected", "invoices_collected"}:
+        # Legacy zero-balance decisions have no qualified payment attribution.
+        return "ineligible"
+    if metric == "won_revenue" and state == "VERIFIED SUCCESS" and owner.get("governed_receipt"):
+        from app.outcome_packs.monetary import governed_won_revenue_valid
+        if not receipt or not governed_won_revenue_valid(
+            amount=verified.get("after_value"), baseline=verified.get("before_value"), currency=meta.get("currency"),
+            business_date=meta.get("business_effective_date"), actioned_at=actioned.get("created_at"),
+            measured_at=verified.get("measured_at"), authority_action=receipt.get("action"),
+        ):
+            return "ineligible"
     event = (learning_signals().get(metric) or {}).get(
         "improved_event" if state == "VERIFIED SUCCESS" else "declined_event")
     mapped = OUTCOME_EVENT_SIGNAL_MAP.get(event)
     if not event:
         return "ineligible"
-    workspace = owner.get("objective_environment_id")
-    strategy = play_strategy_key(meta.get("play_key")) if receipt and workspace else None
+    workspace = (_bound_learning_workspace(
+        client, org_id, str(verified.get("workflow_run_id") or ""),
+        owner.get("objective_environment_id"), receipt["source"]["environment"])
+        if receipt else None)
+    strategy = play_strategy_key(meta.get("play_key")) if workspace else None
+    from app.services.execution_outcome import RECOMMENDATION_BASIS, POLICY_DEFAULT_BASIS
+    recommendation = verified.get("recommendation_id")
+    original = actioned.get("recommendation_id")
+    basis = meta.get(RECOMMENDATION_BASIS)
+    original_basis = owner.get(RECOMMENDATION_BASIS)
+    credited = (recommendation if isinstance(recommendation, str) and 0 < len(recommendation) <= 120
+                and recommendation == recommendation.strip() and recommendation == original
+                and basis == original_basis and basis in (None, POLICY_DEFAULT_BASIS) else None)
+    # A policy-default result may teach only the exact recommendation it carried
+    # through independent verification. Missing or conflicting lineage is not credit.
+    if (basis is not None or original_basis is not None) and (basis != POLICY_DEFAULT_BASIS or not credited):
+        strategy = None
+
     lineage = receipt.get("lineage") if receipt and isinstance(receipt.get("lineage"), dict) else {}
     segment = objective_segment_key(metric)
     timestamp = verified.get("measured_at") or verified.get("created_at")
@@ -104,6 +174,8 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
         "plan_revision_id": lineage.get("planRevisionId") if strategy else None,
         "decision_id": lineage.get("decisionId") if strategy else None,
         "verified_result_id": result_id, "learning_source": SOURCE,
+        **({"verified_recommendation_id": credited_recommendation_id(verified, actioned, org_id)} if strategy and credited_recommendation_id(verified, actioned, org_id) else {}),
+        **({RECOMMENDATION_BASIS: basis} if strategy and basis == POLICY_DEFAULT_BASIS else {}),
     }
 
     def key(channel: str) -> str:
@@ -128,9 +200,18 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
               "entity_id": str(verified.get("entity_id") or ""), "metadata": signal_meta, "created_at": timestamp}
     if not _deliver(client, SIGNAL_TABLE, signal, ("signal_type", "polarity", "department", "strategy_key", "metadata")):
         return "pending"
+    from app.services.strategy_performance_ledger import get_strategy_performance_ledger, _PLAY_LEARNING_POLICY
+    # Keep the established replay-safe row ID. The shadow qualification marker
+    # is derived from the same scope gate, never from a caller payload.
+    if receipt["source"]["environment"] == "staging":
+        candidate = get_strategy_performance_ledger()._shadow_play_candidate(
+            org_id, strategy, segment, "win" if polarity == "positive" else "loss", signal_meta)
+        if candidate:
+            signal_meta = {**signal_meta, "learning_candidate": {"id": candidate, "policy": _PLAY_LEARNING_POLICY, "state": "shadow"}}
     performance = {"id": key("strategy"), "org_id": org_id, "strategy_key": strategy,
                    "strategy_family": "route", "segment_key": segment,
                    "outcome_polarity": "win" if polarity == "positive" else "loss",
                    "metadata": signal_meta, "created_at": timestamp}
     return ("complete" if _deliver(client, STRATEGY_TABLE, performance,
                                    ("strategy_key", "segment_key", "outcome_polarity", "metadata")) else "pending")
+

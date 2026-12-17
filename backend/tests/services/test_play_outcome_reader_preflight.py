@@ -33,6 +33,7 @@ def _provider(calls, *, data=TICKET):
         except ToolValidationError as exc:
             calls.append(("refused", exc.code))
             return SimpleNamespace(success=False, data=None, error_code=exc.code)
+        assert ctx.environment_name == "fixture"
         calls.append(("read", action, dict(params)))
         return SimpleNamespace(success=True, data=data, error_code=None)
     return invoke
@@ -66,3 +67,26 @@ def test_the_gate_still_refuses_a_read_without_a_proof(monkeypatch):
     ctx = SimpleNamespace(org_id="org-1", preflight_result=None)
     assert invoke(ctx, "freshservice.tickets.get", {"ticket_id": "4242"}).success is False
     assert calls == [("refused", "PREFLIGHT_REQUIRED")]
+
+
+def test_bound_reader_rejects_substituted_current_and_baseline(monkeypatch):
+    """No credit from a successful read served by a different connection."""
+    from unittest.mock import Mock
+
+    recipe = RECIPE.model_copy(update={"baseline_read": True})
+    for current_id, baseline_id, expected_calls, expected in (
+        ("foreign", "bound", 1, {"current": None, "baseline": None}),
+        (None, "bound", 1, {"current": None, "baseline": None}),
+        ("bound", "foreign", 2, {"current": None, "baseline": None}),
+        ("bound", None, 2, {"current": None, "baseline": None}),
+        ("bound", "bound", 2, {"current": TICKET, "baseline": TICKET}),
+    ):
+        invoke = Mock(side_effect=[
+            SimpleNamespace(success=True, connector_id=current_id, data=TICKET),
+            SimpleNamespace(success=True, connector_id=baseline_id, data=TICKET),
+        ])
+        monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", invoke)
+        read = measurement.tool_reader(None, "org-1", SimpleNamespace(),
+                                       environment_name="fixture", connector_id="bound")
+        assert read(recipe, "4242", WINDOWS) == expected
+        assert invoke.call_count == expected_calls

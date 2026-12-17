@@ -1,0 +1,16 @@
+{
+  "candidate": "4817ece77192ba9173ae34b4019f9d8634822d63",
+  "tree": "10a277c71dd12d19cae7581d33b97ba6b4b0874b",
+  "passed": true,
+  "cases": [
+    "test_committed_hint_removes_real_redis_payload_and_preserves_other_tenant",
+    "test_lost_hint_periodic_replay_and_restart_recover_retired_redis",
+    "test_migration_backed_ledger_commit_rollback_and_restart",
+    "test_real_commit_wakes_scheduler_and_rollback_does_not",
+    "test_real_listener_reconnect_and_missed_hint_replay"
+  ],
+  "nonpassing": [],
+  "exit": "0",
+  "network_isolated": true,
+  "service_versions": "postgres (PostgreSQL) 16.16 (Ubuntu 16.16-1.pgdg24.04+1)\nRedis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=9d5b9ad0902a17d6"
+}

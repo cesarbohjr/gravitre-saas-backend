@@ -44,7 +44,7 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     ):
         source = None
     if source is None and isinstance(args, dict):
-        source = _verified_create_source(client, row, action, args)
+        source = verified_create_source(client, row, action, args)
     return {
         "receiptId": str(row["id"]),
         "runId": str(run_id),
@@ -55,7 +55,7 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     }
 
 
-def _verified_create_source(client: Any, row: dict[str, Any], action: str,
+def verified_create_source(client: Any, row: dict[str, Any], action: str,
                             args: dict[str, Any]) -> dict[str, str] | None:
     """A create's source (Core 7686358689): its three pre-bound fields plus the record id recorded once by a
     verified sealed read-back on this same receipt, in the generation that completed it. Else None."""
@@ -212,7 +212,7 @@ def _gate_sealed_source(client: Any, org_id: str, action: str, source: dict[str,
     if row is None or str(row.get("id")) != receipt_id:
         return False
     original = row.get("original_args")
-    if not isinstance(original, dict) or _verified_create_source(client, row, action, original) != source:
+    if not isinstance(original, dict) or verified_create_source(client, row, action, original) != source:
         return False
     original = {k: v for k, v in original.items() if k != RECEIPT_SOURCE_ARG}
     seal_action = str(seal.get("invoke_action") or "")
@@ -318,6 +318,8 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
     Decisions for actions outside this Objective are ignored.
     """
     from app.plays.impact import counts_in_total
+    from app.outcome_packs.monetary import currency_code, finite_number
+    from app.outcome_packs.registry import metric_definition
 
     actions: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -327,6 +329,8 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
     actions.pop("", None)
 
     attributed: dict[str, float] = {}
+    monetary: dict[str, set[str | None]] = {}
+    unavailable: dict[str, str] = {}
     credited: set[tuple[str, str]] = set()
     decided: dict[str, set[str]] = {}
     uncredited = closed = 0
@@ -353,7 +357,7 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
         if decision in action_decisions:
             continue
         action_decisions.add(decision)
-        if state != "VERIFIED SUCCESS" or not counts_in_total(meta) or not isinstance(meta.get("delta_value"), (int, float)):
+        if state != "VERIFIED SUCCESS" or not counts_in_total(meta):
             closed += 1
             continue
         receipt = source_verified_action_receipt(row, action)
@@ -361,13 +365,62 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
             uncredited += 1
             continue
         key = str(meta.get("metric_key") or "")
+        if key in {"cash_collected", "invoices_collected"}:
+            # A cross-provider collection receipt is not yet qualified.
+            uncredited += 1
+            continue
+        if key == "won_revenue":
+            from app.outcome_packs.monetary import governed_won_revenue_basis_valid, governed_won_revenue_timing_valid
+            import math
+            delta = meta.get("delta_value")
+            timing = {"business_date": meta.get("business_effective_date"), "actioned_at": action.get("created_at"),
+                      "measured_at": row.get("measured_at"), "authority_action": receipt.get("action")}
+            if not governed_won_revenue_timing_valid(**timing):
+                # Historical or temporally unqualified rows never contribute.
+                uncredited += 1
+                continue
+            if (not governed_won_revenue_basis_valid(amount=row.get("after_value"), baseline=row.get("before_value"),
+                                                    **timing)
+                    or not finite_number(delta)
+                    or not math.isclose(delta, row["after_value"]-row["before_value"], rel_tol=1e-9, abs_tol=1e-9)):
+                # An otherwise in-scope counted decision with invalid money
+                # makes the attribution incomplete; never report a partial sum.
+                unavailable[key] = "missing_or_nonfinite_value"
+                uncredited += 1
+                continue
+            if currency_code(meta.get("currency")) is None:
+                # A financially eligible but untyped outcome makes the total
+                # incomplete. Do not imply the remaining currency subtotal is
+                # the entire objective's attributable revenue.
+                unavailable[key] = "missing_or_mixed_currency"
+                uncredited += 1
+                continue
         # The outcome ledger's claim index already allows one counted result
         # per metric and source record, so a replay cannot add credit here.
         identity = (str(receipt["receiptId"]), key)
+        if meta.get("unit") == "currency" or (metric_definition(key) or {}).get("unit") == "currency":
+            monetary.setdefault(key, set()).add(currency_code(meta.get("currency")))
+        if not finite_number(meta.get("delta_value")):
+            unavailable[key] = "missing_or_nonfinite_value"
+            continue
         if identity in credited:
             continue
         credited.add(identity)
         attributed[key] = attributed.get(key, 0.0) + float(meta["delta_value"])
+
+    currencies = {}
+    for key, codes in monetary.items():
+        if len(codes) != 1 or None in codes:
+            unavailable[key] = "missing_or_mixed_currency"
+        else:
+            currencies[key] = next(iter(codes))
+    for key, amount in attributed.items():
+        if not finite_number(amount):
+            unavailable[key] = "missing_or_nonfinite_value"
+    for key in unavailable:
+        attributed.pop(key, None)
+        currencies.pop(key, None)
+    credited = {entry for entry in credited if entry[1] not in unavailable}
 
     awaiting_actions = awaiting_measurements = 0
     for action_id, row in actions.items():
@@ -378,9 +431,12 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
             awaiting_measurements += due
     return {
         "attributedToObjective": attributed,
+        **({"attributedCurrencies": currencies} if currencies else {}),
+        **({"attributionUnavailable": unavailable} if unavailable else {}),
         "actionsAwaitingVerification": awaiting_actions,
         "measurementsAwaitingVerification": awaiting_measurements,
         "measurementsClosedWithoutCredit": closed,
         "verifiedWithoutReceipt": uncredited,
         "creditedReceipts": len({receipt for receipt, _ in credited}),
     }
+

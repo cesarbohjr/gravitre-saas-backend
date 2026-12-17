@@ -1,0 +1,126 @@
+name: M1 revision-bound Front consent and shared Voice qualification
+on:
+  push:
+    branches: ['checkpoint/m1-unified-focused-qa-20261216']
+    paths: ['.github/workflows/m1-revenue-census-focused.yml']
+permissions:
+  contents: read
+jobs:
+  source-census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      M1_CANDIDATE: f819781cd330e88eaf03933fe27be3b8db70163e
+      M1_TREE: a504bdf55e1807b3b1a8bef1b63e18a2632e29fc
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Verify pin and install test requirements
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git -C candidate rev-parse HEAD^{tree})" = "$M1_TREE"
+          python -m venv "$RUNNER_TEMP/revenue-env"
+          "$RUNNER_TEMP/revenue-env/bin/pip" install -q -r candidate/backend/requirements-dev.txt 'livekit==1.2.0' 'psycopg[binary]==3.2.9'
+          test -n "$(find /usr/lib/postgresql -name initdb -print -quit 2>/dev/null)" || { sudo apt-get update -qq; sudo apt-get install -y postgresql; }
+      - name: Execute governed financial attribution regressions without network
+        working-directory: candidate/backend
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/revenue-out"
+          rc=0
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/revenue-out" PATH="$RUNNER_TEMP/revenue-env/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/revenue-env/bin/python" -m pytest -o addopts= -p no:cacheprovider -q --tb=short --junitxml="$RUNNER_TEMP/revenue-out/result.xml" tests/workflows/test_play_review_selection.py tests/outcome_packs/test_outcome_pack_capability_fallback.py tests/connectors/test_open_pipeline_evidence.py tests/test_verified_credit_replay.py tests/services/test_m1_consolidated_objective_lifecycle.py tests/services/test_m1_dated_receipt_pace.py tests/services/test_objective_performance_intelligence.py tests/services/test_objective_governed_research.py tests/services/test_objective_research_evidence.py tests/services/test_objective_research_confirmation.py tests/db/test_objective_research_confirmation_pg.py tests/services/test_objective_research_lifecycle.py tests/services/test_objective_research_continuation.py tests/services/test_payment_reconciliation.py tests/services/test_quickbooks_tools.py tests/services/pipecat_voice/test_voice_shared_turn_guardrails.py tests/services/pipecat_voice/test_reconnect_and_approval_contract.py tests/services/pipecat_voice/test_turn_scoped_cancellation.py >"$RUNNER_TEMP/revenue-private.log" 2>&1 || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/revenue-exit"
+      - name: Export exact results without private logs
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, xml.etree.ElementTree as ET
+          t=pathlib.Path(os.environ["RUNNER_TEMP"])
+          f=t/"revenue-out/result.xml"
+          cases=list(ET.parse(f).iter("testcase")) if f.exists() else []
+          bad=[c.get("name") for c in cases if any(c.find(k) is not None for k in ("error","failure","skipped"))]
+          classes={c.get("classname","").split(".")[-2] if c.get("classname","").split(".")[-1].endswith("Tests") else c.get("classname","").split(".")[-1] for c in cases}
+          expected={"test_play_review_selection","test_outcome_pack_capability_fallback","test_open_pipeline_evidence","test_verified_credit_replay","test_m1_consolidated_objective_lifecycle","test_m1_dated_receipt_pace","test_objective_performance_intelligence","test_objective_governed_research","test_objective_research_evidence","test_objective_research_confirmation","test_objective_research_confirmation_pg","test_objective_research_lifecycle","test_objective_research_continuation","test_payment_reconciliation","test_quickbooks_tools","test_voice_shared_turn_guardrails","test_reconnect_and_approval_contract","test_turn_scoped_cancellation"}
+          modules={m for m in expected if any(m in c.get("classname","").split(".") for c in cases)}
+          rc=(t/"revenue-exit").read_text().strip() if (t/"revenue-exit").exists() else None
+          passed=rc=="0" and bool(cases) and not bad and modules==expected
+          result=dict(candidate=os.environ["M1_CANDIDATE"],tree=os.environ["M1_TREE"],passed=passed,count=len(cases),nonpassing=bad,modules=sorted(modules),exit=rc,m1_certified=False)
+          (t/"revenue-result.json").write_text(json.dumps(result,sort_keys=True))
+          print(json.dumps(result))
+          raise SystemExit(not passed)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-governed-control-voice-backend-regression
+          path: ${{ runner.temp }}/revenue-result.json
+          if-no-files-found: error
+          retention-days: 7
+
+  front-shared-objective:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      M1_CANDIDATE: f819781cd330e88eaf03933fe27be3b8db70163e
+      M1_TREE: a504bdf55e1807b3b1a8bef1b63e18a2632e29fc
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check exact source and install locked dependencies
+        working-directory: candidate/apps/web
+        run: |
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          pnpm install --frozen-lockfile
+      - name: Run focused Front and Voice socket tests and typecheck offline
+        working-directory: candidate/apps/web
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/front-out"
+          rc=0
+          sudo unshare --net -- sh -ec 'ip link set lo up; test "$(ip -o link show | wc -l)" -eq 1; test -z "$(ip route show default)"; exec "$@"' sh runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/front-out" PATH="$PATH" CI=true NODE_ENV=test pnpm exec vitest run __tests__/gravitre/objective-measurement.test.ts __tests__/gravitre/research-control.test.ts __tests__/gravitre/goals-redesign.test.tsx __tests__/lib/voice-socket-reconnect.test.ts --reporter=json --outputFile="$RUNNER_TEMP/front-out/tests.json" >"$RUNNER_TEMP/front-private.log" 2>&1 || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/front-out/tests-exit"
+          rc=0
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/front-out" PATH="$PATH" CI=true pnpm exec tsc --noEmit >"$RUNNER_TEMP/front-typecheck.log" 2>&1 || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/front-out/types-exit"
+      - name: Export exact result
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"front-out"
+          def read(n): return (p/n).read_text().strip() if (p/n).exists() else None
+          raw=json.loads(read("tests.json") or "{}")
+          results={"candidate":os.environ["M1_CANDIDATE"],"tree":os.environ["M1_TREE"],"total":raw.get("numTotalTests"),"passed":raw.get("numPassedTests"),"failed":raw.get("numFailedTests"),"pending":raw.get("numPendingTests"),"test_exit":read("tests-exit"),"type_exit":read("types-exit"),"m1_certified":False}
+          ok=results["test_exit"]=="0" and results["type_exit"]=="0" and bool(results["total"]) and results["total"]==results["passed"]
+          # Export test identities only; never raw logs, stack traces or request bodies.
+          results["failing_tests"]=[str(a.get("fullName",""))[:220] for t in raw.get("testResults",[]) for a in t.get("assertionResults",[]) if a.get("status")=="failed"]
+          results["qualified"]=ok
+          (p.parent/"front-result.json").write_text(json.dumps(results,sort_keys=True))
+          print(json.dumps(results))
+          raise SystemExit(not ok)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-front-governed-control-regression
+          path: ${{ runner.temp }}/front-result.json
+          if-no-files-found: error
+          retention-days: 7

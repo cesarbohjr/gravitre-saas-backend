@@ -1,0 +1,19 @@
+# Strategic research lifecycle — offline engineering candidate
+
+Base checkpoint: 4d5e9fb38932c1f0f0b8b4d501ed5da280e97552 (tree 3db0071bbf3269bbc21afeb30356590e81d1e812).
+
+## Integrated scope
+
+- Pending research drafts expose freshness and the current advisory target through the existing shared progress read (Goals and assistant). Stale or unavailable evidence cannot be presented as a freshly confirmable amount. A past target start remains non-confirmable. The confirmed contract is never silently edited.
+- New administrator-only, qualification-scoped POST /api/goals/objectives/{objective_id}/research/refresh accepts the selected revision and explicit manual / enable_daily / stop_daily consent. Renewal is explicit. Scheduled source reads use the real consenting actor, expire after 168 hours, check the current executing role and exact workspace, and are due at most once per UTC day for that draft. Stop is a no-provider-read action. Secondary source context is refreshed using the existing diagnostic evidence service; it remains advisory.
+- Existing measurement/learning tick invokes a bounded five-draft rotating scan after its existing replan stage, only when the disabled-by-default test scope is explicitly enabled. Failed or changed evidence becomes unknown in the next draft revision, not an invented target. The reviewed prior proposal remains in history. The service-only refresh RPC locks goal, member and workspace; exact revision and contract CAS plus the existing successor index arbitrate races with target confirmation. It records a durable audit row but never activates a draft or dispatches writes. Concurrent readers may still duplicate read-only source requests before one commit wins.
+- Confirmed researched targets expose pre-window, receipt-qualified pace, met, measurement-unavailable and closed/review statuses. Verified prior closed success is labeled prior evidence if the fresh read is unavailable. Confirmed targets that are met/closed do not undergo further ordinary automatic replanning; the existing final dated verdict path remains. New Objective and Play starts refuse closed windows or a currently verified met target. Prior explicit workflow approvals and in-flight recovery are intentionally not cancelled or altered. Existing canonical approval, write claim and receipt paths remain intact, with no new execution engine. This is not a cross-revision guarantee of exactly-once provider writes.
+- The refresh grant is not a write or execution approval. No provider data, credentials, migrations, or hosted workflows were accessed/run in this batch.
+
+## Verification
+
+25 standalone offline research unittest methods passed (20 retained, 5 new, including subcases for scope/expiry, current target evidence, disabled scan, replay, revocation and closed-window admission). Modified Python files compile and diff whitespace checks pass. The new registered disposable PostgreSQL tests cover grant, same-day no-op, revoked role, unknown evidence, stop, and concurrent refresh versus confirmation; they are **NOT RUN** here because pytest, psycopg and PostgreSQL server binaries are unavailable. SQL migration 20261216060000 is prepared, not applied. No service integration, full regression, UI, or live acceptance test was run.
+
+## Remaining work
+
+Execute the registered SQL tests and signed-in shared-surface journeys on one pinned disposable build. Add target refresh/consent/confirmation UI and test Chat/Voice initiating the same saved-Objective operation; current assistant progress is shared and read-only. Fully qualify connector-independent numeric corroboration and operational recovery across revisions, including explicit handling for outstanding approval requests when a target closes. Confirmed target amendments, new target periods, and automatic intervention dispatch are intentionally not authorized by this batch. Existing M1 mandatory gates and independent certification remain separate.

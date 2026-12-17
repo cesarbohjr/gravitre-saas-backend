@@ -1,8 +1,9 @@
 """Verify opt-in goes through atomic persistence, without granting write approval."""
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from postgrest.exceptions import APIError
 
 from app.routers import goals
@@ -25,12 +26,15 @@ def call(monkeypatch):
 
     monkeypatch.setattr(goals, "shared_service_client", lambda *_: Client())
     monkeypatch.setattr(scope, "active_environment_id", lambda *_: "workspace-1")
-    monkeypatch.setattr(goals, "_objective_brief", lambda *_: brief)
+    monkeypatch.setattr(goals, "_objective_brief", Mock(return_value=brief))
     monkeypatch.setattr(composer, "save_objective", lambda *_a, **_k: {"objectiveId": "manual-goal"})
 
     def invoke(mode=None):
-        return goals.create_objective(goals.ObjectiveRequest(statement="Increase opportunities", continuation=mode),
-                                      {"user_id": "member-1"}, "org-1", "test", None)
+        return goals.create_objective(
+            body=goals.ObjectiveRequest(statement="Increase opportunities", continuation=mode),
+            _user={"user_id": "member-1"}, org_id="org-1", environment_name="test",
+            settings=None, request=Request({"type": "http", "headers": []}),
+        )
     return invoke, calls, brief
 
 
@@ -38,6 +42,20 @@ def test_manual_creation_does_not_record_consent(call):
     invoke, calls, _ = call
     assert invoke()["objectiveId"] == "manual-goal"
     assert calls == []
+    assert call[2]["contract"]["environmentId"] == "workspace-1"
+    assert goals._objective_brief.call_args.kwargs["requester_id"] == "member-1"
+
+
+def test_workspace_changed_after_planning_refuses_all_persistence(call, monkeypatch):
+    invoke, calls, _ = call
+    monkeypatch.setattr(scope, "active_environment_id", Mock(side_effect=["workspace-1", "workspace-2"]))
+    save = Mock()
+    monkeypatch.setattr(composer, "save_objective", save)
+    with pytest.raises(HTTPException) as problem:
+        invoke()
+    assert problem.value.status_code == 409
+    assert calls == []
+    save.assert_not_called()
 
 
 def test_explicit_consent_and_plan_use_single_rpc(call, monkeypatch):
@@ -171,3 +189,35 @@ async def test_unattended_member_input_play_does_not_prevent_other_play_approval
                                             initial_continuation_revision="rev-1")
     assert result["started"] == []
     assert [r["state"] for r in result["steps"]] == ["needs_member_input", "existing_execution"]
+
+
+def test_research_enabled_unattended_intake_cannot_read_before_workflow_approval(monkeypatch):
+    from app.services import objective_qualification_scope as qualification, objective_public_research as external
+
+    planner = Mock(return_value={"contract": {"statement": "Increase sales next month"}, "plan": {"steps":[]}})
+    context = Mock()
+    market = Mock()
+    monkeypatch.setattr(composer, "plan_objective", planner)
+    monkeypatch.setattr(qualification, "planning_read_context", context)
+    monkeypatch.setattr(external, "observe_market_context", market)
+    body = goals.ObjectiveRequest(statement="Increase sales next month", continuation="unattended")
+    goals._objective_brief(body, object(), "org", "staging", SimpleNamespace(),
+                           requester_id="requester", research_actor_id="requester", market_reader=Mock())
+    assert planner.call_args.kwargs["planning_context"] is None
+    assert "research_actor_id" not in planner.call_args.kwargs
+    context.assert_not_called()
+    market.assert_not_called()
+
+
+def test_explicit_draft_research_keeps_separate_scoped_reader(monkeypatch):
+    from app.services import objective_qualification_scope as qualification
+
+    planner = Mock(return_value={"contract": {"statement": "Increase sales next month"}, "plan": {"steps":[]}})
+    context = object()
+    monkeypatch.setattr(composer, "plan_objective", planner)
+    monkeypatch.setattr(qualification, "planning_read_context", Mock(return_value=context))
+    body = goals.ObjectiveRequest(statement="Increase sales next month")
+    goals._objective_brief(body, object(), "org", "staging", SimpleNamespace(),
+                           requester_id="requester", research_actor_id="requester")
+    assert planner.call_args.kwargs["research_actor_id"] == "requester"
+    assert planner.call_args.kwargs["planning_context"] is context

@@ -114,6 +114,15 @@ async def test_a_terminal_pending_is_cleared_on_the_next_turn(
             writes.append(updates)
             state.update(updates)
 
+        async def update_task_state_from(
+            self, conversation_id: str, org_id: str, mutate, *, client: Any = None
+        ) -> None:
+            # Model the current atomic read/transform/write contract, not a
+            # blind write using the earlier turn snapshot.
+            patch = mutate(dict(state))
+            if patch is not None:
+                await self.update_task_state(conversation_id, org_id, patch, client=client)
+
         async def get_task_state(
             self, conversation_id: str, org_id: str, *, client: Any = None
         ) -> dict[str, Any]:
@@ -139,3 +148,14 @@ async def test_a_terminal_pending_is_cleared_on_the_next_turn(
         f"a {terminal_status} pending was not cleared; a later bare 'yes' could "
         "resurrect a destructive write"
     )
+
+
+def test_atomic_terminal_cleanup_does_not_clear_a_new_pending_approval():
+    from app.services.conversation_turn_controller import terminal_task_cleanup
+    fresh = _awaiting_confirm_state()
+    assert terminal_task_cleanup(fresh) is None
+    completed = {"pending_task": {"type": "connector_action", "status": "completed",
+                                  "params": {"kind": "write"}, "result": {"success": True}}}
+    patch = terminal_task_cleanup(completed)
+    assert patch is not None and "pending_task" not in patch  # retain receipt, never reapprove
+    assert not has_pending_family(completed)

@@ -2851,7 +2851,18 @@ export const playsApi = {
 }
 
 // ============ Objectives (objective-first plans on verified metrics) ============
+export type ObjectiveResearchControl = {
+  kind: "confirm_target" | "enable_continuation"
+  objectiveId: string
+  revisionId: string
+  evidenceFingerprint: string
+  target: { value: number; currency: string; window: { kind: string; timezone: string; start: string; end: string } }
+  executionAuthorized: false
+}
+
 export type ObjectiveProgress = {
+  revisionId?: string | null
+  researchControl?: ObjectiveResearchControl
   objectiveId: string
   statement: string
   status: string
@@ -2859,10 +2870,19 @@ export type ObjectiveProgress = {
   target: number | null
   period: string
   current: number | null
-  currentStatus: BusinessMetricStatus | null
+  currentStatus: BusinessMetricStatus | "scope_not_verified" | "not_started" | "dated_measurement_unavailable" | null
+  measurementScope?: string
+  targetWindow?: { kind: string; timezone: string; start: string; end: string }
+  supportingMetricScope?: string
+  primaryMeasurement?: { value: number | null; status: string | null; currency: string | null; scope: string | null; window: ObjectiveProgress["targetWindow"] | null; supportingMetricsAreTargetEvidence: boolean; executionAuthorized: false }
+  researchLifecycle?: { status: string; revisionId?: string; executionAuthorized: false; targetChangedAutomatically: false }
   remaining: number | null
   metrics: BusinessMetricValue[]
   attributedToObjective: Record<string, number>
+  attributedCurrencies?: Record<string, string>
+  attributionUnavailable?: Record<string, string>
+  currentCurrency?: string | null
+  targetCurrency?: string | null
   /** Actions that still owe at least one required measurement (Core 3974b89fe). A per-action rollup. */
   actionsAwaitingVerification: number
   /** Core 3974b89fe: required measurements with no decision yet. Missing on an older Core. */
@@ -2972,6 +2992,10 @@ export const objectivesApi = {
   ) => postJson<ObjectiveResolution>(apiUrl(`/api/goals/objectives/resolve/${encodeURIComponent(goalId)}`), body, workspaceScope),
   promote: (goalId: string, body: ObjectivePromotionRequest, workspaceScope: RequestWorkspaceScope) =>
     postJson<ObjectivePromotion>(apiUrl(`/api/goals/objectives/promote/${encodeURIComponent(goalId)}`), body, workspaceScope),
+  confirmResearchTarget: (objectiveId: string, body: { revisionId: string; evidenceFingerprint: string; confirmed: true; definitionConfirmed: true }, workspaceScope: RequestWorkspaceScope) =>
+    postJson<{ objectiveId: string; revisionId: string; executionAuthorized: false }>(objectivePath(objectiveId, "/research/confirm"), body, workspaceScope),
+  enableResearchContinuation: (objectiveId: string, body: { revisionId: string; evidenceFingerprint: string; confirmed: true; continuation: "unattended" }, workspaceScope: RequestWorkspaceScope) =>
+    postJson<{ objectiveId: string; revisionId: string; executionAuthorized: false }>(objectivePath(objectiveId, "/research/continuation"), body, workspaceScope),
   replan: (objectiveId: string, workspaceScope: RequestWorkspaceScope) =>
     postJson<Record<string, unknown> & { objectiveId: string; changed?: boolean; revision?: number }>(
       objectivePath(objectiveId, "/replan"),

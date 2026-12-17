@@ -209,7 +209,9 @@ def matching_gate_seal(scope: dict[str, Any] | None, invoke_action: str, params:
         fingerprint = _fingerprint(action, runtime)
         for seal in seals:
             if (fingerprint and isinstance(seal, dict) and seal.get("node_id") == step_id
-                    and seal.get("invoke_action") == action and seal.get("fingerprint") == fingerprint):
+                    and seal.get("invoke_action") == action and seal.get("fingerprint") == fingerprint
+                    and (not (seal.get("arguments") or {}).get("connector_id")
+                         or (seal.get("arguments") or {}).get("connector_id") == runtime.get("connector_id"))):
                 return seal
     return None
 

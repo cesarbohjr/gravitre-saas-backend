@@ -1,0 +1,72 @@
+name: M1 Nexus historical provenance and attribution repair
+on:
+  push:
+    branches: [qualification/m1-registered-evidence-20261213]
+    paths: ['.github/workflows/m1-nexus-provenance.yml', 'scripts/ci/m1-nexus-provenance.py']
+permissions:
+  contents: read
+concurrency:
+  group: m1-nexus-historical-provenance
+  cancel-in-progress: false
+jobs:
+  attribution-and-provenance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      M1_SUCCESSOR: bf814825c136be85072b31c2d99e414f64db644f
+      M1_SUCCESSOR_TREE: c7d0dcc87418045aa260685ce27f4543ce51bb5f
+      NEXUS_FIXTURE: 9f7a131bd59bab422c4872bd1dba73972775c613
+      NEXUS_FIXTURE_TREE: 7bea1dcf0e75371ab5c2065b8b735c31c8a6af5c
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_SUCCESSOR }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.NEXUS_FIXTURE }}
+          path: nexus-fixture
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Verify both immutable checkouts and install test dependencies
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "$M1_SUCCESSOR"
+          test "$(git -C candidate rev-parse HEAD^{tree})" = "$M1_SUCCESSOR_TREE"
+          test "$(git -C nexus-fixture rev-parse HEAD)" = "$NEXUS_FIXTURE"
+          test "$(git -C nexus-fixture rev-parse HEAD^{tree})" = "$NEXUS_FIXTURE_TREE"
+          python -m venv "$RUNNER_TEMP/nexus-audit"
+          "$RUNNER_TEMP/nexus-audit/bin/pip" install --no-cache-dir -q -r candidate/backend/requirements-dev.txt
+      - name: Validate historical provenance and map registry source drift without model calls
+        run: |
+          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/nexus-audit/bin:/usr/bin:/bin" \
+            PYTHONPATH="$PWD/candidate/backend" "$RUNNER_TEMP/nexus-audit/bin/python" scripts/ci/m1-nexus-provenance.py \
+            "$PWD/candidate/backend" "$PWD/nexus-fixture/backend" "$RUNNER_TEMP/nexus-provenance.json"
+      - name: Qualify restored attribution against current routing and learning contracts
+        if: ${{ !cancelled() }}
+        working-directory: candidate/backend
+        run: |
+          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/nexus-audit/bin:/usr/bin:/bin" \
+            APP_ENV=dev PYTHONPATH=. "$RUNNER_TEMP/nexus-audit/bin/python" -m pytest -q \
+            tests/services/test_nexus_strategy_key_attribution.py \
+            tests/services/test_phase_a_learning.py \
+            tests/services/test_domain_intelligence_wave_ab.py \
+            tests/services/test_phase_d_external_context.py \
+            tests/services/test_nexus_query_clusterer_influence.py \
+            tests/services/test_bandit_v3_cluster_segment.py \
+            --junitxml="$RUNNER_TEMP/nexus-attribution.xml"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: nexus-provenance-and-attribution
+          path: |
+            ${{ runner.temp }}/nexus-provenance.json
+            ${{ runner.temp }}/nexus-attribution.xml
+          if-no-files-found: ignore
+          retention-days: 7

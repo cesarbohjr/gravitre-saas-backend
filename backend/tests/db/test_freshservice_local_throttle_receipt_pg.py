@@ -30,6 +30,7 @@ from psycopg.types.json import Jsonb
 
 from app.connectors import nango_client
 from app.connectors import rate_limit
+from app.config import Settings
 from app.services import managed_service_desk_tools as desk
 from tests.db import test_autonomous_full_dispatcher_pg as worker
 from tests.db import test_objective_freshservice_receipt_pg as receipt
@@ -104,6 +105,12 @@ def test_local_throttle_after_dispatch_commit_is_not_possibly_sent(case, monkeyp
         provider = Provider()
         provider.connection["tags"]["organization_id"] = ORG
         provider.connector["org_id"] = ORG
+        db.execute("""INSERT INTO connectors(id,org_id,environment,type,status,config,updated_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET
+                   org_id=excluded.org_id,environment=excluded.environment,type=excluded.type,
+                   status=excluded.status,config=excluded.config,updated_at=excluded.updated_at""",
+                   (CONNECTOR, ORG, provider.connector["environment"], provider.connector["type"],
+                    provider.connector["status"], Jsonb(provider.connector["config"]), provider.connector["updated_at"]))
         provider.install(monkeypatch)
         # Undo the fixture shortcuts: the real bucket and the real Nango proxy client.
         bucket = _Bucket(db)
@@ -128,7 +135,10 @@ def test_local_throttle_after_dispatch_commit_is_not_possibly_sent(case, monkeyp
             try:
                 return worker.child_worker(pg.host, pg.port, "", "lineage", "", lineage=True,
                                            local_executor=desk._freshservice_ticket_update_status,
-                                           write_params=dict(WRITE))
+                                           write_params=dict(WRITE), settings_override=Settings(
+                                               write_authority_mode="enforce", write_invoke_idempotency_enabled=True,
+                                               private_connector_runtime_enabled=False, nexus_durable_core_handoff_enabled=True,
+                                               nango_secret_key="fixture-only", nango_webhook_signing_key="fixture-only"))
             except AssertionError:
                 return None
 

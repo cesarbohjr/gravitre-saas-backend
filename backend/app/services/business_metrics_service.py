@@ -13,6 +13,7 @@ import math
 from datetime import datetime, timezone
 from typing import Any
 
+from app.outcome_packs.monetary import currency_code, finite_number
 from app.plays.impact import counts_in_total, range_since
 from app.plays.outcomes import list_play_business_results
 
@@ -130,8 +131,9 @@ def workspace_play_results(client: Any, org_id: str, rows: list[dict[str, Any]],
 
 
 def _verified_rows(client: Any, org_id: str, range_key: str | None, *,
-                   environment_id: str | None = None, environment_name: str | None = None) -> list[dict[str, Any]]:
-    rows = list_play_business_results(client, org_id, limit=5000, since=range_since(range_key), max_limit=5000,
+                   environment_id: str | None = None, environment_name: str | None = None,
+                   decision_at: datetime | None = None) -> list[dict[str, Any]]:
+    rows = list_play_business_results(client, org_id, limit=5000, since=range_since(range_key, decision_at=decision_at), max_limit=5000,
                                       **({"paginate": True} if environment_id else {}))
     if environment_id:
         if not environment_name:
@@ -188,8 +190,10 @@ def _aggregate(definition: dict[str, Any], rows: list[dict[str, Any]], *,
             except (TypeError, ValueError, OverflowError):
                 return {**base, "value": None, "currency": None, "status": "insufficient_data",
                         "reason": "A counted result has a measurement time outside the verified reporting window."}
-    currencies = {str((r.get("metadata") or {}).get("currency") or "").strip().upper() for r in counted}
-    if definition.get("unit") == "currency" and (len(currencies) != 1 or "" in currencies):
+    from app.outcome_packs.monetary import currency_code
+
+    currencies = {currency_code((r.get("metadata") or {}).get("currency")) for r in counted}
+    if definition.get("unit") == "currency" and (len(currencies) != 1 or None in currencies):
         return {**base, "value": None, "currency": None, "status": "insufficient_data",
                 "reason": "Every counted monetary result must identify the same currency."}
     currency = next(iter(currencies)) if len(currencies) == 1 else None
@@ -235,11 +239,17 @@ def compute_business_metrics(
     metric_keys: list[str] | None = None,
     environment_id: str | None = None,
     environment_name: str | None = None,
+    decision_at: datetime | None = None,
 ) -> dict[str, Any]:
+    at = decision_at if decision_at is not None else datetime.now(timezone.utc)
+    if at.utcoffset() is None:
+        raise ValueError("Business measurement clock must be timezone-aware")
+    at = at.astimezone(timezone.utc)
     defs = _definitions(client, org_id)
-    since = range_since(range_key)
-    rows = _verified_rows(client, org_id, range_key, environment_id=environment_id, environment_name=environment_name)
-    window = ((datetime.fromisoformat(since) if since else None), datetime.now(timezone.utc)) if environment_id else None
+    since = range_since(range_key, decision_at=at)
+    rows = _verified_rows(client, org_id, range_key, environment_id=environment_id, environment_name=environment_name,
+                          decision_at=at)
+    window = ((datetime.fromisoformat(since) if since else None), at) if environment_id else None
     by_metric: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         key = str((row.get("metadata") or {}).get("metric_key") or "").lower()

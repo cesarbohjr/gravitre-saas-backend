@@ -250,7 +250,7 @@ def _dry_run_patches(service: ChatConnectorExecutionService, connected: list[str
             "tool": label,
             "action": action,
             "result": {"dry_run": True},
-            "connector_id": "conn-e2e",
+            "connector_id": ctx.connector_id or "conn-e2e",
         }
 
     async def _fake_execute_tool(*, ctx, tool_name, args=None):

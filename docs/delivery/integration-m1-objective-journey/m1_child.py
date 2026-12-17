@@ -67,5 +67,30 @@ def worker(run_id: str, org_id: str, workflow_id: str, attempt: str) -> None:
     print("CHILD_WORKER", json.dumps({"processed": processed, "attempt": int(attempt)}), flush=True)
 
 
+def recover(run_id: str, org_id: str) -> None:
+    """Invoke the same fenced recovery service used by the periodic scheduler."""
+    from app.config import get_settings
+    from app.services.stale_run_recovery import recover_stale_runs
+    from app.workflows.repository import get_supabase_client
+
+    settings = get_settings()
+    if str(settings.supabase_url).rstrip("/") != "http://127.0.0.1:54321":
+        raise RuntimeError("recovery probe requires disposable local Supabase")
+    client = get_supabase_client(settings)
+    # Refuse to sweep if any other run is a candidate. There is no synthetic
+    # clock or timestamp mutation: the parent has waited for real staleness.
+    preview = recover_stale_runs(client, threshold_minutes=5, dry_run=True, settings=settings)
+    scope = {(str(row["run_id"]), str(row["org_id"])) for row in preview["runs"]}
+    if preview["candidates"] != 1 or scope != {(run_id, org_id)}:
+        raise RuntimeError("recovery scope was not exactly the interrupted fixture run")
+    result = recover_stale_runs(client, threshold_minutes=5, dry_run=False, settings=settings)
+    print("CHILD_RECOVERY", json.dumps({
+        "continued": result["applied"] == 1 and result["by_outcome"].get("continued") == 1,
+        "exact_scope": result["candidates"] == 1 and {
+            (str(row["run_id"]), str(row["org_id"])) for row in result["runs"]
+        } == {(run_id, org_id)},
+    }), flush=True)
+
+
 if __name__ == "__main__":
-    {"approve": approve, "worker": worker}[sys.argv[1]](*sys.argv[2:])
+    {"approve": approve, "worker": worker, "recover": recover}[sys.argv[1]](*sys.argv[2:])

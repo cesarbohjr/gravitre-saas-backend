@@ -35,6 +35,7 @@ class SourceVerificationEvidence:
     currency: str | None = None
     evidence_ids: tuple[str, ...] = ()
     confidence: float = 1.0
+    business_effective_date: str | None = None
 
     def validate(self) -> None:
         if not self.system or not self.record_type or not self.record_id:
@@ -45,6 +46,12 @@ class SourceVerificationEvidence:
             raise ValueError("source verification requires observed_at")
         if self.result_value is None:
             raise ValueError("source verification requires a measured result value")
+        if self.business_effective_date is not None:
+            from app.services.objective_target_window import source_record_day
+
+            day, observed = source_record_day(self.business_effective_date), source_record_day(self.observed_at)
+            if day is None or str(day) != self.business_effective_date or observed is None or day > observed:
+                raise ValueError("source business date must be canonical and no later than observation")
         if not 0.0 <= self.confidence <= 1.0:
             raise ValueError("source verification confidence must be between 0 and 1")
 
@@ -87,16 +94,30 @@ def _verified_recommendation(
     if not isinstance(original, str) or not original or actioned.get("org_id") != org_id:
         return None
 
-    from app.services.execution_outcome import _observed_recommendation
+    from app.services.execution_outcome import (
+        POLICY_DEFAULT_BASIS, RECOMMENDATION_BASIS,
+        _observed_recommendation, _policy_default_recommendation,
+    )
     from app.services.objective_outcome_receipts import source_verified_action_receipt
 
     receipt = source_verified_action_receipt(
-        {"workflow_run_id": run_id, "metadata": metadata}, actioned,
+        {"org_id": org_id, "workflow_run_id": run_id, "metadata": metadata}, actioned,
     )
     if not receipt or str(receipt["source"].get("record_id")) != observed.record_id:
         return None
-    attested = _observed_recommendation(client, org_id, run_id, receipt)
-    return original if attested == original else None
+    actioned_metadata = actioned.get("metadata") or {}
+    basis = actioned_metadata.get(RECOMMENDATION_BASIS)
+    if basis == POLICY_DEFAULT_BASIS:
+        attested = _policy_default_recommendation(client, org_id, run_id, receipt)
+    elif basis is None:
+        attested = _observed_recommendation(client, org_id, run_id, receipt)
+    else:
+        return None
+    if attested != original:
+        return None
+    if basis is not None:
+        metadata[RECOMMENDATION_BASIS] = basis
+    return original
 
 
 def record_source_verified_play_result(
@@ -151,11 +172,23 @@ def record_source_verified_play_result(
     verified_metadata = {
         **dict(extra_metadata or {}),
         "verified_from_actioned_outcome_id": actioned_outcome_id,
+        # The provenance check runs before PlayBusinessResult.to_storage_row
+        # supplies its canonical fields. Use the same validated Play identity
+        # here, never a caller-supplied metadata override.
+        "play_key": play_key,
         "provider_acceptance_is_business_verification": False,
         "source_of_record_verified": True,
     }
+    verified_metadata.pop("business_effective_date", None)
+    if evidence.business_effective_date is not None:
+        verified_metadata["business_effective_date"] = evidence.business_effective_date
+
+    from app.services.execution_outcome import RECOMMENDATION_BASIS
+
+    verified_metadata.pop(RECOMMENDATION_BASIS, None)
+    recommendation_id = _verified_recommendation(client, org_id, actioned, evidence, verified_metadata)
     result = PlayBusinessResult(
-        recommendation_id=_verified_recommendation(client, org_id, actioned, evidence, verified_metadata),
+        recommendation_id=recommendation_id,
         org_id=org_id,
         play_key=play_key,
         play_version=play_version,
@@ -227,3 +260,4 @@ def record_inconclusive_play_result(
         },
     )
     return record_play_business_result(client, result)
+

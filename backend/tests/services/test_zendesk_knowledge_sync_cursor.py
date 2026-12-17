@@ -1,6 +1,8 @@
 """Phase 1: Zendesk knowledge sync paginates oldest-first and advances only to the last processed ticket."""
 from __future__ import annotations
 
+import pytest
+
 from unittest.mock import MagicMock, patch
 
 from app.services import zendesk_knowledge_sync_service as svc
@@ -93,3 +95,12 @@ def test_full_page_at_one_instant_reports_stall_instead_of_silently_looping():
         result, _, ingest = _run(client, [_ticket(1, "2026-10-01T05:00:00Z"), _ticket(2, "2026-10-01T05:00:00Z")])
     ingest.assert_not_called()
     assert any("cursor_stalled" in e for e in result["errors"])
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

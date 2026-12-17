@@ -174,7 +174,7 @@ async def test_f_draft_email_saves_nothing_and_says_so() -> None:
 
 
 @pytest.mark.asyncio
-async def test_k_tool_success_then_business_outcome_biases_plan() -> None:
+async def test_k_unverified_business_event_cannot_bias_plan_but_explicit_feedback_can() -> None:
     assert tool_success_is_business_impact("workflow_executed") is False
     rec_id = str(uuid4())
     with patch(
@@ -206,8 +206,17 @@ async def test_k_tool_success_then_business_outcome_biases_plan() -> None:
     bias = bias_from_outcomes(client, E2E_ORG_ID, "alpha", SimpleNamespace())
     notes = " ".join(bias["bias_notes"])
     assert "workflow_executed" not in notes
-    assert "business_metric_improved" in notes
+    assert "business_metric_improved" not in notes
+    assert bias["weight_delta"] == 0
+    # Human feedback is advisory, not a verified improvement in a goal metric.
+    rows.append({"outcome_event": "user_feedback_positive", "entity_id": "alpha", "recommendation_id": rec_id})
+    bias = bias_from_outcomes(client, E2E_ORG_ID, "alpha", SimpleNamespace())
+    assert "user_feedback_positive" in " ".join(bias["bias_notes"])
+    assert "business_metric_improved" not in " ".join(bias["bias_notes"])
     assert bias["weight_delta"] > 0
+    assert bias_from_outcomes(client, E2E_ORG_ID, "unrelated", SimpleNamespace()) == {
+        "bias_notes": [], "weight_delta": 0.0,
+    }
 
 
 def test_l_scorecard_mixed_states_no_customer_badge() -> None:

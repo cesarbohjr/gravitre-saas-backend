@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
-test "${RUNNER_ENVIRONMENT:?}" = github-hosted
-test "${GITHUB_REF:?}" = refs/heads/development
-test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
-git show -s --format='source %H tree %T'
+if [[ ${M1_MIGRATION_ONLY:-} == 1 ]]; then
+  test "${RUNNER_ENVIRONMENT:?}" = github-hosted
+  case "${GITHUB_REF:?}" in
+    refs/heads/development) ;;
+    *) echo 'Unregistered disposable migration qualification ref' >&2; exit 1 ;;
+  esac
+  test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
+  git diff --quiet HEAD --
+  git show -s --format='source %H tree %T'
+else
+  source "$(dirname "${BASH_SOURCE[0]}")/msp-qualification-source.sh"
+  verify_msp_qualification_source
+fi
 test "$(docker version --format '{{.Server.Version}}')" = 28.5.1
 test -z "$(docker ps -aq)"
 test "$(df -Pk /tmp | awk 'END{print $4}')" -ge 8388608
@@ -403,6 +412,13 @@ COMMIT;
 SQL
   echo 'Final billing and prerequisite access verification failed'
   exit 1
+fi
+# M1 requires the complete byte-identical migration inventory and final
+# prerequisite access checks, not customer data, sign-in or provider calls.
+# The existing EXIT trap stops the disposable stack in this mode.
+if [[ ${M1_MIGRATION_ONLY:-} == 1 ]]; then
+  echo "M1 isolated migration replay: PASS (all tracked migrations and final prerequisite access)"
+  exit 0
 fi
 install -d -m 700 "$d/config"
 "$cli" status -o env 2>/dev/null | python -c 'import json,sys; keys={"DB_URL","API_URL","SERVICE_ROLE_KEY","ANON_KEY","JWT_SECRET"}; vals=dict(s.strip().split("=",1) for s in sys.stdin if "=" in s); print(json.dumps({k:vals[k].strip(chr(34)) for k in keys}))' > "$d/config/local.json"

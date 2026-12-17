@@ -97,6 +97,9 @@ def test_unknown_state_stays_blocked_with_honest_copy() -> None:
     assert result is not None and result.success is False
     assert result.error_code == "OUTCOME_UNCERTAIN"
     assert "won't run it again" in result.body
+    assert "independent confirmation" in result.body
+    assert "tell me and I will run it" not in result.body
+    assert state.state["pending_task"]["status"] == "awaiting_reconciliation"
 
 
 @pytest.mark.parametrize("error_code", ["OUTCOME_UNCERTAIN"])
@@ -137,6 +140,8 @@ def test_unverified_absence_does_not_reopen_an_uncertain_chat_write() -> None:
     assert result is not None and result.success is False
     assert result.error_code == "OUTCOME_UNCERTAIN"
     assert state.state["pending_task"]["status"] == "outcome_uncertain"
+    assert "independent confirmation" in result.body
+    assert "tell me and I will run it" not in result.body
 
 
 def test_generic_empty_provider_search_does_not_certify_absence() -> None:

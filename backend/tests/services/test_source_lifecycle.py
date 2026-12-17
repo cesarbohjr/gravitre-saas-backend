@@ -600,3 +600,12 @@ async def test_disconnect_revokes_before_tokens_are_dropped(monkeypatch):
     assert order == ["revoke", "clear"]
     assert audits[-1]["metadata"]["provider_revoke"] == {"status": "revoked", "detail": "hubspot"}
     assert json.dumps(audits[-1]["metadata"])  # serialisable for the audit row
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

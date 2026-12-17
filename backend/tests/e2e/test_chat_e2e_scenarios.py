@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
+from tests.services.fake_supabase_db import FakeSupabaseDB
 
 import pytest
 
@@ -19,7 +20,12 @@ def e2e_context():
         disable_connectors=False,
         connector_secrets_encryption_key="k" * 32,
     )
-    client = MagicMock()
+    client = FakeSupabaseDB()
+    client.tables["connectors"] = [
+        {"id": "conn-e2e-" + vendor, "org_id": "org-e2e", "environment": "production",
+         "vendor": vendor, "type": vendor, "status": "active", "config": {}}
+        for vendor in {v for scenario in CHAT_E2E_SCENARIOS for v in scenario.connected_integrations}
+    ]
     state: dict[str, dict] = {}
 
     async def get_task_state(conversation_id, org_id, client=None):

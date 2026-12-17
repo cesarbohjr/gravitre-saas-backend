@@ -72,7 +72,7 @@ function Progress({ goal, read }: { goal: GoalRecord; read: ProgressRead | undef
       {typeof p.current === "number" ? (
         <p className="go-num">
           <strong>{value(p.current)}</strong>
-          {typeof p.target === "number" ? <span>of {value(p.target)}</span> : null}
+          {typeof p.target === "number" ? <span>{primary?.unit === "currency" && (!p.targetCurrency || p.targetCurrency !== primary.currency) ? "target" : "of"} {primary?.unit === "currency" ? (p.targetCurrency ? formatBusinessValue(p.target, primary.unit, p.targetCurrency) : `${formatBusinessValue(p.target, primary.unit)} (currency unspecified)`) : value(p.target)}</span> : null}
         </p>
       ) : (
         <p className="go-flag muted">Not verified yet</p>

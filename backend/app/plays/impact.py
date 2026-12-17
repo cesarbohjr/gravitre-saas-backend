@@ -1,6 +1,8 @@
 """Aggregate verified Play impact without converting execution into business success."""
 from __future__ import annotations
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from app.outcome_packs.monetary import currency_code, finite_number
 from app.plays.outcomes import list_play_business_results
 
 VERIFIED_SUCCESS = "VERIFIED SUCCESS"
@@ -9,13 +11,11 @@ VERIFIED_FAILURE = "VERIFIED FAILURE"
 RANGE_DAYS = {"7d": 7, "30d": 30, "90d": 90, "365d": 365}
 
 
-def range_since(range_key: str | None) -> str | None:
-    from datetime import datetime, timedelta, timezone
-
+def range_since(range_key: str | None, *, decision_at: datetime | None = None) -> str | None:
     days = RANGE_DAYS.get(str(range_key or "").strip().lower())
     if not days:
         return None
-    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    return ((decision_at if decision_at is not None else datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
 
 
 def counts_in_total(meta: dict[str, Any]) -> bool:
@@ -35,7 +35,7 @@ def _aggregation(metric: str) -> str:
 def _metric_value(metric: str, meta: dict[str, Any], row: dict[str, Any]) -> float | None:
     """Value one verified row contributes: the measured value for averages, else the delta."""
     raw = row.get("after_value") if _aggregation(metric) == "avg" else meta.get("delta_value")
-    return float(raw) if isinstance(raw, (int, float)) and not isinstance(raw, bool) else None
+    return float(raw) if finite_number(raw) else None
 
 
 def _finalise(bucket: dict[str, Any]) -> dict[str, Any]:
@@ -88,7 +88,12 @@ def play_impact_summary(
             metric = str(meta.get("metric_key") or "").strip()
             value = _metric_value(metric, meta, row) if metric else None
             unit = str(meta.get("unit") or "").strip()
-            currency = str(meta.get("currency") or "").strip()
+            currency = currency_code(meta.get("currency"))
+            from app.outcome_packs.registry import metric_definition
+            money = unit == "currency" or (metric_definition(metric) or {}).get("unit") == "currency"
+            if money and currency is None:
+                item["unquantifiedMonetaryResults"] = item.get("unquantifiedMonetaryResults", 0) + 1
+                continue
             if value is not None:
                 metric_key = f"{metric}|{unit}|{currency}"
                 is_avg = _aggregation(metric) == "avg"

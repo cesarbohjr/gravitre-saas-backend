@@ -73,7 +73,7 @@ def _seed(db):
     db.execute("INSERT INTO environments VALUES (%s,%s,'acceptance',true)", (ENV, ORG))
     for user in (REQUESTER, REVIEWER):
         db.execute("INSERT INTO organization_members VALUES (%s,%s,'admin')", (ORG, user))
-    db.execute("INSERT INTO goals(id,org_id,category,success_metrics,status) VALUES (%s,%s,%s,%s,'planned')",
+    db.execute("INSERT INTO goals(id,org_id,category,success_metrics,status) VALUES (%s,%s,%s,%s,'active')",
                (GOAL, ORG, composer.GOAL_CATEGORY,
                 Jsonb({"contract": {"environmentId": ENV, "metricKey": "tickets_resolved_within_sla"}})))
     db.execute("INSERT INTO goal_plans(id,org_id,goal_id,estimated_impact,proposed_steps) VALUES (%s,%s,%s,%s,%s)",
@@ -265,7 +265,11 @@ def test_play_entry_point_decides_objective_credit(entry, monkeypatch):
             assert actioned["metadata"]["objective_credit_basis"] == "not_governed_objective_run"
             assert actioned["metadata"]["governed_receipt"] is None
             assert progress["attributedToObjective"] == {}
-            assert progress["verifiedWithoutReceipt"] == counted
+            # An ordinary Play carries no server-owned Objective workspace.
+            # The verified result remains in the ledger, but the governed Goal
+            # read must not disclose it as scoped or award it credit.
+            assert not actioned["metadata"].get("objective_environment_id")
+            assert progress["verifiedWithoutReceipt"] == 0
 
         # 4. The governed Goal read chat and Voice use reports the same run's states.
         import asyncio

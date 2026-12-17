@@ -4,6 +4,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from tests.services.connector_binding_fixture import bound_connector_fixture
+
 from app.services.tool_service import invoke_tool, list_registered_actions
 from app.services.tool_types import ToolContext
 
@@ -45,7 +47,8 @@ def test_slack_users_info(mock_get, mock_conn, _tok, _rate, mock_perms, _audit):
         "user": {"id": "U1", "name": "ada", "profile": {"real_name": "Ada"}},
         "_latency_ms": 12,
     }
-    result = invoke_tool(_ctx(), "slack.users.info", {"user": "U1", "connector_id": "slack-1"})
+    with bound_connector_fixture(mock_conn.return_value):
+        result = invoke_tool(_ctx(), "slack.users.info", {"user": "U1", "connector_id": "slack-1"})
     assert result.success
     assert result.data["result_url"] == "https://app.slack.com/team/U1"
     assert "Ada" in result.data["summary"]
@@ -66,8 +69,9 @@ def test_slack_conversations_join(mock_join, mock_conn, _tok, _rate, mock_perms,
     }
     mock_perms.return_value = [{"connector_type": "slack", "scopes": ["slack:*"], "expires_at": None}]
     mock_join.return_value = {"ok": True, "channel": {"id": "C1"}, "_latency_ms": 9}
-    result = invoke_tool(
-        _ctx(), "slack.conversations.join", {"channel": "C1", "connector_id": "slack-1"}
-    )
+    with bound_connector_fixture(mock_conn.return_value):
+        result = invoke_tool(
+            _ctx(), "slack.conversations.join", {"channel": "C1", "connector_id": "slack-1"}
+        )
     assert result.success
     assert result.data["result_url"] == "https://app.slack.com/archives/C1"

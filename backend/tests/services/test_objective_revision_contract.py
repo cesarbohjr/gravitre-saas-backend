@@ -178,3 +178,27 @@ async def test_inactive_objective_cannot_dispatch(state, monkeypatch):
     with pytest.raises(HTTPException) as denied:
         await goals._execute_objective(GOAL, ({"user_id": "member"}, "org", "member"), "synthetic", None, None, None, None)
     assert denied.value.status_code == 409
+
+@pytest.mark.parametrize("current_currency,target_currency,baseline_currency,remaining,change", [
+    ("CAD", "CAD", "CAD", 100.0, 50.0),
+    ("USD", "CAD", "CAD", None, None),
+    ("CAD", None, "CAD", None, 50.0),
+    ("CAD", "CAD", None, 100.0, None),
+    (None, "CAD", "CAD", None, None),
+])
+def test_revenue_progress_only_compares_matching_currencies(
+    monkeypatch, current_currency, target_currency, baseline_currency, remaining, change,
+):
+    goal = _goal()
+    contract = goal["success_metrics"]["contract"]
+    contract.update(metricKey="won_revenue", unit="currency", direction="increase",
+                    target={"value": 200, "period": "month", "currency": target_currency},
+                    baseline={"value": 50, "basis": "ledger_value", "currency": baseline_currency})
+    monkeypatch.setattr(composer, "load_objective", lambda *_a: goal)
+    monkeypatch.setattr("app.services.business_metrics_service.compute_business_metrics",
+                        lambda *_a, **_k: {"metrics": [{"metricKey": "won_revenue", "unit": "currency",
+                                                        "currency": current_currency, "value": 100}]})
+    monkeypatch.setattr("app.plays.outcomes.list_play_business_results", lambda *_a, **_k: [])
+    result = composer.objective_progress(object(), "org", GOAL)
+    assert (result["remaining"], result["changeFromBaseline"]) == (remaining, change)
+    assert (result["currentCurrency"], result["targetCurrency"]) == (current_currency, target_currency)

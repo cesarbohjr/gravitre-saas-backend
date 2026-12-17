@@ -8,6 +8,7 @@ from app.services.domain_intelligence_service import DOMAIN_CONFIDENCE_THRESHOLD
 
 PLAY_STRATEGY_PREFIX = "play:"
 OBJECTIVE_SEGMENT_PREFIX = "objective:"
+VERIFIED_PLAY_RESULT_SOURCE = "source_of_record_verified_play_result"
 
 
 def play_strategy_key(play_key: Any) -> str | None:
@@ -48,6 +49,24 @@ def _domain_parts(classification: dict[str, Any] | None, department: str | None 
     return industry, dept, subdomain, task
 
 
+# Only delivered evidence can receive route-level learning attribution.
+# Ineligible, unavailable and malformed result statuses are not evidence.
+_CONTRIBUTING_STATUSES = frozenset({"ok", "available", "correlational_fallback"})
+
+
+def enrichment_contributed(value: Any) -> bool:
+    """Reject failure/fallback stubs while retaining legacy delivered payloads."""
+    if not value:
+        return False
+    if isinstance(value, dict):
+        if value.get("used_fallback") is True:
+            return False
+        if "status" in value:
+            status = value.get("status")
+            return isinstance(status, str) and status in _CONTRIBUTING_STATUSES
+    return True
+
+
 def build_route_strategy_key(
     model_selection: dict[str, Any] | None,
     classification: dict[str, Any] | None,
@@ -61,10 +80,10 @@ def build_route_strategy_key(
     else:
         model_part = f"llm:{selection.get('llm_tier') or selection.get('fallback') or 'standard'}"
     intent = str(cls.get("intent") or "unknown")
-    graph = "graph" if enrich.get("graph") else "no_graph"
-    prediction = "pred" if enrich.get("prediction") else "no_pred"
-    causal = "causal" if enrich.get("causal") else "no_causal"
-    web = "web" if enrich.get("web") else "no_web"
+    graph = "graph" if enrichment_contributed(enrich.get("graph")) else "no_graph"
+    prediction = "pred" if enrichment_contributed(enrich.get("prediction")) else "no_pred"
+    causal = "causal" if enrichment_contributed(enrich.get("causal")) else "no_causal"
+    web = "web" if enrichment_contributed(enrich.get("web")) else "no_web"
     domain_suffix = ""
     if domain_segment_active(cls):
         industry, dept, subdomain, _task = _domain_parts(cls)
@@ -120,3 +139,18 @@ def parse_segment_key(classification: dict[str, Any] | None, department: str | N
     if cluster_id:
         return build_cluster_segment_key(str(cluster_id), cls, department)
     return parse_base_segment_key(cls, department)
+
+
+async def enforce_query_cluster_consent(
+    classification: dict[str, Any], org_id: str, settings: Any,
+) -> dict[str, Any]:
+    """Discard stale cluster attribution before any decision may consume it."""
+    if not classification.get("query_cluster_id"):
+        return classification
+    from app.ml.training_consent import training_is_approved
+
+    if await training_is_approved(org_id, "query_clusterer", settings):
+        return classification
+    return {k: v for k, v in classification.items() if k not in (
+        "query_cluster_id", "query_cluster_label", "cluster_match_method", "cluster_match_distance",
+    )}

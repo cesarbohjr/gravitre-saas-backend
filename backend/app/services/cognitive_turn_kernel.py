@@ -403,6 +403,8 @@ class CognitiveTurnKernel:
                             message,
                             environment_name=request.environment_name or "production",
                             settings=self.settings,
+                            **({"research_actor_id": request.user_id} if getattr(
+                                self.settings, "objective_source_research_qualification_enabled", False) else {}),
                         )
                 if objective_brief and objective_brief.get("plan"):
                     revision = objective_brief.get("revision") if isinstance(objective_brief.get("revision"), dict) else None

@@ -1,0 +1,79 @@
+name: M1 strategic research confirmation and verified learning focused regression
+on:
+  push:
+    branches: ['checkpoint/m1-unified-focused-qa-20261216']
+    paths: ['.github/workflows/m1-strategic-learning-focused.yml']
+permissions:
+  contents: read
+jobs:
+  focused-regression:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      M1_CANDIDATE: 8ec1c8906788c3ea1118f403f9f5e9d8ecb27ce3
+      M1_TREE: a3ef9248544e5e159ef5ed2bd72c512d252aa6e0
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Verify candidate and install dependencies
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git -C candidate rev-parse HEAD^{tree})" = "$M1_TREE"
+          python -m venv "$RUNNER_TEMP/m1-merged"
+          "$RUNNER_TEMP/m1-merged/bin/pip" install -r candidate/backend/requirements-dev.txt 'livekit==1.2.0'
+      - name: Exercise affected contracts with isolated network and empty environment
+        working-directory: candidate/backend
+        run: |
+          set -euo pipefail
+          printf '%s\n' tests/services/test_objective_research_evidence.py tests/services/test_objective_multi_source_research.py tests/services/test_nexus_objective_learning_spine.py tests/services/test_continuing_objective_route.py tests/services/test_objective_strategic_intelligence.py tests/services/test_objective_governed_research.py tests/services/test_objective_research_confirmation.py tests/services/test_objective_research_lifecycle.py > "$RUNNER_TEMP/expected-files"
+          while IFS= read -r testpath; do test -f "$testpath"; done < "$RUNNER_TEMP/expected-files"
+          set +e
+          sudo unshare --net -- bash -c '
+            set -e
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$2/m1-merged/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH=. "$2/m1-merged/bin/python" -m pytest -o addopts= -q --tb=short --junitxml="$2/merge.xml" $(cat "$2/expected-files")
+          ' _ "$(id -un)" "$RUNNER_TEMP" > "$RUNNER_TEMP/pytest-output.txt" 2>&1
+          result=$?
+          set -e
+          echo "$result" > "$RUNNER_TEMP/pytest-exit"
+      - name: Reduce evidence without exporting application logs or credentials
+        if: always()
+        run: |
+          python - <<'PY'
+          import os, json, pathlib, xml.etree.ElementTree as ET
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          result = {"candidate":os.environ["M1_CANDIDATE"],"tree":os.environ["M1_TREE"],"exit":None,"cases":0,"failed":[],"errors":[],"skipped":[],"files":[],"uncovered":[],"pass":False}
+          if (temp/"pytest-exit").exists(): result["exit"] = int((temp/"pytest-exit").read_text().strip())
+          if (temp/"merge.xml").exists():
+              cases = list(ET.parse(temp/"merge.xml").iter("testcase"))
+              expected = {p.removesuffix('.py').replace('/', '.') for p in (temp/"expected-files").read_text().splitlines()}
+              files = set()
+              for case in cases:
+                  name = case.get("classname","")+"::"+case.get("name","")
+                  classname = case.get("classname","")
+                  files.update(f for f in expected if classname == f or classname.startswith(f + "."))
+                  for tag, field in [("failure", "failed"), ("error","errors"), ("skipped","skipped")]:
+                      if case.find(tag) is not None: result[field].append(name)
+              result.update(cases=len(cases),files=sorted(files))
+              result["uncovered"] = sorted(expected - files)
+              result["pass"] = result["exit"] == 0 and bool(cases) and not any(result[k] for k in ["failed","errors","skipped","uncovered"])
+          text = json.dumps(result, indent=2)
+          (temp/"m1-focused-result.json").write_text(text)
+          print(text)
+          raise SystemExit(0 if result["pass"] else 1)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-reconciled-focused-result
+          path: ${{ runner.temp }}/m1-focused-result.json
+          retention-days: 7
+          if-no-files-found: error
