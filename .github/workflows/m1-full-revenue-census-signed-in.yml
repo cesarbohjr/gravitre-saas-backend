@@ -1,4 +1,4 @@
-name: M1 full source census currency variants
+name: M1 bounded signed-in full source census qualification
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
