@@ -23,6 +23,7 @@ GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA public TO service_role;
 """
 FENCE = (MIGRATIONS / "20261216030000_objective_revision_successor_fence.sql").read_text()
 MIGRATION = (MIGRATIONS / "20261216050000_confirm_objective_research_target.sql").read_text()
+CONVERGENCE = (MIGRATIONS / "20261216160000_confirm_research_numeric_status.sql").read_text()
 
 
 @requires_pg
@@ -41,9 +42,9 @@ def test_atomic_research_confirmation_concurrent_replay_and_scope():
     confirmed = deepcopy(contract)
     confirmed.pop("targetConfirmationRequired")
     confirmed.update(definitionConfirmed=True, confirmedBy=ACTOR, gap=None)
-    confirmed["target"].update(value=100.5, requested=100.5, currency="USD")
+    confirmed["target"].update(value=100.5, requested=100.5, currency="USD", numericStatus="specified")
     proposed = {"proposed_steps": [], "required_connectors": [], "approval_gates": [], "estimated_impact": {}}
-    with pg_cluster(DDL, FENCE, MIGRATION) as pg:
+    with pg_cluster(DDL, FENCE, MIGRATION, CONVERGENCE) as pg:
         def connect():
             return psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres", autocommit=True)
         with connect() as db:
@@ -84,6 +85,7 @@ def test_atomic_research_confirmation_concurrent_replay_and_scope():
             assert status == "draft"
             assert latest["contract"]["targetConfirmation"] == receipt
             assert latest["contract"]["target"]["value"] == 100.5
+            assert receipt["target"]["numericStatus"] == latest["contract"]["target"]["numericStatus"] == "specified"
             assert db.execute("SELECT count(*) FROM goal_plans").fetchone() == (2,)
             assert db.execute("SELECT count(*) FROM audit_events").fetchone() == (1,)
             replay = rpc(db, expected=latest, target=None, plan=None)

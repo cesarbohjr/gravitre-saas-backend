@@ -78,7 +78,7 @@ def prepare_confirmed_contract(contract: dict, saved: dict, fresh: dict, *, acto
     except (TypeError, ValueError, OverflowError, KeyError, InvalidOperation) as exc:
         raise ResearchConfirmationBlocked("target_not_exactly_representable") from exc
     confirmed = deepcopy(contract)
-    confirmed["target"] = {**target, "value": amount, "requested": amount, "currency": currency}
+    confirmed["target"] = {**target, "value": amount, "requested": amount, "currency": currency, "numericStatus": "specified"}
     confirmed["definitionConfirmed"] = True
     confirmed["confirmedBy"] = actor
     confirmed.pop("targetConfirmationRequired", None)
@@ -151,8 +151,22 @@ def confirm_researched_target(client: Any, settings: Any, *, org: str, workspace
         prepare_confirmed_contract(contract, saved, saved, actor=actor, workspace=workspace,
                                    selection=selection, now=now)
         fresh = research_objective(client, org, contract, environment, settings, actor, now=now)
-        confirmed = prepare_confirmed_contract(contract, saved, _obj(fresh), actor=actor,
-                                               workspace=workspace, selection=selection, now=now)
+        if not isinstance(fresh, dict) or fresh.get("status") != "proposal":
+            # Distinguish fresh-source unavailability from an invalid selection,
+            # without reflecting source values or changing the admission gate.
+            reason = _obj(fresh).get("reason")
+            safe_reasons = {"source_research_deadline_exceeded", "source_record_read_failed",
+                            "source_census_incomplete", "research_scope_changed", "filtered_census_changed",
+                            "filtered_census_record_changed", "currency_or_amount_unverified",
+                            "record_measurement_unverified", "governed_source_read_unavailable"}
+            raise ResearchConfirmationBlocked("target_recheck_" + (reason if reason in safe_reasons else "unavailable"))
+        try:
+            confirmed = prepare_confirmed_contract(contract, saved, fresh, actor=actor,
+                                                   workspace=workspace, selection=selection, now=now)
+        except ResearchConfirmationBlocked as exc:
+            if str(exc) == "target_evidence_changed":
+                raise ResearchConfirmationBlocked("target_recheck_evidence_changed") from exc
+            raise
         brief = plan_objective(client, org, contract["statement"], environment_name=environment,
                                settings=settings, existing_contract=confirmed)
         if brief.get("contract") != confirmed or not isinstance(brief.get("plan"), dict):

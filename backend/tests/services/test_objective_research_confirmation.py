@@ -17,7 +17,7 @@ NOW = datetime(2026, 12, 16, tzinfo=timezone.utc)
 CONTRACT = {"metricKey": "won_revenue", "sourceSystem": "hubspot", "verificationRecipe": "crm-deal-progress",
             "definitionSource": "platform", "unit": "currency", "direction": "increase", "environmentId": WORKSPACE,
             "statement": "Increase sales next month", "targetConfirmationRequired": True, "constraints": {},
-            "target": {"value": None, "requested": None, "relative": False, "window": {
+            "target": {"value": None, "requested": None, "numericStatus": "not_established", "relative": False, "window": {
                 "kind": "dated", "timezone": "UTC", "start": "2027-01-01", "end": "2027-01-31"}},
             "baseline": {"value": 25, "status": "verified", "currency": "USD"}}
 PROPOSAL = {"status": "proposal", "metricKey": "won_revenue", "currency": "USD", "environmentId": WORKSPACE,
@@ -57,6 +57,7 @@ class ResearchTargetTests(unittest.TestCase):
         self.assertEqual(contract["target"]["value"], 100.5)
         self.assertEqual(contract["target"]["requested"], 100.5)
         self.assertEqual(contract["target"]["currency"], "USD")
+        self.assertEqual(contract["target"]["numericStatus"], "specified")
         self.assertEqual(contract["gap"], 75.5)
         self.assertEqual(contract["baseline"], CONTRACT["baseline"])
         self.assertTrue(contract["definitionConfirmed"])
@@ -143,6 +144,16 @@ class ResearchTargetTests(unittest.TestCase):
                 call("b" * 64)
             read.assert_not_called()
             client.rpc.assert_not_called()
+            read.return_value = {"status": "unknown", "reason": "source_research_deadline_exceeded"}
+            with self.assertRaisesRegex(ResearchConfirmationBlocked, "^target_recheck_source_research_deadline_exceeded$"):
+                call()
+            client.rpc.assert_not_called()
+            read.return_value = PROPOSAL | {"evidenceFingerprint": "b" * 64}
+            with self.assertRaisesRegex(ResearchConfirmationBlocked, "^target_recheck_evidence_changed$"):
+                call()
+            client.rpc.assert_not_called()
+            read.reset_mock()
+            read.return_value = PROPOSAL
             client.rpc.return_value.execute.return_value.data = {"status": "confirmed", "objectiveId": GOAL,
                 "revisionId": NEXT, "targetConfirmation": receipt, "executionAuthorized": False}
             self.assertEqual(call()["status"], "confirmed")
