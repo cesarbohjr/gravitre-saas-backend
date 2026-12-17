@@ -250,3 +250,95 @@ def test_new_connector_definition_resolves_existing_capabilities_without_engine_
     assert not resolve_capability(cap_read, connected_integrations=[VENDOR]).ok
     assert not resolve_capability(cap_write, connected_integrations=[VENDOR]).ok
     assert resolve_capability(cap_write, connected_integrations=["freshservice"]).ok
+
+
+def test_partner_measurement_identity_is_definition_owned_and_scoped():
+    """Extension account identity is supplied by trusted package code, not model args."""
+    from app.connectors.sdk.registry import public_partner_measurement_identity
+
+    row = {**ACCOUNT, "type": VENDOR, "config": {"account": "untrusted-input"}}
+    client = object()
+    identity = Mock(return_value="authenticated-account")
+    with pytest.raises(ValueError):
+        register_partner_connector(manifest(), handler_map(), measurement_identity=identity)
+    register_partner_connector(manifest(), handler_map(), readiness=Mock(return_value=True),
+                               measurement_identity=identity)
+    assert public_partner_measurement_identity(client, "org-1", row) == "authenticated-account"
+    identity.assert_called_once_with(client, "org-1", row)
+    for bad in ({**row, "org_id": "other"}, {**row, "type": "hubspot"},
+                {**row, "status": "revoked"}, {**row, "environment": ""}):
+        assert public_partner_measurement_identity(client, "org-1", bad) is None
+    assert identity.call_count == 1
+    for bad in (None, True, "UPPER", "leading-space ", "a" * 129):
+        identity.return_value = bad
+        assert public_partner_measurement_identity(client, "org-1", row) is None
+    identity.side_effect = RuntimeError("credential provenance unavailable")
+    assert public_partner_measurement_identity(client, "org-1", row) is None
+    clear_partner_registry()
+    assert public_partner_measurement_identity(client, "org-1", row) is None
+
+
+def test_sdk_definition_supplies_governed_receipt_source_and_independent_read():
+    """Use the existing account, recipe, receipt and measurement path.
+
+    This numeric-id extension fixture deliberately leaves the established
+    database receipt source format unchanged. It is not a full Objective run.
+    """
+    from app.services.approved_measurement_source import approved_write_source, READ_EXPECTED_SOURCE
+    from app.services.play_outcome_measurement import tool_reader
+
+    row = {**ACCOUNT, "type": VENDOR}
+    client = Mock()
+    client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [row]
+    identity = Mock(return_value="authenticated-account")
+    expected = {"connector_id": "acct-1", "environment": "development",
+                "account": "authenticated-account", "record_id": "42"}
+    hs = handler_map()
+    # Provider fixture supplies the account actually observed by its read.
+    def provider_read(bound, params):
+        assert bound.expected_measurement_source is None
+        result = observed()
+        result.measurement_source = expected.copy()
+        return result
+    hs["records.get"] = Mock(side_effect=provider_read)
+    register_partner_connector(manifest(), hs, readiness=Mock(return_value=True),
+                               measurement_identity=identity)
+    recipe = SimpleNamespace(
+        key="proof-sdk-update", source_system=VENDOR, record_type="ticket",
+        match_actions=[WRITE], read_action=READ, record_id_param="key",
+        record_id_fields=["record"], read_params={}, baseline_read=False,
+    )
+    def source(args=ARGS, environment="development"):
+        return approved_write_source(client, "org-1", environment=environment,
+                                     connector_id="acct-1", action=WRITE, arguments=args)
+
+    def compiled(bound, action, args):
+        return get_public_partner_executor(action)(bound, args)
+    with patch("app.outcome_packs.registry.verification_recipes", return_value=[(None, recipe)]), \
+         patch("app.connectors.repository.get_connector", return_value=row), \
+         patch("app.connectors.rate_limit.enforce_rate_limit"), \
+         patch("app.services.sealed_read_execution.invoke_compiled_read", side_effect=compiled):
+        assert source() == expected
+        assert source({"status": "resolved"}) is None
+        assert source(environment="production") is None
+        recipe.record_id_param = "wrong_key"
+        assert source() is None
+        recipe.record_id_param = "key"
+        reader = tool_reader(client, "org-1", settings=SimpleNamespace(), environment_name="development",
+                             connector_id="acct-1")
+        assert reader(recipe, "42", {READ_EXPECTED_SOURCE: expected})["measurement_source"] == expected
+        # Relinking the same connector to a different authenticated account,
+        # absent proof and provider record mismatches earn no credit.
+        identity.return_value = "different-account"
+        assert reader(recipe, "42", {READ_EXPECTED_SOURCE: expected})["current"] is None
+        identity.return_value = "authenticated-account"
+        hs["records.get"].side_effect = None
+        hs["records.get"].return_value = observed()
+        assert reader(recipe, "42", {READ_EXPECTED_SOURCE: expected})["current"] is None
+        bad = observed(record="43")
+        bad.measurement_source = {**expected, "record_id": "43"}
+        hs["records.get"].return_value = bad
+        assert reader(recipe, "42", {READ_EXPECTED_SOURCE: expected})["current"] is None
+        identity.return_value = None
+        assert source() is None
+        hs["records.change"].assert_not_called()

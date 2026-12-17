@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 # Trusted package code supplies this callback. A manifest, tenant row or a
 # model-generated argument cannot assert that an account is ready.
 PartnerReadinessCheck = Callable[..., bool]
+# Trusted package code (not the manifest, model, or user-supplied arguments)
+# resolves the canonical non-secret account identity from authenticated
+# connector credentials/provenance. Returning None earns no Objective credit.
+PartnerMeasurementIdentity = Callable[[Any, str, dict[str, Any]], str | None]
 
 _LOCK = RLock()
 _PARTNER_EXECUTORS: dict[str, ToolExecutor] = {}
@@ -29,6 +33,7 @@ _PARTNER_MANIFESTS: dict[str, ConnectorManifest] = {}
 _VENDOR_BY_ACTION: dict[str, str] = {}
 _PUBLIC_ACTIONS: dict[str, Any] = {}
 _PUBLIC_READINESS: dict[str, PartnerReadinessCheck | None] = {}
+_PUBLIC_MEASUREMENT_IDENTITY: dict[str, PartnerMeasurementIdentity] = {}
 _OWNED_SCOPES: dict[str, list[str]] = {}
 _OWNED_SCHEMAS: set[str] = set()
 _REVISION = 0
@@ -148,11 +153,15 @@ def register_partner_connector(
     handlers: dict[str, ToolExecutor],
     *,
     readiness: PartnerReadinessCheck | None = None,
+    measurement_identity: PartnerMeasurementIdentity | None = None,
     internal_legacy: bool = False,
 ) -> None:
     """Register a trusted package atomically. A missing readiness callback blocks execution.
 
     New SDK packages own a fresh vendor namespace and enter the canonical catalog.
+    Optional measurement identity opts an existing-record write into the shared
+    receipt path only when the matching recipe and independent provider read
+    also prove the same scoped identity. Unknown identity leaves credit at zero.
     Only pre-existing, bundled server adapters with independent guards should use
     internal_legacy; this option is never populated from a partner manifest.
     """
@@ -175,8 +184,12 @@ def register_partner_connector(
         raise ValueError("each action handler must be callable")
     if readiness is not None and not callable(readiness):
         raise ValueError("readiness must be a trusted callable")
-    if internal_legacy and readiness is not None:
-        raise ValueError("legacy internal registration cannot declare SDK readiness")
+    if measurement_identity is not None and not callable(measurement_identity):
+        raise ValueError("measurement identity must be a trusted callable")
+    if measurement_identity is not None and readiness is None:
+        raise ValueError("measurement identity requires verified SDK readiness")
+    if internal_legacy and (readiness is not None or measurement_identity is not None):
+        raise ValueError("legacy internal registration cannot declare SDK readiness or measurement identity")
 
     vendor = manifest.vendor
     with _LOCK:
@@ -222,6 +235,8 @@ def register_partner_connector(
             register_partner_catalog(vendor_spec)
             _PUBLIC_ACTIONS.update(specs)
             _PUBLIC_READINESS[vendor] = readiness
+            if measurement_identity is not None:
+                _PUBLIC_MEASUREMENT_IDENTITY[vendor] = measurement_identity
         ACTION_REQUIRED_SCOPES.update(scopes)
         _OWNED_SCOPES.update(scopes)
         _OWNED_SCHEMAS.update(schemas)
@@ -292,6 +307,42 @@ def _row_matches(row: Any, vendor: str, org_id: str, environment_name: str) -> b
             and row.get("status") in {"active", "connected", "healthy", "syncing"})
 
 
+def public_partner_measurement_identity(client: Any, org_id: str, row: Any) -> str | None:
+    """Resolve a scoped SDK account using the trusted registered package.
+
+    The callback must verify the provider account against authenticated
+    credentials/connection provenance, not just echo a configurable value.
+    It must return a stable canonical non-secret slug. No readiness, no
+    registration, malformed or unverifiable identity all earn zero credit.
+    The independent measurement READ must separately attest this same account.
+    """
+    if (client is None or not isinstance(row, dict) or not isinstance(org_id, str)
+            or not org_id or org_id != org_id.strip()):
+        return None
+    vendor = str(row.get("vendor") or row.get("type") or "")
+    if (row.get("vendor") not in (None, "", vendor) or row.get("type") not in (None, "", vendor)
+            or not isinstance(row.get("id"), str) or not row["id"] or row["id"] != row["id"].strip()
+            or not isinstance(row.get("environment"), str) or not row["environment"]
+            or row["environment"] != row["environment"].strip()
+            or not _row_matches(row, vendor, org_id, row["environment"])):
+        return None
+    with _LOCK:
+        callback = _PUBLIC_MEASUREMENT_IDENTITY.get(vendor)
+        ready = _PUBLIC_READINESS.get(vendor)
+    if callback is None or ready is None:
+        return None
+    try:
+        identity = callback(client, org_id, deepcopy(row))
+    except Exception:
+        return None
+    if (type(identity) is not str or not re.fullmatch(r"[a-z0-9_-]{1,128}", identity)):
+        return None
+    with _LOCK:
+        if _PUBLIC_MEASUREMENT_IDENTITY.get(vendor) is not callback or _PUBLIC_READINESS.get(vendor) is not ready:
+            return None
+    return identity
+
+
 def public_partner_readiness(
     client: Any, org_id: str, row: dict, settings: Any, *,
     environment_name: str, force_live: bool, action_key: str | None = None,
@@ -346,6 +397,7 @@ def clear_partner_registry() -> None:
         _VENDOR_BY_ACTION.clear()
         _PUBLIC_ACTIONS.clear()
         _PUBLIC_READINESS.clear()
+        _PUBLIC_MEASUREMENT_IDENTITY.clear()
         _OWNED_SCOPES.clear()
         _OWNED_SCHEMAS.clear()
         _REVISION += 1

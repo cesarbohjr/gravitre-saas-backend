@@ -238,6 +238,8 @@ def tool_reader(
             if source is None or source["record_id"] != record_id or recipe.baseline_read:
                 return {"current": None, "baseline": None}
             freshservice = recipe.read_action == "freshservice.tickets.get"
+            from app.connectors.sdk.registry import get_public_partner_action
+            sdk = get_public_partner_action(recipe.read_action) is not None
             bound = replace(ctx, connector_id=source["connector_id"], environment_name=source["environment"],
                             expected_measurement_source=source if freshservice else None,
                             expected_measurement_binding=provider_binding if freshservice else None)
@@ -252,6 +254,13 @@ def tool_reader(
                 observed = observed_read_source(client, org_id, connector_id=current.connector_id,
                                                 record_type=recipe.record_type,
                                                 data=current.data) if current.success else None
+                if sdk:
+                    # An SDK handler must attest the actual provider account
+                    # and record in the independently returned read, not
+                    # merely echo the requested connector or auth success.
+                    # The SDK read is not given the expected source.
+                    if measurement_source(current.measurement_source) != observed:
+                        observed = None
             if not current.success or current.connector_id != source["connector_id"] or observed != source:
                 return {"current": None, "baseline": None}
             return {"current": current.data, "baseline": None, "measurement_source": observed}

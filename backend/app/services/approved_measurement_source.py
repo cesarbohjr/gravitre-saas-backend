@@ -41,11 +41,12 @@ def measurement_source(value: Any) -> dict[str, str] | None:
 _ACCOUNT = re.compile(r"[a-z0-9_-]+")
 
 
-def connector_account(connector: Any) -> str | None:
+def connector_account(connector: Any, *, client: Any = None, org_id: str = "") -> str | None:
     """The provider account from the connector's own verified record, never from a run, step or arguments.
 
-    HubSpot: the portal id from OAuth. Salesforce: the typed organization id from OAuth. Other systems: None until their
-    account identity is defined here, so their writes earn no Objective credit rather than a guessed one.
+    Built-in providers preserve their existing identity contracts. Public SDK
+    connectors may register a trusted account resolver; absent verified provenance,
+    other systems earn no Objective credit rather than a guessed one.
     """
     if not isinstance(connector, dict):
         return None
@@ -60,6 +61,12 @@ def connector_account(connector: Any) -> str | None:
         from app.connectors.salesforce import canonical_salesforce_id
 
         return canonical_salesforce_id(config.get("salesforce_org_id"), "00D")
+    elif client is not None and org_id:
+        from app.connectors.sdk.registry import public_partner_measurement_identity
+
+        # The same scoped resolver is used on the approved write and observed
+        # read. No generic config-key, model argument or connector-id fallback.
+        return public_partner_measurement_identity(client, org_id, connector)
     text = str(account).strip().lower() if account is not None else ""
     return text if _ACCOUNT.fullmatch(text) else None
 
@@ -106,7 +113,33 @@ def approved_write_source(client: Any, org_id: str, *, environment: str, connect
     connector = get_connector(client, org_id, connector_id, environment_name=environment)
     if not isinstance(connector, dict) or str(connector.get("id")) != connector_id:
         return None
-    vendor = str(connector.get("type") or "").lower()
+    vendor = str(connector.get("type") or connector.get("vendor") or "").lower()
+    from app.connectors.sdk.registry import get_public_partner_action
+
+    sdk_action = get_public_partner_action(action)
+    if sdk_action is not None:
+        if action.split(".", 1)[0] != vendor or str(connector.get("environment") or "") != environment:
+            return None
+        # SDK field-assert proof only binds existing records. Other actions
+        # can execute under policy but cannot earn governed Objective credit.
+        from app.connectors.sdk.registry import get_public_partner_verification
+        proof = get_public_partner_verification(action)
+        if (sdk_action.kind != "write" or proof is None
+                or record_id_fields(action) != (proof.record_id_param,)):
+            return None
+        # Keep the existing normalized record shape and numeric-id receipt
+        # format. The SDK effect-verification declaration and business recipe
+        # must agree on the same record, not independently infer an identity.
+        from app.outcome_packs.registry import verification_recipes
+        recipes = [r for _, r in verification_recipes()
+                   if action in r.match_actions and r.source_system == vendor]
+        if not recipes or any(
+            r.read_action != f"{vendor}.{proof.read_action}"
+            or r.record_id_param != proof.read_id_param
+            or r.record_type != proof.record_path or proof.record_id_field != "id"
+            for r in recipes
+        ):
+            return None
     if vendor == "salesforce":
         # Only existing Opportunity updates are qualified here. The existing
         # SQL create-readback contract is numeric and is not silently widened.
@@ -115,8 +148,10 @@ def approved_write_source(client: Any, org_id: str, *, environment: str, connect
         ids = [arguments[key] for key in ("opportunity_id", "opportunityId", "deal_id") if key in arguments]
         if not ids or any(value != ids[0] for value in ids):
             return None
+    account = (connector_account(connector, client=client, org_id=org_id)
+               if sdk_action is not None else connector_account(connector))
     return measurement_source({"connector_id": connector_id, "environment": environment,
-                               "account": connector_account(connector),
+                               "account": account,
                                "record_id": _first_record(record_id_fields(action), arguments),
                                **({"source_system": vendor} if vendor == "salesforce" else {})})
 
@@ -149,7 +184,7 @@ def observed_read_source(client: Any, org_id: str, *, connector_id: Any, record_
     resolved = get_connector(client, org_id, connector_id, environment_name=str(environment or ""))
     if not isinstance(resolved, dict) or resolved.get("environment") != environment:
         return None
-    vendor = str(connector.get("type") or "").lower()
+    vendor = str(connector.get("type") or connector.get("vendor") or "").lower()
     record = read_response_record_id(record_type, data)
     if vendor == "salesforce":
         if record_type != "opportunity" or not isinstance(data, dict):
@@ -160,8 +195,15 @@ def observed_read_source(client: Any, org_id: str, *, connector_id: Any, record_
         record = opportunity.get("Id")
         if "id" in opportunity and opportunity["id"] != record:
             return None
+    if vendor in {"hubspot", "salesforce"}:
+        account = connector_account(connector)
+    else:
+        if (str(resolved.get("id") or "") != connector_id or str(resolved.get("org_id") or "") != org_id
+                or str(resolved.get("vendor") or resolved.get("type") or "") != vendor):
+            return None
+        account = connector_account(resolved, client=client, org_id=org_id)
     return measurement_source({"connector_id": connector_id, "environment": environment,
-                               "account": connector_account(connector), "record_id": record,
+                               "account": account, "record_id": record,
                                **({"source_system": vendor} if vendor == "salesforce" else {})})
 
 
