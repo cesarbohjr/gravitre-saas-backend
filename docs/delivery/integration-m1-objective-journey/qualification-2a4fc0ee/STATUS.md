@@ -25,10 +25,10 @@ Artifact identity checked for all six JSON files; the rank and both census arms 
 ## Reconciliation still in progress
 
 - Registered security/MSP isolated workspace tests: [49949584898](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49949584898).
-- Native PostgreSQL + Redis recovery: [49949587520](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49949587520).
-- Real PostgreSQL Decision Genome: [49949587656](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49949587656).
+- Native PostgreSQL 16.16 + Redis 7.0.15 recovery: PASS 5/5, no skipped/nonpassing, isolated network; [49949587520](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49949587520), [17067159909](artifact-17067159909.json).
+- Real PostgreSQL Decision Genome: PASS 10/10, no failed/errors/skipped/uncovered; [49949587656](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49949587656), [17068933158](artifact-17068933158.json).
 
-These are pinned to the same product; no results credited before artifact readback.
+All three lanes are pinned to the same product; security remains in progress. Native recovery and Decision Genome artifacts independently downloaded and pin checked.
 
 ## Independent review disposition
 
