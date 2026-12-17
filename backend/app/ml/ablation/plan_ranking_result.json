@@ -1,0 +1,31 @@
+{
+ "cases": 200,
+ "cohortSha256": "a5d882f7fcc9027c2f5c496534e89634b7602e0894a94f8271afb7c94412446b",
+ "components": {
+  "control_unused_input": {
+   "ablatedQuality": 0.65,
+   "changedCases": 0,
+   "influenceRate": 0.0,
+   "qualityGain": 0.0,
+   "verdict": "no_value"
+  },
+  "strategy_ledger": {
+   "ablatedQuality": 0.375,
+   "changedCases": 120,
+   "influenceRate": 0.6,
+   "qualityGain": 0.275,
+   "verdict": "contributes"
+  }
+ },
+ "decision": "objective plan: first recommended Play (objective_capability_composer.recommend_plan)",
+ "fullQuality": 0.65,
+ "gateClosure": false,
+ "metric": "top1_accuracy",
+ "preregistration": "NEXUS-DG-001/plan-ranking/strategy-ledger/v1",
+ "thresholds": {
+  "max_regression": 0.0,
+  "min_cases": 100,
+  "min_influence_rate": 0.1,
+  "min_quality_gain": 0.05
+ }
+}

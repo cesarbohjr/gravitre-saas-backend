@@ -2,12 +2,16 @@
 from __future__ import annotations
 import hashlib
 import importlib.util
+from importlib import metadata
 import json
 from pathlib import Path
 import sys
+import time
+from collections import defaultdict
 
 candidate, fixture, output = map(Path, sys.argv[1:4])
-product_commit, product_tree = sys.argv[4:]
+product_commit, product_tree, migration_tree, migration_count = sys.argv[4:]
+migration_count = int(migration_count)
 candidate, fixture = candidate.resolve(), fixture.resolve()
 module_dir = fixture / "app/ml"
 spec = importlib.util.spec_from_file_location("m1_coverage", module_dir / "genome_coverage.py")
@@ -71,6 +75,93 @@ for name in HISTORY:
                      "negative_control_valid_and_complete": valid, "control":control.get("verdict"),
                      "capability_verdicts": {k:v.get("verdict") for k,v in arms.items() if k!="control_identical_input"},
                      "exact_head_influence_certified": False}
+
+
+# Restore the original deterministic, preregistered plan-ranking instrument
+# byte-for-byte. Its historical result is a comparison baseline, not the
+# successor's result; the following run imports ONLY the successor planner.
+PLAN_RANKING_ORIGINALS = {
+    "app/ml/nexus_ablation.py": "ff54a47f448398f794e15b90c3ca9e41ab7d48ae",
+    "app/ml/plan_ranking_ablation.py": "a1d8c7f02254e8d10b0cad249d36fb8d6f183fc1",
+    "app/ml/ablation/plan_ranking_cohort.json": "2d402ca2b5a09b9ea874a08564bd7319cddfc894",
+    "app/ml/ablation/plan_ranking_prereg.json": "ed03d078daddb1860ff5ad47e3958611bb1258fa",
+    "app/ml/ablation/plan_ranking_result.json": "1e0232a08caeb8f8ed9ef7d69ab14bc385cdca89",
+    "tests/ml/test_nexus_ablation.py": "fb7f135d8151cfcf306127361827f8f7edb84203",
+    "scripts/generate_plan_ranking_cohort.py": "a837b1f7d33400501a221c9771caed37021794c2",
+}
+plan_originals_verified = {
+    name: blob(fixture / name) == digest == blob(candidate / name)
+    for name, digest in PLAN_RANKING_ORIGINALS.items()
+}
+if not all(plan_originals_verified.values()):
+    raise SystemExit("plan-ranking original blob verification failed")
+
+from app.ml import nexus_ablation, plan_ranking_ablation
+from app.services import objective_capability_composer, strategy_performance_ledger
+
+for module in (nexus_ablation, plan_ranking_ablation, objective_capability_composer, strategy_performance_ledger):
+    if not Path(module.__file__).resolve().is_relative_to(candidate):
+        raise SystemExit("plan-ranking source not on successor tree")
+
+prereg = nexus_ablation.load_preregistration(plan_ranking_ablation.PREREGISTRATION)
+cases = nexus_ablation.load_frozen_cohort(prereg, plan_ranking_ablation.ABLATION_DIR)
+durations = defaultdict(list)
+
+def observed_decision(case, disabled):
+    arm = next(iter(disabled)) if disabled else "full"
+    start = time.perf_counter_ns()
+    decision = plan_ranking_ablation.decide(case, disabled)
+    durations[arm].append(time.perf_counter_ns() - start)
+    return decision
+
+plan_report = nexus_ablation.run_ablation(prereg, cases, observed_decision)
+historical_plan = json.loads((fixture / "app/ml/ablation/plan_ranking_result.json").read_text())
+plan_checks = {
+    "synthetic_cohort": prereg.get("synthetic") is True,
+    "original_result_reproduced": plan_report == historical_plan,
+    "positive_component_contributes": plan_report["components"]["strategy_ledger"]["verdict"] == "contributes",
+    "negative_control_null": plan_report["components"]["control_unused_input"]["verdict"] == "no_value",
+    "no_certification_claim": plan_report["gateClosure"] is False,
+    "all_arms_measured": set(durations) == {"full", *prereg["components"]}
+        and all(len(samples) == len(cases) for samples in durations.values()),
+}
+
+def timing(samples):
+    ranked = sorted(samples)
+    return {"cases": len(samples), **{
+        f"p{p}_ms": round(ranked[(len(ranked) * p + 99) // 100 - 1] / 1_000_000, 6)
+        for p in (50, 95, 99)
+    }}
+
+dependency_versions = sorted({(d.metadata["Name"], d.version) for d in metadata.distributions() if d.metadata["Name"]})
+plan_evaluation = {
+    "candidate_commit": product_commit,
+    "candidate_tree": product_tree,
+    "migration_tree": migration_tree,
+    "migration_count": migration_count,
+    "python_version": sys.version.split()[0],
+    "dependency_versions": dependency_versions,
+    "dependency_versions_sha256": hashlib.sha256(json.dumps(dependency_versions).encode()).hexdigest(),
+    "model_versions": [],  # deterministic planner; no model or provider invocation
+    "evaluation_id": prereg["id"],
+    "matched_registry_entries": ["architecture_registry:reinforcement_learning", "learning_layer:strategy_performance_ledger"],
+    "shared_evaluation_not_two_independent_runs": True,
+    "source_blobs": {
+        str(Path(module.__file__).resolve().relative_to(candidate)): blob(Path(module.__file__))
+        for module in (nexus_ablation, plan_ranking_ablation, objective_capability_composer, strategy_performance_ledger)
+    },
+    "original_blobs_verified": plan_originals_verified,
+    "preregistration_sha256": nexus_ablation.cohort_sha256(plan_ranking_ablation.PREREGISTRATION),
+    "checks": plan_checks,
+    "report": plan_report,
+    "timings": {arm: timing(samples) for arm, samples in durations.items()},
+    "timing_scope": "descriptive planner-call wall time, including cold imports; no registered latency gate",
+    "provider_calls": 0,
+    "synthetic": True,
+    "business_outcome_or_live_learning_certified": False,
+    "gate_closed": False,
+}
+
 # SHA comparison covers declared source, adapter and caller paths, not a whole transitive dependency graph.
 drift = {}
 for e in entries:
@@ -86,12 +177,15 @@ for e in entries:
                     "historical_gate":e["gate"],"audited_state":e["audited_state"]}
 result = {"product_commit":product_commit,"product_tree":product_tree,
           "fixture_commit":"9f7a131bd59bab422c4872bd1dba73972775c613","manifest_sha256":manifest_digest,
+          "migration_tree":migration_tree,"migration_count":migration_count,
           "registry_structurally_consistent":not errors,"errors":errors,
           "historical_blobs_verified":verified,"historical_reports":reports,
           "historical_summary":summary,"catalog_source_drift":drift,
           "capabilities_with_changed_declared_sources":sum(bool(x["changed_paths"]) for x in drift.values()),
-          "historical_evidence_reference_only":True,"gate_closed":False,"m1_certified":False}
+          "historical_evidence_reference_only":True,"exact_head_plan_ranking_evaluation":plan_evaluation,
+          "gate_closed":False,"m1_certified":False}
 output.write_text(json.dumps(result,indent=2,sort_keys=True))
-print(json.dumps({k:v for k,v in result.items() if k not in {"catalog_source_drift","historical_summary"}},sort_keys=True))
+print(json.dumps({k:v for k,v in result.items() if k not in {"catalog_source_drift","historical_summary","exact_head_plan_ranking_evaluation"}},sort_keys=True))
+print("Exact-pin synthetic plan ranking:", json.dumps(plan_report, sort_keys=True), "checks:", json.dumps(plan_checks, sort_keys=True))
 print("Historical registry:",summary["total"],"capabilities;",summary["gates"],"gate_closed:",summary["gate_closed"])
-raise SystemExit(0 if not errors and all(x["historical_integrity"] for x in reports.values()) else 1)
+raise SystemExit(0 if not errors and all(x["historical_integrity"] for x in reports.values()) and all(plan_checks.values()) else 1)
