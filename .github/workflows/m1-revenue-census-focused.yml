@@ -1,4 +1,4 @@
-name: M1 governed financial attribution regression
+name: M1 accounting payment allocation and financial regression
 on:
   push:
     branches: ['checkpoint/m1-unified-focused-qa-20261216']
@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      M1_CANDIDATE: 4d5e8a0f4cd9ae3ec5123d2fbf7a2f00d9b79cc0
-      M1_TREE: 3df1f46ac574be1a55aaa65a6c8c6376dd70ece2
+      M1_CANDIDATE: 9d706d70c06e31519bf43852e8ce782826ed028a
+      M1_TREE: 0fe9d0eef8f073192e1e3b2b492edebd5a3d27a2
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/revenue-out"
           rc=0
-          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/revenue-out" PATH="$RUNNER_TEMP/revenue-env/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/revenue-env/bin/python" -m pytest -o addopts= -p no:cacheprovider -q --tb=short --junitxml="$RUNNER_TEMP/revenue-out/result.xml" tests/services/test_m1_dated_receipt_pace.py tests/services/test_objective_performance_intelligence.py tests/services/test_objective_governed_research.py tests/services/test_objective_research_evidence.py tests/services/test_objective_research_confirmation.py tests/services/test_objective_research_lifecycle.py tests/services/test_objective_research_continuation.py >"$RUNNER_TEMP/revenue-private.log" 2>&1 || rc=$?
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/revenue-out" PATH="$RUNNER_TEMP/revenue-env/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/revenue-env/bin/python" -m pytest -o addopts= -p no:cacheprovider -q --tb=short --junitxml="$RUNNER_TEMP/revenue-out/result.xml" tests/services/test_m1_dated_receipt_pace.py tests/services/test_objective_performance_intelligence.py tests/services/test_objective_governed_research.py tests/services/test_objective_research_evidence.py tests/services/test_objective_research_confirmation.py tests/services/test_objective_research_lifecycle.py tests/services/test_objective_research_continuation.py tests/services/test_payment_reconciliation.py tests/services/test_quickbooks_tools.py >"$RUNNER_TEMP/revenue-private.log" 2>&1 || rc=$?
           echo "$rc" > "$RUNNER_TEMP/revenue-exit"
       - name: Export exact results without private logs
         if: always()
@@ -46,7 +46,7 @@ jobs:
           cases=list(ET.parse(f).iter("testcase")) if f.exists() else []
           bad=[c.get("name") for c in cases if any(c.find(k) is not None for k in ("error","failure","skipped"))]
           classes={c.get("classname","").split(".")[-2] if c.get("classname","").split(".")[-1].endswith("Tests") else c.get("classname","").split(".")[-1] for c in cases}
-          expected={"test_m1_dated_receipt_pace","test_objective_performance_intelligence","test_objective_governed_research","test_objective_research_evidence","test_objective_research_confirmation","test_objective_research_lifecycle","test_objective_research_continuation"}
+          expected={"test_m1_dated_receipt_pace","test_objective_performance_intelligence","test_objective_governed_research","test_objective_research_evidence","test_objective_research_confirmation","test_objective_research_lifecycle","test_objective_research_continuation","test_payment_reconciliation","test_quickbooks_tools"}
           modules={m for m in expected if any(m in c.get("classname","").split(".") for c in cases)}
           rc=(t/"revenue-exit").read_text().strip() if (t/"revenue-exit").exists() else None
           passed=rc=="0" and bool(cases) and not bad and modules==expected
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: m1-financial-reconciliation-regression
+          name: m1-payment-lifecycle-regression
           path: ${{ runner.temp }}/revenue-result.json
           if-no-files-found: error
           retention-days: 7
