@@ -25,3 +25,25 @@ The prior exact-pin proof is not transferable. Targeted requalification of the c
 - Total verified focused checks on this pin: **295** (224 + 44 + 10 + 5 + 12). Scope-specific counts, not full Master Plan.
 - Signed-in primary failure diagnostic registered separately. It requires two ready primary Plays, an actual pending workflow for the leading one, separately approved immutable update, source-verified lost event, real scheduler plan change, and exact replay. Refuse without writes if no eligible leading primary has a pending workflow. Records signed-in binding and readiness so capability gaps can be distinguished from strategy failures.
 - Owner reconfirmed offline-only/no model spending. Unfulfilled historical 117 matched evaluation gate remains explicit; no waiver. Formal independent acceptance remains HOLD.
+
+## Master Plan acceptance crosswalk — offline-only owner directive
+
+Authoritative [Master Plan](https://github.com/cesarbohjr/gravitre-saas-backend/blob/cb0e2e5dafe75a4332a978eb01ff7f8179a7935e/docs/delivery/GRAVITRE_MASTER_PLAN.md) and [M1 checklist](https://github.com/cesarbohjr/gravitre-saas-backend/blob/d6cf125af5a0ddc525f73cfa2d141ac33f1d3469/docs/delivery/M1_ACCEPTANCE_CHECKLIST.md) independently read. Mandatory gates cannot be inferred from a focused PASS.
+
+| Master Plan obligation | Exact-pin disposition |
+|---|---|
+| Gate 1 S1 frozen SLA clean/restart/reinstall | Not certified; formal registered target remains separate and independent Nexus revision acceptance required. |
+| Gate 1 S2 original sentence | Positive approved revenue subjourney passed 44/44; full same-engine composite not established. |
+| Gate 2 AUTO-1 | Positive multi-step approval/receipt and source-read mechanics observed; original requirement includes unattended full composite. |
+| AUTO-2 | Genuine scheduling/measurement at component level; signed-in loss scheduler qualification [49954026923](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49954026923) pending. |
+| AUTO-3 | Same-engine Freshservice + CRM paired proof outstanding. |
+| AUTO-4 | Signed-in separate reviewer, no cross-tenant/egress and isolated security passed; full burst/out-of-policy composite pending. |
+| AUTO-5 | Native recovery passed; actual signed-in forced mid-write crash diagnostic [49954523500](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49954523500) pending. |
+| AUTO-6 | Positive verified monetary source result and terminal/replay protections; actual approved primary loss and saved adjustment pending. |
+| Gate 3 one unattended combined run | Not certified; separate diagnostics cannot replace it. |
+| Gate 4 NEXUS-LEARN-001 | Exact-pin offline provenance [49954387614](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49954387614) pending; 117 fresh matched evaluations not authorized, gate BLOCKED. |
+| Gate 4 NEXUS-DG-001 | Ten actual PG tests pass, signed-in fifth-outcome [49952628529](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49952628529) pending; full matched-baseline acceptance not established. |
+| Gate 4 code health | Full sharded backend [49954213657](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49954213657), provider-free signed socket Voice [49954213620](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49954213620), offline Front regression/build [49954213473](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49954213473); pending. |
+| Independent reviewer / owner acceptance | Independent disposition requested but not obtained. Owner reconfirmed no model spend, not a scope waiver. |
+
+Independent M1 certification remains HOLD under the controlling requirements. No S1 pin change, paid model call, managed migration, release or protected branch change.
