@@ -1,0 +1,64 @@
+name: M1 shared candidate web regression and build
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-web-code-health.yml']
+permissions:
+  contents: read
+concurrency:
+  group: m1-web-code-health
+  cancel-in-progress: false
+env:
+  M1_CANDIDATE: ${{ github.sha }}
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          persist-credentials: false
+      - name: Register exact event commit and tree
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/development"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "M1_TREE=$(git rev-parse HEAD^{tree})" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install locked packages on the pinned product
+        id: install
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          pnpm --dir apps/web install --frozen-lockfile
+      - name: Run existing Front regression and source guards
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" CI=true NODE_ENV=test bash -ec "$4"' _ "$(id -un)" "$HOME" "$PATH" '
+            pnpm --dir apps/web test
+            node scripts/check-chat-surface-drift.mjs
+            node scripts/check-user-facing-status-leak.mjs
+            node scripts/check-intelligence-customer-surface.mjs
+            node scripts/cognitive-regression-suite.mjs
+          '
+      - name: Lint, typecheck and build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder-anon-key FASTAPI_BASE_URL=http://127.0.0.1:8000 bash -ec "$4"' _ "$(id -un)" "$HOME" "$PATH" '
+            pnpm --dir apps/web lint
+            pnpm --dir apps/web typecheck
+            pnpm --dir apps/web build
+          '
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+          FASTAPI_BASE_URL: http://127.0.0.1:8000

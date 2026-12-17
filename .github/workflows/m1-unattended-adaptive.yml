@@ -2,7 +2,7 @@ name: M1 registered signed-in journeys and unattended adaptive evidence
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-unattended-adaptive.yml', 'scripts/ci/m1-unattended/**', 'scripts/ci/m1-isolated-registered.sh', 'scripts/ci/m1-isolated-evidence.py', 'scripts/ci/test_m1_isolated_evidence.py', 'docs/delivery/integration-m1-objective-journey/**', 'scripts/ci/m1-targeted-crm/**', 'backend/app/routers/goals.py', 'backend/app/routers/plays.py', 'backend/app/services/objective_in_run_confirmation.py', 'backend/app/services/objective_capability_composer.py', 'backend/app/services/objective_verified_pace.py', 'supabase/migrations/**']
+    paths: ['.github/workflows/m1-unattended-adaptive.yml', 'scripts/ci/m1-unattended/**', 'scripts/ci/m1-isolated-registered.sh', 'scripts/ci/m1-isolated-evidence.py', 'scripts/ci/test_m1_isolated_evidence.py', 'docs/delivery/integration-m1-objective-journey/**', 'scripts/ci/m1-targeted-crm/**', 'backend/app/services/tool_service.py', 'backend/app/routers/goals.py', 'backend/app/routers/plays.py', 'backend/app/services/objective_in_run_confirmation.py', 'backend/app/services/objective_capability_composer.py', 'backend/app/services/objective_verified_pace.py', 'supabase/migrations/**']
 permissions:
   contents: read
 concurrency:
@@ -55,6 +55,7 @@ jobs:
           version: v28.5.1
           set-host: true
       - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_observe.py'
+      - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_safety.py'
       - run: bash scripts/ci/m1-unattended/run.sh
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

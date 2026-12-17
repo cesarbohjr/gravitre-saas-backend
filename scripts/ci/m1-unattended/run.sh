@@ -121,6 +121,7 @@ for file in fixture_nexus_attestor_transport.py m1_fixture_review_entry.py m1_fi
     install -m 644 "$helper/$file" "$fixdir/$file"
 done
 install -m 644 "$work/scripts/ci/m1-unattended/observe.py" "$fixdir/m1_unattended_observe.py"
+install -m 644 "$work/scripts/ci/m1-unattended/safety.py" "$fixdir/m1_unattended_safety.py"
 install -m 644 "$work/scripts/ci/m1-unattended/diagnostic.py" "$fixdir/m1_settlement_diagnostic.py"
 # Supply immutable source identity to the driver without copying Git credentials/config.
 git -C "$scratch/src" init -q

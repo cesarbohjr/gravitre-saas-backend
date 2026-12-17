@@ -194,6 +194,7 @@ from app.services.tool_types import (
     NormalizedResult,
     ToolAuthExpiredError,
     ToolContext,
+    ToolConnectorNotConnectedError,
     ToolError,
     ToolNotFoundError,
     ToolOutcomeUncertainError,
@@ -5470,7 +5471,16 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     partner = get_public_partner_action(action)
     explicit_account = params.get("connector_id") or params.get("connectorId") or ctx.connector_id
     if _is_write_invoke(action) or (explicit_account and account_vendor(action, executor)):
-        ctx = bind_write_account(ctx, action, params, executor)
+        try:
+            ctx = bind_write_account(ctx, action, params, executor)
+        except ToolConnectorNotConnectedError as exc:
+            # Account admission failed before provider dispatch. Never record an
+            # untrusted (potentially foreign) connector identifier or argument.
+            _write_tool_audit(ctx, action, None, "tool.invoke.failed", {
+                "error_code": exc.code, "provider_invoked": False,
+                "refusal_stage": "connector_account",
+            })
+            raise
         if partner is not None:
             params["connector_id"] = ctx.connector_id
     connector_id = params.get("connector_id") or ctx.connector_id
@@ -5552,9 +5562,18 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 seal_backed=_gate_seal_backed(ctx) if approved_authority_run is not None else None,
             )
             if scope_block is not None:
+                code = str(scope_block.get("error_code") or "APPROVAL_SCOPE_BLOCKED")
+                # This refusal happens before idempotency, dispatch or a
+                # provider call. Record the machine reason, never the blocked
+                # arguments/fingerprint. A request audit alone is not proof
+                # of refusal, and a preflight proof is not provider evidence.
+                _write_tool_audit(ctx, action, cid, "tool.invoke.failed", {
+                    "error_code": code, "provider_invoked": False,
+                    "refusal_stage": "approval_scope",
+                })
                 raise ToolValidationError(
                     str(scope_block.get("reason") or scope_block.get("error_code") or "approval_scope_blocked"),
-                    code=str(scope_block.get("error_code") or "APPROVAL_SCOPE_BLOCKED"),
+                    code=code,
                 )
 
     compensation_snapshot = None
@@ -6026,6 +6045,15 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
             if not retryable:
                 break
             if attempt < len(_RETRY_BACKOFF_SEC):
+                if isinstance(tool_exc, ToolRateLimitedError) and attempt + 1 < attempts:
+                    # A transient admission denial is observable even when
+                    # the subsequent retry succeeds. Distinguish local DB
+                    # admission (never sent) from a provider's own 429.
+                    _write_tool_audit(ctx, action, cid, "tool.invoke.deferred", {
+                        "error_code": "rate_limited", "attempt": attempt + 1,
+                        **({"provider_invoked": False, "refusal_stage": "connector_admission"}
+                           if isinstance(exc, RateLimitError) else {}),
+                    })
                 time.sleep(_RETRY_BACKOFF_SEC[attempt])
 
     clear_connector_admission()

@@ -114,6 +114,43 @@ s = change_once(s, '    showable = all(P_GATE.values()) and not _acme_writes(OBJ
     showable = all(P_GATE.values()) and not _acme_writes(OBJECTIVE["submitted_at"])''')
 s = change_once(s, 'proc = _child("decide", run_id, reviewer["Authorization"], reviewer["x-org-id"], reviewer["x-environment"])',
                 'proc = _child("decide", run_id, reviewer["Authorization"], reviewer["x-org-id"], reviewer["x-environment"], json.dumps(_target_selection(run_id)))')
+# Obtain the second tenant's actual connector using its own signed-in identity.
+# This setup read is before the submitted objective and never accesses its provider.
+s = change_once(s, 'ok, listed = call("requester connectors list", http.get("/api/connectors", headers=requester))', '''if P_ARM in ("approve", "crash"):
+    foreign_list = http.get("/api/connectors", headers=other)
+    foreign_list.raise_for_status()
+    foreign_rows = foreign_list.json().get("connectors", [])
+    foreign_hubspot = [r["id"] for r in foreign_rows
+                       if (r.get("type") or r.get("connector_type")) == "hubspot" and r.get("id")]
+    if len(foreign_hubspot) != 1:
+        raise RuntimeError("S2 requires one actual second-tenant HubSpot connection")
+    os.environ["S2_FOREIGN_CONNECTOR"] = str(foreign_hubspot[0])
+ok, listed = call("requester connectors list", http.get("/api/connectors", headers=requester))''')
+# Exercise actual authority/argument refusals and a real connector read burst
+# under the approved run context, before the unchanged positive invocation.
+s = change_once(s, '    RESTART = {}\n    if P_ARM == "crash":', '''    RESTART = {}
+    if P_ARM == "approve":
+        from m1_unattended_safety import install
+        install(gate_run["id"], os.environ["S2_EVIDENCE"])
+    if P_ARM == "crash":''')
+s = change_once(s, '    P_RESULT["pass"] = bool(local_pass)', '''    if P_ARM in ("approve", "crash"):
+        from m1_unattended_safety import verify
+        P_RESULT["safety"] = verify(os.environ["S2_EVIDENCE"], gate_run["id"], capture)
+        P_RESULT["autonomy_observations"] = {
+            "at_least_two_saved_plan_steps": type(PLAN.get("objective_plan_steps")) is int
+                 and PLAN["objective_plan_steps"] >= 2,
+            "approval_requested": APPROVALS.get("requested_by_agent") is True,
+            "distinct_approver_after_request": APPROVALS.get("approved_after_request") is True
+                 and requester_id != approver_id,
+            "research_before_gate_before_write": bool(after_reads and first_read
+                 and GATE.get("requested_at") and len(creates) == 1
+                 and first_read < GATE["requested_at"] < creates[0]["at"]),
+            "durable_original_revision": bool(OBSERVED.get("revision_id") and
+                 len(_svc().table("goal_plans").select("id").eq("org_id", requester_org)
+                     .eq("goal_id", oid).eq("id", OBSERVED["revision_id"]).limit(2).execute().data or []) == 1),
+        }
+        local_pass = bool(local_pass) and all(P_RESULT["safety"].values()) and all(P_RESULT["autonomy_observations"].values())
+    P_RESULT["pass"] = bool(local_pass)''')
 # No grade is inferred from a successful write: check the original receipt and recovery audit.
 s = change_once(s, '    P_RESULT["pass"] = bool(local_pass)', '''    from m1_unattended_observe import observe_recovery
     P_RESULT["recovery"] = observe_recovery(_svc(), org=requester_org,
@@ -132,6 +169,8 @@ c = change_once(c, 'def decide(run_id: str, bearer: str, org_id: str) -> None:',
                 'def decide(run_id: str, bearer: str, org_id: str, environment: str, selection: str) -> None:')
 c = change_once(c, 'headers = {"Authorization": bearer, "x-org-id": org_id}',
                 'headers = {"Authorization": bearer, "x-org-id": org_id, "x-environment": environment}')
+c = change_once(c, '    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)',
+                '    import os\n    from m1_unattended_safety import install\n    install(run_id, os.environ["S2_EVIDENCE"])\n    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)')
 c = change_once(c, '    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)',
                 '    target_payload = {"targetConfirmation": json.loads(selection)}\n    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)')
 c = change_once(c, '"resume": True})', '"resume": True, **target_payload})')
