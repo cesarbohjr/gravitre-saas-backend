@@ -2159,6 +2159,14 @@ def replan_due_objectives(
             revision_id = _revision_id(plan)
             if not revision_id or _holds_confirmed_inputs(plan):
                 continue
+            # For the qualified unattended targetless path, settlement must
+            # win the same successor fence before any scheduled strategy change.
+            # No authority or measurement is inferred while the gate is pending.
+            from app.services.objective_in_run_confirmation import target_settlement_required, settle_confirmed_target
+
+            if target_settlement_required(settings, goal_org, environment_name, current):
+                replanned += int(settle_confirmed_target(client, settings, goal_org, environment_name, current, now=now))
+                continue
             impact = plan.get("estimated_impact") or {}
             try:
                 planned_at = datetime.fromisoformat(str(impact.get("planned_at") or "").replace("Z", "+00:00"))

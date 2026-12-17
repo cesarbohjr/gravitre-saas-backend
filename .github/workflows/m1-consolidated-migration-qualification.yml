@@ -1,7 +1,7 @@
 name: M1 consolidated disposable migration replay
 on:
   push:
-    branches: [checkpoint/m1-development-reconciliation-20261216]
+    branches: [checkpoint/m1-development-reconciliation-20261216, checkpoint/m1-revenue-census-20261216]
     paths: ['.github/workflows/m1-consolidated-migration-qualification.yml']
   workflow_dispatch:
 permissions:
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   replay:
-    if: github.ref == 'refs/heads/checkpoint/m1-development-reconciliation-20261216'
+    if: github.ref == 'refs/heads/checkpoint/m1-development-reconciliation-20261216' || github.ref == 'refs/heads/checkpoint/m1-revenue-census-20261216'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

@@ -159,6 +159,7 @@ class ApproveRejectRequest(BaseModel):
 class ResumeGraphRunRequest(BaseModel):
     decision: str = Field(..., description="approved or rejected")
     comment: str | None = Field(default=None)
+    target_confirmation: dict[str, str] | None = Field(default=None, alias="targetConfirmation")
 
 
 class ApprovalBatchItemDecision(BaseModel):
@@ -173,6 +174,7 @@ class ApprovalBatchItemDecision(BaseModel):
 class ApprovalBatchDecideRequest(BaseModel):
     decisions: list[ApprovalBatchItemDecision] = Field(default_factory=list)
     resume: bool = Field(default=True, description="Resume run after all items decided")
+    target_confirmation: dict[str, str] | None = Field(default=None, alias="targetConfirmation")
 
 
 class ScheduleCreateRequest(BaseModel):
@@ -3395,6 +3397,7 @@ def resume_graph_run(
             client=client,
             environment_name=environment_name,
             comment=body.comment,
+            **({"target_confirmation": body.target_confirmation} if body.target_confirmation is not None else {}),
         )
     except GraphValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -3555,6 +3558,7 @@ def decide_run_approval_batch(
             batch_id=str(batch["id"]),
             client=client,
             environment_name=environment_name,
+            **({"target_confirmation": body.target_confirmation} if body.target_confirmation is not None else {}),
         )
     except GraphValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

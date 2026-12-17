@@ -2623,6 +2623,7 @@ export interface RunCompensationSummary {
 export interface ResumeGraphRunRequest {
   decision: "approved" | "rejected"
   comment?: string | null
+  targetConfirmation?: { gateId: string; evidenceFingerprint: string }
 }
 
 export interface ApprovalBatchItemView {
@@ -2652,6 +2653,7 @@ export interface ApprovalBatchDecideRequest {
     routeToNodeId?: string | null
   }>
   resume?: boolean
+  targetConfirmation?: { gateId: string; evidenceFingerprint: string }
 }
 
 // Agent swarm (STA-119)

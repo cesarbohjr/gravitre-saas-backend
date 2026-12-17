@@ -2,7 +2,7 @@ name: M1 isolated research and execution qualification
 
 on:
   push:
-    branches: [checkpoint/m1-development-reconciliation-20261216]
+    branches: [checkpoint/m1-development-reconciliation-20261216, checkpoint/m1-revenue-census-20261216]
     paths: ['.github/workflows/m1-isolated-research-qualification.yml']
   workflow_dispatch:
 
@@ -53,7 +53,7 @@ jobs:
           sudo unshare --net -- bash -c '
             set -euo pipefail
             ip link set lo up
-            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3"               APP_ENV=test SUPABASE_URL=http://127.0.0.1:54321               SUPABASE_ANON_KEY=fixture-anon SUPABASE_SERVICE_ROLE_KEY=fixture-service               SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled               PYTHONPATH=.               "$4" -m pytest -q -rs --junitxml=qualification-evidence/junit.xml               tests/db/test_objective_research_confirmation_pg.py               tests/db/test_objective_research_refresh_lifecycle_pg.py               tests/db/test_objective_research_intervention_pg.py               tests/db/test_objective_revision_successor_fence_pg.py               tests/db/test_objective_continuation_scope_pg.py               tests/db/test_continuing_objective_save_pg.py               tests/db/test_objective_revision_handoff_pg.py               tests/db/test_goal_environment_handoff_pg.py               tests/db/test_objective_atomic_claim_pg.py               tests/db/test_objective_receipt_outcome_pg.py               tests/db/test_objective_actioned_observed_recommendation_pg.py               tests/db/test_write_receipt_verified_create_pg.py               tests/db/test_write_recovery_leases_pg.py               tests/db/test_receipt_finalization_restart_pg.py               tests/db/test_enterprise_scheduler_pool_pg.py               tests/services/test_objective_execution_scope.py               tests/services/test_objective_execute_refusals.py               tests/services/test_objective_scheduled_replan_reconciliation.py               tests/services/test_m1_dated_receipt_pace.py               tests/services/test_objective_performance_intelligence.py               tests/services/test_objective_governed_research.py               tests/services/test_objective_research_evidence.py               tests/services/test_objective_multi_source_research.py               tests/services/test_objective_research_confirmation.py               tests/services/test_objective_research_lifecycle.py               tests/services/test_objective_research_intervention_policy.py
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3"               APP_ENV=test SUPABASE_URL=http://127.0.0.1:54321               SUPABASE_ANON_KEY=fixture-anon SUPABASE_SERVICE_ROLE_KEY=fixture-service               SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled               PYTHONPATH=.               "$4" -m pytest -q -rs --junitxml=qualification-evidence/junit.xml               tests/db/test_objective_research_confirmation_pg.py               tests/db/test_objective_in_run_target_pg.py               tests/services/test_objective_approved_research.py               tests/workflows/test_gate_review_contract.py               tests/db/test_objective_research_refresh_lifecycle_pg.py               tests/db/test_objective_research_intervention_pg.py               tests/db/test_objective_revision_successor_fence_pg.py               tests/db/test_objective_continuation_scope_pg.py               tests/db/test_continuing_objective_save_pg.py               tests/db/test_objective_revision_handoff_pg.py               tests/db/test_goal_environment_handoff_pg.py               tests/db/test_objective_atomic_claim_pg.py               tests/db/test_objective_receipt_outcome_pg.py               tests/db/test_objective_actioned_observed_recommendation_pg.py               tests/db/test_write_receipt_verified_create_pg.py               tests/db/test_write_recovery_leases_pg.py               tests/db/test_receipt_finalization_restart_pg.py               tests/db/test_enterprise_scheduler_pool_pg.py               tests/services/test_objective_execution_scope.py               tests/services/test_objective_execute_refusals.py               tests/services/test_objective_scheduled_replan_reconciliation.py               tests/services/test_m1_dated_receipt_pace.py               tests/services/test_objective_performance_intelligence.py               tests/services/test_objective_governed_research.py               tests/services/test_objective_research_evidence.py               tests/services/test_objective_multi_source_research.py               tests/services/test_objective_research_confirmation.py               tests/services/test_objective_research_lifecycle.py               tests/services/test_objective_research_intervention_policy.py
           ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
           python - <<'PY'
           from xml.etree import ElementTree
@@ -70,3 +70,24 @@ jobs:
           name: m1-isolated-research-qualification
           path: backend/qualification-evidence
           if-no-files-found: warn
+
+  target-front:
+    if: github.ref == 'refs/heads/checkpoint/m1-revenue-census-20261216'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run __tests__/lib/in-run-target-confirmation.test.ts __tests__/lib/run-detail-approval-scope.test.ts __tests__/runs/proposed-writes-exact.test.tsx
+      - run: pnpm typecheck
