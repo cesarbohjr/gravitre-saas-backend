@@ -18,7 +18,7 @@ expected=("exact_original_sentence","separate_signed_in_approver","original_obje
  "zero_cross_tenant","proxy_egress_verified_zero")
 common=("capped_full_census_observed","actual_filtered_provider_search","independent_won_source_reads")
 if mode=="explicit":
-    expected=expected+common+("filtered_cohort_rechecked",)
+    expected=expected+common+("filtered_cohort_rechecked","front_confirm_control_matches_core","confirmed_numeric_status_converges","front_continuation_control_matches_core")
 elif mode=="missing":
     expected=common+("exact_original_sentence","separate_signed_in_approver","original_objective_created",
         "missing_currency_refused","draft_not_authorized","missing_currency_no_dispatch",

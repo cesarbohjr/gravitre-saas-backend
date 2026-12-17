@@ -20,10 +20,10 @@ jobs:
     env:
       UNATTENDED_ARM: approve
       REVENUE_CURRENCY_MODE: ${{ matrix.currency }}
-      M1_CANDIDATE: ef4e9badf1996ac011c5a0000f36c6cb9e67b222
-      M1_TREE: bb6df2554a91f99728c2db41dbdd66be339ec707
+      M1_CANDIDATE: acfbb596dd11c190971b1f82cf475461eff4469d
+      M1_TREE: eb1be174764f3608cf8d3f8d4a7c89ca217f0ecc
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
-      S2_BOOTSTRAP: ef4e9badf1996ac011c5a0000f36c6cb9e67b222
+      S2_BOOTSTRAP: acfbb596dd11c190971b1f82cf475461eff4469d
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

@@ -38,7 +38,7 @@ def exercise(*,http,requester,approver,other,org,workspace,owner,approver_id,con
         body=r.json() if r.headers.get("content-type","").startswith("application/json") else {}
         if r.status_code == 409 and isinstance(body, dict):
             detail = body.get("detail")
-            if isinstance(detail, str) and detail in {"target_evidence_changed", "target_window_or_currency_changed", "target_not_exactly_representable", "confirmed_strategy_unavailable", "research_confirmation_conflict", "research_confirmation_scope_changed", "research_revision_changed", "research_objective_not_draft", "research_confirmation_incompatible_lineage"}:
+            if isinstance(detail, str) and detail in {"target_evidence_changed", "target_recheck_evidence_changed", "target_recheck_unavailable", "target_recheck_source_research_deadline_exceeded", "target_recheck_source_record_read_failed", "target_recheck_source_census_incomplete", "target_recheck_research_scope_changed", "target_recheck_filtered_census_changed", "target_recheck_filtered_census_record_changed", "target_recheck_currency_or_amount_unverified", "target_recheck_record_measurement_unverified", "target_recheck_governed_source_read_unavailable", "target_window_or_currency_changed", "target_not_exactly_representable", "confirmed_strategy_unavailable", "research_confirmation_conflict", "research_confirmation_scope_changed", "research_revision_changed", "research_objective_not_draft", "research_confirmation_incompatible_lineage"}:
                 diagnostics.setdefault("confirmation_refusals", {})[label] = detail
         return r.status_code, body if isinstance(body,dict) else {}
     def required(name,value):
@@ -102,7 +102,23 @@ def exercise(*,http,requester,approver,other,org,workspace,owner,approver_id,con
         payload={"revisionId":draft_rev,"evidenceFingerprint":fp,"confirmed":True,"definitionConfirmed":True}
         status,_=call("stale_evidence_refused",path,payload|{"evidenceFingerprint":"0"*64})
         required("wrong_fingerprint_no_revision",status==409 and len(plans(oid))==1 and goal(oid)==draft)
+        def front_control(kind, revision):
+            read=http.get(f"/api/goals/objectives/{oid}/progress",headers=requester)
+            diagnostics["http"]["front_"+kind]=read.status_code
+            control=(read.json().get("researchControl") or {}) if read.is_success else {}
+            tgt=control.get("target") or {}
+            return (control.get("kind")==kind and control.get("revisionId")==revision
+                and control.get("objectiveId")==oid and control.get("evidenceFingerprint")==fp
+                and control.get("executionAuthorized") is False and tgt.get("currency")=="USD"
+                and Decimal(str(tgt.get("value",0)))==Decimal(expected["target"]))
+        checks["front_confirm_control_matches_core"]=front_control("confirm_target",draft_rev)
+        before_confirm=len(state.snapshot()["requests"])
         status,confirmed=call("member_confirms_exact_source_target",path,payload)
+        recent=state.snapshot()["requests"][before_confirm:]
+        diagnostics["census_counts"]["confirm_provider_requests"]=len(recent)
+        diagnostics["census_counts"]["confirm_won_reads"]=len({str(rid) for r in recent
+            if r.get("method")=="GET" and r.get("status")==200 and r.get("object_type")=="deals"
+            for rid in r.get("record_ids") or []} & expected["won_ids"])
         receipt=confirmed.get("targetConfirmation") or {}
         rev=confirmed.get("revisionId")
         required("exact_research_confirmation",status==200 and confirmed.get("objectiveId")==oid and rev!=draft_rev
@@ -114,6 +130,8 @@ def exercise(*,http,requester,approver,other,org,workspace,owner,approver_id,con
         required("confirmed_draft_no_dispatch",saved.get("status")=="draft" and "continuation" not in metric
             and metric.get("contract",{}).get("targetConfirmation")==receipt and len(plans(oid))==2 and no_writes()
             and not runs(oid,rev)[0])
+        required("confirmed_numeric_status_converges",metric.get("contract",{}).get("target",{}).get("numericStatus")=="specified" and receipt.get("target",{}).get("numericStatus")=="specified")
+        checks["front_continuation_control_matches_core"]=front_control("enable_continuation",rev)
         path=f"/api/goals/objectives/{oid}/research/continuation"
         opt={"revisionId":rev,"evidenceFingerprint":fp,"confirmed":True,"continuation":"unattended"}
         status,_=call("stale_revision_continuation_refused",path,opt|{"revisionId":draft_rev})
