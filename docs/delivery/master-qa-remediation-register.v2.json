@@ -786,8 +786,8 @@
       "root_cause": "UNVERIFIED",
       "remediation": "Delegate voice turn authority and duplicate-final repair to PR #610 V1/V2; import only certified contracts into QA30",
       "dependencies": [],
-      "regression_candidate": "backend/tests/services/pipecat_voice/test_final_turn_stability.py",
-      "regression_state": "EXPANDED_TARGETED_REGRESSIONS_HOSTED_PENDING",
+      "regression_candidate": "backend/tests/services/pipecat_voice/test_transcript_relay.py",
+      "regression_state": "CURRENT_RELAY_AND_SPECULATION_REGRESSIONS_REGISTERED_HOSTED_PENDING",
       "implementation_state": "PARTIAL_ENGINEERING_IMPLEMENTED_HOSTED_VERIFICATION_PENDING",
       "implemented_commit": null,
       "synthetic_status": "NOT_CERTIFIED",
@@ -847,6 +847,20 @@
         "live_provider_verified": false,
         "physical_device_verified": false,
         "integrated_with_master": false
+      },
+      "development_regression_mapping_20261217": {
+        "base_sha": "0d5bb49d76594825e00dae5bc1facd11bd666ecc",
+        "previous_candidate": "backend/tests/services/pipecat_voice/test_final_turn_stability.py",
+        "previous_state": "EXPANDED_TARGETED_REGRESSIONS_HOSTED_PENDING",
+        "candidate": "backend/tests/services/pipecat_voice/test_transcript_relay.py",
+        "companion_tests": [
+          "backend/tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py",
+          "backend/tests/services/pipecat_voice/test_cognitive_llm_barge_in_and_seed.py",
+          "backend/tests/services/pipecat_voice/test_voice_zero_playback_boundary.py"
+        ],
+        "scope": "Final transcript relay to client; existing tests cover interim/upstream/empty refusal and actual live-pipeline wiring. Companion speculative revision and barge-in cases cover stale work and resumed answer. Physical source-to-device and 300 ms p95 NOT RUN.",
+        "hosted_exact_head_verified": false,
+        "finding_certified": false
       }
     },
     {
@@ -962,8 +976,8 @@
       "root_cause": "UNVERIFIED",
       "remediation": "Build actual caller/consumer graph and classify each as active, inactive or unknown before any retirement",
       "dependencies": [],
-      "regression_candidate": null,
-      "regression_state": "NOT_YET_IMPLEMENTED",
+      "regression_candidate": "backend/tests/scripts/test_pr605_cross_surface_ownership_inventory.py",
+      "regression_state": "EXPANDED_STATIC_SOURCE_CANDIDATE_LOCAL_PASS_HOSTED_PENDING",
       "implementation_state": "PARTIAL_REPAIR_SOURCE_COMMITTED_UNMERGED_NOT_CERTIFIED",
       "implemented_commit": null,
       "synthetic_status": "NOT_CERTIFIED",
@@ -1058,6 +1072,19 @@
           "Active deployed caller traces and RPC client identity",
           "Finding-specific provider, parity, rollback and owner acceptance"
         ]
+      },
+      "development_regression_mapping_20261217": {
+        "base_sha": "0d5bb49d76594825e00dae5bc1facd11bd666ecc",
+        "previous_candidate": null,
+        "previous_state": "NOT_YET_IMPLEMENTED",
+        "candidate": "backend/tests/scripts/test_pr605_cross_surface_ownership_inventory.py",
+        "companion_tests": [
+          "backend/tests/services/test_tool_registry_read_cache_scope.py"
+        ],
+        "scope": "Canonical existing static inventory now covers 22 source candidates including agent, Play, workflow, claim, connector, Canvas, worker and leased recovery; literal RPC identifiers and locations only, computed or invalid unresolved; no actual caller activity or retirement inferred.",
+        "hosted_exact_head_verified": false,
+        "finding_certified": false,
+        "local_cases_passed": 5
       }
     },
     {
@@ -4026,7 +4053,7 @@
       "remediation": "Verify source spans, per-stage attribution, cost measurement, privacy approval before enabling live correlation",
       "dependencies": [],
       "regression_candidate": "backend/tests/services/test_dec009_pipeline_bridge_contract.py",
-      "regression_state": "BRIDGE_SOURCE_CONTRACT_EXACT_HEAD_HOSTED_PASS_ACCEPTANCE_PENDING",
+      "regression_state": "RESTORED_BOUNDED_BRIDGE_REGRESSION_LOCAL_PASS_HOSTED_PENDING",
       "implementation_state": "BOUNDED_SOURCE_CONTRACT_NO_PRODUCTION_CHANGE_ACCEPTANCE_PENDING",
       "implemented_commit": null,
       "synthetic_status": "NOT_CERTIFIED",
@@ -4097,7 +4124,18 @@
         }
       },
       "audit_evidence_class": "SOURCE_CANDIDATE_REQUIRES_RUNTIME_PROOF",
-      "audit_observation": "Original audit and source candidate require caller/runtime evidence; no final root-cause claim."
+      "audit_observation": "Original audit and source candidate require caller/runtime evidence; no final root-cause claim.",
+      "development_regression_mapping_20261217": {
+        "base_sha": "0d5bb49d76594825e00dae5bc1facd11bd666ecc",
+        "previous_candidate": "backend/tests/services/test_dec009_pipeline_bridge_contract.py",
+        "previous_state": "BRIDGE_SOURCE_CONTRACT_EXACT_HEAD_HOSTED_PASS_ACCEPTANCE_PENDING",
+        "candidate": "backend/tests/services/test_dec009_pipeline_bridge_contract.py",
+        "companion_tests": [],
+        "scope": "Actual bridge and canonical latency writer with real speculative scope and isolated recording sinks; shared normalization rejects invalid SQL durations even at writer entry, snapshots all established stages before asynchronous emission, sink failure isolation and error-class-only diagnostics. No new message correlation, paid inference, live provider, or cost certification.",
+        "hosted_exact_head_verified": false,
+        "finding_certified": false,
+        "local_cases_passed": 9
+      }
     },
     {
       "finding_id": "DEC-010",
@@ -4116,8 +4154,8 @@
       "root_cause": "UNVERIFIED",
       "remediation": "PR #610 owns finality, barge-in and PCM; #611 owns source-to-device evidence integration",
       "dependencies": [],
-      "regression_candidate": "backend/tests/services/pipecat_voice/test_final_turn_stability.py",
-      "regression_state": "EXPANDED_TARGETED_REGRESSIONS_HOSTED_PENDING",
+      "regression_candidate": "backend/tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py",
+      "regression_state": "CURRENT_RELAY_AND_SPECULATION_REGRESSIONS_REGISTERED_HOSTED_PENDING",
       "implementation_state": "PARTIAL_ENGINEERING_IMPLEMENTED_HOSTED_VERIFICATION_PENDING",
       "implemented_commit": null,
       "synthetic_status": "NOT_CERTIFIED",
@@ -4159,6 +4197,20 @@
         "live_provider_verified": false,
         "physical_device_verified": false,
         "integrated_with_master": false
+      },
+      "development_regression_mapping_20261217": {
+        "base_sha": "0d5bb49d76594825e00dae5bc1facd11bd666ecc",
+        "previous_candidate": "backend/tests/services/pipecat_voice/test_final_turn_stability.py",
+        "previous_state": "EXPANDED_TARGETED_REGRESSIONS_HOSTED_PENDING",
+        "candidate": "backend/tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py",
+        "companion_tests": [
+          "backend/tests/services/pipecat_voice/test_transcript_relay.py",
+          "backend/tests/services/pipecat_voice/test_cognitive_llm_barge_in_and_seed.py",
+          "backend/tests/services/pipecat_voice/test_voice_zero_playback_boundary.py"
+        ],
+        "scope": "Canonical speculative version/meaning-change/interruption tests and actual transcript relay cases supersede the absent candidate for bounded offline regression only; no physical threshold or finding closure.",
+        "hosted_exact_head_verified": false,
+        "finding_certified": false
       }
     },
     {

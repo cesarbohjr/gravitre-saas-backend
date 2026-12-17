@@ -43,3 +43,37 @@ def test_registered_target_paths_exist_and_retirement_stays_uncertified():
     assert all(report["critical_source_assertions"].values())
     assert report["retirement_certified"] is False
     assert report["unknowns"]
+
+
+def test_literal_rpc_identifiers_only_and_unknown_calls_remain_unresolved():
+    result = inventory.inspect_text(
+        "backend/app/services/fixture.py",
+        "client.rpc('claim_objective_run', {'payload': 'private-data-do-not-export'})\n"
+        "client.rpc(fn='settle_leased_write_recovery', params={'customer': 'customer-do-not-export'})\n"
+        "client.rpc(dynamic_name, {})\n"
+        "client.rpc('not a function secret-value', {})\n"
+        "client.rpc('secret_token', {})\n"
+        "client.rpc('stage_durable_core_handoff', fn=other)\n"
+    )
+    assert result["literal_rpc_candidates"] == [
+        {"line": 1, "name": "claim_objective_run"},
+        {"line": 2, "name": "settle_leased_write_recovery"},
+    ]
+    assert [r["line"] for r in result["unresolved_rpc_candidates"]] == [3, 4, 5, 6]
+    for value in ("private-data-do-not-export", "customer-do-not-export", "secret-value", "secret_token", "dynamic_name"):
+        assert value not in repr(result)
+
+
+def test_agent_play_workflow_worker_and_recovery_candidates_have_source_paths():
+    result = inventory.collect()
+    required = {
+        "agent_intelligence", "agent_job_ingress", "play_ingress", "workflow_ingress",
+        "objective_approval_claim", "canvas_write_authority", "canonical_connector_dispatch",
+        "canonical_connector_discovery", "workflow_step_dispatch", "workflow_worker",
+        "stale_run_recovery", "leased_write_recovery",
+    }
+    assert required <= set(inventory.TARGETS)
+    assert required <= {r["candidate_owner"] for r in result["source_files"]}
+    assert all(result["critical_source_assertions"].values())
+    assert result["retirement_certified"] is False
+    assert result["unknowns"]

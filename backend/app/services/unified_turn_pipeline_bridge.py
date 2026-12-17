@@ -29,6 +29,22 @@ CLASSICAL_PIPELINE_STAGES: tuple[str, ...] = (
 )
 
 
+def _pipeline_stage_rows(breakdown: dict[str, Any]) -> tuple[tuple[str, int], ...]:
+    """Select only the established stages and values representable by the sink.
+
+    bool is an int subclass; NaN and infinity are floats. None of them is a
+    measured duration. Comparisons also reject integers outside the SQL range.
+    """
+    from app.services.latency_tracking import normalize_pipeline_duration_ms
+
+    rows: list[tuple[str, int]] = []
+    for key, stage in (*UNIFIED_TURN_PIPELINE_STAGES, ("wall_to_first_token_ms", "unified_wall_ttft")):
+        duration = normalize_pipeline_duration_ms(breakdown.get(key))
+        if duration is not None:
+            rows.append((stage, duration))
+    return tuple(rows)
+
+
 def bridge_unified_turn_breakdown_to_pipeline(
     settings: Any,
     *,
@@ -42,44 +58,34 @@ def bridge_unified_turn_breakdown_to_pipeline(
     if not org_id or not breakdown:
         return
 
+    # Snapshot the whitelisted stage values before scheduling. The mutable
+    # producer breakdown may be updated/reused while the task is awaiting I/O.
+    rows = _pipeline_stage_rows(breakdown)
+    if not rows:
+        return
+
     from app.services.latency_tracking import log_pipeline_latency
 
     async def _emit() -> None:
-        for bd_key, stage_name in UNIFIED_TURN_PIPELINE_STAGES:
-            raw = breakdown.get(bd_key)
-            if not isinstance(raw, (int, float)) or raw < 0:
-                continue
+        for stage_name, duration_ms in rows:
             try:
                 await log_pipeline_latency(
                     settings,
                     org_id=org_id,
                     stage_name=stage_name,
-                    duration_ms=int(raw),
+                    duration_ms=duration_ms,
                     message_id=message_id,
                     model_used=model_used,
                     client=client,
                 )
             except Exception as exc:  # noqa: BLE001
+                # A sink exception may include a request or database payload.
+                # Stage and error class are sufficient for this diagnostic.
                 logger.debug(
-                    "unified_turn_pipeline_bridge_failed stage=%s error=%s",
+                    "unified_turn_pipeline_bridge_failed stage=%s error_type=%s",
                     stage_name,
-                    exc,
+                    type(exc).__name__,
                 )
-
-        wall = breakdown.get("wall_to_first_token_ms")
-        if isinstance(wall, (int, float)) and wall >= 0:
-            try:
-                await log_pipeline_latency(
-                    settings,
-                    org_id=org_id,
-                    stage_name="unified_wall_ttft",
-                    duration_ms=int(wall),
-                    message_id=message_id,
-                    model_used=model_used,
-                    client=client,
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("unified_turn_pipeline_bridge_wall_failed error=%s", exc)
 
     try:
         loop = asyncio.get_running_loop()

@@ -17,6 +17,18 @@ logger = get_logger(__name__)
 P = ParamSpec("P")
 T = TypeVar("T")
 
+# ai_pipeline_latency.duration_ms is a PostgreSQL integer (nonnegative).
+_MAX_DURATION_MS = (1 << 31) - 1
+
+
+def normalize_pipeline_duration_ms(value: Any) -> int | None:
+    """Only measured, finite nonnegative durations representable by the sink."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not 0 <= value <= _MAX_DURATION_MS:
+        return None
+    return int(value)
+
 
 async def log_pipeline_latency(
     settings: Any,
@@ -31,8 +43,10 @@ async def log_pipeline_latency(
     estimated_cost_usd: float | None = None,
     client: Any | None = None,
 ) -> None:
-    if duration_ms < 0:
+    normalized_duration = normalize_pipeline_duration_ms(duration_ms)
+    if normalized_duration is None:
         return
+    duration_ms = normalized_duration
     from app.services.speculative_execution import current_scope
 
     scope = current_scope()
@@ -73,10 +87,10 @@ async def log_pipeline_latency(
         db.table("ai_pipeline_latency").insert(row).execute()
     except Exception as exc:  # noqa: BLE001
         logger.debug(
-            "ai_pipeline_latency insert skipped org_id=%s stage=%s error=%s",
+            "ai_pipeline_latency insert skipped org_id=%s stage=%s error_type=%s",
             org_id,
             stage_name,
-            exc,
+            type(exc).__name__,
         )
         return
 
@@ -99,7 +113,7 @@ async def log_pipeline_latency(
             get_clickhouse_service().insert_events("gravitre.pipeline_events", [ch_row])
         )
     except Exception as exc:  # noqa: BLE001
-        logger.debug("clickhouse_pipeline_event_skipped org_id=%s error=%s", org_id, exc)
+        logger.debug("clickhouse_pipeline_event_skipped org_id=%s error_type=%s", org_id, type(exc).__name__)
 
 
 def latency_stage(stage_name: str) -> Callable[[Callable[P, Awaitable[T]]], Callable[P, Awaitable[T]]]:

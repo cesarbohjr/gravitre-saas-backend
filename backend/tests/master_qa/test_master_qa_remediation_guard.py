@@ -125,3 +125,13 @@ def test_regression_file_presence_is_not_test_execution_or_closure(data):
     assert r["finding_id"] not in outcome["missing_regression_candidates"]
     assert outcome["regression_candidate_file_count"] + len(outcome["missing_regression_candidates"]) == 43
     assert outcome["closure_count"] == 0
+
+
+def test_reconciled_development_candidates_remain_present(data):
+    original, ledger = data
+    outcome = evaluate(ROOT, original=original, register=ledger)
+    assert {"ECO-004", "ECO-006", "DEC-009", "DEC-010"}.isdisjoint(
+        outcome["missing_regression_candidates"]
+    )
+    assert outcome["closure_count"] == 0
+    assert not outcome["release_authorized"]

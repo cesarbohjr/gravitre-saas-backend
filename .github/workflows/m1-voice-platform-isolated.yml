@@ -2,7 +2,7 @@ name: M1 Voice platform readback isolation
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-voice-platform-isolated.yml', 'backend/tests/services/pipecat_voice/test_phase1_perception.py', 'backend/tests/services/test_no_employee_sentiment.py']
+    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-voice-platform-isolated.yml', 'backend/tests/services/pipecat_voice/test_phase1_perception.py', 'backend/tests/services/test_no_employee_sentiment.py', 'backend/tests/services/pipecat_voice/test_transcript_relay.py', 'backend/tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py', 'backend/tests/services/pipecat_voice/test_cognitive_llm_barge_in_and_seed.py', 'backend/tests/services/pipecat_voice/test_voice_zero_playback_boundary.py']
 permissions:
   contents: read
 concurrency:
@@ -59,7 +59,11 @@ jobs:
             tests/services/pipecat_voice/test_phase3_provider_commit_gate.py \
             tests/services/pipecat_voice/test_dialogue_library.py \
             tests/services/pipecat_voice/test_phase1_perception.py \
-            tests/services/test_no_employee_sentiment.py
+            tests/services/test_no_employee_sentiment.py \
+            tests/services/pipecat_voice/test_transcript_relay.py \
+            tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py \
+            tests/services/pipecat_voice/test_cognitive_llm_barge_in_and_seed.py \
+            tests/services/pipecat_voice/test_voice_zero_playback_boundary.py
           python - "$RUNNER_TEMP/voice-junit.xml" "$RUNNER_TEMP/voice-result.json" <<'PY'
           import json, os, sys, xml.etree.ElementTree as ET
           root=ET.parse(sys.argv[1]).getroot()
@@ -73,6 +77,12 @@ jobs:
               'test_cognitive_llm_speaks_the_governed_line_for_a_goal_read',
               'test_pending_approval_is_recovered_as_pending_not_announced',
               'test_cancelled_turn_still_blocks_write_after_conversation_marker_clears',
+              'test_final_transcription_is_mirrored_to_client',
+              'test_interim_transcription_is_not_relayed',
+              'test_confirmed_turn_cancels_a_non_adoptable_run_immediately',
+              'test_strict_rejection_records_the_delta',
+              'test_turn_after_a_barge_in_is_answered',
+              'test_zero_played_is_never_audible_even_with_a_short_timed_word',
           }
           assert required.issubset({c.get('name') for c in cases})
           with open(sys.argv[2],'w') as f:
