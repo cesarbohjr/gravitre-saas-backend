@@ -19,7 +19,7 @@ CONTRACT = {"metricKey": "won_revenue", "unit": "currency", "direction": "increa
 
 
 class AdapterTests(unittest.TestCase):
-    def run_probe(self, *, read_failure=False, role_revoked=False, wrong_account=False, truncated=False, capped=False, defect=None, seconds_per_read=0):
+    def run_probe(self, *, read_failure=False, role_revoked=False, wrong_account=False, truncated=False, capped=False, defect=None, seconds_per_read=0, cohort_size=2):
         settings = NS(app_env="test", supabase_url="http://127.0.0.1:54321",
                       objective_source_research_qualification_enabled=True,
                       objective_source_research_org_id=ORG, objective_source_research_environment_id=WORKSPACE)
@@ -59,8 +59,9 @@ class AdapterTests(unittest.TestCase):
                 else:
                     self.assertEqual([f["operator"] for f in groups[0]["filters"]], ["EQ", "GTE", "LT"])
                     self.assertEqual(groups[0]["filters"][1]["value"], str(int(datetime(2026,10,15,tzinfo=timezone.utc).timestamp()*1000)))
-                    records = [{"id": "1", "properties": {"hs_is_closed_won": "true", "closedate": "2026-11-01"}},
-                               {"id": "2", "properties": {"hs_is_closed_won": "true", "closedate": "2026-12-01"}}]
+                    records = [{"id": str(i), "properties": {"hs_is_closed_won": "true",
+                                "closedate": "2026-11-01" if i % 2 else "2026-12-01"}}
+                               for i in range(1, cohort_size + 1)]
                     if defect == "foreign_date": records[1]["properties"]["closedate"] = "2027-01-01"
                     if defect == "wrong_marker": records[1]["properties"]["hs_is_closed_won"] = "false"
                     if defect == "duplicate": records[1]["id"] = "1"
@@ -75,7 +76,7 @@ class AdapterTests(unittest.TestCase):
             else:
                 rid = params["deal_id"]
                 data = {"evidence": {"system": "hubspot", "record_type": "deal", "record_id": rid,
-                                     "stage_outcome": "won", "closedate": "2026-11-01" if rid == "1" else (
+                                     "stage_outcome": "won", "closedate": "2026-11-01" if int(rid) % 2 else (
                                          "2026-12-02" if defect == "changed_date" else "2026-12-01")}}
             return NS(data=data, success=not (read_failure and action.endswith(".get")), connector_id=CONNECTOR)
         def source(client, org, *, connector_id, record_type, data):
@@ -83,7 +84,7 @@ class AdapterTests(unittest.TestCase):
                     "account": "different" if wrong_account else "account",
                     "record_id": data["evidence"]["record_id"]}
         def decision(contribution, record, direction):
-            first = record["current"]["evidence"]["record_id"] == "1"
+            first = int(record["current"]["evidence"]["record_id"]) % 2 == 1
             return NS(decision="success", effective_date="2026-11-01" if first else ("2026-12-02" if defect == "changed_date" else "2026-12-01"),
                       value=100 if first else 50, currency=None if defect == "missing_currency" else "USD")
         modules = {}
@@ -149,13 +150,27 @@ class AdapterTests(unittest.TestCase):
         result, calls = self.run_probe(capped=True, seconds_per_read=2)
         self.assertEqual(result["status"], "proposal")
         self.assertEqual(len(calls), 7)
-        result, calls = self.run_probe(capped=True, seconds_per_read=5)
+        result, calls = self.run_probe(capped=True, seconds_per_read=6)
         self.assertEqual(result["reason"], "source_research_deadline_exceeded")
         self.assertNotIn("target", result)
-        self.assertEqual(len(calls), 5)
+        self.assertEqual(len(calls), 3)
         result, calls = self.run_probe(seconds_per_read=4)
         self.assertEqual(result["reason"], "source_research_deadline_exceeded")
         self.assertEqual(len(calls), 2)
+
+    def test_full_capped_cohort_budget_covers_audited_source_and_stability_reads(self):
+        for count in (10, 20):
+            with self.subTest(count=count):
+                result, calls = self.run_probe(capped=True, cohort_size=count, seconds_per_read=2.4)
+                self.assertEqual(result["status"], "proposal")
+                self.assertEqual(result["target"]["value"], str(count // 2 * 100))
+                self.assertEqual(len(calls), count + 5)
+                self.assertEqual(calls.count("hubspot.deals.search"), 4)
+                self.assertFalse(result["executionAuthorized"])
+        result, calls = self.run_probe(capped=True, cohort_size=20, seconds_per_read=4)
+        self.assertEqual(result["reason"], "source_research_deadline_exceeded")
+        self.assertLess(len(calls), 25)
+        self.assertNotIn("target", result)
 
     def test_missing_currency_is_distinct_from_changed_record_or_transport_failure(self):
         result, _ = self.run_probe(capped=True, defect="missing_currency")

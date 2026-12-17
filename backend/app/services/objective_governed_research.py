@@ -147,11 +147,17 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
         started = monotonic()
         deadline = started + 8
         read_failure = None
+        read_count = 0
         ctx = ToolContext(settings=settings, client=client, org_id=org, actor_id=actor,
                           environment_name=environment, connector_id=cid, connector_timeout_seconds=3)
 
         def read(action, params):
-            nonlocal read_failure
+            nonlocal read_failure, read_count
+            # One capped list, four filtered searches and at most MAX_RECORDS
+            # independent record reads. The deadline never permits extra calls.
+            if read_count >= 1 + 4 + MAX_RECORDS:
+                read_failure = "source_census_call_budget_exceeded"
+                return None
             if monotonic() >= deadline:
                 read_failure = "source_research_deadline_exceeded"
                 return None
@@ -161,6 +167,7 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
             if monotonic() >= deadline:
                 read_failure = "source_research_deadline_exceeded"
                 return None
+            read_count += 1
             result = invoke_compiled_read(ctx, action, {**params, "connector_id": cid})
             if monotonic() >= deadline:
                 read_failure = "source_research_deadline_exceeded"
@@ -180,16 +187,22 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
         listed = complete_census(raw)
         filtered = False
         if listed is None and _explicit_census_cap(raw):
-            # A capped provider account needs two filtered searches, up to 20
-            # independent audited reads, then two stability searches. Allocate a
-            # separate bounded wall-clock budget only after explicit cap proof.
-            # Do not reset it per read or relax connector/role checks.
-            deadline = started + 24
+            # Exact cap proof admits only the two scoped discovery searches.
+            # Do not borrow time for ordinary failed connector reads.
+            deadline = started + 16
             search_spec = get_action_spec("hubspot.deals.search")
             if search_spec is None or search_spec.kind != "read" or search_spec.requires_approval or search_spec.destructive:
                 return _unknown("catalog_read_not_admitted")
             listed = _bounded_won_search(read, contract, now)
             filtered = True
+            if listed:
+                # Core's shared connector admission enforces its own rate limit;
+                # a complete cohort needs one call per row and two stability
+                # searches after discovery. Reserve a deterministic overall
+                # budget proportional to the proven cohort, not a renewed
+                # timeout per call. The absolute 75s ceiling is qualification
+                # only and never waives connector/actor/tenant checks.
+                deadline = started + min(75, 16 + 3 * (len(listed) + 2))
         if not listed:
             return _unknown(read_failure or "source_census_incomplete")
         ids = [str(r["id"]) for r in listed if type(r.get("id")) in (str, int) and str(r["id"])]
