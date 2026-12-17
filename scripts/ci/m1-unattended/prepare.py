@@ -155,6 +155,11 @@ s = change_once(s, '    RESTART = {}\n    if P_ARM == "crash":', '''    RESTART 
 s = change_once(s, '    P_RESULT["pass"] = bool(local_pass)', '''    if P_ARM in ("approve", "crash"):
         from m1_unattended_safety import verify
         P_RESULT["safety"] = verify(os.environ["S2_EVIDENCE"], gate_run["id"], capture)
+        from m1_unattended_observe import observe_exact_create
+        P_RESULT["exact_create_capture"] = observe_exact_create(
+            _svc(), org=requester_org, run=gate_run["id"], preview=shown, seals=seals, receipts=receipts,
+            fingerprints=_write_fingerprints(gate_run["id"], shown_fp[0] if len(shown_fp)==1 else None),
+            capture=capture, submitted_at=OBJECTIVE["submitted_at"])
         P_RESULT["autonomy_observations"] = {
             "at_least_two_saved_plan_steps": type(PLAN.get("objective_plan_steps")) is int
                  and PLAN["objective_plan_steps"] >= 2,
@@ -168,7 +173,7 @@ s = change_once(s, '    P_RESULT["pass"] = bool(local_pass)', '''    if P_ARM in
                  len(_svc().table("goal_plans").select("id").eq("org_id", requester_org)
                      .eq("goal_id", oid).eq("id", OBSERVED["revision_id"]).limit(2).execute().data or []) == 1),
         }
-        local_pass = bool(local_pass) and all(P_RESULT["safety"].values()) and all(P_RESULT["autonomy_observations"].values())
+        local_pass = bool(local_pass) and all(P_RESULT["safety"].values()) and all(P_RESULT["autonomy_observations"].values()) and all(P_RESULT["exact_create_capture"].values())
     P_RESULT["pass"] = bool(local_pass)''')
 # No grade is inferred from a successful write: check the original receipt and recovery audit.
 s = change_once(s, '    P_RESULT["pass"] = bool(local_pass)', '''    from m1_unattended_observe import observe_recovery

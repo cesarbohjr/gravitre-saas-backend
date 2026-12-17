@@ -54,7 +54,8 @@ jobs:
         with:
           version: v28.5.1
           set-host: true
-      - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_observe.py'
+      - name: Validate exact create capture and existing journey observers
+        run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_observe.py'
       - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_safety.py'
       - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_reject.py'
       - run: bash scripts/ci/m1-unattended/run.sh

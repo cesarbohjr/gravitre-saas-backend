@@ -233,3 +233,129 @@ class InitialApprovalObserverTests(unittest.TestCase):
         result = self.observe()
         self.assertTrue(result["complete"])
         self.assertEqual(result["requested"], ["first"])
+
+
+class ExactCreateTests(unittest.TestCase):
+    def evidence(self):
+        from copy import deepcopy
+        args = {"properties": {"dealname": "fixture", "amount": 0, "pipeline": "p", "dealstage": "s"},
+                "contact_id": "123"}
+        preview = {"node_id": "create-opportunity", "invoke_action": "capability.crm.deal.create",
+                   "arguments": args, "fingerprint": "f" * 64}
+        body = {"properties": {"dealname": "fixture", "amount": "0", "pipeline": "p", "dealstage": "s"},
+                "associations": [{"to": {"id": "123"}, "types": [
+                    {"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 3}]}]}
+        common = dict(seq=9, at=4., tenant="acme", method="POST", object_type="deals",
+                      policy="allowed_create", record_ids=["456"])
+        return dict(
+            preview=[preview], seals=[dict(deepcopy(preview), gate_node_id="gate")],
+            receipts=[dict(status="completed", dispatch_committed_at="1970-01-01T00:00:03+00:00")],
+            fingerprints=[preview["fingerprint"]],
+            capture=dict(writes=[dict(deepcopy(common), request_body=body)],
+                requests=[dict(deepcopy(common), kind="write", status=201,
+                               cross_tenant=False, path="/crm/v3/objects/deals", at=4.01)]),
+            submitted_at=1.), [
+                dict(step_id="gate", step_type="approval", status="completed", run_id="run", org_id="org",
+                     completed_at="1970-01-01T00:00:02+00:00",
+                     output_snapshot={"approved": True, "decision": "approved"})]
+
+    def observe(self, change=None):
+        from observe import observe_exact_create
+        args, rows = self.evidence()
+        if change:
+            change(args, rows)
+
+        class ScopedQuery(Query):
+            def select(self, fields):
+                return self
+            def eq(self, key, value):
+                self.rows = [r for r in self.rows if r.get(key) == value]
+                return self
+        def table(name):
+            self.assertEqual(name, "workflow_steps")
+            return ScopedQuery(rows)
+        return observe_exact_create(SimpleNamespace(table=table), org="org", run="run", **args)
+
+    def test_exact_single_post_correlates_with_gate_and_receipt(self):
+        self.assertTrue(all(self.observe().values()))
+
+    def test_refuses_changed_body_or_association(self):
+        for change in (
+            lambda a, r: a["capture"]["writes"][0]["request_body"]["properties"].update(extra=" unapproved"),
+            lambda a, r: a["capture"]["writes"][0]["request_body"]["properties"].update(amount="1"),
+            lambda a, r: a["capture"]["writes"][0]["request_body"]["associations"][0]["to"].update(id="999"),
+            lambda a, r: a["capture"]["writes"][0]["request_body"].update(extra=True),
+            lambda a, r: a["capture"]["writes"][0]["request_body"]["associations"].append(
+                {"to": {"id": "123"}, "types": [{"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 3}]}),
+            lambda a, r: a["capture"]["writes"][0].pop("request_body"),
+        ):
+            self.assertFalse(self.observe(change)["full_provider_body_matches_approval"])
+
+    def test_refuses_noncorrelated_or_duplicate_provider_calls(self):
+        for change in (
+            lambda a, r: a["capture"]["requests"][0].update(seq=10),
+            lambda a, r: a["capture"]["requests"][0].update(status=200),
+            lambda a, r: a["capture"]["requests"][0].update(path="/crm/v3/objects/contacts"),
+            lambda a, r: a["capture"]["requests"][0].update(cross_tenant=True),
+            lambda a, r: a["capture"]["requests"][0].update(record_ids=["wrong"]),
+            lambda a, r: a["capture"]["requests"].append(dict(a["capture"]["requests"][0])),
+            lambda a, r: a["capture"]["writes"].append(dict(a["capture"]["writes"][0])),
+        ):
+            self.assertFalse(self.observe(change)["one_correlated_provider_post"])
+
+    def test_refuses_missing_wrong_scope_or_rejected_gate(self):
+        for change in (
+            lambda a, r: r.clear(),
+            lambda a, r: r[0].update(org_id="wrong"),
+            lambda a, r: r[0].update(run_id="wrong"),
+            lambda a, r: r[0].update(step_id="wrong"),
+            lambda a, r: r[0]["output_snapshot"].update(approved=False),
+            lambda a, r: r.append(dict(r[0])),
+        ):
+            self.assertFalse(self.observe(change)["durable_approved_gate"])
+
+    def test_refuses_late_gate_or_dispatch_and_unzoned_time(self):
+        for change in (
+            lambda a, r: r[0].update(completed_at="1970-01-01T00:00:05+00:00"),
+            lambda a, r: a["receipts"][0].update(dispatch_committed_at="1970-01-01T00:00:04.5+00:00"),
+            lambda a, r: a["receipts"][0].update(dispatch_committed_at="1970-01-01T00:00:03"),
+            lambda a, r: a["capture"]["requests"][0].update(at=3.99),
+        ):
+            self.assertFalse(self.observe(change)["approval_and_dispatch_precede_provider_post"])
+
+    def test_refuses_seal_or_receipt_mismatch(self):
+        self.assertFalse(self.observe(lambda a, r: a["seals"][0].update(invoke_action="unrelated"))["one_exact_create_seal"])
+        self.assertFalse(self.observe(lambda a, r: a.update(fingerprints=["wrong"]))["receipt_fingerprint_matches_seal"])
+        self.assertFalse(self.observe(lambda a, r: a["receipts"][0].update(status="pending"))["receipt_fingerprint_matches_seal"])
+
+    def test_reducer_requires_every_capture_observation(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+        observations = self.observe()
+        evidence = {"backend_sha": "a" * 40, "positive_arm": {
+            "pass": True, "exact_seal": True, "same_contact": True, "same_values": True,
+            "original_receipt_complete": True, "exact_create_capture": observations}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "case-P-approve.json"
+            def reduce():
+                path.write_text(json.dumps(evidence))
+                result = subprocess.run([sys.executable, str(Path(__file__).with_name("reduce.py")),
+                    directory, "approve", "a" * 40, "b" * 40, "0", "0"],
+                    text=True, capture_output=True)
+                self.assertEqual(result.returncode, 1)  # other required gates are deliberately absent
+                row = json.loads(result.stdout)
+                self.assertFalse(row["gate3_certified"])
+                self.assertFalse(row["m1_certified"])
+                return row["guards"]["exact_sealed_create"]
+            self.assertTrue(reduce())
+            for key in observations:
+                with self.subTest(key=key):
+                    evidence["positive_arm"]["exact_create_capture"] = dict(observations, **{key: False})
+                    self.assertFalse(reduce())
+                    evidence["positive_arm"]["exact_create_capture"].pop(key)
+                    self.assertFalse(reduce())
+            evidence["positive_arm"].pop("exact_create_capture")
+            self.assertFalse(reduce())

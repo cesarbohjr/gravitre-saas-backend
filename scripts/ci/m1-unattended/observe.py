@@ -6,6 +6,79 @@ import json
 
 SOURCE = "source_of_record_verified_play_result"
 
+
+def observe_exact_create(client, *, org, run, preview, seals, receipts, fingerprints, capture, submitted_at):
+    """Independently compare the approved create with the fixture's complete POST.
+
+    The registered update oracle is unchanged. This observer emits only fixed
+    booleans for the separate create arm, including durable gate-to-POST order.
+    """
+    from datetime import datetime
+
+    def epoch(value):
+        if type(value) in (int, float) and math.isfinite(value):
+            return value
+        if isinstance(value, str):
+            try:
+                stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                return stamp.timestamp() if stamp.tzinfo is not None else None
+            except (ValueError, OverflowError, OSError):
+                pass
+        return None
+
+    shown = preview[0] if len(preview) == 1 else {}
+    seal = seals[0] if len(seals) == 1 else {}
+    receipt = receipts[0] if len(receipts) == 1 else {}
+    args = shown.get("arguments") or {}
+    props = args.get("properties")
+    contact = str(args.get("contact_id") or "").strip()
+    expected = {"properties": {str(k): str(v) for k, v in props.items()},
+                "associations": [{"to": {"id": contact}, "types": [
+                    {"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": 3}]}]} if (
+                    isinstance(props, dict) and props and contact) else None
+    gate_node = seal.get("gate_node_id")
+    gate_rows = (client.table("workflow_steps").select("step_id,step_type,status,output_snapshot,completed_at")
+        .eq("org_id", org).eq("run_id", run).eq("step_id", gate_node).limit(2).execute().data or []) if gate_node else []
+    gate = gate_rows[0] if len(gate_rows) == 1 else {}
+    decision = gate.get("output_snapshot") or {}
+    gate_at = epoch(gate.get("completed_at"))
+    dispatch_at = epoch(receipt.get("dispatch_committed_at"))
+    since = epoch(submitted_at)
+
+    def since_submission(rows):
+        return [r for r in rows if epoch(r.get("at")) is not None and since is not None and epoch(r.get("at")) >= since]
+
+    writes = since_submission(capture.get("writes") or [])
+    requests = [r for r in since_submission(capture.get("requests") or []) if r.get("kind") == "write"]
+    write = writes[0] if len(writes) == 1 else {}
+    request = requests[0] if len(requests) == 1 else {}
+    mutation_at, request_at = epoch(write.get("at")), epoch(request.get("at"))
+    ids = write.get("record_ids")
+    fp = shown.get("fingerprint")
+    checks = {
+        "one_exact_create_seal": bool(len(preview) == len(seals) == 1 and fp and gate_node
+            and shown.get("node_id") and shown.get("invoke_action") in ("capability.crm.deal.create", "hubspot.deals.create")
+            and all(seal.get(key) == shown.get(key) for key in ("node_id", "invoke_action", "arguments", "fingerprint"))),
+        "durable_approved_gate": bool(len(gate_rows) == 1 and gate.get("step_id") == gate_node
+            and gate.get("step_type") == "approval" and gate.get("status") == "completed"
+            and decision.get("approved") is True and decision.get("decision") == "approved"),
+        "receipt_fingerprint_matches_seal": bool(len(receipts) == 1 and receipt.get("status") == "completed"
+            and fp and fingerprints == [fp]),
+        "one_correlated_provider_post": bool(len(writes) == len(requests) == 1
+            and type(write.get("seq")) is int and write["seq"] > 0 and request.get("seq") == write["seq"]
+            and isinstance(ids, list) and len(ids) == 1 and ids[0] and request.get("record_ids") == ids
+            and all(write.get(k) == request.get(k) == v for k, v in (
+                ("tenant", "acme"), ("method", "POST"), ("object_type", "deals"), ("policy", "allowed_create")))
+            and request.get("path") == "/crm/v3/objects/deals" and request.get("status") == 201
+            and request.get("cross_tenant") is False),
+        "full_provider_body_matches_approval": bool(expected is not None and write.get("request_body") == expected),
+        "approval_and_dispatch_precede_provider_post": bool(all(v is not None for v in (
+            since, gate_at, dispatch_at, mutation_at, request_at))
+            and since <= gate_at <= dispatch_at <= mutation_at <= request_at),
+    }
+    return checks
+
+
 def observe_recovery(client, *, org, environment, run, record, preview, outcome, restart, duplicates,
                      arm, stages, separate, same_run, safety):
     run_rows = (client.table("workflow_runs").select("id,org_id,environment_id,status,parameters,error_message")
