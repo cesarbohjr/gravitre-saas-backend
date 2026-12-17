@@ -58,6 +58,14 @@ jobs:
       - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_safety.py'
       - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_reject.py'
       - run: bash scripts/ci/m1-unattended/run.sh
+      - name: Record registered Actions run identity
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s m1-s2-evidence/result.json
+          printf '%s\n' "$GITHUB_RUN_ID" > m1-s2-evidence/actions-run-id.txt
+          printf '%s\n' "$GITHUB_RUN_ATTEMPT" > m1-s2-evidence/actions-run-attempt.txt
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -66,6 +74,8 @@ jobs:
             m1-s2-evidence/result.json
             m1-s2-evidence/migration-tree.txt
             m1-s2-evidence/migration-inventory.txt
+            m1-s2-evidence/actions-run-id.txt
+            m1-s2-evidence/actions-run-attempt.txt
           if-no-files-found: ignore
           retention-days: 7
 
@@ -98,6 +108,14 @@ jobs:
           set-host: true
       - run: python -m unittest discover -s scripts/ci -p 'test_m1_isolated_evidence.py'
       - run: bash scripts/ci/m1-isolated-registered.sh
+      - name: Record registered Actions run identity
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s m1-signed-in-evidence/result.json
+          printf '%s\n' "$GITHUB_RUN_ID" > m1-signed-in-evidence/actions-run-id.txt
+          printf '%s\n' "$GITHUB_RUN_ATTEMPT" > m1-signed-in-evidence/actions-run-attempt.txt
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -123,7 +141,7 @@ jobs:
         with:
           pattern: m1-signed-in-*
           path: ${{ runner.temp }}/unattended-results
-      - name: Compare equivalent disposable journeys without waiving missing gates
+      - name: Compare exact disposable journeys and registered AUTO oracle without waiving missing gates
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -m unittest discover -s scripts/ci/m1-unattended -p test_compare.py

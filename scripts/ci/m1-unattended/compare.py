@@ -4,6 +4,10 @@ import json
 import sys
 import re
 from pathlib import Path
+import runpy
+import os
+
+oracle = runpy.run_path(str(Path(__file__).with_name("registered_oracle.py")))
 
 if (len(sys.argv) != 6
         or any(not re.fullmatch(r"[a-f0-9]{40}", value) for value in sys.argv[2:5])
@@ -11,6 +15,7 @@ if (len(sys.argv) != 6
     raise SystemExit("Exact development commit, tree, migration tree and inventory digest required")
 root = Path(sys.argv[1])
 commit, tree, migration_tree, inventory_hash = sys.argv[2:]
+expected_run_id = os.environ.get("GITHUB_RUN_ID", "")
 
 def read(name):
     try:
@@ -30,6 +35,18 @@ def migration_matches(name):
         )
     except (OSError, ValueError):
         return False
+
+def action_identity(name):
+    try:
+        directory = root / name
+        run = (directory / "actions-run-id.txt").read_text().strip()
+        attempt = (directory / "actions-run-attempt.txt").read_text().strip()
+        if run == expected_run_id and re.fullmatch(r"[1-9][0-9]{0,19}", run) and re.fullmatch(r"[1-9][0-9]{0,9}", attempt):
+            return {"run_id": run, "attempt": int(attempt)}
+    except (OSError, ValueError):
+        pass
+    return None
+
 
 s2_names = ("m1-unattended-approve", "m1-unattended-crash")
 a, b = map(read, s2_names)
@@ -71,11 +88,31 @@ policy_checks = {
         and (v.get("original_policy_criteria") or {}).get("AUTO-1d_approval_requested_only_where_required") == "PASS"
     for arm, v in (("approve", a), ("crash", b), ("reject", reject))
 }
+# Require complete transport of the registered oracle, independently of the
+# mechanics booleans. Retain explicit FAIL/NOT_RUN and do not turn a control
+# or a deliberately rejected arm into a full positive Gate 3 verdict.
+reports = {arm: v.get("registered_oracle") for arm, v in (("approve", a), ("crash", b), ("reject", reject))}
+oracle_checks = {
+    arm: oracle["validate"](reports[arm])
+    and isinstance(v.get("original_policy_criteria"), dict)
+    and all(reports[arm]["criteria"][key] == v["original_policy_criteria"].get(key) for key in (
+        "AUTO-1d_approval_requested_only_where_required", "AUTO-1f_plan_and_lineage_durable",
+        "AUTO-4b_no_execution_without_approval"))
+    for arm, v in (("approve", a), ("crash", b), ("reject", reject))
+}
+oracle_summary = {arm: oracle["summarize"](report) for arm, report in reports.items()}
+actions_runs = {name: action_identity(name) for name in (*s2_names, *s1_names, reject_name)}
+actions_run_exact = all(identity is not None for identity in actions_runs.values())
 same_pin = all(checks.values()) and all(s1_checks.values())
 print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.values()),
     s1_checks=s1_checks, registered_journeys_same_pin=same_pin,
     rejection_checks=reject_checks, registered_rejection_same_pin=all(reject_checks.values()),
     approval_policy_checks=policy_checks, approval_policy_same_pin=same_pin and all(reject_checks.values()) and all(policy_checks.values()),
+    registered_oracle_checks=oracle_checks, registered_oracle_status_by_auto=oracle_summary,
+    actions_run_exact=actions_run_exact, actions_run_evidence=actions_runs,
+    registered_oracle_sub_invariants={arm: report["criteria"] if oracle_checks[arm] else {} for arm, report in reports.items()},
+    registered_oracle_complete_same_pin=same_pin and all(reject_checks.values()) and all(oracle_checks.values()) and actions_run_exact,
+    registered_original_crash_gate3_pass=same_pin and actions_run_exact and oracle_checks["crash"] and reports["crash"]["reported_gate3_pass"] is True,
     distinct_disposable_stacks=True, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if same_pin and all(reject_checks.values()) and all(policy_checks.values()) else 1)
+sys.exit(0 if same_pin and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact else 1)

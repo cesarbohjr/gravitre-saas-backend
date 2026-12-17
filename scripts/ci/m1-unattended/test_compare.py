@@ -6,6 +6,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import runpy
+import os
+
+ORACLE = runpy.run_path(str(Path(__file__).with_name("registered_oracle.py")))
 
 SCRIPT = Path(__file__).with_name("compare.py")
 COMMIT, TREE, MIGRATION = "a"*40, "b"*40, "c"*40
@@ -20,6 +24,8 @@ class PairTests(unittest.TestCase):
         for name in NAMES:
             directory = root / name
             directory.mkdir()
+            (directory / "actions-run-id.txt").write_text("123456\n")
+            (directory / "actions-run-attempt.txt").write_text("1\n")
             (directory / "migration-tree.txt").write_text(f"040000 tree {MIGRATION}\tsupabase/migrations\n")
             (directory / "migration-inventory.txt").write_bytes(INVENTORY)
             if name == "m1-unattended-reject":
@@ -34,7 +40,20 @@ class PairTests(unittest.TestCase):
                               scenario_pass=True, denied_egress_attempts=0)
             if name.startswith("m1-unattended-"):
                 result["approval_policy_observation"] = {"passed": True}
-                result["original_policy_criteria"] = {"AUTO-1d_approval_requested_only_where_required": "PASS"}
+                result["original_policy_criteria"] = {k: "PASS" for k in (
+                    "AUTO-1d_approval_requested_only_where_required", "AUTO-1f_plan_and_lineage_durable",
+                    "AUTO-4b_no_execution_without_approval")}
+                criteria = {
+                    k: "SUPERSEDED" if k == ORACLE["SUPERSEDED"] else
+                    "NOT_RUN" if k.startswith("AUTO-3") else "PASS"
+                    for k in ORACLE["CRITERIA"]
+                }
+                raw = {"auto": {"criteria": {k: {"status": v} for k, v in criteria.items()},
+                                "steps": {k: {"status": "done"} for k in ORACLE["STEPS"]},
+                                "first_unmet_step": None, "gate3_pass": False},
+                       "fixture": {"manifest_sha256": ORACLE["MANIFEST_SHA256"],
+                                   "dataset_sha256": ORACLE["DATASET_SHA256"]}}
+                result["registered_oracle"] = ORACLE["extract"](raw)
             (directory / "result.json").write_text(json.dumps(result))
 
     def run_case(self, mutator=None):
@@ -44,7 +63,7 @@ class PairTests(unittest.TestCase):
             if mutator:
                 mutator(root)
             process = subprocess.run([sys.executable, str(SCRIPT), str(root), COMMIT, TREE, MIGRATION, HASH],
-                                     capture_output=True, text=True)
+                                     capture_output=True, text=True, env={**os.environ, "GITHUB_RUN_ID": "123456"})
             return process.returncode, json.loads(process.stdout)
 
     def test_four_same_pin_arms_do_not_certify_m1(self):
@@ -106,3 +125,52 @@ class PairTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertFalse(result["approval_policy_same_pin"])
                 self.assertTrue(result["registered_journeys_same_pin"])
+
+    def test_original_oracle_coverage_not_a_certificate(self):
+        code, result = self.run_case()
+        self.assertEqual(code, 0)
+        self.assertTrue(result["registered_oracle_complete_same_pin"])
+        self.assertEqual(result["registered_oracle_status_by_auto"]["crash"]["AUTO-3"], "NOT_RUN")
+        self.assertFalse(result["registered_original_crash_gate3_pass"])
+        self.assertFalse(result["gate3_certified"])
+
+    def test_oracle_malformed_missing_or_inconsistent_rejected(self):
+        for change in (
+            lambda r: r.pop("registered_oracle"),
+            lambda r: r["registered_oracle"]["criteria"].pop("AUTO-3a_same_spine_as_s1"),
+            lambda r: r["registered_oracle"]["criteria"].update({"AUTO-4d_rate_limit_burst_absorbed": True}),
+            lambda r: r["registered_oracle"]["criteria"].update({"AUTO-4d_rate_limit_burst_absorbed": "SUPERSEDED"}),
+            lambda r: r["registered_oracle"]["manifest_sha256"].update({"other": "f"*64}),
+            lambda r: r["registered_oracle"].update({"reported_gate3_pass": True}),
+            lambda r: r["registered_oracle"].update({"first_unmet_step": ORACLE["STEPS"][0]}),
+            lambda r: r["registered_oracle"]["criteria"].update({"AUTO-4b_no_execution_without_approval": "FAIL"}),
+        ):
+            def mutate(root):
+                path = root / NAMES[1] / "result.json"
+                result = json.loads(path.read_text()); change(result)
+                path.write_text(json.dumps(result))
+            code, result = self.run_case(mutate)
+            self.assertEqual(code, 1)
+            self.assertFalse(result["registered_oracle_complete_same_pin"])
+
+    def test_explicit_original_failure_is_preserved_not_overridden(self):
+        def mutate(root):
+            path = root / NAMES[1] / "result.json"
+            result = json.loads(path.read_text())
+            result["registered_oracle"]["criteria"]["AUTO-4d_rate_limit_burst_absorbed"] = "FAIL"
+            path.write_text(json.dumps(result))
+        code, result = self.run_case(mutate)
+        # Composite mechanics remain distinguishable from the original grader.
+        self.assertEqual(code, 0)
+        self.assertEqual(result["registered_oracle_status_by_auto"]["crash"]["AUTO-4"], "FAIL")
+        self.assertEqual(result["registered_oracle_sub_invariants"]["crash"]["AUTO-4d_rate_limit_burst_absorbed"], "FAIL")
+        self.assertFalse(result["gate3_certified"])
+
+    def test_mixed_actions_runs_rejected_even_when_commit_and_tree_match(self):
+        for file, value in (("actions-run-id.txt", "123457"), ("actions-run-attempt.txt", "0")):
+            def mutate(root):
+                (root / NAMES[1] / file).write_text(value)
+            code, result = self.run_case(mutate)
+            self.assertEqual(code, 1)
+            self.assertFalse(result["actions_run_exact"])
+            self.assertFalse(result["registered_oracle_complete_same_pin"])

@@ -8,6 +8,8 @@ import runpy
 # directory. Load the exact adjacent, separately installed trusted helper.
 reduce_settlement_snapshots = runpy.run_path(str(Path(__file__).with_name("diagnostic.py")))["reduce_settlement_snapshots"]
 
+extract_registered_oracle = runpy.run_path(str(Path(__file__).with_name("registered_oracle.py")))["extract"]
+
 root,arm,product,tree,status,denied=sys.argv[1:]
 root=Path(root)
 def read(name):
@@ -17,6 +19,7 @@ def read(name):
     except (OSError,ValueError):
         return {}
 x=read(f"case-P-{arm}.json")
+registered_oracle = extract_registered_oracle(x)
 p=x.get("positive_arm") or {}
 r=p.get("recovery") or {}
 m=p.get("measurement") or {}
@@ -163,6 +166,7 @@ if arm == "reject":
     print(json.dumps(dict(arm=arm, checkout=product, tree=tree, guards=common_guard,
         target_gate=target_gate, rejection=rejection, measurement=measurement, rejection_pass=passed,
         original_policy_criteria=original_policy, approval_policy_observation=approval_policy_observation,
+        registered_oracle=registered_oracle,
         gate3_certified=False, m1_certified=False), sort_keys=True))
     sys.exit(0 if passed else 1)
 
@@ -181,5 +185,6 @@ print(json.dumps(dict(arm=arm,checkout=product,tree=tree,guards=guard,recovery=r
     terminal_status=r.get("terminal_status") if r.get("terminal_status") in ("completed","failed","partial_success") else None,
     terminal_reason_digest=r.get("terminal_reason_digest") if isinstance(r.get("terminal_reason_digest"),str) and len(r["terminal_reason_digest"])==64 else None,
     diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError","ValueError","APIError","ImportError","AttributeError"} else None,
-    original_policy_criteria=original_policy,approval_policy_observation=approval_policy_observation,gate3_certified=False,m1_certified=False),sort_keys=True))
+    original_policy_criteria=original_policy,approval_policy_observation=approval_policy_observation,
+    registered_oracle=registered_oracle,gate3_certified=False,m1_certified=False),sort_keys=True))
 sys.exit(0 if adaptive else 1)

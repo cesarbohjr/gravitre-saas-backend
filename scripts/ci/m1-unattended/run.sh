@@ -274,4 +274,5 @@ if [[ ! -s "$scratch/home/case-P-$arm.json" ]]; then
 fi
 install -m 644 "$work/scripts/ci/m1-unattended/reduce.py" "$scratch/reduce.py"
 install -m 644 "$work/scripts/ci/m1-unattended/diagnostic.py" "$scratch/diagnostic.py"
+install -m 644 "$work/scripts/ci/m1-unattended/registered_oracle.py" "$scratch/registered_oracle.py"
 as_fixture "$scratch/venv/bin/python" -I "$scratch/reduce.py" "$scratch/home" "$arm" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" > "$out/result.json"
