@@ -133,10 +133,26 @@ class Query:
         self.db, self.table, self.before_insert = db, sql.Identifier(table), before_insert
         self.operation, self.data, self.filters = "select", {}, []
         self.null_filters = []
+        self.scan_filters = []
+        self.ordering = None
+        self.bounds = None
 
     def select(self, *_): return self
-    def order(self, *_a, **_kw): return self
-    def limit(self, *_): return self
+    def order(self, col, desc=False):
+        self.ordering = (col, desc)
+        return self
+    def limit(self, n):
+        self.bounds = (0, n)
+        return self
+    def range(self, first, last):
+        self.bounds = (first, last - first + 1)
+        return self
+    def in_(self, col, values):
+        self.scan_filters.append((sql.Identifier(col) + sql.SQL(" = ANY(%s)"), list(values)))
+        return self
+    def lt(self, col, val):
+        self.scan_filters.append((sql.Identifier(col) + sql.SQL(" < %s"), val))
+        return self
     def eq(self, col, val):
         self.filters.append((col, val))
         return self
@@ -162,11 +178,21 @@ class Query:
                 stmt = sql.SQL("UPDATE {} SET ").format(self.table) + sql.SQL(",").join(k+sql.SQL("=%s") for k in keys)
             else:
                 stmt = sql.SQL("SELECT to_jsonb(t.*) FROM {} t").format(self.table)
-            if self.filters or self.null_filters:
+            if self.filters or self.null_filters or self.scan_filters:
                 clauses = [sql.Identifier(k)+sql.SQL("=%s") for k,_ in self.filters]
                 clauses.extend(sql.Identifier(k)+sql.SQL(" IS NULL") for k in self.null_filters)
+                clauses.extend(c for c, _ in self.scan_filters)
                 stmt += sql.SQL(" WHERE ")+sql.SQL(" AND ").join(clauses)
                 params.extend(v for _,v in self.filters)
+                params.extend(v for _,v in self.scan_filters)
+            if self.operation == "select":
+                if self.ordering:
+                    col, desc = self.ordering
+                    stmt += sql.SQL(" ORDER BY {} {}").format(sql.Identifier(col), sql.SQL("DESC" if desc else "ASC"))
+                if self.bounds is not None:
+                    offset, limit = self.bounds
+                    stmt += sql.SQL(" LIMIT %s OFFSET %s")
+                    params.extend((limit, offset))
             if self.operation == "update": stmt += sql.SQL(" RETURNING to_jsonb({}.*)").format(self.table)
         try:
             rows = self.db.execute(stmt, params).fetchall()

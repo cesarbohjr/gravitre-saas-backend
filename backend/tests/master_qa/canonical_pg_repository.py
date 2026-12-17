@@ -20,6 +20,28 @@ from tests.db.test_domain_event_outbox_pg import (
     BOOTSTRAP_SQL, MIGRATION, CLAIM_TYPES_MIGRATION, ORG, USER,
 )
 
+# Contract projection tables shared by disposable canonical lifecycle fixtures.
+CANONICAL_PROJECTION_SCHEMA = """
+CREATE TABLE public.workflows (
+ id uuid PRIMARY KEY, org_id uuid NOT NULL, name text
+);
+CREATE TABLE public.workflow_defs (
+ id uuid PRIMARY KEY, org_id uuid NOT NULL, name text
+);
+CREATE TABLE public.runs (
+ id uuid PRIMARY KEY, org_id uuid NOT NULL, workflow_id uuid,
+ workflow_name text, status text, trigger text, approval_status text,
+ started_at timestamptz, completed_at timestamptz, duration_ms integer,
+ error_message text, metadata jsonb, updated_at timestamptz
+);
+CREATE TABLE public.run_steps (
+ id uuid PRIMARY KEY, org_id uuid NOT NULL, run_id uuid NOT NULL,
+ name text, status text, order_index integer, started_at timestamptz,
+ completed_at timestamptz, duration_ms integer, logs text[],
+ metadata jsonb, updated_at timestamptz
+);
+"""
+
 # Add legacy columns required by production create_execute_run, plus the
 # canonical run / step mirrors written by schema_sync. No production migrations
 # are applied or changed here. The real outbox migrations run unchanged.
@@ -65,18 +87,6 @@ CREATE TABLE public.run_approvals (
  comment text,
  UNIQUE(run_id,approver_id)
 );
-CREATE TABLE public.workflows (
- id uuid PRIMARY KEY, org_id uuid NOT NULL, name text
-);
-CREATE TABLE public.workflow_defs (
- id uuid PRIMARY KEY, org_id uuid NOT NULL, name text
-);
-CREATE TABLE public.runs (
- id uuid PRIMARY KEY, org_id uuid NOT NULL, workflow_id uuid,
- workflow_name text, status text, trigger text, approval_status text,
- started_at timestamptz, completed_at timestamptz, duration_ms integer,
- error_message text, metadata jsonb, updated_at timestamptz
-);
 CREATE TABLE public.play_runs (
  id uuid PRIMARY KEY, org_id uuid NOT NULL,
  installation_id text, play_key text, play_version text,
@@ -84,13 +94,7 @@ CREATE TABLE public.play_runs (
  workflow_run_ids jsonb, created_by text,
  started_at timestamptz, metadata jsonb
 );
-CREATE TABLE public.run_steps (
- id uuid PRIMARY KEY, org_id uuid NOT NULL, run_id uuid NOT NULL,
- name text, status text, order_index integer, started_at timestamptz,
- completed_at timestamptz, duration_ms integer, logs text[],
- metadata jsonb, updated_at timestamptz
-);
-"""
+""" + CANONICAL_PROJECTION_SCHEMA
 
 def _serializable(value):
     if isinstance(value, (UUID, datetime, date)):

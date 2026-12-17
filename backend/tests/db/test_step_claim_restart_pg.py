@@ -1,37 +1,11 @@
-"""M1 recovery: a legitimate step claim left ``running`` across a worker kill and restart.
+"""M1 governed graph recovery on a disposable PostgreSQL ledger.
 
-The normal disposable worker recovery path, on one PostgreSQL ledger:
-
-1. Lineage is registered on the governed write's pre-created ``pending`` row
-   (the attestor and registration RPCs stand in for Nexus's reviewer).
-2. Worker 1 runs the real ``process_workflow_run_job`` -> ``execute_workflow_steps``
-   -> graph runtime. The runtime claims the registered row (C2); ``invoke_tool``
-   stages the observed handoff, takes the ledger reservation, binds recovery
-   context, commits dispatch and calls the provider. The provider applies the
-   write, then the worker process is killed before anything settles.
-3. The lease lapses and worker 2 runs the same job on the same ledger, with the
-   established retry and refusal rules unchanged.
-
-Observed, not assumed:
-
-* the provider effect stays singular (one write across kill, restart and redelivery);
-* the receipt stays singular: one reservation, which the restart marks ``uncertain``
-  (``reconciliation_required``) and never re-dispatches;
-* lineage stays singular: the killed claim's registered row is still ``running``,
-  so the restart's staging returns ``duplicate`` for the same deterministic write key;
-* the killed claim's row is left as the record of the interrupted attempt; the
-  restart inserts its own row (the registered one is not ``pending``) and fails it closed.
-
-First unmet prerequisite: the restart's refusal (``write_idempotency_blocked``) is
-not an ambiguous write failure to the runtime, so its reconciliation is not reached
-and the receipt stays unsettled until something runs it. Driving that same
-reconciliation by hand (as ``test_receipt_finalization_restart_pg`` does) settles
-the one receipt once, and the next restart replays it.
-
-Fixture boundary: the Freshservice provider is a local ticket table whose write
-counter survives the kill, the provider read-back reads that table, and only the
-Supabase transport is simulated. Lineage registration stands in for the Nexus
-reviewer contract (C1, owned by Nexus). Nothing here certifies a live provider.
+Kill a real worker after its provider effect commits and before receipt
+settlement. Ordinary queue redelivery must not re-enter the write handler.
+The receipt-owned stale sweep may fence the expired claim, independently
+read the bound source, settle the one receipt, and continue the anchored
+graph from the verified step. Incomplete evidence and live leases refuse.
+The provider is a local ticket table; no live-provider certification.
 """
 from __future__ import annotations
 
@@ -40,20 +14,22 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
+import pytest
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from app.services.objective_outcome_receipts import committed_run_receipt
 from app.services.workflow_approval_scope import persist_run_approval_scope
 from tests.db import test_autonomous_full_dispatcher_pg as worker
 from tests.db import test_objective_freshservice_receipt_pg as receipt
-from tests.db.pg_harness import pg_cluster, requires_pg
+from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_goal_environment_handoff_pg import ENV, Query
 from tests.db.test_objective_receipt_outcome_pg import Client
 
@@ -100,9 +76,27 @@ class LedgerClient:
                 if name in {"stage_durable_core_handoff", "claim_approved_autonomous_write", "commit_run_write_dispatch",
                             "bind_write_recovery_context", "finalize_write_invoke_idempotency"}:
                     data = worker.SqlRpc(client.host, client.port, name, args).execute().data
-                elif name == "reconcile_write_invoke_idempotency":
-                    data = client.db.execute("SELECT public.reconcile_write_invoke_idempotency(%s,%s,%s,%s)", (
-                        args["p_org_id"], args["p_key"], args["p_status"], Jsonb(args["p_result"]))).fetchone()[0]
+                elif name in {"reconcile_write_invoke_idempotency", "merge_workflow_run_parameters",
+                              "refresh_workflow_run_projection", "journal_graph_dispatch",
+                              "persist_workflow_run_outcome", "checkpoint_workflow_run_outcome",
+                              "observed_recommendation_for_receipt"}:
+                    # Named arguments and the actual service-role SQL, not a mocked acceptance.
+                    statement = sql.SQL("SELECT public.{}({})").format(
+                        sql.Identifier(name), sql.SQL(",").join(
+                            sql.SQL("{}=>%s").format(sql.Identifier(k)) for k in args))
+                    # RPC requests own their connection; asynchronous audit reads
+                    # cannot accidentally share the service-role transaction.
+                    with _connect(client.host, client.port) as rpc_db, rpc_db.transaction():
+                        rpc_db.execute("SET LOCAL ROLE service_role")
+                        rpc_db.execute("SET LOCAL request.jwt.claim.role='service_role'")
+                        data = rpc_db.execute(statement, [
+                            Jsonb(v) if isinstance(v, (dict, list)) else v for v in args.values()
+                        ]).fetchone()[0]
+                    if name != "reconcile_write_invoke_idempotency":
+                        # Lifecycle SQL is recorded separately from the provider/receipt trace.
+                        with client.trace.with_suffix(".lifecycle.jsonl").open("a") as out:
+                            out.write(json.dumps([name, data]) + "\n")
+                        return SimpleNamespace(data=data)
                 else:
                     raise AssertionError("unexpected RPC: " + name)
                 verdict = data.get("outcome") if isinstance(data, dict) else data
@@ -113,8 +107,7 @@ class LedgerClient:
         return Call()
 
 
-def run_worker(host: str, port: str, stage: str, marker: str, trace: str, readback: str = "full",
-               finalizer: str = "stub") -> bool:
+def run_worker(host: str, port: str, stage: str, marker: str, trace: str, readback: str = "full"):
     """One workflow worker process. ``stage='kill_after_effect'`` blocks after the provider applies the write.
 
     ``readback='incomplete'``: the provider read-back answers without the ticket's status.
@@ -156,11 +149,19 @@ def run_worker(host: str, port: str, stage: str, marker: str, trace: str, readba
                 "ticket_id": int(binding["arguments"]["ticket_id"])}
 
     def read_ticket(ctx, read_action, params):
+        assert read_action == "freshservice.tickets.get"
+        assert str(params.get("ticket_id")) == str(TICKET)
+        assert params.get("connector_id") == ctx.connector_id == WRITE["connector_id"]
         status, = db.execute("SELECT status FROM fixture_tickets WHERE id=%s", (TICKET,)).fetchone()
         with Path(trace).open("a") as out:
             out.write(json.dumps(["provider_read", None, read_action, readback]) + "\n")
-        ticket = {"id": TICKET, "status": status} if readback == "full" else {"id": TICKET}
-        return worker.NormalizedResult(success=True, action=read_action, data={"ticket": ticket})
+        ticket = {"id": TICKET, "status": status} if readback != "incomplete" else {"id": TICKET}
+        if readback == "different_value":
+            ticket["status"] = 2
+        return worker.NormalizedResult(
+            success=True, action=read_action,
+            connector_id="wrong-connector" if readback == "foreign_source" else WRITE["connector_id"],
+            data={"ticket": ticket})
 
     with ExitStack() as stack:
         for target, kwargs in (
@@ -183,28 +184,72 @@ def run_worker(host: str, port: str, stage: str, marker: str, trace: str, readba
             ("app.workers.workflow_queue.assert_current_workflow_claim_live", {}),
         ):
             stack.enter_context(patch(target, **kwargs))
-        if finalizer == "stub":
-            stack.enter_context(patch("app.services.execution_outcome.finalize_execution_outcome"))
         stack.enter_context(patch.object(tool_service, "_resolve_tool_executor", return_value=provider))
         stack.enter_context(patch.object(tool_service, "assert_agent_tool_permission"))
         stack.enter_context(patch.object(tool_service, "_write_tool_audit"))
+        if stage == "recover":
+            from app.services.stale_run_recovery import recover_stale_runs
+
+            # No queue infrastructure in this disposable SQL test. Exercise the
+            # production inline continuation through the actual worker handler.
+            stack.enter_context(patch("app.workers.workflow_dispatch.try_enqueue_workflow_run_sync",
+                                      return_value=False))
+            return recover_stale_runs(client, threshold_minutes=5, dry_run=False, settings=settings)
         job = WorkflowRunJob(run_id=RUN, org_id=ORG, workflow_id=run["workflow_id"])
         return process_workflow_run_job(settings, json.dumps(job.__dict__))
 
 
-def _seed(db) -> str:
+def _schema():
+    from tests.master_qa.canonical_pg_repository import CANONICAL_PROJECTION_SCHEMA
+
+    return (*receipt._schema(),
+            """ALTER TABLE workflow_steps ADD COLUMN created_at timestamptz DEFAULT now(),
+                ADD COLUMN started_at timestamptz, ADD COLUMN completed_at timestamptz,
+                ADD COLUMN input_snapshot jsonb, ADD COLUMN output_snapshot jsonb, ADD COLUMN logs text,
+                ADD COLUMN error_code text, ADD COLUMN error_message text, ADD COLUMN is_retryable boolean;
+                ALTER TABLE workflow_runs ADD COLUMN created_at timestamptz DEFAULT now(),
+                ADD COLUMN completed_at timestamptz, ADD COLUMN error_message text, ADD COLUMN duration_ms bigint;
+                GRANT SELECT, UPDATE ON workflow_runs, workflow_steps TO service_role;
+                CREATE TABLE auth.users (id uuid PRIMARY KEY);
+                CREATE TABLE public.users (id uuid PRIMARY KEY);
+                CREATE FUNCTION public.auth_org_accessible(oid uuid) RETURNS boolean LANGUAGE sql STABLE AS
+                $$ SELECT EXISTS (SELECT 1 FROM public.organization_members
+                   WHERE org_id=oid AND user_id=auth.uid()) $$;
+                CREATE TABLE audit_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid,
+                    actor_id uuid, action text, resource_type text, resource_id uuid, metadata jsonb);
+                CREATE TABLE audit_logs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid,
+                    actor_id uuid, action text, resource_type text, resource_id uuid, details jsonb);
+                CREATE TABLE marketplace_installs (id uuid PRIMARY KEY, org_id uuid,
+                    asset_id uuid, metadata jsonb, installed_entity_type text, installed_entity_id uuid, status text);
+                GRANT SELECT ON organization_members TO service_role;""",
+            CANONICAL_PROJECTION_SCHEMA,
+            "GRANT SELECT ON workflows,workflow_defs TO service_role; "
+            "GRANT SELECT,INSERT,UPDATE ON runs,run_steps TO service_role;",
+            (MIGRATIONS / "20260604120000_assistant_conversations.sql").read_text(),
+            "GRANT SELECT,UPDATE ON conversations TO service_role;",
+            (MIGRATIONS / "20260708150000_notifications.sql").read_text(),
+            (MIGRATIONS / "20260728150200_activity_events.sql").read_text(),
+            (MIGRATIONS / "20261212110000_objective_actioned_observed_recommendation.sql").read_text(),
+            *((MIGRATIONS / name).read_text() for name in (
+                "20261107235500_p27_graph_recovery_leases.sql",
+                "20261116160849_atomic_workflow_run_parameters.sql",
+                "20261116161807_atomic_outcome_and_monotonic_receipts.sql",
+                "20261116164627_atomic_run_projection_refresh.sql",
+                "20261210001000_chat_notification_election.sql",
+                "20261215200000_graph_recovery_owner_fence.sql",
+            )))
+
+
+def _seed(db, client) -> str:
     """The approved run as the execute route leaves it: one pre-created pending row, lineage registered on it."""
     receipt._seed(db)
+    db.execute("INSERT INTO auth.users VALUES (%s), (%s)", (receipt.REQUESTER, receipt.REVIEWER))
+    db.execute("INSERT INTO public.users VALUES (%s), (%s)", (receipt.REQUESTER, receipt.REVIEWER))
     db.execute("ALTER TABLE fixture_tickets ADD COLUMN writes int NOT NULL DEFAULT 0")
-    # The step and run columns the graph runtime writes when it settles a step and finalizes the run.
-    db.execute("""ALTER TABLE workflow_steps ADD COLUMN IF NOT EXISTS started_at timestamptz,
-        ADD COLUMN IF NOT EXISTS completed_at timestamptz, ADD COLUMN IF NOT EXISTS input_snapshot jsonb,
-        ADD COLUMN IF NOT EXISTS output_snapshot jsonb, ADD COLUMN IF NOT EXISTS logs text,
-        ADD COLUMN IF NOT EXISTS error_code text, ADD COLUMN IF NOT EXISTS error_message text,
-        ADD COLUMN IF NOT EXISTS is_retryable boolean""")
-    db.execute("""ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS completed_at timestamptz,
-        ADD COLUMN IF NOT EXISTS error_message text, ADD COLUMN IF NOT EXISTS duration_ms bigint""")
     db.execute("UPDATE workflow_runs SET definition_snapshot=%s WHERE id=%s", (Jsonb(DEFINITION), RUN))
+    # The execute route pre-creates the indexed step before approval.
+    db.execute("UPDATE workflow_steps SET step_index=0, step_name=%s WHERE run_id=%s AND step_id=%s",
+               (NODE["label"], RUN, STEP))
     row, = db.execute("SELECT id::text FROM workflow_steps WHERE run_id=%s AND step_id=%s", (RUN, STEP)).fetchone()
     db.execute("SET request.jwt.claim.role='service_role'")
     db.execute("INSERT INTO model_calls(id,org_id,task_type,provider,model_name) "
@@ -219,7 +264,7 @@ def _seed(db) -> str:
     db.execute("RESET ROLE")
     assert db.execute("SELECT step_row_id::text FROM core_planner_step_handoffs").fetchall() == [(row,)], verdict
     # Approval as the approve route records it: the sealed scope, then the run starts.
-    persist_run_approval_scope(SimpleNamespace(table=lambda name: Query(db, name, lambda: None)), RUN, DEFINITION)
+    persist_run_approval_scope(client, RUN, DEFINITION)
     db.execute("UPDATE workflow_runs SET status='running', approval_status='approved' WHERE id=%s", (RUN,))
     return row
 
@@ -230,7 +275,7 @@ def _trace(path: Path) -> list[tuple]:
 
 def _kill_after_effect(pg, db, tmp_path) -> tuple[str, str]:
     """Worker 1 claims the registered row, stages, dispatches; the provider applies; the process is killed."""
-    registered = _seed(db)
+    registered = _seed(db, LedgerClient(db, pg.host, pg.port, tmp_path / "seed.jsonl"))
     marker, trace = tmp_path / "applied", tmp_path / "worker1.jsonl"
     proc = subprocess.Popen([sys.executable, "-c", WORKER_MAIN, pg.host, str(pg.port), "kill_after_effect",
                              str(marker), str(trace)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -260,6 +305,11 @@ def _kill_after_effect(pg, db, tmp_path) -> tuple[str, str]:
     # The approved source survives the kill on the receipt itself, not only in worker memory.
     assert db.execute("SELECT connector_id, original_args->'_approved_measurement_source' "
                       "FROM write_invoke_idempotency").fetchall() == [(WRITE["connector_id"], SOURCE)]
+    # The current graph fence anchors the one interrupted claim before dispatch.
+    journal, = db.execute("SELECT parameters->'_graph_execution' FROM workflow_runs").fetchone()
+    assert journal["pause_reason"] == "executor_in_flight"
+    assert journal["recovery_owner"] == "run_receipt"
+    assert journal["journal_step_uuid"] == registered and journal["journal_step_id"] == STEP
     # The interrupted claim: the registered row is still running, the reservation still held.
     assert db.execute("SELECT id::text, status FROM workflow_steps WHERE step_id=%s", (STEP,)).fetchall() == [
         (registered, "running")]
@@ -278,86 +328,110 @@ def _receipts(db):
     return db.execute("SELECT id::text, status, result->>'settlement' FROM write_invoke_idempotency").fetchall()
 
 
-def _restart_steps(db, registered):
-    """The rows the restarts inserted (the registered row stays the killed claim's record)."""
-    rows = db.execute("SELECT id::text, status, error_code FROM workflow_steps WHERE step_id=%s "
-                      "ORDER BY started_at NULLS LAST, id", (STEP,)).fetchall()
-    assert [r for r in rows if r[0] == registered] == [(registered, "running", None)], rows
-    return [r[1:] for r in rows if r[0] != registered]
+def _step_state(db):
+    return db.execute("SELECT id::text, status, error_code FROM workflow_steps WHERE step_id=%s",
+                      (STEP,)).fetchall()
 
 
-def _restart(pg, tmp_path, name, readback="full"):
+def _restart(pg, tmp_path, name):
     trace = tmp_path / f"{name}.jsonl"
-    run_worker(pg.host, str(pg.port), "restart", "", str(trace), readback)
-    return [tuple(t) for t in _trace(trace)]
+    assert run_worker(pg.host, str(pg.port), "restart", "", str(trace))
+    return _trace(trace)
 
 
-STAGE_DUPLICATE = ("stage_durable_core_handoff", None, "duplicate", None)
+def _age_run(db):
+    # Make the interrupted run stale without moving the receipt lease deadline.
+    db.execute("UPDATE workflow_runs SET created_at=now()-interval '10 minutes'")
+    db.execute("UPDATE workflow_steps SET created_at=now()-interval '10 minutes', "
+               "started_at=now()-interval '10 minutes'")
+
+
+def _recover(pg, tmp_path, name, readback="full"):
+    trace = tmp_path / f"{name}.jsonl"
+    summary = run_worker(pg.host, str(pg.port), "recover", "", str(trace), readback)
+    return summary, _trace(trace)
+
+
 CLAIM_RECONCILE = ("claim_approved_autonomous_write", None, "blocked", "reconciliation_required")
 READ_BACK = ("provider_read", None, "freshservice.tickets.get")
-NEVER_AFTER_KILL = {"bind_write_recovery_context", "reverify_sealed_write", "commit_run_write_dispatch",
-                    "finalize_write_invoke_idempotency"}
+SETTLED_TRACE = [CLAIM_RECONCILE, (*READ_BACK, "full"),
+                 ("reconcile_write_invoke_idempotency", "completed", "reconciled", None)]
 
 
 def test_restart_reconciles_the_killed_claims_receipt_once(tmp_path):
-    with pg_cluster(*receipt._schema()) as pg, _connect(pg.host, pg.port) as db:
+    with pg_cluster(*_schema()) as pg, _connect(pg.host, pg.port) as db:
         registered, receipt_id = _kill_after_effect(pg, db, tmp_path)
         client = Client(db)
 
-        # The lease lapses; worker 2 runs the same job. The claim's typed reconciliation-required verdict
-        # takes the runtime's existing reconciliation branch: verified read-back, then the same receipt settles.
         db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")
-        rpcs = _restart(pg, tmp_path, "worker2")
-        assert rpcs[:2] == [STAGE_DUPLICATE, CLAIM_RECONCILE], rpcs
-        assert READ_BACK in [t[:3] for t in rpcs], rpcs
-        assert [t[:3] for t in rpcs if t[0] == "reconcile_write_invoke_idempotency"] == [
-            ("reconcile_write_invoke_idempotency", "completed", "reconciled")], rpcs
-        assert not NEVER_AFTER_KILL & {t[0] for t in rpcs}, rpcs
+        _age_run(db)
+        # Redelivery is not recovery; it may neither claim nor read nor write.
+        assert _restart(pg, tmp_path, "worker2") == []
+        assert _step_state(db) == [(registered, "running", None)]
+        assert _receipts(db) == [(receipt_id, "in_progress", None)]
+
+        summary, rpcs = _recover(pg, tmp_path, "sweep")
+        assert rpcs == SETTLED_TRACE, rpcs
+        assert summary["by_outcome"] == {"continued": 1} and summary["applied"] == 1, summary
         assert db.execute("SELECT status, writes FROM fixture_tickets").fetchone() == (4, 1)
         assert _receipts(db) == [(receipt_id, "completed", "reconciliation")]
         settled = committed_run_receipt(client, ORG, RUN, ACTION)
-        assert settled is not None
-        # The reconciled receipt still carries the source bound before the killed dispatch.
-        assert settled["source"] == SOURCE
-        assert _restart_steps(db, registered) == [("completed", None)]
+        assert settled is not None and settled["source"] == SOURCE
+        assert _step_state(db) == [(registered, "completed", None)]
+        assert db.execute("SELECT status FROM workflow_runs").fetchone() == ("completed",)
         assert _links(db) == [(registered,)]
 
-        # Repeated delivery: the settled receipt replays; no effect, receipt or lineage is added.
         for name in ("worker3", "worker4"):
-            assert _restart(pg, tmp_path, name) == [
-                STAGE_DUPLICATE, ("claim_approved_autonomous_write", None, "replay", None)]
+            assert _restart(pg, tmp_path, name) == []
+        summary, rpcs = _recover(pg, tmp_path, "sweep2")
+        assert summary["applied"] == summary["candidates"] == 0 and rpcs == []
         assert db.execute("SELECT status, writes FROM fixture_tickets").fetchone() == (4, 1)
         assert _receipts(db) == [(receipt_id, "completed", "reconciliation")]
         assert committed_run_receipt(client, ORG, RUN, ACTION) == settled
+        assert _step_state(db) == [(registered, "completed", None)]
+        assert _links(db) == [(registered,)]
+
+
+def _assert_refused_readback(tmp_path, readback):
+    with pg_cluster(*_schema()) as pg, _connect(pg.host, pg.port) as db:
+        registered, receipt_id = _kill_after_effect(pg, db, tmp_path)
+        db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")
+        _age_run(db)
+        assert _restart(pg, tmp_path, "worker2") == []
+        summary, rpcs = _recover(pg, tmp_path, "sweep", readback=readback)
+        assert rpcs == [CLAIM_RECONCILE, (*READ_BACK, readback)], rpcs
+        assert summary["by_outcome"] == {"flagged_for_review": 1} and summary["applied"] == 1, summary
+        assert _restart(pg, tmp_path, "worker3") == []
+        summary, rpcs = _recover(pg, tmp_path, "sweep2", readback=readback)
+        assert summary["applied"] == summary["candidates"] == 0 and rpcs == []
+        assert db.execute("SELECT status, writes FROM fixture_tickets").fetchone() == (4, 1)
+        assert _receipts(db) == [(receipt_id, "uncertain", None)]
+        assert committed_run_receipt(Client(db), ORG, RUN, ACTION) is None
+        assert _step_state(db) == [(registered, "failed", "interrupted")]
+        assert db.execute("SELECT status FROM workflow_runs").fetchone() == ("flagged_for_review",)
         assert _links(db) == [(registered,)]
 
 
 def test_incomplete_readback_cannot_settle_the_receipt(tmp_path):
-    with pg_cluster(*receipt._schema()) as pg, _connect(pg.host, pg.port) as db:
-        registered, receipt_id = _kill_after_effect(pg, db, tmp_path)
-        db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")
-        for name in ("worker2", "worker3"):
-            rpcs = _restart(pg, tmp_path, name, readback="incomplete")
-            assert rpcs[:2] == [STAGE_DUPLICATE, CLAIM_RECONCILE], rpcs
-            assert ("provider_read", None, "freshservice.tickets.get", "incomplete") in rpcs, rpcs
-            assert not (NEVER_AFTER_KILL | {"reconcile_write_invoke_idempotency"}) & {t[0] for t in rpcs}, rpcs
-        # Still one write, the same receipt left uncertain, nothing attests it; the steps fail closed as uncertain.
-        assert db.execute("SELECT status, writes FROM fixture_tickets").fetchone() == (4, 1)
-        assert _receipts(db) == [(receipt_id, "uncertain", None)]
-        assert committed_run_receipt(Client(db), ORG, RUN, ACTION) is None
-        assert _restart_steps(db, registered) == [("failed", "outcome_uncertain"), ("failed", "outcome_uncertain")]
-        assert _links(db) == [(registered,)]
+    _assert_refused_readback(tmp_path, "incomplete")
+
+
+@pytest.mark.parametrize("readback", ["foreign_source", "different_value"])
+def test_mismatched_readback_cannot_settle_the_receipt(tmp_path, readback):
+    _assert_refused_readback(tmp_path, readback)
 
 
 def test_generic_refusal_neither_reconciles_nor_dispatches(tmp_path):
-    """Control: while the killed worker's lease is live the claim is a plain in-flight refusal."""
-    with pg_cluster(*receipt._schema()) as pg, _connect(pg.host, pg.port) as db:
+    """A live write lease forbids both raw redelivery and receipt recovery."""
+    with pg_cluster(*_schema()) as pg, _connect(pg.host, pg.port) as db:
         registered, receipt_id = _kill_after_effect(pg, db, tmp_path)
-        rpcs = _restart(pg, tmp_path, "worker2")
-        assert rpcs == [STAGE_DUPLICATE, ("claim_approved_autonomous_write", None, "blocked", None)], rpcs
+        _age_run(db)
+        assert _restart(pg, tmp_path, "worker2") == []
+        summary, rpcs = _recover(pg, tmp_path, "sweep")
+        assert summary["candidates"] == 1 and summary["applied"] == 0 and rpcs == [], summary
         assert db.execute("SELECT status, writes FROM fixture_tickets").fetchone() == (4, 1)
-        assert [r[:2] for r in _receipts(db)] == [(receipt_id, "in_progress")]
-        assert _restart_steps(db, registered) == [("failed", "step_failed")]
+        assert _receipts(db) == [(receipt_id, "in_progress", None)]
+        assert _step_state(db) == [(registered, "running", None)]
         assert _links(db) == [(registered,)]
 
 
@@ -367,26 +441,22 @@ def test_settled_restart_readback_status_and_operations(tmp_path):
     Runs the real execution-outcome finalizer, then reads the supported customer paths: run
     detail (``GET /api/workflows/runs/{id}``), the run observability console
     (``GET /api/runs/{id}/observability``) and the stale-run sweep's decision. The run reads
-    completed and verified everywhere. The interrupted claim's row keeps its stored
-    ``running`` status (staging matches it on redelivery) and gains the additive
-    ``attemptDisposition='interrupted'`` with ``supersededBy`` naming the settled attempt.
+    completed and verified everywhere. Receipt-owned recovery settles the
+    journal's exact original row instead of fabricating a replacement attempt.
     """
-    from datetime import datetime, timedelta
-
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from app.routers import workflows
     from app.services import stale_run_recovery
 
-    with pg_cluster(*receipt._schema()) as pg, _connect(pg.host, pg.port) as db:
+    with pg_cluster(*_schema()) as pg, _connect(pg.host, pg.port) as db:
         registered, receipt_id = _kill_after_effect(pg, db, tmp_path)
         db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")
-        trace = tmp_path / "worker2.jsonl"
-        run_worker(pg.host, str(pg.port), "restart", "", str(trace), "full", "real")
-        assert [tuple(t) for t in _trace(trace)] == [
-            STAGE_DUPLICATE, CLAIM_RECONCILE, (*READ_BACK, "full"),
-            ("reconcile_write_invoke_idempotency", "completed", "reconciled", None)]
+        _age_run(db)
+        summary, rpcs = _recover(pg, tmp_path, "sweep")
+        assert rpcs == SETTLED_TRACE, rpcs
+        assert summary["by_outcome"] == {"continued": 1} and summary["applied"] == 1, summary
         assert _receipts(db) == [(receipt_id, "completed", "reconciliation")]
         stored = db.execute("SELECT id::text, status FROM workflow_steps ORDER BY started_at").fetchall()
 
@@ -413,22 +483,36 @@ def test_settled_restart_readback_status_and_operations(tmp_path):
             run = detail["run"]
             assert (run["status"], run["errorMessage"]) == ("completed", None) and run["completedAt"]
             assert console["finalResult"]["status"] == "completed"
-            # Step level: stored statuses unchanged; only the replaced attempt carries a disposition.
-            (settled_id, _),  = [r for r in stored if r[0] != registered]
+            # Recovery settles the original anchored row; no phantom attempt.
             steps = {s["id"]: s for s in detail["steps"]}
             assert {k: (v["status"], v["attemptDisposition"], v["supersededBy"]) for k, v in steps.items()} == {
-                registered: ("running", "interrupted", settled_id), settled_id: ("completed", None, None)}
-            assert steps[registered]["completedAt"] is None and steps[settled_id]["completedAt"]
+                registered: ("completed", None, None)}
+            assert steps[registered]["completedAt"]
             replay = {r["id"]: (r["status"], r["attemptDisposition"], r["supersededBy"])
                       for r in console["replay"] if r["kind"] == "step"}
-            assert replay == {registered: ("running", "interrupted", settled_id),
-                              settled_id: ("completed", None, None)}
+            assert replay == {registered: ("completed", None, None)}
+
+        def check_fanout():
+            receipt, = db.execute("SELECT parameters->'outcome_fanout' FROM workflow_runs").fetchone()
+            assert all(receipt[key] is True for key in ("run_persisted", "audit_written",
+                       "notification_emitted", "learning_recorded", "complete")), receipt
+            (rollup,), = db.execute("SELECT metadata->'outcome_rollup' FROM intelligence_outcome_events "
+                                    "WHERE outcome_event='workflow_executed'").fetchall()
+            assert {k: rollup[k] for k in ("consequential", "verified", "unverified", "status")} == {
+                "consequential": 1, "verified": 1, "unverified": 0, "status": "completed"}
+            (actioned, recommendation), = db.execute(
+                "SELECT metadata,recommendation_id FROM intelligence_outcome_events "
+                "WHERE outcome_event='play_business_result'").fetchall()
+            assert actioned["verification_state"] == "ACTIONED"
+            assert actioned["governed_receipt"]["receiptId"] == receipt_id
+            assert recommendation == "rec"
+            assert db.execute("SELECT count(*) FROM notifications").fetchone() == (1,)
+            assert db.execute("SELECT count(*) FROM audit_events WHERE action='workflow.execute.completed'").fetchone() == (1,)
+            assert db.execute("SELECT count(*) FROM audit_logs WHERE action='workflow.run.write_reconciled'").fetchone() == (1,)
+            return db.execute("SELECT id::text,outcome_event FROM intelligence_outcome_events ORDER BY id").fetchall()
 
         check(*read())
-        rollup, = db.execute("SELECT metadata->'outcome_rollup' FROM intelligence_outcome_events "
-                             "WHERE outcome_event='workflow_executed'").fetchone()
-        assert {k: rollup[k] for k in ("consequential", "verified", "unverified", "status")} == {
-            "consequential": 1, "verified": 1, "unverified": 0, "status": "completed"}
+        fanout = check_fanout()
         run_row, = db.execute("SELECT to_jsonb(r) FROM workflow_runs r").fetchone()
         step_rows = [r for r, in db.execute("SELECT to_jsonb(s) FROM workflow_steps s").fetchall()]
         assert stale_run_recovery.decide(run_row, step_rows, now=datetime.now(UTC) + timedelta(days=1),
@@ -443,4 +527,5 @@ def test_settled_restart_readback_status_and_operations(tmp_path):
         assert _receipts(db) == [(receipt_id, "completed", "reconciliation")]
         assert _links(db) == [(registered,)]
         check(*read())
+        assert check_fanout() == fanout
         assert db.execute("SELECT id::text, status FROM workflow_steps ORDER BY started_at").fetchall() == stored
