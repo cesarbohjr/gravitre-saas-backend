@@ -36,7 +36,7 @@ from app.services.optimization_suggestion_service import get_optimization_sugges
 from app.services.outcome_tracker import get_outcome_tracker
 from app.services.proactive_guidance_service import get_proactive_guidance_service
 from app.services.risk_approval_evaluator import get_risk_approval_evaluator
-from app.services.routing_stage_metrics import measure_route_stage, route_stage, timed_route
+from app.services.routing_stage_metrics import route_stage, timed_route
 from app.services.sentiment_friction_service import (
     analyze_for_audience, audience_for_surface, get_sentiment_friction_service,
 )
@@ -219,33 +219,38 @@ class IntelligenceRouter:
     ) -> dict[str, Any]:
         from app.services.intelligence_overview_policy import load_overview_policy
         from app.core.io_pool import run_io
-        overview_policy = await measure_route_stage("overview_policy", run_io(lambda: load_overview_policy(org_id, self.settings)))
-        dialogue_settings = await measure_route_stage("dialogue_settings", load_chat_dialogue_settings(org_id, self.settings))
+        with route_stage('overview_policy'):
+            overview_policy = await run_io(lambda: load_overview_policy(org_id, self.settings))
+        with route_stage('dialogue_settings'):
+            dialogue_settings = await load_chat_dialogue_settings(org_id, self.settings)
         with route_stage("sentiment"):
             sentiment = analyze_for_audience(
                 request, conversation_history, audience=audience_for_surface(surface),
                 enabled=dialogue_settings.get("sentiment_detection_enabled", True),
             )
 
-        understanding = await measure_route_stage("understanding", self._understanding.understand(
-            request,
-            conversation_history,
-            org_id,
-        ))
-        classification = await measure_route_stage("classification", self._task_classifier.classify(
-            org_id,
-            request,
-            conversation_history,
-            understanding=understanding,
-        ))
+        with route_stage('understanding'):
+            understanding = await self._understanding.understand(
+                request,
+                conversation_history,
+                org_id,
+            )
+        with route_stage('classification'):
+            classification = await self._task_classifier.classify(
+                org_id,
+                request,
+                conversation_history,
+                understanding=understanding,
+            )
         from app.services.knowledge_intelligence_service import enrich_classification_with_query_cluster
 
-        classification = await measure_route_stage("query_cluster", enrich_classification_with_query_cluster(
-            classification,
-            org_id,
-            request,
-            self.settings,
-        ))
+        with route_stage('query_cluster'):
+            classification = await enrich_classification_with_query_cluster(
+                classification,
+                org_id,
+                request,
+                self.settings,
+            )
         raw_class_conf = classification.get("classification_confidence")
         # Prefer real classification score; heuristic default is explicitly labeled below.
         if raw_class_conf is None:
@@ -260,14 +265,15 @@ class IntelligenceRouter:
             class_is_estimate = bool(classification.get("confidence_is_estimate", True))
             class_source = str(classification.get("confidence_source") or "heuristic")
 
-        clarification = await measure_route_stage("clarification", self._clarification.should_clarify(
-            classification,
-            {},
-            conversation_history,
-            conversation_id=conversation_id,
-            org_id=org_id,
-            understanding=understanding,
-        ))
+        with route_stage('clarification'):
+            clarification = await self._clarification.should_clarify(
+                classification,
+                {},
+                conversation_history,
+                conversation_id=conversation_id,
+                org_id=org_id,
+                understanding=understanding,
+            )
         if clarification["should_clarify"]:
             wrapped = get_ai_trust_layer().wrap_response(
                 answer=clarification["question"] or "Could you clarify?",
@@ -286,7 +292,8 @@ class IntelligenceRouter:
                 wrapped["entities"] = understanding["entities"]
             return wrapped
 
-        context = await measure_route_stage("context_assembly", self._context_assembler.assemble(org_id, user_id, request, classification))
+        with route_stage('context_assembly'):
+            context = await self._context_assembler.assemble(org_id, user_id, request, classification)
         context.update(understanding=understanding, sentiment=sentiment,
                        sentiment_detection_enabled=dialogue_settings.get("sentiment_detection_enabled", True))
         context["connected_integrations"] = context.get("connected_integrations") or []
@@ -294,13 +301,14 @@ class IntelligenceRouter:
         risk_evaluation: dict[str, Any] = {"requires_approval": False, "can_proceed_without_approval": True}
         if classification.get("requires_action"):
             action = {"type": classification.get("intent"), "estimated_impact": "medium", "is_destructive": False}
-            risk_evaluation = await measure_route_stage("risk_evaluation", self._risk_evaluator.evaluate(
-                org_id,
-                user_id,
-                action,
-                classification,
-                {},
-            ))
+            with route_stage('risk_evaluation'):
+                risk_evaluation = await self._risk_evaluator.evaluate(
+                    org_id,
+                    user_id,
+                    action,
+                    classification,
+                    {},
+                )
 
         with route_stage("dialogue_policy"):
             policy = get_dialogue_policy_engine(
@@ -332,8 +340,10 @@ class IntelligenceRouter:
                 wrapped["entities"] = understanding["entities"]
             return wrapped
 
-        model_selection = await measure_route_stage("model_selection", self._model_selector.select(org_id, classification))
-        enrichments = await measure_route_stage("enrichments", self._run_enrichments(org_id, request, classification, {**context, "overview_policy": overview_policy}))
+        with route_stage('model_selection'):
+            model_selection = await self._model_selector.select(org_id, classification)
+        with route_stage('enrichments'):
+            enrichments = await self._run_enrichments(org_id, request, classification, {**context, "overview_policy": overview_policy})
         enrichments["policy_modes"] = overview_policy
         if (context.get("external_context") or {}).get("findings"):
             enrichments = {**enrichments, "web": context["external_context"]}
@@ -342,31 +352,33 @@ class IntelligenceRouter:
             segment_key = parse_segment_key(classification)
 
         if classification.get("requires_action"):
-            result = await measure_route_stage("execution_route", self._route_to_execution(
-                org_id,
-                user_id,
-                request,
-                classification,
-                context,
-                enrichments,
-                model_selection,
-                surface,
-                strategy_key=strategy_key,
-                segment_key=segment_key,
-            ))
+            with route_stage('execution_route'):
+                result = await self._route_to_execution(
+                    org_id,
+                    user_id,
+                    request,
+                    classification,
+                    context,
+                    enrichments,
+                    model_selection,
+                    surface,
+                    strategy_key=strategy_key,
+                    segment_key=segment_key,
+                )
         else:
-            result = await measure_route_stage("knowledge_route", self._route_to_knowledge_response(
-                org_id,
-                user_id,
-                request,
-                classification,
-                context,
-                enrichments,
-                model_selection,
-                surface,
-                strategy_key=strategy_key,
-                segment_key=segment_key,
-            ))
+            with route_stage('knowledge_route'):
+                result = await self._route_to_knowledge_response(
+                    org_id,
+                    user_id,
+                    request,
+                    classification,
+                    context,
+                    enrichments,
+                    model_selection,
+                    surface,
+                    strategy_key=strategy_key,
+                    segment_key=segment_key,
+                )
 
         result["strategy_key"] = strategy_key
         result["segment_key"] = segment_key
@@ -390,41 +402,44 @@ class IntelligenceRouter:
                 from app.operators.consensus_engine import get_consensus_engine
                 from app.services.consensus_personas import HIGH_STAKES_DEBATE_PERSONAS
 
-                debate = await measure_route_stage("consensus_debate", get_consensus_engine(self.settings).deliberate(
-                    org_id,
-                    primary_answer,
-                    {"request": request, "classification": classification},
-                    list(HIGH_STAKES_DEBATE_PERSONAS),
-                ))
+                with route_stage('consensus_debate'):
+                    debate = await get_consensus_engine(self.settings).deliberate(
+                        org_id,
+                        primary_answer,
+                        {"request": request, "classification": classification},
+                        list(HIGH_STAKES_DEBATE_PERSONAS),
+                    )
                 result["answer"] = str(debate.get("consensus_recommendation") or primary_answer)
                 result["consensus_used"] = True
                 result["consensus_mode"] = "high_stakes_debate"
                 result["vote_breakdown"] = debate.get("vote_breakdown")
                 result["minority_opinions"] = debate.get("minority_opinions")
             else:
-                refined = await measure_route_stage("consensus_refine", self._consensus.refine_if_warranted(
-                    org_id,
-                    request,
-                    primary_answer,
-                    classification,
-                    float(result.get("confidence") or confidence),
-                    policy["mode"],
-                ))
+                with route_stage('consensus_refine'):
+                    refined = await self._consensus.refine_if_warranted(
+                        org_id,
+                        request,
+                        primary_answer,
+                        classification,
+                        float(result.get("confidence") or confidence),
+                        policy["mode"],
+                    )
                 if refined.get("consensus_used"):
                     result["answer"] = refined["response"]
                     result["consensus_used"] = True
                     result["consensus_mode"] = "chat_refinement"
                     result["minority_opinions"] = refined.get("minority_opinions") or []
 
-        suggestions = await measure_route_stage("proactive_guidance", self._guidance.get_suggestions(
-            org_id,
-            user_id,
-            conversation_id,
-            classification,
-            policy["mode"],
-            str(result.get("answer") or ""),
-            connected_integrations=context.get("connected_integrations") or [],
-        ))
+        with route_stage('proactive_guidance'):
+            suggestions = await self._guidance.get_suggestions(
+                org_id,
+                user_id,
+                conversation_id,
+                classification,
+                policy["mode"],
+                str(result.get("answer") or ""),
+                connected_integrations=context.get("connected_integrations") or [],
+            )
         # Conservative mode narrows unsolicited guidance; no mode changes execution grants.
         result["proactive_suggestions"] = [] if overview_policy["adaptive"] == "conservative" else suggestions
         result["intelligence_overview_policy"] = overview_policy
@@ -437,13 +452,14 @@ class IntelligenceRouter:
 
         visibility = get_intelligence_visibility_service(self.settings)
         if visibility.is_enabled():
-            result["decision_transparency"] = await measure_route_stage("decision_visibility", visibility.build_decision_envelope_from_response(
-                org_id,
-                result,
-                classification,
-                context,
-                decision_type=str(policy.get("mode") or "answer"),
-            ))
+            with route_stage('decision_visibility'):
+                result["decision_transparency"] = await visibility.build_decision_envelope_from_response(
+                    org_id,
+                    result,
+                    classification,
+                    context,
+                    decision_type=str(policy.get("mode") or "answer"),
+                )
         return result
 
     async def _run_enrichments(
@@ -971,3 +987,4 @@ def get_intelligence_router(settings: Settings | None = None) -> IntelligenceRou
     if _intelligence_router is None or settings is not None:
         _intelligence_router = IntelligenceRouter(settings)
     return _intelligence_router
+

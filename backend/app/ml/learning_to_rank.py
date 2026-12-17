@@ -194,7 +194,8 @@ async def collect_training_examples(org_id: str, client: Any) -> list[dict[str, 
         examples.append(
             {
                 "rerank_score": float(row.get("rerank_score") or 0.0),
-                "source_reliability_score": float(reliability_scores.get(doc_id) or 0.5),
+                # Zero is observed reliability, not missing evidence.
+                "source_reliability_score": float(reliability_scores.get(doc_id, 0.5)),
                 "rank_position": float(row.get("rank_position") or 1),
                 "source_document_age_days": age_days,
                 "outcome_helpful": bool(row.get("outcome_helpful")),

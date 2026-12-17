@@ -95,3 +95,37 @@ async def test_get_weight_for_org_uses_deployed_ranker():
 
         weight = await get_weight_for_org("org-1", MagicMock(), MagicMock())
     assert weight == pytest.approx(0.21)
+
+
+@pytest.mark.asyncio
+async def test_training_features_distinguish_observed_zero_from_missing_reliability():
+    from app.ml.learning_to_rank import collect_training_examples
+    from types import SimpleNamespace
+
+    db = MagicMock()
+    outcomes, documents, feedback = MagicMock(), MagicMock(), MagicMock()
+    db.table.side_effect = [outcomes, documents, feedback]
+    outcome_rows = [
+        {"source_document_id": doc, "rerank_score": 0.7, "rank_position": 1,
+         "outcome_helpful": True, "recorded_at": "2026-10-01T00:00:00+00:00"}
+        for doc in ("known-zero", "unknown", "known-positive")
+    ]
+    outcomes.select.return_value.eq.return_value.not_.is_.return_value.execute.return_value = (
+        SimpleNamespace(data=outcome_rows)
+    )
+    documents.select.return_value.eq.return_value.in_.return_value.execute.return_value = (
+        SimpleNamespace(data=[])
+    )
+    feedback_rows = [
+        {"source_document_id": doc, "message_id": f"{doc}-{i}", "outcome_helpful": helpful}
+        for doc, helpful in (("known-zero", False), ("known-positive", True)) for i in range(10)
+    ]
+    feedback.select.return_value.eq.return_value.not_.is_.return_value.execute.return_value = (
+        SimpleNamespace(data=feedback_rows)
+    )
+
+    rows = await collect_training_examples("org-1", db)
+    assert [row["source_reliability_score"] for row in rows] == [0.0, 0.5, 1.0]
+    outcomes.select.return_value.eq.assert_called_once_with("org_id", "org-1")
+    documents.select.return_value.eq.assert_called_once_with("org_id", "org-1")
+    feedback.select.return_value.eq.assert_called_once_with("org_id", "org-1")

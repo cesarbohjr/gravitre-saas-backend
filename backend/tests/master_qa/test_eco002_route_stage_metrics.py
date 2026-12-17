@@ -21,17 +21,33 @@ class TestStaticStageContract(TestCase):
     def test_every_current_route_await_has_a_fixed_name_and_dag(self):
         tree = ast.parse(textwrap.dedent(inspect.getsource(inspect.unwrap(IntelligenceRouter.route))))
         names = []
+        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        await_count = 0
         for n in ast.walk(tree):
-            if isinstance(n, ast.Await):
-                assert isinstance(n.value, ast.Call)
-                assert ast.unparse(n.value.func) == "measure_route_stage"
-                assert isinstance(n.value.args[0], ast.Constant)
-                names.append(n.value.args[0].value)
             if isinstance(n, ast.With):
                 for item in n.items:
                     call = item.context_expr
                     if isinstance(call, ast.Call) and ast.unparse(call.func) == "route_stage":
+                        assert len(call.args) == 1 and isinstance(call.args[0], ast.Constant)
                         names.append(call.args[0].value)
+            if isinstance(n, ast.Await):
+                # Preserve direct canonical awaits so existing architectural
+                # guards and source traces still identify the real caller.
+                await_count += 1
+                assert isinstance(n.value, ast.Call)
+                assert ast.unparse(n.value.func) != "measure_route_stage"
+                ancestor = parents.get(n)
+                enclosing_stages = []
+                while ancestor is not None:
+                    if isinstance(ancestor, ast.With):
+                        for item in ancestor.items:
+                            call = item.context_expr
+                            if isinstance(call, ast.Call) and ast.unparse(call.func) == "route_stage":
+                                enclosing_stages.append(call.args[0].value)
+                    ancestor = parents.get(ancestor)
+                self.assertEqual(len(enclosing_stages), 1, ast.unparse(n))
+                self.assertIn(enclosing_stages[0], metrics.STAGES)
+        self.assertEqual(await_count, 16)
         self.assertEqual(set(names) | {"route_total"}, metrics.STAGES)
         self.assertEqual(len(names), len(set(names)))
         # Every predecessor in this static graph is named and precedes its

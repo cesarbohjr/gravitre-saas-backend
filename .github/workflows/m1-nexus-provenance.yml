@@ -2,7 +2,7 @@ name: M1 Nexus historical provenance and attribution repair
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-nexus-provenance.yml', 'scripts/ci/m1-nexus-provenance.py', 'backend/app/ml/nexus_ablation.py', 'backend/app/ml/plan_ranking_ablation.py', 'backend/app/ml/ablation/plan_ranking_*', 'backend/tests/ml/test_nexus_ablation.py', 'backend/scripts/generate_plan_ranking_cohort.py']
+    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-nexus-provenance.yml', 'scripts/ci/m1-nexus-provenance.py', 'backend/app/ml/nexus_ablation.py', 'backend/app/ml/plan_ranking_ablation.py', 'backend/app/ml/ablation/plan_ranking_*', 'backend/tests/ml/test_nexus_ablation.py', 'backend/scripts/generate_plan_ranking_cohort.py', 'backend/app/services/intelligence_router.py', 'backend/app/services/routing_stage_metrics.py', 'backend/app/ml/learning_to_rank.py', 'backend/tests/test_learning_to_rank.py', 'backend/tests/services/test_domain_intelligence_wave_ab.py', 'backend/tests/master_qa/test_eco002_route_stage_metrics.py']
 permissions:
   contents: read
 concurrency:
@@ -70,6 +70,8 @@ jobs:
             tests/services/test_bandit_v3_cluster_segment.py \
             tests/ml/test_nexus_ablation.py \
             tests/services/test_nexus_objective_learning_spine.py \
+            tests/test_learning_to_rank.py \
+            tests/master_qa/test_eco002_route_stage_metrics.py \
             --junitxml="$RUNNER_TEMP/nexus-attribution.xml"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
