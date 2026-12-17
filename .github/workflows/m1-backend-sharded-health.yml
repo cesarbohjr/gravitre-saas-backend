@@ -2,7 +2,7 @@ name: M1 complete backend regression on the shared candidate
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-backend-sharded-health.yml', 'scripts/ci/m1-backend-regression-shard.py']
+    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-backend-sharded-health.yml', 'scripts/ci/m1-backend-regression-shard.py', 'scripts/ci/m1-backend-regression-services.sh']
 permissions:
   contents: read
 concurrency:
@@ -47,7 +47,7 @@ jobs:
             sudo apt-get install -y -q --no-install-recommends ffmpeg
           fi
           sudo apt-get update -qq
-          sudo apt-get install -y -q --no-install-recommends postgresql-16-pgvector
+          sudo apt-get install -y -q --no-install-recommends postgresql-16-pgvector redis-server
           /usr/bin/ffmpeg -version | sed -n '1p'
           mkdir -p "$RUNNER_TEMP/m1-postgrest"
           curl --fail --location --silent --show-error --retry 3 --max-time 90 \
@@ -57,7 +57,9 @@ jobs:
           tar -xJf "$RUNNER_TEMP/m1-postgrest/postgrest.tar.xz" -C "$RUNNER_TEMP/m1-postgrest"
           "$RUNNER_TEMP/m1-postgrest/postgrest" --version
           python -m venv "$RUNNER_TEMP/m1-backend"
-          "$RUNNER_TEMP/m1-backend/bin/pip" install --no-cache-dir --no-compile -r candidate/backend/requirements-dev.txt 'livekit==1.2.0'
+          "$RUNNER_TEMP/m1-backend/bin/pip" install --no-cache-dir --no-compile -r candidate/backend/requirements-dev.txt -r candidate/backend/federated-runtime/requirements.txt 'livekit==1.2.0'
+          FLWR_TELEMETRY_ENABLED=0 "$RUNNER_TEMP/m1-backend/bin/python" -c 'import flwr, pydp; assert flwr.__version__ == "1.41.0"'
+          "$RUNNER_TEMP/m1-backend/bin/pip" check
           mkdir -p "$RUNNER_TEMP/tiktoken"
           TIKTOKEN_CACHE_DIR="$RUNNER_TEMP/tiktoken" "$RUNNER_TEMP/m1-backend/bin/python" -c 'import tiktoken; tiktoken.encoding_for_model("gpt-4o-mini"); tiktoken.get_encoding("cl100k_base")'
       - name: Run the backend test shard without external networking
@@ -72,10 +74,10 @@ jobs:
             exec runuser -u "$1" -- env -i HOME="$2" PATH="$2/m1-backend/bin:/usr/bin:/bin" \
               CI=true TIKTOKEN_CACHE_DIR="$2/tiktoken" APP_ENV=dev PYTHONPATH=. GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
               GRAVITRE_POSTGREST_BIN="$2/m1-postgrest/postgrest" \
-              M1_CANDIDATE="$4" M1_TREE="$5" \
-              "$2/m1-backend/bin/python" "$3" run "$2" "$6" 8
+              M1_CANDIDATE="$4" M1_TREE="$5" FLWR_TELEMETRY_ENABLED=0 \
+              /bin/bash "$7" "$2" "$3" "$6"
           ' _ "$(id -un)" "$RUNNER_TEMP" "$GITHUB_WORKSPACE/scripts/ci/m1-backend-regression-shard.py" \
-            "$M1_CANDIDATE" "$M1_TREE" "$SHARD_INDEX" >"$RUNNER_TEMP/private-backend-shard.log" 2>&1 || {
+            "$M1_CANDIDATE" "$M1_TREE" "$SHARD_INDEX" "$GITHUB_WORKSPACE/scripts/ci/m1-backend-regression-services.sh" >"$RUNNER_TEMP/private-backend-shard.log" 2>&1 || {
               test ! -s "$RUNNER_TEMP/backend-shard.json" || tail -n 1 "$RUNNER_TEMP/private-backend-shard.log"
               exit 1
           }
