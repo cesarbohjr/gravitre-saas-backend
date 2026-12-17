@@ -92,7 +92,8 @@ def exercise_positive(*, http, requester, reviewer, client, org, workspace, oid,
     expected_record = str(args["deal_id"])
     with state.lock:
         original = [r for r in state.data["acme"]["deals"] if r["id"] == expected_record]
-        assert len(original) == 1 and original[0]["properties"].get("dealstage") not in {"closedwon", "closedlost"}
+        required("approved_update_record_exists_once", len(original) == 1)
+        required("approved_update_record_is_open", original[0]["properties"].get("dealstage") not in {"closedwon", "closedlost"})
     batch = http.get(base + "/approval-batch", headers=reviewer)
     items = (batch.json().get("batch") or {}).get("items") if batch.is_success else None
     if items:
@@ -100,6 +101,7 @@ def exercise_positive(*, http, requester, reviewer, client, org, workspace, oid,
                              json={"decisions": [{"itemKey": item["itemKey"], "decision": "approved"} for item in items], "resume": True})
     else:
         decision = http.post(base + "/resume", headers=reviewer, json={"decision": "approved"})
+    diagnostics["http"]["reviewer_approves_exact_write"] = decision.status_code
     required("reviewer_approves_exact_write", decision.is_success)
     final = wait_for("completed")
     required("run_completed", bool(final) and final.get("environment_id") == workspace)
