@@ -65,14 +65,18 @@ def test_same_scheduler_tick_does_not_resave_plan(monkeypatch):
 
 
 def test_monetary_objective_credit_never_sums_incompatible_or_unknown_currency():
-    def pair(index, currency):
+    def pair(index, currency, business_date="2026-12-02"):
         source = {"connector_id": "connector", "environment": "staging", "account": "tenant", "record_id": str(index)}
-        receipt = {"receiptId": f"receipt-{index}", "runId": f"run-{index}", "source": source}
-        action = {"id": f"action-{index}", "workflow_run_id": receipt["runId"], "metadata": {
+        receipt = {"receiptId": f"receipt-{index}", "runId": f"run-{index}", "source": source,
+                   "action": "hubspot.deals.update"}
+        action = {"id": f"action-{index}", "workflow_run_id": receipt["runId"],
+                  "created_at": "2026-12-01T12:00:00Z", "metadata": {
             "objective_id": "goal", "verification_state": "ACTIONED", "governed_receipt": receipt}}
-        decision = {"id": f"decision-{index}", "workflow_run_id": receipt["runId"], "metadata": {
+        decision = {"id": f"decision-{index}", "workflow_run_id": receipt["runId"],
+                    "before_value": 0, "after_value": 100, "measured_at": "2026-12-03T12:00:00Z", "metadata": {
             "verification_state": "VERIFIED SUCCESS", "verified_from_actioned_outcome_id": action["id"],
             "metric_key": "won_revenue", "unit": "currency", "currency": currency, "delta_value": 100,
+            "business_effective_date": business_date,
             "counted_in_total": True, "governed_receipt": receipt, "measurement_source": source}}
         return [action, decision]
 
@@ -84,3 +88,9 @@ def test_monetary_objective_credit_never_sums_incompatible_or_unknown_currency()
         result = outcomes.credit_objective_results(first + incomplete, "goal")
         assert "won_revenue" not in result["attributedToObjective"]
         assert "won_revenue" in result["attributionUnavailable"]
+
+    # An invalid historical row cannot contribute or poison a valid subtotal.
+    historical = outcomes.credit_objective_results(first + pair(2, None, "2026-11-30"), "goal")
+    assert historical["attributedToObjective"] == {"won_revenue": 100}
+    assert historical["attributedCurrencies"] == {"won_revenue": "CAD"}
+    assert historical["verifiedWithoutReceipt"] == 1

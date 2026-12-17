@@ -69,11 +69,14 @@ def approved_action(db, plan, n, acted):
 
 def measure(db, action, source, amount, at):
     reads = []
+    # Existing-record updates require a later independently dated won event.
+    business_date = (datetime.fromisoformat(action["created_at"]).date() + timedelta(days=1)).isoformat()
+    assert business_date <= at.date().isoformat()
     def reader(_recipe, record, _windows):
         assert record == source["record_id"]
         reads.append(record)
         return {"current": {"evidence": {"stage_outcome": "won", "amount": amount,
-            "currency": "USD", "closedate": action["created_at"][:10]}}, "measurement_source": source}
+            "currency": "USD", "closedate": business_date}}, "measurement_source": source}
     summary = measurement.measure_actioned_row(db, ORG, action, reader=reader, now=at)
     assert summary.verified and not summary.errors, summary.as_dict()
     assert reads
