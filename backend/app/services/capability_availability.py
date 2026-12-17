@@ -426,6 +426,28 @@ def invoke_capability_with_fallback(
     capability_id = str(action).removeprefix("capability.").strip().lower()
     params = dict(params)
     connected = scoped_connected_hint(ctx, params)
+    # Record IDs are scoped to their source connection, not the capability.
+    required_vendor = str(params.pop("_capability_required_vendor", "") or "").strip().lower()
+    pinned_connector = params.get("connector_id")
+    if pinned_connector:
+        from app.connectors.constants import is_connector_usable, normalize_environment_name
+        from app.connectors.repository import get_connector
+
+        connection = get_connector(
+            ctx.client, ctx.org_id, str(pinned_connector),
+            environment_name=normalize_environment_name(getattr(ctx, "environment_name", None)),
+        )
+        if not connection or not is_connector_usable(connection.get("status")):
+            raise ToolValidationError("Pinned connection is not usable in this workspace.",
+                                      code="CAPABILITY_CONNECTION_UNAVAILABLE")
+        vendor = str(connection.get("vendor") or connection.get("type") or "").strip().lower()
+        if not vendor or (required_vendor and required_vendor != vendor):
+            raise ToolValidationError("Pinned connection does not match the required provider.",
+                                      code="CAPABILITY_CONNECTION_MISMATCH")
+        required_vendor = vendor
+    if required_vendor:
+        connected = [v for v in connected if v == required_vendor]
+        params["preferred_vendor"] = required_vendor
     query = str(params.pop("_capability_query", "") or "")
     classification = params.pop("_capability_classification", None)
     from app.capability_ontology.registry import get_capability
@@ -441,6 +463,8 @@ def invoke_capability_with_fallback(
         if fallback_flag is not None
         else bool(definition is not None and definition.kind == "read")
     )
+    if required_vendor:
+        allow_fallback = False
     blocks = load_blocks(getattr(ctx, "client", None), getattr(ctx, "org_id", None) or "")
     blocked_vendors = {b.vendor for b in blocks if b.action == "*"}
 
@@ -462,7 +486,7 @@ def invoke_capability_with_fallback(
     alternatives, skipped = ordered_alternatives(
         capability_id, connected=connected, blocks=blocks, preferred_vendor=resolution.resolved_vendor
     )
-    research_ok = _binds_web_research(capability_id) and web_research_available(getattr(ctx, "settings", None))
+    research_ok = not required_vendor and _binds_web_research(capability_id) and web_research_available(getattr(ctx, "settings", None))
     if not alternatives and research_ok and (allow_fallback or not connected):
         return run_web_research(ctx, capability_id, params)
     if not alternatives:

@@ -86,3 +86,41 @@ def test_expired_block_is_ignored():
 
     assert ca.load_blocks(store, ORG)
     assert ca.load_blocks(store, ORG, now=datetime.now(timezone.utc) + timedelta(hours=2)) == []
+
+
+@pytest.mark.parametrize("pin,required,connected,expected", [
+    ("crm-a", "", ["hubspot", "salesforce"], "hubspot"),
+    ("crm-a", "salesforce", ["hubspot", "salesforce"], None),
+    ("missing", "", ["hubspot", "salesforce"], None),
+    (None, "hubspot", ["salesforce"], None),
+])
+def test_connection_bound_capability_never_switches_provider(monkeypatch, pin, required, connected, expected):
+    from app.connectors import repository
+
+    def connector(client, org_id, connector_id, *, environment_name):
+        assert org_id == ORG and environment_name == "staging"
+        return {"id": "crm-a", "vendor": "hubspot", "status": "connected"} if connector_id == "crm-a" else None
+
+    monkeypatch.setattr(repository, "get_connector", connector)
+    ctx = _ctx(MemoryStore())
+    ctx.environment_name = "staging"
+    calls = []
+
+    def invoke(ctx, action, params):
+        calls.append((action, params))
+        return NormalizedResult(success=False, action=action, error_message="429 Too Many Requests")
+
+    args = {"_connected_integrations": connected, "_capability_fallback": True}
+    if pin:
+        args["connector_id"] = pin
+    if required:
+        args["_capability_required_vendor"] = required
+    if expected:
+        result = ca.invoke_capability_with_fallback(ctx, "capability.crm.deal.update", args, invoke=invoke)
+        assert not result.success and len(calls) == 1
+        assert calls[0][0].startswith(expected + ".")
+        assert calls[0][1]["connector_id"] == pin
+    else:
+        with pytest.raises(ToolValidationError):
+            ca.invoke_capability_with_fallback(ctx, "capability.crm.deal.update", args, invoke=invoke)
+        assert not calls

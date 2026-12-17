@@ -467,6 +467,9 @@ def _gate_sealed_arguments(context: StepContext, action: str, invoke_params: dic
                                   action=action, reason_code=WRITE_NOT_AS_APPROVED)
     exact = dict(arguments)
     if config.get("connector_id"):
+        if exact.get("connector_id") and exact["connector_id"] != config["connector_id"]:
+            raise ToolStepFailedError(f"{action} not run: connection differs from the approved write",
+                                      action=action, reason_code=WRITE_NOT_AS_APPROVED)
         exact["connector_id"] = config["connector_id"]
     return exact
 
@@ -638,6 +641,10 @@ class InvokeToolHandler(StepHandler):
             from app.services.objective_baseline import run_read_evidence
 
             # The run's own read is its baseline evidence: which records it found, no number.
+            # Source identity comes from execution metadata, never the provider payload.
+            snapshot.pop("record_read_source", None)
+            if getattr(result, "connector_id", None) and concrete_action and not concrete_action.startswith("capability."):
+                snapshot["record_read_source"] = {"connector_id": str(result.connector_id)}
             snapshot["baseline_evidence"] = run_read_evidence(
                 str(context.step_id), concrete_action or str(resolved_action), _listed_record_ids(data))
         return _truncate_output_snapshot(

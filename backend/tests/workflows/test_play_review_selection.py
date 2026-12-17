@@ -80,8 +80,9 @@ def test_deal_updates_are_autonomous_only_with_same_run_deal_evidence(play_key):
     assert read["config"]["require_records"] is True
     assert approval["type"] == "approval"
     assert write["config"]["param_sources"] == {
-        k: {"from_step": analysis["id"], "path": ["selection", k]}
-        for k in ("deal_id", "properties")
+        **{k: {"from_step": analysis["id"], "path": ["selection", k]}
+           for k in ("deal_id", "properties")},
+        "connector_id": {"from_step": read["id"], "path": ["record_read_source", "connector_id"]},
     }
     assert not validate_bindings(definition_with_sequential_graph(play["workflow_steps"])).errors
     proposal = {"deal_id": "123", "properties": {"amount": "16000"}}
@@ -89,3 +90,17 @@ def test_deal_updates_are_autonomous_only_with_same_run_deal_evidence(play_key):
     assert _analysis_selection(analysis, answer, {read["id"]: {"results": [{"id": "123"}]}}) == proposal
     for evidence in ({}, {"results": [{"id": "999"}]}):
         assert "deal_id" not in _analysis_selection(analysis, answer, {read["id"]: evidence})
+
+
+def test_approved_connection_cannot_be_substituted_at_dispatch():
+    from app.services.gate_write_seal import GATE_SEALS_KEY, _fingerprint, matching_gate_seal
+
+    action = "capability.crm.deal.update"
+    approved = {"deal_id": "123", "properties": {"amount": "16000"}, "connector_id": "crm-a"}
+    seal = {"node_id": "write", "invoke_action": action, "arguments": approved,
+            "fingerprint": _fingerprint(action, approved)}
+    assert seal["fingerprint"]
+    scope = {GATE_SEALS_KEY: [seal]}
+    assert matching_gate_seal(scope, action, approved, "write") == seal
+    assert matching_gate_seal(scope, action, {**approved, "connector_id": "crm-b"}, "write") is None
+    assert matching_gate_seal(scope, action, {k: v for k, v in approved.items() if k != "connector_id"}, "write") is None
