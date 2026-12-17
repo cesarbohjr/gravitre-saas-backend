@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timezone
+import logging
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
@@ -16,6 +17,13 @@ from app.services.objective_research_confirmation import (
 from app.services.objective_research_evidence import qualification_enabled
 
 KEY = "objective_target_confirmation"
+logger = logging.getLogger(__name__)
+
+
+def _settlement_wait(reason: str) -> bool:
+    # Fixed reason labels only: no tenant, target, receipt or provider identifiers.
+    logger.info("objective_target_settlement_wait reason=%s", reason)
+    return False
 
 
 def _now() -> datetime:
@@ -224,17 +232,17 @@ def settle_confirmed_target(client, settings, org, environment, goal, *, now):
     from app.workflows.repository import get_run_with_steps
 
     if not target_settlement_required(settings, org, environment, goal):
-        return False
+        return _settlement_wait("not_required")
     metrics = goal["success_metrics"]
     contract = metrics["contract"]
     revision, workspace, objective = goal["plan"]["id"], contract["environmentId"], goal["id"]
     recipe_key = contract.get("verificationRecipe")
     recipe = get_recipe(recipe_key) if isinstance(recipe_key, str) else None
     if not recipe:
-        return False
+        return _settlement_wait("recipe_missing")
     registered_metrics = {item.metric_key for item in recipe[1].contributions}
     if contract["metricKey"] not in registered_metrics:
-        return False
+        return _settlement_wait("primary_metric_missing")
     results = list_play_business_results(client, org, since=goal.get("created_at"),
                                          limit=5000, max_limit=5000, paginate=True)
     # An opportunity-created or pipeline decision can settle the original
@@ -247,25 +255,25 @@ def settle_confirmed_target(client, settings, org, environment, goal, *, now):
         client, org, environment, workspace, {objective}, rows,
         datetime.min.replace(tzinfo=timezone.utc), now)
     if any(n for reason, n in excluded.items() if reason != "assisted_success_not_counted"):
-        return False
+        return _settlement_wait("decision_excluded")
     candidates = [d for d in decisions if d["revisionId"] == revision and d["metricKey"] in registered_metrics
                   and d.get("recipeKey") == recipe_key
                   and str(d.get("authorityAction") or "").split(".", 1)[0] == contract.get("sourceSystem")]
     run_ids = {d["workflowRunId"] for d in candidates}
     if len(run_ids) != 1:
-        return False
+        return _settlement_wait("missing_or_ambiguous_run")
     run_id = next(iter(run_ids))
     run = get_run_with_steps(client, org, run_id, environment) or {}
     if run.get("status") != "completed":
-        return False
+        return _settlement_wait("run_not_completed")
     scope = _scope(client, settings, org, environment, run)
     if scope is None or scope[:3] != (objective, revision, workspace) or scope[-1] != contract:
-        return False
+        return _settlement_wait("scope_changed")
     gate_steps = [step for step in run.get("steps") or [] if step.get("status") == "completed"
                   and _obj(step.get("output_snapshot")).get("approved") is True
                   and isinstance(_obj(step.get("output_snapshot")).get(KEY), dict)]
     if len(gate_steps) != 1:
-        return False
+        return _settlement_wait("missing_or_ambiguous_gate")
     step = gate_steps[0]
     receipt = step["output_snapshot"][KEY]
     actor, gate = receipt.get("actorId"), receipt.get("gateId")
@@ -273,18 +281,18 @@ def settle_confirmed_target(client, settings, org, environment, goal, *, now):
             or receipt.get("objectiveId") != objective or receipt.get("environmentId") != workspace
             or receipt.get("executionAuthorized") is not False or gate != step.get("step_id")
             or actor == run.get("triggered_by") or not isinstance(actor, str)):
-        return False
+        return _settlement_wait("gate_receipt_mismatch")
     packet, _ = _saved(client, org, run_id, scope)
     stamped = datetime.fromisoformat(receipt["confirmedAt"])
     if stamped.utcoffset() is None or stamped > now:
-        return False
+        return _settlement_wait("confirmation_clock_invalid")
     confirmed = prepare_confirmed_contract(contract, packet, packet, actor=actor, workspace=workspace,
                                            selection=receipt.get("evidenceFingerprint"), now=stamped)
     if confirmed != receipt.get("confirmedContract") or confirmed["target"] != receipt.get("target"):
-        return False
+        return _settlement_wait("confirmation_contract_mismatch")
     if any(d.get("currency") != confirmed["target"]["currency"] for d in candidates
            if d["metricKey"] == contract["metricKey"] or d.get("currency") is not None):
-        return False
+        return _settlement_wait("currency_mismatch")
     # The existing join already qualified original action receipt, approval,
     # source and historical lineage. Supply a concrete verified result, not a
     # new invented outcome or a credit event.
@@ -295,7 +303,8 @@ def settle_confirmed_target(client, settings, org, environment, goal, *, now):
         "p_expected": revision, "p_expected_metrics": metrics, "p_run": run_id,
         "p_gate_step": step["id"], "p_audit": delivery, "p_result": decision["resultId"],
     }).execute().data
-    return bool(isinstance(result, dict) and result.get("status") == "confirmed"
-                and result.get("objectiveId") == objective and result.get("parentRevisionId") == revision
-                and result.get("revisionId") and result["revisionId"] != revision
-                and result.get("executionAuthorized") is False)
+    confirmed_result = bool(isinstance(result, dict) and result.get("status") == "confirmed"
+                            and result.get("objectiveId") == objective and result.get("parentRevisionId") == revision
+                            and result.get("revisionId") and result["revisionId"] != revision
+                            and result.get("executionAuthorized") is False)
+    return confirmed_result or _settlement_wait("atomic_settlement_not_confirmed")
