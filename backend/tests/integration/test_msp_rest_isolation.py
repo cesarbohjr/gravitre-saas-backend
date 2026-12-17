@@ -4,35 +4,19 @@ Creates two independent disposable Auth sessions. This tests the actual
 PostgREST boundary, not merely SET ROLE impersonation. Never targets production.
 """
 import json
-import os
-import subprocess
 import urllib.error
 import urllib.request
 import uuid
-from urllib.parse import urlparse
 
 import pytest
 
 
+from msp_local_config import local_stack_config, local_stack_requested
+
+
 def _local_status():
-    directory = os.environ.get("MSP_TEST_PROJECT_DIR", "")
-    if not directory or not directory.startswith("/"):
-        pytest.fail("Disposable MSP_TEST_PROJECT_DIR is required")
-    output = subprocess.run(
-        ["supabase", "status", "-o", "env"], cwd=directory,
-        capture_output=True, text=True, check=True,
-    ).stdout
-    values = {}
-    for line in output.splitlines():
-        if "=" in line:
-            k, v = line.split("=", 1)
-            values[k.strip()] = v.strip().strip('"')
-    base = values.get("API_URL", "")
-    anon = values.get("ANON_KEY", "")
-    url = urlparse(base)
-    if (url.hostname, url.port) != ("127.0.0.1", 54321) or not anon:
-        pytest.fail("Must use local Supabase API and its disposable anon key")
-    return base, anon
+    config = local_stack_config()
+    return config["API_URL"], config["ANON_KEY"]
 
 
 def _request(url, method, key, token=None, data=None):
@@ -67,7 +51,7 @@ def _session(base, anon):
     return login["access_token"]
 
 
-@pytest.mark.skipif(not os.environ.get("MSP_TEST_PROJECT_DIR"), reason="disposable Supabase project required")
+@pytest.mark.skipif(not local_stack_requested(), reason="disposable Supabase project required")
 def test_two_real_authenticated_clients_cannot_reach_msp_grants_or_revoke_rpc():
     base, anon = _local_status()
     tokens = [_session(base, anon), _session(base, anon)]

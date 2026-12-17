@@ -1,5 +1,7 @@
 name: Disposable MSP owner and first client qualification
 on:
+  workflow_call:
+  workflow_dispatch:
   push:
     branches: [development]
     paths:
@@ -10,6 +12,15 @@ on:
       - 'backend/app/routers/msp_program.py'
       - 'backend/app/billing/msp_billing.py'
       - 'backend/tests/integration/test_msp_owner_create.py'
+      - 'backend/tests/integration/test_msp_database_security.py'
+      - 'backend/tests/integration/test_msp_rest_isolation.py'
+      - 'backend/tests/integration/test_msp_live_acceptance.py'
+      - 'backend/tests/integration/test_msp_local_config.py'
+      - 'backend/tests/integration/msp_local_config.py'
+      - 'backend/tests/integration/seed_msp_test_organizations.py'
+      - 'backend/app/routers/msp_delegations.py'
+      - 'backend/app/services/msp_delegat*.py'
+      - 'backend/app/services/msp_org_context.py'
       # Core's workspace transaction: registered route test and PostgreSQL controls.
       - 'backend/tests/integration/test_workspace_creation_registered.py'
       - 'backend/tests/db/test_atomic_workspace_creation_pg.py'
@@ -37,3 +48,11 @@ jobs:
           version: v28.5.1
           set-host: true
       - run: bash scripts/ci/qualify-msp-first-client.sh
+        env:
+          MSP_QUALIFICATION_EVIDENCE: ${{ runner.temp }}/msp-qualification-result.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: msp-qualification-result
+          path: ${{ runner.temp }}/msp-qualification-result.json
+          if-no-files-found: warn

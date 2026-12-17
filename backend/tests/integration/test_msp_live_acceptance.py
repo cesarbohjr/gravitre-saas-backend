@@ -4,23 +4,20 @@ Disposable local project ONLY. No mock auth, no mock database, no production.
 The FastAPI router is exercised through HTTP ASGI TestClient; every database
 operation and both Auth sessions use the running local Supabase services.
 """
-import os
-import subprocess
 import uuid
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
-from urllib.parse import urlparse
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.routers.msp_delegations import router
-from test_msp_rest_isolation import _local_status, _request
+from test_msp_rest_isolation import _request
+from msp_local_config import local_database_url, local_stack_config, local_stack_requested
 
 pytestmark = pytest.mark.skipif(
-    not os.environ.get("MSP_TEST_PROJECT_DIR"),
+    not local_stack_requested(),
     reason="disposable local Supabase environment required",
 )
 
@@ -28,32 +25,21 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def live_environment():
     psycopg = pytest.importorskip("psycopg")
-    dsn = os.environ.get("MSP_TEST_DATABASE_URL", "")
-    url = urlparse(dsn)
-    if (url.hostname, url.port, url.path) != ("127.0.0.1", 54322, "/postgres"):
-        pytest.fail("MSP acceptance tests must run against disposable local PostgreSQL only")
-    base, anon = _local_status()
-    status_text = subprocess.run(["supabase", "status", "-o", "env"],
-        cwd=os.environ["MSP_TEST_PROJECT_DIR"], check=True,
-        capture_output=True, text=True).stdout
-    local = dict(line.strip().split("=", 1) for line in status_text.splitlines() if "=" in line)
-    service_key = local.get("SERVICE_ROLE_KEY", "").strip('"')
-    jwt_secret = local.get("JWT_SECRET", "").strip('"')
+    dsn = local_database_url()
+    local = local_stack_config()
+    base, anon = local["API_URL"], local["ANON_KEY"]
+    service_key = local.get("SERVICE_ROLE_KEY", "")
+    jwt_secret = local.get("JWT_SECRET", "")
     if not service_key or not jwt_secret:
         pytest.fail("Local Supabase service role and JWT secret required")
-    # Validate key belongs to local instance, never a remote environment.
-    assert base == "http://127.0.0.1:54321"
-    settings = SimpleNamespace(
+    settings = Settings(
+        _env_file=None,
         supabase_url=base,
-        supabase_url_stripped=base,
+        supabase_anon_key=anon,
         supabase_service_role_key=service_key,
         supabase_jwt_secret=jwt_secret,
-        supabase_jwt_issuer="",
-        supabase_jwt_audience="authenticated",
-        supabase_jwt_leeway_seconds=60,
-        jwt_issuer=base + "/auth/v1",
-        jwt_audience="authenticated",
         msp_parent_org_enabled=True,
+        disable_connectors=True,
     )
     app = FastAPI()
     app.include_router(router)

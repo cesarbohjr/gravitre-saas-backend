@@ -5,19 +5,19 @@ Run only against a disposable Supabase database with migrations applied:
 
 Never point this suite at production. No service-role HTTP credentials required.
 """
-import os
 import uuid
 
 import pytest
 
+from msp_local_config import local_database_requested, local_database_url
+
 psycopg = pytest.importorskip("psycopg")
-DSN = os.environ.get("MSP_TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not DSN, reason="MSP_TEST_DATABASE_URL required (isolated database only)")
+pytestmark = pytest.mark.skipif(not local_database_requested(), reason="disposable MSP database required")
 
 
 @pytest.fixture
 def conn():
-    with psycopg.connect(DSN, autocommit=False) as db:
+    with psycopg.connect(local_database_url(), autocommit=False) as db:
         with db.cursor() as cur:
             cur.execute("BEGIN")
         yield db
@@ -66,7 +66,10 @@ def test_delegation_rls_forced_and_no_parent_inheritance(conn):
 def test_revoke_without_actor_rolls_back_and_preserves_grant(conn):
     # Only exercise the mutation on disposable databases with at least two orgs.
     with conn.cursor() as cur:
-        cur.execute("SELECT id FROM public.organizations ORDER BY id LIMIT 2")
+        cur.execute(
+            "SELECT id FROM public.organizations WHERE slug IN (%s, %s) ORDER BY slug",
+            ("msp-isolation-ci-customer-a", "msp-isolation-ci-customer-b"),
+        )
         orgs = [r[0] for r in cur.fetchall()]
         if len(orgs) < 2:
             pytest.fail("isolated database must seed two fixture organizations")
@@ -113,7 +116,10 @@ def test_revoke_without_actor_rolls_back_and_preserves_grant(conn):
 def test_audit_failure_rolls_back_grant(conn):
     """A deliberately rejected audit row must abort its parent grant insert."""
     with conn.cursor() as cur:
-        cur.execute("SELECT id FROM public.organizations ORDER BY id LIMIT 2")
+        cur.execute(
+            "SELECT id FROM public.organizations WHERE slug IN (%s, %s) ORDER BY slug",
+            ("msp-isolation-ci-customer-a", "msp-isolation-ci-customer-b"),
+        )
         orgs = [r[0] for r in cur.fetchall()]
         if len(orgs) < 2:
             pytest.fail("isolated database must seed two fixture organizations")
@@ -138,7 +144,7 @@ def test_audit_failure_rolls_back_grant(conn):
             FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_msp_grant_audit()
         """)
         cur.execute("SAVEPOINT grant_attempt")
-        with pytest.raises(psycopg.Error):
+        with pytest.raises(psycopg.Error, match="test-injected audit failure"):
             cur.execute(
                 "INSERT INTO public.msp_delegations "
                 "(id, provider_org_id, customer_org_id, grantee_user_id, tier, "

@@ -1,13 +1,10 @@
 """Seed disposable MSP database fixtures. Refuses non-local database targets."""
-import os
-from urllib.parse import urlparse
 import uuid
 import psycopg
 
-dsn = os.environ["MSP_TEST_DATABASE_URL"]
-url = urlparse(dsn)
-if (url.hostname, url.port, url.path) != ("127.0.0.1", 54322, "/postgres"):
-    raise SystemExit("Refusing to seed: MSP integration tests require local Supabase at 127.0.0.1:54322/postgres")
+from msp_local_config import local_database_url
+
+dsn = local_database_url()
 
 with psycopg.connect(dsn) as conn:
     with conn.cursor() as cur:

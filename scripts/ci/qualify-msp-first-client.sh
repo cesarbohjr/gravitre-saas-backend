@@ -13,6 +13,9 @@ else
   source "$(dirname "${BASH_SOURCE[0]}")/msp-qualification-source.sh"
   verify_msp_qualification_source
 fi
+source_commit=$(git rev-parse HEAD)
+source_tree=$(git rev-parse 'HEAD^{tree}')
+migration_tree=$(git rev-parse HEAD:supabase/migrations)
 test "$(docker version --format '{{.Server.Version}}')" = 28.5.1
 test -z "$(docker ps -aq)"
 test "$(df -Pk /tmp | awk 'END{print $4}')" -ge 8388608
@@ -36,8 +39,8 @@ python -m venv --copies "$d/venv"
 cd "$d/stack"
 "$cli" init >/dev/null
 trap '"$cli" stop --no-backup >/dev/null 2>&1 || true' EXIT
-touch "$d/start.log" "$d/migrate.log" "$d/test.log"
-chmod 600 "$d/start.log" "$d/migrate.log" "$d/test.log"
+touch "$d/start.log" "$d/migrate.log" "$d/test.log" "$d/seed.log"
+chmod 600 "$d/start.log" "$d/migrate.log" "$d/test.log" "$d/seed.log"
 # Warm only the pinned Auth image. Leave registry fallback to the CLI on a miss.
 auth_image=public.ecr.aws/supabase/gotrue:v2.197.0
 install -d -m 700 "$d/anonymous-docker"
@@ -470,38 +473,71 @@ done
 for fw in iptables ip6tables; do sudo "$fw" -A MSPFIXTURE -j REJECT; done
 cd "$d/backend"
 rc=0
-# The MSP owner/client test, Core's registered workspace-creation test, and the
-# focused PostgreSQL controls for the workspace transaction run on this exact tree.
+# Run the original isolated SQL, REST and live delegation authorization tests
+# using this same verified disposable stack. No second cluster or Docker access
+# is required by these application tests.
 qualification_tests=(
   tests/integration/test_msp_owner_create.py
   tests/integration/test_workspace_creation_registered.py
   tests/db/test_atomic_workspace_creation_pg.py
+  tests/integration/test_msp_database_security.py
+  tests/integration/test_msp_rest_isolation.py
+  tests/integration/test_msp_live_acceptance.py
+  tests/integration/test_msp_local_config.py
 )
-sudo -u mspfixture env -i PATH=/usr/bin:/bin HOME="$d/config" MSP_LOCAL_CONFIG="$d/config/local.json" \
-  GRAVITRE_PG_BIN="$pg_bin" PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
-  "$d/venv/bin/python" -m pytest --noconftest -p no:cacheprovider --tb=no -q -rfEs \
-  --junitxml="$d/config/junit.xml" "${qualification_tests[@]}" >"$d/test.log" 2>&1 || rc=$?
-for fw in iptables ip6tables; do
-  sudo "$fw" -L MSPFIXTURE -vxn | awk '$3=="REJECT" {seen++; attempts+=$1} END {print "denied packets:",attempts+0; exit !(seen==1 && attempts==0)}'
-done
-if (( rc != 0 )); then echo "MSP qualification failed (pytest exit $rc); no acceptance result"; exit "$rc"; fi
-# Every listed file must contribute passing tests; any skip, failure or error rejects
-# the run, so a missing PostgreSQL binary or stack config cannot pass as green.
-junit_check=$(cat <<'PY'
-import sys, xml.etree.ElementTree as ET
-modules = {f[:-3].replace("/", "."): f for f in sys.argv[1:]}
-counts = {f: [0, 0] for f in sys.argv[1:]}
-for case in ET.parse(sys.stdin).getroot().iter("testcase"):
-    cls = case.get("classname", "")
-    f = next((f for m, f in modules.items() if cls == m or cls.startswith(m + ".")), None)
-    if f is None:
-        sys.exit("unexpected test " + cls)
-    bad = any(case.find(t) is not None for t in ("failure", "error", "skipped"))
-    counts[f][bad] += 1
+offline_env=(env -i PATH=/usr/bin:/bin HOME="$d/config" MSP_LOCAL_CONFIG="$d/config/local.json"
+  GRAVITRE_PG_BIN="$pg_bin" PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1)
+sudo -u mspfixture "${offline_env[@]}" "$d/venv/bin/python" \
+  tests/integration/seed_msp_test_organizations.py >"$d/seed.log" 2>&1 || rc=$?
+if (( rc == 0 )); then
+  sudo -u mspfixture "${offline_env[@]}" "$d/venv/bin/python" \
+    -m pytest --noconftest -p no:cacheprovider --tb=no -q -rfEs \
+    --junitxml="$d/config/junit.xml" "${qualification_tests[@]}" >"$d/test.log" 2>&1 || rc=$?
+else
+  echo "Disposable organization seeding failed (exit $rc); no acceptance result"
+fi
+denied4=$(sudo iptables -L MSPFIXTURE -vxn | awk '$3=="REJECT" {seen++; attempts+=$1} END {if (seen!=1) exit 1; print attempts+0}')
+denied6=$(sudo ip6tables -L MSPFIXTURE -vxn | awk '$3=="REJECT" {seen++; attempts+=$1} END {if (seen!=1) exit 1; print attempts+0}')
+echo "denied packets: IPv4=$denied4 IPv6=$denied6"
+# Preserve only test identities and outcomes, never assertion bodies, logs,
+# local credentials, JWTs, or provider data. Any absent or nonpassing case,
+# missing module, failed process or network denial rejects qualification.
+python3 - "$source_commit" "$source_tree" "$migration_tree" "$tracked" "$rc" \
+  "$denied4" "$denied6" "$d/config/junit.xml" "${MSP_QUALIFICATION_EVIDENCE:-}" "${qualification_tests[@]}" <<'PYCODE'
+import json, subprocess, sys, xml.etree.ElementTree as ET
+from pathlib import Path
+
+commit, tree, migration_tree, tracked, rc, denied4, denied6, junit, output, *files = sys.argv[1:]
+modules = {f[:-3].replace("/", "."): f for f in files}
+counts = {f: [0, 0] for f in files}
+cases = []
+unrecognized = False
+# The test directory is readable only by mspfixture; read it through sudo.
+result = subprocess.run(["sudo", "cat", junit], capture_output=True)
+if result.returncode == 0:
+    for case in ET.fromstring(result.stdout).iter("testcase"):
+        cls, name = case.get("classname", ""), case.get("name", "")
+        f = next((f for m, f in modules.items() if cls == m or cls.startswith(m + ".")), None)
+        if f is None:
+            unrecognized = True
+            continue
+        state = next((t for t in ("failure", "error", "skipped") if case.find(t) is not None), "passed")
+        counts[f][state != "passed"] += 1
+        cases.append({"file": f, "name": name, "status": state})
+else:
+    print("No disposable qualification JUnit result")
 for f, (ok, bad) in counts.items():
     print(f"{f}: {ok} passed, {bad} not passed")
-sys.exit(0 if all(ok and not bad for ok, bad in counts.values()) else 1)
-PY
-)
-sudo cat "$d/config/junit.xml" | python3 -c "$junit_check" "${qualification_tests[@]}"
-echo 'MSP owner/create, registered workspace creation and transactional controls passed; zero nonlocal application packets.'
+passed = (int(rc) == int(denied4) == int(denied6) == 0
+          and not unrecognized and all(ok and not bad for ok, bad in counts.values()))
+if output:
+    Path(output).write_text(json.dumps({
+        "candidate": commit, "tree": tree, "migration_tree": migration_tree,
+        "migration_count": int(tracked), "pytest_exit": int(rc),
+        "denied_ipv4_packets": int(denied4), "denied_ipv6_packets": int(denied6),
+        "passed": passed, "unexpected_tests": unrecognized, "cases": cases,
+        "per_file": {f: {"passed": ok, "nonpassing": bad} for f, (ok, bad) in counts.items()},
+    }, indent=2) + "\n")
+sys.exit(0 if passed else 1)
+PYCODE
+echo 'MSP owner/create, registered workspace creation, transactional, SQL, REST and delegation controls passed; zero nonlocal application packets.'
