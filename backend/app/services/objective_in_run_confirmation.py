@@ -303,6 +303,18 @@ def settle_confirmed_target(client, settings, org, environment, goal, *, now):
         "p_expected": revision, "p_expected_metrics": metrics, "p_run": run_id,
         "p_gate_step": step["id"], "p_audit": delivery, "p_result": decision["resultId"],
     }).execute().data
+    # The service-role-only transaction returns a fixed refusal category, not
+    # any stored values. Preserve the same fail-closed transition and make the
+    # actual database predicate observable in qualification and operations.
+    if isinstance(result, dict) and result.get("status") == "deferred":
+        reason = result.get("reason")
+        allowed = {"environment_not_qualified", "environment_unavailable", "run_scope", "goal_cas_or_consent",
+                   "contract_not_targetless", "plan_cas_or_binding", "competing_run", "play_lineage",
+                   "gate_not_approved", "gate_receipt_identity", "confirmed_contract_shape",
+                   "confirmed_contract_changed", "confirmed_contract_evidence", "self_confirmation",
+                   "audit_receipt", "independent_result", "successor_conflict", "malformed_evidence"}
+        if isinstance(reason, str) and reason in allowed:
+            return _settlement_wait("sql_" + reason)
     confirmed_result = bool(isinstance(result, dict) and result.get("status") == "confirmed"
                             and result.get("objectiveId") == objective and result.get("parentRevisionId") == revision
                             and result.get("revisionId") and result["revisionId"] != revision

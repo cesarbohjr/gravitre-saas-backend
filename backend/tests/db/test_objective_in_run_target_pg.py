@@ -17,7 +17,7 @@ CREATE ROLE service_role; CREATE ROLE anon; CREATE ROLE authenticated;
 CREATE TABLE environments(id uuid PRIMARY KEY,org_id uuid,name text,is_active boolean);
 CREATE TABLE goals(id uuid PRIMARY KEY,org_id uuid,category text,status text,success_metrics jsonb,updated_at timestamptz);
 CREATE TABLE goal_plans(id uuid PRIMARY KEY,org_id uuid,goal_id uuid,estimated_impact jsonb,
-    proposed_steps jsonb,required_connectors text[],approval_gates jsonb,created_at timestamptz DEFAULT now());
+    proposed_steps jsonb,required_connectors text[],required_agents uuid[] NOT NULL DEFAULT '{}',approval_gates jsonb,created_at timestamptz DEFAULT now());
 CREATE TABLE workflow_runs(id uuid PRIMARY KEY,org_id uuid,environment_id uuid,environment text,
     status text,run_type text,approval_status text,triggered_by uuid,parameters jsonb);
 CREATE TABLE play_runs(id uuid PRIMARY KEY,org_id uuid,play_key text,created_by uuid,workflow_run_ids uuid[],metadata jsonb);
@@ -60,7 +60,7 @@ def test_settlement_requires_verified_run_and_exact_gate_then_appends_once():
         with connect() as db:
             db.execute("INSERT INTO environments VALUES (%s,%s,'staging',true)", (ENV, ORG))
             db.execute("INSERT INTO goals VALUES (%s,%s,'objective','active',%s,now())", (GOAL, ORG, Jsonb(metrics)))
-            db.execute("INSERT INTO goal_plans VALUES (%s,%s,%s,%s,'[]','{}','[]',now())", (PLAN, ORG, GOAL, Jsonb(impact)))
+            db.execute("INSERT INTO goal_plans VALUES (%s,%s,%s,%s,'[]','{}',%s,'[]',now())", (PLAN, ORG, GOAL, Jsonb(impact), [UUID(ACTOR)]))
             db.execute("INSERT INTO workflow_runs VALUES (%s,%s,%s,'staging','running','execute','approved',%s,%s)",
                        (RUN, ORG, ENV, REQUESTER, Jsonb({"_core_objective_environment": ENV,
                                                         "play": {"objective_id": GOAL, "run_id": PLAY, "key": "play"}})))
@@ -82,21 +82,21 @@ def test_settlement_requires_verified_run_and_exact_gate_then_appends_once():
                 (org, env, GOAL, PLAN, Jsonb(metrics), RUN, gate, audit_id, result)).fetchone()[0]
 
         with connect() as db:
-            assert rpc(db) is None  # in flight
+            assert rpc(db) == {"status": "deferred", "reason": "run_scope"}  # in flight
             db.execute("UPDATE workflow_runs SET status='completed' WHERE id=%s", (RUN,))
-            assert rpc(db) is None  # no independent verification
+            assert rpc(db) == {"status": "deferred", "reason": "independent_result"}  # no independent verification
             db.execute("UPDATE intelligence_outcome_events SET metadata=%s WHERE id=%s", (Jsonb(verified), RESULT))
-            assert rpc(db, org=ENV) is None
-            assert rpc(db, audit_id=STEP) is None
-            assert rpc(db, gate=AUDIT) is None
-            assert rpc(db, result=GOAL) is None
+            assert rpc(db, org=ENV) == {"status": "deferred", "reason": "environment_unavailable"}
+            assert rpc(db, audit_id=STEP) == {"status": "deferred", "reason": "audit_receipt"}
+            assert rpc(db, gate=AUDIT) == {"status": "deferred", "reason": "gate_not_approved"}
+            assert rpc(db, result=GOAL) == {"status": "deferred", "reason": "independent_result"}
             db.execute("UPDATE intelligence_outcome_events SET metadata=%s WHERE id=%s",
                        (Jsonb(verified | {"recipe_key": "another-recipe"}), RESULT))
-            assert rpc(db) is None
+            assert rpc(db)["status"] == "deferred"
             db.execute("UPDATE intelligence_outcome_events SET metadata=%s WHERE id=%s", (Jsonb(verified), RESULT))
             db.execute("UPDATE workflow_steps SET output_snapshot=%s WHERE id=%s",
                        (Jsonb(output | {"objective_target_confirmation": receipt | {"target": confirmed["target"] | {"value": 999}}}), STEP))
-            assert rpc(db) is None
+            assert rpc(db)["status"] == "deferred"
             db.execute("UPDATE workflow_steps SET output_snapshot=%s WHERE id=%s", (Jsonb(output), STEP))
             assert db.execute("SELECT count(*) FROM goal_plans").fetchone() == (1,)
         barrier = Barrier(2)
@@ -107,10 +107,11 @@ def test_settlement_requires_verified_run_and_exact_gate_then_appends_once():
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(attempt) for _ in range(2)]
             results = [future.result() for future in futures]
-        winners = [r for r in results if r]
+        winners = [r for r in results if r["status"] == "confirmed"]
+        assert sum(r["status"] == "deferred" for r in results) == 1
         assert len(winners) == 1 and winners[0]["executionAuthorized"] is False
         with connect() as db:
-            assert rpc(db) is None  # already settled; no duplicate
+            assert rpc(db)["status"] == "deferred"  # already settled; no duplicate
             saved_metrics = db.execute("SELECT success_metrics FROM goals WHERE id=%s", (GOAL,)).fetchone()[0]
             assert saved_metrics["continuation"] == metrics["continuation"]
             assert saved_metrics["contract"]["target"]["value"] == 100.5
@@ -120,6 +121,8 @@ def test_settlement_requires_verified_run_and_exact_gate_then_appends_once():
                                    (winners[0]["revisionId"],)).fetchone()[0]
             assert successor["targetConfirmation"] == saved_metrics["contract"]["targetConfirmation"]
             assert successor["predecessorId"] == PLAN
+            assert db.execute("SELECT required_agents FROM goal_plans WHERE id=%s",
+                              (winners[0]["revisionId"],)).fetchone()[0] == [UUID(ACTOR)]
             assert db.execute("SELECT count(*) FROM goal_plans").fetchone() == (2,)
             assert db.execute("SELECT count(*) FROM intelligence_outcome_events").fetchone() == (1,)
             assert db.execute("SELECT count(*) FROM audit_events").fetchone() == (2,)

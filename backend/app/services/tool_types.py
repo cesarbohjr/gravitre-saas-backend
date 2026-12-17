@@ -95,6 +95,8 @@ class ToolContext:
     write_idempotency_required: bool = False
     # Server-only source constraint for receipt-bound outcome reads.
     expected_measurement_source: dict[str, str] | None = None
+    # Original server-sealed provider binding, never caller parameters.
+    expected_measurement_binding: dict[str, Any] | None = None
     # Server-side delegated scope, checked against the durable swarm job before tool dispatch.
     swarm_delegated_tools: tuple[str, ...] | None = None
 

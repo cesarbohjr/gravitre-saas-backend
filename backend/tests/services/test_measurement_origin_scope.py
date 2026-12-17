@@ -164,3 +164,24 @@ def test_unscoped_observations_cannot_admit_credit_even_when_record_passes(monke
     assert "provenance unavailable" in inconclusive.call_args.kwargs["reason"]
     operands.assert_not_called()
     write.assert_not_called()
+
+
+def test_original_provider_binding_is_read_from_run_and_not_shared_between_runs(database, monkeypatch):
+    db, tables = database
+    receipt = {"action": "freshservice.tickets.update_status", "source": SOURCE}
+    row = ROW | {"metadata": {"objective_id": "objective", "governed_receipt": receipt}}
+    binding = {"action": receipt["action"], "providerWorkspaceId": 7, "providerClientId": 9}
+    tables["workflow_runs"][0]["definition_snapshot"] = {"_core_objective_binding": binding}
+    tables["workflow_runs"].append(tables["workflow_runs"][0] | {"id": "other-run", "definition_snapshot": {
+        "_core_objective_binding": binding | {"providerWorkspaceId": 8}}})
+    factory = Mock(side_effect=lambda *a, **kw: object())
+    monkeypatch.setattr(m, "tool_reader", factory)
+    cache = {}
+    first = m._default_reader(db, "org", row, None, cache)
+    second = m._default_reader(db, "org", row | {"workflow_run_id": "other-run"}, None, cache)
+    assert first is not second
+    assert factory.call_args_list[0].kwargs["provider_binding"] == binding
+    assert factory.call_args_list[1].kwargs["provider_binding"]["providerWorkspaceId"] == 8
+    tables["workflow_runs"][0]["definition_snapshot"] = {}
+    with pytest.raises(m.MeasurementScopeUnavailable):
+        m._default_reader(db, "org", row, None, cache)

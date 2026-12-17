@@ -204,6 +204,7 @@ def tool_reader(
     *,
     environment_name: str,
     connector_id: str | None = None,
+    provider_binding: dict[str, Any] | None = None,
 ) -> RecordReader:
     """Re-read records through the canonical catalog read path (audited, rate limited).
 
@@ -238,7 +239,8 @@ def tool_reader(
                 return {"current": None, "baseline": None}
             freshservice = recipe.read_action == "freshservice.tickets.get"
             bound = replace(ctx, connector_id=source["connector_id"], environment_name=source["environment"],
-                            expected_measurement_source=source if freshservice else None)
+                            expected_measurement_source=source if freshservice else None,
+                            expected_measurement_binding=provider_binding if freshservice else None)
             args = read_params(recipe, record_id, windows, baseline=False)
             current = invoke_compiled_read(bound, recipe.read_action, {**args, "connector_id": source["connector_id"]})
             if freshservice:
@@ -751,12 +753,23 @@ def originating_read_scope(client: Any, org_id: str, row: dict[str, Any]) -> tup
 
 
 def _default_reader(
-    client: Any, org_id: str, row: dict[str, Any], settings: Any, cache: dict[tuple[str, str, str], RecordReader]
+    client: Any, org_id: str, row: dict[str, Any], settings: Any, cache: dict[tuple[str, ...], RecordReader]
 ) -> RecordReader:
     environment, connector_id = originating_read_scope(client, org_id, row)
-    key = (org_id, environment, connector_id or "")
+    meta = row.get("metadata") or {}
+    receipt = meta.get("governed_receipt") or {}
+    binding = None
+    if meta.get("objective_id") and receipt.get("action") == "freshservice.tickets.update_status":
+        runs = (client.table("workflow_runs").select("definition_snapshot").eq("org_id", org_id)
+                .eq("id", row["workflow_run_id"]).limit(2).execute().data or [])
+        definition = runs[0].get("definition_snapshot") if len(runs) == 1 else None
+        binding = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
+        if not isinstance(binding, dict) or binding.get("action") != receipt["action"]:
+            raise MeasurementScopeUnavailable("measurement requires original sealed provider binding")
+    key = (org_id, environment, connector_id or "", str(row["workflow_run_id"]) if binding else "")
     if key not in cache:
-        cache[key] = tool_reader(client, org_id, settings, environment_name=environment, connector_id=connector_id)
+        kwargs = {"provider_binding": binding} if binding else {}
+        cache[key] = tool_reader(client, org_id, settings, environment_name=environment, connector_id=connector_id, **kwargs)
     return cache[key]
 
 
@@ -778,7 +791,7 @@ def measure_record_now(
         now = now or _now()
         types = [record_type] if record_type else sorted({r.record_type for _, r in verification_recipes() if r.source_system == system})
         total = MeasurementSummary()
-        readers: dict[tuple[str, str, str], RecordReader] = {}
+        readers: dict[tuple[str, ...], RecordReader] = {}
         for rtype in types:
             key = record_key(system, rtype, record_id)
             for row in _actioned_rows(client, org_id=org_id, since=now - timedelta(days=MAX_LOOKBACK_DAYS), limit=50, record=key):
@@ -851,7 +864,7 @@ def measure_pending_play_results(
         logger.warning("play_measurement_scan_failed org_id=%s err=%s", org_id, exc)
         return {**total.as_dict(), "scanned": 0, "measurement_scan_failed": True,
                 "learning_delivery": recover_play_learning(client, org_id=org_id, limit=limit, now=now)}
-    readers: dict[tuple[str, str, str], RecordReader] = {}
+    readers: dict[tuple[str, ...], RecordReader] = {}
     for row in rows:
         row_org = str(row.get("org_id") or "")
         if not row_org or (org_id and row_org != org_id):

@@ -243,6 +243,17 @@ def _freshservice_tickets_get(ctx: ToolContext, params: dict[str, Any]) -> Norma
         if (cid != expected["connector_id"] or conn.get("environment") != expected["environment"]
                 or account != expected["account"]):
             raise ToolValidationError("Original Freshservice measurement account is unavailable")
+        binding = getattr(ctx, "expected_measurement_binding", None)
+        if binding is not None:
+            scope, args = binding.get("scope"), binding.get("arguments")
+            config = conn.get("config") or {}
+            if (binding.get("action") != FRESHSERVICE_STATUS_WRITE
+                    or not isinstance(scope, dict) or not isinstance(args, dict)
+                    or scope.get("org_id") != ctx.org_id or scope.get("environment_name") != ctx.environment_name
+                    or args.get("connector_id") != cid or not _same_id(args.get("ticket_id"), ticket_id)
+                    or not _same_id(config.get("freshservice_workspace_id"), binding.get("providerWorkspaceId"))
+                    or not _same_id(config.get("freshservice_client_id"), binding.get("providerClientId"))):
+                raise ToolValidationError("Original Freshservice measurement provider scope is unavailable")
         data = _proxy_json(ctx, vendor="freshservice", connection_id=connection_id, integration_id=integration_id,
                            method="GET", endpoint=f"/api/v2/tickets/{ticket_id}", query=query or None)
         # Never derive the observed record from the requested id as a fallback.
@@ -251,6 +262,10 @@ def _freshservice_tickets_get(ctx: ToolContext, params: dict[str, Any]) -> Norma
                                     "account": account, "record_id": observed_ticket.get("id")})
         if proof != expected:
             raise ToolValidationError("Freshservice returned a different or unidentified measurement record")
+        if binding is not None and (
+                not _same_id(observed_ticket.get("workspace_id"), binding.get("providerWorkspaceId"))
+                or not _same_id(observed_ticket.get("client_id"), binding.get("providerClientId"))):
+            raise ToolValidationError("Freshservice measurement record moved to another workspace or client")
     ticket = data.get("ticket") if isinstance(data.get("ticket"), dict) else data
     normalized_id = str(ticket.get("id") or ticket_id) if isinstance(ticket, dict) else str(ticket_id)
     return NormalizedResult(
