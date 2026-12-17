@@ -657,6 +657,74 @@ def _group_resolution(
     }
 
 
+def _resolve_source_bound_groups(play: Any, groups: list[dict[str, Any]], *,
+                                 context: dict[str, Any]) -> list[dict[str, Any]]:
+    """Plan same-source record reads and writes on a jointly usable provider.
+
+    The dependency is the existing workflow binding, not a connector or Play
+    allowlist. The runtime still pins the exact connection and its gate seal.
+    """
+    from app.capability_ontology.registry import get_capability
+
+    configs = {step.get("id"): step.get("config") or {} for step in play.workflow_steps
+               if isinstance(step, dict)}
+    group_indices = {cap: i for i, group in enumerate(groups) for cap in group["group"]}
+    components: list[set[int]] = []
+    for config in configs.values():
+        if not isinstance(config, dict):
+            continue
+        sources = config.get("param_sources")
+        source = sources.get("connector_id") if isinstance(sources, dict) else None
+        if not isinstance(source, dict) or source.get("path") != ["record_read_source", "connector_id"]:
+            continue
+        read = configs.get(source.get("from_step"))
+        if not isinstance(read, dict):
+            continue
+        ri = group_indices.get(read.get("capability_id"))
+        wi = group_indices.get(config.get("capability_id"))
+        if ri is None or wi is None or ri == wi:
+            continue
+        connected_component = {ri, wi}
+        for existing in components[:]:
+            if existing & connected_component:
+                connected_component.update(existing)
+                components.remove(existing)
+        components.append(connected_component)
+
+    for component in components:
+        indices = sorted(component)
+        # Binding order defines the preference. Resolve each complete OR group
+        # using the existing availability ladder; match only connected systems.
+        vendors = list(dict.fromkeys(binding.vendor
+                     for i in indices for cap in groups[i]["group"]
+                     for definition in [get_capability(cap)] if definition is not None
+                     for binding in definition.bindings if binding.vendor in context["connected"]))
+        qualified = []
+        for vendor in vendors:
+            scoped = {**context, "connected": [vendor], "webResearch": False}
+            resolutions = [_group_resolution(groups[i]["group"], context=scoped) for i in indices]
+            if all(r["status"] == "ready" and r["vendor"] == vendor for r in resolutions):
+                qualified.append((vendor, resolutions))
+        if not qualified:
+            # Existing missing/blocked states already explain their provider
+            # constraints. Individually ready groups, however, must never
+            # present an executable plan when their provider sets are disjoint.
+            if all(groups[i]["status"] == "ready" for i in indices):
+                first = indices[0]
+                groups[first] = {**groups[first], "status": "blocked", "vendor": None, "action": None,
+                                 "alternatives": [], "improvements": [], "writable": False,
+                                 "bindingConstraint": "same_source_provider_unavailable"}
+            continue
+        chosen, resolutions = qualified[0]
+        improvements = [v for v in groups[indices[0]]["improvements"]
+                        if all(v in groups[i]["improvements"] for i in indices)]
+        for i, resolution in zip(indices, resolutions):
+            groups[i] = {**groups[i], "status": "ready", "capability": resolution["capability"],
+                         "vendor": chosen, "action": resolution["action"], "writable": resolution["writable"],
+                         "alternatives": [v for v, _ in qualified[1:]], "improvements": improvements}
+    return groups
+
+
 def _approvals_for(play: Any) -> list[dict[str, Any]]:
     out = []
     for item in play.write_actions:
@@ -689,6 +757,7 @@ def discover_resources(
                 continue
             seen.add(play.key)
             groups = [_group_resolution(list(g), context=context) for g in play.capability_groups]
+            groups = _resolve_source_bound_groups(play, groups, context=context)
             connector_groups = []
             for group in play.required_connector_groups:
                 hit = next((v for v in group if v in context["connected"]), None)
@@ -831,6 +900,8 @@ def assess_feasibility(contract: dict[str, Any], resources: list[dict[str, Any]]
         for group in resource["capabilities"]:
             if group["status"] == "blocked":
                 reasons = ", ".join(f"{_readable_vendor(s['vendor'])} ({s['state'].replace('_', ' ')})" for s in group["skipped"])
+                if group.get("bindingConstraint") == "same_source_provider_unavailable":
+                    reasons = "the source read and approved write need one jointly available connected system"
                 constraints.append({"kind": "provider_unavailable", "play": resource["playKey"], "message": f"{resource['name']}: {reasons}."})
             elif group["status"] == "missing":
                 options = _join_names(list(group.get("connectOptions") or [])) if group.get("connectOptions") else "a supported system"

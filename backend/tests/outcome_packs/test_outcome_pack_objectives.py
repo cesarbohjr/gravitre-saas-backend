@@ -131,3 +131,22 @@ def test_open_pipeline_capability_is_qualified_not_a_generic_crm_allowlist():
             else:
                 assert steps[key]["capabilityVendors"]["crm.pipeline.open.read"] == vendor
                 assert steps[key]["capabilityVendors"]["crm.deal.update"] == vendor
+
+
+
+def test_source_bound_planning_requires_jointly_available_read_and_write_provider():
+    store = MemoryStore()
+    vendors = {"hubspot", "salesforce"}
+    goal = "Help us close $500k in won revenue per quarter"
+    record_unavailable(store, ORG, action="hubspot.deals.update", state="plan_limit", reason="upgrade required")
+    brief = _plan(goal, vendors, store)
+    steps = {s["playKey"]: s for s in brief["plan"]["steps"]}
+    for key in ("pipeline-progression", "stalled-deal-recovery"):
+        assert steps[key]["capabilityVendors"]["crm.pipeline.open.read"] == "salesforce"
+        assert steps[key]["capabilityVendors"]["crm.deal.update"] == "salesforce"
+    record_unavailable(store, ORG, action="salesforce.query", state="plan_limit", reason="query entitlement missing")
+    blocked = _plan(goal, vendors, store)
+    steps = {s["playKey"]: s for s in blocked["plan"]["steps"]}
+    assert "pipeline-progression" not in steps and "stalled-deal-recovery" not in steps
+    assert any("one jointly available connected system" in c["message"]
+               for c in blocked["feasibility"]["constraints"])
