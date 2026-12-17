@@ -48,6 +48,47 @@ def test_the_hubspot_pipelines_read_carries_the_catalog_and_its_connection(monke
                                          "pipelines": stage_catalog(HUBSPOT_PIPELINES)}
 
 
+
+@pytest.mark.parametrize("truncated", [False, True])
+def test_open_pipeline_read_retains_stage_identity_on_its_own_connection(monkeypatch, truncated):
+    """The Play does not have to guess stage values or read a second account."""
+    rows = [
+        {"id": "1", "properties": {"pipeline": "default", "dealstage": "appointmentscheduled"}},
+        {"id": "2", "properties": {"pipeline": "default", "dealstage": "qualifiedtobuy"}},
+        {"id": "3", "properties": {"pipeline": "default", "dealstage": "closedlost"}},
+        {"id": "4", "properties": {"pipeline": "default", "dealstage": "legacy"}},
+    ]
+    calls = []
+
+    def census(token, object_type, **kwargs):
+        assert token == "token" and object_type == "deals" and kwargs["max_records"] == 2000
+        calls.append("census")
+        return {"results": rows, "total": len(rows), "pages": 1, "truncated": truncated}
+
+    def stages(token):
+        assert token == "token"
+        calls.append("stages")
+        return HUBSPOT_PIPELINES
+
+    monkeypatch.setattr(tool_service, "_hubspot_connector_and_token", lambda ctx, params: (CONN, "token"))
+    monkeypatch.setattr(tool_service, "_resolve_hubspot_search", lambda *a: None)
+    monkeypatch.setattr(tool_service, "hubspot_search_crm_objects_all", census)
+    monkeypatch.setattr(tool_service, "list_deal_pipelines", stages)
+    out = tool_service._exec_hubspot_deals_search(SimpleNamespace(), {"max_records": 2000, "open_only": True})
+    assert out.success and out.connector_id == CONN
+    assert out.data["results"] == rows[:2]
+    assert out.data["coverage"]["complete"] is not truncated
+    assert out.data["total"] == (None if truncated else 2)
+    assert out.data["stage_catalog"] == {"vendor": "hubspot", "connector_id": CONN,
+                                         "pipelines": stage_catalog(HUBSPOT_PIPELINES)}
+    assert calls == ["census", "stages"]
+    # Ordinary census does not silently acquire a new provider read or contract.
+    calls.clear()
+    ordinary = tool_service._exec_hubspot_deals_search(SimpleNamespace(), {"max_records": 2000})
+    assert ordinary.data["results"] == rows
+    assert "stage_catalog" not in ordinary.data and calls == ["census"]
+
+
 def test_the_capability_is_read_only_with_hubspot_as_its_only_binding():
     cap = get_capability("crm.pipeline.stages.read")
     assert cap is not None and cap.kind == "read" and cap.chat_tool is False

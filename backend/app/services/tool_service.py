@@ -1324,6 +1324,14 @@ def _exec_hubspot_deals_search(ctx: ToolContext, params: dict[str, Any]) -> Norm
             except HubSpotAPIError as exc:
                 raise _handle_hubspot_error(exc) from exc
             data = filter_open_pipeline(data, pipelines)
+            # The open-record filter already read the provider's stage catalog
+            # on this exact connection. Preserve that read-only evidence for
+            # the existing Play's next-step selection; do not infer transition
+            # authority or make another provider call.
+            from app.connectors.hubspot_evidence import stage_catalog
+
+            data["stage_catalog"] = {"vendor": "hubspot", "connector_id": cid,
+                                     "pipelines": stage_catalog(pipelines)}
         return NormalizedResult(success=True, action="hubspot.deals.search", connector_id=cid, data=data)
     try:
         if filter_groups is None:
