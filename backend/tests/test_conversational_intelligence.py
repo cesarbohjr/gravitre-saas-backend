@@ -25,6 +25,9 @@ def clarification_engine():
     engine = ClarificationEngine()
     engine._state = MagicMock()
     engine._state.get_task_state = AsyncMock(return_value={"clarified_params": {}})
+    # This fixture exercises clarification rules and template fallback only.
+    # The explicit fast-tier test below separately exercises model routing.
+    engine._polish_question = AsyncMock(return_value=None)
     return engine
 
 
@@ -107,6 +110,8 @@ async def test_missing_connector_triggers_clarification(clarification_engine):
     )
     assert result["should_clarify"] is True
     assert result["trigger_type"] == "connector_unavailable"
+    assert "hubspot" in result["question"].lower()
+    clarification_engine._polish_question.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -336,6 +341,9 @@ async def test_clarification_uses_fast_tier_not_reasoning():
             {"entity_type": "workflow", "options": "A or B"},
         )
     assert "workflow" in question.lower() or "mean" in question.lower()
+    from app.services.model_router import TaskType
+    router.complete.assert_awaited_once()
+    assert router.complete.await_args.kwargs["task_type"] == TaskType.CLASSIFICATION
 
 
 @pytest.mark.asyncio
@@ -646,30 +654,43 @@ async def test_unavailable_features_not_suggested_as_active():
     assert "Hubspot" in rendered["vars"]["connector"]
 
 
+@pytest.fixture
+def offline_understanding():
+    # Exercise the real extraction, inference and domain rule code; the
+    # classification fallback and organization lookup are external inputs.
+    from app.services.domain_intelligence_service import DomainIntelligenceService
+
+    router = MagicMock()
+    router.complete = AsyncMock(side_effect=RuntimeError("offline model unavailable"))
+    with patch.object(DomainIntelligenceService, "_load_org_domain_hints", AsyncMock(return_value={})), \
+            patch("app.services.model_router.get_model_router", return_value=router):
+        yield ContextualUnderstandingService()
+
+
 @pytest.mark.asyncio
-async def test_entity_extraction_rule_based_fast_path():
-    service = ContextualUnderstandingService()
+async def test_entity_extraction_rule_based_fast_path(offline_understanding):
+    service = offline_understanding
     result = await service.understand('Run workflow "Weekly Sync"', [], "org-1")
     assert any(entity["type"] == "workflow" for entity in result["entities"])
 
 
 @pytest.mark.asyncio
-async def test_connector_reference_detected():
-    service = ContextualUnderstandingService()
+async def test_connector_reference_detected(offline_understanding):
+    service = offline_understanding
     result = await service.understand("Show hubspot deals", [], "org-1")
     assert "hubspot" in result["connector_dependencies"]
 
 
 @pytest.mark.asyncio
-async def test_temporal_reference_extracted():
-    service = ContextualUnderstandingService()
+async def test_temporal_reference_extracted(offline_understanding):
+    service = offline_understanding
     result = await service.understand("What failed yesterday?", [], "org-1")
     assert result["temporal_references"]
 
 
 @pytest.mark.asyncio
-async def test_output_format_detected():
-    service = ContextualUnderstandingService()
+async def test_output_format_detected(offline_understanding):
+    service = offline_understanding
     result = await service.understand("Build a plan for onboarding", [], "org-1")
     assert result["expected_output_format"] == "plan"
 

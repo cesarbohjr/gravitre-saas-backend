@@ -4,6 +4,7 @@ import asyncio
 import os
 from contextlib import ExitStack, contextmanager
 from typing import Any, AsyncGenerator, Iterator
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -285,6 +286,19 @@ def patch_agent_streaming_dialogue_pipeline() -> Iterator[None]:
         stack.enter_context(patch(
             "app.services.hybrid_memory_service.HybridMemoryService.query_all_memory",
             AsyncMock(return_value={"episodic_memories": [], "graph_context": []}),
+        ))
+        # The shared context prefetch can launch graph entity discovery even
+        # when LIVE eventually answers and cancels the prefetch. Its coalesced
+        # lookup is shielded, so cancellation doesn't guarantee model traffic
+        # stops. Keep the actual graph/retrieval path and isolate only the
+        # model-provider boundary in transport tests.
+        graph_router = MagicMock()
+        graph_router.complete = AsyncMock(return_value=SimpleNamespace(
+            content='{"entity_type":"unknown","entity_id":"unknown"}',
+        ))
+        stack.enter_context(patch(
+            "app.services.knowledge_graph_service.get_model_router",
+            return_value=graph_router,
         ))
         # Transport/SSE unit tests do not certify audit persistence; its own
         # suites cover the writer. Prevent off-loop audit workers from creating
