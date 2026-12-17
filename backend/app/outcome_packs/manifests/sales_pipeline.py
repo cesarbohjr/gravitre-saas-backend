@@ -219,7 +219,7 @@ PLAYS: list[dict[str, Any]] = [
               "properties for its next step. Leave the selection empty when the evidence supports no update."),
         evidence_steps=[
             tool_step("read-stalled", "Read open pipeline", "capability.crm.pipeline.read",
-                      param_sources={"max_records": 2000}, require_records=True),
+                      connector="hubspot", param_sources={"max_records": 2000, "open_only": True}, require_records=True),
         ],
         action_steps_after=[
             approval_step("approve-next-step", "Approve deal next step", "Updates the deal"),
@@ -230,7 +230,7 @@ PLAYS: list[dict[str, Any]] = [
         select=["deal_id", "properties"],
         select_members={"deal_id": "read-stalled"},
         capability_groups=[["crm.pipeline.read"], ["crm.deal.update"]],
-        required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
+        required_connector_groups=[["hubspot"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],
     ),
     play(

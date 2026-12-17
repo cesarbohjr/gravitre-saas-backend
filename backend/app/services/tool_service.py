@@ -1285,6 +1285,9 @@ def _exec_hubspot_deals_search(ctx: ToolContext, params: dict[str, Any]) -> Norm
     limit = int(params.get("limit") or 25)
     filter_groups = _resolve_hubspot_search("deals", params)
     max_records = _hubspot_max_records(params)
+    open_only = params.get("open_only") is True
+    if open_only and max_records is None:
+        raise ToolValidationError("open_only requires a bounded paginated deal census")
     if max_records is not None:
         # Paginated census: follow the ``after`` cursor until exhausted or capped.
         try:
@@ -1311,6 +1314,13 @@ def _exec_hubspot_deals_search(ctx: ToolContext, params: dict[str, Any]) -> Norm
                 "max_records": max_records,
             },
         }
+        if open_only:
+            from app.connectors.open_pipeline_evidence import filter_open_pipeline
+            try:
+                pipelines = list_deal_pipelines(token)
+            except HubSpotAPIError as exc:
+                raise _handle_hubspot_error(exc) from exc
+            data = filter_open_pipeline(data, pipelines)
         return NormalizedResult(success=True, action="hubspot.deals.search", connector_id=cid, data=data)
     try:
         if filter_groups is None:

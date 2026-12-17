@@ -683,7 +683,7 @@ PLAYS: list[dict[str, Any]] = [
                 "read-pipeline",
                 "Read open pipeline",
                 "capability.crm.pipeline.read",
-                param_sources={"max_records": 2000},
+                connector="hubspot", param_sources={"max_records": 2000, "open_only": True},
                 require_records=True,
             ),
         ],
@@ -700,7 +700,7 @@ PLAYS: list[dict[str, Any]] = [
         select=["deal_id", "properties"],
         select_members={"deal_id": "read-pipeline"},
         capability_groups=[["crm.pipeline.read"], ["crm.deal.update"]],
-        required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
+        required_connector_groups=[["hubspot"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],
     ),
 ]

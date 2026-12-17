@@ -145,6 +145,7 @@ ACTION_PARAMETERS: dict[str, dict[str, Any]] = {    "hubspot.contacts.get": {
                     "with a coverage block (complete/truncated). Use for pipeline totals."
                 ),
             },
+            "open_only": {"type": "boolean", "description": "Restrict a bounded census to records independently confirmed open by the same connector stage catalog."},
             "properties": {"type": "array", "items": {"type": "string"}},
             "connector_id": _CONNECTOR_ID,
         },
