@@ -101,6 +101,7 @@ class UpdateControlTests(unittest.TestCase):
                 recovered["auto"]["steps"][key]["status"]="done"
             recovered["auto"]["first_unmet_step"]=ORACLE["STEPS"][10]
             for key in ("AUTO-2a_zero_follow_up_prompts","AUTO-2c_replan_driven_by_tick_or_event",
+                        "AUTO-6a_every_write_has_receipt",
                         "AUTO-6c_below_target_adjustment_recorded","AUTO-6d_verdict_recorded_against_target"):
                 recovered["auto"]["criteria"][key]["status"]="PASS"
             recovered["original_update_schedule"]["dated_update"]={"checks":dict.fromkeys(DATED_UPDATE_KEYS,True)}

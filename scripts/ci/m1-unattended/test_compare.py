@@ -101,10 +101,46 @@ class PairTests(unittest.TestCase):
         self.assertTrue(result["original_update_later_plan_observed_same_pin"])
         self.assertTrue(result["dated_update_g3_7_8_same_pin"])
         self.assertTrue(result["dated_learning_g3_9_10_same_pin"])
+        self.assertTrue(result["dated_unattended_nonconnector_autonomy_same_pin"])
+        self.assertEqual(result["dated_update_oracle_status_by_auto"]["AUTO-3"], "NOT_RUN")
+        self.assertEqual(result["dated_actions_run_evidence"], {"run_id": "123456", "attempt": 1})
+        self.assertTrue(result["dated_disposable_stack_proof"])
         self.assertTrue(result["distinct_disposable_stacks"])
         self.assertTrue(all(result["disposable_stack_proof_checks"].values()))
         for field in ("same_engine_certified", "gate3_certified", "m1_certified"):
             self.assertFalse(result[field])
+
+    def test_dated_unattended_cannot_hide_earlier_oracle_failure(self):
+        for key in ("AUTO-1a_objective_accepted_from_sentence",
+                    "AUTO-2b_measurement_driven_by_tick_or_event",
+                    "AUTO-4a_out_of_policy_refused_and_recorded",
+                    "AUTO-5a_worker_killed_mid_write",
+                    "AUTO-6a_every_write_has_receipt"):
+            for status in ("FAIL", "NOT_RUN"):
+                with self.subTest(key=key, status=status):
+                    def mutate(root):
+                        path = root / "m1-unattended-update-dated" / "result.json"
+                        result = json.loads(path.read_text())
+                        result["registered_oracle"]["criteria"][key] = status
+                        path.write_text(json.dumps(result))
+                    code, result = self.run_case(mutate)
+                    self.assertEqual(code, 1)
+                    self.assertTrue(result["dated_learning_g3_9_10_same_pin"])
+                    self.assertFalse(result["dated_unattended_nonconnector_autonomy_same_pin"])
+                    self.assertEqual(result["dated_update_oracle"]["criteria"][key], status)
+                    self.assertFalse(result["gate3_certified"])
+
+    def test_dated_unattended_does_not_hide_reported_connector_failure(self):
+        def mutate(root):
+            path = root / "m1-unattended-update-dated" / "result.json"
+            result = json.loads(path.read_text())
+            result["registered_oracle"]["criteria"]["AUTO-3a_same_spine_as_s1"] = "FAIL"
+            path.write_text(json.dumps(result))
+        code, result = self.run_case(mutate)
+        self.assertEqual(code, 1)
+        self.assertFalse(result["dated_unattended_nonconnector_autonomy_same_pin"])
+        self.assertEqual(result["dated_update_oracle_status_by_auto"]["AUTO-3"], "FAIL")
+        self.assertFalse(result["same_engine_certified"])
 
     def test_missing_receipt_or_inventory_fails_closed(self):
         for name in NAMES:

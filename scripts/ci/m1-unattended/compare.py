@@ -300,6 +300,25 @@ dated_learning_checks = {
             "G3-9_learning_candidate_versioned_not_promoted","G3-10_later_plan_reads_learning_state")),
 }
 dated_learning_pass = all(dated_learning_checks.values())
+# Do not let a green adaptation/learning observer conceal a failed or missing
+# earlier invariant on this same unattended arm. AUTO-3 is cross-journey
+# architecture evidence and remains independently unverified here.
+dated_oracle_valid = oracle["validate"](dated_report)
+dated_auto = oracle["summarize"](dated_report)
+dated_unattended_checks = {
+    "registered_oracle_exact": dated_oracle_valid,
+    "all_nonconnector_auto_criteria": dated_oracle_valid and all(
+        dated_report["criteria"][key] == "PASS" for key in oracle["CRITERIA"]
+        if key.startswith(("AUTO-1", "AUTO-2", "AUTO-4", "AUTO-5", "AUTO-6"))
+        and key != oracle["SUPERSEDED"]),
+    "no_reported_connector_failure": dated_oracle_valid and all(
+        dated_report["criteria"][key] != "FAIL" for key in oracle["CRITERIA"]
+        if key.startswith("AUTO-3")),
+    "all_registered_steps_done": dated_learning_pass,
+    "dated_exact_run_and_distinct_stack": bool(dated_identity and dated_stack
+        and dated_checks["distinct_same_run_disposable_stack"]),
+}
+dated_unattended_pass = all(dated_unattended_checks.values())
 same_pin = all(checks.values()) and all(s1_checks.values())
 print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.values()),
     s1_checks=s1_checks, registered_journeys_same_pin=same_pin,
@@ -320,6 +339,14 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     dated_update_g3_7_8_same_pin=dated_pass and actions_run_exact and distinct_stacks,
     dated_learning_g3_9_10_checks=dated_learning_checks,
     dated_learning_g3_9_10_same_pin=dated_learning_pass and actions_run_exact and distinct_stacks,
+    dated_unattended_checks=dated_unattended_checks,
+    dated_unattended_nonconnector_autonomy_same_pin=dated_unattended_pass and actions_run_exact and distinct_stacks,
+    dated_update_oracle_status_by_auto=dated_auto,
+    dated_update_oracle={key: dated_report[key] for key in (
+        "criteria", "steps", "first_unmet_step", "reported_gate3_pass", "dataset_sha256", "manifest_sha256")}
+        if dated_oracle_valid else {},
+    dated_actions_run_evidence=dated_identity,
+    dated_disposable_stack_proof=dated_stack is not None,
     dated_update_diagnostics={key: dated_group.get(key) is True for key in DATED_KEYS} if isinstance(dated_group,dict) else {},
     original_update_later_plan_checks=later_checks,
     original_update_later_plan_observed_same_pin=all(later_checks.values()) and all(learning_checks.values())
@@ -342,5 +369,5 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     and reports["crash"]["reported_gate3_pass"] is True,
     distinct_disposable_stacks=distinct_stacks, disposable_stack_proof_checks=stack_proof_checks, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(scheduler_checks.values()) and all(learning_checks.values()) and all(later_checks.values()) and dated_learning_pass and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
+sys.exit(0 if same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(scheduler_checks.values()) and all(learning_checks.values()) and all(later_checks.values()) and dated_unattended_pass and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
 

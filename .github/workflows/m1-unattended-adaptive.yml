@@ -147,7 +147,7 @@ jobs:
         with:
           pattern: m1-signed-in-*
           path: ${{ runner.temp }}/unattended-results
-      - name: Compare exact disposable journeys and registered AUTO oracle without waiving missing gates
+      - name: Compare exact disposable journeys and all dated nonconnector AUTO invariants without waiving missing gates
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -m unittest discover -s scripts/ci/m1-unattended -p test_compare.py
