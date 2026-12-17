@@ -154,6 +154,15 @@ driver="$scratch/src/docs/delivery/integration-m1-objective-journey/journey_m1b.
 grep -q 'os.environ.get("JOURNEY_API_PORT"' "$driver" || {
     echo 'STOP: candidate driver does not support the pinned M1 API port'; exit 2; }
 case_env=()
+# Capture only the clean registered journey; restart/reinstall stays untouched.
+# The observer is supplied on the test interpreter path, never product source.
+if [[ "$scenario" == clean ]]; then
+    install -d -m 755 "$scratch/spine-hook"
+    install -m 644 "$work/scripts/ci/m1-unattended/spine_trace.py" "$scratch/spine-hook/sitecustomize.py"
+    sudo install -d -m 700 -o "$service" "$scratch/home/spine"
+    case_env+=(PYTHONPATH="$scratch/spine-hook:$scratch/src/backend"
+        M1_SPINE_BACKEND="$scratch/src/backend" M1_SPINE_TRACE_DIR="$scratch/home/spine")
+fi
 if [[ "$scenario" == restart_reinstall ]]; then
     case_env+=(INTERRUPT_CASE=kill REINSTALL_CASE=1)
 fi
@@ -184,6 +193,11 @@ phase=reduce_evidence
 sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I "$scratch/reducer.py" summary \
     "$scratch/home" "$scenario" "$M1_CANDIDATE" "$M1_TREE" "$status" "$denied" "$scratch/private-run.log" "$migration_tree" "$inventory_sha" \
     >"$out/result.json"
+if [[ "$scenario" == clean ]]; then
+    sudo -u "$service" env -i PATH=/usr/bin:/bin "$scratch/venv/bin/python" -I \
+        "$scratch/spine-hook/sitecustomize.py" s1-clean "$scratch/home/readback.json" \
+        "$scratch/home/spine" "$M1_CANDIDATE" "$M1_TREE" >"$out/spine-proof.json"
+fi
 cat "$work/m1-signed-in-evidence/result.json"
 python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["scenario_pass"])' \
     "$work/m1-signed-in-evidence/result.json"

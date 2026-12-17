@@ -82,6 +82,7 @@ jobs:
             m1-s2-evidence/actions-run-attempt.txt
             m1-s2-evidence/stack-proof-start.json
             m1-s2-evidence/stack-proof.json
+            m1-s2-evidence/spine-proof.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -156,6 +157,22 @@ jobs:
             exit 1
           }
           cat "$RUNNER_TEMP/unattended-pair.json"
+      - name: Compare same-scope canonical runtime call paths independently of AUTO-3 certification
+        if: ${{ !cancelled() }}
+        run: |
+          python -m unittest discover -s scripts/ci/m1-unattended -p test_spine_trace.py
+          python scripts/ci/m1-unattended/spine_trace.py compare "$RUNNER_TEMP/unattended-results" "$RUNNER_TEMP/unattended-pair.json" "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" >"$RUNNER_TEMP/spine-pair.json" || {
+            cat "$RUNNER_TEMP/spine-pair.json"
+            exit 1
+          }
+          cat "$RUNNER_TEMP/spine-pair.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-unattended-spine-summary
+          path: ${{ runner.temp }}/spine-pair.json
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

@@ -268,10 +268,20 @@ start=$(denied_count)
 ) >"$scratch/private-seed.log" 2>&1
 after_seed_dns=$(dns_count)
 phase=run_driver
+spine_env=()
+# The dated recovered arm is the one complete original UPDATE lifecycle.
+# Profile both child processes but reduce only the exact recovered objective/run.
+if [[ "$arm" == update-dated ]]; then
+    install -d -m 755 "$scratch/spine-hook"
+    install -m 644 "$work/scripts/ci/m1-unattended/spine_trace.py" "$scratch/spine-hook/sitecustomize.py"
+    sudo install -d -m 700 -o "$service" "$scratch/home/spine"
+    spine_env+=(PYTHONPATH="$scratch/spine-hook:$scratch/src/backend"
+        M1_SPINE_BACKEND="$scratch/src/backend" M1_SPINE_TRACE_DIR="$scratch/home/spine")
+fi
 status=0
 (
     cd "$scratch/src/backend"
-    as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
+    as_fixture env "${spine_env[@]}" HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
         NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
         S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE="$case_id" S2_N_CONTROL="$n_control" S2_N_DATED="$n_dated" \
         S2_TARGET_RECOMMENDATION_CHAIN=1 M1_TEST_REF="$GITHUB_REF" M1_TEST_RUNNER="$RUNNER_ENVIRONMENT" \
@@ -304,6 +314,11 @@ control_status=()
 if [[ "$arm" == update-recover || "$arm" == update-dated ]]; then
     # The immutable wrapper prints the actual subprocess status exactly once.
     mapfile -t control_status < <(grep -E '^== control exit [0-9]+$' "$scratch/private-run-$arm.log" | cut -d' ' -f4)
+fi
+if [[ "$arm" == update-dated ]]; then
+    as_fixture "$scratch/venv/bin/python" -I "$scratch/spine-hook/sitecustomize.py" s2-dated \
+        "$scratch/home/case-$case_id-$arm.json" "$scratch/home/spine" \
+        "$M1_CANDIDATE" "$M1_TREE" >"$out/spine-proof.json"
 fi
 as_fixture "$scratch/venv/bin/python" -I "$scratch/reduce.py" "$scratch/home" "$arm" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" "${control_status[@]}" > "$out/result.json"
 

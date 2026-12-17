@@ -206,3 +206,47 @@ def test_sdk_proof_internal_failure_stays_inconclusive_on_all_paths():
         assert recovered.state == "unknown" and recovered.evidence["verified"] is False
         assert recovered.evidence.get("authoritative_absence") is not True
         read.assert_not_called()
+
+
+def test_new_connector_definition_resolves_existing_capabilities_without_engine_change(monkeypatch):
+    """AUTO-3 extension regression: only manifest and ontology data are added.
+
+    Provider SDK registration uses real product code. No planner/controller,
+    registry resolver, write classifier or verification function is patched.
+    This covers definition admission/resolution; the signed-in objective
+    and scoped receipt/recovery path must be qualified separately.
+    """
+    from dataclasses import replace
+    from app.capability_ontology.registry import CAPABILITY_REGISTRY, VendorCapabilityBinding
+    from app.capability_ontology.resolver import resolve_capability
+    from app.connectors.sdk.registry import get_public_partner_action
+
+    cap_read, cap_write = "support.ticket.read", "support.ticket.update"
+    for capability, action, kind in ((cap_read, READ, "read"), (cap_write, WRITE, "write")):
+        definition = CAPABILITY_REGISTRY[capability]
+        monkeypatch.setitem(CAPABILITY_REGISTRY, capability, replace(
+            definition, bindings=(*definition.bindings, VendorCapabilityBinding(
+                VENDOR, action, "Synthetic SDK ticket", kind=kind))))
+        assert not resolve_capability(capability, connected_integrations=[VENDOR]).ok
+
+    register_partner_connector(manifest(), handler_map(), readiness=Mock(return_value=True))
+    for capability, action in ((cap_read, READ), (cap_write, WRITE)):
+        disconnected = resolve_capability(capability, connected_integrations=[])
+        assert not disconnected.ok
+        connected = resolve_capability(capability, connected_integrations=[VENDOR])
+        assert connected.ok and connected.resolved_action == action and connected.resolved_vendor == VENDOR
+        assert resolve_capability(capability, connected_integrations=["freshservice"]).ok
+        both = resolve_capability(capability, connected_integrations=["freshservice", VENDOR])
+        assert both.ambiguous and not both.ok
+        preferred = resolve_capability(capability, connected_integrations=["freshservice", VENDOR],
+                                       args={"preferred_vendor": VENDOR})
+        assert preferred.ok and preferred.resolved_action == action
+    assert get_public_partner_action(WRITE).requires_approval
+    assert not get_public_partner_action(READ).requires_approval
+    assert is_write_action(WRITE) and not is_write_action(READ)
+    assert resolve_success_verification(WRITE).mode == "follow_up_field_assert"
+
+    clear_partner_registry()
+    assert not resolve_capability(cap_read, connected_integrations=[VENDOR]).ok
+    assert not resolve_capability(cap_write, connected_integrations=[VENDOR]).ok
+    assert resolve_capability(cap_write, connected_integrations=["freshservice"]).ok
