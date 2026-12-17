@@ -42,7 +42,7 @@ from tests.db import test_autonomous_full_dispatcher_pg as worker
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_goal_environment_handoff_pg import DDL, ENV, GOAL, PLAN, WF, Query, registration_dependencies
 from tests.db.test_objective_receipt_outcome_pg import ACCOUNT, TICKET, Client, _ledger_sql, approved_source, observing
-from tests.db.test_objective_reviewer_eligibility_pg import ATOMIC_CLAIM, _rpc
+from tests.db.test_objective_reviewer_eligibility_pg import ATOMIC_CLAIM, _persist_substituted_execution_status, _rpc
 
 pytestmark = requires_pg
 ORG, RUN = worker.ORG_A, worker.RUN
@@ -209,7 +209,8 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             assert db.execute("SELECT status, approval_status FROM workflow_runs WHERE id=%s",
                               (RUN,)).fetchone() == ("running", "approved")
             db.execute("UPDATE workflow_steps SET status='running' WHERE id=%s AND status='pending'", (step,))
-            return ("completed" if run_worker() else "failed"), [], [], False
+            status = "completed" if run_worker() else "failed"
+            return _persist_substituted_execution_status(db, ORG, RUN, status), [], [], False
         monkeypatch.setattr(workflows, "execute_workflow_steps", step_engine)
 
         app = FastAPI()
@@ -229,6 +230,10 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
         current["user_id"] = REVIEWER
         approved = http.post(f"/api/workflows/runs/{RUN}/approve", json={})
         assert approved.status_code == 200, approved.text
+        assert approved.json()["approval_status"] == "approved"
+        assert (approved.json()["status"], approved.json()["approval_status"]) == db.execute(
+            "SELECT status, approval_status FROM workflow_runs WHERE id=%s AND org_id=%s", (RUN, ORG)
+        ).fetchone()
         assert provider_writes == [RUN]
         assert reverified == ([ACTION] if prepared else [])
         # The approved source is bound on the fenced receipt before dispatch, only for the prepared run.

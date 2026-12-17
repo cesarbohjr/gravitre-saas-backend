@@ -5,7 +5,8 @@ repository writer (``create_execute_run`` with the Objective environment), then
 approved through the registered ``POST /api/workflows/runs/{id}/approve``
 handler over a disposable PostgreSQL. Only the step engine is replaced, by a
 recorder: reaching it means the run was claimed for dispatch, which is not an
-outcome and is never counted as one here.
+outcome and is never counted as one here. The recorder models the substituted
+engine's terminal persistence so the HTTP route reads the actual durable row.
 """
 from types import SimpleNamespace
 from uuid import UUID
@@ -41,6 +42,22 @@ def _rpc(db):
                          (args["p_org_id"], args["p_run_id"], args["p_capable_roles"], Jsonb(args["p_role_settings"])))
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=row.fetchone()[0]))
     return call
+
+
+def _persist_substituted_execution_status(db, org_id, run_id, status, *, approval_status="approved"):
+    """Fixture boundary only: the substituted engine must persist its terminal state.
+
+    Leave the independently recorded approval untouched, including revocation.
+    The actual approval route reads this scoped database row, not the tuple.
+    """
+    assert status in {"completed", "failed"}
+    persisted = db.execute(
+        "UPDATE workflow_runs SET status=%s WHERE id=%s AND org_id=%s "
+        "AND status='running' AND approval_status=%s RETURNING status, approval_status",
+        (status, run_id, org_id, approval_status),
+    ).fetchone()
+    assert persisted == (status, approval_status)
+    return status
 
 
 def _capability(_client, _org, role, capability):
@@ -85,7 +102,7 @@ def test_objective_approval_requires_eligible_distinct_reviewer(case, monkeypatc
             assert db.execute("SELECT status, approval_status FROM workflow_runs WHERE id=%s",
                               (run_id,)).fetchone() == ("running", "approved")
             dispatched.append((org, actor, run_id))
-            return "completed", [], [], False
+            return _persist_substituted_execution_status(db, org, run_id, "completed"), [], [], False
         monkeypatch.setattr(workflows, "execute_workflow_steps", step_engine)
 
         definition = {"name": "Synthetic", "steps": [WRITE]}
@@ -126,7 +143,8 @@ def test_objective_approval_requires_eligible_distinct_reviewer(case, monkeypatc
             response = approve(REVIEWER)
             assert response.status_code == 200, response.text
             assert response.json()["status"] == "completed" and response.json()["approvals_received"] == 1
-            assert dispatched == [(ORG, REVIEWER, run_id)] and state() == ("running", "approved")
+            assert response.json()["approval_status"] == "approved"
+            assert dispatched == [(ORG, REVIEWER, run_id)] and state() == ("completed", "approved")
             return
 
         if case in ("requester", "role_not_selected"):
@@ -203,7 +221,13 @@ def test_non_objective_run_keeps_existing_approval_behaviour(monkeypatch):
         monkeypatch.setattr(repository, "mirror_legacy_run_to_contract", noop)
         monkeypatch.setattr("app.services.approval_record_service.finalize_contract_approval", noop)
         monkeypatch.setattr("app.services.transparency_service.record_human_override", noop)
-        monkeypatch.setattr(workflows, "execute_workflow_steps", lambda *_a: ("completed", [], [], False))
+        def step_engine(_settings, org, actor, run_id, *_rest):
+            assert (org, actor) == (ORG, ACTOR)
+            assert db.execute("SELECT status, approval_status FROM workflow_runs WHERE id=%s AND org_id=%s",
+                              (run_id, ORG)).fetchone() == ("running", "approved")
+            return _persist_substituted_execution_status(db, org, run_id, "completed"), [], [], False
+
+        monkeypatch.setattr(workflows, "execute_workflow_steps", step_engine)
         run = repository.create_execute_run(
             client, ORG, WF, ACTOR, {"steps": [WRITE]}, {}, "hash", "pending_approval", "pending_approval",
             1, ["admin"], environment_name="synthetic")
@@ -217,3 +241,6 @@ def test_non_objective_run_keeps_existing_approval_behaviour(monkeypatch):
         })
         response = TestClient(app).post(f"/api/workflows/runs/{run['id']}/approve", json={})
         assert response.status_code == 200 and response.json()["status"] == "completed", response.text
+        assert response.json()["approval_status"] == "approved"
+        assert db.execute("SELECT status, approval_status FROM workflow_runs WHERE id=%s AND org_id=%s",
+                          (run["id"], ORG)).fetchone() == ("completed", "approved")

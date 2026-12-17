@@ -39,7 +39,7 @@ from tests.db import test_autonomous_full_dispatcher_pg as worker
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_goal_environment_handoff_pg import DDL, ENV, WF, Query, registration_dependencies
 from tests.db.test_objective_receipt_outcome_pg import _ledger_sql
-from tests.db.test_objective_reviewer_eligibility_pg import _rpc
+from tests.db.test_objective_reviewer_eligibility_pg import _persist_substituted_execution_status, _rpc
 
 pytestmark = requires_pg
 ORG, RUN = worker.ORG_A, worker.RUN
@@ -195,8 +195,14 @@ def test_synthetic_stripe_governed_write_then_day30_attribution(case, monkeypatc
         monkeypatch.setattr("app.services.transparency_service.record_human_override", noop)
 
         def step_engine(*_args):
+            assert db.execute("SELECT status, approval_status FROM workflow_runs WHERE id=%s AND org_id=%s",
+                              (RUN, ORG)).fetchone() == ("running", "approved")
             db.execute("UPDATE workflow_steps SET status='running' WHERE id=%s AND status='pending'", (step,))
-            return ("completed" if run_worker() else "failed"), [], [], False
+            status = "completed" if run_worker() else "failed"
+            approval_status = "revoked" if case == "revoked_before_dispatch" else "approved"
+            return _persist_substituted_execution_status(
+                db, ORG, RUN, status, approval_status=approval_status
+            ), [], [], False
         monkeypatch.setattr(workflows, "execute_workflow_steps", step_engine)
 
         app = FastAPI()
@@ -208,6 +214,10 @@ def test_synthetic_stripe_governed_write_then_day30_attribution(case, monkeypatc
         })
         approved = TestClient(app).post(f"/api/workflows/runs/{RUN}/approve", json={})
         assert approved.status_code == 200, approved.text
+        assert (approved.json()["status"], approved.json()["approval_status"]) == db.execute(
+            "SELECT status, approval_status FROM workflow_runs WHERE id=%s AND org_id=%s", (RUN, ORG)
+        ).fetchone()
+        assert approved.json()["approval_status"] == ("revoked" if case == "revoked_before_dispatch" else "approved")
 
         def outcomes():
             return [r[0] for r in db.execute("SELECT to_jsonb(o.*) FROM agent_action_outcomes o").fetchall()]

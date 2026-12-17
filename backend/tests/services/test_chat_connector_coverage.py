@@ -34,12 +34,46 @@ def test_matrix_actions_register_dynamic_tool_specs():
 
 
 def test_unimplemented_catalog_action_not_chat_executable():
-    entry = get_matrix_entry("workday", "workday.employees.list")
-    if entry is None:
-        pytest.skip("workday.employees.list not in catalog")
-    if entry.implementation_status != "not_implemented":
-        pytest.skip("workday list unexpectedly implemented")
-    assert entry.chat_executable is False
+    from app.services import tool_service
+    from app.services.connector_execution_matrix import chat_executable_entries
+
+    # The old employees.list catalog row is no longer present. If it returns
+    # as an unsupported action, it must still be excluded from chat.
+    legacy = get_matrix_entry("workday", "workday.employees.list")
+    if legacy is None or legacy.implementation_status == "not_implemented":
+        assert not any(
+            row.action_key == "workday.employees.list"
+            for row in chat_executable_entries(connected_integrations=["workday"])
+        )
+
+    # Exercise an actual catalog row against the current, shared registry.
+    # Remove the native handler only in this test to model a catalog-only
+    # action even when every shipped connector has since been implemented.
+    action = "workday.workers.get"
+    available = get_matrix_entry("workday", action)
+    assert available is not None
+    assert available.chat_executable is True
+    assert action in tool_service._TOOL_REGISTRY
+    without_handler = {
+        key: handler for key, handler in tool_service._TOOL_REGISTRY.items()
+        if not key.startswith("workday.")
+    }
+    with patch.object(tool_service, "_TOOL_REGISTRY", without_handler):
+        blocked = get_matrix_entry("workday", action)
+        assert blocked is not None
+        assert blocked.implementation_status == "not_implemented"
+        assert blocked.chat_executable is False
+        assert blocked.invoke_tool_handler == ""
+        assert blocked.fallback_behavior == "not_supported"
+        assert not any(
+            row.action_key == action
+            for row in chat_executable_entries(connected_integrations=["workday"])
+        )
+    # The existing registry-keyed cache must recover when the handler returns.
+    restored = get_matrix_entry("workday", action)
+    assert restored is not None
+    assert restored.chat_executable is True
+    assert restored.registry_key == available.registry_key
 
 
 @pytest.mark.parametrize(
