@@ -100,6 +100,7 @@ class PairTests(unittest.TestCase):
         self.assertTrue(result["original_update_recovery_same_pin"])
         self.assertTrue(result["original_update_later_plan_observed_same_pin"])
         self.assertTrue(result["dated_update_g3_7_8_same_pin"])
+        self.assertTrue(result["dated_learning_g3_9_10_same_pin"])
         self.assertTrue(result["distinct_disposable_stacks"])
         self.assertTrue(all(result["disposable_stack_proof_checks"].values()))
         for field in ("same_engine_certified", "gate3_certified", "m1_certified"):
@@ -210,6 +211,17 @@ class PairTests(unittest.TestCase):
             self.assertTrue(result["original_update_learning_observed_same_pin"])
             self.assertFalse(result["original_update_later_plan_observed_same_pin"])
             self.assertFalse(result["gate3_certified"])
+
+    def test_dated_learning_cannot_inherit_historical_or_forge_later_read(self):
+        def mutate(root):
+            path=root/"m1-unattended-update-dated"/"result.json"
+            data=json.loads(path.read_text())
+            data["dated_learning_checks"]["later_plan_reads_exact_primary_candidate"]=False
+            path.write_text(json.dumps(data))
+        code,result=self.run_case(mutate)
+        self.assertEqual(code,1)
+        self.assertTrue(result["dated_update_g3_7_8_same_pin"])
+        self.assertFalse(result["dated_learning_g3_9_10_same_pin"])
 
     def test_dated_variant_cannot_inherit_historical_or_create_evidence(self):
         for change in (

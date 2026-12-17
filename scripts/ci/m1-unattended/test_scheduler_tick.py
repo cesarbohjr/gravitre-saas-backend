@@ -7,7 +7,7 @@ import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 from scheduler_tick import run_product_tick, verify_update_ticks
-from observe import later_update_clocks, verify_later_update, LATER_UPDATE_KEYS, verify_dated_update, DATED_UPDATE_KEYS
+from observe import later_update_clocks, verify_later_update, LATER_UPDATE_KEYS, verify_dated_update, DATED_UPDATE_KEYS, verify_dated_learning, DATED_LEARNING_KEYS
 
 
 def evidence():
@@ -138,6 +138,36 @@ class TickTests(unittest.TestCase):
             changed=copy.deepcopy(args);edit(changed)
             self.assertFalse(all(verify_dated_update(**changed)["checks"].values()))
     
+    def test_dated_learning_requires_versioned_shadow_and_actual_later_plan_read(self):
+        original=dict(id="original",org="org",environment="workspace",candidates=[])
+        contract=dict(environmentId="workspace",metricKey="won_revenue")
+        successor=dict(original,id="below",contract=contract,revision=3)
+        later=dict(successor,id="later",revision=4,reason="scheduled",candidates=["primary"],
+                   strategy={"learningCandidateIds":["primary"],"source":"strategy_performance_ledger","evidenceUsed":False})
+        rows=[{"metadata":{"metric_key":metric,"plan_revision_id":"original","learning_candidate":{
+            "id":ident,"policy":"verified-play-ranking/v1","state":"shadow"}}} for metric,ident in
+            (("won_revenue","primary"),("deals_won","support"))]
+        boundary=dict(writes=[1],runs=[1],rows=[1],credit={"creditedReceipts":0})
+        tick=dict(loop_completed=True,measurement_completed_once=True,replan_completed_once=True)
+        args=dict(original=original,successor=successor,later=later,replay=copy.deepcopy(later),
+            terminal=dict(later,id="terminal"),decision_observation={"one_scoped_shadow_per_eligible_verified_loss":True,
+                "learning_replay_identical":True},learning_rows=rows,final_learning_rows=copy.deepcopy(rows),
+            ticks=[tick,tick],before=boundary,after=copy.deepcopy(boundary))
+        proof=verify_dated_learning(**args)
+        self.assertEqual(set(proof["checks"]),set(DATED_LEARNING_KEYS))
+        self.assertTrue(all(proof["checks"].values()),proof)
+        for edit in (
+            lambda a:a["learning_rows"][0]["metadata"].update(plan_revision_id="successor"),
+            lambda a:a["learning_rows"][0]["metadata"]["learning_candidate"].update(state="promoted"),
+            lambda a:a["later"]["strategy"].update(learningCandidateIds=["support"]),
+            lambda a:a["later"].update(stale_candidates=["primary"]),
+            lambda a:a["later"]["strategy"].update(evidenceUsed=True),
+            lambda a:a["final_learning_rows"].append({}),
+            lambda a:a["after"]["runs"].append(2),
+        ):
+            invalid=copy.deepcopy(args); edit(invalid)
+            self.assertFalse(all(verify_dated_learning(**invalid)["checks"].values()))
+
     def test_shared_carrier_observes_underlying_calls_and_rejects_wrong_org(self):
         settings, client = object(), object()
         clock = datetime.now(timezone.utc)

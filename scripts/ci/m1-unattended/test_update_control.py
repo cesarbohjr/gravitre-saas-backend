@@ -91,7 +91,7 @@ def valid_recovery():
 
 
 class UpdateControlTests(unittest.TestCase):
-    def run_recovery(self, change=None, control_status="2", dated=False):
+    def run_recovery(self, change=None, control_status="2", dated=False, dated_full=True):
         control, recovered = valid_recovery()
         arm = "update-dated" if dated else "update-recover"
         if dated:
@@ -104,13 +104,21 @@ class UpdateControlTests(unittest.TestCase):
                         "AUTO-6c_below_target_adjustment_recorded","AUTO-6d_verdict_recorded_against_target"):
                 recovered["auto"]["criteria"][key]["status"]="PASS"
             recovered["original_update_schedule"]["dated_update"]={"checks":dict.fromkeys(DATED_UPDATE_KEYS,True)}
+            if dated_full:
+                from observe import DATED_LEARNING_KEYS
+                for key in ORACLE["STEPS"][10:]:
+                    recovered["auto"]["steps"][key]["status"]="done"
+                for key in ("G3-9_learning_candidate_versioned_not_promoted","G3-10_later_plan_reads_learning_state"):
+                    recovered["auto"]["criteria"][key]["status"]="PASS"
+                recovered["auto"]["first_unmet_step"]=None
+                recovered["original_update_schedule"]["dated_learning"]={"checks":dict.fromkeys(DATED_LEARNING_KEYS,True)}
         if change:
             change(control, recovered)
         with tempfile.TemporaryDirectory() as temp:
             (Path(temp) / f"case-N-{arm}-control.json").write_text(json.dumps(control))
             (Path(temp) / f"case-N-{arm}.json").write_text(json.dumps(recovered))
             result = subprocess.run([sys.executable, "-I", str(HERE/"reduce.py"), temp,
-                arm, SHA, TREE, "2", "0", control_status], capture_output=True, text=True)
+                arm, SHA, TREE, "0" if dated and dated_full else "2", "0", control_status], capture_output=True, text=True)
         self.assertFalse(result.stderr, result.stderr)
         return result.returncode, json.loads(result.stdout)
 
@@ -118,6 +126,16 @@ class UpdateControlTests(unittest.TestCase):
         code, result = self.run_recovery(dated=True)
         self.assertEqual(code,0)
         self.assertTrue(result["dated_update_g3_7_8_pass"])
+        self.assertTrue(result["dated_learning_g3_9_10_pass"])
+        partial_code, partial = self.run_recovery(dated=True, dated_full=False)
+        self.assertEqual(partial_code,1)
+        self.assertTrue(partial["dated_update_g3_7_8_pass"])
+        self.assertFalse(partial["dated_learning_g3_9_10_pass"])
+        code, missing = self.run_recovery(lambda c,r:r["original_update_schedule"]["dated_learning"]["checks"].update(
+            later_plan_reads_exact_primary_candidate=False),dated=True)
+        self.assertEqual(code,1)
+        self.assertTrue(missing["dated_update_g3_7_8_pass"])
+        self.assertFalse(missing["dated_learning_g3_9_10_pass"])
         self.assertFalse(result["gate3_certified"])
         self.assertFalse(result["m1_certified"])
         for change in (

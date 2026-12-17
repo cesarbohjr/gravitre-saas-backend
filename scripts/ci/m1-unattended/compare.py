@@ -264,12 +264,12 @@ dated_checks = {
     "actual_dated_adaptation_and_verdict": dated.get("dated_update_g3_7_8_pass") is True
         and exact_true_group(dated_group,DATED_KEYS),
     "registered_original_g3_7_8_oracle": oracle["validate"](dated_report)
-        and dated_report.get("first_unmet_step")=="G3-9_learning_candidate_admitted"
+        and dated_report.get("first_unmet_step") in ("G3-9_learning_candidate_admitted","G3-10_later_plan_reads_learning_state",None)
         and all(dated_report["steps"].get(k)=="done" for k in oracle["STEPS"][:10])
         and all(dated_report["criteria"].get(k)=="PASS" for k in (
             "AUTO-2a_zero_follow_up_prompts","AUTO-2c_replan_driven_by_tick_or_event",
             "AUTO-6c_below_target_adjustment_recorded","AUTO-6d_verdict_recorded_against_target"))
-        and dated_report.get("reported_gate3_pass") is False,
+        and type(dated_report.get("reported_gate3_pass")) is bool,
 }
 actions_runs = {name: action_identity(name) for name in (*s2_names, *s1_names, reject_name, update_name, recovery_name)}
 actions_run_exact = all(identity is not None for identity in actions_runs.values())
@@ -286,6 +286,20 @@ dated_stack = stack_proof(dated_name,dated_identity)
 dated_checks["distinct_same_run_disposable_stack"] = bool(dated_stack and distinct_stacks and all(
     dated_stack[key] not in {p[key] for p in stack_proofs.values()} for key in ("container_digest","cluster_digest")))
 dated_pass = all(dated_checks.values())
+dated_learning_keys = {"exact_versioned_shadow_candidates","learning_delivery_replay_unchanged",
+    "same_scope_later_saved_revision","later_plan_reads_exact_primary_candidate","later_plan_replay_identical",
+    "no_unapproved_promotion_or_execution","registered_g3_9_and_g3_10"}
+dated_learning_group = dated.get("dated_learning_checks")
+dated_learning_checks = {
+    "all_dated_g3_7_8":dated_pass,
+    "actual_shadow_and_later_plan":dated.get("dated_learning_g3_9_10_pass") is True
+        and exact_true_group(dated_learning_group,dated_learning_keys),
+    "registered_g3_9_10_oracle":oracle["validate"](dated_report) and dated_report.get("first_unmet_step") is None
+        and all(dated_report["steps"].get(k)=="done" for k in oracle["STEPS"])
+        and all(dated_report["criteria"].get(k)=="PASS" for k in (
+            "G3-9_learning_candidate_versioned_not_promoted","G3-10_later_plan_reads_learning_state")),
+}
+dated_learning_pass = all(dated_learning_checks.values())
 same_pin = all(checks.values()) and all(s1_checks.values())
 print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.values()),
     s1_checks=s1_checks, registered_journeys_same_pin=same_pin,
@@ -304,6 +318,8 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
         and all(recovery_checks.values()) and all(update_checks.values()) and actions_run_exact and distinct_stacks,
     dated_update_g3_7_8_checks=dated_checks,
     dated_update_g3_7_8_same_pin=dated_pass and actions_run_exact and distinct_stacks,
+    dated_learning_g3_9_10_checks=dated_learning_checks,
+    dated_learning_g3_9_10_same_pin=dated_learning_pass and actions_run_exact and distinct_stacks,
     dated_update_diagnostics={key: dated_group.get(key) is True for key in DATED_KEYS} if isinstance(dated_group,dict) else {},
     original_update_later_plan_checks=later_checks,
     original_update_later_plan_observed_same_pin=all(later_checks.values()) and all(learning_checks.values())
@@ -326,5 +342,5 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     and reports["crash"]["reported_gate3_pass"] is True,
     distinct_disposable_stacks=distinct_stacks, disposable_stack_proof_checks=stack_proof_checks, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(scheduler_checks.values()) and all(learning_checks.values()) and all(later_checks.values()) and dated_pass and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
+sys.exit(0 if same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(scheduler_checks.values()) and all(learning_checks.values()) and all(later_checks.values()) and dated_learning_pass and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
 

@@ -64,8 +64,8 @@ def credited_recommendation_id(verified: dict[str, Any], actioned: dict[str, Any
     return None
 
 
-def _bound_learning_workspace(client: Any, org_id: str, run_id: str,
-                              workspace: Any, environment: str) -> str | None:
+def _bound_learning_run(client: Any, org_id: str, run_id: str,
+                        workspace: Any, environment: str) -> dict[str, Any] | None:
     """Prove the ACTIONED workspace against the persisted, server-bound run.
 
     An environment name can be reused; the exact run workspace ID and its
@@ -76,7 +76,7 @@ def _bound_learning_workspace(client: Any, org_id: str, run_id: str,
     if not isinstance(workspace, str) or not workspace or not run_id:
         return None
     rows = (client.table("workflow_runs")
-            .select("id,org_id,environment,environment_id,parameters")
+            .select("id,org_id,environment,environment_id,parameters,triggered_by,approval_status,required_approvals,run_type")
             .eq("org_id", org_id).eq("id", run_id).limit(2).execute().data or [])
     if len(rows) != 1:
         return None
@@ -88,7 +88,69 @@ def _bound_learning_workspace(client: Any, org_id: str, run_id: str,
             or not isinstance(params, dict)
             or params.get("_core_objective_environment") != workspace):
         return None
-    return workspace
+    return run
+
+
+def _receipt_plan_revision(client: Any, org_id: str, run: dict[str, Any],
+                           receipt: dict[str, Any], objective: Any, play_key: Any) -> str | None:
+    """Prove the original *execution* revision, not a model recommendation.
+
+    Reuse the canonical historical claim and approval join used by Objective
+    performance. Never read the current plan, trust caller play parameters
+    alone, infer model attestation, or assign a revision to legacy unclaimed
+    receipts. A failed transport read remains retryable.
+    """
+    from app.services.objective_performance_intelligence import (
+        _indexed, _lineage, _approvals, _approved, _time,
+    )
+    from app.services.objective_outcome_receipts import committed_run_receipt
+
+    bound = safe_normalize_stored_dict(run.get("parameters"), key="play")
+    claim_id = bound.get("run_id")
+    if (bound.get("execution_authority") != "canonical_workflow_runtime"
+            or not isinstance(claim_id, str) or bound.get("objective_id") != objective
+            or bound.get("key") != play_key or run.get("org_id") != org_id
+            or run.get("run_type") != "execute"):
+        return None
+    claim = _indexed(client, "play_runs", org_id, {claim_id}).get(claim_id, {})
+    marker = safe_normalize_stored_dict(safe_normalize_stored_dict(claim, key="metadata"), key="objective_execution")
+    revision = marker.get("revision")
+    if not isinstance(revision, str):
+        return None
+    plan = _indexed(client, "goal_plans", org_id, {revision}).get(revision, {})
+    source = receipt.get("source") or {}
+    proof = _lineage(run, claim, plan, run.get("environment_id"), source.get("environment"))
+    if proof != (objective, revision, play_key):
+        return None
+    action = receipt.get("action")
+    if not isinstance(action, str) or not action:
+        return None
+    committed = committed_run_receipt(client, org_id, run["id"], action)
+    if not committed or any(receipt.get(k) != committed.get(k) for k in (
+            "receiptId", "runId", "action", "dispatchGeneration", "committedAt", "source")):
+        return None
+    if not _approved(run, _approvals(client, org_id, {run["id"]})[run["id"]], _time(committed.get("committedAt"))):
+        return None
+    return revision
+
+
+def _preserve_legacy_revision(client: Any, org_id: str, metadata: dict[str, Any]) -> dict[str, Any]:
+    """An already-delivered legacy event pins its original immutable payload.
+
+    New genuine decisions receive proven revision provenance. Before completing
+    an interrupted legacy delivery, retain its explicit null revision rather
+    than backfill an append-only row or grant new provenance to an old vote.
+    Conflicting non-null or other metadata still fail the ordinary delivery
+    identity checks.
+    """
+    if not metadata.get("plan_revision_id"):
+        return metadata
+    previous = (client.table(EVENT_TABLE).select("metadata").eq("org_id", org_id)
+                .eq("metadata->>learning_source", SOURCE)
+                .eq("metadata->>verified_result_id", metadata["verified_result_id"])
+                .limit(2).execute().data or [])
+    legacy = {**metadata, "plan_revision_id": None}
+    return legacy if len(previous) == 1 and previous[0].get("metadata") == legacy else metadata
 
 
 def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> str:
@@ -142,10 +204,11 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
     mapped = OUTCOME_EVENT_SIGNAL_MAP.get(event)
     if not event:
         return "ineligible"
-    workspace = (_bound_learning_workspace(
+    bound_run = (_bound_learning_run(
         client, org_id, str(verified.get("workflow_run_id") or ""),
         owner.get("objective_environment_id"), receipt["source"]["environment"])
         if receipt else None)
+    workspace = bound_run.get("environment_id") if bound_run else None
     strategy = play_strategy_key(meta.get("play_key")) if workspace else None
     from app.services.execution_outcome import RECOMMENDATION_BASIS, POLICY_DEFAULT_BASIS
     recommendation = verified.get("recommendation_id")
@@ -161,6 +224,15 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
         strategy = None
 
     lineage = receipt.get("lineage") if receipt and isinstance(receipt.get("lineage"), dict) else {}
+    # The receipt's optional recommendation lineage is not the canonical Play
+    # claim. Recover execution provenance from the actual claimed revision.
+    reported_revision = lineage.get("planRevisionId")
+    revision = (_receipt_plan_revision(client, org_id, bound_run, receipt,
+                                     meta.get("objective_id"), meta.get("play_key"))
+                if strategy and bound_run else None)
+    # Never override conflicting persisted receipt lineage.
+    if reported_revision and revision and revision != reported_revision:
+        return "pending"
     segment = objective_segment_key(metric)
     timestamp = verified.get("measured_at") or verified.get("created_at")
     if not timestamp:
@@ -171,12 +243,15 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
         "governed_receipt_id": receipt.get("receiptId") if strategy else None,
         "measurement_environment": receipt["source"]["environment"] if strategy else None,
         "measurement_environment_id": workspace if strategy else None,
-        "plan_revision_id": lineage.get("planRevisionId") if strategy else None,
+        "plan_revision_id": (revision or reported_revision) if strategy else None,
         "decision_id": lineage.get("decisionId") if strategy else None,
         "verified_result_id": result_id, "learning_source": SOURCE,
         **({"verified_recommendation_id": credited_recommendation_id(verified, actioned, org_id)} if strategy and credited_recommendation_id(verified, actioned, org_id) else {}),
         **({RECOMMENDATION_BASIS: basis} if strategy and basis == POLICY_DEFAULT_BASIS else {}),
     }
+
+    if revision and not reported_revision:
+        metadata = _preserve_legacy_revision(client, org_id, metadata)
 
     def key(channel: str) -> str:
         return str(uuid5(NAMESPACE_URL, f"gravitre:verified-play-learning:v1:{org_id}:{result_id}:{channel}"))

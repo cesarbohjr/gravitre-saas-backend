@@ -333,13 +333,26 @@ s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPEC
         # registered original below-target oracle. Historical source facts stay
         # unchanged; the separate dated arm declares its external lifecycle
         # before the first measurement.
-        later_checks, later_error, dated_result = {}, None, {}
+        later_checks, later_error, dated_result, dated_learning = {}, None, {}, {}
         try:
             if dated_variant:
-                from m1_unattended_observe import verify_dated_update
+                from m1_unattended_observe import verify_dated_update, verify_dated_learning, later_update_clocks
+                from app.services.objective_capability_composer import REPLAN_EVERY
                 successor = repeated_plan
                 replay_again = tick(again_at)
                 replayed = plan_state(svc, requester_org, oid)
+                # Keep the six G3-7/8 ticks independent; two additional actual
+                # cadence ticks demonstrate that a later saved plan reads the
+                # admitted shadow without replaying the provider action.
+                later_ticks, later_plans, dated_rows = [], [], []
+                try:
+                    dated_rows = read_update_learning(svc, org=requester_org,
+                        environment=before_plan["environment"], verified=decisions)
+                    for clock in later_update_clocks(successor, again_at, REPLAN_EVERY)[:2]:
+                        later_ticks.append(tick(clock))
+                        later_plans.append(plan_state(svc, requester_org, oid))
+                except Exception as exc:
+                    later_error = type(exc).__name__
                 terminal_tick = tick(lifecycle["close"])
                 terminal = plan_state(svc, requester_org, oid)
                 terminal_replay_tick = tick(lifecycle["close"])
@@ -349,6 +362,12 @@ s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPEC
                     lifecycle=lifecycle, decisions=decisions, actioned=actioned[0],
                     ticks=[early_tick,due_tick,replay_tick,replay_again,terminal_tick,terminal_replay_tick],
                     before=dated_before, after=dated_snapshot())
+                if len(later_plans)==2:
+                    dated_learning = verify_dated_learning(original=before_plan, successor=successor,
+                        later=later_plans[0], replay=later_plans[1], terminal=terminal, decision_observation=learning,
+                        learning_rows=dated_rows, final_learning_rows=read_update_learning(svc, org=requester_org,
+                            environment=before_plan["environment"], verified=decisions),ticks=later_ticks,
+                        before=dated_before,after=dated_snapshot())
             else:
                 from app.services.objective_capability_composer import REPLAN_EVERY
                 from m1_unattended_observe import later_update_clocks, verify_later_update
@@ -382,7 +401,7 @@ s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPEC
             bool(t["loop_completed"] and t["measurement_completed_once"] and t["replan_completed_once"])
             for t in (early_tick, due_tick, replay_tick)], "learning": learning,
             "later_plan": later_checks, "later_error": later_error, "learning_diagnostic": learning_diagnostic,
-            "dated_update": dated_result}
+            "dated_update": dated_result, "dated_learning": dated_learning}
     return {
         "case": CASE, "expected_credit": EXPECTED_CREDIT,
         "dated_lifecycle_verified": bool(dated_variant and lifecycle and lifecycle["proved"]),""")
@@ -419,7 +438,22 @@ s = change_once(s, 'nxt = next((s for s in auto_acceptance.STEPS if steps[s]["st
             TICKS.append({"kind":"schedule","drove":"replan","outcome":"dated verified shortfall, changed persisted approach"})
         if g8:
             TICKS.append({"kind":"schedule","drove":"verdict","outcome":"window closed; receipted contribution missed; inconclusive total"})
-        N_DATED_ORACLE = {"replan":{"recorded":g7,"after_below_target":g7,"approach_changed":g7},
+        lr = proof.get("dated_learning") or {}
+        lc = lr.get("checks") or {}
+        candidate = lr.get("candidate") or {}
+        g9 = g8 and all(lc.get(k) is True for k in ("exact_versioned_shadow_candidates",
+            "learning_delivery_replay_unchanged", "no_unapproved_promotion_or_execution")) and bool(candidate.get("id"))
+        g10 = g9 and all(lc.get(k) is True for k in ("same_scope_later_saved_revision",
+            "later_plan_reads_exact_primary_candidate", "later_plan_replay_identical"))
+        _mark("G3-9_learning_candidate_admitted", g9,
+            "exact receipt-bound versioned shadow, no promotion" if g9 else "shadow admission not fully observed")
+        _mark("G3-10_later_plan_reads_learning_state", g10,
+            "fresh scheduled revision reads primary candidate; replay unchanged" if g10 else "later plan read not fully observed")
+        if g10:
+            TICKS.append({"kind":"schedule","drove":"replan","outcome":"fresh saved revision reads exact shadow candidate"})
+        N_DATED_ORACLE = {"learning":{"candidate_id":candidate.get("id") if g9 else None,
+                "version":candidate.get("policy") if g9 else None,"promoted":candidate.get("state")!="shadow" if g9 else None},
+            "later_plan":{"read_learning_state":g10,"decision_record_shows_change":g10},"replan":{"recorded":g7,"after_below_target":g7,"approach_changed":g7},
             "verdict":{"recorded":g8,"value":"inconclusive" if g8 else None,"against_target":g8,
                 "evidence_ids":verified.get("evidence_ids") if g8 else []}}
 nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)""")

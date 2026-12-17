@@ -857,3 +857,57 @@ def verify_dated_update(*, original, confirmed, successor, replay, terminal, ter
             and before.get("credit",{}).get("creditedReceipts")==0),
     }
     return {"checks":checks, "evidence_ids":[row["id"]] if terminal_ok else []}
+
+
+DATED_LEARNING_KEYS = (
+    "exact_versioned_shadow_candidates", "learning_delivery_replay_unchanged",
+    "same_scope_later_saved_revision", "later_plan_reads_exact_primary_candidate",
+    "later_plan_replay_identical", "no_unapproved_promotion_or_execution",
+)
+
+
+def verify_dated_learning(*, original, successor, later, replay, terminal, decision_observation,
+                          learning_rows, final_learning_rows, ticks, before, after):
+    """Prove candidate admission and a fresh later saved planning decision.
+
+    A shadow is not a qualified ranking vote or a new dispatch grant. Require
+    exact primary-metric candidate IDs in the later read, never a coincidental
+    new revision, a stale copy, or a supporting-metric candidate.
+    """
+    contract = successor.get("contract") or {}
+    primary = contract.get("metricKey")
+    scoped = bool(original.get("org") and original.get("environment")
+        and contract.get("environmentId") == original["environment"]
+        and all(p.get("org")==original["org"] and p.get("environment")==original["environment"]
+                and p.get("contract")==contract for p in (successor,later,replay,terminal)))
+    candidates = [(r.get("metadata") or {}) for r in learning_rows]
+    primary_candidates = [m.get("learning_candidate") or {} for m in candidates if m.get("metric_key")==primary]
+    ids = {c.get("id") for c in primary_candidates if isinstance(c.get("id"),str) and c["id"]}
+    all_ids = {(m.get("learning_candidate") or {}).get("id") for m in candidates}
+    exact = bool(decision_observation.get("one_scoped_shadow_per_eligible_verified_loss") is True
+        and candidates and len(primary_candidates)==len(ids)==1 and len(all_ids)==len(candidates)
+        and all((m.get("learning_candidate") or {}).get("policy")=="verified-play-ranking/v1"
+                and (m.get("learning_candidate") or {}).get("state")=="shadow"
+                and m.get("plan_revision_id")==original.get("id") for m in candidates))
+    revision = successor.get("revision")
+    new = bool(scoped and successor.get("id") and later.get("id") not in (None, successor.get("id"))
+        and type(revision) is int and later.get("revision")==revision+1 and later.get("reason")=="scheduled"
+        and len(ticks)==2 and all(all(t.get(k) is True for k in
+            ("loop_completed","measurement_completed_once","replan_completed_once")) for t in ticks))
+    selection = later.get("strategy") or {}
+    selected = set(selection.get("learningCandidateIds") or [])
+    stored = set(later.get("candidates") or [])
+    read = bool(exact and new and ids.isdisjoint(original.get("candidates") or [])
+        and ids <= selected and ids <= stored and (all_ids-ids).isdisjoint(selected|stored)
+        and ids.isdisjoint(later.get("stale_candidates") or [])
+        and selection.get("source")=="strategy_performance_ledger" and selection.get("evidenceUsed") is False)
+    checks = {
+        "exact_versioned_shadow_candidates":exact,
+        "learning_delivery_replay_unchanged":bool(exact and decision_observation.get("learning_replay_identical") is True
+            and learning_rows==final_learning_rows),
+        "same_scope_later_saved_revision":new,
+        "later_plan_reads_exact_primary_candidate":read,
+        "later_plan_replay_identical":bool(new and later==replay),
+        "no_unapproved_promotion_or_execution":bool(exact and before.get("writes") and len(before["writes"])==1 and before.get("runs") and before==after),
+    }
+    return {"checks":checks, "candidate":primary_candidates[0] if exact else {}}

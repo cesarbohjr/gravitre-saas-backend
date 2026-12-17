@@ -120,6 +120,16 @@ class StackIdentityTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.probe(artifact="m1-unattended-update-recover", override={"GITHUB_REF":"refs/heads/main"}, responses=[])
 
+    def test_dated_update_has_explicit_strict_stack_identity(self):
+        row, calls = self.probe(artifact="m1-unattended-update-dated")
+        self.assertEqual(row["artifact"], "m1-unattended-update-dated")
+        self.assertEqual(row["candidate"], SHA)
+        self.assertEqual(len(calls), 3)
+        with self.assertRaises(SystemExit):
+            self.probe(artifact="m1-unattended-update-dated", override={"GITHUB_REF":"refs/heads/main"}, responses=[])
+        with self.assertRaises(SystemExit):
+            self.probe(artifact="m1-unattended-update-dated-extra", responses=[])
+
     def test_stability_and_independent_identity(self):
         first, _ = self.probe()
         again, _ = self.probe()

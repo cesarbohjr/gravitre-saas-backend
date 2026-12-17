@@ -258,3 +258,64 @@ def test_same_metric_receipts_are_not_counted_twice_across_duplicate_claims():
     accepted, rejected = perf._deduplicate([item, {**replay, "receiptId": "r2", "objectiveId": "goal2"}])
     assert accepted == [] and rejected == 2
 
+
+
+@pytest.mark.parametrize("defect", [None, "wrong_claim", "wrong_workspace", "wrong_approver",
+                                     "late_approval", "changed_receipt", "legacy_unclaimed"])
+def test_verified_learning_exact_historical_claim_without_model_attestation(defect):
+    """Actual delivery can recover the original execution revision, not recommendation credit."""
+    from app.services.verified_play_learning import deliver_verified_play_learning, SOURCE
+    db, contract = fixture()
+    result, run, receipt = add_result(db, contract, 1, won=False, dated=True)
+    db.table("workflow_runs").update({"run_type": "execute"}).eq("id", run).execute()
+    old_plan = uid(2001)
+    # A successor is already visible; the evidence must never use its revision.
+    add_plan(db, contract, 99)
+    workflow = db.table("workflow_runs").select("*").eq("id", run).execute().data[0]
+    params = deepcopy(workflow["parameters"])
+    claim_id = params["play"]["run_id"]
+    if defect == "wrong_claim":
+        db.table("play_runs").update({"workflow_run_ids": [uid(900)]}).eq("id", claim_id).execute()
+    elif defect == "wrong_workspace":
+        db.table("goal_plans").update({"estimated_impact": {"environmentId": uid(900)}}).eq("id", old_plan).execute()
+    elif defect == "wrong_approver":
+        db.table("run_approvals").update({"approver_id": ACTOR}).eq("run_id", run).execute()
+    elif defect == "late_approval":
+        db.table("run_approvals").update({"created_at": NOW.isoformat()}).eq("run_id", run).execute()
+    elif defect == "changed_receipt":
+        db.table("write_invoke_idempotency").update({"claim_generation": 2}).eq("id", receipt).execute()
+    elif defect == "legacy_unclaimed":
+        params["play"].pop("run_id")
+        db.table("workflow_runs").update({"parameters": params}).eq("id", run).execute()
+    assert deliver_verified_play_learning(db, ORG, result["id"]) == "complete"
+    records = db.table("strategy_performance_records").select("*").eq(
+        "metadata->>verified_result_id", result["id"]).execute().data
+    record, = records
+    meta = record["metadata"]
+    assert meta["learning_source"] == SOURCE and record["outcome_polarity"] == "loss"
+    assert meta["plan_revision_id"] == (old_plan if defect is None else None)
+    assert meta["governed_receipt_id"] == receipt and meta["measurement_environment_id"] == ENV
+    assert not meta.get("verified_recommendation_id") and meta["decision_id"] is None
+    assert result["metadata"]["governed_receipt"].get("lineage") is None
+    assert deliver_verified_play_learning(db, ORG, result["id"]) == "complete"
+    assert db.table("strategy_performance_records").select("*").eq(
+        "metadata->>verified_result_id", result["id"]).execute().data == records
+
+
+def test_verified_learning_keeps_legacy_partial_delivery_immutable():
+    from app.services.verified_play_learning import deliver_verified_play_learning, SOURCE
+    db, contract = fixture()
+    result, run, _receipt = add_result(db, contract, 1, won=False, dated=True)
+    assert deliver_verified_play_learning(db, ORG, result["id"]) == "complete"
+    def rows(table):
+        return db.table(table).select("*").eq("metadata->>learning_source", SOURCE).eq(
+            "metadata->>verified_result_id", result["id"]).execute().data
+    original = {table: rows(table) for table in ("intelligence_outcome_events",
+                                                  "intelligence_learning_signals", "strategy_performance_records")}
+    assert all(len(records)==1 and records[0]["metadata"]["plan_revision_id"] is None
+               for records in original.values())
+    # Simulate only the first two channels having been acknowledged before an upgrade.
+    db.tables["strategy_performance_records"].clear()
+    db.table("workflow_runs").update({"run_type": "execute"}).eq("id", run).execute()
+    assert deliver_verified_play_learning(db, ORG, result["id"]) == "complete"
+    assert {table: rows(table) for table in original} == original

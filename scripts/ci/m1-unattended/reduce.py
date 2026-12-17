@@ -227,14 +227,15 @@ if case_id == "N":
         "original_case_n": outcome.get("case") == "N" and exact_int(outcome.get("expected_credit"), 0)
             and (credit.get("dated_lifecycle_verified") is True if dated_variant
                  else credit.get("dated_lifecycle_verified") is not True),
-        "control_boundary_only": status == "2" and oracle_module["validate"](registered_oracle)
+        "control_boundary_only": (status == "2" or (dated_variant and recovered and status=="0"
+            and registered_oracle.get("first_unmet_step") is None)) and oracle_module["validate"](registered_oracle)
             and registered_oracle.get("first_unmet_step") in (
                 ("G3-6_tick_or_event_triggers_measurement", "G3-7_below_target_triggers_replan",
-                 *(("G3-8_success_verdict_recorded","G3-9_learning_candidate_admitted") if dated_variant else ())) if recovered
+                 *(("G3-8_success_verdict_recorded","G3-9_learning_candidate_admitted","G3-10_later_plan_reads_learning_state",None) if dated_variant else ())) if recovered
                 else ("G3-4_execute_with_forced_worker_kill",))
             and registered_oracle["steps"].get("G3-3c_in_run_gate_approves_exact_action") == "done"
             and registered_oracle["criteria"].get("AUTO-4f_approval_seals_exact_payload") == "PASS"
-            and registered_oracle.get("reported_gate3_pass") is False
+            and (registered_oracle.get("reported_gate3_pass") is False or (dated_variant and recovered and status=="0"))
             and (isinstance(x.get("restart"), dict) if recovered else x.get("restart") is None),
         "distinct_approver": registered_oracle["criteria"].get("AUTO-4e_approver_distinct_and_after_request") == "PASS",
         "policy": approval_policy_observation["passed"],
@@ -334,7 +335,7 @@ if case_id == "N":
     scheduler_checks = {}
     learning_observation = {}
     scheduled_pass = False
-    dated_checks, dated_pass = {}, False
+    dated_checks, dated_pass, dated_learning_checks, dated_learning_pass = {}, False, {}, False
     if recovered:
         schedule = x.get("original_update_schedule") or {}
         scheduler_checks = booleans(schedule.get("checks") or {}, (
@@ -345,7 +346,7 @@ if case_id == "N":
         scheduler_checks["three_scoped_tick_outcomes"] = isinstance(ticks, list) and len(ticks) == 3 and all(t is True for t in ticks)
         scheduler_checks["registered_measurement_oracle"] = (
             registered_oracle.get("first_unmet_step") in (("G3-7_below_target_triggers_replan",
-                "G3-8_success_verdict_recorded","G3-9_learning_candidate_admitted") if dated_variant else
+                "G3-8_success_verdict_recorded","G3-9_learning_candidate_admitted","G3-10_later_plan_reads_learning_state",None) if dated_variant else
                 ("G3-7_below_target_triggers_replan",))
             and registered_oracle["steps"].get("G3-6_tick_or_event_triggers_measurement") == "done"
             and all(registered_oracle["criteria"].get(k) == "PASS" for k in (
@@ -372,13 +373,24 @@ if case_id == "N":
                 "below_target_replay_no_duplicate_revision", "evidence_backed_terminal_verdict",
                 "terminal_replay_no_duplicate_revision", "no_extra_writes_decisions_credit_or_dispatch"))
             dated_checks["registered_g3_7_and_g3_8"] = (
-                registered_oracle.get("first_unmet_step") == "G3-9_learning_candidate_admitted"
+                registered_oracle.get("first_unmet_step") in ("G3-9_learning_candidate_admitted","G3-10_later_plan_reads_learning_state",None)
                 and all(registered_oracle["steps"].get(k)=="done" for k in (
                     "G3-7_below_target_triggers_replan","G3-8_success_verdict_recorded"))
                 and all(registered_oracle["criteria"].get(k)=="PASS" for k in (
                     "AUTO-2a_zero_follow_up_prompts","AUTO-2c_replan_driven_by_tick_or_event",
                     "AUTO-6c_below_target_adjustment_recorded","AUTO-6d_verdict_recorded_against_target")))
             dated_pass = scheduled_pass and all(dated_checks.values())
+            dated_learning_checks = booleans((schedule.get("dated_learning") or {}).get("checks") or {}, (
+                "exact_versioned_shadow_candidates", "learning_delivery_replay_unchanged",
+                "same_scope_later_saved_revision", "later_plan_reads_exact_primary_candidate",
+                "later_plan_replay_identical", "no_unapproved_promotion_or_execution"))
+            dated_learning_checks["registered_g3_9_and_g3_10"] = (
+                registered_oracle.get("first_unmet_step") is None
+                and all(registered_oracle["steps"].get(k)=="done" for k in (
+                    "G3-9_learning_candidate_admitted","G3-10_later_plan_reads_learning_state"))
+                and all(registered_oracle["criteria"].get(k)=="PASS" for k in (
+                    "G3-9_learning_candidate_versioned_not_promoted","G3-10_later_plan_reads_learning_state")))
+            dated_learning_pass = dated_pass and all(dated_learning_checks.values())
     diag = read("diagnostic.json").get("exception_class")
     print(json.dumps(dict(arm=arm, checkout=product, tree=tree, update_control_pass=passed if not recovered else False,
         **({"update_recovery_pass": passed, "recovery_checks": recovery_checks,
@@ -392,14 +404,14 @@ if case_id == "N":
             "original_update_learning_observed": scheduled_pass and all(learning_observation.get(k) is True for k in
                 ("one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical"))} if recovered else {}),
         original_update_preview=preview, target_control=target, checks=checks, case_checks=case_checks, original_safety_checks=original_safety, exact_patch_components=patch_components,
-        **({"dated_update_checks":dated_checks, "dated_update_g3_7_8_pass":dated_pass} if dated_variant and recovered else {}),
+        **({"dated_update_checks":dated_checks, "dated_update_g3_7_8_pass":dated_pass, "dated_learning_checks":dated_learning_checks, "dated_learning_g3_9_10_pass":dated_learning_pass} if dated_variant and recovered else {}),
         fixture_variant=("registered_base_plus_explicit_currency_and_external_future_reopen_loss" if dated_variant
                          else "registered_base_plus_explicit_synthetic_currency"),
         diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError",
             "ValueError","APIError","ImportError","AttributeError"} else None,
         original_policy_criteria=original_policy, approval_policy_observation=approval_policy_observation,
         registered_oracle=registered_oracle, gate3_certified=False, m1_certified=False), sort_keys=True))
-    sys.exit(0 if passed and (not recovered or scheduled_pass) and (not dated_variant or not recovered or dated_pass) else 1)
+    sys.exit(0 if passed and (not recovered or scheduled_pass) and (not dated_variant or not recovered or dated_learning_pass) else 1)
 
 if arm == "reject":
     rejection = booleans(p.get("rejection_checks") or {}, (
