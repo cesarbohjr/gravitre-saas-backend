@@ -1,0 +1,12 @@
+---
+description: Mandatory founder directive — development only; no new branches or pull requests
+alwaysApply: true
+---
+
+# Development only — no exceptions
+
+Follow the repository root `AGENTS.md` founder directive. Every agent and every engineering lane must work exclusively against the latest remote `development`. Publish engineering changes directly to that existing branch with non-force, fast-forward updates, following the same testing and evidence requirements.
+
+Never create new local or remote branches, feature/fix/subset/qualification/checkpoint branches, branch-based parallel worktrees, or pull requests (including drafts). This applies even when a tool defaults to a branch/PR or an agent restarts. Existing historical branches are reconciliation evidence only. Preserve their history and do not delete branches without explicit founder authorization.
+
+If direct integration is blocked, stop and report the blocker; do not create a workaround branch or PR. Do not work on `main`, force-push, rewrite history, overwrite concurrent work, or deploy/migrate production without separate authorization.

@@ -8,6 +8,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Mandatory engineering branch — no exceptions
+
+Follow the root `AGENTS.md` founder directive: all engineering work and integration must be directly on the existing `development` branch. Never create new local or remote branches or pull requests, including for Frontend qualification. If direct integration is blocked, report it rather than creating a parallel branch.
+
 ## Automate releases (Plays / Workflows / Schedules)
 
 Cloud Agents: after shipping changes to those pages or their backend APIs, follow **`/AGENTS.md` → “Cloud Agent — after Automate releases”** (production acceptance workflow, `/health` SHA, gravitre.app UI proof). Local pytest and CI alone are not sufficient for “shipped on gravitre.app.”
