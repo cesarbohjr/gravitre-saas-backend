@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      M1_CANDIDATE: 4817ece77192ba9173ae34b4019f9d8634822d63
-      M1_TREE: 10a277c71dd12d19cae7581d33b97ba6b4b0874b
+      M1_CANDIDATE: 838b2f6dc1875f4582fb188cfbf3edeecfd4bc54
+      M1_TREE: 583d1e1b39837613e326f48c463e5cb3066f6db4
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/revenue-out"
           rc=0
-          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/revenue-out" PATH="$RUNNER_TEMP/revenue-env/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/revenue-env/bin/python" -m pytest -o addopts= -p no:cacheprovider -q --tb=short --junitxml="$RUNNER_TEMP/revenue-out/result.xml" tests/services/test_m1_dated_receipt_pace.py tests/services/test_objective_performance_intelligence.py tests/services/test_objective_governed_research.py tests/services/test_objective_research_evidence.py tests/services/test_objective_research_confirmation.py tests/db/test_objective_research_confirmation_pg.py tests/services/test_objective_research_lifecycle.py tests/services/test_objective_research_continuation.py tests/services/test_payment_reconciliation.py tests/services/test_quickbooks_tools.py tests/services/pipecat_voice/test_voice_shared_turn_guardrails.py tests/services/pipecat_voice/test_reconnect_and_approval_contract.py tests/services/pipecat_voice/test_turn_scoped_cancellation.py >"$RUNNER_TEMP/revenue-private.log" 2>&1 || rc=$?
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/revenue-out" PATH="$RUNNER_TEMP/revenue-env/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/revenue-env/bin/python" -m pytest -o addopts= -p no:cacheprovider -q --tb=short --junitxml="$RUNNER_TEMP/revenue-out/result.xml" tests/test_verified_credit_replay.py tests/services/test_m1_consolidated_objective_lifecycle.py tests/services/test_m1_dated_receipt_pace.py tests/services/test_objective_performance_intelligence.py tests/services/test_objective_governed_research.py tests/services/test_objective_research_evidence.py tests/services/test_objective_research_confirmation.py tests/db/test_objective_research_confirmation_pg.py tests/services/test_objective_research_lifecycle.py tests/services/test_objective_research_continuation.py tests/services/test_payment_reconciliation.py tests/services/test_quickbooks_tools.py tests/services/pipecat_voice/test_voice_shared_turn_guardrails.py tests/services/pipecat_voice/test_reconnect_and_approval_contract.py tests/services/pipecat_voice/test_turn_scoped_cancellation.py >"$RUNNER_TEMP/revenue-private.log" 2>&1 || rc=$?
           echo "$rc" > "$RUNNER_TEMP/revenue-exit"
       - name: Export exact results without private logs
         if: always()
@@ -47,7 +47,7 @@ jobs:
           cases=list(ET.parse(f).iter("testcase")) if f.exists() else []
           bad=[c.get("name") for c in cases if any(c.find(k) is not None for k in ("error","failure","skipped"))]
           classes={c.get("classname","").split(".")[-2] if c.get("classname","").split(".")[-1].endswith("Tests") else c.get("classname","").split(".")[-1] for c in cases}
-          expected={"test_m1_dated_receipt_pace","test_objective_performance_intelligence","test_objective_governed_research","test_objective_research_evidence","test_objective_research_confirmation","test_objective_research_confirmation_pg","test_objective_research_lifecycle","test_objective_research_continuation","test_payment_reconciliation","test_quickbooks_tools","test_voice_shared_turn_guardrails","test_reconnect_and_approval_contract","test_turn_scoped_cancellation"}
+          expected={"test_verified_credit_replay","test_m1_consolidated_objective_lifecycle","test_m1_dated_receipt_pace","test_objective_performance_intelligence","test_objective_governed_research","test_objective_research_evidence","test_objective_research_confirmation","test_objective_research_confirmation_pg","test_objective_research_lifecycle","test_objective_research_continuation","test_payment_reconciliation","test_quickbooks_tools","test_voice_shared_turn_guardrails","test_reconnect_and_approval_contract","test_turn_scoped_cancellation"}
           modules={m for m in expected if any(m in c.get("classname","").split(".") for c in cases)}
           rc=(t/"revenue-exit").read_text().strip() if (t/"revenue-exit").exists() else None
           passed=rc=="0" and bool(cases) and not bad and modules==expected
@@ -68,8 +68,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      M1_CANDIDATE: 4817ece77192ba9173ae34b4019f9d8634822d63
-      M1_TREE: 10a277c71dd12d19cae7581d33b97ba6b4b0874b
+      M1_CANDIDATE: 838b2f6dc1875f4582fb188cfbf3edeecfd4bc54
+      M1_TREE: 583d1e1b39837613e326f48c463e5cb3066f6db4
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
