@@ -39,8 +39,8 @@ test "$boot_sha" = "${S2_BOOTSTRAP:?}"
 phase=migration_identity
 test "$S2_BOOTSTRAP" = "$M1_CANDIDATE"
 test "$(git -C "$bootstrap" rev-parse HEAD^{tree})" = "$M1_TREE"
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = cee948fa3dcabc4ae5e36bd65a2db02a9a364375
-test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = cee948fa3dcabc4ae5e36bd65a2db02a9a364375
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = 095a6ae67b30a39d97862662160bf2c7dfde6607
+test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = 095a6ae67b30a39d97862662160bf2c7dfde6607
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
 state="$scratch/bootstrap-state"

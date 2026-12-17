@@ -40,7 +40,7 @@ adaptation_diagnostics = {k: raw_diagnostics.get(k) for k in (
 reason = raw_diagnostics.get("successor_reason")
 adaptation_diagnostics["successor_reason"] = reason if reason in {
     "initial","below_target","provider_unavailable","scheduled","verified_strategy_change",
-    "dated_outcome_verdict","confirmed_research_target","continuation"
+    "dated_outcome_verdict","confirmed_research_target","confirmed_in_run_research_target","continuation"
 } else None
 egress=x.get("egress") or {}
 research=x.get("research") or {}
@@ -52,6 +52,12 @@ allowed_waits={"not_required","recipe_missing","primary_metric_missing","decisio
     "missing_or_ambiguous_run","run_not_completed","scope_changed","missing_or_ambiguous_gate",
     "gate_receipt_mismatch","confirmation_clock_invalid","confirmation_contract_mismatch",
     "currency_mismatch","atomic_settlement_not_confirmed","measurement_or_learning_pending","replan_tick_failed"}
+allowed_waits.update("sql_" + reason for reason in (
+    "environment_not_qualified", "environment_unavailable", "run_scope", "goal_cas_or_consent",
+    "contract_not_targetless", "plan_cas_or_binding", "competing_run", "play_lineage",
+    "gate_not_approved", "gate_receipt_identity", "confirmed_contract_shape",
+    "confirmed_contract_changed", "confirmed_contract_evidence", "self_confirmation",
+    "audit_receipt", "independent_result", "successor_conflict", "malformed_evidence"))
 settlement_waits=sorted({v for v in m.get("settlement_waits",[]) if isinstance(v,str) and v in allowed_waits})
 target_gate=booleans(x.get("positive_checkpoint") or {},("target_proposal_shown","missing_target_refused",
     "wrong_target_refused","target_refusal_no_write"))

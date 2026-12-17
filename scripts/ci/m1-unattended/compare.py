@@ -13,8 +13,8 @@ def read(arm):
 
 a,b=map(read,("approve","crash"))
 checks={
-    "both_pins_exact":all(v.get("checkout")=="5647f7de52a016417e39638ac4c19bd2defd07c2"
-        and v.get("tree")=="b56b2376b0956abe43065bf51fd5a119ab457814" for v in (a,b)),
+    "both_pins_exact":all(v.get("checkout")=="19c9772f831765489dfbf54c2302c0f807905d3f"
+        and v.get("tree")=="7c1dd61ed47e68a4ca76d57b4d27f0b5f75ebd1c" for v in (a,b)),
     "distinct_arms":a.get("arm")=="approve" and b.get("arm")=="crash",
     "uninterrupted_control_mechanics":a.get("mechanics_pass") is True,
     "forced_restart_mechanics":b.get("mechanics_pass") is True,
