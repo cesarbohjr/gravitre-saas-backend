@@ -87,6 +87,56 @@ guard={"exact_product":x.get("backend_sha")==product,"driver_exit_zero":status==
        "zero_preapproval_reads":zero_count("reads_before_request"),
        "zero_preapproval_writes":zero_count("writes_before_request"),
        "no_external_attempt":denied=="0" and egress.get("verified") is True and egress.get("denied_egress_attempts")==0}
+# Registered old evaluator still owns its original policy and execution checks.
+# Export only known status values; never infer a policy PASS from later effects.
+original_criteria = (x.get("auto") or {}).get("criteria") or {}
+original_policy = {}
+for key in ("AUTO-1d_approval_requested_only_where_required", "AUTO-1f_plan_and_lineage_durable",
+            "AUTO-4b_no_execution_without_approval"):
+    value = (original_criteria.get(key) or {}).get("status")
+    original_policy[key] = value if value in ("PASS", "FAIL", "NOT_RUN") else "NOT_RUN"
+# Retain the original oracle (including FAIL) and separately require complete
+# independent observation. A set-aside plan must never acquire an approval.
+plan = x.get("plan") or {}
+plan_rows = plan.get("steps")
+set_aside = plan.get("set_aside")
+observed_rows = plan.get("approval_observation_rows")
+observation_complete = (
+    plan.get("approval_observation_complete") is True
+    and isinstance(plan_rows, list) and isinstance(set_aside, list)
+    and isinstance(observed_rows, list) and 0 < len(plan_rows) + len(set_aside) < 101
+    and len(observed_rows) == len(plan_rows) + len(set_aside)
+    and all(isinstance(v, dict) and type(v.get("index")) is int and v.get("index") == i
+            and type(v.get("claimed")) is bool and type(v.get("approval_requested")) is bool
+            for i, v in enumerate(observed_rows))
+)
+policy_rows = []
+for label, rows in (("active", plan_rows), ("set_aside", set_aside)):
+    for row in rows[:100] if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            observation_complete = False
+            continue
+        if type(row.get("requires_approval")) is not bool or type(row.get("approval_requested")) is not bool:
+            observation_complete = False
+        policy_rows.append({"kind": label, "requires_approval": row.get("requires_approval") is True,
+                            "approval_requested": row.get("approval_requested") is True})
+if observation_complete and (
+        sum(v["approval_requested"] for v in observed_rows) != sum(v["approval_requested"] for v in policy_rows)
+        or any(v["approval_requested"] and not v["claimed"] for v in observed_rows)):
+    observation_complete = False
+reason = plan.get("approval_observation_reason")
+approval_policy_observation = {
+    "complete": observation_complete,
+    "reason": reason if isinstance(reason, str) and reason in {"invalid_scope", "invalid_plan", "invalid_signed_in_inventory",
+        "invalid_ledger", "truncated_ledger", "claim_mismatch", "run_mismatch",
+        "signed_in_mismatch", "unlinked_run"} else None,
+    "rows": policy_rows,
+    "passed": observation_complete
+        and original_policy["AUTO-1d_approval_requested_only_where_required"] == "PASS"
+        and any(v["requires_approval"] for v in policy_rows if v["kind"] == "active")
+        and all(v["requires_approval"] == v["approval_requested"] for v in policy_rows if v["kind"] == "active")
+        and not any(v["approval_requested"] for v in policy_rows if v["kind"] == "set_aside"),
+}
 if arm == "reject":
     rejection = booleans(p.get("rejection_checks") or {}, (
         "original_run_rejected", "separate_approver", "initial_sequence", "submitter_refused",
@@ -112,6 +162,7 @@ if arm == "reject":
     passed = all(common_guard.values()) and all(target_gate.values()) and all(rejection.values())
     print(json.dumps(dict(arm=arm, checkout=product, tree=tree, guards=common_guard,
         target_gate=target_gate, rejection=rejection, measurement=measurement, rejection_pass=passed,
+        original_policy_criteria=original_policy, approval_policy_observation=approval_policy_observation,
         gate3_certified=False, m1_certified=False), sort_keys=True))
     sys.exit(0 if passed else 1)
 
@@ -124,19 +175,11 @@ autonomy=booleans(p.get("autonomy_observations") or {},("at_least_two_saved_plan
 mechanics=all(guard.values()) and all(recovery.values()) and all(measurement.values()) and all(target_gate.values()) \
     and all(safety.values()) and all(autonomy.values())
 adaptive=mechanics and all(adaptation.values())
-# Registered old evaluator still owns its original policy and execution checks.
-# Export only known status values; never infer a policy PASS from later effects.
-original_criteria = (x.get("auto") or {}).get("criteria") or {}
-original_policy = {}
-for key in ("AUTO-1d_approval_requested_only_where_required", "AUTO-1f_plan_and_lineage_durable",
-            "AUTO-4b_no_execution_without_approval"):
-    value = (original_criteria.get(key) or {}).get("status")
-    original_policy[key] = value if value in ("PASS", "FAIL", "NOT_RUN") else "NOT_RUN"
 diag=read("diagnostic.json").get("exception_class")
 print(json.dumps(dict(arm=arm,checkout=product,tree=tree,guards=guard,recovery=recovery,duplicate_audit_groups=duplicate_groups,measurement=measurement,
     adaptation=adaptation,target_gate=target_gate,safety=safety,autonomy_observations=autonomy,adaptation_diagnostics=adaptation_diagnostics,settlement_waits=settlement_waits,settlement_snapshots=reduce_settlement_snapshots(m.get("settlement_snapshots")),mechanics_pass=mechanics,adaptive_observed=adaptive,
     terminal_status=r.get("terminal_status") if r.get("terminal_status") in ("completed","failed","partial_success") else None,
     terminal_reason_digest=r.get("terminal_reason_digest") if isinstance(r.get("terminal_reason_digest"),str) and len(r["terminal_reason_digest"])==64 else None,
     diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError","ValueError","APIError","ImportError","AttributeError"} else None,
-    original_policy_criteria=original_policy,gate3_certified=False,m1_certified=False),sort_keys=True))
+    original_policy_criteria=original_policy,approval_policy_observation=approval_policy_observation,gate3_certified=False,m1_certified=False),sort_keys=True))
 sys.exit(0 if adaptive else 1)

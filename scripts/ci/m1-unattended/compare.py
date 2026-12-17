@@ -66,10 +66,16 @@ reject_checks = {
     "distinct_arm": reject.get("arm") == "reject",
     "zero_write_receipt_credit_rejection": reject.get("rejection_pass") is True,
 }
+policy_checks = {
+    arm: (v.get("approval_policy_observation") or {}).get("passed") is True
+        and (v.get("original_policy_criteria") or {}).get("AUTO-1d_approval_requested_only_where_required") == "PASS"
+    for arm, v in (("approve", a), ("crash", b), ("reject", reject))
+}
 same_pin = all(checks.values()) and all(s1_checks.values())
 print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.values()),
     s1_checks=s1_checks, registered_journeys_same_pin=same_pin,
     rejection_checks=reject_checks, registered_rejection_same_pin=all(reject_checks.values()),
+    approval_policy_checks=policy_checks, approval_policy_same_pin=same_pin and all(reject_checks.values()) and all(policy_checks.values()),
     distinct_disposable_stacks=True, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if same_pin and all(reject_checks.values()) else 1)
+sys.exit(0 if same_pin and all(reject_checks.values()) and all(policy_checks.values()) else 1)

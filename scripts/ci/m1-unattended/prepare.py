@@ -90,6 +90,25 @@ s = change_once(s, 'def _awaiting(body):', '''def _awaiting(body):
                 or r.get("approval_status") in ("pending","awaiting","required"))]
 
 def _unscoped_awaiting(body):''')
+# The immutable original observer uses _awaiting() for two different jobs.
+# The qualification overlay narrowed it to the one interaction workflow, so it
+# cannot also identify every initial plan approval by display name. Correlate
+# all scoped persisted claims with the actual signed-in approver list instead.
+s = change_once(s, '_pending_names = {str(r.get("workflow_name") or "") for r in _awaiting(runs if isinstance(runs, dict) else {})}', '''
+from m1_unattended_observe import observe_initial_approvals
+from supabase import create_client
+_initial_approval_observation = observe_initial_approvals(
+    create_client(base, config["SERVICE_ROLE_KEY"]), org=requester_org,
+    environment=qualification_environment_id, actor=requester_id,
+    objective=oid, revision=OBSERVED.get("revision_id"), plan_steps=plan_steps,
+    signed_in_runs=(runs or {}).get("runs") if isinstance(runs, dict) else None)
+_initial_requested_keys = set(_initial_approval_observation["requested"]) if _initial_approval_observation["complete"] else set()
+PLAN["approval_observation_complete"] = _initial_approval_observation["complete"]
+PLAN["approval_observation_rows"] = _initial_approval_observation["rows"]
+PLAN["approval_observation_reason"] = _initial_approval_observation["reason"]
+''')
+s = change_once(s, '"approval_requested": str(_st.get("name") or "") in _pending_names}',
+                '"approval_requested": _st.get("playKey") in _initial_requested_keys}')
 s = change_once(s, 'proc = _child("decide", run_id, reviewer["Authorization"], reviewer["x-org-id"])',
                 'proc = _child("decide", run_id, reviewer["Authorization"], reviewer["x-org-id"], reviewer["x-environment"])')
 # Include the separately acknowledged numeric target in the same canonical write-gate request.

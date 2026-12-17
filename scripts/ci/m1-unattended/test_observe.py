@@ -162,3 +162,74 @@ class SupersessionEvidenceTests(unittest.TestCase):
             tables[table].clear()
         tables["audit_events"].clear()
         self.assertFalse(observe())
+
+
+class InitialApprovalObserverTests(unittest.TestCase):
+    def setUp(self):
+        from uuid import UUID
+        self.uuid = lambda i: str(UUID(int=i))
+        self.org, self.env, self.actor, self.objective, self.revision = map(self.uuid, range(1, 6))
+        self.steps = [{"playKey": k, "name": "same display name"} for k in ("first", "second", "read-only")]
+        self.claims, self.runs, self.visible = [], [], []
+        for i, step in enumerate(self.steps[:2]):
+            claim_id, run_id, workflow_id = map(self.uuid, range(20 + i * 3, 23 + i * 3))
+            key = step["playKey"]
+            self.claims.append({"id": claim_id, "org_id": self.org, "created_by": self.actor,
+                "play_key": key, "workflow_run_ids": [run_id], "metadata": {
+                    "objective_id": self.objective, "execution_authority": "canonical_workflow_runtime",
+                    "objective_execution": {"version": 1, "environment_id": self.env,
+                        "revision": self.revision, "index": i, "request_digest": "a"*64, "key_digest": "b"*64}}})
+            self.runs.append({"id": run_id, "org_id": self.org, "environment_id": self.env,
+                "triggered_by": self.actor, "workflow_id": workflow_id, "run_type": "execute",
+                "status": "pending_approval", "approval_status": "pending_approval",
+                "parameters": {"_core_objective_environment": self.env,
+                    "play": {"run_id": claim_id, "key": key, "objective_id": self.objective}}})
+            self.visible.append({k: self.runs[-1][k] for k in ("id", "triggered_by", "workflow_id",
+                "run_type", "status", "approval_status")} | {"workflow_name": "neither plan display name"})
+
+    def observe(self):
+        from observe import observe_initial_approvals
+        tables = {"play_runs": self.claims, "workflow_runs": self.runs}
+        return observe_initial_approvals(SimpleNamespace(table=lambda t: Query(tables[t])),
+            org=self.org, environment=self.env, actor=self.actor, objective=self.objective,
+            revision=self.revision, plan_steps=self.steps, signed_in_runs=self.visible)
+
+    def test_all_exact_requests_not_selected_workflow_or_display_names(self):
+        result = self.observe()
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["requested"], ["first", "second"])
+        self.assertEqual([r["approval_requested"] for r in result["rows"]], [True, True, False])
+
+    def test_signed_in_missing_or_wrong_workflow_fails(self):
+        self.visible.pop()
+        self.assertEqual(self.observe()["reason"], "signed_in_mismatch")
+
+    def test_stale_claim_revision_fails(self):
+        self.claims[1]["metadata"]["objective_execution"]["revision"] = self.uuid(99)
+        self.assertFalse(self.observe()["complete"])
+
+    def test_wrong_workspace_or_actor_fails(self):
+        self.runs[1]["environment_id"] = self.uuid(99)
+        self.assertEqual(self.observe()["reason"], "run_mismatch")
+        self.runs[1]["environment_id"] = self.env
+        self.runs[1]["triggered_by"] = self.uuid(99)
+        self.assertFalse(self.observe()["complete"])
+
+    def test_duplicate_claim_slot_fails(self):
+        self.claims[1]["metadata"]["objective_execution"]["index"] = 0
+        self.assertFalse(self.observe()["complete"])
+
+    def test_unlinked_run_fails(self):
+        self.claims[1]["workflow_run_ids"] = []
+        self.assertEqual(self.observe()["reason"], "unlinked_run")
+
+    def test_mismatched_signed_in_status_fails(self):
+        self.visible[1]["status"] = "running"
+        self.assertFalse(self.observe()["complete"])
+
+    def test_nonpending_run_does_not_infer_request(self):
+        self.runs[1]["status"] = "completed"
+        self.runs[1]["approval_status"] = "approved"
+        result = self.observe()
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["requested"], ["first"])

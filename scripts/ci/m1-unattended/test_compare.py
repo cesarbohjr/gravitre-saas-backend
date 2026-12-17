@@ -32,6 +32,9 @@ class PairTests(unittest.TestCase):
                 result = dict(candidate=COMMIT, tree=TREE, scenario=name.removeprefix("m1-signed-in-"),
                               migration_tree=MIGRATION, migration_inventory_sha256=HASH,
                               scenario_pass=True, denied_egress_attempts=0)
+            if name.startswith("m1-unattended-"):
+                result["approval_policy_observation"] = {"passed": True}
+                result["original_policy_criteria"] = {"AUTO-1d_approval_requested_only_where_required": "PASS"}
             (directory / "result.json").write_text(json.dumps(result))
 
     def run_case(self, mutator=None):
@@ -89,3 +92,17 @@ class PairTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(result["registered_journeys_same_pin"])
         self.assertFalse(result["registered_rejection_same_pin"])
+
+    def test_policy_failure_or_missing_evidence_rejects_composite(self):
+        for arm in (NAMES[0], NAMES[1], NAMES[-1]):
+            for field, value in (("original_policy_criteria", {"AUTO-1d_approval_requested_only_where_required": "FAIL"}),
+                                 ("approval_policy_observation", {})):
+                def mutate(root):
+                    path = root / arm / "result.json"
+                    result = json.loads(path.read_text())
+                    result[field] = value
+                    path.write_text(json.dumps(result))
+                code, result = self.run_case(mutate)
+                self.assertEqual(code, 1)
+                self.assertFalse(result["approval_policy_same_pin"])
+                self.assertTrue(result["registered_journeys_same_pin"])

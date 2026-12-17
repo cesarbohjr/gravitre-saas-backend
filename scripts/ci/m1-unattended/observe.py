@@ -285,3 +285,125 @@ def exercise_adaptation(client, *, org, objective, run, record, original, confir
         unstarted_alternatives_retired_without_effect=alternatives)
     observed["passed"] = all(observed["checks"].values())
     return observed
+
+
+def observe_initial_approvals(client, *, org, environment, actor, objective, revision,
+                              plan_steps, signed_in_runs):
+    """Correlate all initial approval requests with frozen plan Play claims.
+
+    The driver's one selected workflow is for the interaction only. It is not
+    the inventory of approvals. Read the full scoped ledger and corroborate each
+    request with the independent reviewer's signed-in runs list. Never decide,
+    create, or mutate an approval here.
+    """
+    from uuid import UUID
+
+    def canonical(value):
+        try:
+            return isinstance(value, str) and str(UUID(value)) == value and UUID(value).int != 0
+        except (ValueError, TypeError):
+            return False
+
+    def obj(value):
+        return value if isinstance(value, dict) else {}
+
+    def digest(value):
+        return (isinstance(value, str) and len(value) == 64
+                and all(c in "0123456789abcdef" for c in value))
+
+    def pending(row):
+        return (row.get("status") in ("awaiting_approval", "pending_approval")
+                or row.get("approval_status") in ("pending", "awaiting", "required"))
+
+    def unique_by_id(rows):
+        if not isinstance(rows, list) or any(not canonical(obj(r).get("id")) for r in rows):
+            return None
+        by_id = {r["id"]: r for r in rows}
+        return by_id if len(by_id) == len(rows) else None
+
+    result = {"complete": False, "requested": [], "rows": [], "reason": "invalid_scope"}
+    if not all(canonical(v) for v in (org, environment, actor, objective, revision)):
+        return result
+    result["reason"] = "invalid_plan"
+    if not isinstance(plan_steps, list) or not 0 < len(plan_steps) < 101:
+        return result
+    keys = [obj(step).get("playKey") for step in plan_steps]
+    if any(not isinstance(key, str) or not key for key in keys) or len(set(keys)) != len(keys):
+        return result
+    result["reason"] = "invalid_signed_in_inventory"
+    visible = unique_by_id(signed_in_runs)
+    if visible is None:
+        return result
+    result["reason"] = "invalid_ledger"
+    claims = (client.table("play_runs").select("id,org_id,play_key,created_by,workflow_run_ids,metadata")
+              .eq("org_id", org).eq("metadata->>objective_id", objective).limit(101).execute().data or [])
+    runs = (client.table("workflow_runs").select(
+        "id,org_id,environment_id,workflow_id,run_type,status,approval_status,triggered_by,parameters")
+        .eq("org_id", org).eq("environment_id", environment)
+        .eq("parameters->play->>objective_id", objective).limit(101).execute().data or [])
+    result["reason"] = "truncated_ledger"
+    if len(claims) >= 101 or len(runs) >= 101:
+        return result
+    result["reason"] = "invalid_ledger"
+    by_id = unique_by_id(runs)
+    if by_id is None or unique_by_id(claims) is None:
+        return result
+    seen_keys, seen_slots, linked = set(), set(), set()
+    for claim in claims:
+        result["reason"] = "claim_mismatch"
+        meta = obj(claim.get("metadata"))
+        marker = obj(meta.get("objective_execution"))
+        key = claim.get("play_key")
+        slot = marker.get("index")
+        ids = claim.get("workflow_run_ids")
+        if (claim.get("org_id") != org or claim.get("created_by") != actor
+                or key not in keys or key in seen_keys
+                or meta.get("objective_id") != objective
+                or meta.get("execution_authority") != "canonical_workflow_runtime"
+                or type(marker.get("version")) is not int or marker.get("version") != 1
+                or not digest(marker.get("request_digest")) or not digest(marker.get("key_digest"))
+                or marker.get("environment_id") != environment
+                or marker.get("revision") != revision
+                or type(slot) is not int or not 0 <= slot < 101 or slot in seen_slots
+                or not isinstance(ids, list) or any(not canonical(r) for r in ids)
+                or len(set(ids)) != len(ids) or any(r in linked for r in ids)):
+            return result
+        seen_keys.add(key)
+        seen_slots.add(slot)
+        for rid in ids:
+            result["reason"] = "run_mismatch"
+            row = by_id.get(rid, {})
+            params = obj(row.get("parameters"))
+            binding = obj(params.get("play"))
+            if (row.get("org_id") != org or row.get("environment_id") != environment
+                    or row.get("triggered_by") != actor or row.get("run_type") != "execute"
+                    or not canonical(row.get("workflow_id"))
+                    or params.get("_core_objective_environment") != environment
+                    or (binding.get("run_id"), binding.get("objective_id"), binding.get("key"))
+                       != (claim["id"], objective, key)):
+                return result
+            linked.add(rid)
+            if pending(row):
+                result["reason"] = "signed_in_mismatch"
+                public = visible.get(rid, {})
+                if (public.get("workflow_id") != row["workflow_id"]
+                        or public.get("triggered_by") != actor
+                        or public.get("run_type") != "execute"
+                        or public.get("status") != row.get("status")
+                        or public.get("approval_status") != row.get("approval_status")
+                        or not pending(public)):
+                    return result
+                result["requested"].append(key)
+    # An unmatched run cannot be a legitimate approval for any step.
+    result["reason"] = "unlinked_run"
+    if linked != set(by_id):
+        return result
+    requested = set(result["requested"])
+    result["complete"] = True
+    result["reason"] = None
+    result["requested"] = sorted(requested)
+    # Report ordinal and booleans only. No names, actions or actual IDs.
+    result["rows"] = [{"index": i, "claimed": key in seen_keys,
+                       "approval_requested": key in requested}
+                      for i, key in enumerate(keys)]
+    return result
