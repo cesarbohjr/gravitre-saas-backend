@@ -39,6 +39,18 @@ def scoped_target_pace(client: Any, org_id: str, goal: dict, environment: str,
             or window.get("kind") != "dated" or window.get("timezone") != "UTC"
             or now.utcoffset() is None or not _revision_id(goal.get("plan"))):
         return None
+    # An explicitly research-confirmed target was established against one
+    # registered system of record. Never treat a separately verified effect
+    # from a different recipe/accounting source as progress on that contract.
+    confirmed_source = None
+    if "targetConfirmation" in contract or "targetConfirmation" in ((goal.get("plan") or {}).get("estimated_impact") or {}):
+        from app.services.objective_research_confirmation import execution_blocker
+
+        source_recipe = get_recipe(str(contract.get("verificationRecipe") or ""))
+        if (execution_blocker(goal, _revision_id(goal.get("plan"))) or not source_recipe
+                or source_recipe[1].source_system != contract.get("sourceSystem")):
+            return None
+        confirmed_source = (source_recipe[1].key, source_recipe[1].source_system)
     start, end = source_record_day(window.get("start")), source_record_day(window.get("end"))
     today = now.astimezone(timezone.utc).date()
     if (start is None or end is None or str(start) != window.get("start") or str(end) != window.get("end")
@@ -64,6 +76,8 @@ def scoped_target_pace(client: Any, org_id: str, goal: dict, environment: str,
     selected = []
     for decision in decisions:
         recipe_key = decision.get("recipeKey")
+        if confirmed_source and (recipe_key, str(decision.get("authorityAction") or "").split(".", 1)[0]) != confirmed_source:
+            return None  # ambiguous cross-source evidence for a source-confirmed target
         recipe = get_recipe(recipe_key) if isinstance(recipe_key, str) else None
         matching = [c for c in recipe[1].contributions if c.metric_key == metric and c.effective_date_field] if recipe else []
         if len(matching) != 1:

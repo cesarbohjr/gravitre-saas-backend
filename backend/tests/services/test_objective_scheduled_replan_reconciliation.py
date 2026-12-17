@@ -391,3 +391,29 @@ def test_existing_shortfall_receipt_is_not_replayed_after_validation_upgrade(set
         json.dumps(legacy, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 0
     assert calls == [] and db.inserts == []
+
+
+def test_scheduler_preserves_existing_agent_dependencies_across_successors(setup):
+    db, progress, _ = setup
+    agents = [str(UUID(int=91)), str(UUID(int=92))]
+    db.goal["plan"]["required_agents"] = agents
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 1
+    assert db.goal["plan"]["required_agents"] == agents
+    progress.update(current=5, remaining=5)
+    progress["metrics"][0].update(verifiedResultCount=5, value=5)
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 1
+    assert db.goal["plan"]["required_agents"] == agents
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 0
+
+
+def test_changed_agent_dependencies_during_replan_refuse_stale_successor(setup, monkeypatch):
+    db, _, _ = setup
+    db.goal["plan"]["required_agents"] = [str(UUID(int=91))]
+    plan = c.plan_objective
+    def changed(*a, **kw):
+        brief = plan(*a, **kw)
+        db.goal["plan"]["required_agents"] = [str(UUID(int=92))]
+        return brief
+    monkeypatch.setattr(c, "plan_objective", changed)
+    assert c.replan_due_objectives(db, org_id=ORG, now=NOW)["replanned"] == 0
+    assert not db.inserts

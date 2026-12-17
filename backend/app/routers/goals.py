@@ -1275,7 +1275,14 @@ async def _execute_objective(
             blocker = new_dispatch_blocker(goal, now=datetime.now(timezone.utc), progress=progress)
         if blocker:
             raise HTTPException(status_code=409, detail=blocker)
-    if initial_continuation_revision is not None:
+    from app.services.objective_in_run_confirmation import target_settlement_required
+
+    pending_settlement = target_settlement_required(settings, org, environment_name, goal)
+    # A targetless qualified continuation owns one ranked intervention until
+    # its independent result settles the frozen contract. Explicit Execute
+    # must use the same claim, consent and preflight as the background start.
+    continuation_start = initial_continuation_revision is not None or pending_settlement
+    if continuation_start:
         from app.services.objective_continuation import current_execution_role, read_continuation_consent
 
         consent = read_continuation_consent(goal, environment_id=environment_id)
@@ -1284,7 +1291,7 @@ async def _execute_objective(
         current_role = current_execution_role(client, org, consent["actorId"])
         if current_role is None:
             raise HTTPException(status_code=403, detail="Objective continuation member is no longer eligible")
-        if plan.get("id") != initial_continuation_revision:
+        if initial_continuation_revision is not None and plan.get("id") != initial_continuation_revision:
             raise HTTPException(status_code=409, detail="Objective continuation revision changed")
         if dispatch_contract.get("targetConfirmation"):
             from app.services.objective_research_continuation import confirmed_continuation_binding, matches_bound_consent
@@ -1318,7 +1325,7 @@ async def _execute_objective(
     steps = plan.get("proposed_steps") or []
     installs = org_context(client, org, environment_name=environment_name)["playInstallations"]
     requests = execution_requests(steps, installs, objective_id)
-    if initial_continuation_revision is not None:
+    if continuation_start:
         from app.services.objective_continuation import mark_member_input_steps
 
         # Reapply preflight's classification on the current binding. A sibling
@@ -1334,6 +1341,13 @@ async def _execute_objective(
     runnable = [request for request in requests if request["state"] == "runnable"]
     if prepared and len(runnable) != 1:
         raise HTTPException(status_code=409, detail="Prepared Objective requires one runnable Play")
+    if pending_settlement and runnable:
+        # Requests retain the saved planner order. Do not discard the other
+        # candidates or issue their approval cards while the target is unknown.
+        # A later verified replan can reconsider those alternatives.
+        for alternative in runnable[1:]:
+            alternative.update(state="not_started", reason="Await the ranked intervention's verified target settlement before starting further work")
+        runnable = runnable[:1]
     if not runnable:
         return {"objectiveId": objective_id, "started": started, "steps": requests}
     try:
@@ -1354,7 +1368,7 @@ async def _execute_objective(
                 for later in runnable[idx:]:
                     later.update(state="not_started", reason="Objective revision or workspace changed; review the current plan")
                 break
-            if initial_continuation_revision is not None:
+            if continuation_start:
                 current_consent = read_continuation_consent(current, environment_id=environment_id)
                 role_now = current_execution_role(client, org, user.get("user_id"))
                 if (current_consent != consent or role_now is None
@@ -1379,7 +1393,7 @@ async def _execute_objective(
                 settings=settings,
                 objective_claim=claim,
                 **({"prepared_revision": selected} if prepared else {}),
-                **({"continuation": True} if initial_continuation_revision is not None else {}),
+                **({"continuation": True} if continuation_start else {}),
                 reviewer=reviewer,
             )
             if result.get("objectiveReplay") is True:

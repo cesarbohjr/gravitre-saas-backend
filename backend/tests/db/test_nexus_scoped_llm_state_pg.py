@@ -84,6 +84,28 @@ def test_service_role_reads_exact_scope_only(db):
     assert _read(db, "service_role", (ORG, OTHER_ENV, *ARGS[2:])) == []
 
 
+def test_same_tenant_two_environments_and_reused_name_never_share_state(db):
+    # Recover the invariant from the earlier environment-isolation proof at
+    # 605dc7137 on the actual immutable-ID read contract, not its prototype store.
+    second, replacement = str(UUID(int=5)), str(UUID(int=6))
+    db.execute("INSERT INTO environments(id,org_id,name) VALUES (%s,%s,'pilot')", (second, ORG))
+    db.execute("""INSERT INTO nexus_scoped_llm_state(environment_id,consumer,policy_version,
+        segment_key,strategy_key,wins,losses,weight,valid_until)
+        VALUES (%s,'model-selector','v2','sales:objective_review','llm:fast',7,0,1.5,now()+interval '1 hour')""", (second,))
+    first_before = _read(db, "service_role")
+    assert len(first_before) == 2
+    assert _read(db, "service_role", (ORG, second, "pilot", *ARGS[3:])) == [
+        dict(strategy_key="llm:fast", wins=7, losses=0, weight=1.5)]
+    assert _read(db, "service_role", (ORG, ENV, "pilot", *ARGS[3:])) == []
+    assert _read(db, "service_role", (ORG, second, "synthetic", *ARGS[3:])) == []
+    db.execute("UPDATE environments SET name='retired',is_active=false WHERE id=%s", (ENV,))
+    db.execute("INSERT INTO environments(id,org_id,name) VALUES (%s,%s,'synthetic')", (replacement, ORG))
+    assert _read(db, "service_role") == []
+    assert _read(db, "service_role", (ORG, replacement, "synthetic", *ARGS[3:])) == []
+    assert _read(db, "service_role", (ORG, second, "pilot", *ARGS[3:])) == [
+        dict(strategy_key="llm:fast", wins=7, losses=0, weight=1.5)]
+
+
 def test_environment_rename_or_move_hides_state(db):
     db.execute("UPDATE environments SET name = 'renamed' WHERE id = %s", (ENV,))
     assert _read(db, "service_role") == []

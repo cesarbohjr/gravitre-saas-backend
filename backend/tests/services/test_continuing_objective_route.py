@@ -221,3 +221,82 @@ def test_explicit_draft_research_keeps_separate_scoped_reader(monkeypatch):
                            requester_id="requester", research_actor_id="requester")
     assert planner.call_args.kwargs["research_actor_id"] == "requester"
     assert planner.call_args.kwargs["planning_context"] is context
+
+
+@pytest.fixture
+def unsettled_objective(monkeypatch):
+    from uuid import UUID
+    from app.routers import plays
+    org, env, actor, objective, revision, other = (str(UUID(int=i)) for i in range(301, 307))
+    settings = SimpleNamespace(app_env="test", supabase_url="http://127.0.0.1:54321",
+        objective_source_research_qualification_enabled=True, objective_source_research_org_id=org,
+        objective_source_research_environment_id=env)
+    steps = [{"playKey": key, "name": key, "status": "ready"} for key in ("needs-input", "ranked-first", "ranked-second")]
+    goal = {"id": objective, "org_id": org, "status": "active",
+            "plan": {"id": revision, "proposed_steps": steps, "estimated_impact": {"environmentId": env}},
+            "success_metrics": {"contract": {"environmentId": env, "metricKey": "won_revenue", "definitionConfirmed": True},
+                                "continuation": continuation.consent_record(actor, env)}}
+    client = object()
+    monkeypatch.setattr(goals, "shared_service_client", lambda *_: client)
+    monkeypatch.setattr(plays, "get_supabase_client", lambda *_: client)
+    monkeypatch.setattr(scope, "objective_environment_id", lambda *_: env)
+    monkeypatch.setattr(plays, "active_environment_id", lambda *_: env)
+    monkeypatch.setattr(composer, "load_objective", lambda *_: goal)
+    monkeypatch.setattr(continuation, "current_execution_role", lambda *_: "owner")
+    monkeypatch.setattr(composer, "org_context", lambda *_a, **_k: {"playInstallations": {
+        step["playKey"]: {"id": step["playKey"], "operating_mode": "ACT WITH APPROVAL"} for step in steps}})
+    monkeypatch.setattr(continuation, "_start_refusal",
+                        lambda *_a, **_k: "play_inputs_required" if _a[4]["playKey"] == "needs-input" else None)
+    return org, env, actor, objective, revision, other, settings, goal
+
+
+@pytest.mark.asyncio
+async def test_unsettled_target_dispatches_one_ranked_play_and_replays_same_claim(monkeypatch, unsettled_objective):
+    from app.routers import plays
+    org, env, actor, objective, revision, other, settings, goal = unsettled_objective
+    calls = []
+
+    async def canonical(key, body, **kwargs):
+        claim = kwargs["objective_claim"]
+        assert kwargs["continuation"] is True
+        assert body.objective_id == objective
+        calls.append((key, claim))
+        if len(calls) == 2:
+            return {"status": "awaiting_approval", "playRunId": claim.run_id, "objectiveReplay": True}
+        return {"status": "awaiting_approval", "playRunId": claim.run_id, "executionAuthority": "canonical_workflow_runtime",
+                "workflowRuns": [{"runId": "canonical-run"}]}
+
+    monkeypatch.setattr(plays, "_run_play", canonical)
+    args = (objective, ({"user_id": actor}, org, "owner"), "staging", settings, None, None, None)
+    result = await goals._execute_objective(*args, initial_continuation_revision=revision)
+    assert result["started"] == ["ranked-first"]
+    assert [r["state"] for r in result["steps"]] == ["needs_member_input", "started", "not_started"]
+    replay = await goals._execute_objective(*args)
+    assert replay["started"] == [] and replay["steps"][1]["state"] == "existing_execution"
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert [s["playKey"] for s in goal["plan"]["proposed_steps"]] == ["needs-input", "ranked-first", "ranked-second"]
+    with pytest.raises(HTTPException) as problem:
+        await goals._execute_objective(objective, ({"user_id": other}, org, "admin"), *args[2:])
+    assert problem.value.status_code == 403 and len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_unsettled_target_refuses_direct_play_and_multi_workflow_binding(monkeypatch, unsettled_objective):
+    from app.routers import plays
+    org, env, actor, objective, revision, other, settings, goal = unsettled_objective
+    monkeypatch.setattr(plays, "get_platform_play", lambda key: SimpleNamespace(key=key))
+    install = Mock(return_value={"operating_mode": "ACT WITH APPROVAL"})
+    monkeypatch.setattr(plays, "_load_installation", install)
+    member = ({"user_id": actor}, org, "owner")
+    body = plays.RunPlayRequest(installationId="ready", objectiveId=objective)
+    with pytest.raises(HTTPException, match="canonical ranked"):
+        await plays._run_play("ranked-first", body, member, "staging", settings)
+    install.assert_not_called()
+    monkeypatch.setattr(plays, "existing_objective_claim", lambda *_a, **_k: None)
+    monkeypatch.setattr(plays, "play_start_preflight", lambda *_a, **_k: [{"workflowId": "first"}, {"workflowId": "second"}])
+    from app.services import work_loop_links
+    monkeypatch.setattr(work_loop_links, "resolve_run_links", lambda *_a, **_k: (None, None))
+    claim, = scope.objective_claims(org_id=org, environment_id=env, actor_id=actor, objective_id=objective,
+                                    plan=goal["plan"], requests=[{"playKey": "ranked-first"}], key=None)
+    with pytest.raises(HTTPException, match="exactly one workflow"):
+        await plays._run_play("ranked-first", body, member, "staging", settings, objective_claim=claim, continuation=True)

@@ -98,7 +98,15 @@ def test_settlement_requires_verified_run_and_exact_gate_then_appends_once():
                        (Jsonb(output | {"objective_target_confirmation": receipt | {"target": confirmed["target"] | {"value": 999}}}), STEP))
             assert rpc(db)["status"] == "deferred"
             db.execute("UPDATE workflow_steps SET output_snapshot=%s WHERE id=%s", (Jsonb(output), STEP))
+            # Do not turn a real competing execution into an ignored row to
+            # make target confirmation pass. No successor until it is resolved.
+            competitor = str(UUID(int=30))
+            db.execute("INSERT INTO workflow_runs VALUES (%s,%s,%s,'staging','pending_approval','execute','pending',%s,%s)",
+                       (competitor, ORG, ENV, REQUESTER, Jsonb({"play": {"objective_id": GOAL}})))
+            assert rpc(db) == {"status": "deferred", "reason": "competing_run"}
             assert db.execute("SELECT count(*) FROM goal_plans").fetchone() == (1,)
+            assert db.execute("SELECT success_metrics FROM goals WHERE id=%s", (GOAL,)).fetchone()[0] == metrics
+            db.execute("UPDATE workflow_runs SET status='cancelled' WHERE id=%s", (competitor,))
         barrier = Barrier(2)
         def attempt():
             with connect() as db:

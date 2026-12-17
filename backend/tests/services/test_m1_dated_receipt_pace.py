@@ -320,3 +320,30 @@ def test_shortfall_adjusts_real_recommendation_only_on_qualified_failure(monkeyp
         assert adjustment is None
     assert composer.replan_due_objectives(db, org_id=ORG, now=NOW, settings=settings)["replanned"] == 0
     assert composer.load_objective(db, ORG, OBJ)["plan"]["id"] == successor["id"]
+
+
+@pytest.mark.parametrize("case", ["same_source", "different_source", "wrong_recipe", "inconsistent_receipt"])
+def test_confirmed_target_progress_requires_frozen_source_and_receipt(case):
+    db, contract, _, _, _ = dated_fixture()
+    current = composer.load_objective(db, ORG, OBJ)["plan"]
+    from tests.services.test_objective_performance_intelligence import REVIEWER
+    receipt = {"target": deepcopy(contract["target"]), "environmentId": ENV,
+               "actorId": REVIEWER, "revisionId": current["id"],
+               "executionAuthorized": False, "evidenceFingerprint": "a"*64}
+    contract.update(targetConfirmation=receipt, confirmedBy=REVIEWER)
+    if case == "different_source":
+        # The original HubSpot receipt is genuinely qualified under the
+        # historical plan, but the confirmed target now names Salesforce.
+        contract.update(sourceSystem="salesforce", verificationRecipe="salesforce-opportunity-progress")
+    elif case == "wrong_recipe":
+        contract.update(verificationRecipe="salesforce-opportunity-progress")
+    db.table("goals").update({"success_metrics": {"contract": contract}}).eq("id", OBJ).execute()
+    impact = {**current["estimated_impact"], "targetConfirmation": receipt}
+    if case == "inconsistent_receipt":
+        impact["targetConfirmation"] = {**receipt, "evidenceFingerprint": "b"*64}
+    db.table("goal_plans").update({"estimated_impact": impact}).eq("id", current["id"]).execute()
+    outcome = pace(db)
+    if case == "same_source":
+        assert outcome["measured"] == 10 and outcome["status"] == "behind"
+    else:
+        assert outcome is None

@@ -647,6 +647,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         if prior is not None:
             return replay(prior)
 
+    pending_settlement = False
     if body.objective_id:
         from app.services.objective_research_confirmation import execution_blocker, valid_id
         from app.services.objective_capability_composer import load_objective
@@ -654,6 +655,11 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         if valid_id(body.objective_id):
             researched = load_objective(client, org_id, body.objective_id)
             if researched:
+                from app.services.objective_in_run_confirmation import target_settlement_required
+                pending_settlement = target_settlement_required(settings, org_id, environment_name, researched)
+                if pending_settlement and (objective_claim is None or not continuation
+                        or objective_claim.revision != (researched.get("plan") or {}).get("id")):
+                    raise HTTPException(status_code=409, detail="Target settlement requires the canonical ranked Objective continuation")
                 blocker = execution_blocker(researched, objective_claim.revision if objective_claim else None)
                 if blocker:
                     raise HTTPException(status_code=409, detail=blocker)
@@ -700,6 +706,9 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         **({"require_active_definition": True, "require_objective_inputs": True,
             "require_evidence_read": True} if continuation else {}),
     )
+
+    if pending_settlement and len(bindings) != 1:
+        raise HTTPException(status_code=409, detail="The unsettled Objective intervention requires exactly one workflow binding")
 
     lineage = None
     opportunity_environment_id = None

@@ -1589,7 +1589,8 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str, 
 def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
                revision: int, reason: str, promotion_root_id: str | None = None,
                predecessor: str | None = None, shortfall_signal: str | None = None,
-               planned_at: datetime | None = None) -> str | None:
+               planned_at: datetime | None = None,
+               required_agents: list[str] | None = None) -> str | None:
     """Insert one plan revision and return its id: the ``revisionId`` clients confirm against.
 
     ``None`` when the store returned no row; callers then report the revision as
@@ -1601,6 +1602,10 @@ def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
     if shortfall_signal:
         fields["estimated_impact"]["shortfallSignal"] = shortfall_signal
     row = {"org_id": org_id, "goal_id": goal_id, **fields}
+    # The planner only recomposes Plays/connectors; it owns no authority to
+    # remove independently recorded agent dependencies from an existing plan.
+    if required_agents is not None:
+        row["required_agents"] = list(required_agents)
     if predecessor:
         from uuid import NAMESPACE_URL, uuid5
         # One successor slot per current revision, shared by scheduled and
@@ -1880,8 +1885,12 @@ def replan_objective(
 
         if active_environment_id(client, org_id, environment_name) != bound_environment:
             return None
-    previous = (goal.get("plan") or {}).get("proposed_steps") or []
-    predecessor = _revision_id(goal.get("plan"))
+    prior_plan = goal.get("plan") or {}
+    previous = prior_plan.get("proposed_steps") or []
+    required_agents = prior_plan.get("required_agents")
+    if required_agents is not None and not isinstance(required_agents, list):
+        return None  # malformed persisted dependencies cannot be safely replaced
+    predecessor = _revision_id(prior_plan)
     previous_impact = (goal.get("plan") or {}).get("estimated_impact") or {}
     if expected_revision is not None and predecessor != expected_revision:
         return None
@@ -1997,13 +2006,14 @@ def replan_objective(
             if (not latest or latest.get("status") != "active"
                     or _revision_id(latest.get("plan")) != predecessor
                     or _holds_confirmed_inputs(latest.get("plan"))
+                    or (latest.get("plan") or {}).get("required_agents") != required_agents
                     or latest.get("success_metrics") != goal.get("success_metrics")):
                 return None
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
         revision_id = _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
                                  promotion_root_id=promotion.get("revisionId"), predecessor=predecessor,
                                  shortfall_signal=shortfall_signal or previous_impact.get("shortfallSignal"),
-                                 planned_at=decision_at)
+                                 planned_at=decision_at, required_agents=required_agents)
         if revision_id is None:
             return None
     return {"objectiveId": objective_id, "changed": bool(changes), "changes": changes,
