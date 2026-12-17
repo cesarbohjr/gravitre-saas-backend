@@ -380,3 +380,39 @@ def test_gated_create_carries_the_post_write_verified_id_into_measurement(monkey
     receipt = result["governed_receipt"]
     assert receipt["receiptId"] == "rc-2"
     assert receipt.get("source") == ({**CREATE_FIELDS, "record_id": rid} if control == "valid" else None)
+
+
+def test_salesforce_typed_receipt_and_independent_read_source(connectors):
+    from app.connectors.salesforce import canonical_salesforce_id
+    from app.services.play_outcome_measurement import source_record_candidates
+
+    row = connectors[CONN]
+    row.update(type="salesforce", config={"salesforce_org_id": "00DABC000000001"})
+    record = canonical_salesforce_id("006ABC000000001", "006")
+    account = canonical_salesforce_id("00DABC000000001", "00D")
+    action = "salesforce.opportunities.update"
+    args = {"deal_id": record, "connector_id": CONN, "properties": {"NextStep": "Call buyer"}}
+    expected = {"connector_id": CONN, "environment": "production", "account": account,
+                "record_id": record, "source_system": "salesforce"}
+    assert ams.approved_write_source(None, ORG, environment="production", connector_id=CONN,
+                                     action=action, arguments=args) == expected
+    assert ams.approved_write_source(None, ORG, environment="production", connector_id=CONN,
+                                     action=action, arguments={**args, "opportunity_id": "other"}) is None
+    assert ams.approved_create_source(None, ORG, environment="production", connector_id=CONN,
+                                      action="salesforce.opportunities.create", arguments={}) is None
+    assert ams.measurement_source({k: v for k, v in expected.items() if k != "source_system"}) is None
+    candidate, = source_record_candidates(action, output={"opportunity": {"id": record}}, params=args)
+    assert candidate["record_id"] == record
+    ledger_row = {**_ledger_row(), "invoke_action": action,
+                  "original_args": {**args, RECEIPT_SOURCE_ARG: expected}}
+    client = Client(connectors=[row], write_invoke_idempotency=[ledger_row])
+    receipt = oor.committed_run_receipt(client, ORG, RUN, action)
+    assert receipt["source"] == expected
+    assert ams.observed_read_source(client, ORG, connector_id=CONN, record_type="opportunity",
+                                    data={"opportunity": {"Id": record}}) == expected
+    for data in ({"opportunity": {"id": record}}, {"Id": record},
+                 {"opportunity": {"Id": record, "id": "other"}}):
+        assert ams.observed_read_source(client, ORG, connector_id=CONN, record_type="opportunity", data=data) is None
+    row["config"] = {"salesforce_org_id": "00DABC000000002"}
+    assert ams.observed_read_source(client, ORG, connector_id=CONN, record_type="opportunity",
+                                    data={"opportunity": {"Id": record}}) != expected

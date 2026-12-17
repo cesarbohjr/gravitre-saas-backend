@@ -675,20 +675,20 @@ PLAYS: list[dict[str, Any]] = [
         trigger={"type": "scheduled", "cadence": "daily"},
         agent_seed=_SEED_STRATEGIST,
         task=(
-            "Rank the open deals just read by value and risk. Select one verified deal and the exact stage "
-            "properties the evidence supports. Leave the selection empty when the evidence supports no update."
+            "Rank the open deals just read by value and risk. Select one verified deal and the exact "
+            "provider-native next-step or stage properties the evidence supports. Respect any read update_contract; never guess stage values. Leave the selection empty when the evidence supports no update."
         ),
         evidence_steps=[
             tool_step(
                 "read-pipeline",
                 "Read open pipeline",
-                "capability.crm.pipeline.read",
-                connector="hubspot", param_sources={"max_records": 2000, "open_only": True, "_capability_required_vendor": "hubspot"},
+                "capability.crm.pipeline.open.read",
+                param_sources={"max_records": 2000, "open_only": True},
                 require_records=True,
             ),
         ],
         action_steps_after=[
-            approval_step("approve-stage-change", "Approve stage change", "Updates a CRM deal"),
+            approval_step("approve-stage-change", "Approve pipeline action", "Updates a CRM deal"),
             tool_step(
                 "advance-deal",
                 "Advance the deal",
@@ -700,8 +700,7 @@ PLAYS: list[dict[str, Any]] = [
         ],
         select=["deal_id", "properties"],
         select_members={"deal_id": "read-pipeline"},
-        capability_groups=[["crm.pipeline.read"], ["crm.deal.update"]],
-        required_connector_groups=[["hubspot"]],
+        capability_groups=[["crm.pipeline.open.read"], ["crm.deal.update"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],
     ),
 ]

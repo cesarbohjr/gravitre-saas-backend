@@ -15,11 +15,22 @@ def measurement_source(value: Any) -> dict[str, str] | None:
     connector, environment, account, record = (value.get(k) for k in
                                                ("connector_id", "environment", "account", "record_id"))
     if (not isinstance(connector, str) or not connector or connector != connector.strip()
-            or not isinstance(environment, str) or not environment or environment != environment.strip()
-            or not isinstance(account, str) or re.fullmatch(r"[a-z0-9_-]+", account) is None
+            or not isinstance(environment, str) or not environment or environment != environment.strip()):
+        return None
+    vendor = value.get("source_system")
+    if vendor == "salesforce":
+        from app.connectors.salesforce import canonical_salesforce_id, valid_opportunity_id
+
+        if (not isinstance(account, str) or len(account) != 18
+                or canonical_salesforce_id(account, "00D") != account or not valid_opportunity_id(record)):
+            return None
+        return {"connector_id": connector, "environment": environment, "account": account,
+                "record_id": record, "source_system": vendor}
+    if (vendor is not None or not isinstance(account, str) or re.fullmatch(r"[a-z0-9_-]+", account) is None
             or type(record) not in (int, str) or re.fullmatch(r"[1-9][0-9]{0,18}", str(record)) is None):
         return None
     return {"connector_id": connector, "environment": environment, "account": account, "record_id": str(record)}
+
 
 
 # ---- A9 for connector-neutral governed writes (Core contract, #638 7683610046) -------------------------------
@@ -33,7 +44,7 @@ _ACCOUNT = re.compile(r"[a-z0-9_-]+")
 def connector_account(connector: Any) -> str | None:
     """The provider account from the connector's own verified record, never from a run, step or arguments.
 
-    HubSpot: the portal (hub) id stored on the connector at OAuth connect. Other systems: None until their
+    HubSpot: the portal id from OAuth. Salesforce: the typed organization id from OAuth. Other systems: None until their
     account identity is defined here, so their writes earn no Objective credit rather than a guessed one.
     """
     if not isinstance(connector, dict):
@@ -45,6 +56,10 @@ def connector_account(connector: Any) -> str | None:
         from app.services.hubspot_urls import extract_hub_id
 
         account = extract_hub_id(config)
+    elif vendor == "salesforce":
+        from app.connectors.salesforce import canonical_salesforce_id
+
+        return canonical_salesforce_id(config.get("salesforce_org_id"), "00D")
     text = str(account).strip().lower() if account is not None else ""
     return text if _ACCOUNT.fullmatch(text) else None
 
@@ -91,9 +106,19 @@ def approved_write_source(client: Any, org_id: str, *, environment: str, connect
     connector = get_connector(client, org_id, connector_id, environment_name=environment)
     if not isinstance(connector, dict) or str(connector.get("id")) != connector_id:
         return None
+    vendor = str(connector.get("type") or "").lower()
+    if vendor == "salesforce":
+        # Only existing Opportunity updates are qualified here. The existing
+        # SQL create-readback contract is numeric and is not silently widened.
+        if action not in ("salesforce.opportunities.update", "salesforce.opportunities.update_stage"):
+            return None
+        ids = [arguments[key] for key in ("opportunity_id", "opportunityId", "deal_id") if key in arguments]
+        if not ids or any(value != ids[0] for value in ids):
+            return None
     return measurement_source({"connector_id": connector_id, "environment": environment,
                                "account": connector_account(connector),
-                               "record_id": _first_record(record_id_fields(action), arguments)})
+                               "record_id": _first_record(record_id_fields(action), arguments),
+                               **({"source_system": vendor} if vendor == "salesforce" else {})})
 
 
 def read_response_record_id(record_type: Any, data: Any) -> Any:
@@ -124,9 +149,20 @@ def observed_read_source(client: Any, org_id: str, *, connector_id: Any, record_
     resolved = get_connector(client, org_id, connector_id, environment_name=str(environment or ""))
     if not isinstance(resolved, dict) or resolved.get("environment") != environment:
         return None
+    vendor = str(connector.get("type") or "").lower()
+    record = read_response_record_id(record_type, data)
+    if vendor == "salesforce":
+        if record_type != "opportunity" or not isinstance(data, dict):
+            return None
+        opportunity = data.get("opportunity")
+        if not isinstance(opportunity, dict):
+            return None
+        record = opportunity.get("Id")
+        if "id" in opportunity and opportunity["id"] != record:
+            return None
     return measurement_source({"connector_id": connector_id, "environment": environment,
-                               "account": connector_account(connector),
-                               "record_id": read_response_record_id(record_type, data)})
+                               "account": connector_account(connector), "record_id": record,
+                               **({"source_system": vendor} if vendor == "salesforce" else {})})
 
 
 # ---- A9 for creates (Core ruling, #638 7686358689) ------------------------------------------------------------
@@ -144,7 +180,7 @@ def is_create_write(action: Any, arguments: Any) -> bool:
 
 def create_source_fields(value: Any) -> dict[str, str] | None:
     """The three pre-bound fields of a create's source (no record id), or None."""
-    if not isinstance(value, dict) or value.get("record_id") not in (None, ""):
+    if not isinstance(value, dict) or value.get("source_system") is not None or value.get("record_id") not in (None, ""):
         return None
     probe = measurement_source({**{k: value.get(k) for k in ("connector_id", "environment", "account")},
                                 "record_id": "1"})
@@ -160,6 +196,8 @@ def approved_create_source(client: Any, org_id: str, *, environment: str, connec
         return None
     connector = get_connector(client, org_id, connector_id, environment_name=environment)
     if not isinstance(connector, dict) or str(connector.get("id")) != connector_id:
+        return None
+    if str(connector.get("type") or "").lower() == "salesforce":
         return None
     return create_source_fields({"connector_id": connector_id, "environment": environment,
                                  "account": connector_account(connector)})

@@ -28,6 +28,7 @@ class CapabilityDefinition:
     # Planner-only capabilities are composed by the objective planner and
     # Outcome Pack workflows; they are not injected as chat tools.
     chat_tool: bool = True
+    fixed_parameters: tuple[tuple[str, bool], ...] = ()
 
 
 CAPABILITY_REGISTRY: dict[str, CapabilityDefinition] = {
@@ -338,6 +339,19 @@ CAPABILITY_REGISTRY: dict[str, CapabilityDefinition] = {
             VendorCapabilityBinding("hubspot", "hubspot.deals.search", "HubSpot deals", kind="read"),
             VendorCapabilityBinding("salesforce", "salesforce.query", "Salesforce SOQL", kind="read"),
             VendorCapabilityBinding("pipedrive", "pipedrive.deals.list", "Pipedrive deals", kind="read"),
+        ),
+    ),
+    "crm.pipeline.open.read": CapabilityDefinition(
+        capability_id="crm.pipeline.open.read",
+        label="Read verified open CRM pipeline",
+        description="Bounded record census with provider-confirmed open-stage evidence.",
+        domain="crm",
+        kind="read",
+        chat_tool=False,
+        fixed_parameters=(("open_only", True),),
+        bindings=(
+            VendorCapabilityBinding("hubspot", "hubspot.deals.search", "HubSpot open deals", kind="read"),
+            VendorCapabilityBinding("salesforce", "salesforce.query", "Salesforce open opportunities", kind="read"),
         ),
     ),
     "crm.pipeline.stages.read": CapabilityDefinition(

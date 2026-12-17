@@ -88,6 +88,8 @@ from app.connectors.salesforce import (
     get_lead,
     get_opportunity,
     query_soql,
+    read_open_opportunities,
+    valid_opportunity_id,
     search_leads,
     update_account,
     update_lead,
@@ -1788,7 +1790,7 @@ def _salesforce_connector_and_session(ctx: ToolContext, params: dict[str, Any]) 
         conn = get_connector(ctx.client, ctx.org_id, str(connector_id), environment_name=ctx.environment_name)
     else:
         conn = get_connector_by_type(ctx.client, ctx.org_id, "salesforce", environment_name=ctx.environment_name)
-    if not conn:
+    if not conn or str(conn.get("vendor") or conn.get("type") or "").lower() != "salesforce":
         from app.services.tool_types import ToolConnectorNotConnectedError
 
         raise ToolConnectorNotConnectedError("No active Salesforce connector found for org")
@@ -2023,6 +2025,17 @@ def _exec_salesforce_contacts_search(ctx: ToolContext, params: dict[str, Any]) -
 def _exec_salesforce_query(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     """Arbitrary SOQL via Salesforce /query — Phase 1 Batch 1 read primitive."""
     cid, token, instance_url = _salesforce_connector_and_session(ctx, params)
+    if params.get("open_only") is True:
+        if any(key in params for key in ("soql", "q", "query")):
+            raise ToolValidationError("Open opportunity census does not accept caller-supplied SOQL")
+        max_records = params.get("max_records")
+        if type(max_records) is not int or not 1 <= max_records <= 10000:
+            raise ToolValidationError("open_only requires a bounded paginated opportunity census")
+        try:
+            data = read_open_opportunities(instance_url, token, max_records=max_records)
+        except SalesforceAPIError as exc:
+            raise _handle_salesforce_error(exc) from exc
+        return NormalizedResult(success=True, action="salesforce.query", connector_id=cid, data=data)
     soql = params.get("soql") or params.get("q") or params.get("query")
     if not soql or not isinstance(soql, str) or not soql.strip():
         raise ToolValidationError("salesforce.query requires soql (SOQL string)")
@@ -2063,12 +2076,34 @@ def _exec_salesforce_opportunities_get(ctx: ToolContext, params: dict[str, Any])
     )
 
 
+def _validate_salesforce_shared_deal_update(params: dict[str, Any]) -> None:
+    """The qualified existing-record Play can support an exact next step, not
+    an unverified transition into another Sales Process/record-type stage.
+    Direct Salesforce tools retain their existing, separately authorized contract.
+    """
+    record_id = params.get("deal_id")
+    if not valid_opportunity_id(record_id) or any(
+        params[key] != record_id for key in ("opportunity_id", "opportunityId") if key in params
+    ):
+        raise ToolValidationError("Shared CRM update requires one provider-returned opportunity ID")
+    properties = params.get("properties")
+    if (not isinstance(properties, dict) or set(properties) != {"NextStep"}
+            or not isinstance(properties["NextStep"], str) or not properties["NextStep"].strip()
+            or ("fields" in params and params["fields"] != properties)):
+        raise ToolValidationError("Qualified shared Salesforce update requires only an exact NextStep")
+
+
 def _exec_salesforce_opportunities_update(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     cid, token, instance_url = _salesforce_connector_and_session(ctx, params)
-    opportunity_id = params.get("opportunity_id") or params.get("opportunityId")
+    identifiers = [params[key] for key in ("opportunity_id", "opportunityId", "deal_id") if key in params]
+    opportunity_id = identifiers[0] if identifiers else None
+    if not opportunity_id or any(value != opportunity_id for value in identifiers):
+        raise ToolValidationError("salesforce.opportunities.update requires one unambiguous opportunity_id")
+    if "deal_id" in params:
+        _validate_salesforce_shared_deal_update(params)
+    if "fields" in params and "properties" in params and params["fields"] != params["properties"]:
+        raise ToolValidationError("Conflicting Salesforce field payloads")
     fields = params.get("fields") or params.get("properties")
-    if not opportunity_id:
-        raise ToolValidationError("salesforce.opportunities.update requires opportunity_id")
     if not isinstance(fields, dict) or not fields:
         raise ToolValidationError("salesforce.opportunities.update requires fields object")
     try:
@@ -5331,6 +5366,11 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
         params["_capability_resolved_from"] = cap_resolution.capability_id
         params["_capability_resolved_vendor"] = cap_resolution.resolved_vendor
 
+    if params.get("_capability_resolved_from"):
+        from app.services.capability_availability import enforce_capability_parameters
+
+        params = enforce_capability_parameters(params["_capability_resolved_from"], params)
+
     # One write-authority check for every caller (shadow by default; see write_authority).
     from app.services.write_authority import WriteAuthorityError, check_write_authority
 
@@ -5464,6 +5504,8 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     executor = _resolve_tool_executor(action, ctx)
     if not executor:
         raise ToolNotFoundError(f"Unknown tool action: {action}")
+    if action == "salesforce.opportunities.update" and "deal_id" in params:
+        _validate_salesforce_shared_deal_update(params)
 
     from app.connectors.sdk.registry import get_public_partner_action
     from app.services.connector_execution_authority import account_vendor, bind_write_account

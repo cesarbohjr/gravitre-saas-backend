@@ -38,7 +38,8 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     args = row.get("original_args")
     source = measurement_source(args.get(RECEIPT_SOURCE_ARG)) if isinstance(args, dict) else None
     if source is not None and (
-        source["connector_id"] != row.get("connector_id")
+        (source.get("source_system") is not None and source["source_system"] != action.split(".", 1)[0])
+        or source["connector_id"] != row.get("connector_id")
         or source["connector_id"] != args.get("connector_id")
         or source["record_id"] != sealed_record_id(action, args)
     ):

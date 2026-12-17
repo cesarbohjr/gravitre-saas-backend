@@ -5,6 +5,7 @@ v2: leads.create/search, opportunities.get/update, accounts.create/update
 """
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -195,6 +196,109 @@ def query_soql(
         params={"q": soql},
         api_version=api_version,
     )
+
+
+def query_soql_all(
+    instance_url: str, access_token: str, soql: str, *, max_records: int,
+    api_version: str = DEFAULT_API_VERSION,
+) -> dict[str, Any]:
+    """Follow only provider-relative query cursors; never claim partial results are complete."""
+    if type(max_records) is not int or not 1 <= max_records <= 10000:
+        raise SalesforceAPIError("Invalid bounded query record limit")
+    page = query_soql(instance_url, access_token, soql, api_version=api_version)
+    records: list[Any] = []
+    seen: set[str] = set()
+    total = None
+    pages = 0
+    prefix = f"/services/data/{api_version}"
+    while True:
+        pages += 1
+        if (not isinstance(page, dict) or type(page.get("done")) is not bool
+                or not isinstance(page.get("records"), list)
+                or type(page.get("totalSize")) is not int or page["totalSize"] < 0
+                or (total is not None and total != page["totalSize"])):
+            raise SalesforceAPIError("Malformed or inconsistent Salesforce query page")
+        total = page["totalSize"]
+        batch = page["records"]
+        observed_count = len(records) + len(batch)
+        if observed_count > total or (page["done"] and observed_count != total):
+            raise SalesforceAPIError("Salesforce query census count mismatch")
+        records.extend(batch[:max_records - len(records)])
+        complete = page["done"] and observed_count <= max_records
+        if complete or observed_count >= max_records or pages >= 100:
+            return {"results": records, "pages": pages, "truncated": not complete,
+                    "coverage": {"complete": complete, "max_records": max_records,
+                                 "total_reported": total, "returned": len(records)}}
+        cursor = page.get("nextRecordsUrl")
+        if (not batch or not isinstance(cursor, str)
+                or not re.fullmatch(re.escape(prefix) + r"/query/[A-Za-z0-9_-]+", cursor)
+                or cursor in seen):
+            raise SalesforceAPIError("Invalid or repeated Salesforce query cursor")
+        seen.add(cursor)
+        page = _request("GET", instance_url, access_token, cursor[len(prefix):], api_version=api_version)
+
+
+def read_open_opportunities(instance_url: str, access_token: str, *, max_records: int) -> dict[str, Any]:
+    """Read existing opportunities only. Global stages do not prove create/transition eligibility."""
+    from app.connectors.open_pipeline_evidence import filter_confirmed_open_records
+
+    opportunities = query_soql_all(
+        instance_url, access_token,
+        "SELECT Id, Name, StageName, IsClosed, Amount, CloseDate, CreatedDate, LastActivityDate, NextStep "
+        "FROM Opportunity WHERE IsClosed = false ORDER BY Id",
+        max_records=max_records,
+    )
+    catalog = query_soql_all(
+        instance_url, access_token,
+        "SELECT ApiName, IsClosed, IsActive FROM OpportunityStage ORDER BY Id",
+        max_records=2000,
+    )
+    states: dict[tuple[str, str], list[bool | None]] = {}
+    if catalog["coverage"]["complete"]:
+        for row in catalog["results"]:
+            if not isinstance(row, dict) or not isinstance(row.get("ApiName"), str) or not row["ApiName"]:
+                # An unknown stage identity could duplicate any named stage.
+                states.clear()
+                break
+            closed = row.get("IsClosed")
+            states.setdefault(("opportunity", row["ApiName"]), []).append(
+                closed if type(closed) is bool and row.get("IsActive") is True else None)
+    def stage(row: dict[str, Any]) -> tuple[str, str] | None:
+        name = row.get("StageName")
+        return ("opportunity", name) if isinstance(name, str) and name else None
+
+    def is_open(row: dict[str, Any]) -> bool:
+        return row.get("IsClosed") is False and valid_opportunity_id(row.get("Id"))
+
+    if not catalog["coverage"]["complete"]:
+        opportunities = {**opportunities, "truncated": True}
+    result = filter_confirmed_open_records(
+        opportunities, states, record_id=lambda row: canonical_salesforce_id(row.get("Id"), "006"),
+        record_stage=stage, record_open=is_open, require_complete=True,
+    )
+    result["update_contract"] = {"allowed_properties": ["NextStep"], "stage_transition_qualified": False}
+    return result
+
+
+def canonical_salesforce_id(value: Any, prefix: str) -> str | None:
+    """Return the case-preserving 18-character Salesforce ID for a typed object.
+
+    Validate the check suffix rather than allowing two 15-character IDs that
+    differ only in case to collide in the shared outcome ledger.
+    """
+    if not isinstance(value, str) or not re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9]{12}(?:[A-Z0-5]{3})?", value):
+        return None
+    base = value[:15]
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
+    suffix = "".join(alphabet[sum(1 << i for i, char in enumerate(base[n:n+5]) if char.isupper())]
+                     for n in range(0, 15, 5))
+    canonical = base + suffix
+    return canonical if len(value) == 15 or value == canonical else None
+
+
+def valid_opportunity_id(value: Any) -> bool:
+    """The provider census and shared update use exact canonical record IDs."""
+    return isinstance(value, str) and len(value) == 18 and canonical_salesforce_id(value, "006") == value
 
 
 def create_lead(

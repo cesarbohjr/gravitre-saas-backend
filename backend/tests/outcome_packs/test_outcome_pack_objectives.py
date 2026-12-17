@@ -106,3 +106,28 @@ def test_recommendations_in_any_domain_do_not_become_runnable_with_installation(
             request, = oc.execution_requests([{**step, "status": status}], installs, "objective")
             assert request["state"] == "not_started"
             assert "recommendation-only" in request["reason"]
+
+
+
+def test_open_pipeline_capability_is_qualified_not_a_generic_crm_allowlist():
+    from app.capability_ontology.registry import get_capability
+    from app.outcome_packs.manifests.growth_pipeline import PLAYS as growth
+    from app.outcome_packs.manifests.sales_pipeline import PLAYS as sales
+
+    assert {b.vendor for b in get_capability("crm.pipeline.open.read").bindings} == {"hubspot", "salesforce"}
+    assert {b.vendor for b in get_capability("crm.pipeline.stages.read").bindings} == {"hubspot"}
+    for play in (p for p in (*growth, *sales) if p["key"] in {"pipeline-progression", "stalled-deal-recovery"}):
+        read = play["workflow_steps"][0]["config"]
+        assert read["action"] == "capability.crm.pipeline.open.read"
+        assert read["param_sources"] == {"max_records": 2000, "open_only": True}
+        assert play["required_connector_groups"] == []
+        assert play["workflow_steps"][-2]["type"] == "approval"
+    for vendor in ("hubspot", "salesforce", "pipedrive"):
+        brief = _plan("Help us close $500k in won revenue per quarter", {vendor})
+        steps = {s["playKey"]: s for s in brief["plan"]["steps"]}
+        for key in ("pipeline-progression", "stalled-deal-recovery"):
+            if vendor == "pipedrive":
+                assert key not in steps
+            else:
+                assert steps[key]["capabilityVendors"]["crm.pipeline.open.read"] == vendor
+                assert steps[key]["capabilityVendors"]["crm.deal.update"] == vendor

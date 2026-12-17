@@ -410,6 +410,20 @@ def provider_states(
     return out
 
 
+def enforce_capability_parameters(capability_id: str, params: dict[str, Any]) -> dict[str, Any]:
+    """Fixed evidence requirements cannot be overridden by an ambient input."""
+    from app.capability_ontology.registry import get_capability
+    from app.services.tool_types import ToolValidationError
+
+    definition = get_capability(capability_id)
+    result = dict(params)
+    for key, required in definition.fixed_parameters if definition else ():
+        if key in result and result[key] is not required:
+            raise ToolValidationError(f"Capability {capability_id} requires {key}={required}")
+        result[key] = required
+    return result
+
+
 def invoke_capability_with_fallback(
     ctx: Any,
     action: str,
@@ -457,6 +471,7 @@ def invoke_capability_with_fallback(
     # replanned around in the same turn on every surface (chat, voice, Plays).
     # Writes still need an explicit opt-in (Play/objective steps set it).
     definition = get_capability(capability_id)
+    params = enforce_capability_parameters(capability_id, params)
     fallback_flag = params.pop("_capability_fallback", None)
     allow_fallback = (
         bool(fallback_flag)

@@ -170,7 +170,7 @@ RECIPES: list[dict[str, Any]] = [
         ],
         "read_action": "salesforce.opportunities.get",
         "record_id_param": "opportunity_id",
-        "record_id_fields": ["record_ids.opportunity", "opportunity_id", "entity_id", "id"],
+        "record_id_fields": ["record_ids.opportunity", "opportunity.Id", "opportunity.id", "opportunity_id", "opportunityId", "deal_id", "entity_id", "id"],
         "verification_method": "crm_opportunity_reread",
         "measure_after_hours": 24,
         "measure_window_days": 120,
@@ -216,10 +216,10 @@ PLAYS: list[dict[str, Any]] = [
         trigger={"type": "scheduled", "cadence": "daily"},
         agent_seed=_SEED_AE,
         task=("Rank the open deals just read by value and age. Select one verified stalled deal and the exact "
-              "properties for its next step. Leave the selection empty when the evidence supports no update."),
+              "provider-native properties for its next step. Respect any read update_contract. Leave the selection empty when the evidence supports no update."),
         evidence_steps=[
-            tool_step("read-stalled", "Read open pipeline", "capability.crm.pipeline.read",
-                      connector="hubspot", param_sources={"max_records": 2000, "open_only": True, "_capability_required_vendor": "hubspot"}, require_records=True),
+            tool_step("read-stalled", "Read open pipeline", "capability.crm.pipeline.open.read",
+                      param_sources={"max_records": 2000, "open_only": True}, require_records=True),
         ],
         action_steps_after=[
             approval_step("approve-next-step", "Approve deal next step", "Updates the deal"),
@@ -230,8 +230,7 @@ PLAYS: list[dict[str, Any]] = [
         ],
         select=["deal_id", "properties"],
         select_members={"deal_id": "read-stalled"},
-        capability_groups=[["crm.pipeline.read"], ["crm.deal.update"]],
-        required_connector_groups=[["hubspot"]],
+        capability_groups=[["crm.pipeline.open.read"], ["crm.deal.update"]],
         write_actions=[{"capability": "crm.deal.update", "approval": "always"}],
     ),
     play(
