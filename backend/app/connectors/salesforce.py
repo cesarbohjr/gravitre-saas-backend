@@ -37,6 +37,7 @@ def _request(
     json_body: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
     api_version: str = DEFAULT_API_VERSION,
+    retries: int = MAX_RETRIES,
 ) -> dict[str, Any]:
     url = f"{_api_base(instance_url, api_version)}{path}"
     headers = {
@@ -44,11 +45,11 @@ def _request(
         "Content-Type": "application/json",
     }
     last_error: Exception | None = None
-    for attempt in range(MAX_RETRIES + 1):
+    for attempt in range(retries + 1):
         try:
             with httpx.Client(timeout=TIMEOUT_SEC) as client:
                 response = client.request(method, url, headers=headers, json=json_body, params=params)
-            if response.status_code in {429, 500, 502, 503} and attempt < MAX_RETRIES:
+            if response.status_code in {429, 500, 502, 503} and attempt < retries:
                 time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
                 continue
             if response.status_code >= 400:
@@ -69,13 +70,13 @@ def _request(
             raise
         except httpx.TimeoutException as exc:
             last_error = exc
-            if attempt < MAX_RETRIES:
+            if attempt < retries:
                 time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
                 continue
             raise SalesforceAPIError("Salesforce API timeout") from exc
         except httpx.HTTPError as exc:
             last_error = exc
-            if attempt < MAX_RETRIES:
+            if attempt < retries:
                 time.sleep(RETRY_BACKOFF_SEC * (attempt + 1))
                 continue
             raise SalesforceAPIError(str(exc)) from exc
@@ -149,6 +150,9 @@ def create_opportunity(
     *,
     api_version: str = DEFAULT_API_VERSION,
 ) -> dict[str, Any]:
+    # Opportunity mutations can commit before the provider response arrives.
+    # Leave ambiguous outcomes to Core's fenced reconciliation, never resend
+    # inside the connector under the same approved action.
     return _request(
         "POST",
         instance_url,
@@ -156,6 +160,7 @@ def create_opportunity(
         "/sobjects/Opportunity",
         json_body=fields,
         api_version=api_version,
+        retries=0,
     )
 
 
@@ -167,12 +172,8 @@ def update_opportunity_stage(
     *,
     api_version: str = DEFAULT_API_VERSION,
 ) -> dict[str, Any]:
-    return _request(
-        "PATCH",
-        instance_url,
-        access_token,
-        f"/sobjects/Opportunity/{opportunity_id}",
-        json_body={"StageName": stage_name},
+    return update_opportunity(
+        instance_url, access_token, opportunity_id, {"StageName": stage_name},
         api_version=api_version,
     )
 
@@ -405,6 +406,8 @@ def update_opportunity(
     *,
     api_version: str = DEFAULT_API_VERSION,
 ) -> dict[str, Any]:
+    # As for create_opportunity, avoid a second provider effect after an
+    # ambiguous 5xx/transport failure. Read-only calls retain bounded retries.
     return _request(
         "PATCH",
         instance_url,
@@ -412,6 +415,7 @@ def update_opportunity(
         f"/sobjects/Opportunity/{opportunity_id}",
         json_body=fields,
         api_version=api_version,
+        retries=0,
     )
 
 

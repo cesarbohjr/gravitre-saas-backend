@@ -226,12 +226,7 @@ def update_deal_stage(
         raise HubSpotAPIError("deal_id is required")
     if not dealstage:
         raise HubSpotAPIError("dealstage is required")
-    return _request(
-        "PATCH",
-        f"/crm/v3/objects/deals/{deal_id}",
-        access_token,
-        json_body={"properties": {"dealstage": dealstage}},
-    )
+    return update_deal(access_token, deal_id, {"dealstage": dealstage})
 
 
 def create_contact(access_token: str, properties: dict[str, Any]) -> dict[str, Any]:
@@ -335,11 +330,15 @@ def update_deal(access_token: str, deal_id: str, properties: dict[str, Any]) -> 
         raise HubSpotAPIError("deal_id is required")
     if not properties:
         raise HubSpotAPIError("properties are required")
+    # The Core receipt/recovery fence owns reconciliation of an uncertain
+    # mutation. A provider may apply this PATCH before losing its response;
+    # retrying inside the connector would bypass the single-dispatch guard.
     return _request(
         "PATCH",
         f"/crm/v3/objects/deals/{deal_id}",
         access_token,
         json_body={"properties": {str(k): str(v) for k, v in properties.items()}},
+        retries=0,
     )
 
 
