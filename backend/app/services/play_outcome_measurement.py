@@ -274,6 +274,11 @@ def tool_reader(
             "baseline": (baseline.data if baseline.success else None) if baseline is not None else None,
         }
 
+    # Bind observations as well as the provider read. The observation ledger
+    # currently proves organization/entity, not connector or environment.
+    # Injected test readers are explicit; the production reader must not
+    # combine these unscoped operands with a scoped source result.
+    read._requires_scoped_observations = True
     return read
 
 
@@ -598,7 +603,9 @@ def measure_actioned_row(
                 record = {}
             else:
                 candidate["measurement_source"] = observed
-        if recipe_uses_observations(recipe) and isinstance(record, dict) and not receipt:
+        uses_observations = recipe_uses_observations(recipe)
+        observation_scope_unavailable = uses_observations and getattr(reader, "_requires_scoped_observations", False) is True
+        if uses_observations and isinstance(record, dict) and not receipt and not observation_scope_unavailable:
             record = {
                 **record,
                 "observations": observation_operands(
@@ -618,6 +625,10 @@ def measure_actioned_row(
             definition = metric_definition(metric) or {}
             if receipt and not candidate.get("measurement_source"):
                 decision = ContributionDecision(metric, "undecided", reason="approved measurement source unavailable")
+            elif observation_scope_unavailable:
+                # Do not issue success or failure from organization-only
+                # observations. Standard deadline handling records inconclusive.
+                decision = ContributionDecision(metric, "undecided", reason="observation connector and workspace provenance unavailable")
             else:
                 decision = evaluate_contribution(
                     contribution, record, direction=str(definition.get("direction") or "increase"),
@@ -693,34 +704,50 @@ class MeasurementScopeUnavailable(ValueError):
     """The run that made a write, or its environment or connector, can't be proven."""
 
 
-def originating_read_scope(client: Any, org_id: str, row: dict[str, Any]) -> tuple[str, str | None]:
-    """Environment and connector of the run that wrote an ACTIONED result (C02).
+def originating_read_scope(client: Any, org_id: str, row: dict[str, Any]) -> tuple[str, str]:
+    """Resolve the original live workspace and exact connector, never a fallback.
 
-    The default re-read must look where the write happened. The run is read by id and
-    organization; a row without one, or a run without an environment, is refused rather
-    than read in some default environment. A connector recorded on the row must still
-    belong to that organization and environment and not be deleted.
+    A governed ACTIONED event may have a null display-level connector_id; its
+    sealed receipt provides the canonical source. If both are present they
+    must agree. Historical unbound rows cannot prove a measurement scope.
     """
+    from app.connectors.constants import is_connector_usable
+
     run_id = row.get("workflow_run_id")
     if not run_id or str(row.get("org_id") or "") != str(org_id):
         raise MeasurementScopeUnavailable("measurement requires the originating run")
     runs = (
-        client.table("workflow_runs").select("environment").eq("org_id", org_id).eq("id", run_id)
+        client.table("workflow_runs").select("environment, environment_id").eq("org_id", org_id).eq("id", run_id)
         .limit(2).execute().data or []
     )
     environment = runs[0].get("environment") if len(runs) == 1 else None
-    if not isinstance(environment, str) or not environment.strip():
-        raise MeasurementScopeUnavailable("originating run has no environment")
-    connector_id = row.get("connector_id")
-    if not connector_id:
-        return environment, None
-    connectors = (
-        client.table("connectors").select("id, deleted_at").eq("org_id", org_id)
-        .eq("id", str(connector_id)).eq("environment", environment).limit(2).execute().data or []
+    environment_id = runs[0].get("environment_id") if len(runs) == 1 else None
+    if not isinstance(environment, str) or not environment or environment != environment.strip() or not environment_id:
+        raise MeasurementScopeUnavailable("originating run has no bound environment")
+    workspaces = (
+        client.table("environments").select("id").eq("org_id", org_id).eq("id", environment_id)
+        .eq("name", environment).eq("is_active", True).limit(2).execute().data or []
     )
-    if len(connectors) != 1 or connectors[0].get("deleted_at") is not None:
+    if len(workspaces) != 1:
+        raise MeasurementScopeUnavailable("originating environment is no longer active")
+    connector_id = row.get("connector_id")
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    receipt = meta.get("governed_receipt")
+    if receipt is not None:
+        source = measurement_source(receipt.get("source")) if isinstance(receipt, dict) else None
+        if not source or source["environment"] != environment or (connector_id and str(connector_id) != source["connector_id"]):
+            raise MeasurementScopeUnavailable("originating receipt scope unavailable or inconsistent")
+        connector_id = source["connector_id"]
+    if not isinstance(connector_id, str) or not connector_id or connector_id != connector_id.strip():
+        raise MeasurementScopeUnavailable("measurement requires the originating connector")
+    connectors = (
+        client.table("connectors").select("id, status, deleted_at").eq("org_id", org_id)
+        .eq("id", connector_id).eq("environment", environment).limit(2).execute().data or []
+    )
+    if (len(connectors) != 1 or connectors[0].get("deleted_at") is not None
+            or not is_connector_usable(connectors[0].get("status"))):
         raise MeasurementScopeUnavailable("originating connector unavailable in its environment")
-    return environment, str(connector_id)
+    return environment, connector_id
 
 
 def _default_reader(
