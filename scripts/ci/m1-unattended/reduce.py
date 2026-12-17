@@ -31,6 +31,19 @@ recovery=booleans(r.get("checks") or {},(
  "no_duplicate_audit","no_duplicate_usage_credit",
  *(("one_forced_kill","sweep_succeeded","sweep_read_same_record","original_receipt_reconciled") if arm=="crash" else ("no_forced_kill",))
 ))
+duplicate_groups=[]
+raw_groups=r.get("duplicate_groups")
+for group in raw_groups[:20] if isinstance(raw_groups,list) else []:
+    if not isinstance(group,dict) or type(group.get("count")) is not int or group["count"]<=1:
+        continue
+    group_digest=group.get("group_digest")
+    if not isinstance(group_digest,str) or len(group_digest)!=64 or any(c not in "0123456789abcdef" for c in group_digest):
+        continue
+    duplicate_groups.append({
+        "event":group.get("event") if group.get("event") in ("tool.invoke.completed","workflow.execute.step_completed","workflow.execute.completed") else "other",
+        "node":group.get("node") if group.get("node") in ("create-opportunity","confirm-created-opportunity") else "other",
+        "action":group.get("action") if group.get("action") in ("hubspot.deals.get","hubspot.contacts.get","hubspot.meetings.get","hubspot.pipelines.list","hubspot.deals.create") else "other",
+        "count":group["count"],"group_digest":group_digest})
 measurement=booleans(m,("product_ticks_completed","no_early_credit","expected_opportunity_credit",
  "same_action_and_receipt","same_record_and_connector","independent_provider_read","replay_preserved_decisions",
  "no_duplicate_credit","no_won_credit","no_provider_writes"))
@@ -84,7 +97,7 @@ mechanics=all(guard.values()) and all(recovery.values()) and all(measurement.val
     and all(safety.values()) and all(autonomy.values())
 adaptive=mechanics and all(adaptation.values())
 diag=read("diagnostic.json").get("exception_class")
-print(json.dumps(dict(arm=arm,checkout=product,tree=tree,guards=guard,recovery=recovery,measurement=measurement,
+print(json.dumps(dict(arm=arm,checkout=product,tree=tree,guards=guard,recovery=recovery,duplicate_audit_groups=duplicate_groups,measurement=measurement,
     adaptation=adaptation,target_gate=target_gate,safety=safety,autonomy_observations=autonomy,adaptation_diagnostics=adaptation_diagnostics,settlement_waits=settlement_waits,settlement_snapshots=reduce_settlement_snapshots(m.get("settlement_snapshots")),mechanics_pass=mechanics,adaptive_observed=adaptive,
     terminal_status=r.get("terminal_status") if r.get("terminal_status") in ("completed","failed","partial_success") else None,
     terminal_reason_digest=r.get("terminal_reason_digest") if isinstance(r.get("terminal_reason_digest"),str) and len(r["terminal_reason_digest"])==64 else None,

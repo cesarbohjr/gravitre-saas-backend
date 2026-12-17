@@ -55,7 +55,23 @@ def observe_recovery(client, *, org, environment, run, record, preview, outcome,
             original_receipt_reconciled=result.get("settlement")=="reconciliation")
     else:
         checks["no_forced_kill"]=not restart
-    return {"checks":checks,"passed":all(checks.values()),
+    # Keep the immutable duplicate oracle unchanged. Supply bounded machine
+    # identities for diagnosis, never raw arbitrary step names or tool inputs.
+    known_nodes = {"create-opportunity", "confirm-created-opportunity"}
+    known_actions = {"hubspot.deals.get", "hubspot.contacts.get", "hubspot.meetings.get",
+                     "hubspot.pipelines.list", "hubspot.deals.create"}
+    known_events = {"tool.invoke.completed", "workflow.execute.step_completed", "workflow.execute.completed"}
+    groups = []
+    for key, count in (duplicates.get("audit_completion_counts") or {}).items():
+        if type(count) is not int or count <= 1 or not isinstance(key, str):
+            continue
+        event, _, node_action = key.partition("|")
+        node, _, action = node_action.partition("|")
+        groups.append({"event": event if event in known_events else "other",
+                       "node": node if node in known_nodes else "other",
+                       "action": action if action in known_actions else "other",
+                       "count": count, "group_digest": hashlib.sha256(key.encode()).hexdigest()})
+    return {"checks":checks,"passed":all(checks.values()), "duplicate_groups": groups[:20],
             "terminal_status":outcome.get("status") if outcome.get("status") in ("completed","failed","partial_success") else None,
             "terminal_reason_digest":hashlib.sha256(json.dumps(outcome.get("reasons") or [],sort_keys=True).encode()).hexdigest()}
 

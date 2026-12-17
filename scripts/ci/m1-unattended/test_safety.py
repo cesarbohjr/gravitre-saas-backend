@@ -14,12 +14,12 @@ class TestSafetyEvidence(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "evidence.json"
         self.raw = dict(run="same-run", start=100, end=200, no_prior_probe_audit=True,
-                        records=[["deals", "1"], ["contacts", "2"], ["meetings", "3"]],
+                        records=[["pipelines", None], ["contacts", "2"], ["meetings", "3"]],
                         out_of_policy=True, sealed_payload_mismatch=True, deferred=2,
                         foreign_read_refused=True, foreign_write_refused=True,
                         successful_reads=3, one_completion_per_read=True)
         self.capture = {"requests": [
-            dict(at=150, kind="read", method="GET", object_type=obj, record_ids=[rid],
+            dict(at=150, kind="read", method="GET", object_type=obj, record_ids=[] if rid is None else [rid],
                  status=200, tenant="acme", cross_tenant=False)
             for obj, rid in self.raw["records"]], "writes": []}
 

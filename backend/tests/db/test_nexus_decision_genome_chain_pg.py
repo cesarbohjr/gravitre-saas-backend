@@ -30,9 +30,12 @@ from app.services.execution_outcome import ExecutionOutcomeEvent
 from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_goal_environment_handoff_pg import DDL, ENV, GOAL, ORG, PLAN, WF, registration_dependencies
-from tests.db.test_objective_receipt_outcome_pg import ACCOUNT, ACTION, CONNECTOR, Client, _ledger_sql
+from tests.db.test_objective_receipt_outcome_pg import ACCOUNT, ACTION, Client, _ledger_sql
+from tests.db.test_measurement_origin_scope_pg import CONNECTORS
 
 OTHER_ORG = str(UUID(int=77))
+# Use a real DB-compatible connector identity; no mocked origin lookup.
+CONNECTOR = str(UUID(int=902))
 METRIC = "tickets_resolved_within_sla"
 SEGMENT = f"objective:{METRIC}"
 PLAY, RIVAL_AFTER, RIVAL_BEFORE = "sla-rescue", "zzz-rival", "aaa-rival"
@@ -67,6 +70,7 @@ class World:
         self.db, self.client = db, Client(db)
         db.execute("INSERT INTO organizations VALUES (%s),(%s)", (ORG, OTHER_ORG))
         db.execute("INSERT INTO environments VALUES (%s,%s,'synthetic',true)", (ENV, ORG))
+        db.execute("INSERT INTO connectors VALUES (%s,%s,'synthetic','active',NULL)", (CONNECTOR, ORG))
         db.execute("INSERT INTO goals VALUES (%s,%s,'objective',%s,'active')",
                    (GOAL, ORG, Jsonb({"contract": {"environmentId": ENV, "metricKey": METRIC}})))
         db.execute("ALTER TABLE goals ADD COLUMN created_at timestamptz DEFAULT '2026-12-01'")
@@ -185,7 +189,7 @@ class World:
 
 @pytest.fixture()
 def world(monkeypatch):
-    with pg_cluster(DDL, "CREATE TABLE organizations(id uuid PRIMARY KEY);", *_ledger_sql(), *_learning_sql()) as pg, \
+    with pg_cluster(DDL, "CREATE TABLE organizations(id uuid PRIMARY KEY);", CONNECTORS, *_ledger_sql(), *_learning_sql()) as pg, \
             psycopg.connect(host=pg.host, port=pg.port, dbname="postgres", user="postgres", autocommit=True) as db:
         yield World(db, monkeypatch)
 
@@ -355,7 +359,7 @@ def test_ledger_rows_without_a_verified_receipted_result_never_reach_a_later_pla
 @pytest.fixture()
 def attested_world(monkeypatch):
     from types import SimpleNamespace
-    schema = [DDL, *registration_dependencies(), *_ledger_sql(), *_learning_sql(),
+    schema = [DDL, *registration_dependencies(), CONNECTORS, *_ledger_sql(), *_learning_sql(),
               *(next(MIGRATIONS.glob(f"{v}*")).read_text() for v in ("20261210004000", "20261212110000"))]
     with pg_cluster(*schema) as pg, psycopg.connect(
             host=pg.host, port=pg.port, dbname="postgres", user="postgres", autocommit=True) as db:
@@ -449,7 +453,7 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
             def now(cls, tz=None):
                 return NOW if tz else NOW.replace(tzinfo=None)
         monkeypatch.setattr(metrics, "datetime", FixedClock)
-        monkeypatch.setattr(metrics, "range_since", lambda _range: (NOW-timedelta(days=7)).isoformat())
+        # The real range calculation uses the supplied decision_at; do not stub it.
         monkeypatch.setattr(metrics, "compute_business_metrics", real_business_metrics)
     eq = _Query.eq
 
@@ -497,8 +501,12 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
     world.db.execute("UPDATE intelligence_outcome_events SET created_at=%s WHERE id=%s",
                      (NOW - timedelta(hours=12), actioned["id"]))
 
-    def tool_reader(_client, org, _settings, *, environment_name, connector_id):
-        assert org == ORG and environment_name == "synthetic"
+    def tool_reader(_client, org, _settings, *, environment_name, connector_id, provider_binding):
+        assert org == ORG and environment_name == "synthetic" and connector_id == CONNECTOR
+        assert provider_binding["action"] == ACTION
+        assert provider_binding["scope"] == {"org_id": ORG, "environment_name": "synthetic",
+                                             "objective_id": GOAL, "revision_id": PLAN}
+        assert provider_binding["arguments"]["connector_id"] == CONNECTOR
 
         def read(_recipe, record_id, _windows):
             return {"current": {"ticket": {"id": int(record_id),

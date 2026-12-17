@@ -16,7 +16,7 @@ class Query:
     def limit(self, count): self.rows = self.rows[:count]; return self
     def execute(self): return SimpleNamespace(data=self.rows)
 
-def observed(steps):
+def observed(steps, duplicates=None):
     tables = {
         "workflow_steps": steps,
         "workflow_runs": [{"id":"run","org_id":"org","environment_id":"env","status":"completed","parameters":{"outcome_finalized":True}}],
@@ -26,10 +26,20 @@ def observed(steps):
         "G3-3a_approver_approves_run","G3-3b_approved_run_researches_before_acting")}
     return observe_recovery(SimpleNamespace(table=lambda t: Query(tables[t])), org="org", environment="env",
         run="run",record="record",preview=[{"node_id":"create-opportunity"}],outcome={"engine_finalized":True,"status":"completed"},
-        restart={},duplicates={"duplicate_audit_rows":0,"duplicate_credit_rows":0},arm="approve",stages=stages,
+        restart={},duplicates=duplicates or {"duplicate_audit_rows":0,"duplicate_credit_rows":0},arm="approve",stages=stages,
         separate=True,same_run=True,safety={"unapproved_execution":{"attempted":True,"refused":True,"recorded":True}})
 
 class ObserverTests(unittest.TestCase):
+    def test_duplicate_audit_still_fails_with_only_allowlisted_diagnostics(self):
+        result=observed([row("create-opportunity",3),row("confirm-created-opportunity",4)],
+                        {"duplicate_audit_rows":2,"duplicate_credit_rows":0,
+                         "audit_completion_counts":{"tool.invoke.completed|create-opportunity|hubspot.deals.get":2,
+                                                   "private-event|private-node|private-action":2}})
+        self.assertFalse(result["checks"]["no_duplicate_audit"])
+        self.assertEqual(result["duplicate_groups"][0]["action"],"hubspot.deals.get")
+        self.assertEqual(result["duplicate_groups"][1]["action"],"other")
+        self.assertNotIn("private",repr(result["duplicate_groups"]))
+
     def test_current_runtime_sequence_despite_legacy_zero(self):
         self.assertTrue(observed([row("create-opportunity",3), row("confirm-created-opportunity",4)])["passed"])
     def test_missing_confirm_fails(self):

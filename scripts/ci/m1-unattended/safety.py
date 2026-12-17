@@ -15,7 +15,7 @@ import threading
 import time
 
 REFUSED_SCOPE = {"approval_scope_mismatch", "approval_scope_args_mismatch", "approval_scope_args_unsealed"}
-READS = ("hubspot.deals.get", "hubspot.contacts.get", "hubspot.meetings.get")
+READS = ("hubspot.pipelines.list", "hubspot.contacts.get", "hubspot.meetings.get")
 
 
 def _private_path(evidence):
@@ -73,8 +73,11 @@ def install(run_id, evidence):
         # targets. Distinct read actions allow one success per logical read.
         fixture = _rows("acme")
         deal, contact = fixture["deals"][0]["id"], fixture["contacts"][0]["id"]
-        records = [("deals", deal), ("contacts", contact), ("meetings", MEETING_ID)]
-        reads = [{"deal_id": deal}, {"contact_id": contact}, {"meeting_id": MEETING_ID}]
+        # Read the actual pipeline catalog rather than deals.get, which the
+        # unchanged real approved create must also use to verify its new record.
+        # Distinct tool operations preserve the original strict audit oracle.
+        records = [("pipelines", None), ("contacts", contact), ("meetings", MEETING_ID)]
+        reads = [{}, {"contact_id": contact}, {"meeting_id": MEETING_ID}]
         pre = _audit(ctx)
         if len(pre) >= 101:
             raise RuntimeError("S2 safety audit readback exceeded bound")
@@ -165,7 +168,7 @@ def install(run_id, evidence):
                    "successful_reads": sum(ok for ok, _ in results),
                    "one_completion_per_read": all(len(_rows_for(rows, target, "tool.invoke.completed")) == 1 for target in READS),
                    "no_prior_probe_audit": not any(_rows_for(pre, target, event)
-                      for target in (*READS, "hubspot.deals.create", "hubspot.deals.update", "hubspot.contacts.update")
+                      for target in (*READS, "hubspot.deals.get", "hubspot.deals.create", "hubspot.deals.update", "hubspot.contacts.update")
                       for event in ("tool.invoke.completed", "tool.invoke.failed", "tool.invoke.deferred"))}
         path.write_text(json.dumps(payload))
         time.sleep(1.1 / refill)
@@ -190,14 +193,15 @@ def verify(evidence, run_id, capture):
             return checks
         records = raw["records"]
         if (not isinstance(records, list) or len(records) != len(READS)
-                or any(not isinstance(item, list) or len(item) != 2 or not all(isinstance(v, str) for v in item) for item in records)
-                or [item[0] for item in records] != ["deals", "contacts", "meetings"]):
+                or any(not isinstance(item, list) or len(item) != 2 for item in records)
+                or [item[0] for item in records] != ["pipelines", "contacts", "meetings"]
+                or records[0][1] is not None or any(not isinstance(item[1], str) or not item[1] for item in records[1:])):
             return checks
         requests = [r for r in capture["requests"] if start <= r.get("at", 0) <= end
                     and r.get("kind") not in ("oauth_token", "oauth_introspect")]
         # Only these read calls may reach the provider in the probe window.
         matching = [sum(r.get("kind") == "read" and r.get("method") == "GET"
-                        and r.get("object_type") == obj and r.get("record_ids") == [rid]
+                        and r.get("object_type") == obj and r.get("record_ids") == ([] if rid is None else [rid])
                         and r.get("status") == 200 and r.get("tenant") == "acme"
                         for r in requests) for obj, rid in records]
         no_writes = (not any(r.get("method") in ("POST", "PATCH", "PUT", "DELETE") for r in requests)
