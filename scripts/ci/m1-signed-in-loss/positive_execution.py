@@ -114,16 +114,28 @@ def exercise_positive(*, http, requester, reviewer, client, org, workspace, oid,
              and (writes[0].get("request_body") or {}).get("properties") == props)
     record = str(writes[0]["record_ids"][0])
     required("updated_approved_record", record == expected_record)
-    receipts = client.table("write_invoke_idempotency").select("id,status,connector_id,verified_record_id").eq(
+    receipts = client.table("write_invoke_idempotency").select("id,status,connector_id,verified_record_id,original_args,dispatch_committed_at,dispatch_claim_generation,claim_generation").eq(
         "org_id", org).eq("authority_run_id", rid).execute().data or []
     actioned = [r for r in rows() if r["metadata"].get("verification_state") == "ACTIONED"]
     required("one_receipt_and_action", len(receipts) == len(actioned) == 1)
     action = actioned[0]
     receipt = receipts[0]
     source = action["metadata"].get("governed_receipt") or {}
-    required("receipt_bound_to_created_record", receipt["status"] == "completed" and receipt["verified_record_id"] == record
-             and source.get("receiptId") == receipt["id"] and source.get("source", {}).get("record_id") == record
-             and source.get("source", {}).get("connector_id") == receipt["connector_id"])
+    # This scenario updates an existing record. verified_record_id is reserved
+    # for creates; the immutable dispatch arguments bind update provenance.
+    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, sealed_record_id
+    sealed = receipt.get("original_args") or {}
+    receipt_source = sealed.get(RECEIPT_SOURCE_ARG)
+    required("receipt_bound_to_approved_update", receipt["status"] == "completed"
+             and receipt["verified_record_id"] is None and bool(receipt["dispatch_committed_at"])
+             and receipt["dispatch_claim_generation"] == receipt["claim_generation"]
+             and sealed_record_id(writes[0].get("action") or "hubspot.deals.update", sealed) == record
+             and sealed.get("properties") == props and bool(args.get("connector_id"))
+             and args["connector_id"] == sealed.get("connector_id") == receipt["connector_id"])
+    required("receipt_bound_to_exact_action_source", isinstance(receipt_source, dict)
+             and receipt_source == source.get("source") and source.get("receiptId") == receipt["id"]
+             and receipt_source.get("record_id") == record
+             and receipt_source.get("connector_id") == receipt["connector_id"])
     # The declared external CRM event takes place in the existing confirmed
     # future target window. Do not mutate any product ledger or objective.
     anchor = datetime.fromisoformat(action["created_at"].replace("Z", "+00:00"))
