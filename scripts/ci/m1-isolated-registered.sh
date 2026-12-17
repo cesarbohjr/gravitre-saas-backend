@@ -14,8 +14,8 @@ test "$(git -C "$candidate" rev-parse HEAD^{tree})" = "${M1_TREE:?}"
 boot_sha=$(git -C "$bootstrap" rev-parse HEAD)
 test "$boot_sha" = "$M1_CANDIDATE"
 test "$(git -C "$bootstrap" rev-parse HEAD^{tree})" = "$M1_TREE"
-test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = f30415a27aabe975b55d6dfaf4029280b4283d3b
-test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = f30415a27aabe975b55d6dfaf4029280b4283d3b
+test "$(git -C "$bootstrap" rev-parse HEAD:supabase/migrations)" = a524033704473623881706420aa8aa1723627485
+test "$(git -C "$candidate" rev-parse HEAD:supabase/migrations)" = a524033704473623881706420aa8aa1723627485
 
 scratch=$(mktemp -d /tmp/m1-signed-in.XXXXXX)
 state="$scratch/bootstrap-state"
@@ -48,7 +48,7 @@ import sys
 candidate, local = map(Path, sys.argv[1:])
 expected = {p.name: p.read_bytes() for p in candidate.glob("*.sql")}
 actual = {p.name: p.read_bytes() for p in local.glob("*.sql")}
-if actual != expected or len(expected) != 357:
+if actual != expected or len(expected) != 359:
     raise SystemExit("Exact S1 disposable migration inventory or bytes mismatch")
 PY_SCHEMA
 docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on supabase_db_stack \
