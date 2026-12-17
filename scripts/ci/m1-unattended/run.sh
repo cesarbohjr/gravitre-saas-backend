@@ -248,7 +248,7 @@ start=$(denied_count)
 after_seed_dns=$(dns_count)
 phase=run_driver
 arm="${UNATTENDED_ARM:?}"
-[[ "$arm" == approve || "$arm" == crash ]]
+[[ "$arm" == approve || "$arm" == crash || "$arm" == reject ]]
 status=0
 (
     cd "$scratch/src/backend"

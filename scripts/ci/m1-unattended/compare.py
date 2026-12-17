@@ -1,4 +1,4 @@
-"""Compare four registered disposable journeys without claiming M1 certification."""
+"""Compare four registered disposable journeys plus explicit rejection without claiming M1 certification."""
 import hashlib
 import json
 import sys
@@ -58,9 +58,18 @@ s1_checks = {
     "isolated_no_egress": all(type(v.get("denied_egress_attempts")) is int
                              and v["denied_egress_attempts"] == 0 for v in s1),
 }
+reject_name = "m1-unattended-reject"
+reject = read(reject_name)
+reject_checks = {
+    "pin_exact": reject.get("checkout") == commit and reject.get("tree") == tree,
+    "migration_inventory_exact": migration_matches(reject_name),
+    "distinct_arm": reject.get("arm") == "reject",
+    "zero_write_receipt_credit_rejection": reject.get("rejection_pass") is True,
+}
 same_pin = all(checks.values()) and all(s1_checks.values())
 print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.values()),
     s1_checks=s1_checks, registered_journeys_same_pin=same_pin,
+    rejection_checks=reject_checks, registered_rejection_same_pin=all(reject_checks.values()),
     distinct_disposable_stacks=True, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if same_pin else 1)
+sys.exit(0 if same_pin and all(reject_checks.values()) else 1)

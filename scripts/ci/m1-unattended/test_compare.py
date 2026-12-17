@@ -12,7 +12,7 @@ COMMIT, TREE, MIGRATION = "a"*40, "b"*40, "c"*40
 INVENTORY = b"candidate inventory\n"
 HASH = hashlib.sha256(INVENTORY).hexdigest()
 NAMES = ("m1-unattended-approve", "m1-unattended-crash",
-         "m1-signed-in-clean", "m1-signed-in-restart_reinstall")
+         "m1-signed-in-clean", "m1-signed-in-restart_reinstall", "m1-unattended-reject")
 
 
 class PairTests(unittest.TestCase):
@@ -22,7 +22,9 @@ class PairTests(unittest.TestCase):
             directory.mkdir()
             (directory / "migration-tree.txt").write_text(f"040000 tree {MIGRATION}\tsupabase/migrations\n")
             (directory / "migration-inventory.txt").write_bytes(INVENTORY)
-            if name.startswith("m1-unattended-"):
+            if name == "m1-unattended-reject":
+                result = dict(checkout=COMMIT, tree=TREE, arm="reject", rejection_pass=True)
+            elif name.startswith("m1-unattended-"):
                 result = dict(checkout=COMMIT, tree=TREE, arm=name.removeprefix("m1-unattended-"),
                               mechanics_pass=True, adaptive_observed=True, terminal_status="completed",
                               terminal_reason_digest="d"*64)
@@ -46,6 +48,7 @@ class PairTests(unittest.TestCase):
         code, result = self.run_case()
         self.assertEqual(code, 0)
         self.assertTrue(result["registered_journeys_same_pin"])
+        self.assertTrue(result["registered_rejection_same_pin"])
         for field in ("same_engine_certified", "gate3_certified", "m1_certified"):
             self.assertFalse(result[field])
 
@@ -55,7 +58,7 @@ class PairTests(unittest.TestCase):
                 with self.subTest(name=name, file=file):
                     code, result = self.run_case(lambda root: (root / name / file).unlink())
                     self.assertEqual(code, 1)
-                    self.assertFalse(result["registered_journeys_same_pin"])
+                    self.assertFalse(result["registered_rejection_same_pin" if name == NAMES[-1] else "registered_journeys_same_pin"])
 
     def test_wrong_sha_tree_or_measurement_fails(self):
         for name, field, value in ((NAMES[0], "checkout", "e"*40), (NAMES[1], "tree", "e"*40),
@@ -75,3 +78,14 @@ class PairTests(unittest.TestCase):
         code, result = self.run_case(lambda root: (root / NAMES[2] / "migration-inventory.txt").write_bytes(b"other"))
         self.assertEqual(code, 1)
         self.assertFalse(result["s1_checks"]["both_migration_inventories_exact"])
+
+    def test_rejected_arm_must_not_report_unverified_zero_credit(self):
+        def mutate(root):
+            path = root / NAMES[-1] / "result.json"
+            result = json.loads(path.read_text())
+            result["rejection_pass"] = False
+            path.write_text(json.dumps(result))
+        code, result = self.run_case(mutate)
+        self.assertEqual(code, 1)
+        self.assertTrue(result["registered_journeys_same_pin"])
+        self.assertFalse(result["registered_rejection_same_pin"])

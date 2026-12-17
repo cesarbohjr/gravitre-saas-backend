@@ -1,4 +1,4 @@
-"""Prepare the immutable CRM fixture for single-objective positive recovery.
+"""Prepare the immutable CRM fixture for single-objective positive recovery and explicit rejection.
 No application module is rewritten; the child receives the signed-in workspace.
 """
 from pathlib import Path
@@ -62,9 +62,9 @@ s=change_once(s,'    review_trace = install_fixture_review_entry(api, config, ba
 
 # Extend the existing bounded disposable staging carrier to the crash arm.
 s = change_once(s, 'and CASE == "P" and P_ARM == "approve" and STAND_IN is not None',
-                'and CASE == "P" and P_ARM in {"approve", "crash"} and STAND_IN is not None')
+                'and CASE == "P" and P_ARM in {"approve", "crash", "reject"} and STAND_IN is not None')
 s = change_once(s, 'if CASE != "P" or P_ARM != "approve" or STAND_IN is None:',
-                'if CASE != "P" or P_ARM not in {"approve", "crash"} or STAND_IN is None:')
+                'if CASE != "P" or P_ARM not in {"approve", "crash", "reject"} or STAND_IN is None:')
 s = change_once(s, '        r = http.put(f"/api/plays/{key}/installation", headers=requester,',
 '''        from verified_play_installation import allow_action_mode
         binding_response = http.get(f"/api/plays/{key}/workflow-bindings", headers=requester)
@@ -153,16 +153,34 @@ s = change_once(s, '    P_RESULT["pass"] = bool(local_pass)', '''    if P_ARM in
     P_RESULT["pass"] = bool(local_pass)''')
 # No grade is inferred from a successful write: check the original receipt and recovery audit.
 s = change_once(s, '    P_RESULT["pass"] = bool(local_pass)', '''    from m1_unattended_observe import observe_recovery
-    P_RESULT["recovery"] = observe_recovery(_svc(), org=requester_org,
-        environment=qualification_environment_id, run=gate_run["id"], record=rid,
-        preview=shown, outcome=_final_outcome(gate_run["id"]), restart=RESTART,
-        duplicates=_restart_duplicates(gate_run["id"], OBJECTIVE["submitted_at"]), arm=P_ARM,
-        stages=steps, separate=requester_id != approver_id, same_run=run_id == gate_run["id"],
-        safety=SAFETY_EXTRA)
+    if P_ARM != "reject":
+        P_RESULT["recovery"] = observe_recovery(_svc(), org=requester_org,
+            environment=qualification_environment_id, run=gate_run["id"], record=rid,
+            preview=shown, outcome=_final_outcome(gate_run["id"]), restart=RESTART,
+            duplicates=_restart_duplicates(gate_run["id"], OBJECTIVE["submitted_at"]), arm=P_ARM,
+            stages=steps, separate=requester_id != approver_id, same_run=run_id == gate_run["id"],
+            safety=SAFETY_EXTRA)
     P_RESULT["pass"] = bool(local_pass)''')
 # Keep the real initial approval and recovery observations; export the later observations separately.
 s = change_once(s, '    finish("Case P disposable signed-in arm", 0 if local_pass else 2)',
                 '    finish("Case P disposable signed-in arm", 0 if local_pass else 2)')
+s = change_once(s, '    finish("Case P disposable signed-in arm", 0 if local_pass else 2)', '''    if P_ARM == "reject":
+        final = state.snapshot()
+        P_RESULT["rejection_checks"] = {
+            "original_run_rejected": run_id == gate_run["id"] and P_RESULT["terminal_rejection"],
+            "separate_approver": requester_id != approver_id,
+            "initial_sequence": all(steps.get(k, {}).get("status") == "done" for k in (
+                "G3-1_submit_objective", "G3-2_plan_request_approval", "G3-3a_approver_approves_run",
+                "G3-3b_approved_run_researches_before_acting")),
+            "submitter_refused": all((SAFETY_EXTRA.get("unapproved_execution") or {}).get(k) is True
+                for k in ("attempted", "refused", "recorded")),
+            "no_receipt_after_replay": not _receipts(gate_run["id"]),
+            "no_mutation_after_replay": not any(w.get("at", 0) >= OBJECTIVE["submitted_at"] for w in final["writes"]),
+        }
+        local_pass = bool(local_pass) and all(P_RESULT["rejection_checks"].values()) and (
+            isinstance(P_RESULT["measurement"], dict) and P_RESULT["measurement"].get("passed") is True)
+        P_RESULT["pass"] = bool(local_pass)
+    finish("Case P disposable signed-in arm", 0 if local_pass else 2)''')
 m = adapt_model(model.read_bytes(), "f08f760d66cbff077b2c3355d9a31e53828973ead9720222bd32239c8ac28091")
 c = child.read_text()
 c = change_once(c, 'def decide(run_id: str, bearer: str, org_id: str) -> None:',
@@ -223,7 +241,7 @@ q = change_once(q, '    early = rows()', '    early = rows()\n    early_plan = p
 q = change_once(q, '    due = rows()', '    due = rows()\n    successor = plan_state(client, org_id, objective_id)')
 q = change_once(q, '    replay = rows()', '    replay = rows()\n    repeated = plan_state(client, org_id, objective_id)')
 q = change_once(q, '    return {"result": "measured", **checks, "passed": all(checks.values())}',
-'''    adaptation = exercise_adaptation(client, org=org_id, objective=objective_id, run=run_id,
+'''    adaptation = {} if rejected else exercise_adaptation(client, org=org_id, objective=objective_id, run=run_id,
         record=record_id, original=before, early_plan=early_plan, confirmed=successor,
         confirmed_replay=repeated, verified=successes, rows=rows, fixture_state=fixture_state,
         tick=tick, anchor=anchor, ticks=ticks)

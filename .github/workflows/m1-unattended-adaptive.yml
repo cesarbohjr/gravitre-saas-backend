@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [approve, crash]
+        arm: [approve, crash, reject]
     env:
       UNATTENDED_ARM: ${{ matrix.arm }}
       M1_CANDIDATE: ${{ github.sha }}
@@ -56,6 +56,7 @@ jobs:
           set-host: true
       - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_observe.py'
       - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_safety.py'
+      - run: python -m unittest discover -s scripts/ci/m1-unattended -p 'test_reject.py'
       - run: bash scripts/ci/m1-unattended/run.sh
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
