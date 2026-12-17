@@ -413,6 +413,59 @@ def test_real_attestation_measurement_exact_credit_and_later_plan(attested_world
     assert world.plan(org=OTHER_ORG, rivals=(RIVAL_BEFORE,))[:2] == ([RIVAL_BEFORE, PLAY], False)
 
 
+def _assert_matched_fifth_vote(*, before_evidence, after_evidence, before_votes, after_votes,
+                               fifth_vote, contract, saved_plan, decision_at):
+    """Read-only matched control: remove only the new verified receipt from the planner input.
+
+    This synthetic SQL qualification does not establish live model value or a signed-in revenue
+    result. Both arms invoke the canonical planner with identical resources, scope and clock;
+    the control uses the actual four-vote snapshot taken before the scheduler measured the fifth.
+    """
+    floor = MIN_SAMPLES_FOR_UCB
+    assert set(before_evidence) == set(after_evidence) == {PLAY, RIVAL_BEFORE}
+    assert before_evidence[RIVAL_BEFORE] == after_evidence[RIVAL_BEFORE]
+    old, new = before_evidence[PLAY], after_evidence[PLAY]
+    assert type(old["decidedSamples"]) is type(new["decidedSamples"]) is int
+    assert (old["decidedSamples"], new["decidedSamples"]) == (floor - 1, floor)
+    assert old["winRate"] == new["winRate"] == 1.0
+    # The synthetic ledger does not admit staging-only shadow candidates. Every other
+    # evidence field, including strategy and metric segment, must be exactly unchanged.
+    assert {k: v for k, v in old.items() if k != "decidedSamples"} == {
+        k: v for k, v in new.items() if k != "decidedSamples"}
+
+    def by_receipt(rows):
+        identities = {row["metadata"]["governed_receipt_id"]: row for row in rows}
+        assert len(identities) == len(rows)
+        assert len({row["metadata"]["verified_result_id"] for row in rows}) == len(rows)
+        assert all(row["outcome_polarity"] == "win" for row in rows)
+        return identities
+
+    before, after = by_receipt(before_votes), by_receipt(after_votes)
+    receipt = fifth_vote["metadata"]["governed_receipt_id"]
+    assert len(before) == floor - 1 and len(after) == floor
+    assert set(after) - set(before) == {receipt} and receipt not in before
+    assert after[receipt] == fifth_vote
+    assert {key: after[key] for key in before} == before
+
+    resources = [_resource(RIVAL_BEFORE), _resource(PLAY)]
+    assert all(r["status"] == "ready" and r["movesPrimary"] is True for r in resources)
+    control = composer.recommend_plan(contract, resources, evidence=before_evidence)
+    actual = composer.recommend_plan(contract, resources, evidence=after_evidence)
+    assert [step["playKey"] for step in control["steps"]] == [RIVAL_BEFORE, PLAY]
+    assert [step["playKey"] for step in actual["steps"]] == [PLAY, RIVAL_BEFORE]
+    assert control["strategySelection"]["evidenceUsed"] is False
+    assert actual["strategySelection"]["evidenceUsed"] is True
+
+    def bindings(plan):
+        return {s["playKey"]: {k: v for k, v in s.items() if k != "strategyEvidence"}
+                for s in plan["steps"]}
+    assert bindings(control) == bindings(actual)
+    assert saved_plan["proposed_steps"] == actual["steps"]
+    assert saved_plan["estimated_impact"]["strategySelection"] == {
+        **actual["strategySelection"], "decisionAt": decision_at.isoformat()}
+    assert saved_plan["estimated_impact"]["strategyComparison"] == actual["strategyComparison"]
+
+
 @requires_pg
 @pytest.mark.parametrize("below_target", [False, True], ids=["verified_rank", "fresh_shortfall"])
 def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_world, monkeypatch, below_target):
@@ -496,8 +549,19 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
     else:
         for i in range(MIN_SAMPLES_FOR_UCB - 1):
             assert world.measure(world.act(i, attest=True)).verified > 0
+        before_votes = world.ledger()
+        before_contract = composer.load_objective(world.client, ORG, GOAL)["success_metrics"]["contract"]
+        before_evidence = composer.strategy_evidence(
+            ORG, METRIC, [RIVAL_BEFORE, PLAY], environment_name="synthetic",
+            environment_id=ENV, decision_at=NOW)
+        assert len(before_votes) == MIN_SAMPLES_FOR_UCB - 1
+        assert world.plan(rivals=(RIVAL_BEFORE,))[:2] == ([RIVAL_BEFORE, PLAY], False)
     prior_credit = world.credit()["attributedToObjective"].get(METRIC, 0)
     actioned = world.act(151, attest=True)
+    if not below_target:
+        # Dispatch alone must not alter the matched cohort or order.
+        assert {r["id"]: r for r in world.ledger()} == {r["id"]: r for r in before_votes}
+        assert world.plan(rivals=(RIVAL_BEFORE,))[:2] == ([RIVAL_BEFORE, PLAY], False)
     world.db.execute("UPDATE intelligence_outcome_events SET created_at=%s WHERE id=%s",
                      (NOW - timedelta(hours=12), actioned["id"]))
 
@@ -561,8 +625,18 @@ def test_scheduled_tick_measures_then_persists_one_scoped_revision(attested_worl
     [vote] = [r for r in world.ledger() if r["metadata"].get("verified_result_id") == str(verified["id"])]
     assert actioned["recommendation_id"] == verified["recommendation_id"] == vote["metadata"]["verified_recommendation_id"] == "rec-151"
     assert vote["metadata"]["governed_receipt_id"] == _ids(151)[1]
-    assert len(world.ledger()) == MIN_SAMPLES_FOR_UCB
+    after_votes = world.ledger()
+    assert len(after_votes) == MIN_SAMPLES_FOR_UCB
     assert world.credit()["attributedToObjective"][METRIC] == prior_credit + 1
+    after_contract = composer.load_objective(world.client, ORG, GOAL)["success_metrics"]["contract"]
+    assert after_contract == before_contract
+    after_evidence = composer.strategy_evidence(
+        ORG, METRIC, [RIVAL_BEFORE, PLAY], environment_name="synthetic",
+        environment_id=ENV, decision_at=NOW)
+    _assert_matched_fifth_vote(
+        before_evidence=before_evidence, after_evidence=after_evidence,
+        before_votes=before_votes, after_votes=after_votes, fifth_vote=vote,
+        contract=after_contract, saved_plan=plan, decision_at=NOW)
     asyncio.run(scheduler._run_promotion_eval(settings))
     assert world.credit()["attributedToObjective"][METRIC] == prior_credit + 1
     assert composer.load_objective(world.client, ORG, GOAL)["plan"]["id"] == plan["id"]
