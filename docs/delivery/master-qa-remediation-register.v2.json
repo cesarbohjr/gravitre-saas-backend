@@ -4848,7 +4848,7 @@
       "root_cause": "UNVERIFIED",
       "remediation": "Prove schema/read consumer parity before changing intentional mirrors",
       "dependencies": [],
-      "regression_candidate": null,
+      "regression_candidate": "backend/tests/master_qa/test_dec019_terminal_writer_mirror_contract.py",
       "regression_state": "NOT_YET_IMPLEMENTED",
       "implementation_state": "PARTIAL_ENGINEERING_TESTED_NOT_CLOSED",
       "implemented_commit": null,

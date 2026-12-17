@@ -48,6 +48,7 @@ def evaluate(root: Path = ROOT, *, original: dict | None = None,
     if register.get("baseline_source_sha") != original.get("source_main_sha"):
         errors.append("audit source snapshot mismatch")
 
+    regression_presence: dict[str, bool] = {}
     for row in rows:
         fid = str(row.get("finding_id"))
         prefix = fid + ": "
@@ -69,6 +70,16 @@ def evaluate(root: Path = ROOT, *, original: dict | None = None,
         elif not (root / path).is_file():
             # Missing real code is an audit defect, not a legitimate PASS.
             errors.append(prefix + "source probe missing: " + path)
+        candidate = row.get("regression_candidate")
+        candidate_present = False
+        if candidate is not None:
+            if (not isinstance(candidate, str) or not candidate
+                    or Path(candidate).is_absolute() or ".." in Path(candidate).parts
+                    or not (root / candidate).resolve().is_relative_to(root.resolve())):
+                errors.append(prefix + "invalid regression candidate path")
+            else:
+                candidate_present = (root / candidate).is_file()
+        regression_presence[fid] = candidate_present
         evidence = row.get("evidence") or {}
         claimed_pass = row.get("synthetic_status") in PASS_STATUSES or row.get("live_status") in PASS_STATUSES
         claimed_pass = claimed_pass or bool(row.get("fix_verified"))
@@ -76,8 +87,8 @@ def evaluate(root: Path = ROOT, *, original: dict | None = None,
             commit = row.get("implemented_commit")
             if not isinstance(commit, str) or not SHA.fullmatch(commit):
                 errors.append(prefix + "PASS without exact implementing SHA")
-            if not row.get("regression_candidate"):
-                errors.append(prefix + "PASS without executable regression")
+            if not candidate_present:
+                errors.append(prefix + "PASS without existing executable regression candidate")
             if not row.get("negative_test_verified") or not row.get("downstream_effect_verified"):
                 errors.append(prefix + "PASS without negative and downstream-effect proof")
             if not row.get("source_to_runtime_trace"):
@@ -122,10 +133,7 @@ def evaluate(root: Path = ROOT, *, original: dict | None = None,
                 "source_probe_path": row["source_probe"]["path"],
                 "source_probe_present": (root / row["source_probe"]["path"]).is_file(),
                 "regression_candidate": row.get("regression_candidate"),
-                "regression_candidate_present": bool(
-                    row.get("regression_candidate") and
-                    (root / row["regression_candidate"]).is_file()
-                ),
+                "regression_candidate_present": regression_presence[row["finding_id"]],
                 "implemented_commit": row.get("implemented_commit"),
                 "implementation_state": row.get("implementation_state"),
                 "synthetic_status": row.get("synthetic_status"),
@@ -142,8 +150,16 @@ def evaluate(root: Path = ROOT, *, original: dict | None = None,
         "closure_count": sum(bool(r.get("fix_verified")) for r in rows),
         "blocked_p0": sum(r["severity"] == "P0" and not r.get("fix_verified") for r in rows),
         "missing_regression_candidates": [
-            r["finding_id"] for r in rows if not r.get("regression_candidate")
+            r["finding_id"] for r in rows if not regression_presence[r["finding_id"]]
         ],
+        "unmapped_regression_candidates": [
+            r["finding_id"] for r in rows if r.get("regression_candidate") is None
+        ],
+        "dangling_regression_candidates": [
+            r["finding_id"] for r in rows if r.get("regression_candidate") is not None
+            and not regression_presence[r["finding_id"]]
+        ],
+        "regression_candidate_file_count": sum(regression_presence.values()),
         "release_authorized": bool(register.get("global_release_authorized")),
         "note": "Source-level ledger validation only; no production deployment, telemetry or provider readback inferred.",
     }

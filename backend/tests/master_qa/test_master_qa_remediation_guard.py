@@ -93,3 +93,35 @@ def test_p0_release_cannot_be_green_with_unresolved_finding(data):
     ledger["global_release_authorized"] = True
     with pytest.raises(RemediationError, match="global release authorized with unresolved P0"):
         evaluate(ROOT, original=original, register=ledger)
+
+
+def test_missing_regression_file_is_reported_and_cannot_claim_pass(data):
+    original, ledger = data
+    r = ledger["records"][0]
+    fid = r["finding_id"]
+    r["regression_candidate"] = "backend/tests/missing_regression_test.py"
+    result = evaluate(ROOT, original=original, register=ledger)
+    assert fid in result["missing_regression_candidates"]
+    assert fid in result["dangling_regression_candidates"]
+    assert fid not in result["unmapped_regression_candidates"]
+    r["fix_verified"] = True
+    with pytest.raises(RemediationError, match="PASS without existing executable regression candidate"):
+        evaluate(ROOT, original=original, register=ledger)
+
+
+@pytest.mark.parametrize("candidate", ["/etc/passwd", "../outside.py", "", 123])
+def test_invalid_regression_path_is_rejected_even_without_a_pass(data, candidate):
+    original, ledger = data
+    ledger["records"][0]["regression_candidate"] = candidate
+    with pytest.raises(RemediationError, match="invalid regression candidate path"):
+        evaluate(ROOT, original=original, register=ledger)
+
+
+def test_regression_file_presence_is_not_test_execution_or_closure(data):
+    original, ledger = data
+    r = ledger["records"][0]
+    r["regression_candidate"] = str(Path(__file__).relative_to(ROOT))
+    outcome = evaluate(ROOT, original=original, register=ledger)
+    assert r["finding_id"] not in outcome["missing_regression_candidates"]
+    assert outcome["regression_candidate_file_count"] + len(outcome["missing_regression_candidates"]) == 43
+    assert outcome["closure_count"] == 0
