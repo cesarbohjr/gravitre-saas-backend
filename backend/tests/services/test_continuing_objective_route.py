@@ -189,3 +189,35 @@ async def test_unattended_member_input_play_does_not_prevent_other_play_approval
                                             initial_continuation_revision="rev-1")
     assert result["started"] == []
     assert [r["state"] for r in result["steps"]] == ["needs_member_input", "existing_execution"]
+
+
+def test_research_enabled_unattended_intake_cannot_read_before_workflow_approval(monkeypatch):
+    from app.services import objective_qualification_scope as qualification, objective_public_research as external
+
+    planner = Mock(return_value={"contract": {"statement": "Increase sales next month"}, "plan": {"steps":[]}})
+    context = Mock()
+    market = Mock()
+    monkeypatch.setattr(composer, "plan_objective", planner)
+    monkeypatch.setattr(qualification, "planning_read_context", context)
+    monkeypatch.setattr(external, "observe_market_context", market)
+    body = goals.ObjectiveRequest(statement="Increase sales next month", continuation="unattended")
+    goals._objective_brief(body, object(), "org", "staging", SimpleNamespace(),
+                           requester_id="requester", research_actor_id="requester", market_reader=Mock())
+    assert planner.call_args.kwargs["planning_context"] is None
+    assert "research_actor_id" not in planner.call_args.kwargs
+    context.assert_not_called()
+    market.assert_not_called()
+
+
+def test_explicit_draft_research_keeps_separate_scoped_reader(monkeypatch):
+    from app.services import objective_qualification_scope as qualification
+
+    planner = Mock(return_value={"contract": {"statement": "Increase sales next month"}, "plan": {"steps":[]}})
+    context = object()
+    monkeypatch.setattr(composer, "plan_objective", planner)
+    monkeypatch.setattr(qualification, "planning_read_context", Mock(return_value=context))
+    body = goals.ObjectiveRequest(statement="Increase sales next month")
+    goals._objective_brief(body, object(), "org", "staging", SimpleNamespace(),
+                           requester_id="requester", research_actor_id="requester")
+    assert planner.call_args.kwargs["research_actor_id"] == "requester"
+    assert planner.call_args.kwargs["planning_context"] is context

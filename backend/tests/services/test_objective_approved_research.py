@@ -7,6 +7,7 @@ import pytest
 from app.services import objective_approved_research as research
 from app.services import objective_capability_composer as composer
 from app.services import objective_public_research as market
+from app.services import objective_governed_research as governed
 from app.workflows import audit
 
 
@@ -52,6 +53,8 @@ def approval_world(monkeypatch):
                 "definitionConfirmedBy": "auto", "consentedAt": "2026-12-10T00:00:00+00:00",
             }}}
     rows = {
+        "organization_members": [{"org_id": ORG, "user_id": REVIEWER, "role": "admin"}],
+        "organizations": [{"id": ORG, "settings": {}}],
         "environments": [{"id": WORKSPACE, "org_id": ORG, "name": "staging", "is_active": True}],
         "workflow_runs": [{"id": RUN, "org_id": ORG, "environment": "staging", "environment_id": WORKSPACE,
                            "status": "running", "approval_status": "approved", "run_type": "execute",
@@ -72,7 +75,7 @@ def approval_world(monkeypatch):
         "plan": {"sourceGrounding": {"status": "ok"}}, "findingRecommendations": [{"findingKey": "supported-source"}],
     })
     monkeypatch.setattr(market, "observe_market_context", lambda *_: {"sourceOfRecord": False})
-    monkeypatch.setattr(audit, "write_audit_event", lambda *args: events.append(args))
+    monkeypatch.setattr(audit, "write_audit_event", lambda *args, delivery_id: events.append(args) or bool(UUID(delivery_id)))
     return client, rows, goal, calls, events
 
 
@@ -98,3 +101,116 @@ def test_unproved_approval_or_scope_never_reads(approval_world, table, field, va
     rows[table][0][field] = value
     assert research.observe_approved_goal_research(client, object(), ORG, "staging", RUN, REVIEWER, object()) is None
     assert calls == events == []
+
+
+def _source_settings():
+    return SimpleNamespace(app_env="test", supabase_url="http://127.0.0.1:54321",
+                           objective_source_research_qualification_enabled=True,
+                           objective_source_research_org_id=ORG, objective_source_research_environment_id=WORKSPACE)
+
+
+def _revenue_goal(goal):
+    goal["success_metrics"]["contract"].update({
+        "statement": "Increase sales next month", "metricKey": "won_revenue",
+        "sourceSystem": "hubspot", "verificationRecipe": "crm-deal-progress",
+        "target": {"value": None, "window": {"kind": "dated", "timezone": "UTC", "start": "2027-01-01", "end": "2027-01-31"}},
+    })
+
+
+def test_source_research_is_post_approval_and_independent_of_market_fixture(approval_world, monkeypatch):
+    client, _, goal, calls, events = approval_world
+    _revenue_goal(goal)
+    before = deepcopy(goal)
+    source_calls = []
+    monkeypatch.setattr(research, "planning_read_context", lambda *_: None)
+
+    def read(client_arg, org, contract, env, settings, actor, *, now, authorization_check):
+        assert client_arg is client and org == ORG and env == "staging" and actor == REQUESTER
+        assert contract == before["success_metrics"]["contract"] and authorization_check()
+        source_calls.append(contract)
+        return {"status": "proposal", "sourceSystem": "hubspot", "environmentId": WORKSPACE,
+                "evidenceFingerprint": "fixture", "target": {"value": "100"},
+                "requiresConfirmation": True, "executionAuthorized": False}
+
+    monkeypatch.setattr(governed, "research_objective", read)
+    evidence = research.observe_approved_goal_research(client, _source_settings(), ORG, "staging", RUN, REVIEWER, None)
+    assert len(source_calls) == 1 and calls == []
+    assert evidence["targetResearch"]["evidenceFingerprint"] == "fixture"
+    assert evidence["targetResearch"]["requiresConfirmation"] is True
+    assert evidence["targetResearch"]["executionAuthorized"] is False
+    assert evidence["targetProposal"] is None and evidence["marketResearch"]["status"] == "not_run"
+    assert goal == before and events[0][-1] == evidence
+
+
+@pytest.mark.parametrize("change", ["review_revoked", "reviewer_demoted", "role_removed", "run_cancelled",
+                                    "revision_changed", "contract_changed", "scope_changed", "link_removed"])
+def test_source_research_drops_evidence_if_run_fence_changes_mid_read(approval_world, monkeypatch, change):
+    client, rows, goal, calls, events = approval_world
+    _revenue_goal(goal)
+    source_calls = []
+
+    def read(*args, authorization_check, **kwargs):
+        assert authorization_check()
+        source_calls.append(True)
+        if change == "review_revoked":
+            rows["run_approvals"][0]["status"] = "rejected"
+        elif change == "reviewer_demoted":
+            rows["organization_members"][0]["role"] = "viewer"
+        elif change == "role_removed":
+            rows["organization_members"].clear()
+        elif change == "run_cancelled":
+            rows["workflow_runs"][0]["status"] = "cancelled"
+        elif change == "revision_changed":
+            goal["plan"]["id"] = ORG
+        elif change == "contract_changed":
+            goal["success_metrics"]["contract"]["target"]["value"] = 10
+        elif change == "scope_changed":
+            rows["environments"][0]["is_active"] = False
+        else:
+            rows["play_runs"][0]["workflow_run_ids"] = []
+        assert not authorization_check()
+        return {"status": "unknown", "reason": "research_scope_changed",
+                "requiresConfirmation": True, "executionAuthorized": False}
+
+    monkeypatch.setattr(governed, "research_objective", read)
+    assert research.observe_approved_goal_research(client, _source_settings(), ORG, "staging", RUN, REVIEWER, None) is None
+    assert source_calls == [True] and calls == events == []
+
+
+@pytest.mark.parametrize("disabled", ["flag", "workspace", "org", "endpoint", "role", "approved", "target"])
+def test_unqualified_source_never_reads(approval_world, monkeypatch, disabled):
+    client, rows, goal, calls, events = approval_world
+    _revenue_goal(goal)
+    settings = _source_settings()
+    if disabled == "flag":
+        settings.objective_source_research_qualification_enabled = False
+    elif disabled == "workspace":
+        settings.objective_source_research_environment_id = ORG
+    elif disabled == "org":
+        settings.objective_source_research_org_id = WORKSPACE
+    elif disabled == "endpoint":
+        settings.supabase_url = "https://external.invalid"
+    elif disabled == "role":
+        rows["organization_members"][0]["role"] = "viewer"
+    elif disabled == "approved":
+        rows["workflow_runs"][0]["status"] = "pending_approval"
+    else:
+        goal["success_metrics"]["contract"]["target"]["value"] = 10
+
+    monkeypatch.setattr(governed, "research_objective", lambda *a, **k: pytest.fail("unqualified provider read"))
+    assert research.observe_approved_goal_research(client, settings, ORG, "staging", RUN, REVIEWER, None) is None
+    assert calls == events == []
+
+
+def test_unknown_source_and_audit_failure_never_become_target_confirmation(approval_world, monkeypatch):
+    client, _, goal, calls, events = approval_world
+    _revenue_goal(goal)
+    before = deepcopy(goal)
+    unknown = {"status": "unknown", "reason": "incomplete_source", "requiresConfirmation": True,
+               "executionAuthorized": False}
+    monkeypatch.setattr(governed, "research_objective", lambda *a, **k: unknown)
+    evidence = research.observe_approved_goal_research(client, _source_settings(), ORG, "staging", RUN, REVIEWER, None)
+    assert evidence["targetResearch"] == unknown and "target" not in evidence["targetResearch"]
+    monkeypatch.setattr(audit, "write_audit_event", lambda *a, **k: False)
+    assert research.observe_approved_goal_research(client, _source_settings(), ORG, "staging", RUN, REVIEWER, None) is None
+    assert goal == before and not calls

@@ -493,6 +493,11 @@ def _objective_brief(body: ObjectiveRequest, client: Any, org_id: str, environme
     # provider. Explicit research previews still use the disposable profile.
     if body.continuation is None:
         planning_context = planning_read_context(client, org_id, environment_name, settings, requester_id)
+    else:
+        # A research capability flag is not approval to read a provider.
+        # The unattended route starts from the catalog and stored scope;
+        # source research can only run in its approved workflow.
+        research_actor_id = None
 
     brief = plan_objective(
         client,

@@ -19,7 +19,7 @@ CONTRACT = {"metricKey": "won_revenue", "unit": "currency", "direction": "increa
 
 
 class AdapterTests(unittest.TestCase):
-    def run_probe(self, *, read_failure=False, role_revoked=False, wrong_account=False, truncated=False, capped=False, defect=None, seconds_per_read=0, cohort_size=2):
+    def run_probe(self, *, read_failure=False, role_revoked=False, wrong_account=False, truncated=False, capped=False, defect=None, seconds_per_read=0, cohort_size=2, approval_lost=False):
         settings = NS(app_env="test", supabase_url="http://127.0.0.1:54321",
                       objective_source_research_qualification_enabled=True,
                       objective_source_research_org_id=ORG, objective_source_research_environment_id=WORKSPACE)
@@ -104,7 +104,8 @@ class AdapterTests(unittest.TestCase):
                 read_params=lambda recipe, rid, windows, baseline: {"deal_id": rid, "include_evidence": True})
         with patch.dict(sys.modules, modules), patch("app.services.objective_governed_research.monotonic", side_effect=lambda: clock[0]):
             result = research_objective(client, ORG, CONTRACT, "synthetic", settings, ACTOR,
-                                        now=datetime(2026, 12, 16, tzinfo=timezone.utc))
+                                        now=datetime(2026, 12, 16, tzinfo=timezone.utc),
+                                        authorization_check=lambda: not approval_lost or not calls)
         return result, calls
 
     def test_reads_only_canonical_list_and_get(self):
@@ -112,6 +113,13 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(result["status"], "proposal")
         self.assertFalse(result["executionAuthorized"])
         self.assertEqual(calls, ["hubspot.deals.list", "hubspot.deals.get", "hubspot.deals.get"])
+
+    def test_run_authorization_fence_stops_reads_after_revocation(self):
+        result, calls = self.run_probe(approval_lost=True)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "research_scope_changed")
+        self.assertNotIn("target", result)
+        self.assertEqual(calls, ["hubspot.deals.list"])
 
     def test_scope_or_read_failure_interrupts_research(self):
         for defect in ("read_failure", "role_revoked", "wrong_account", "truncated"):

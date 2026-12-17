@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta, time
 from time import monotonic
-from typing import Any
+from typing import Any, Callable
 
 from app.services.objective_research_evidence import (
     MAX_RECORDS, Observation, _unknown, qualification_enabled, complete_census, recovery_proposal,
@@ -76,7 +76,8 @@ def _explicit_census_cap(data: Any) -> bool:
 
 
 def research_objective(client: Any, org: str, contract: dict, environment: str,
-                       settings: Any, actor_id: str | None, *, now: datetime) -> dict | None:
+                       settings: Any, actor_id: str | None, *, now: datetime,
+                       authorization_check: Callable[[], bool] | None = None) -> dict | None:
     # Do not even look up connectors unless this scope has been explicitly enabled.
     if (getattr(settings, "objective_source_research_qualification_enabled", False) is not True
             or not qualification_enabled(settings, org, getattr(settings, "objective_source_research_environment_id", None), environment)):
@@ -98,6 +99,8 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
             return None
         if not current_execution_role(client, org, actor):
             return None
+        if authorization_check is not None and not authorization_check():
+            return _unknown("research_scope_changed")
         target = contract.get("target") or {}
         if (contract.get("metricKey") != "won_revenue" or contract.get("constraints")
                 or target.get("value") is not None or target.get("requested") is not None or target.get("relative") or not target.get("window")
@@ -138,7 +141,8 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
 
         def still_authorized():
             row = get_connector(client, org, cid, environment_name=environment)
-            return bool(active_environment_id(client, org, environment) == workspace
+            return bool((authorization_check is None or authorization_check())
+                        and active_environment_id(client, org, environment) == workspace
                         and current_execution_role(client, org, actor)
                         and row and row.get("id") == cid and row.get("environment") == environment and row.get("org_id") == org
                         and row.get("type") == recipe.source_system and row.get("status") in ACTIVE_CONNECTOR_STATUSES

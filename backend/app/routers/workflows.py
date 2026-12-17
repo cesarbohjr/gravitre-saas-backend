@@ -3170,7 +3170,7 @@ async def approve_run(
             from app.services.objective_public_research import qualified_reader
 
             reader = qualified_reader(request)
-            if reader is not None:
+            if reader is not None or getattr(settings, "objective_source_research_qualification_enabled", False):
                 try:
                     research = await asyncio.to_thread(
                         observe_approved_goal_research, client, settings, org_id, run_environment,

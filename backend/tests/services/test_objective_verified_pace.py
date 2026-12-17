@@ -143,10 +143,14 @@ def test_scheduler_refresh_retains_verified_verdict_and_replays_without_revision
     assert composer.replan_due_objectives(db, org_id=ORG, now=now)["replanned"] == 0
 
 
-@pytest.mark.parametrize("stage,currency,expected", [
-    ("won", "USD", 800.0), ("won", None, None), ("lost", "USD", 0.0), ("open", "USD", None),
+@pytest.mark.parametrize("stage,currency,closedate,expected", [
+    ("won", "USD", "2026-12-15", 800.0),
+    ("won", "USD", "2026-12-14", None),  # same-day update has no proven transition order
+    ("won", None, "2026-12-15", None),
+    ("lost", "USD", "2026-12-15", 0.0),
+    ("open", "USD", "2026-12-15", None),
 ])
-def test_provider_decision_to_receipt_credit_and_scoped_pace(stage, currency, expected):
+def test_provider_decision_to_receipt_credit_and_scoped_pace(stage, currency, closedate, expected):
     db, _, result, _, _ = dated_fixture()
     db.tables["intelligence_outcome_events"] = [r for r in db.rows("intelligence_outcome_events")
                                                 if r["id"] != result["id"]]
@@ -158,7 +162,7 @@ def test_provider_decision_to_receipt_credit_and_scoped_pace(stage, currency, ex
         assert record == source["record_id"]
         reads.append(record)
         return {"current": {"evidence": {"stage_outcome": stage, "amount": 800, "currency": currency,
-                                          "closedate": "2026-12-14"}}, "measurement_source": source}
+                                          "closedate": closedate}}, "measurement_source": source}
 
     summary = measurement.measure_actioned_row(db, ORG, action, reader=reader, now=NOW)
     assert not summary.errors, summary.exceptions
