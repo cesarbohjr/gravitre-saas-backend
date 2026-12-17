@@ -2851,7 +2851,18 @@ export const playsApi = {
 }
 
 // ============ Objectives (objective-first plans on verified metrics) ============
+export type ObjectiveResearchControl = {
+  kind: "confirm_target" | "enable_continuation"
+  objectiveId: string
+  revisionId: string
+  evidenceFingerprint: string
+  target: { value: number; currency: string; window: { kind: string; timezone: string; start: string; end: string } }
+  executionAuthorized: false
+}
+
 export type ObjectiveProgress = {
+  revisionId?: string | null
+  researchControl?: ObjectiveResearchControl
   objectiveId: string
   statement: string
   status: string
@@ -2981,6 +2992,10 @@ export const objectivesApi = {
   ) => postJson<ObjectiveResolution>(apiUrl(`/api/goals/objectives/resolve/${encodeURIComponent(goalId)}`), body, workspaceScope),
   promote: (goalId: string, body: ObjectivePromotionRequest, workspaceScope: RequestWorkspaceScope) =>
     postJson<ObjectivePromotion>(apiUrl(`/api/goals/objectives/promote/${encodeURIComponent(goalId)}`), body, workspaceScope),
+  confirmResearchTarget: (objectiveId: string, body: { revisionId: string; evidenceFingerprint: string; confirmed: true; definitionConfirmed: true }, workspaceScope: RequestWorkspaceScope) =>
+    postJson<{ objectiveId: string; revisionId: string; executionAuthorized: false }>(objectivePath(objectiveId, "/research/confirm"), body, workspaceScope),
+  enableResearchContinuation: (objectiveId: string, body: { revisionId: string; evidenceFingerprint: string; confirmed: true; continuation: "unattended" }, workspaceScope: RequestWorkspaceScope) =>
+    postJson<{ objectiveId: string; revisionId: string; executionAuthorized: false }>(objectivePath(objectiveId, "/research/continuation"), body, workspaceScope),
   replan: (objectiveId: string, workspaceScope: RequestWorkspaceScope) =>
     postJson<Record<string, unknown> & { objectiveId: string; changed?: boolean; revision?: number }>(
       objectivePath(objectiveId, "/replan"),

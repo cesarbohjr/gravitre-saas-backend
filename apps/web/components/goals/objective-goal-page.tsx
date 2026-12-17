@@ -10,6 +10,7 @@ import { describeGoalLoadError } from "@/lib/goals/goal-load-error"
 import { Illustration } from "@/components/gravitre/illustration"
 import { WsPage } from "@/components/workspace/ws-page"
 import { ObjectivePlanActions } from "@/components/goals/objective-plan-actions"
+import { ObjectiveResearchAction } from "@/components/goals/objective-research-action"
 import { objectivesApi, type ObjectiveProgress } from "@/lib/api"
 import { objectiveMeasurement, objectiveScopeLabel, researchRequiresReview } from "@/lib/goals/objective-measurement"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
@@ -527,7 +528,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                     </details>
                   ) : null}
                   <div id="plan-actions" className="mt-4">
-                    {researchReview ? <p>Research review required before starting another plan.</p> : <ObjectivePlanActions
+                    {researchReview ? <><ObjectiveResearchAction progress={data} scope={scope} onChanged={() => void mutate()} /><p>Research review required before starting another plan.</p></> : <ObjectivePlanActions
                       objectiveId={data.objectiveId}
                       scope={scope}
                       hasReadyStep={data.plan.some((step) => step.status !== "blocked")}

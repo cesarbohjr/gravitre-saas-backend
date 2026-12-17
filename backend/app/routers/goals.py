@@ -1175,6 +1175,14 @@ def get_objective_progress(
         if refused.code == MEASUREMENT_UNAVAILABLE:
             raise HTTPException(status_code=409, detail="Promoted Objective measurement is unavailable") from None
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found") from None
+    if progress.get("researchLifecycle"):
+        from app.services.objective_research_front_controls import front_research_control
+
+        control = front_research_control(client, settings, org=_objective_org(org_id),
+            environment=environment_name, actor=_user.get("user_id"), objective=objective_id,
+            progress=progress)
+        if control is not None:
+            progress["researchControl"] = control
     return progress
 
 

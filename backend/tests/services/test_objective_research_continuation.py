@@ -177,3 +177,41 @@ async def test_internal_selected_revision_reaches_canonical_approval_only(monkey
     with pytest.raises(HTTPException) as exc:
         await goals._execute_objective(*args,initial_continuation_revision=REV)
     assert exc.value.status_code==409 and len(calls)==1
+
+
+def test_front_continuation_control_is_actor_workspace_revision_bound_and_read_only(setup):
+    from app.services.objective_research_front_controls import front_research_control
+    goal,client,role,_,_=setup
+    progress={"objectiveId":GOAL,"revisionId":REV}
+    args=dict(org=ORG,environment="synthetic",actor=ACTOR,objective=GOAL,progress=progress,now=NOW)
+    control=front_research_control(client,SETTINGS,**args)
+    assert control["kind"]=="enable_continuation"
+    assert control["executionAuthorized"] is False and control["evidenceFingerprint"]==FINGERPRINT
+    assert control["revisionId"]==REV
+    assert front_research_control(client,SETTINGS,**(args|{"actor":OTHER})) is None
+    assert front_research_control(client,SETTINGS,**(args|{"progress":progress|{"revisionId":PARENT}})) is None
+    role.return_value="viewer"
+    assert front_research_control(client,SETTINGS,**args) is None
+    client.rpc.assert_not_called()
+
+
+def test_front_target_control_displays_exact_saved_proposal_without_dispatch(setup):
+    from app.services.objective_research_front_controls import front_research_control
+    goal,client,_,_,_=setup
+    contract=goal["success_metrics"]["contract"]
+    contract.pop("targetConfirmation"); contract.pop("confirmedBy"); contract["definitionConfirmed"]=False
+    contract.update(sourceSystem="hubspot",verificationRecipe="crm-deal-progress",targetConfirmationRequired=True)
+    contract["target"].update(value=None,requested=None, currency=None)
+    goal["plan"]["estimated_impact"].pop("targetConfirmation")
+    proposal={"status":"proposal","metricKey":"won_revenue","currency":"USD","sourceSystem":"hubspot",
+        "measurementRecipe":"crm-deal-progress","environmentId":ENV,"evidenceFingerprint":FINGERPRINT,
+        "baseline":{"endExclusive":"2026-12-16"},"target":{"value":"100.5","start":"2027-01-01","endExclusive":"2027-02-01"},
+        "requiresConfirmation":True,"executionAuthorized":False,"notAForecast":True}
+    goal["plan"]["estimated_impact"]["targetResearch"]=proposal
+    args=dict(org=ORG,environment="synthetic",actor=ACTOR,objective=GOAL,progress={"objectiveId":GOAL,"revisionId":REV},now=NOW)
+    control=front_research_control(client,SETTINGS,**args)
+    assert control["kind"]=="confirm_target" and control["target"]["value"]==100.5
+    assert control["executionAuthorized"] is False
+    proposal["baseline"]["endExclusive"]="2026-12-15"
+    assert front_research_control(client,SETTINGS,**args) is None
+    client.rpc.assert_not_called()

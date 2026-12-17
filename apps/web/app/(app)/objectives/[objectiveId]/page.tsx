@@ -9,6 +9,7 @@ import { GravitrePageHeader } from "@/components/gravitre/nodus-product"
 import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-card"
 import { Illustration } from "@/components/gravitre/illustration"
 import { TYPE } from "@/lib/design-system"
+import { ObjectiveResearchAction } from "@/components/goals/objective-research-action"
 import { objectivesApi } from "@/lib/api"
 import { objectiveMeasurement, objectiveScopeLabel } from "@/lib/goals/objective-measurement"
 import { describeGoalLoadError } from "@/lib/goals/goal-load-error"
@@ -51,6 +52,7 @@ export default function ObjectiveProgressPage() {
             </div>
           ) : data ? (
             <>
+              <ObjectiveResearchAction progress={data} scope={scope} onChanged={() => void mutate()} />
               <section className="grid gap-4 border-y border-divide py-5 sm:grid-cols-3">
                 <div>
                   <p className={TYPE.meta}>Verified progress: {objectiveScopeLabel(data, `last ${data.period}`)}</p>
