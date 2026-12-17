@@ -10,7 +10,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   archive-and-retire:
-    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development' && github.event.before == '3e489a3d709c3dd3b9482183b60c6b322bc3af8d' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -39,6 +38,10 @@ jobs:
               if not condition:
                   raise RuntimeError(msg)
           
+          ensure(os.environ.get("GITHUB_REPOSITORY") == "cesarbohjr/gravitre-saas-backend", "Wrong repository")
+          ensure(os.environ.get("GITHUB_REF") == "refs/heads/development", "Wrong branch")
+          ensure(os.environ.get("GITHUB_RUN_ATTEMPT") == "1", "Reruns are not authorized")
+          ensure(git("log", "-1", "--format=%s") == "Execute approved branch archive with fail-closed runtime scope", "Not the one-time authorized commit")
           mode = sys.argv[1]
           if mode == "archive":
               original = refs("refs/heads/*")
