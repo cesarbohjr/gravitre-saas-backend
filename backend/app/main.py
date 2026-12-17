@@ -17,10 +17,12 @@ from app.core.errors import (
     ingestion_held_handler,
     settings_not_configured_handler,
     storage_quota_exceeded_handler,
+    durable_source_copy_not_approved_handler,
     validation_exception_handler,
 )
 from app.core.logging import get_logger, request_id_ctx
 from app.services.ingestion_interlock import IngestionHeldError
+from app.services.source_copy_policy import DurableSourceCopyNotApprovedError
 from app.services.storage_meter import StorageQuotaExceededError
 from app.operator_module import router as operator_router
 from app.operators import router as operators_router
@@ -619,6 +621,8 @@ app.add_exception_handler(SettingsNotConfiguredError, settings_not_configured_ha
 app.add_exception_handler(IngestionHeldError, ingestion_held_handler)
 # Subclass of IngestionHeldError; its own handler answers 402 STORAGE_QUOTA_EXCEEDED.
 app.add_exception_handler(StorageQuotaExceededError, storage_quota_exceeded_handler)
+# Subclass of IngestionHeldError; DATA-RETENTION-001 refusals answer 403 DURABLE_SOURCE_COPY_NOT_APPROVED.
+app.add_exception_handler(DurableSourceCopyNotApprovedError, durable_source_copy_not_approved_handler)
 
 
 @app.exception_handler(Exception)

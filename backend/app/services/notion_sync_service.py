@@ -243,6 +243,10 @@ def run_notion_sync(
     if not row.data:
         raise ValueError("Connector not found")
     connector = dict(row.data[0])
+    from app.services.source_copy_policy import ensure_durable_copy_approved
+
+    # DATA-RETENTION-001: no durable source copy without this connector's admin approval.
+    ensure_durable_copy_approved(connector, "notion")
     targets = get_notion_sync_targets(connector)
     if not targets:
         raise ValueError("No Notion sync targets configured")

@@ -99,7 +99,10 @@ def run_pilot_tick(settings: Settings, client: Any, worker_id: str) -> dict[str,
         if not job:
             break
         org_id = str(job.get("org_id") or "").lower()
-        reason = pilot_job_hold_reason(settings, client, job)
+        from app.services.source_copy_policy import job_durable_copy_hold_reason
+
+        # DATA-RETENTION-001: a connector-sync job is indexed only for an approved connector.
+        reason = pilot_job_hold_reason(settings, client, job) or job_durable_copy_hold_reason(client, job)
         if reason:
             # The org is left alone for the rest of this tick; claims are oldest-first,
             # so a held job at the head of an org's queue holds that org back (fail closed).

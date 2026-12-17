@@ -54,15 +54,19 @@ def test_meeting_play_links_exact_meeting_and_stage_reads_before_approval():
     steps = play["workflow_steps"]
     ids = [s["id"] for s in steps]
     assert ids == ["read-meeting-context", "read-pipeline-stages", "meeting-to-opportunity-analyze",
-                   "approve-opportunity", "create-opportunity"]
+                   "approve-opportunity", "create-opportunity", "confirm-created-opportunity"]
     assert all(step["config"]["require_records"] is True for step in steps[:2])
     assert steps[2]["metadata"]["select_stage"]["evidence"] == ids[0]
     assert steps[2]["metadata"]["select_stage"]["read"] == ids[1]
-    assert steps[-1]["config"]["param_sources"] == {
+    assert steps[-2]["config"]["param_sources"] == {
         "properties": {"from_step": ids[2], "path": ["selection", "properties"]},
         "contact_id": {"from_step": ids[0], "path": ["opportunity_candidate", "contact_id"]},
         "connector_id": {"from_step": ids[0], "path": ["opportunity_candidate", "connector_id"]},
     }
+    # The newer continuation must be a read of the exact created record,
+    # not an unapproved second mutation or an ambient identifier.
+    assert steps[-1]["config"]["action"] == "capability.crm.deal.read"
+    assert steps[-1]["config"]["receipt_readback_from"] == ids[-2]
     assert not validate_bindings(definition_with_sequential_graph(steps)).errors
 
 

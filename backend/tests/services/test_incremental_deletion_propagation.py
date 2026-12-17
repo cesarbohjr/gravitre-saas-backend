@@ -703,3 +703,12 @@ def test_notion_export_reuses_a_fetched_page_object():
     assert body == "body" and edited == "2026-10-01T00:00:00Z"
     assert nc.page_is_removed({"in_trash": True}) and nc.page_is_removed({"archived": True})
     assert not nc.page_is_removed({"archived": False, "in_trash": False}) and not nc.page_is_removed({})
+
+
+@pytest.fixture(autouse=True)
+def _approved_durable_source_copy(approved_durable_source_copy):
+    """These tests cover what an approved legacy sync does.
+
+    The DATA-RETENTION-001 default (no durable copy without a connector approval)
+    is covered in tests/services/test_source_copy_policy.py.
+    """

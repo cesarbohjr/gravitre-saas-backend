@@ -431,6 +431,10 @@ def run_zendesk_knowledge_sync(
     if not row.data:
         raise ValueError("Connector not found")
     connector = dict(row.data[0])
+    from app.services.source_copy_policy import ensure_durable_copy_approved
+
+    # DATA-RETENTION-001: no durable source copy without this connector's admin approval.
+    ensure_durable_copy_approved(connector, "zendesk")
     if not zendesk_knowledge_sync_enabled(connector):
         raise ValueError("Zendesk knowledge sync is disabled for this connector")
 
