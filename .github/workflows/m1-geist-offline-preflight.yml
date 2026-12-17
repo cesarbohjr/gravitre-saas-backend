@@ -1,0 +1,59 @@
+name: M1 isolated Geist lock and offline build preflight
+on:
+  push:
+    branches: [qualification/m1-registered-evidence-20261213]
+    paths: ['.github/workflows/m1-geist-offline-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CANDIDATE: 838b2f6dc1875f4582fb188cfbf3edeecfd4bc54
+      TREE: 583d1e1b39837613e326f48c463e5cb3066f6db4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare review-only locked font proposal
+        working-directory: candidate/apps/web
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          pnpm add --save-exact --lockfile-only --ignore-scripts geist@1.9.2
+          git diff -- package.json pnpm-lock.yaml > "$RUNNER_TEMP/geist-lock-proposal.patch"
+          test -s "$RUNNER_TEMP/geist-lock-proposal.patch"
+          pnpm install --frozen-lockfile --ignore-scripts
+          node --input-type=module -e 'import {readFileSync} from "node:fs"; import {createRequire} from "node:module"; const req=createRequire(import.meta.url); for(const f of ["geist/font/sans","geist/font/mono"]){const src=readFileSync(req.resolve(f),"utf8"); console.log(f,src.match(/--font-geist(?:-sans|-mono)?/g));}'
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("fonts/geist.ts")
+          assert "next/font/google" in p.read_text()
+          p.write_text("export { GeistSans as geist } from 'geist/font/sans'\nexport { GeistMono as geistMono } from 'geist/font/mono'\n")
+          p=Path("app/globals.css")
+          p.write_text(p.read_text().replace("var(--font-geist)", "var(--font-geist-sans)"))
+          PY
+          git diff -- fonts/geist.ts app/globals.css >> "$RUNNER_TEMP/geist-lock-proposal.patch"
+      - name: Test proposed source build without network
+        working-directory: candidate/apps/web
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP" PATH="$PATH" CI=true NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_SUPABASE_URL=https://example.invalid NEXT_PUBLIC_SUPABASE_ANON_KEY=synthetic-test-key FASTAPI_BASE_URL=http://127.0.0.1:8000 pnpm build
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: geist-lock-proposal-not-certified
+          path: ${{ runner.temp }}/geist-lock-proposal.patch
+          if-no-files-found: error
+          retention-days: 7
