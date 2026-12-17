@@ -184,7 +184,7 @@ def _decision(row: dict, actioned: dict, receipt: dict, start: datetime, now: da
             if not governed_won_revenue_valid(
                 amount=row.get("after_value"), baseline=row.get("before_value"), currency=currency,
                 business_date=meta.get("business_effective_date"), actioned_at=acted.isoformat(),
-                measured_at=stamp.isoformat(),
+                measured_at=stamp.isoformat(), authority_action=receipt.get("action"),
             ):
                 return None
     elif state != "VERIFIED FAILURE" or meta.get("counted_in_total") is not False:

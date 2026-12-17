@@ -19,7 +19,7 @@ CONTRACT = {"metricKey": "won_revenue", "unit": "currency", "direction": "increa
 
 
 class AdapterTests(unittest.TestCase):
-    def run_probe(self, *, read_failure=False, role_revoked=False, wrong_account=False, truncated=False, capped=False, defect=None):
+    def run_probe(self, *, read_failure=False, role_revoked=False, wrong_account=False, truncated=False, capped=False, defect=None, seconds_per_read=0):
         settings = NS(app_env="test", supabase_url="http://127.0.0.1:54321",
                       objective_source_research_qualification_enabled=True,
                       objective_source_research_org_id=ORG, objective_source_research_environment_id=WORKSPACE)
@@ -35,11 +35,13 @@ class AdapterTests(unittest.TestCase):
                     read_action="hubspot.deals.get", contributions=[NS(metric_key="won_revenue")],
                     baseline_read=None, measure_window_days=120)
         calls = []
+        clock = [0.0]
         def read(ctx, action, params):
             self.assertEqual(ctx.actor_id, ACTOR)
             self.assertEqual(ctx.environment_name, "synthetic")
             self.assertEqual(params["connector_id"], CONNECTOR)
             calls.append(action)
+            clock[0] += seconds_per_read
             if action.endswith(".list") and capped:
                 data = {"results": [{"id": str(x)} for x in range(20)], "total": 91,
                         "truncated": True, "coverage": {"complete": False, "returned": 20, "total_reported": 91}}
@@ -73,7 +75,8 @@ class AdapterTests(unittest.TestCase):
             else:
                 rid = params["deal_id"]
                 data = {"evidence": {"system": "hubspot", "record_type": "deal", "record_id": rid,
-                                     "stage_outcome": "won"}}
+                                     "stage_outcome": "won", "closedate": "2026-11-01" if rid == "1" else (
+                                         "2026-12-02" if defect == "changed_date" else "2026-12-01")}}
             return NS(data=data, success=not (read_failure and action.endswith(".get")), connector_id=CONNECTOR)
         def source(client, org, *, connector_id, record_type, data):
             return {"connector_id": CONNECTOR, "environment": "synthetic",
@@ -98,7 +101,7 @@ class AdapterTests(unittest.TestCase):
         fixture("app.outcome_packs.registry", get_recipe=lambda k: (None, recipe))
         fixture("app.services.play_outcome_measurement", evaluate_contribution=decision, measurement_windows=lambda *a: {},
                 read_params=lambda recipe, rid, windows, baseline: {"deal_id": rid, "include_evidence": True})
-        with patch.dict(sys.modules, modules):
+        with patch.dict(sys.modules, modules), patch("app.services.objective_governed_research.monotonic", side_effect=lambda: clock[0]):
             result = research_objective(client, ORG, CONTRACT, "synthetic", settings, ACTOR,
                                         now=datetime(2026, 12, 16, tzinfo=timezone.utc))
         return result, calls
@@ -140,3 +143,24 @@ class AdapterTests(unittest.TestCase):
         result, calls = self.run_probe(truncated=True)
         self.assertEqual(result["status"], "unknown")
         self.assertEqual(calls, ["hubspot.deals.list"])
+
+
+    def test_capped_scope_uses_bounded_additional_time_and_retains_all_authority_checks(self):
+        result, calls = self.run_probe(capped=True, seconds_per_read=2)
+        self.assertEqual(result["status"], "proposal")
+        self.assertEqual(len(calls), 7)
+        result, calls = self.run_probe(capped=True, seconds_per_read=5)
+        self.assertEqual(result["reason"], "source_research_deadline_exceeded")
+        self.assertNotIn("target", result)
+        self.assertEqual(len(calls), 5)
+        result, calls = self.run_probe(seconds_per_read=4)
+        self.assertEqual(result["reason"], "source_research_deadline_exceeded")
+        self.assertEqual(len(calls), 2)
+
+    def test_missing_currency_is_distinct_from_changed_record_or_transport_failure(self):
+        result, _ = self.run_probe(capped=True, defect="missing_currency")
+        self.assertEqual(result["reason"], "currency_or_amount_unverified")
+        result, _ = self.run_probe(capped=True, defect="changed_date")
+        self.assertEqual(result["reason"], "filtered_census_record_changed")
+        result, _ = self.run_probe(capped=True, read_failure=True)
+        self.assertEqual(result["reason"], "source_record_read_failed")

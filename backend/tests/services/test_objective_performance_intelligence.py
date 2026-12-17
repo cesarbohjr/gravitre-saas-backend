@@ -81,7 +81,7 @@ def add_result(db, contract, n, play_key="a", won=True, *, legacy=False, old_par
         evidence=SourceVerificationEvidence(system=system, record_type=record_type, record_id=record,
             method="service_desk_ticket_reread", observed_at=(NOW-timedelta(hours=1)).isoformat(),
             baseline_value=0, result_value=(10 if dated else 1) if won else 0, outcome_type="business_metric", metric_key=metric, unit=unit,
-            currency="USD" if dated else None, business_effective_date="2026-12-14" if dated else None),
+            currency="USD" if dated else None, business_effective_date="2026-12-15" if dated else None),
         success=won, extra_metadata={"objective_id": OBJ, "governed_receipt": receipt, "measurement_source": source,
                                     "claim_key": ck, "decision_key": f"{action_id}|{ck}", "counted_in_total": won,
                                     **({"recipe_key": recipe} if dated else {})})
@@ -257,3 +257,4 @@ def test_same_metric_receipts_are_not_counted_twice_across_duplicate_claims():
     assert accepted == [item] and rejected == 0
     accepted, rejected = perf._deduplicate([item, {**replay, "receiptId": "r2", "objectiveId": "goal2"}])
     assert accepted == [] and rejected == 2
+

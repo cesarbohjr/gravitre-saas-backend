@@ -22,7 +22,8 @@ def finite_number(value: Any) -> bool:
 
 
 def governed_won_revenue_valid(*, amount: Any, baseline: Any, currency: Any,
-                               business_date: Any, actioned_at: Any, measured_at: Any) -> bool:
+                               business_date: Any, actioned_at: Any, measured_at: Any,
+                               authority_action: Any) -> bool:
     """Conservative temporal and monetary eligibility, not proof of causal lift.
 
     A closed deal before the action is historical revenue, never a new result.
@@ -33,6 +34,12 @@ def governed_won_revenue_valid(*, amount: Any, baseline: Any, currency: Any,
     acted = source_record_day(actioned_at)
     measured = source_record_day(measured_at)
     day = source_record_day(business_date)
+    # Day-only close evidence cannot establish whether an already-existing deal
+    # was won before or after an update on the same calendar day. A verified
+    # create has independently bound record identity; updates must wait for
+    # a later business day or a future governed transition-history recipe.
+    new_record = authority_action in ("hubspot.deals.create", "salesforce.opportunities.create")
     return bool(acted and measured and day and acted <= day <= measured
+                and (day > acted or new_record)
                 and currency_code(currency) and finite_number(amount)
                 and finite_number(baseline) and amount > baseline >= 0)

@@ -142,13 +142,13 @@ def test_registered_measurement_path_persists_dated_source_evidence_once():
     source = action["metadata"]["governed_receipt"]["source"]
     def reader(*_):
         return {"current": {"evidence": {"stage_outcome": "won", "amount": 10, "currency": "USD",
-                                       "closedate": "2026-12-14T12:00:00Z"}},
+                                       "closedate": "2026-12-15T12:00:00Z"}},
                 "measurement_source": source}
     summary = measure_actioned_row(db, ORG, action, reader=reader, now=NOW)
     assert not summary.errors
     revenue = [r for r in db.rows("intelligence_outcome_events") if r["outcome_event"] == "play_business_result"
                and r["metadata"].get("metric_key") == "won_revenue"]
-    assert len(revenue) == 1 and revenue[0]["metadata"]["business_effective_date"] == "2026-12-14"
+    assert len(revenue) == 1 and revenue[0]["metadata"]["business_effective_date"] == "2026-12-15"
     measure_actioned_row(db, ORG, action, reader=reader, now=NOW)
     assert len([r for r in db.rows("intelligence_outcome_events")
                 if r["outcome_event"] == "play_business_result" and r["metadata"].get("metric_key") == "won_revenue"]) == 1
@@ -207,7 +207,7 @@ def test_explicit_target_currency_does_not_infer_from_dollar_sign_or_baseline(mo
 
 
 @pytest.mark.parametrize("amount,day,credit", [(10, "2026-12-15", True),
-    (10, "2026-12-13", False), (0, "2026-12-15", False), (-10, "2026-12-15", False)])
+    (10, "2026-12-13", False), (10, "2026-12-14", False), (0, "2026-12-15", False), (-10, "2026-12-15", False)])
 def test_governed_revenue_measurement_rejects_historical_or_nonpositive_money(amount, day, credit):
     from app.services.play_outcome_measurement import measure_actioned_row
     db, _, result, _, _ = dated_fixture()
@@ -229,7 +229,7 @@ def test_governed_revenue_measurement_rejects_historical_or_nonpositive_money(am
     assert bool(pace(db)) == credit
 
 
-@pytest.mark.parametrize("day,amount", [("2026-12-13", 10), ("2026-12-15", 0), ("2026-12-15", -10)])
+@pytest.mark.parametrize("day,amount", [("2026-12-13", 10), ("2026-12-14", 10), ("2026-12-15", 0), ("2026-12-15", -10)])
 def test_historical_invalid_financial_credit_cannot_be_reused_or_relearned(day, amount):
     from app.services.verified_play_learning import deliver_verified_play_learning
     from tests.services.test_objective_performance_intelligence import assess
@@ -239,3 +239,23 @@ def test_historical_invalid_financial_credit_cannot_be_reused_or_relearned(day, 
     assert pace(db) is None
     assert not assess(db)["performance"]
     assert deliver_verified_play_learning(db, ORG, result["id"]) == "ineligible"
+    from app.services.objective_outcome_receipts import credit_objective_results
+    credit = credit_objective_results(db.rows("intelligence_outcome_events"), OBJ)
+    assert "won_revenue" not in credit["attributedToObjective"]
+
+
+@pytest.mark.parametrize("action,expected", [("hubspot.deals.create", True), ("salesforce.opportunities.create", True),
+    ("hubspot.deals.update", False), ("hubspot.deals.update_stage", False), ("salesforce.opportunities.update", False)])
+def test_same_day_new_record_identity_distinct_from_existing_record_update(action, expected):
+    from app.outcome_packs.monetary import governed_won_revenue_valid
+    assert governed_won_revenue_valid(amount=10, baseline=0, currency="USD", business_date="2026-12-14",
+        actioned_at="2026-12-14T12:00:00Z", measured_at="2026-12-15T12:00:00Z", authority_action=action) == expected
+
+
+def test_objective_progress_reconciles_revenue_against_actual_verified_delta():
+    from app.services.objective_outcome_receipts import credit_objective_results
+    db, _, result, _, _ = dated_fixture()
+    assert credit_objective_results(db.rows("intelligence_outcome_events"), OBJ)["attributedToObjective"] == {"won_revenue": 10.0}
+    meta = {**result["metadata"], "delta_value": 999999}
+    db.table("intelligence_outcome_events").update({"metadata": meta}).eq("id", result["id"]).execute()
+    assert not credit_objective_results(db.rows("intelligence_outcome_events"), OBJ)["attributedToObjective"]

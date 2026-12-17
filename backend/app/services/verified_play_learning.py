@@ -131,7 +131,7 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
         if not receipt or not governed_won_revenue_valid(
             amount=verified.get("after_value"), baseline=verified.get("before_value"), currency=meta.get("currency"),
             business_date=meta.get("business_effective_date"), actioned_at=actioned.get("created_at"),
-            measured_at=verified.get("measured_at"),
+            measured_at=verified.get("measured_at"), authority_action=receipt.get("action"),
         ):
             return "ineligible"
     event = (learning_signals().get(metric) or {}).get(

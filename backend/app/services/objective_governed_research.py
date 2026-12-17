@@ -144,29 +144,54 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
                         and row.get("type") == recipe.source_system and row.get("status") in ACTIVE_CONNECTOR_STATUSES
                         and connector_account(row) == account)
 
-        deadline = monotonic() + 8
+        started = monotonic()
+        deadline = started + 8
+        read_failure = None
         ctx = ToolContext(settings=settings, client=client, org_id=org, actor_id=actor,
                           environment_name=environment, connector_id=cid, connector_timeout_seconds=3)
 
         def read(action, params):
-            if monotonic() >= deadline or not still_authorized():
+            nonlocal read_failure
+            if monotonic() >= deadline:
+                read_failure = "source_research_deadline_exceeded"
+                return None
+            if not still_authorized():
+                read_failure = "research_scope_changed"
+                return None
+            if monotonic() >= deadline:
+                read_failure = "source_research_deadline_exceeded"
                 return None
             result = invoke_compiled_read(ctx, action, {**params, "connector_id": cid})
-            if monotonic() >= deadline or not still_authorized():
+            if monotonic() >= deadline:
+                read_failure = "source_research_deadline_exceeded"
                 return None
-            return result.data if result.success and result.connector_id == cid else None
+            if not still_authorized():
+                read_failure = "research_scope_changed"
+                return None
+            if monotonic() >= deadline:
+                read_failure = "source_research_deadline_exceeded"
+                return None
+            if not result.success or result.connector_id != cid:
+                read_failure = "source_record_read_failed"
+                return None
+            return result.data
 
         raw = read(list_action, {"limit": MAX_RECORDS, "max_records": MAX_RECORDS})
         listed = complete_census(raw)
         filtered = False
         if listed is None and _explicit_census_cap(raw):
+            # A capped provider account needs two filtered searches, up to 20
+            # independent audited reads, then two stability searches. Allocate a
+            # separate bounded wall-clock budget only after explicit cap proof.
+            # Do not reset it per read or relax connector/role checks.
+            deadline = started + 24
             search_spec = get_action_spec("hubspot.deals.search")
             if search_spec is None or search_spec.kind != "read" or search_spec.requires_approval or search_spec.destructive:
                 return _unknown("catalog_read_not_admitted")
             listed = _bounded_won_search(read, contract, now)
             filtered = True
         if not listed:
-            return _unknown("source_census_incomplete")
+            return _unknown(read_failure or "source_census_incomplete")
         ids = [str(r["id"]) for r in listed if type(r.get("id")) in (str, int) and str(r["id"])]
         if len(ids) != len(listed) or len(set(ids)) != len(ids):
             return _unknown("source_record_identity_unverified")
@@ -175,7 +200,7 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
         for rid in ids:
             data = read(recipe.read_action, read_params(recipe, rid, windows, baseline=False))
             if not isinstance(data, dict):
-                return _unknown("source_record_read_failed")
+                return _unknown(read_failure or "source_record_read_failed")
             source = observed_read_source(client, org, connector_id=cid, record_type=recipe.record_type, data=data)
             if source != {"connector_id": cid, "environment": environment, "account": account, "record_id": rid}:
                 return _unknown("record_or_account_scope_unverified")
@@ -187,9 +212,13 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
             if filtered:
                 from app.services.objective_target_window import source_record_day
                 expected = source_record_day(next(row["properties"]["closedate"] for row in listed if str(row["id"]) == rid))
-                if (evidence.get("stage_outcome") != "won" or decision.decision != "success"
-                        or source_record_day(decision.effective_date) != expected):
+                if (evidence.get("stage_outcome") != "won"
+                        or source_record_day(evidence.get("closedate")) != expected):
                     return _unknown("filtered_census_record_changed")
+                if not decision.currency:
+                    return _unknown("currency_or_amount_unverified")
+                if decision.decision != "success" or source_record_day(decision.effective_date) != expected:
+                    return _unknown("record_measurement_unverified")
             observations.append(Observation(rid, cid, account, evidence.get("stage_outcome"),
                                             decision.decision, decision.effective_date,
                                             decision.value, decision.currency))
@@ -198,9 +227,11 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
             # independent reads; a changed cohort never establishes a target.
             final = _bounded_won_search(read, contract, now)
             if final is None or sorted(final, key=lambda row: str(row.get("id"))) != sorted(listed, key=lambda row: str(row.get("id"))):
-                return _unknown("filtered_census_changed")
+                return _unknown(read_failure or "filtered_census_changed")
         if not still_authorized():
             return _unknown("research_scope_changed")
+        if monotonic() >= deadline:
+            return _unknown("source_research_deadline_exceeded")
         result = recovery_proposal(contract=contract, org=org, workspace=workspace, connector=cid,
                                    account=account, recipe=recipe.key, source=recipe.source_system,
                                    observations=observations, complete=True, as_of=now.astimezone(timezone.utc).date())
@@ -210,4 +241,5 @@ def research_objective(client: Any, org: str, contract: dict, environment: str,
     except Exception:
         # Unknown is safer than inventing a target on refused/incomplete reads.
         return _unknown("governed_source_read_unavailable")
+
 

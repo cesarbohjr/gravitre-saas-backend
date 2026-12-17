@@ -621,7 +621,7 @@ def measure_actioned_row(
                 if not governed_won_revenue_valid(
                     amount=decision.value, baseline=decision.baseline, currency=decision.currency,
                     business_date=decision.effective_date, actioned_at=actioned_at.isoformat(),
-                    measured_at=observed_at,
+                    measured_at=observed_at, authority_action=receipt.get("action"),
                 ):
                     decision = ContributionDecision(metric, "undecided", reason="positive post-action revenue evidence unavailable")
             if decision.decision in {"success", "failure"}:

@@ -365,6 +365,17 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
             uncredited += 1
             continue
         key = str(meta.get("metric_key") or "")
+        if key == "won_revenue":
+            from app.outcome_packs.monetary import governed_won_revenue_valid
+            import math
+            delta = meta.get("delta_value")
+            if (not governed_won_revenue_valid(
+                amount=row.get("after_value"), baseline=row.get("before_value"), currency=meta.get("currency"),
+                business_date=meta.get("business_effective_date"), actioned_at=action.get("created_at"),
+                measured_at=row.get("measured_at"), authority_action=receipt.get("action"),
+            ) or not finite_number(delta) or not math.isclose(delta, row["after_value"]-row["before_value"], rel_tol=1e-9, abs_tol=1e-9)):
+                uncredited += 1
+                continue
         # The outcome ledger's claim index already allows one counted result
         # per metric and source record, so a replay cannot add credit here.
         identity = (str(receipt["receiptId"]), key)
@@ -409,3 +420,4 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
         "verifiedWithoutReceipt": uncredited,
         "creditedReceipts": len({receipt for receipt, _ in credited}),
     }
+
