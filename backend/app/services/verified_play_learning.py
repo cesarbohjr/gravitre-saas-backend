@@ -91,6 +91,17 @@ def _bound_learning_run(client: Any, org_id: str, run_id: str,
     return run
 
 
+def _bound_learning_workspace(client: Any, org_id: str, run_id: str,
+                              workspace: Any, environment: str) -> str | None:
+    """Preserve the existing workspace-only interface and exact scope guard.
+
+    The learning delivery path uses the same validated run to join its
+    historical claim. Existing callers still receive only the bound ID.
+    """
+    run = _bound_learning_run(client, org_id, run_id, workspace, environment)
+    return run.get("environment_id") if run else None
+
+
 def _receipt_plan_revision(client: Any, org_id: str, run: dict[str, Any],
                            receipt: dict[str, Any], objective: Any, play_key: Any) -> str | None:
     """Prove the original *execution* revision, not a model recommendation.
