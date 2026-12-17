@@ -94,6 +94,7 @@ class PairTests(unittest.TestCase):
         self.assertTrue(result["registered_rejection_same_pin"])
         self.assertTrue(result["original_update_control_same_pin"])
         self.assertTrue(result["original_update_recovery_same_pin"])
+        self.assertTrue(result["original_update_later_plan_observed_same_pin"])
         self.assertTrue(result["distinct_disposable_stacks"])
         self.assertTrue(all(result["disposable_stack_proof_checks"].values()))
         for field in ("same_engine_certified", "gate3_certified", "m1_certified"):
@@ -187,6 +188,23 @@ class PairTests(unittest.TestCase):
         self.assertTrue(result["original_update_scheduler_same_pin"])
         self.assertFalse(result["original_update_learning_observed_same_pin"])
         self.assertFalse(result["gate3_certified"])
+
+    def test_later_plan_cannot_inherit_learning_or_measurement_pass(self):
+        for change in (
+            lambda r: r.pop("original_update_later_plan_checks"),
+            lambda r: r["original_update_later_plan_checks"].update(exact_learning_candidates_in_new_plan=False),
+            lambda r: r["original_update_later_plan_checks"].update(terminal_inconclusive_without_dated_evidence=False),
+            lambda r: r["original_update_later_plan_checks"].update(no_new_dispatch=False),
+        ):
+            def mutate(root):
+                path = root / NAMES[-3] / "result.json"
+                result = json.loads(path.read_text()); change(result)
+                path.write_text(json.dumps(result))
+            code, result = self.run_case(mutate)
+            self.assertEqual(code, 1)
+            self.assertTrue(result["original_update_learning_observed_same_pin"])
+            self.assertFalse(result["original_update_later_plan_observed_same_pin"])
+            self.assertFalse(result["gate3_certified"])
 
     def test_mismatched_inventory(self):
         code, result = self.run_case(lambda root: (root / NAMES[2] / "migration-inventory.txt").write_bytes(b"other"))

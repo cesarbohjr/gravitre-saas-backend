@@ -1,6 +1,7 @@
 """Original N control evidence transport tests; no product execution is simulated."""
 import json
 from pathlib import Path
+from observe import LATER_UPDATE_KEYS
 import runpy
 import subprocess
 import sys
@@ -84,7 +85,8 @@ def valid_recovery():
             "no_additional_provider_writes"), True), ticks_completed=[True, True, True],
         learning=dict.fromkeys(("one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical",
             "later_saved_plan_references_candidate", "target_confirmation_settled_once",
-            "historic_loss_precedes_approved_action", "no_historical_loss_as_dated_shortfall"), True))
+            "historic_loss_precedes_approved_action", "no_historical_loss_as_dated_shortfall"), True),
+        later_plan=dict.fromkeys(LATER_UPDATE_KEYS, True))
     return control, recovered
 
 

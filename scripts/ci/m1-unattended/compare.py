@@ -231,6 +231,16 @@ learning_checks = {
         and learning_group.get("historic_loss_precedes_approved_action") is True
         and learning_group.get("no_historical_loss_as_dated_shortfall") is True,
 }
+LATER_PLAN_KEYS = {"four_additional_product_scheduler_ticks", "same_confirmed_contract_and_workspace",
+    "fresh_scheduled_revision", "exact_learning_candidates_in_new_plan", "later_revision_replay_identical",
+    "terminal_inconclusive_without_dated_evidence", "terminal_revision_replay_identical",
+    "no_extra_provider_writes_or_decisions", "no_extra_learning_or_credit", "no_new_dispatch"}
+later_group = recovered.get("original_update_later_plan_checks")
+later_checks = {
+    "fresh_same_scope_plan_reads_exact_learning_and_replay": recovered.get("original_update_later_plan_observed") is True
+        and isinstance(later_group, dict) and set(later_group) == LATER_PLAN_KEYS
+        and all(later_group[k] is True for k in LATER_PLAN_KEYS),
+}
 actions_runs = {name: action_identity(name) for name in (*s2_names, *s1_names, reject_name, update_name, recovery_name)}
 actions_run_exact = all(identity is not None for identity in actions_runs.values())
 stack_proofs = {name: stack_proof(name, identity) for name, identity in actions_runs.items()}
@@ -257,6 +267,12 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     original_update_learning_checks=learning_checks,
     original_update_learning_observed_same_pin=all(learning_checks.values()) and all(scheduler_checks.values())
         and all(recovery_checks.values()) and all(update_checks.values()) and actions_run_exact and distinct_stacks,
+    original_update_later_plan_checks=later_checks,
+    original_update_later_plan_observed_same_pin=all(later_checks.values()) and all(learning_checks.values())
+        and all(scheduler_checks.values()) and all(recovery_checks.values()) and all(update_checks.values())
+        and actions_run_exact and distinct_stacks,
+    original_update_later_plan_diagnostics={key: later_group.get(key) is True for key in LATER_PLAN_KEYS}
+        if isinstance(later_group, dict) else {},
     original_update_learning_diagnostics={key: learning_group.get(key) is True for key in LEARNING_KEYS}
         if isinstance(learning_group, dict) else {},
     original_update_recovery_oracle={key: recovered_report[key] for key in ("criteria", "steps", "first_unmet_step", "reported_gate3_pass")}
@@ -272,5 +288,5 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     and reports["crash"]["reported_gate3_pass"] is True,
     distinct_disposable_stacks=distinct_stacks, disposable_stack_proof_checks=stack_proof_checks, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(scheduler_checks.values()) and all(learning_checks.values()) and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
+sys.exit(0 if same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(scheduler_checks.values()) and all(learning_checks.values()) and all(later_checks.values()) and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
 

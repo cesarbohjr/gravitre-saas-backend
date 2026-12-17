@@ -304,9 +304,43 @@ s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPEC
                 verified=decisions, actioned=actioned[0], settings=scheduler_settings, decision_at=again_at, due_learning=due_learning)
         except Exception:
             learning = {}
+        # Keep supplemental later-plan and terminal observations separate from the
+        # registered original below-target oracle. No source record, receipt or
+        # objective is changed to induce a dated loss.
+        later_checks, later_error = {}, None
+        try:
+            from app.services.objective_capability_composer import REPLAN_EVERY
+            from m1_unattended_observe import later_update_clocks, verify_later_update
+            def snapshot():
+                ledger = sorted(rows(), key=lambda r: r["id"])
+                runs = (svc.table("workflow_runs").select("id,status,environment_id")
+                    .eq("org_id", requester_org).limit(501).execute().data or [])
+                if len(runs) >= 501:
+                    raise RuntimeError("fixture run inventory exceeded bound")
+                return dict(rows=ledger, credit=credit_objective_results(ledger, oid),
+                    writes=fixture_state.snapshot()["writes"], runs=sorted(runs, key=lambda r: r["id"]))
+            later_clocks = later_update_clocks(confirmed_plan, again_at, REPLAN_EVERY)
+            before_later = snapshot()
+            later_learning = read_update_learning(svc, org=requester_org,
+                environment=before_plan["environment"], verified=decisions)
+            later_ticks, later_plans = [], []
+            for clock in later_clocks:
+                later_ticks.append(tick(clock))
+                later_plans.append(plan_state(svc, requester_org, oid))
+            later_checks = verify_later_update(original=before_plan, confirmed=confirmed_plan,
+                later=later_plans[0], replay=later_plans[1], terminal=later_plans[2], terminal_replay=later_plans[3],
+                ticks=later_ticks, learning_rows=later_learning,
+                final_learning_rows=read_update_learning(svc, org=requester_org,
+                    environment=before_plan["environment"], verified=decisions),
+                original_learning_exact=learning.get("one_scoped_shadow_per_eligible_verified_loss") is True
+                    and learning.get("learning_replay_identical") is True,
+                before=before_later, after=snapshot())
+        except Exception as exc:
+            later_error = type(exc).__name__
         globals()["N_SCHEDULE"] = {"checks": scheduled_checks, "ticks_completed": [
             bool(t["loop_completed"] and t["measurement_completed_once"] and t["replan_completed_once"])
-            for t in (early_tick, due_tick, replay_tick)], "learning": learning}
+            for t in (early_tick, due_tick, replay_tick)], "learning": learning,
+            "later_plan": later_checks, "later_error": later_error}
     return {
         "case": CASE, "expected_credit": EXPECTED_CREDIT,""")
 s = change_once(s, '    "prompts": {"user_messages_after_objective": 0},', """    "prompts": {"user_messages_after_objective": 0},

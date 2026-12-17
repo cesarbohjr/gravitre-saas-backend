@@ -1,12 +1,13 @@
 """Offline checks for observation plumbing and rejection, not application certification."""
 import asyncio
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import sys
 import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 from scheduler_tick import run_product_tick, verify_update_ticks
+from observe import later_update_clocks, verify_later_update, LATER_UPDATE_KEYS
 
 
 def evidence():
@@ -42,6 +43,53 @@ class TickTests(unittest.TestCase):
             e = evidence()
             edit(e)
             self.assertFalse(all(verify_update_ticks(**e).values()))
+
+    def test_later_clock_respects_actual_cadence_and_target(self):
+        contract = {"target": {"window": {"kind": "dated", "timezone": "UTC",
+            "start": "2026-12-01", "end": "2026-12-31"}}}
+        plan = dict(contract=contract, planned_at="2026-12-02T00:00:00+00:00")
+        after = datetime(2026, 12, 3, tzinfo=timezone.utc)
+        later, replay, close, repeated = later_update_clocks(plan, after, timedelta(days=7))
+        self.assertEqual(later, datetime(2026, 12, 9, 0, 5, tzinfo=timezone.utc))
+        self.assertEqual(replay-later, timedelta(minutes=1))
+        self.assertEqual(close, datetime(2027, 1, 1, 0, 5, tzinfo=timezone.utc))
+        self.assertEqual(repeated-close, timedelta(minutes=1))
+        with self.assertRaises(ValueError):
+            later_update_clocks(plan, close, timedelta(days=7))
+
+    def test_later_plan_requires_fresh_scoped_candidates_and_honest_verdict(self):
+        target = dict(value=100, currency="USD", window={"start":"2026-12-01", "end":"2026-12-31"})
+        contract = dict(environmentId="workspace", target=target)
+        original = dict(id="zero", candidates=[])
+        confirmed = dict(id="one", revision=2, org="tenant", environment="workspace", contract=contract)
+        later = dict(confirmed, id="two", revision=3, reason="scheduled", candidates=["shadow"],
+            strategy={"source":"strategy_performance_ledger", "learningCandidateIds":["shadow"]})
+        terminal = dict(later, id="three", revision=4, reason="dated_outcome_verdict", verdict=dict(
+            identity="terminal", verdict="inconclusive", scope="receipted_objective_contribution",
+            evidenceFingerprint=None, target=target["value"], currency=target["currency"], window=target["window"]))
+        snapshot = dict(writes=[1], rows=[2], credit={"creditedReceipts":0}, runs=[3])
+        learning = [{"metadata":{"learning_candidate":{"id":"shadow"}}}]
+        tick = dict(loop_completed=True, measurement_completed_once=True, replan_completed_once=True)
+        args = dict(original=original, confirmed=confirmed, later=later, replay=copy.deepcopy(later),
+            terminal=terminal, terminal_replay=copy.deepcopy(terminal), ticks=[tick]*4,
+            learning_rows=learning, final_learning_rows=copy.deepcopy(learning),
+            original_learning_exact=True, before=snapshot, after=copy.deepcopy(snapshot))
+        checks = verify_later_update(**args)
+        self.assertEqual(set(checks), set(LATER_UPDATE_KEYS))
+        self.assertTrue(all(checks.values()), checks)
+        for edit in (
+            lambda a: a["later"].update(id="one"),
+            lambda a: a["later"].update(stale_candidates=["shadow"]),
+            lambda a: a["later"].update(strategy={"source":"other", "learningCandidateIds":["shadow"]}),
+            lambda a: a["terminal"]["verdict"].update(evidenceFingerprint="fabricated"),
+            lambda a: a["terminal"]["verdict"].update(contributionStatus="missed"),
+            lambda a: a["replay"].update(id="different"),
+            lambda a: a["after"].update(runs=[3, 4]),
+            lambda a: a["final_learning_rows"].append({"metadata":{}}),
+            lambda a: a.update(original_learning_exact=False),
+        ):
+            altered = copy.deepcopy(args); edit(altered)
+            self.assertFalse(all(verify_later_update(**altered).values()))
 
     def test_shared_carrier_observes_underlying_calls_and_rejects_wrong_org(self):
         settings, client = object(), object()

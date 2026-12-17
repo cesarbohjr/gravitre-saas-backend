@@ -163,6 +163,9 @@ def plan_state(client, org, objective):
     steps=plan.get("proposed_steps") or []
     return {"id":plan.get("id"),"org":goal.get("org_id"),"environment":impact.get("environmentId"),
         "contract":contract,"goal_status":goal.get("status"),"reason":impact.get("reason"),"signal":impact.get("shortfallSignal"),
+        "planned_at":impact.get("planned_at"), "revision":impact.get("revision"),
+        "stale_candidates":sorted({c for step in steps if (step.get("strategyEvidence") or {}).get("stale")
+            for c in (step.get("strategyEvidence") or {}).get("learningCandidateIds",[]) if isinstance(c,str)}),
         "strategy":impact.get("strategySelection") or {},
         "verdict":impact.get("datedVerdict") or {},
         "approach":[(s.get("playKey"),s.get("status"),s.get("executionState"),s.get("capabilityActions")) for s in steps],
@@ -580,4 +583,82 @@ def observe_update_learning(client, *, org, objective, run, original, early, con
         "historic_loss_precedes_approved_action": historical,
         "no_historical_loss_as_dated_shortfall": historical and confirmed.get("reason") != "below_target"
             and repeated.get("reason") != "below_target",
+    }
+
+
+def later_update_clocks(confirmed, after, cadence):
+    """Use the persisted plan age and agreed window; never rewrite either."""
+    from datetime import datetime, time, timezone, timedelta
+
+    target = confirmed.get("contract", {}).get("target") or {}
+    window = target.get("window") or {}
+    if window.get("timezone") != "UTC" or window.get("kind") != "dated":
+        raise ValueError("no exact dated UTC target")
+    planned = datetime.fromisoformat(confirmed["planned_at"].replace("Z", "+00:00"))
+    start = datetime.fromisoformat(window["start"]).replace(tzinfo=timezone.utc)
+    close = datetime.fromisoformat(window["end"]).replace(tzinfo=timezone.utc) + timedelta(days=1)
+    if planned.utcoffset() is None or after.utcoffset() is None or cadence <= timedelta(0):
+        raise ValueError("no aware plan age")
+    later = max(planned + cadence + timedelta(minutes=5), after + timedelta(minutes=5), start)
+    replay = later + timedelta(minutes=1)
+    if replay >= close:
+        raise ValueError("no in-window scheduled replan opportunity")
+    return later, replay, close + timedelta(minutes=5), close + timedelta(minutes=6)
+
+
+LATER_UPDATE_KEYS = (
+    "four_additional_product_scheduler_ticks", "same_confirmed_contract_and_workspace",
+    "fresh_scheduled_revision", "exact_learning_candidates_in_new_plan",
+    "later_revision_replay_identical", "terminal_inconclusive_without_dated_evidence",
+    "terminal_revision_replay_identical", "no_extra_provider_writes_or_decisions",
+    "no_extra_learning_or_credit", "no_new_dispatch",
+)
+
+
+def verify_later_update(*, original, confirmed, later, replay, terminal, terminal_replay, ticks,
+                        learning_rows, final_learning_rows, original_learning_exact,
+                        before, after):
+    """Grade real persisted revisions; shadow learning is not a ranking win or a dated loss."""
+    contract = confirmed.get("contract") or {}
+    target = contract.get("target") or {}
+    scoped = bool(confirmed.get("org") and confirmed.get("environment") and
+        confirmed["environment"] == contract.get("environmentId") and all(
+            p.get("org") == confirmed["org"] and p.get("environment") == confirmed["environment"]
+            and p.get("contract") == contract for p in (later, replay, terminal, terminal_replay)))
+    ids = {((r.get("metadata") or {}).get("learning_candidate") or {}).get("id")
+           for r in learning_rows}
+    ids.discard(None)
+    selected = set((later.get("strategy") or {}).get("learningCandidateIds") or [])
+    revision = confirmed.get("revision")
+    new_revision = bool(scoped and confirmed.get("id") and later.get("id") and
+        later["id"] != confirmed["id"] and type(revision) is int and later.get("revision") == revision + 1
+        and later.get("reason") == "scheduled" and not later.get("signal"))
+    verdict = terminal.get("verdict") or {}
+    return {
+        "four_additional_product_scheduler_ticks": len(ticks) == 4 and all(
+            all(t.get(k) is True for k in ("loop_completed", "measurement_completed_once", "replan_completed_once"))
+            for t in ticks),
+        "same_confirmed_contract_and_workspace": scoped,
+        "fresh_scheduled_revision": new_revision,
+        "exact_learning_candidates_in_new_plan": bool(new_revision and original_learning_exact and ids
+            and not ids.intersection(original.get("candidates") or [])
+            and ids <= set(later.get("candidates") or []) and ids <= selected
+            and not ids.intersection(later.get("stale_candidates") or [])
+            and (later.get("strategy") or {}).get("source") == "strategy_performance_ledger"),
+        "later_revision_replay_identical": bool(new_revision and later == replay),
+        "terminal_inconclusive_without_dated_evidence": bool(scoped and terminal.get("id")
+            and terminal["id"] != later.get("id") and terminal.get("reason") == "dated_outcome_verdict"
+            and terminal.get("revision") == (revision or 0) + 2
+            and verdict.get("identity") and verdict.get("verdict") == "inconclusive"
+            and verdict.get("scope") == "receipted_objective_contribution"
+            and verdict.get("evidenceFingerprint") is None and "contributionStatus" not in verdict
+            and verdict.get("target") == target.get("value") and verdict.get("currency") == target.get("currency")
+            and verdict.get("window") == target.get("window")),
+        "terminal_revision_replay_identical": bool(terminal.get("id") and terminal == terminal_replay),
+        "no_extra_provider_writes_or_decisions": bool(before.get("writes") and len(before["writes"]) == 1
+            and before["writes"] == after.get("writes") and before.get("rows") and before["rows"] == after.get("rows")),
+        "no_extra_learning_or_credit": bool(learning_rows and learning_rows == final_learning_rows
+            and before.get("credit") == after.get("credit") and type(before.get("credit", {}).get("creditedReceipts")) is int
+            and before["credit"]["creditedReceipts"] == 0),
+        "no_new_dispatch": bool(before.get("runs") and before["runs"] == after.get("runs")),
     }

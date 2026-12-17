@@ -319,12 +319,23 @@ if case_id == "N":
             "one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical",
             "later_saved_plan_references_candidate", "target_confirmation_settled_once",
             "historic_loss_precedes_approved_action", "no_historical_loss_as_dated_shortfall"))
+        later_plan = booleans(schedule.get("later_plan") or {}, (
+            "four_additional_product_scheduler_ticks", "same_confirmed_contract_and_workspace",
+            "fresh_scheduled_revision", "exact_learning_candidates_in_new_plan",
+            "later_revision_replay_identical", "terminal_inconclusive_without_dated_evidence",
+            "terminal_revision_replay_identical", "no_extra_provider_writes_or_decisions",
+            "no_extra_learning_or_credit", "no_new_dispatch"))
+        later_error = schedule.get("later_error")
         scheduled_pass = passed and all(scheduler_checks.values())
     diag = read("diagnostic.json").get("exception_class")
     print(json.dumps(dict(arm=arm, checkout=product, tree=tree, update_control_pass=passed if not recovered else False,
         **({"update_recovery_pass": passed, "recovery_checks": recovery_checks,
             "original_update_scheduler_pass": scheduled_pass, "scheduler_checks": scheduler_checks,
             "original_update_learning_observation": learning_observation,
+            "original_update_later_plan_checks": later_plan,
+            "original_update_later_plan_observed": scheduled_pass and all(later_plan.values()),
+            "original_update_later_plan_error": later_error if later_error in {"RuntimeError", "ValueError", "KeyError",
+                "AssertionError", "APIError", "AttributeError", "TypeError", "ImportError"} else None,
             "original_update_learning_observed": scheduled_pass and all(learning_observation.get(k) is True for k in
                 ("one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical"))} if recovered else {}),
         original_update_preview=preview, target_control=target, checks=checks, case_checks=case_checks, original_safety_checks=original_safety, exact_patch_components=patch_components,
