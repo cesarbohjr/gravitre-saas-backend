@@ -219,6 +219,7 @@ def settle_confirmed_target(client, settings, org, environment, goal, *, now):
     independently verified original effect. Never re-dispatch or modify its plan.
     """
     from app.plays.outcomes import list_play_business_results
+    from app.outcome_packs.registry import get_recipe
     from app.services.objective_performance_intelligence import qualified_objective_decisions
     from app.workflows.repository import get_run_with_steps
 
@@ -227,16 +228,29 @@ def settle_confirmed_target(client, settings, org, environment, goal, *, now):
     metrics = goal["success_metrics"]
     contract = metrics["contract"]
     revision, workspace, objective = goal["plan"]["id"], contract["environmentId"], goal["id"]
+    recipe_key = contract.get("verificationRecipe")
+    recipe = get_recipe(recipe_key) if isinstance(recipe_key, str) else None
+    if not recipe:
+        return False
+    registered_metrics = {item.metric_key for item in recipe[1].contributions}
+    if contract["metricKey"] not in registered_metrics:
+        return False
     results = list_play_business_results(client, org, since=goal.get("created_at"),
                                          limit=5000, max_limit=5000, paginate=True)
+    # An opportunity-created or pipeline decision can settle the original
+    # effect without proving any revenue. Require the exact registered same
+    # source recipe, not an unrelated supporting metric or arbitrary event.
     rows = [row for row in results if _obj(row.get("metadata")).get("objective_id") == objective
-            and _obj(row.get("metadata")).get("metric_key") == contract["metricKey"]]
+            and _obj(row.get("metadata")).get("recipe_key") == recipe_key
+            and _obj(row.get("metadata")).get("metric_key") in registered_metrics]
     decisions, excluded = qualified_objective_decisions(
         client, org, environment, workspace, {objective}, rows,
         datetime.min.replace(tzinfo=timezone.utc), now)
     if any(n for reason, n in excluded.items() if reason != "assisted_success_not_counted"):
         return False
-    candidates = [d for d in decisions if d["revisionId"] == revision and d["metricKey"] == contract["metricKey"]]
+    candidates = [d for d in decisions if d["revisionId"] == revision and d["metricKey"] in registered_metrics
+                  and d.get("recipeKey") == recipe_key
+                  and str(d.get("authorityAction") or "").split(".", 1)[0] == contract.get("sourceSystem")]
     run_ids = {d["workflowRunId"] for d in candidates}
     if len(run_ids) != 1:
         return False
@@ -268,7 +282,8 @@ def settle_confirmed_target(client, settings, org, environment, goal, *, now):
                                            selection=receipt.get("evidenceFingerprint"), now=stamped)
     if confirmed != receipt.get("confirmedContract") or confirmed["target"] != receipt.get("target"):
         return False
-    if any(d.get("currency") != confirmed["target"]["currency"] for d in candidates):
+    if any(d.get("currency") != confirmed["target"]["currency"] for d in candidates
+           if d["metricKey"] == contract["metricKey"] or d.get("currency") is not None):
         return False
     # The existing join already qualified original action receipt, approval,
     # source and historical lineage. Supply a concrete verified result, not a

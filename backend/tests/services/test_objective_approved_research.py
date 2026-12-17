@@ -324,7 +324,7 @@ def test_in_run_target_refuses_changed_source_or_cancel_during_recheck(confirmat
         _confirm(confirmation_world, _selector(offer))
 
 
-@pytest.mark.parametrize("case", ["verified", "no_result", "not_terminal", "changed_contract", "ambiguous", "currency", "rpc_conflict"])
+@pytest.mark.parametrize("case", ["verified", "supporting", "wrong_recipe", "foreign_source", "no_result", "not_terminal", "changed_contract", "ambiguous", "currency", "rpc_conflict"])
 def test_in_run_target_settlement_waits_for_canonical_verified_decision(confirmation_world, monkeypatch, case):
     from app.services import objective_in_run_confirmation as confirmation, objective_performance_intelligence as performance
     from app.plays import outcomes
@@ -339,10 +339,17 @@ def test_in_run_target_settlement_waits_for_canonical_verified_decision(confirma
                      "output_snapshot": {"approved": True, "decision": "approved", confirmation.KEY: receipt}}]
     run["status"] = "completed"
     decision = {"revisionId": REVISION, "metricKey": "won_revenue", "workflowRunId": RUN,
-                "currency": "USD", "resultId": result_id}
-    rows = [{"metadata": {"objective_id": GOAL, "metric_key": "won_revenue"}}]
+                "currency": "USD", "resultId": result_id, "recipeKey": "crm-deal-progress", "authorityAction": "hubspot.deals.create"}
+    rows = [{"metadata": {"objective_id": GOAL, "metric_key": "won_revenue", "recipe_key": "crm-deal-progress"}}]
     decisions = [decision]
-    if case == "no_result":
+    if case == "supporting":
+        decision.update(metricKey="opportunities_created", currency=None)
+        rows[0]["metadata"]["metric_key"] = "opportunities_created"
+    elif case == "wrong_recipe":
+        decision["recipeKey"] = "different-recipe"
+    elif case == "foreign_source":
+        decision["authorityAction"] = "salesforce.opportunities.create"
+    elif case == "no_result":
         decisions.clear()
     elif case == "not_terminal":
         run["status"] = "running"
@@ -364,9 +371,9 @@ def test_in_run_target_settlement_waits_for_canonical_verified_decision(confirma
     client.rpc = rpc
     before = deepcopy(goal)
     assert confirmation.settle_confirmed_target(client, _source_settings(), ORG, "staging", goal,
-        now=datetime(2026, 12, 20, tzinfo=timezone.utc)) is (case == "verified")
+        now=datetime(2026, 12, 20, tzinfo=timezone.utc)) is (case in ("verified", "supporting"))
     assert goal == before
-    if case in ("verified", "rpc_conflict"):
+    if case in ("verified", "supporting", "rpc_conflict"):
         assert len(calls) == 1 and calls[0][0] == "settle_objective_in_run_target"
         assert calls[0][1]["p_gate_step"] == step_id and calls[0][1]["p_result"] == result_id
         assert calls[0][1]["p_expected_metrics"] == before["success_metrics"]

@@ -37,7 +37,7 @@ MIGRATION = (MIGRATIONS / "20261216170000_settle_objective_in_run_target.sql").r
 def test_settlement_requires_verified_run_and_exact_gate_then_appends_once():
     now = datetime.now(timezone.utc)
     contract = {"environmentId": ENV, "metricKey": "won_revenue", "unit": "currency", "direction": "increase",
-                "definitionSource": "platform", "constraints": {}, "target": {"value": None, "requested": None,
+                "definitionSource": "platform", "constraints": {}, "verificationRecipe": "crm-deal-progress", "target": {"value": None, "requested": None,
                 "window": {"kind": "dated", "timezone": "UTC", "start": str(now.date()),
                            "end": str(now.date() + timedelta(days=30))}}}
     metrics = {"contract": contract, "continuation": {"mode": "unattended_with_approval", "actorId": REQUESTER,
@@ -51,8 +51,8 @@ def test_settlement_requires_verified_run_and_exact_gate_then_appends_once():
                "confirmedContract": confirmed}
     audit = {k: v for k, v in receipt.items() if k != "confirmedContract"}
     output = {"approved": True, "decision": "approved", "objective_target_confirmation": receipt}
-    verified = {"objective_id": GOAL, "metric_key": "won_revenue", "currency": "USD",
-                "source_of_record_verified": True, "verification_state": "VERIFIED FAILURE"}
+    verified = {"objective_id": GOAL, "metric_key": "opportunities_created", "recipe_key": "crm-deal-progress", "currency": None,
+                "source_of_record_verified": True, "verification_state": "VERIFIED SUCCESS"}
     impact = {"environmentId": ENV, "revision": 1, "strategyComparison": {"selected": "play"}}
     with pg_cluster(DDL, FENCE, MIGRATION) as pg:
         def connect():
@@ -90,6 +90,10 @@ def test_settlement_requires_verified_run_and_exact_gate_then_appends_once():
             assert rpc(db, audit_id=STEP) is None
             assert rpc(db, gate=AUDIT) is None
             assert rpc(db, result=GOAL) is None
+            db.execute("UPDATE intelligence_outcome_events SET metadata=%s WHERE id=%s",
+                       (Jsonb(verified | {"recipe_key": "another-recipe"}), RESULT))
+            assert rpc(db) is None
+            db.execute("UPDATE intelligence_outcome_events SET metadata=%s WHERE id=%s", (Jsonb(verified), RESULT))
             db.execute("UPDATE workflow_steps SET output_snapshot=%s WHERE id=%s",
                        (Jsonb(output | {"objective_target_confirmation": receipt | {"target": confirmed["target"] | {"value": 999}}}), STEP))
             assert rpc(db) is None

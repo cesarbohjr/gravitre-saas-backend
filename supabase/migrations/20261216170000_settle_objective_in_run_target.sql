@@ -122,8 +122,10 @@ BEGIN
  IF NOT FOUND OR result.workflow_run_id IS DISTINCT FROM p_run::text
     OR result.outcome_event IS DISTINCT FROM 'play_business_result'
     OR result.metadata->>'objective_id' IS DISTINCT FROM p_objective::text
-    OR result.metadata->>'metric_key' IS DISTINCT FROM 'won_revenue'
-    OR result.metadata->>'currency' IS DISTINCT FROM new_contract#>>'{target,currency}'
+    OR result.metadata->>'metric_key' IS NULL
+    OR result.metadata->>'recipe_key' IS DISTINCT FROM old_contract->>'verificationRecipe'
+    OR ((result.metadata->>'metric_key'='won_revenue' OR result.metadata->>'currency' IS NOT NULL)
+         AND result.metadata->>'currency' IS DISTINCT FROM new_contract#>>'{target,currency}')
     OR result.metadata->'source_of_record_verified' IS DISTINCT FROM 'true'::jsonb
     OR coalesce(result.metadata->>'verification_state','') NOT IN ('VERIFIED SUCCESS','VERIFIED FAILURE')
     OR result.measured_at IS NULL OR result.measured_at < step.completed_at

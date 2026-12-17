@@ -2,7 +2,7 @@ name: M1 consolidated disposable migration replay
 on:
   push:
     branches: [checkpoint/m1-development-reconciliation-20261216, checkpoint/m1-revenue-census-20261216]
-    paths: ['.github/workflows/m1-consolidated-migration-qualification.yml']
+    paths: ['.github/workflows/m1-consolidated-migration-qualification.yml', 'supabase/migrations/20261216170000_settle_objective_in_run_target.sql']
   workflow_dispatch:
 permissions:
   contents: read
