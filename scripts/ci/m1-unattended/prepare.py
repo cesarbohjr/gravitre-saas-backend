@@ -140,6 +140,27 @@ raw = scheduler.read_bytes()
 if hashlib.sha256(raw).hexdigest() != "bfd6a8a152870dee42be80a943a370f5554294492b9bf54d3117be5cfcb72ed7":
     raise ValueError("scheduler fixture pin mismatch")
 q = raw.decode()
+q = change_once(q, '    ticks = []', '''    ticks = []
+    settlement_waits = []
+    import logging
+    class SettlementDiagnostic(logging.Handler):
+        def emit(self, record):
+            if record.name == "app.services.objective_in_run_confirmation" and record.msg == "objective_target_settlement_wait reason=%s":
+                if len(record.args) == 1 and isinstance(record.args[0], str):
+                    settlement_waits.append(record.args[0])
+            elif record.name == "app.services.outcome_attribution_service":
+                if record.msg == "objective_replan_tick_deferred org_id=%s reason=measurement_or_learning_pending":
+                    settlement_waits.append("measurement_or_learning_pending")
+                elif record.msg == "objective_replan_tick_failed org_id=%s error=%s":
+                    settlement_waits.append("replan_tick_failed")
+    diagnostic = SettlementDiagnostic()
+    settlement_logger = logging.getLogger("app.services.objective_in_run_confirmation")
+    attribution_logger = logging.getLogger("app.services.outcome_attribution_service")
+    previous_level = settlement_logger.level
+    settlement_logger.setLevel(logging.INFO)
+    settlement_logger.addHandler(diagnostic)
+    attribution_logger.addHandler(diagnostic)
+''')
 q = change_once(q, 'from unittest.mock import patch', 'from unittest.mock import patch\nfrom app.services import strategy_performance_ledger as ranking')
 q = change_once(q, '            patch.object(composer, "replan_due_objectives", return_value=None),',
                 '            patch.object(composer, "_now", return_value=clock),\n            patch.object(ranking, "_now", return_value=clock),')
@@ -156,7 +177,10 @@ q = change_once(q, '    return {"result": "measured", **checks, "passed": all(ch
         record=record_id, original=before, early_plan=early_plan, confirmed=successor,
         confirmed_replay=repeated, verified=successes, rows=rows, fixture_state=fixture_state,
         tick=tick, anchor=anchor, ticks=ticks)
-    return {"result": "measured", **checks, "adaptation": adaptation, "passed": all(checks.values())}''')
+    settlement_logger.removeHandler(diagnostic)
+    settlement_logger.setLevel(previous_level)
+    attribution_logger.removeHandler(diagnostic)
+    return {"result": "measured", **checks, "adaptation": adaptation, "settlement_waits": settlement_waits, "passed": all(checks.values())}''')
 for f,t in ((driver,s),(model,m),(child,c),(scheduler,q)):
     compile(t,str(f),"exec")
     f.write_text(t)

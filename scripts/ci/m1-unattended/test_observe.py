@@ -59,3 +59,22 @@ class TargetGateTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): target_gate_selector(detail,"100.5")
         with self.assertRaises(RuntimeError): target_gate_selector({"objective_target_confirmation":self.packet},"99")
 if __name__ == "__main__": unittest.main()
+
+
+class ReducerTests(unittest.TestCase):
+    def test_strict_preapproval_counts_and_allowlisted_diagnostics(self):
+        import json, pathlib, subprocess, sys, tempfile
+        reducer=pathlib.Path(__file__).with_name("reduce.py")
+        for reads,writes,expected in [(0,0,(True,True)),(1,0,(False,True)),(0,1,(True,False)),
+                                      (False,0,(False,True)),(0,None,(True,False))]:
+            with self.subTest(reads=reads,writes=writes), tempfile.TemporaryDirectory() as root:
+                data={"research":{"reads_before_request":reads,"writes_before_request":writes},
+                      "positive_arm":{"measurement":{"settlement_waits":["decision_excluded","private payload"]}}}
+                pathlib.Path(root,"case-P-approve.json").write_text(json.dumps(data))
+                proc=subprocess.run([sys.executable,str(reducer),root,"approve","sha","tree","0","0"],
+                                    capture_output=True,text=True)
+                self.assertEqual(proc.returncode,1)
+                result=json.loads(proc.stdout)
+                self.assertEqual((result["guards"]["zero_preapproval_reads"],
+                                  result["guards"]["zero_preapproval_writes"]),expected)
+                self.assertEqual(result["settlement_waits"],["decision_excluded"])
