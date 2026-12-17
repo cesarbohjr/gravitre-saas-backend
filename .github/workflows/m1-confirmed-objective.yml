@@ -1,4 +1,4 @@
-name: M1 confirmed target signed-in adaptive acceptance
+name: M1 confirmed target forced mid-write recovery diagnostic
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
@@ -16,13 +16,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [approve]
+        arm: [crash]
     env:
       UNATTENDED_ARM: ${{ matrix.arm }}
-      M1_CANDIDATE: 92656f36bd32a5a69ef2c528f596ad7a946351c6
-      M1_TREE: a8b3174086281706b967203a3a0f81e80462c61c
+      M1_CANDIDATE: 4817ece77192ba9173ae34b4019f9d8634822d63
+      M1_TREE: 10a277c71dd12d19cae7581d33b97ba6b4b0874b
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
-      S2_BOOTSTRAP: 92656f36bd32a5a69ef2c528f596ad7a946351c6
+      S2_BOOTSTRAP: 4817ece77192ba9173ae34b4019f9d8634822d63
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
