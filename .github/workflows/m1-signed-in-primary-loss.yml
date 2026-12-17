@@ -20,10 +20,10 @@ jobs:
     env:
       UNATTENDED_ARM: approve
       REVENUE_CURRENCY_MODE: ${{ matrix.currency }}
-      M1_CANDIDATE: 60f164e00d4d0a277bb39b1219ba29ea5e58f746
-      M1_TREE: 4a25dab6d1a45d486463f178f68d6436046f97c7
+      M1_CANDIDATE: a55ac2c0460bebe87b9b4e3c9a47e3b37b6d854d
+      M1_TREE: 78d347e5c72abb617823fadd5079dcb5292224d3
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
-      S2_BOOTSTRAP: 60f164e00d4d0a277bb39b1219ba29ea5e58f746
+      S2_BOOTSTRAP: a55ac2c0460bebe87b9b4e3c9a47e3b37b6d854d
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -50,6 +50,7 @@ jobs:
         with:
           version: v28.5.1
           set-host: true
+      - run: python -m unittest discover -s scripts/ci/m1-signed-in-loss -p 'test_reduce.py'
       - run: bash scripts/ci/m1-signed-in-loss/run.sh
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

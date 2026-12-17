@@ -14,12 +14,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      M1_CANDIDATE: 60f164e00d4d0a277bb39b1219ba29ea5e58f746
-      M1_TREE: 4a25dab6d1a45d486463f178f68d6436046f97c7
+      M1_CANDIDATE: a55ac2c0460bebe87b9b4e3c9a47e3b37b6d854d
+      M1_TREE: 78d347e5c72abb617823fadd5079dcb5292224d3
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 60f164e00d4d0a277bb39b1219ba29ea5e58f746
+          ref: a55ac2c0460bebe87b9b4e3c9a47e3b37b6d854d
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:

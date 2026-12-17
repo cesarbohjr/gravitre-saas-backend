@@ -1,0 +1,33 @@
+{
+  "receipt_status": null,
+  "receipt_committed": null,
+  "candidate": "60f164e00d4d0a277bb39b1219ba29ea5e58f746",
+  "tree": "4a25dab6d1a45d486463f178f68d6436046f97c7",
+  "scenario": "restart_reinstall",
+  "scenario_pass": true,
+  "exit_code": 0,
+  "denied_egress_attempts": 0,
+  "checkpoint": null,
+  "http_status": null,
+  "last_success_checkpoint": "9d",
+  "terminal_class": null,
+  "failure_codes": [],
+  "gates": {
+    "A0_frozen_sla_scope": true,
+    "A1_one_run_separately_approved": true,
+    "A2_one_confirmed_effect": true,
+    "A3_one_durable_receipt": true,
+    "A4_actioned_bound_to_receipt_action": true,
+    "A4_frozen_sla_no_nexus": true,
+    "A5_independent_measurement_bound": true,
+    "A6_no_duplicate_credit": true,
+    "A7_no_unbound_credit": true,
+    "A9_measurement_source_matches_write": true,
+    "A8_replay_identical": true,
+    "A8_recovery_scenario": true,
+    "A8_replay_evidence": true,
+    "A8_restart_evidence": true,
+    "A8_install_retry_evidence": true,
+    "A8_reinstall_evidence": true
+  }
+}

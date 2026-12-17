@@ -198,8 +198,50 @@ def exercise_positive(*, http, requester, reviewer, client, org, workspace, oid,
                  and review.get("executionAuthorized") is False)
         required("same_contract_and_workspace_after_review", successor["success_metrics"]["contract"] == contract
                  and plan["estimated_impact"].get("environmentId") == workspace)
+        # Keep this a shadow observation, not a promotion or a fifth-sample
+        # ranking waiver. Match the precise verified outcome and workspace.
+        learned = (client.table("strategy_performance_records").select("id,metadata")
+            .eq("org_id", org).eq("metadata->>measurement_environment_id", workspace)
+            .eq("metadata->>learning_source", "source_of_record_verified_play_result")
+            .eq("metadata->>verified_result_id", str(measured[0]["id"])).limit(2).execute().data or [])
+        lm = (learned[0].get("metadata") or {}) if len(learned) == 1 else {}
+        shadow = lm.get("learning_candidate") or {}
+        required("one_scoped_shadow_candidate", len(learned) == 1 and lm.get("objective_id") == oid
+                 and lm.get("measurement_environment_id") == workspace and bool(shadow.get("id"))
+                 and shadow.get("state") == "shadow" and shadow.get("policy") == "verified-play-ranking/v1")
+        def candidate_ids(saved):
+            return {i for row in saved["proposed_steps"] for i in
+                    (row.get("strategyEvidence") or {}).get("learningCandidateIds", [])}
+        required("successor_references_new_shadow_candidate",
+                 shadow["id"] not in candidate_ids(original["plan"]) and shadow["id"] in candidate_ids(plan))
         measurement.measure_pending_play_results(client, org_id=org, settings=settings, now=due+timedelta(hours=1))
         second = composer.replan_due_objectives(client, org_id=org, now=due, settings=settings)
         required("replay_no_duplicate_loss_or_revision", losses() == measured and not revenue()
                  and second["replanned"] == 0 and composer.load_objective(client, org, oid)["plan"]["id"] == plan["id"])
+    # Close the same explicitly confirmed dated target using the real
+    # scheduler entry point and a declared fixture-only clock. A measured
+    # contribution shortfall is not proof the entire business missed target.
+    stage("terminal_verdict_and_replay")
+    closed = datetime.fromisoformat(target["window"]["end"]).replace(tzinfo=timezone.utc) + timedelta(days=1, hours=1)
+    with patch.object(composer, "_now", return_value=closed):
+        terminal_progress = http.get(f"/api/goals/objectives/{oid}/progress", headers=requester).json()
+        terminal_outcome = terminal_progress.get("datedOutcome") or {}
+        terminal_tick = composer.replan_due_objectives(client, org_id=org, now=closed, settings=settings)
+        terminal = composer.load_objective(client, org, oid)
+        terminal_plan = terminal["plan"]
+        impact = terminal_plan["estimated_impact"]
+        verdict = impact.get("datedVerdict") or {}
+        required("terminal_verdict_preserved_target", terminal_tick["replanned"] == 1
+                 and terminal_plan["id"] != plan["id"]
+                 and terminal["success_metrics"]["contract"] == contract and impact.get("environmentId") == workspace
+                 and terminal_outcome.get("status") == "missed"
+                 and verdict.get("verdict") == "inconclusive" and verdict.get("contributionStatus") == "missed"
+                 and verdict.get("target") == target["value"] and verdict.get("window") == target["window"]
+                 and verdict.get("currency") == target["currency"]
+                 and verdict.get("evidenceFingerprint") == terminal_outcome.get("evidenceFingerprint")
+                 and bool(verdict.get("evidenceFingerprint")))
+        replay = composer.replan_due_objectives(client, org_id=org, now=closed, settings=settings)
+        required("terminal_verdict_replay_no_extra_revision", replay["replanned"] == 0
+                 and composer.load_objective(client, org, oid)["plan"]["id"] == terminal_plan["id"]
+                 and losses() == measured and not revenue())
     required("no_extra_provider_write", state.snapshot()["writes"] == writes)
