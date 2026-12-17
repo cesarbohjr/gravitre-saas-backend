@@ -97,8 +97,8 @@ BEGIN
     OR new_contract ?| array['targetConfirmationRequired','targetConfirmation']
     OR (new_contract - array['target','gap','definitionConfirmed','confirmedBy']) IS DISTINCT FROM
        (old_contract - array['target','gap','definitionConfirmed','confirmedBy','targetConfirmationRequired'])
-    OR (new_contract->'target' - array['value','requested','currency','numericStatus']) IS DISTINCT FROM
-       (old_contract->'target' - array['value','requested','currency','numericStatus'])
+    OR ((new_contract->'target') - array['value','requested','currency','numericStatus']) IS DISTINCT FROM
+       ((old_contract->'target') - array['value','requested','currency','numericStatus'])
     OR new_contract#>>'{target,numericStatus}' IS DISTINCT FROM 'specified'
     OR new_contract#>'{target,value}' IS DISTINCT FROM new_contract#>'{target,requested}'
     OR jsonb_typeof(new_contract#>'{target,value}') IS DISTINCT FROM 'number'
@@ -150,7 +150,10 @@ BEGIN
                        'evidenceFingerprint',receipt->>'evidenceFingerprint'));
  RETURN jsonb_build_object('status','confirmed','objectiveId',p_objective,'parentRevisionId',p_expected,
                             'revisionId',successor,'executionAuthorized',false);
-EXCEPTION WHEN unique_violation OR invalid_text_representation OR invalid_datetime_format OR datetime_field_overflow THEN
+EXCEPTION WHEN unique_violation THEN
+ RETURN NULL;
+ WHEN invalid_text_representation OR invalid_datetime_format OR datetime_field_overflow THEN
+ RAISE WARNING 'Objective in-run target settlement refused malformed stored evidence';
  RETURN NULL;
 END;
 $$;
