@@ -108,4 +108,6 @@ def scoped_target_pace(client: Any, org_id: str, goal: dict, environment: str,
             "evidenceFingerprint": _digest([workspace, goal["id"], metric, currency, window, value, evidence]),
             "evidenceCount": len(selected),
             "failedPlayKeys": sorted({d["playKey"] for d in selected if not d["won"]}),
+            "successfulPlayKeys": sorted({d["playKey"] for d in selected if d["won"]}),
             "evidenceRefs": [{"receiptId": d["receiptId"], "resultId": d["resultId"]} for d in selected]}
+

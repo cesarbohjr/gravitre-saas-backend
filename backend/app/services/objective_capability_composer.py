@@ -972,6 +972,7 @@ def strategy_comparison(plan: dict[str, Any]) -> dict[str, Any]:
         "blockedAlternatives": [u["playKey"] for u in plan.get("unlocks") or []],
         "forecast": None,
         "decisionAuthority": "recommendation_only",
+        **({"shortfallAdaptation": plan["shortfallAdaptation"]} if plan.get("shortfallAdaptation") else {}),
         "limitations": "Historical outcome proportions are not predictions, causal lift or authorization. Stale evidence may preserve prior order.",
     }
 
@@ -1774,6 +1775,51 @@ def _holds_confirmed_inputs(plan: Any) -> bool:
             or "capabilityInputBinding" in impact or "bindingParentId" in impact)
 
 
+def _apply_dated_shortfall_review(plan: dict[str, Any], outcome: dict[str, Any]) -> bool:
+    """Defer a failed-only primary approach behind a ready, unfailed alternative.
+
+    This is a planning review, not a learned win-rate ranking or new authority.
+    A pace gap alone does not identify a failed strategy; preserve the order
+    when no qualifying alternative exists or the strategy cohort is qualified.
+    """
+    from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
+
+    failed, successful = outcome.get("failedPlayKeys"), outcome.get("successfulPlayKeys")
+    if (outcome.get("status") != "behind" or not isinstance(failed, list)
+            or not isinstance(successful, list)
+            or not all(isinstance(key, str) and key for key in failed + successful)
+            or _has_rankable_evidence(plan)):
+        return False
+    steps = plan.get("steps") or []
+    # Do not override stale, previously qualified strategic evidence either.
+    if any(type((s.get("strategyEvidence") or {}).get("decidedSamples")) is int
+           and s["strategyEvidence"]["decidedSamples"] >= MIN_SAMPLES_FOR_UCB for s in steps):
+        return False
+    failed_only = set(failed) - set(successful)
+    slots = [i for i, step in enumerate(steps)
+             if step.get("status") == "ready" and step.get("movesPrimary") is True]
+    eligible = [steps[i] for i in slots]
+    alternatives = [step for step in eligible if step["playKey"] not in failed]
+    deferred = [step for step in eligible if step["playKey"] in failed_only]
+    if not alternatives or not deferred:
+        return False
+    # Stable partition within ready primary slots only. Mixed-success
+    # approaches are not deferred, and no unavailable step is promoted.
+    ordered = [step for step in eligible if step["playKey"] not in failed_only] + deferred
+    if [step["playKey"] for step in ordered] == [step["playKey"] for step in eligible]:
+        return False
+    for i, step in zip(slots, ordered):
+        steps[i] = step
+    plan["shortfallAdaptation"] = {
+        "policy": "verified_failed_only_approach_review",
+        "evidenceFingerprint": outcome["evidenceFingerprint"],
+        "deferredPlayKeys": [step["playKey"] for step in deferred],
+        "alternativePlayKeys": [step["playKey"] for step in alternatives],
+        "executionAuthorized": False, "causalSuperiorityEstablished": False,
+    }
+    return True
+
+
 def replan_objective(
     client: Any,
     org_id: str,
@@ -1878,6 +1924,19 @@ def replan_objective(
                                      old_order.get(s["playKey"], len(old_order)), s["playKey"]))
         if isinstance(brief.get("feasibility"), dict):
             brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
+    if (require_workspace_binding and bound_environment and verified_progress
+            and reason in {"below_target", "provider_unavailable", "scheduled"}
+            and _verified_reuse_qualification(environment_name, settings, client=client, org_id=org_id)):
+        from app.services.objective_completion import validated_dated_outcome
+
+        outcome = validated_dated_outcome(verified_progress, contract, bound_environment,
+            objective_id=objective_id, revision_id=predecessor, now=_now())
+        if (outcome and outcome["status"] == "behind"
+                and (shortfall_signal or previous_impact.get("shortfallSignal"))
+                == "dated:behind:" + outcome["evidenceFingerprint"]
+                and _apply_dated_shortfall_review(brief.get("plan") or {}, outcome)
+                and isinstance(brief.get("feasibility"), dict)):
+            brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
     if brief.get("plan"):
         brief["plan"]["strategyComparison"] = strategy_comparison(brief["plan"])
     before = {s["playKey"]: s.get("capabilityVendors") for s in previous}
@@ -1893,7 +1952,8 @@ def replan_objective(
     before_order = [s["playKey"] for s in previous]
     after_order = [s["playKey"] for s in new_steps]
     if before_order != after_order and set(before_order) == set(after_order):
-        changes.append({"change": "ranking", "before": before_order, "after": after_order})
+        changes.append({"change": "shortfall_review_order" if (brief.get("plan") or {}).get("shortfallAdaptation") else "ranking",
+                        "before": before_order, "after": after_order})
     before_steps = {s["playKey"]: s for s in previous}
     after_steps = {s["playKey"]: s for s in new_steps}
     for key in sorted(set(before_steps) & set(after_steps)):
@@ -2175,7 +2235,7 @@ def replan_due_objectives(
                             else "dated_outcome_verdict" if verdict else "scheduled" if stale else "verified_strategy_change"),
                     force=stale or below_target or bool(verdict), require_workspace_binding=True,
                     shortfall_signal=signal if below_target else None, expected_revision=revision_id,
-                    verified_progress=progress if below_target or adaptive or verdict else None,
+                    verified_progress=progress if signal or adaptive or verdict else None,
                     **({"dated_verdict": verdict} if verdict else {}),
                 )
                 replanned += int(bool(result and result.get("revisionId") and result["revisionId"] != revision_id))
@@ -2250,4 +2310,5 @@ def capability_resources_for_planner(brief: dict[str, Any]) -> dict[str, Any]:
         },
         "capability_resources": resources,
     }
+
 

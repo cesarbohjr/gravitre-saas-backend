@@ -264,3 +264,59 @@ def test_objective_progress_reconciles_revenue_against_actual_verified_delta():
     meta = {**result["metadata"], "delta_value": 999999}
     db.table("intelligence_outcome_events").update({"metadata": meta}).eq("id", result["id"]).execute()
     assert not credit_objective_results(db.rows("intelligence_outcome_events"), OBJ)["attributedToObjective"]
+
+
+@pytest.mark.parametrize("mode,expected", [
+    ("verified_failure", ["b", "a"]),
+    ("positive_only", ["a", "b"]),
+    ("mixed", ["a", "b"]),
+    ("degraded_alternative", ["a", "b"]),
+    ("qualified_rank", ["a", "b"]),
+])
+def test_shortfall_adjusts_real_recommendation_only_on_qualified_failure(monkeypatch, mode, expected):
+    from types import SimpleNamespace
+
+    db, contract = fixture()
+    contract.update(metricKey="won_revenue", unit="currency", sourceSystem="hubspot",
+                    verificationRecipe="crm-deal-progress", definition="Won revenue",
+                    target={"value": 100, "currency": "USD", "period": "month", "window": {
+                        "kind": "dated", "timezone": "UTC", "start": "2026-12-01", "end": "2026-12-31"}})
+    db.table("goals").update({"success_metrics": {"contract": contract}}).eq("id", OBJ).execute()
+    add_result(db, contract, 1, "a", won=mode == "positive_only", dated=True)
+    if mode == "mixed":
+        add_result(db, contract, 2, "a", won=True, dated=True)
+    current = add_plan(db, contract, 99)
+    db.table("goal_plans").update({"estimated_impact": {
+        **current["estimated_impact"], "planned_at": NOW.isoformat()}}).eq("id", current["id"]).execute()
+    monkeypatch.setattr(composer, "_now", lambda: NOW)
+    monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
+    settings = SimpleNamespace(app_env="test", objective_verified_reuse_qualification_enabled=True)
+    resources = [{"playKey": key, "name": key, "objective": key, "movesPrimary": True,
+                  "status": "degraded" if mode == "degraded_alternative" and key == "b" else "ready",
+                  "capabilities": [], "approvals": [], "measurement": []} for key in ("a", "b")]
+    # Substitute capability discovery only. The actual recommend_plan starts
+    # in stable a,b order; the real scheduler and receipt join must change it.
+    def discover(*_args, **kw):
+        evidence = {"a": {"decidedSamples": 5, "winRate": 1.0}} if mode == "qualified_rank" else None
+        plan = composer.recommend_plan(kw["existing_contract"], resources, evidence=evidence)
+        assert [s["playKey"] for s in plan["steps"]] == ["a", "b"]
+        return {"contract": deepcopy(kw["existing_contract"]), "resources": resources,
+                "plan": plan, "_strategy_evidence_complete": True}
+    monkeypatch.setattr(composer, "plan_objective", discover)
+    outcome = pace(db)
+    assert outcome["status"] == "behind"
+    assert outcome["failedPlayKeys"] == ([] if mode == "positive_only" else ["a"])
+    assert composer.replan_due_objectives(db, org_id=ORG, now=NOW, settings=settings)["replanned"] == 1
+    successor = composer.load_objective(db, ORG, OBJ)["plan"]
+    assert [s["playKey"] for s in successor["proposed_steps"]] == expected
+    impact = successor["estimated_impact"]
+    assert impact["environmentId"] == ENV and impact["predecessorId"] == current["id"]
+    adjustment = impact["strategyComparison"].get("shortfallAdaptation")
+    if mode == "verified_failure":
+        assert adjustment["deferredPlayKeys"] == ["a"] and adjustment["alternativePlayKeys"] == ["b"]
+        assert adjustment["evidenceFingerprint"] == outcome["evidenceFingerprint"]
+        assert adjustment["executionAuthorized"] is False and adjustment["causalSuperiorityEstablished"] is False
+    else:
+        assert adjustment is None
+    assert composer.replan_due_objectives(db, org_id=ORG, now=NOW, settings=settings)["replanned"] == 0
+    assert composer.load_objective(db, ORG, OBJ)["plan"]["id"] == successor["id"]
