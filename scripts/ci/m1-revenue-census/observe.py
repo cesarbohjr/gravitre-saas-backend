@@ -62,6 +62,7 @@ def exercise(*,http,requester,approver,other,org,workspace,owner,approver_id,con
         searches=[r for r in successes if r.get("search") is True and r.get("method")=="POST"]
         observed={str(rid) for r in successes if r.get("method")=="GET"
                   for rid in r.get("record_ids") or []}
+        diagnostics["census_counts"]={"expected_won":len(expected["won_ids"]),"read_won":len(observed & expected["won_ids"]),"matching_searches":sum(set(r.get("record_ids") or [])==expected["won_ids"] for r in searches)}
         required("capped_full_census_observed",expected["full_count"]==91 and
                  any(len(r.get("record_ids") or [])==20 for r in searches))
         required("actual_filtered_provider_search",any(set(r.get("record_ids") or [])==expected["won_ids"] for r in searches))
