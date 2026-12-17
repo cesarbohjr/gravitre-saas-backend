@@ -5224,6 +5224,9 @@ def registered_actions_fingerprint() -> tuple[object, frozenset[str], frozenset[
     )
 
 
+logger = logging.getLogger(__name__)
+
+
 def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id, audit_unconfirmed=True):
     """One canonical finalizer for provider responses, including bound readbacks."""
     from app.services.write_invoke_idempotency import finalize_write_invoke
