@@ -15,6 +15,30 @@ Engineering standards and audit evidence rules live in `docs/ENGINEERING_STANDAR
 - If direct integration is blocked by access, repository policy, concurrent changes or tooling that insists on a branch/PR, stop and report the blocker. Do not bypass the directive by creating another branch or PR, force-pushing, rewriting history, or overwriting another agent's work.
 - `main` is not a working branch. This directive does not authorize production releases, deployments, production database migrations, branch deletion, or changes to existing security and acceptance requirements.
 
+## Founder directive — execution and continuity (mandatory)
+
+This is the standing execution mandate for every Gravitre engineering session, regardless of agent, tool, milestone or lane. The development-only rule above has no exceptions. Do not reinterpret older Master Plan instructions, PR links, archived runner pins or tooling defaults as authorization to work on another branch.
+
+### Resume from the repository, not the conversation
+
+- Read this file, `docs/delivery/GRAVITRE_MASTER_PLAN.md`, `docs/delivery/M1_ACCEPTANCE_CHECKLIST.md`, `docs/delivery/branch-consolidation-20261216/README.md`, and `docs/delivery/branch-consolidation-20261216/approved-research-reconciliation.md` on current development; use their successors if explicitly superseded. Review the engineering command centre (GitHub issue #638), including checkpoint comment 7797426701 and newer evidence.
+- Refresh development HEAD, exact commit/tree and applicable CI artifacts. Treat old checkpoints as historical evidence, never as current certification. Resume the earliest unresolved engineering blocker; do not redo completed work or rebuild the inventory unnecessarily.
+- Use the existing branch reconciliation inventory workflow and its CSV/JSON artifacts; cross-reference the existing ledger and review descendant tips before ancestors. Recover genuinely missing functionality and regression coverage, accounting for application code, migrations, workspace/tenant boundaries, provider evidence, tests, financial/autonomous engineering and historical audit records. Neither ancestry nor identical final blobs alone proves behavior preservation. Do not blindly merge, close unresolved PRs, or delete any historical source ref. Historical PRs are evidence, not destinations.
+- Temporary detached checkouts for testing are permitted; new branches, PRs or parallel branch-based implementations are forbidden. Publish bounded verified engineering directly to development with expected-head, non-force updates. If access or tooling prevents that, report the blocker instead of circumventing the rule.
+
+### M1 certification is the reusable foundation for M2/M3
+
+- Complete the original literal objective "Increase sales next month" through the shared canonical Core/Nexus architecture: objective understanding, multi-step plan, governed approval before provider research, approved source research, explicit target confirmation, separate exact-write approval, execution, safe forced-interruption recovery, independent source readback, verified shortfall-driven adjustment, terminal verdict, scoped learning admission and later decision reuse. Prove no duplicate effects, receipts, credit or learning on replay.
+- The outstanding settlement blocker recorded in the December 16 checkpoint was `missing_or_ambiguous_run` / `sql_competing_run`. Recheck current evidence first. If still unresolved, diagnose the competing workflow's actual ownership, claim, workspace, frozen revision and lifecycle; repair the existing settlement contract without weakening SQL refusal, approval or scope safeguards, globally suppressing eligible Plays, or creating a second scheduler.
+- Require all applicable Master Plan and acceptance-checklist gates on one exact integrated development commit/tree: S1 Freshservice clean and restart/reinstall; S2 literal CRM objective; AUTO-1–6 composite; connector neutrality; Core/Nexus/Front/Chat/Voice parity via the same authority; mandated 300 ms p95 Voice interruption threshold; Decision Genome; NEXUS-LEARN-001 (including the required historical matched evaluations); original 43-finding remediation register; full code health/security; independent reviewer and owner acceptance. Never substitute prior-pin tests or isolated green jobs for current same-build end-to-end certification.
+- No parallel intelligence, planning, scheduling, authorization, execution, measurement or learning implementation. Reuse and reconcile canonical contracts. Do not relax tests, security, rate limits or acceptance thresholds to obtain PASS. No production deployments, managed database changes or paid model calls without separate explicit founder authorization.
+
+### Execute efficiently and preserve continuity
+
+- Execute the next eligible engineering action rather than repeatedly returning plans or asking the founder to coordinate routine work. Reuse deterministic scripts, GitHub Actions and existing records to conserve AI usage. Continue through eligible blockers within the available session and authorized scope; escalate only genuine authorization, access, resource or infrastructure constraints.
+- After each meaningful batch, record the exact development SHA/tree, implemented changes, recovered historical engineering, passing/failing/pending tests, run and artifact links, remaining blockers and next executable action in the existing version-controlled delivery records and engineering command centre. Preserve work so another agent can resume without reconstructing it.
+- A new chat is not a new project, a new branch, or a new implementation. All future agents must follow this directive and the development-only rule above.
+
 ## Engineering continuity and M1 consolidation (mandatory)
 
 - `development` is the authoritative engineering integration branch for Core, Nexus, Frontend, Voice, Integration, autonomous expansion and financial expansion. At the start of every new agent session, inspect its current HEAD, the controlling Master Plan and acceptance checklist, and the existing work/evidence before changing code.
