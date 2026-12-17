@@ -83,7 +83,7 @@ for e in entries:
     changed = sorted(p for p in paths if blob(candidate / p) != blob(fixture / p))
     drift[ident] = {"declared_paths":len(paths),"changed_paths":changed,
                     "historical_gate":e["gate"],"audited_state":e["audited_state"]}
-result = {"product_commit":"bf814825c136be85072b31c2d99e414f64db644f","product_tree":"c7d0dcc87418045aa260685ce27f4543ce51bb5f",
+result = {"product_commit":"4817ece77192ba9173ae34b4019f9d8634822d63","product_tree":"10a277c71dd12d19cae7581d33b97ba6b4b0874b",
           "fixture_commit":"9f7a131bd59bab422c4872bd1dba73972775c613","manifest_sha256":manifest_digest,
           "registry_structurally_consistent":not errors,"errors":errors,
           "historical_blobs_verified":verified,"historical_reports":reports,
