@@ -3187,7 +3187,7 @@ async def approve_run(
                 except Exception:
                     logger.warning("objective_approved_research_unavailable")
 
-        _final_status, _step_rows, _, rate_limited = await asyncio.to_thread(
+        _final_status, step_rows, _, rate_limited = await asyncio.to_thread(
             execute_workflow_steps,
             settings,
             org_id,
