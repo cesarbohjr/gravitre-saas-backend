@@ -1,4 +1,4 @@
-name: M1 signed-in primary failure and adaptive execution qualification
+name: M1 signed-in primary failure and adaptive execution qualification (named fixture admission)
 on:
   push:
     branches: [qualification/m1-registered-evidence-20261213]
