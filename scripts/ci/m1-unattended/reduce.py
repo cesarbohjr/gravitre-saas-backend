@@ -2,7 +2,11 @@
 import json
 import sys
 from pathlib import Path
-from diagnostic import reduce_settlement_snapshots
+import runpy
+
+# The hosted reducer runs with -I, which intentionally excludes its script
+# directory. Load the exact adjacent, separately installed trusted helper.
+reduce_settlement_snapshots = runpy.run_path(str(Path(__file__).with_name("diagnostic.py")))["reduce_settlement_snapshots"]
 
 root,arm,product,tree,status,denied=sys.argv[1:]
 root=Path(root)

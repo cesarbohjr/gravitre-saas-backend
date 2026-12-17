@@ -270,4 +270,5 @@ if [[ ! -s "$scratch/home/case-P-$arm.json" ]]; then
     sudo install -m 600 -o "$service" "$scratch/private-diagnostic.json" "$scratch/home/diagnostic.json"
 fi
 install -m 644 "$work/scripts/ci/m1-unattended/reduce.py" "$scratch/reduce.py"
+install -m 644 "$work/scripts/ci/m1-unattended/diagnostic.py" "$scratch/diagnostic.py"
 as_fixture "$scratch/venv/bin/python" -I "$scratch/reduce.py" "$scratch/home" "$arm" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" > "$out/result.json"

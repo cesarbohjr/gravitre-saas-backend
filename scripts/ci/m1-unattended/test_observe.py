@@ -71,7 +71,7 @@ class ReducerTests(unittest.TestCase):
                 data={"research":{"reads_before_request":reads,"writes_before_request":writes},
                       "positive_arm":{"measurement":{"settlement_waits":["decision_excluded","private payload"]}}}
                 pathlib.Path(root,"case-P-approve.json").write_text(json.dumps(data))
-                proc=subprocess.run([sys.executable,str(reducer),root,"approve","sha","tree","0","0"],
+                proc=subprocess.run([sys.executable,"-I",str(reducer),root,"approve","sha","tree","0","0"],
                                     capture_output=True,text=True)
                 self.assertEqual(proc.returncode,1)
                 result=json.loads(proc.stdout)

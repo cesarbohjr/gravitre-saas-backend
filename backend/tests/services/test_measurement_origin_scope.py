@@ -185,3 +185,25 @@ def test_original_provider_binding_is_read_from_run_and_not_shared_between_runs(
     tables["workflow_runs"][0]["definition_snapshot"] = {}
     with pytest.raises(m.MeasurementScopeUnavailable):
         m._default_reader(db, "org", row, None, cache)
+
+
+@pytest.mark.parametrize("current,baseline,expected_calls,expected", [
+    ("bound", "bound", 2, {"current": {"value": 7}, "baseline": {"value": 9}}),
+    ("foreign", "bound", 1, {"current": None, "baseline": None}),
+    (None, "bound", 1, {"current": None, "baseline": None}),
+    ("bound", "foreign", 2, {"current": None, "baseline": None}),
+    ("bound", None, 2, {"current": None, "baseline": None}),
+])
+def test_pinned_read_rejects_substituted_current_or_baseline(database, monkeypatch, current, baseline, expected_calls, expected):
+    """Reconcile #643 against the canonical compiled reader, not the old direct invocation."""
+    db, _ = database
+    provider = Mock(side_effect=[SimpleNamespace(connector_id=current, success=True, data={"value": 7}),
+                                 SimpleNamespace(connector_id=baseline, success=True, data={"value": 9})])
+    monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read", provider)
+    monkeypatch.setattr(m, "read_params", lambda *a, **k: {})
+    read = m._default_reader(db, "org", ROW, SimpleNamespace(), {})
+    recipe = SimpleNamespace(key="fixture-recipe", read_action="fixture.read", baseline_read=True)
+    assert read(recipe, "record", {}) == expected
+    assert provider.call_count == expected_calls
+    assert all(call.args[0].connector_id == "bound" and call.args[0].environment_name == "qa"
+               for call in provider.call_args_list)
