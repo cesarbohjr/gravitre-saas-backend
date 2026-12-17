@@ -10,6 +10,7 @@ import { WorkSectionErrorCard } from "@/components/gravitre/work-section-error-c
 import { Illustration } from "@/components/gravitre/illustration"
 import { TYPE } from "@/lib/design-system"
 import { objectivesApi } from "@/lib/api"
+import { objectiveMeasurement, objectiveScopeLabel } from "@/lib/goals/objective-measurement"
 import { describeGoalLoadError } from "@/lib/goals/goal-load-error"
 import { closedLine, measurementStatus, pendingLine } from "@/lib/goals/measurement-status"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
@@ -28,7 +29,7 @@ export default function ObjectiveProgressPage() {
     { refreshInterval: 60_000, keepPreviousData: false },
   )
   const primary = data?.metrics.find((row) => row.metricKey === data.metricKey) ?? null
-  const display = describeBusinessValue(primary, { loading: !data && !error, failed: Boolean(error) })
+  const display = objectiveMeasurement(data, primary, Boolean(error))
 
   return (
     <AppShell title="Objective">
@@ -52,21 +53,21 @@ export default function ObjectiveProgressPage() {
             <>
               <section className="grid gap-4 border-y border-divide py-5 sm:grid-cols-3">
                 <div>
-                  <p className={TYPE.meta}>Verified so far this {data.period}</p>
+                  <p className={TYPE.meta}>Verified progress: {objectiveScopeLabel(data, `last ${data.period}`)}</p>
                   <p className="text-3xl font-semibold tabular-nums">{display.value}</p>
                   <p className={TYPE.bodyMuted}>{display.hint}</p>
                 </div>
                 <div>
                   <p className={TYPE.meta}>Target</p>
                   <p className="text-3xl font-semibold tabular-nums">
-                    {typeof data.target === "number" ? formatBusinessValue(data.target, primary?.unit) : "Not set"}
+                    {typeof data.target === "number" ? formatBusinessValue(data.target, primary?.unit, data.targetCurrency) : "Not set"}
                   </p>
                   <p className={TYPE.bodyMuted}>A target, not a promise.</p>
                 </div>
                 <div>
                   <p className={TYPE.meta}>Remaining</p>
                   <p className="text-3xl font-semibold tabular-nums">
-                    {typeof data.remaining === "number" ? formatBusinessValue(data.remaining, primary?.unit) : "Unknown"}
+                    {typeof data.remaining === "number" ? formatBusinessValue(data.remaining, primary?.unit, data.currentCurrency) : "Unknown"}
                   </p>
                   <p className={TYPE.bodyMuted}>
                     {[pendingLine(measurementStatus(data)), closedLine(measurementStatus(data))].filter(Boolean).join(" · ") || "Nothing is waiting on the source system."}
@@ -74,7 +75,7 @@ export default function ObjectiveProgressPage() {
                 </div>
               </section>
               <section>
-                <h2 className={TYPE.sectionTitle}>Supporting results</h2>
+                <h2 className={TYPE.sectionTitle}>{data.supportingMetricScope ? "Rolling workspace context (not target evidence)" : "Supporting results"}</h2>
                 <ul className="mt-3 divide-y divide-divide">
                   {data.metrics.filter((row) => row.metricKey !== data.metricKey).map((row) => {
                     const value = describeBusinessValue(row)

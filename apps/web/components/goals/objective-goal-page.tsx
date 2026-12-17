@@ -11,6 +11,7 @@ import { Illustration } from "@/components/gravitre/illustration"
 import { WsPage } from "@/components/workspace/ws-page"
 import { ObjectivePlanActions } from "@/components/goals/objective-plan-actions"
 import { objectivesApi, type ObjectiveProgress } from "@/lib/api"
+import { objectiveMeasurement, objectiveScopeLabel, researchRequiresReview } from "@/lib/goals/objective-measurement"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import { businessEvidenceHref, describeBusinessValue, formatBusinessValue, humanizeMetricKey } from "@/lib/dashboard/business-kpis"
 import {
@@ -337,22 +338,23 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
     { refreshInterval: 60_000, keepPreviousData: false },
   )
   const primary = data?.metrics.find((row) => row.metricKey === data.metricKey) ?? null
-  const display = describeBusinessValue(primary, { loading: !data && !error, failed: Boolean(error) })
+  const display = objectiveMeasurement(data, primary, Boolean(error))
   const runs = useMemo(() => buildLedger(data?.linkedRecords), [data?.linkedRecords])
   const available = data?.linkedRecords?.status === "available"
   const notes = data ? ledgerNotes(data, runs) : []
-  const action = data ? nextAction({ progress: data, runs }) : null
+  const researchReview = data ? researchRequiresReview(data) : false
+  const action = data ? researchReview ? { kind: "define" as const, title: "Review the objective", detail: "The confirmed research target or lifecycle requires review. No new execution is authorized here." } : nextAction({ progress: data, runs }) : null
   const share = data ? currentShare(data) : null
   const confirmed = data ? attributedValue(data, data.metricKey) : null
   const measures = data ? measurementStatus(data) : null
   const goToPlan = () => document.getElementById("plan-actions")?.scrollIntoView({ behavior: "smooth", block: "center" })
   const unit = primary?.unit
-  const currency = primary?.currency
+  const currency = data?.currentCurrency ?? (data?.targetWindow ? null : primary?.currency)
   const targetCurrency = unit === "currency" ? data?.targetCurrency : currency
   const creditedCurrency = unit === "currency" ? data?.attributedCurrencies?.[data?.metricKey ?? ""] : currency
   const targetText = typeof data?.target === "number" ? (unit === "currency" && !targetCurrency ? `${formatBusinessValue(data.target, unit)} (currency unspecified)` : formatBusinessValue(data.target, unit, targetCurrency)) : ""
   const targetLabel = unit === "currency" && (!targetCurrency || targetCurrency !== currency) ? "target" : "of"
-  const windowLabel = data ? (PERIOD_WINDOW[data.period] ?? `this ${data.period}`) : ""
+  const windowLabel = data ? objectiveScopeLabel(data, PERIOD_WINDOW[data.period] ?? `this ${data.period}`) : ""
   const statusNote = data ? objectiveStatusNote(data.status) : null
   const problem = error ? describeGoalLoadError(error) : null
   // One persistent polite region: it stays mounted from loading to the outcome, so the change is announced
@@ -420,10 +422,10 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                         {humanizeMetricKey(data.metricKey)}, verified in the source system, {windowLabel}
                       </p>
                       <p className="gl-measure gl-fresh">
-                        {primary?.latestVerifiedAt ? (
+                        {!data.targetWindow && primary?.latestVerifiedAt ? (
                           <time dateTime={primary.latestVerifiedAt}>{lastVerifiedLine(primary.latestVerifiedAt, true)}</time>
                         ) : (
-                          lastVerifiedLine(null, primary?.status === "verified")
+                          data.targetWindow ? display.hint : lastVerifiedLine(null, primary?.status === "verified")
                         )}
                       </p>
                     </div>
@@ -525,19 +527,19 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                     </details>
                   ) : null}
                   <div id="plan-actions" className="mt-4">
-                    <ObjectivePlanActions
+                    {researchReview ? <p>Research review required before starting another plan.</p> : <ObjectivePlanActions
                       objectiveId={data.objectiveId}
                       scope={scope}
                       hasReadyStep={data.plan.some((step) => step.status !== "blocked")}
                       onChanged={() => void mutate()}
-                    />
+                    />}
                   </div>
                 </section>
 
                 {data.metrics.some((row) => row.metricKey !== data.metricKey) ? (
                   <section aria-labelledby="goal-supporting">
                     <div className="gl-sec-head">
-                      <h2 id="goal-supporting">Supporting results</h2>
+                      <h2 id="goal-supporting">{data.supportingMetricScope ? "Rolling workspace context (not target evidence)" : "Supporting results"}</h2>
                     </div>
                     <div className="gv-card">
                       <ul className="gl-list">

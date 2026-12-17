@@ -184,6 +184,11 @@ def test_shared_assistant_read_includes_dated_evidence_without_execution_authori
     assert assistant["datedOutcome"] == signed["datedOutcome"]
     assert assistant["targetWindow"] == signed["targetWindow"]
     assert assistant["currentCurrency"] == signed["currentCurrency"]
+    assert assistant["primaryMeasurement"] == signed["primaryMeasurement"]
+    assert signed["primaryMeasurement"]["value"] == 10
+    assert signed["primaryMeasurement"]["supportingMetricsAreTargetEvidence"] is False
+    assert signed["primaryMeasurement"]["executionAuthorized"] is False
+    assert "Supporting rolling workspace metrics are context only" in assistant["truthRule"]
     assert "revisionId" not in assistant
     assert assistant["completionLifecycle"]["status"] == signed["completionLifecycle"]["status"] == "verified_behind_pace"
     assert assistant["completionLifecycle"]["executionAuthorized"] is False

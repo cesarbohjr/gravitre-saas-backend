@@ -2859,7 +2859,12 @@ export type ObjectiveProgress = {
   target: number | null
   period: string
   current: number | null
-  currentStatus: BusinessMetricStatus | null
+  currentStatus: BusinessMetricStatus | "scope_not_verified" | "not_started" | "dated_measurement_unavailable" | null
+  measurementScope?: string
+  targetWindow?: { kind: string; timezone: string; start: string; end: string }
+  supportingMetricScope?: string
+  primaryMeasurement?: { value: number | null; status: string | null; currency: string | null; scope: string | null; window: ObjectiveProgress["targetWindow"] | null; supportingMetricsAreTargetEvidence: boolean; executionAuthorized: false }
+  researchLifecycle?: { status: string; revisionId?: string; executionAuthorized: false; targetChangedAutomatically: false }
   remaining: number | null
   metrics: BusinessMetricValue[]
   attributedToObjective: Record<string, number>
