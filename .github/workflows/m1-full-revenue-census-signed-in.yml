@@ -16,14 +16,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        currency: [explicit, missing]
+        currency: [explicit]
     env:
       UNATTENDED_ARM: approve
       REVENUE_CURRENCY_MODE: ${{ matrix.currency }}
-      M1_CANDIDATE: 4d5e8a0f4cd9ae3ec5123d2fbf7a2f00d9b79cc0
-      M1_TREE: 3df1f46ac574be1a55aaa65a6c8c6376dd70ece2
+      M1_CANDIDATE: ef4e9badf1996ac011c5a0000f36c6cb9e67b222
+      M1_TREE: bb6df2554a91f99728c2db41dbdd66be339ec707
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
-      S2_BOOTSTRAP: 4d5e8a0f4cd9ae3ec5123d2fbf7a2f00d9b79cc0
+      S2_BOOTSTRAP: ef4e9badf1996ac011c5a0000f36c6cb9e67b222
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

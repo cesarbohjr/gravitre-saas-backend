@@ -35,6 +35,8 @@ print(json.dumps({"candidate":product,"tree":tree,"scenario":"full-source-census
     "stage":safe(x.get("stage")),"proposal_status":safe(x.get("proposal_status")),
     "proposal_reason":safe(x.get("proposal_reason")),"checks":checks,"guards":guard,
     "http":{k:v for k,v in (x.get("http") or {}).items() if safe(k) and type(v) is int and 100<=v<600},
+    "confirmation_refusals":{k:v for k,v in (x.get("confirmation_refusals") or {}).items() if safe(k) and safe(v)},
+    "census_counts":{k:v for k,v in (x.get("census_counts") or {}).items() if safe(k) and type(v) is int and 0<=v<=100},
     "diagnostic_class":safe(x.get("exception_type") or read("diagnostic.json").get("exception_class")),
     "passed":passed,"original_s2_certified":False,"m1_certified":False},sort_keys=True))
 sys.exit(0 if passed else 1)

@@ -36,6 +36,10 @@ def exercise(*,http,requester,approver,other,org,workspace,owner,approver_id,con
         r=http.post(path,headers=headers,json=payload)
         diagnostics["http"][label]=r.status_code
         body=r.json() if r.headers.get("content-type","").startswith("application/json") else {}
+        if r.status_code == 409 and isinstance(body, dict):
+            detail = body.get("detail")
+            if isinstance(detail, str) and detail in {"target_evidence_changed", "target_window_or_currency_changed", "target_not_exactly_representable", "confirmed_strategy_unavailable", "research_confirmation_conflict", "research_confirmation_scope_changed", "research_revision_changed", "research_objective_not_draft", "research_confirmation_incompatible_lineage"}:
+                diagnostics.setdefault("confirmation_refusals", {})[label] = detail
         return r.status_code, body if isinstance(body,dict) else {}
     def required(name,value):
         checks[name]=bool(value)
