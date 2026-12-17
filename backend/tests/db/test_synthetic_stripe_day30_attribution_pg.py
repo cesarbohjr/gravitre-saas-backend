@@ -86,8 +86,8 @@ def _seed(db) -> str:
                (RUN, ORG, WF, str(uuid4()), ENV, REQUESTER, Jsonb(["admin", "owner"]),
                 Jsonb({"steps": [{"id": "write-1", "type": "invoke_tool", "config": {"action": ACTION}}]}),
                 Jsonb({"source": "synthetic_stripe"})))
-    db.execute("INSERT INTO workflow_steps(id,org_id,run_id,step_id,step_type,status) "
-               "VALUES (%s,%s,%s,'write-1','invoke_tool','pending')", (step, ORG, RUN))
+    db.execute("INSERT INTO workflow_steps(id,org_id,run_id,step_id,step_index,step_name,step_type,status) "
+               "VALUES (%s,%s,%s,'write-1',0,'Write','invoke_tool','pending')", (step, ORG, RUN))
     return step
 
 
@@ -214,6 +214,8 @@ def test_synthetic_stripe_governed_write_then_day30_attribution(case, monkeypatc
         })
         approved = TestClient(app).post(f"/api/workflows/runs/{RUN}/approve", json={})
         assert approved.status_code == 200, approved.text
+        returned_step, = approved.json()["steps"]
+        assert (returned_step["id"], returned_step["step_id"], returned_step["step_index"], returned_step["step_name"]) == (step, "write-1", 0, "Write")
         assert (approved.json()["status"], approved.json()["approval_status"]) == db.execute(
             "SELECT status, approval_status FROM workflow_runs WHERE id=%s AND org_id=%s", (RUN, ORG)
         ).fetchone()

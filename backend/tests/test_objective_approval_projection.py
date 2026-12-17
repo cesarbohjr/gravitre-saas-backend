@@ -23,10 +23,16 @@ class TestObjectiveApproval(TestCase):
         self.run=dict(run_type="execute",status="pending",required_approvals=required,environment="staging")
         def add(tag, value=None): self.events.append((tag,value))
         def mark(*_,**kw): add("summary",kw["status"])
-        def claim(*_): add("claim",atomic); return {"claimed":atomic=="claimed","reason":atomic}
+        def claim(*_):
+            add("claim",atomic)
+            if atomic == "claimed":
+                self.run.update(status="running", approval_status="approved")
+            return {"claimed":atomic=="claimed","reason":atomic}
         def dispatch(settings,org,user,run_id,definition,params,client,environment,flush):
             self.assertEqual((org,user,run_id,environment),("org","reviewer",str(RUN),"staging"))
             add("dispatch")
+            self.assertEqual((self.run["status"], self.run["approval_status"]), ("running", "approved"))
+            self.run.update(status="completed", approval_status="approved", steps=[])
             return ("completed",[],{},False)
         def stub(name,**props):
             m=ModuleType("app.services."+name)
@@ -80,7 +86,9 @@ class TestObjectiveApproval(TestCase):
         self.assertEqual(self.events,[("individual","approved"),("claim","reviewer_ineligible")])
 
     def test_winning_claim_projects_and_dispatches_only_once(self):
-        self.assertEqual(self.call()["status"],"completed")
+        result = self.call()
+        self.assertEqual((result["status"], result["approval_status"]), ("completed", "approved"))
+        self.assertEqual(result["status"], self.run["status"])
         self.assertEqual(self.events,[("individual","approved"),("claim","claimed"),("summary","approved"),
                                       ("approved_event",None),("dispatch",None)])
         self.call(atomic="not_pending")

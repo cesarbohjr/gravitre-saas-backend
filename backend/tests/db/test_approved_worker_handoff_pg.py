@@ -14,6 +14,7 @@ from tests.db.test_goal_environment_handoff_pg import Query
 from tests.db import test_autonomous_full_dispatcher_pg as worker
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_goal_environment_handoff_pg import DDL, registration_dependencies
+from tests.db.test_objective_reviewer_eligibility_pg import _persist_substituted_execution_status
 
 
 @requires_pg
@@ -35,7 +36,7 @@ def test_worker_stages_before_atomic_reservation(case, monkeypatch):
                    environment_id,run_type,status,required_approvals,approval_status,definition_snapshot)
                    VALUES (%s,%s,%s,%s,'hash','acceptance',%s,'execute','pending_approval',1,'pending_approval',%s)""",
                    (run,org,workflow,version,env,Jsonb({"steps":[{"id":"write-1","type":"invoke_tool","config":{"action":action}}]})))
-        db.execute("INSERT INTO workflow_steps(id,org_id,run_id,step_id,step_type,status) VALUES (%s,%s,%s,'write-1','invoke_tool','pending')",(step,org,run))
+        db.execute("INSERT INTO workflow_steps(id,org_id,run_id,step_id,step_index,step_name,step_type,status) VALUES (%s,%s,%s,'write-1',0,'Write','invoke_tool','pending')",(step,org,run))
         db.execute("SET request.jwt.claim.role='service_role'")
         if case == "unobserved":
             assert db.execute("""SELECT register_core_planner_handoff(%s,%s,'acceptance',%s,%s,%s,%s,'model-selector','v1','seg','llm:fast')""",
@@ -116,7 +117,13 @@ def test_worker_stages_before_atomic_reservation(case, monkeypatch):
             assert db.execute("SELECT approver_id::text FROM run_approvals WHERE run_id=%s",(run,)).fetchone()==(reviewer,)
             db.execute("UPDATE workflow_steps SET status='running' WHERE id=%s AND status='pending'",(step,))
             completed = invoke()
-            return ("completed" if completed else "failed"), [], [], False
+            if case == "revoked":
+                assert not completed
+                assert db.execute("SELECT status,approval_status FROM workflow_runs WHERE id=%s AND org_id=%s",
+                                  (run,org)).fetchone() == ("cancelled","revoked")
+                return "cancelled", [], [], False
+            status = "completed" if completed else "failed"
+            return _persist_substituted_execution_status(db,org,run,status), [], [], False
         monkeypatch.setattr(workflows,"execute_workflow_steps",execute)
         app=FastAPI()
         app.include_router(workflows.router)
@@ -129,11 +136,23 @@ def test_worker_stages_before_atomic_reservation(case, monkeypatch):
             if case in ("observed","absent","mismatch"):
                 response=http.post(f"/api/workflows/runs/{run}/approve",json={})
                 assert response.status_code==200 and response.json()["approval_status"]=="approved"
-                invoke()
                 assert response.json()["status"] == "completed"
+                # Exercise replay against the same receipt with the explicit
+                # in-flight worker state required by the staging RPC.
+                assert db.execute("UPDATE workflow_runs SET status='running' WHERE id=%s AND org_id=%s "
+                                  "AND status='completed' AND approval_status='approved' RETURNING id",(run,org)).fetchone()
+                assert invoke()
+                _persist_substituted_execution_status(db,org,run,"completed")
             else:
                 response=http.post(f"/api/workflows/runs/{run}/approve",json={})
-                assert response.status_code == 200 and response.json()["status"] == "failed"
+                assert response.status_code == 200, response.text
+                assert response.json()["status"] == ("cancelled" if case == "revoked" else "failed")
+                assert response.json()["approval_status"] == ("revoked" if case == "revoked" else "approved")
+            assert (response.json()["status"],response.json()["approval_status"]) == db.execute(
+                "SELECT status,approval_status FROM workflow_runs WHERE id=%s AND org_id=%s",(run,org)).fetchone()
+            returned_step, = response.json()["steps"]
+            assert (returned_step["id"],returned_step["step_id"],returned_step["step_index"],returned_step["step_name"]) == (
+                str(step),"write-1",0,"Write")
         verdicts = [(name, verdict) for name, _, verdict in trace]
         expected = {
             "observed":[("stage","staged"),("claim","claimed"),("stage","duplicate"),("claim","replay")],

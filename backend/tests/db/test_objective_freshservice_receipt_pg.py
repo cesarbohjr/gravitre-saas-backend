@@ -97,8 +97,8 @@ def _seed(db, *, prepared: bool = False) -> str:
                 Jsonb(definition),
                 Jsonb({"_core_objective_environment": ENV,
                        "play": {"key": "sla-rescue", "version": "1", "objective_id": GOAL}})))
-    db.execute("INSERT INTO workflow_steps(id,org_id,run_id,step_id,step_type,status) "
-               "VALUES (%s,%s,%s,'write-1','invoke_tool','pending')", (step, ORG, RUN))
+    db.execute("INSERT INTO workflow_steps(id,org_id,run_id,step_id,step_index,step_name,step_type,status) "
+               "VALUES (%s,%s,%s,'write-1',0,'Write','invoke_tool','pending')", (step, ORG, RUN))
     db.execute("INSERT INTO fixture_tickets VALUES (%s, 2)", (TICKET,))
     if prepared:
         _register_lineage(db, step)
@@ -230,6 +230,8 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
         current["user_id"] = REVIEWER
         approved = http.post(f"/api/workflows/runs/{RUN}/approve", json={})
         assert approved.status_code == 200, approved.text
+        returned_step, = approved.json()["steps"]
+        assert (returned_step["id"], returned_step["step_id"], returned_step["step_index"], returned_step["step_name"]) == (step, "write-1", 0, "Write")
         assert approved.json()["approval_status"] == "approved"
         assert (approved.json()["status"], approved.json()["approval_status"]) == db.execute(
             "SELECT status, approval_status FROM workflow_runs WHERE id=%s AND org_id=%s", (RUN, ORG)
@@ -263,7 +265,12 @@ def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatc
             assert approved.json()["status"] == "failed" and status == "uncertain"
             # Restart: a fresh worker on the same durable ledger must not write again.
             db.execute("UPDATE write_invoke_idempotency SET lease_expires_at=now()-interval '1 minute'")
+            # The substitute worker represents an in-flight attempt; mirror the
+            # pre-terminal state only within this explicit recovery probe.
+            assert db.execute("UPDATE workflow_runs SET status='running' WHERE id=%s AND org_id=%s "
+                              "AND status='failed' AND approval_status='approved' RETURNING id", (RUN, ORG)).fetchone()
             assert not run_worker()
+            _persist_substituted_execution_status(db, ORG, RUN, "failed")
             assert provider_writes == [RUN]
             assert ("claim_approved_autonomous_write", "blocked") in rpc_trace
             assert db.execute("SELECT count(*), min(status) FROM write_invoke_idempotency").fetchone() == (1, "uncertain")

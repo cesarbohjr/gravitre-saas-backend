@@ -39,6 +39,11 @@ def _py_files() -> list[Path]:
     return sorted(APP.rglob("*.py"))
 
 
+def _accepts_no_arguments(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    a = node.args
+    return not (a.posonlyargs or a.args or a.kwonlyargs or a.vararg or a.kwarg)
+
+
 def _zero_arg_factories() -> dict[str, str]:
     """Module-level defs that accept nothing at all -> defining file."""
     found: dict[str, str] = {}
@@ -50,14 +55,7 @@ def _zero_arg_factories() -> dict[str, str]:
         for node in tree.body:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            a = node.args
-            if (
-                not a.posonlyargs
-                and not a.args
-                and not a.kwonlyargs
-                and a.vararg is None
-                and a.kwarg is None
-            ):
+            if _accepts_no_arguments(node):
                 found[node.name] = str(path.relative_to(APP.parent))
     return found
 
@@ -132,6 +130,65 @@ _FIX_HISTORY = """
 """
 
 
+def _factory_call_offenders(tree: ast.Module, rel: str, factories: dict[str, str]) -> list[str]:
+    """Preserve conservative cross-module detection, but prefer known local signatures.
+
+    A module-level definition that takes arguments cannot be a zero-argument
+    definition from an unrelated module. If a same-name import exists anywhere,
+    retain the conservative check rather than assuming the local binding.
+    """
+    imported = _imported_names(tree)
+    # Stay conservative if any other binding can shadow the known definition.
+    rebound = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    rebound.update(alias.asname or alias.name.split('.')[0] for n in ast.walk(tree)
+                   if isinstance(n, ast.Import) for alias in n.names)
+    local_defs: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            local_defs.setdefault(n.name, []).append(n)
+    module_defs: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+    for n in tree.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            module_defs.setdefault(n.name, []).append(n)
+
+    offenders = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            continue
+        name = node.func.id
+        if name not in factories or (name not in imported and name not in local_defs):
+            continue
+        if not (node.args or node.keywords):
+            continue
+        local = module_defs.get(name, [])
+        if (local and name not in imported and name not in rebound
+                and all(not _accepts_no_arguments(n) for n in local_defs[name])):
+            continue
+        definition = rel if any(_accepts_no_arguments(n) for n in local) else factories[name]
+        offenders.append(
+            f"{rel}:{node.lineno}|calls {name}() with "
+            f"{len(node.args) + len(node.keywords)} arg(s); "
+            f"{name} is defined with none in {definition}"
+        )
+    return offenders
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ("def _load(client, org, connector): pass\n_load(1, 2, 3)", False),
+    ("def _load(): pass\n_load(1)", True),
+    ("from app.catalog import _load\n_load(1)", True),
+    ("def _load(client): pass\ndef run():\n    from app.catalog import _load\n    _load(1)", True),
+    ("from app.catalog import _load\n_load()", False),
+    ("def _load(client): pass\ndef run():\n    def _load(): pass\n    _load(1)", True),
+    ("def _load(): pass\n_load(client=1)", True),
+    ("def _load(client): pass\n_load = other_factory\n_load(1)", True),
+])
+def test_zero_arg_guard_distinguishes_local_signature_from_unrelated_factory(source, expected):
+    assert bool(_factory_call_offenders(
+        ast.parse(source), "app/service.py", {"_load": "app/catalog.py"}
+    )) is expected
+
+
 def test_no_zero_arg_factory_is_called_with_arguments() -> None:
     factories = _zero_arg_factories()
     offenders: list[str] = []
@@ -142,36 +199,7 @@ def test_no_zero_arg_factory_is_called_with_arguments() -> None:
             tree = ast.parse(source)
         except (SyntaxError, UnicodeDecodeError):
             continue
-
-        # Only consider bare Name calls to something this module imported.
-        # `self._load(...)` and `trace.get_tracer(...)` are different callables
-        # that merely share a name, and flagging them would be noise.
-        imported = _imported_names(tree)
-        local_defs = {
-            n.name
-            for n in ast.walk(tree)
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-        }
-
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            if not isinstance(func, ast.Name):
-                continue
-            name = func.id
-            if name not in factories:
-                continue
-            if name not in imported and name not in local_defs:
-                continue
-            if not (node.args or node.keywords):
-                continue
-            rel = path.relative_to(APP.parent).as_posix()
-            offenders.append(
-                f"{rel}:{node.lineno}|calls {name}() with "
-                f"{len(node.args) + len(node.keywords)} arg(s); "
-                f"{name} is defined with none in {factories[name]}"
-            )
+        offenders.extend(_factory_call_offenders(tree, path.relative_to(APP.parent).as_posix(), factories))
 
     found = {o.split("|", 1)[0] for o in offenders}
     detail = {o.split("|", 1)[0]: o.split("|", 1)[1] for o in offenders}
