@@ -58,7 +58,7 @@ def stack_identity(config_path, sha, tree, artifact):
     check_local(config_path)
     run = os.environ.get("GITHUB_RUN_ID", "")
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
-    allowed = {"m1-unattended-approve", "m1-unattended-crash", "m1-unattended-reject",
+    allowed = {"m1-unattended-approve", "m1-unattended-crash", "m1-unattended-reject", "m1-unattended-update-approve",
                "m1-signed-in-clean", "m1-signed-in-restart_reinstall"}
     if (os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.environ.get("GITHUB_REF") != "refs/heads/development"
