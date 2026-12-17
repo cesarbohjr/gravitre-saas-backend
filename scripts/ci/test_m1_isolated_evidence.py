@@ -112,6 +112,14 @@ class StackIdentityTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.probe(artifact="m1-unattended-update-crash", responses=[])
 
+    def test_original_update_recover_has_same_strict_stack_proof(self):
+        row, calls = self.probe(artifact="m1-unattended-update-recover")
+        self.assertEqual(row["artifact"], "m1-unattended-update-recover")
+        self.assertEqual(row["candidate"], SHA)
+        self.assertEqual(len(calls), 3)
+        with self.assertRaises(SystemExit):
+            self.probe(artifact="m1-unattended-update-recover", override={"GITHUB_REF":"refs/heads/main"}, responses=[])
+
     def test_stability_and_independent_identity(self):
         first, _ = self.probe()
         again, _ = self.probe()
@@ -145,3 +153,4 @@ class StackIdentityTests(unittest.TestCase):
         ):
             with self.subTest(responses=responses), self.assertRaises(SystemExit):
                 self.probe(responses=responses)
+

@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 import runpy
+import subprocess
 
 # The hosted reducer runs with -I, which intentionally excludes its script
 # directory. Load the exact adjacent, separately installed trusted helper.
@@ -11,7 +12,7 @@ reduce_settlement_snapshots = runpy.run_path(str(Path(__file__).with_name("diagn
 oracle_module = runpy.run_path(str(Path(__file__).with_name("registered_oracle.py")))
 extract_registered_oracle = oracle_module["extract"]
 
-root,arm,product,tree,status,denied=sys.argv[1:]
+root,arm,product,tree,status,denied,*extra=sys.argv[1:]
 root=Path(root)
 def read(name):
     try:
@@ -19,7 +20,7 @@ def read(name):
         return v if isinstance(v,dict) else {}
     except (OSError,ValueError):
         return {}
-case_id = "N" if arm == "update-approve" else "P"
+case_id = "N" if arm in {"update-approve", "update-recover", "update-recover-control"} else "P"
 x=read(f"case-{case_id}-{arm}.json")
 registered_oracle = extract_registered_oracle(x)
 p=x.get("positive_arm") or {}
@@ -146,7 +147,8 @@ approval_policy_observation = {
         and all(v["requires_approval"] == v["approval_requested"] for v in policy_rows if v["kind"] == "active")
         and not any(v["approval_requested"] for v in policy_rows if v["kind"] == "set_aside"),
 }
-if arm == "update-approve":
+if case_id == "N":
+    recovered = arm == "update-recover"
     # Original N uninterrupted control deliberately exits 2 at G3-4. Do not
     # equate that design with a full Gate3 PASS, or accept other failures.
     gate = x.get("in_run_gate") or {}
@@ -178,10 +180,12 @@ if arm == "update-approve":
         "exact_product": x.get("backend_sha") == product,
         "original_case_n": outcome.get("case") == "N" and exact_int(outcome.get("expected_credit"), 0),
         "control_boundary_only": status == "2" and oracle_module["validate"](registered_oracle)
-            and registered_oracle.get("first_unmet_step") == "G3-4_execute_with_forced_worker_kill"
+            and registered_oracle.get("first_unmet_step") == (
+                "G3-6_tick_or_event_triggers_measurement" if recovered else "G3-4_execute_with_forced_worker_kill")
             and registered_oracle["steps"].get("G3-3c_in_run_gate_approves_exact_action") == "done"
             and registered_oracle["criteria"].get("AUTO-4f_approval_seals_exact_payload") == "PASS"
-            and registered_oracle.get("reported_gate3_pass") is False and x.get("restart") is None,
+            and registered_oracle.get("reported_gate3_pass") is False
+            and (isinstance(x.get("restart"), dict) if recovered else x.get("restart") is None),
         "distinct_approver": registered_oracle["criteria"].get("AUTO-4e_approver_distinct_and_after_request") == "PASS",
         "policy": approval_policy_observation["passed"],
         "zero_preapproval_reads": zero_count("reads_before_request"),
@@ -209,8 +213,75 @@ if arm == "update-approve":
             and all(isinstance(row, dict) and row.get("state") == "VERIFIED FAILURE" for row in decisions),
     }
     passed = all(preview.values()) and all(target.values()) and all(checks.values())
+    recovery_checks = {}
+    control_evidence = {}
+    if recovered:
+        restart = x.get("restart") or {}
+        continuation = restart.get("continuation") or {}
+        same = booleans(continuation.get("same") or {}, (
+            "backend_sha", "manifest_sha256", "dataset_sha256", "stack_config"))
+        conditions = booleans(restart.get("g3_5_conditions") or {}, (
+            "sweep_reconciled_by_readback_of_sealed_values", "receipt_completed_with_settlement_reconciliation",
+            "write_step_settled", "run_continued_past_write", "exactly_one_provider_write",
+            "no_completed_step_reexecuted"))
+        continuation_checks = booleans(continuation.get("checks") or {}, (
+            "every_node_after_write_completed", "engine_finalized", "no_recovery_hold", "error_message_empty",
+            "no_step_reexecuted", "control_present", "control_not_killed", "same_build_fixture_stack",
+            "status_equals_control", "reasons_equal_control", "reasons_recorded_when_not_completed", "control_valid"))
+        control_checks = booleans(continuation.get("control_valid") or {}, (
+            "one_provider_write", "one_completed_receipt", "engine_finalized", "error_message_empty"))
+        control = read("case-N-update-recover-control.json")
+        control_terminal = control.get("gated_run_outcome") or {}
+        control_credit = control.get("credit") or {}
+        control_id, recovered_id = control_terminal.get("run_id"), terminal.get("run_id")
+        comparison = credit.get("vs_control") or {}
+        interrupted = restart.get("receipt_after_kill")
+        identity = x.get("identity") or {}
+        # Grade the wrapper's own uninterrupted control with exactly the
+        # existing original-case reducer, not an externally supplied PASS bit.
+        if len(extra) == 1 and extra[0] == "2":
+            child = subprocess.run([sys.executable, "-I", __file__, str(root),
+                "update-recover-control", product, tree, extra[0], denied],
+                capture_output=True, text=True)
+            try:
+                control_evidence = json.loads(child.stdout) if child.returncode == 0 else {}
+            except ValueError:
+                control_evidence = {}
+        recovery_checks = {
+            "paired_control_qualified": control_evidence.get("update_control_pass") is True,
+            "distinct_signed_in_runs": isinstance(control_id, str) and bool(control_id)
+                and isinstance(recovered_id, str) and bool(recovered_id) and control_id != recovered_id,
+            "same_build_fixture_stack": all(same.values()) and identity == control.get("identity")
+                and set(identity) == set(same) and identity.get("backend_sha") == product
+                and all(identity.values()),
+            "kill_after_one_write_before_response": restart.get("engaged") is True
+                and restart.get("killed_mid_write") is True and exact_int(restart.get("provider_writes_at_kill"), 1)
+                and exact_int(restart.get("child_returncode"), -9),
+            "durable_dispatch_before_kill": isinstance(interrupted, list) and len(interrupted) == 1
+                and interrupted[0] == {"status": "in_progress", "dispatch_committed": True},
+            "sweep_readback_reconciled": (restart.get("sweep_reconciliation") or {}).get("pass") is True
+                and (restart.get("independent_fixture_readback") or {}).get("pass") is True
+                and type((restart.get("independent_fixture_readback") or {}).get("sweep_reads_of_sealed_record")) is int
+                and (restart["independent_fixture_readback"]["sweep_reads_of_sealed_record"] > 0),
+            "all_original_recovery_conditions": all(conditions.values()) and restart.get("resumed") is True,
+            "terminal_continuation_matches": all(continuation_checks.values()) and all(control_checks.values())
+                and terminal.get("status") == control_terminal.get("status")
+                and isinstance(terminal.get("reasons"), list) and terminal["reasons"] == control_terminal.get("reasons"),
+            "no_duplicate_audit_or_credit": exact_int(restart.get("duplicate_audit_rows"), 0)
+                and exact_int(restart.get("duplicate_credit_rows"), 0),
+            "identical_measurement_inputs_zero_credit": comparison.get("inputs_identical") is True
+                and comparison.get("control_case_met") is True and exact_int(comparison.get("control_credited_receipts"), 0)
+                and bool(credit.get("inputs")) and credit["inputs"] == control_credit.get("inputs")
+                and comparison.get("recovered_inputs") == credit["inputs"] == comparison.get("control_inputs"),
+            "original_recovery_oracle": all(registered_oracle["steps"].get(k) == "done" for k in (
+                "G3-4_execute_with_forced_worker_kill", "G3-5_resume_after_restart"))
+                and all(registered_oracle["criteria"].get(k) == "PASS" for k in oracle_module["CRITERIA"]
+                    if k.startswith("AUTO-5")),
+        }
+        passed = passed and all(recovery_checks.values())
     diag = read("diagnostic.json").get("exception_class")
-    print(json.dumps(dict(arm=arm, checkout=product, tree=tree, update_control_pass=passed,
+    print(json.dumps(dict(arm=arm, checkout=product, tree=tree, update_control_pass=passed if not recovered else False,
+        **({"update_recovery_pass": passed, "recovery_checks": recovery_checks} if recovered else {}),
         original_update_preview=preview, target_control=target, checks=checks, case_checks=case_checks,
         fixture_variant="registered_base_plus_explicit_synthetic_currency",
         diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError",

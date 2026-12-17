@@ -260,7 +260,7 @@ c = change_once(c, 'def decide(run_id: str, bearer: str, org_id: str) -> None:',
 c = change_once(c, 'headers = {"Authorization": bearer, "x-org-id": org_id}',
                 'headers = {"Authorization": bearer, "x-org-id": org_id, "x-environment": environment}')
 c = change_once(c, '    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)',
-                '    import os\n    from m1_unattended_safety import install\n    install(run_id, os.environ["S2_EVIDENCE"])\n    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)')
+                '    import os\n    if os.environ.get("S2_N_CONTROL") != "1":\n        from m1_unattended_safety import install\n        install(run_id, os.environ["S2_EVIDENCE"])\n    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)')
 c = change_once(c, '    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)',
                 '    target_payload = {"targetConfirmation": json.loads(selection)}\n    batch = http.get(f"/api/workflows/runs/{run_id}/approval-batch", headers=headers)')
 c = change_once(c, '"resume": True})', '"resume": True, **target_payload})')

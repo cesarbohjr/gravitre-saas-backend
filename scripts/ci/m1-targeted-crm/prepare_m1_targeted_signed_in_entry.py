@@ -49,7 +49,10 @@ if os.environ.get("S2_TARGET_RECOMMENDATION_CHAIN") == "1":
     flags = review_trace.get(run_id,{})
     snapshot = dict(flags, no_provider_writes=not _acme_writes(OBJECTIVE["submitted_at"]),
                     has_pending_boundary=first_kind in (RUN_APPROVAL, IN_RUN_GATE))
-    with open(os.path.join(os.environ["HOME"],"preapproval-review.json"),"x") as stream:
+    review_path = (Path(os.environ["S2_EVIDENCE"]).with_suffix(".preapproval-review.json")
+                   if os.environ.get("S2_N_CONTROL") == "1" else
+                   Path(os.environ["HOME"]) / "preapproval-review.json")
+    with open(review_path,"x") as stream:
         json.dump(snapshot,stream)
     if os.environ.get("S2_COHORT_READ_ONLY") == "1":
         from app.services import objective_capability_composer as composer
@@ -115,3 +118,4 @@ def adapt_model(raw,pin):
 '''+old)
     compile(s,"s2_stand_in_model.py","exec")
     return s
+

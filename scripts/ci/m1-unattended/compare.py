@@ -173,7 +173,31 @@ update_checks = {
         and update_report["first_unmet_step"] == "G3-4_execute_with_forced_worker_kill"
         and update_report["reported_gate3_pass"] is False,
 }
-actions_runs = {name: action_identity(name) for name in (*s2_names, *s1_names, reject_name, update_name)}
+recovery_name = "m1-unattended-update-recover"
+recovered = read(recovery_name)
+recovered_report = recovered.get("registered_oracle")
+RECOVERY_KEYS = {"paired_control_qualified", "distinct_signed_in_runs", "same_build_fixture_stack",
+    "kill_after_one_write_before_response", "durable_dispatch_before_kill", "sweep_readback_reconciled",
+    "all_original_recovery_conditions", "terminal_continuation_matches", "no_duplicate_audit_or_credit",
+    "identical_measurement_inputs_zero_credit", "original_recovery_oracle"}
+recovery_group = recovered.get("recovery_checks")
+recovery_checks = {
+    "pin_exact": recovered.get("checkout") == commit and recovered.get("tree") == tree,
+    "migration_inventory_exact": migration_matches(recovery_name),
+    "original_recovery_arm": recovered.get("arm") == "update-recover",
+    "original_recovery_mechanics": recovered.get("update_recovery_pass") is True
+        and recovered.get("update_control_pass") is False and exact_update_groups(recovered)
+        and recovered.get("fixture_variant") == "registered_base_plus_explicit_synthetic_currency"
+        and isinstance(recovery_group, dict) and set(recovery_group) == RECOVERY_KEYS
+        and all(recovery_group[key] is True for key in RECOVERY_KEYS),
+    "original_recovery_gate": oracle["validate"](recovered_report)
+        and all(recovered_report["steps"][k] == "done" for k in oracle["STEPS"][:7])
+        and recovered_report["first_unmet_step"] == "G3-6_tick_or_event_triggers_measurement"
+        and all(recovered_report["criteria"][k] == "PASS" for k in oracle["CRITERIA"]
+                if k.startswith("AUTO-5") or k == "AUTO-4f_approval_seals_exact_payload")
+        and recovered_report["reported_gate3_pass"] is False,
+}
+actions_runs = {name: action_identity(name) for name in (*s2_names, *s1_names, reject_name, update_name, recovery_name)}
 actions_run_exact = all(identity is not None for identity in actions_runs.values())
 stack_proofs = {name: stack_proof(name, identity) for name, identity in actions_runs.items()}
 stack_proof_checks = {name: proof is not None for name, proof in stack_proofs.items()}
@@ -190,6 +214,11 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     approval_policy_checks=policy_checks, approval_policy_same_pin=same_pin and all(reject_checks.values()) and all(policy_checks.values()),
     original_update_control_checks=update_checks, original_update_control_same_pin=all(update_checks.values())
     and actions_run_exact and distinct_stacks,
+    original_update_recovery_checks=recovery_checks,
+    original_update_recovery_same_pin=all(recovery_checks.values()) and all(update_checks.values())
+        and actions_run_exact and distinct_stacks,
+    original_update_recovery_oracle={key: recovered_report[key] for key in ("criteria", "steps", "first_unmet_step", "reported_gate3_pass")}
+        if recovery_checks["original_recovery_gate"] else {},
     original_update_oracle={key: update_report[key] for key in ("criteria", "steps", "first_unmet_step", "reported_gate3_pass")}
         if update_checks["original_update_gate"] else {},
     registered_oracle_checks=oracle_checks, registered_oracle_status_by_auto=oracle_summary,
@@ -201,5 +230,5 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     and reports["crash"]["reported_gate3_pass"] is True,
     distinct_disposable_stacks=distinct_stacks, disposable_stack_proof_checks=stack_proof_checks, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if same_pin and all(update_checks.values()) and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
+sys.exit(0 if same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
 

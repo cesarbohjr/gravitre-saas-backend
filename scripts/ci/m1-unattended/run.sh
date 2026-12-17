@@ -16,11 +16,11 @@ test "${RUNNER_ENVIRONMENT:?}" = github-hosted
 test "${GITHUB_REF:?}" = refs/heads/development
 test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
 arm="${UNATTENDED_ARM:?}"
-[[ "$arm" == approve || "$arm" == crash || "$arm" == reject || "$arm" == update-approve ]]
+[[ "$arm" == approve || "$arm" == crash || "$arm" == reject || "$arm" == update-approve || "$arm" == update-recover ]]
 case_id=P
 p_arm="$arm"
 n_control=0
-if [[ "$arm" == update-approve ]]; then
+if [[ "$arm" == update-approve || "$arm" == update-recover ]]; then
     case_id=N
     p_arm=
     n_control=1
@@ -237,6 +237,11 @@ as_fixture test -r "$scratch/m1-isolated-evidence.py"
 
 
 driver="$scratch/src/docs/delivery/m1-scenario-s2/fixture/s2_unattended.py"
+if [[ "$arm" == update-recover ]]; then
+    # The fixture tree is pinned above. Reuse its original paired restart wrapper,
+    # not a new worker-kill implementation.
+    driver="$scratch/src/docs/delivery/m1-scenario-s2/fixture/s2_restart_graded.py"
+fi
 test -f "$driver"
 phase=prepare_proxy
 install -m 644 /dev/null "$scratch/proxy-requests"
@@ -292,5 +297,10 @@ fi
 install -m 644 "$work/scripts/ci/m1-unattended/reduce.py" "$scratch/reduce.py"
 install -m 644 "$work/scripts/ci/m1-unattended/diagnostic.py" "$scratch/diagnostic.py"
 install -m 644 "$work/scripts/ci/m1-unattended/registered_oracle.py" "$scratch/registered_oracle.py"
-as_fixture "$scratch/venv/bin/python" -I "$scratch/reduce.py" "$scratch/home" "$arm" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" > "$out/result.json"
+control_status=()
+if [[ "$arm" == update-recover ]]; then
+    # The immutable wrapper prints the actual subprocess status exactly once.
+    mapfile -t control_status < <(grep -E '^== control exit [0-9]+$' "$scratch/private-run-$arm.log" | cut -d' ' -f4)
+fi
+as_fixture "$scratch/venv/bin/python" -I "$scratch/reduce.py" "$scratch/home" "$arm" "$M1_CANDIDATE" "$M1_TREE" "$status" "$((end-start))" "${control_status[@]}" > "$out/result.json"
 
