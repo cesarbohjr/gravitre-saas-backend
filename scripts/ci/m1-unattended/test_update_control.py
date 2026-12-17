@@ -1,7 +1,7 @@
 """Original N control evidence transport tests; no product execution is simulated."""
 import json
 from pathlib import Path
-from observe import LATER_UPDATE_KEYS
+from observe import LATER_UPDATE_KEYS, DATED_UPDATE_KEYS
 import runpy
 import subprocess
 import sys
@@ -91,17 +91,48 @@ def valid_recovery():
 
 
 class UpdateControlTests(unittest.TestCase):
-    def run_recovery(self, change=None, control_status="2"):
+    def run_recovery(self, change=None, control_status="2", dated=False):
         control, recovered = valid_recovery()
+        arm = "update-dated" if dated else "update-recover"
+        if dated:
+            for evidence in (control,recovered):
+                evidence["credit"]["dated_lifecycle_verified"] = True
+            for key in ORACLE["STEPS"][8:10]:
+                recovered["auto"]["steps"][key]["status"]="done"
+            recovered["auto"]["first_unmet_step"]=ORACLE["STEPS"][10]
+            for key in ("AUTO-2a_zero_follow_up_prompts","AUTO-2c_replan_driven_by_tick_or_event",
+                        "AUTO-6c_below_target_adjustment_recorded","AUTO-6d_verdict_recorded_against_target"):
+                recovered["auto"]["criteria"][key]["status"]="PASS"
+            recovered["original_update_schedule"]["dated_update"]={"checks":dict.fromkeys(DATED_UPDATE_KEYS,True)}
         if change:
             change(control, recovered)
         with tempfile.TemporaryDirectory() as temp:
-            (Path(temp) / "case-N-update-recover-control.json").write_text(json.dumps(control))
-            (Path(temp) / "case-N-update-recover.json").write_text(json.dumps(recovered))
+            (Path(temp) / f"case-N-{arm}-control.json").write_text(json.dumps(control))
+            (Path(temp) / f"case-N-{arm}.json").write_text(json.dumps(recovered))
             result = subprocess.run([sys.executable, "-I", str(HERE/"reduce.py"), temp,
-                "update-recover", SHA, TREE, "2", "0", control_status], capture_output=True, text=True)
+                arm, SHA, TREE, "2", "0", control_status], capture_output=True, text=True)
         self.assertFalse(result.stderr, result.stderr)
         return result.returncode, json.loads(result.stdout)
+
+    def test_dated_update_explicit_separate_variant_and_required_actual_gates(self):
+        code, result = self.run_recovery(dated=True)
+        self.assertEqual(code,0)
+        self.assertTrue(result["dated_update_g3_7_8_pass"])
+        self.assertFalse(result["gate3_certified"])
+        self.assertFalse(result["m1_certified"])
+        for change in (
+            lambda c,r: r["credit"].update(dated_lifecycle_verified=False),
+            lambda c,r: c["credit"].update(dated_lifecycle_verified=False),
+            lambda c,r: r["original_update_schedule"]["dated_update"]["checks"].update(evidence_backed_terminal_verdict=False),
+            lambda c,r: r["original_update_schedule"]["dated_update"]["checks"].update(persisted_changed_supporting_approach=False),
+            lambda c,r: r["auto"]["criteria"]["AUTO-6d_verdict_recorded_against_target"].update(status="NOT_RUN"),
+        ):
+            code,result = self.run_recovery(change,dated=True)
+            self.assertEqual(code,1)
+            self.assertFalse(result["dated_update_g3_7_8_pass"])
+        code,result=self.run_recovery(lambda c,r:r["credit"].update(dated_lifecycle_verified=True))
+        self.assertEqual(code,1)
+        self.assertFalse(result["update_recovery_pass"])
 
     def test_verified_recovery_never_certifies_unrun_adaptation(self):
         code, result = self.run_recovery()

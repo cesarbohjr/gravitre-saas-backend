@@ -22,7 +22,7 @@ NAMES = ("m1-unattended-approve", "m1-unattended-crash",
 
 class PairTests(unittest.TestCase):
     def setup(self, root):
-        for index, name in enumerate(NAMES):
+        for index, name in enumerate((*NAMES,"m1-unattended-update-dated")):
             directory = root / name
             directory.mkdir()
             (directory / "actions-run-id.txt").write_text("123456\n")
@@ -75,6 +75,10 @@ class PairTests(unittest.TestCase):
                 from test_update_control import UpdateControlTests
                 status, result = UpdateControlTests().run_recovery()
                 assert status == 0
+            if name == "m1-unattended-update-dated":
+                from test_update_control import UpdateControlTests
+                status,result = UpdateControlTests().run_recovery(dated=True)
+                assert status == 0, result
             (directory / "result.json").write_text(json.dumps(result))
 
     def run_case(self, mutator=None):
@@ -95,6 +99,7 @@ class PairTests(unittest.TestCase):
         self.assertTrue(result["original_update_control_same_pin"])
         self.assertTrue(result["original_update_recovery_same_pin"])
         self.assertTrue(result["original_update_later_plan_observed_same_pin"])
+        self.assertTrue(result["dated_update_g3_7_8_same_pin"])
         self.assertTrue(result["distinct_disposable_stacks"])
         self.assertTrue(all(result["disposable_stack_proof_checks"].values()))
         for field in ("same_engine_certified", "gate3_certified", "m1_certified"):
@@ -205,6 +210,22 @@ class PairTests(unittest.TestCase):
             self.assertTrue(result["original_update_learning_observed_same_pin"])
             self.assertFalse(result["original_update_later_plan_observed_same_pin"])
             self.assertFalse(result["gate3_certified"])
+
+    def test_dated_variant_cannot_inherit_historical_or_create_evidence(self):
+        for change in (
+            lambda r:r.update(fixture_variant="registered_base_plus_explicit_synthetic_currency"),
+            lambda r:r["dated_update_checks"].update(evidence_backed_terminal_verdict=False),
+            lambda r:r["dated_update_checks"].update(persisted_changed_supporting_approach=False),
+            lambda r:r["registered_oracle"]["criteria"].update({"AUTO-6c_below_target_adjustment_recorded":"NOT_RUN"}),
+        ):
+            def mutate(root):
+                path=root/"m1-unattended-update-dated"/"result.json"
+                result=json.loads(path.read_text()); change(result); path.write_text(json.dumps(result))
+            code,result=self.run_case(mutate)
+            self.assertEqual(code,1)
+            self.assertFalse(result["dated_update_g3_7_8_same_pin"])
+            self.assertTrue(result["original_update_recovery_same_pin"])
+            self.assertFalse(result["m1_certified"])
 
     def test_mismatched_inventory(self):
         code, result = self.run_case(lambda root: (root / NAMES[2] / "migration-inventory.txt").write_bytes(b"other"))

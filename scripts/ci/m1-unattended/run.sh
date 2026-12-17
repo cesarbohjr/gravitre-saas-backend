@@ -16,11 +16,13 @@ test "${RUNNER_ENVIRONMENT:?}" = github-hosted
 test "${GITHUB_REF:?}" = refs/heads/development
 test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
 arm="${UNATTENDED_ARM:?}"
-[[ "$arm" == approve || "$arm" == crash || "$arm" == reject || "$arm" == update-approve || "$arm" == update-recover ]]
+[[ "$arm" == approve || "$arm" == crash || "$arm" == reject || "$arm" == update-approve || "$arm" == update-recover || "$arm" == update-dated ]]
 case_id=P
 p_arm="$arm"
 n_control=0
-if [[ "$arm" == update-approve || "$arm" == update-recover ]]; then
+n_dated=0
+if [[ "$arm" == update-dated ]]; then n_dated=1; fi
+if [[ "$arm" == update-approve || "$arm" == update-recover || "$arm" == update-dated ]]; then
     case_id=N
     p_arm=
     n_control=1
@@ -238,7 +240,7 @@ as_fixture test -r "$scratch/m1-isolated-evidence.py"
 
 
 driver="$scratch/src/docs/delivery/m1-scenario-s2/fixture/s2_unattended.py"
-if [[ "$arm" == update-recover ]]; then
+if [[ "$arm" == update-recover || "$arm" == update-dated ]]; then
     # The fixture tree is pinned above. Reuse its original paired restart wrapper,
     # not a new worker-kill implementation.
     driver="$scratch/src/docs/delivery/m1-scenario-s2/fixture/s2_restart_graded.py"
@@ -271,7 +273,7 @@ status=0
     cd "$scratch/src/backend"
     as_fixture env HTTPS_PROXY="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" http_proxy="$proxy" \
         NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE="$case_id" S2_N_CONTROL="$n_control" \
+        S2_DENY_PROXY="$proxy" S2_DENY_LOG="$scratch/proxy-requests" S2_STAND_IN_MODEL=1 S2_CASE="$case_id" S2_N_CONTROL="$n_control" S2_N_DATED="$n_dated" \
         S2_TARGET_RECOMMENDATION_CHAIN=1 M1_TEST_REF="$GITHUB_REF" M1_TEST_RUNNER="$RUNNER_ENVIRONMENT" \
         S2_P_ARM="$p_arm" S2_P_SCHEDULER=1 OBJECTIVE_INITIAL_CONTINUATION_ENABLED=true S2_OBSERVE_SECONDS=90 \
         S2_INSTALL_KEYS=meeting-to-opportunity,pipeline-progression,deal-risk-review,forecast-hygiene,meeting-next-step-coach,stalled-deal-recovery \
@@ -299,7 +301,7 @@ install -m 644 "$work/scripts/ci/m1-unattended/reduce.py" "$scratch/reduce.py"
 install -m 644 "$work/scripts/ci/m1-unattended/diagnostic.py" "$scratch/diagnostic.py"
 install -m 644 "$work/scripts/ci/m1-unattended/registered_oracle.py" "$scratch/registered_oracle.py"
 control_status=()
-if [[ "$arm" == update-recover ]]; then
+if [[ "$arm" == update-recover || "$arm" == update-dated ]]; then
     # The immutable wrapper prints the actual subprocess status exactly once.
     mapfile -t control_status < <(grep -E '^== control exit [0-9]+$' "$scratch/private-run-$arm.log" | cut -d' ' -f4)
 fi

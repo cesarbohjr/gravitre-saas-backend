@@ -168,7 +168,9 @@ def plan_state(client, org, objective):
             for c in (step.get("strategyEvidence") or {}).get("learningCandidateIds",[]) if isinstance(c,str)}),
         "strategy":impact.get("strategySelection") or {},
         "verdict":impact.get("datedVerdict") or {},
-        "approach":[(s.get("playKey"),s.get("status"),s.get("executionState"),s.get("capabilityActions")) for s in steps],
+        "dated_progress":(impact.get("verifiedProgress") or {}).get("datedOutcome") or {},
+        "shortfall_review":(impact.get("strategyComparison") or {}).get("shortfallAdaptation") or {},
+        "approach":[(s.get("playKey"),s.get("status"),s.get("executionState"),s.get("capabilityActions"),s.get("shortfallReview")) for s in steps],
         "candidates":sorted({c for s in steps for c in (s.get("strategyEvidence") or {}).get("learningCandidateIds",[]) if isinstance(c,str)})}
 
 def observe_adaptation(client, *, org, objective, run, before, successor, repeated, terminal, terminal_replay, verified, measurement):
@@ -706,3 +708,152 @@ def verify_later_update(*, original, confirmed, later, replay, terminal, termina
             and before["credit"]["creditedReceipts"] == 0),
         "no_new_dispatch": bool(before.get("runs") and before["runs"] == after.get("runs")),
     }
+
+
+DATED_UPDATE_KEYS = (
+    "declared_external_reopen_and_loss", "same_original_receipt_and_dated_primary_loss",
+    "settled_exact_approved_target", "scope_and_target_frozen", "actual_scheduler_ticks",
+    "verified_below_target_successor", "persisted_changed_supporting_approach",
+    "below_target_replay_no_duplicate_revision", "evidence_backed_terminal_verdict",
+    "terminal_replay_no_duplicate_revision", "no_extra_writes_decisions_credit_or_dispatch",
+)
+
+
+def apply_dated_update_lifecycle(client, *, org, objective, run, actioned, fixture_state, anchor, earliest):
+    """Declared *separate fixture variant*: exact original UPDATE, then external
+    CRM reopen and loss before the first eligible measurement. The historical
+    original arm is untouched. Never alter any product or outcome ledger row.
+    """
+    from datetime import datetime, timedelta, timezone
+    from app.workflows.repository import get_run_with_steps
+    from app.services.objective_in_run_confirmation import KEY
+    from app.services.objective_target_window import source_record_day
+
+    meta = actioned.get("metadata") or {}
+    governed = meta.get("governed_receipt") or {}
+    source = governed.get("source") or {}
+    workspace = meta.get("objective_environment_id")
+    if (governed.get("runId") != run or meta.get("objective_id") != objective
+            or source.get("record_id") != "9001000" or source.get("environment") != "staging"
+            or not workspace or not governed.get("receiptId")):
+        raise RuntimeError("not the approved original UPDATE receipt")
+    stored = get_run_with_steps(client, org, run, "staging") or {}
+    gates = [(step.get("output_snapshot") or {}).get(KEY) for step in stored.get("steps") or []
+             if step.get("status") == "completed" and (step.get("output_snapshot") or {}).get("approved") is True
+             and isinstance((step.get("output_snapshot") or {}).get(KEY), dict)]
+    if len(gates) != 1 or stored.get("status") != "completed":
+        raise RuntimeError("no unique completed target gate")
+    gate = gates[0]
+    target = (gate.get("confirmedContract") or {}).get("target") or {}
+    window = target.get("window") or {}
+    if (gate.get("runId") != run or gate.get("objectiveId") != objective or gate.get("environmentId") != workspace
+            or gate.get("target") != target or gate.get("executionAuthorized") is not False
+            or target.get("currency") != "USD" or window.get("timezone") != "UTC" or window.get("kind") != "dated"):
+        raise RuntimeError("approved target gate not exact")
+    start = datetime.fromisoformat(window["start"]).replace(tzinfo=timezone.utc)
+    close = datetime.fromisoformat(window["end"]).replace(tzinfo=timezone.utc) + timedelta(days=1)
+    reopened = max(start + timedelta(hours=1), earliest + timedelta(hours=1))
+    lost = reopened + timedelta(hours=1)
+    due = lost + timedelta(hours=1)
+    if not anchor < reopened < lost < due < close or lost.date() <= anchor.date():
+        raise RuntimeError("no bounded future target-window lifecycle")
+    before = fixture_state.snapshot()
+    with fixture_state.lock:
+        matching = [r for r in fixture_state.data["acme"]["deals"] if r["id"] == source["record_id"]]
+        if len(matching) != 1:
+            raise RuntimeError("original record missing")
+        props = matching[0]["properties"]
+        old_day = source_record_day(props.get("closedate"))
+        if (props.get("dealstage") != "closedlost" or props.get("amount") != "16000"
+                or props.get("deal_currency_code") != "USD" or not old_day or old_day >= anchor.date()):
+            raise RuntimeError("not original independently read-back historical correction")
+        # These are two explicit external source-state transitions in the
+        # stand-in dataset, not Gravitre tool calls or edited decision dates.
+        props.update(dealstage="appointmentscheduled", hs_is_closed="false", hs_is_closed_won="false",
+                     closedate="", hs_lastmodifieddate=reopened.isoformat())
+        opened = dict(props)
+        props.update(dealstage="closedlost", hs_is_closed="true", hs_is_closed_won="false",
+                     closedate=lost.isoformat(), hs_lastmodifieddate=lost.isoformat())
+        final = dict(props)
+    after = fixture_state.snapshot()
+    proved = bool(opened["dealstage"] == "appointmentscheduled" and final["dealstage"] == "closedlost"
+        and opened["amount"] == final["amount"] == "16000"
+        and opened["deal_currency_code"] == final["deal_currency_code"] == "USD"
+        and before["writes"] == after["writes"] and len(before["writes"]) == 1
+        and source_record_day(final["closedate"]) == lost.date())
+    if not proved:
+        raise RuntimeError("fixture lifecycle not observed")
+    return {"proved":proved,"due":due,"close":close + timedelta(hours=1),"day":str(lost.date()),
+            "target":target,"source":source,"receipt":governed}
+
+
+def verify_dated_update(*, original, confirmed, successor, replay, terminal, terminal_replay,
+                        lifecycle, decisions, actioned, ticks, before, after):
+    """Observe persisted G3-7 and G3-8, independent of shadow promotion."""
+    contract = confirmed.get("contract") or {}
+    target = contract.get("target") or {}
+    confirmation = contract.get("targetConfirmation") or {}
+    receipt = (actioned.get("metadata") or {}).get("governed_receipt") or {}
+    primary = [r for r in decisions if (r.get("metadata") or {}).get("metric_key") == contract.get("metricKey")]
+    row = primary[0] if len(primary) == 1 else {}
+    meta = row.get("metadata") or {}
+    ref = {"receiptId":receipt.get("receiptId"),"resultId":row.get("id")}
+    same_loss = bool(row.get("id") and receipt == lifecycle.get("receipt") == meta.get("governed_receipt")
+        and meta.get("verification_state") == "VERIFIED FAILURE" and meta.get("source_of_record_verified") is True
+        and meta.get("counted_in_total") is False and meta.get("currency") == target.get("currency")
+        and meta.get("business_effective_date") == lifecycle.get("day")
+        and meta.get("measurement_source") == lifecycle.get("source"))
+    scope = bool(original.get("org") and original.get("environment") and contract.get("environmentId") == original["environment"]
+        and all(p.get("org")==original["org"] and p.get("environment")==original["environment"]
+                and p.get("contract")==contract for p in (confirmed, successor, replay, terminal, terminal_replay)))
+    settled = bool(scope and original.get("id") and confirmed.get("id") != original["id"]
+        and confirmed.get("reason") == "confirmed_in_run_research_target" and target == lifecycle.get("target")
+        and confirmation.get("parentRevisionId")==original["id"] and confirmation.get("revisionId")==confirmed["id"]
+        and confirmation.get("runId")==receipt.get("runId") and confirmation.get("executionAuthorized") is False
+        and confirmation.get("originVerifiedResultId") in {r.get("id") for r in decisions})
+    pace = successor.get("dated_progress") or {}
+    fp = pace.get("evidenceFingerprint")
+    fingerprint = isinstance(fp,str) and len(fp)==64 and all(c in "0123456789abcdef" for c in fp)
+    review = successor.get("shortfall_review") or {}
+    play = meta.get("play_key")
+    support = review.get("supportingReview") or {}
+    changed = bool(same_loss and fingerprint and successor.get("approach") != confirmed.get("approach")
+        and play in (support.get("deferredPlayKeys") or []) and support.get("alternativePlayKeys")
+        and play not in support["alternativePlayKeys"] and review.get("evidenceFingerprint")==fp
+        and review.get("executionAuthorized") is False and review.get("causalSuperiorityEstablished") is False
+        and any(item[0]==play and isinstance(item[-1],dict)
+            and item[-1].get("disposition")=="defer_failed_supporting_approach" for item in successor.get("approach") or []))
+    behind = bool(scope and same_loss and fingerprint and successor.get("id") not in (None,confirmed.get("id"))
+        and successor.get("reason")=="below_target" and successor.get("signal")=="dated:behind:"+fp
+        and pace.get("status")=="behind" and pace.get("basis")=="receipted_objective_contribution"
+        and pace.get("environmentId")==confirmed.get("environment") and pace.get("metricKey")==contract.get("metricKey")
+        and pace.get("target")==target.get("value") and pace.get("currency")==target.get("currency")
+        and pace.get("windowStart")==target.get("window",{}).get("start") and pace.get("windowEnd")==target.get("window",{}).get("end")
+        and type(pace.get("measured")) in (int,float) and pace["measured"]==0
+        and type(pace.get("expected")) in (int,float) and pace["expected"]>0 and pace.get("evidenceRefs")==[ref])
+    verdict = terminal.get("verdict") or {}
+    evidence = verdict.get("evidence") or {}
+    terminal_ok = bool(scope and behind and terminal.get("id") not in (None,successor.get("id"))
+        and terminal.get("reason")=="dated_outcome_verdict" and verdict.get("verdict")=="inconclusive"
+        and verdict.get("contributionStatus")=="missed" and verdict.get("scope")=="receipted_objective_contribution"
+        and verdict.get("window")==target.get("window") and verdict.get("target")==target.get("value")
+        and verdict.get("currency")==target.get("currency") and verdict.get("evidenceFingerprint")==fp
+        and evidence.get("evidenceFingerprint")==fp and evidence.get("evidenceRefs")==[ref]
+        and evidence.get("status")=="missed" and evidence.get("measured")==0)
+    checks = {
+        "declared_external_reopen_and_loss": lifecycle.get("proved") is True,
+        "same_original_receipt_and_dated_primary_loss": same_loss,
+        "settled_exact_approved_target": settled,
+        "scope_and_target_frozen": scope,
+        "actual_scheduler_ticks": len(ticks)==6 and all(all(t.get(k) is True for k in
+            ("loop_completed","measurement_completed_once","replan_completed_once")) for t in ticks),
+        "verified_below_target_successor": behind,
+        "persisted_changed_supporting_approach": changed,
+        "below_target_replay_no_duplicate_revision": bool(behind and replay==successor),
+        "evidence_backed_terminal_verdict": terminal_ok,
+        "terminal_replay_no_duplicate_revision": bool(terminal_ok and terminal_replay==terminal),
+        "no_extra_writes_decisions_credit_or_dispatch": bool(before.get("writes") and len(before["writes"])==1
+            and before.get("rows") and before.get("runs") and before==after
+            and before.get("credit",{}).get("creditedReceipts")==0),
+    }
+    return {"checks":checks, "evidence_ids":[row["id"]] if terminal_ok else []}

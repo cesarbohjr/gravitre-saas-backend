@@ -20,7 +20,7 @@ def read(name):
         return v if isinstance(v,dict) else {}
     except (OSError,ValueError):
         return {}
-case_id = "N" if arm in {"update-approve", "update-recover", "update-recover-control"} else "P"
+case_id = "N" if arm in {"update-approve", "update-recover", "update-recover-control", "update-dated", "update-dated-control"} else "P"
 x=read(f"case-{case_id}-{arm}.json")
 registered_oracle = extract_registered_oracle(x)
 p=x.get("positive_arm") or {}
@@ -178,7 +178,8 @@ approval_policy_observation = {
         and not any(v["approval_requested"] for v in policy_rows if v["kind"] == "set_aside"),
 }
 if case_id == "N":
-    recovered = arm == "update-recover"
+    recovered = arm in {"update-recover", "update-dated"}
+    dated_variant = arm in {"update-dated", "update-dated-control"}
     # Original N uninterrupted control deliberately exits 2 at G3-4. Do not
     # equate that design with a full Gate3 PASS, or accept other failures.
     gate = x.get("in_run_gate") or {}
@@ -223,10 +224,13 @@ if case_id == "N":
     }
     checks = {
         "exact_product": x.get("backend_sha") == product,
-        "original_case_n": outcome.get("case") == "N" and exact_int(outcome.get("expected_credit"), 0),
+        "original_case_n": outcome.get("case") == "N" and exact_int(outcome.get("expected_credit"), 0)
+            and (credit.get("dated_lifecycle_verified") is True if dated_variant
+                 else credit.get("dated_lifecycle_verified") is not True),
         "control_boundary_only": status == "2" and oracle_module["validate"](registered_oracle)
             and registered_oracle.get("first_unmet_step") in (
-                ("G3-6_tick_or_event_triggers_measurement", "G3-7_below_target_triggers_replan") if recovered
+                ("G3-6_tick_or_event_triggers_measurement", "G3-7_below_target_triggers_replan",
+                 *(("G3-8_success_verdict_recorded","G3-9_learning_candidate_admitted") if dated_variant else ())) if recovered
                 else ("G3-4_execute_with_forced_worker_kill",))
             and registered_oracle["steps"].get("G3-3c_in_run_gate_approves_exact_action") == "done"
             and registered_oracle["criteria"].get("AUTO-4f_approval_seals_exact_payload") == "PASS"
@@ -278,7 +282,7 @@ if case_id == "N":
             "status_equals_control", "reasons_equal_control", "reasons_recorded_when_not_completed", "control_valid"))
         control_checks = booleans(continuation.get("control_valid") or {}, (
             "one_provider_write", "one_completed_receipt", "engine_finalized", "error_message_empty"))
-        control = read("case-N-update-recover-control.json")
+        control = read(f"case-N-{arm}-control.json")
         control_terminal = control.get("gated_run_outcome") or {}
         control_credit = control.get("credit") or {}
         control_id, recovered_id = control_terminal.get("run_id"), terminal.get("run_id")
@@ -289,7 +293,7 @@ if case_id == "N":
         # existing original-case reducer, not an externally supplied PASS bit.
         if len(extra) == 1 and extra[0] == "2":
             child = subprocess.run([sys.executable, "-I", __file__, str(root),
-                "update-recover-control", product, tree, extra[0], denied],
+                f"{arm}-control", product, tree, extra[0], denied],
                 capture_output=True, text=True)
             try:
                 control_evidence = json.loads(child.stdout) if child.returncode == 0 else {}
@@ -330,6 +334,7 @@ if case_id == "N":
     scheduler_checks = {}
     learning_observation = {}
     scheduled_pass = False
+    dated_checks, dated_pass = {}, False
     if recovered:
         schedule = x.get("original_update_schedule") or {}
         scheduler_checks = booleans(schedule.get("checks") or {}, (
@@ -339,7 +344,9 @@ if case_id == "N":
         ticks = schedule.get("ticks_completed")
         scheduler_checks["three_scoped_tick_outcomes"] = isinstance(ticks, list) and len(ticks) == 3 and all(t is True for t in ticks)
         scheduler_checks["registered_measurement_oracle"] = (
-            registered_oracle.get("first_unmet_step") == "G3-7_below_target_triggers_replan"
+            registered_oracle.get("first_unmet_step") in (("G3-7_below_target_triggers_replan",
+                "G3-8_success_verdict_recorded","G3-9_learning_candidate_admitted") if dated_variant else
+                ("G3-7_below_target_triggers_replan",))
             and registered_oracle["steps"].get("G3-6_tick_or_event_triggers_measurement") == "done"
             and all(registered_oracle["criteria"].get(k) == "PASS" for k in (
                 "AUTO-2b_measurement_driven_by_tick_or_event", "AUTO-2d_ticks_recorded_with_outcomes",
@@ -357,6 +364,21 @@ if case_id == "N":
             "no_extra_learning_or_credit", "no_new_dispatch"))
         later_error = schedule.get("later_error")
         scheduled_pass = passed and all(scheduler_checks.values())
+        if dated_variant:
+            dated_checks = booleans((schedule.get("dated_update") or {}).get("checks") or {}, (
+                "declared_external_reopen_and_loss", "same_original_receipt_and_dated_primary_loss",
+                "settled_exact_approved_target", "scope_and_target_frozen", "actual_scheduler_ticks",
+                "verified_below_target_successor", "persisted_changed_supporting_approach",
+                "below_target_replay_no_duplicate_revision", "evidence_backed_terminal_verdict",
+                "terminal_replay_no_duplicate_revision", "no_extra_writes_decisions_credit_or_dispatch"))
+            dated_checks["registered_g3_7_and_g3_8"] = (
+                registered_oracle.get("first_unmet_step") == "G3-9_learning_candidate_admitted"
+                and all(registered_oracle["steps"].get(k)=="done" for k in (
+                    "G3-7_below_target_triggers_replan","G3-8_success_verdict_recorded"))
+                and all(registered_oracle["criteria"].get(k)=="PASS" for k in (
+                    "AUTO-2a_zero_follow_up_prompts","AUTO-2c_replan_driven_by_tick_or_event",
+                    "AUTO-6c_below_target_adjustment_recorded","AUTO-6d_verdict_recorded_against_target")))
+            dated_pass = scheduled_pass and all(dated_checks.values())
     diag = read("diagnostic.json").get("exception_class")
     print(json.dumps(dict(arm=arm, checkout=product, tree=tree, update_control_pass=passed if not recovered else False,
         **({"update_recovery_pass": passed, "recovery_checks": recovery_checks,
@@ -370,12 +392,14 @@ if case_id == "N":
             "original_update_learning_observed": scheduled_pass and all(learning_observation.get(k) is True for k in
                 ("one_scoped_shadow_per_eligible_verified_loss", "learning_replay_identical"))} if recovered else {}),
         original_update_preview=preview, target_control=target, checks=checks, case_checks=case_checks, original_safety_checks=original_safety, exact_patch_components=patch_components,
-        fixture_variant="registered_base_plus_explicit_synthetic_currency",
+        **({"dated_update_checks":dated_checks, "dated_update_g3_7_8_pass":dated_pass} if dated_variant and recovered else {}),
+        fixture_variant=("registered_base_plus_explicit_currency_and_external_future_reopen_loss" if dated_variant
+                         else "registered_base_plus_explicit_synthetic_currency"),
         diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError",
             "ValueError","APIError","ImportError","AttributeError"} else None,
         original_policy_criteria=original_policy, approval_policy_observation=approval_policy_observation,
         registered_oracle=registered_oracle, gate3_certified=False, m1_certified=False), sort_keys=True))
-    sys.exit(0 if passed and (not recovered or scheduled_pass) else 1)
+    sys.exit(0 if passed and (not recovered or scheduled_pass) and (not dated_variant or not recovered or dated_pass) else 1)
 
 if arm == "reject":
     rejection = booleans(p.get("rejection_checks") or {}, (

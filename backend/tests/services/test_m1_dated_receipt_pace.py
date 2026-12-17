@@ -347,3 +347,77 @@ def test_confirmed_target_progress_requires_frozen_source_and_receipt(case):
         assert outcome["measured"] == 10 and outcome["status"] == "behind"
     else:
         assert outcome is None
+
+
+@pytest.mark.parametrize("mode", ["in_window_loss", "historical_loss", "mixed", "qualified", "no_ready_alternative"])
+def test_supporting_update_failure_adapts_review_and_records_evidence_backed_verdict(monkeypatch, mode):
+    """Use the actual receipt join, scoped pace, replan and durable terminal revision.
+
+    The selected support Play must not be promoted to a primary Play; an
+    early/historical loss is not a dated shortfall. The terminal review is a
+    statement about receipted contribution, not the business's entire revenue.
+    """
+    from types import SimpleNamespace
+    db, contract = fixture()
+    contract.update(metricKey="won_revenue", unit="currency", sourceSystem="hubspot",
+                    verificationRecipe="crm-deal-progress", definition="Won revenue",
+                    target={"value": 100, "currency": "USD", "period": "month", "window": {
+                        "kind": "dated", "timezone": "UTC", "start": "2026-12-01", "end": "2026-12-31"}})
+    db.table("goals").update({"success_metrics": {"contract": contract}}).eq("id", OBJ).execute()
+    result, _, receipt = add_result(db, contract, 1, "a", won=False, dated=True)
+    if mode == "historical_loss":
+        meta = {**result["metadata"], "business_effective_date": "2026-11-30"}
+        db.table("intelligence_outcome_events").update({"metadata":meta}).eq("id",result["id"]).execute()
+    if mode == "mixed":
+        add_result(db, contract, 2, "a", won=True, dated=True)
+    current = add_plan(db, contract, 99)
+    db.table("goal_plans").update({"estimated_impact": {
+        **current["estimated_impact"], "planned_at": NOW.isoformat()}}).eq("id", current["id"]).execute()
+    monkeypatch.setattr(composer, "_now", lambda: NOW)
+    monkeypatch.setattr("app.services.capability_availability.load_blocks", lambda *_a, **_k: [])
+    settings = SimpleNamespace(app_env="test", objective_verified_reuse_qualification_enabled=True)
+    resources = [{"playKey": key, "name":key, "objective":key, "movesPrimary":key == "b",
+                  "status":"degraded" if mode == "no_ready_alternative" and key != "a" else "ready",
+                  "capabilities":[], "approvals":[], "measurement":[]} for key in ("a","b","c")]
+    def discover(*_args, **kw):
+        evidence = {"a":{"decidedSamples":5,"winRate":0.2}} if mode == "qualified" else None
+        plan = composer.recommend_plan(kw["existing_contract"], resources, evidence=evidence)
+        return {"contract":deepcopy(kw["existing_contract"]), "resources":resources,
+                "plan":plan, "_strategy_evidence_complete":True}
+    monkeypatch.setattr(composer, "plan_objective", discover)
+    outcome = pace(db)
+    ticks = composer.replan_due_objectives(db, org_id=ORG, now=NOW, settings=settings)
+    if mode == "historical_loss":
+        assert outcome is None and ticks["replanned"] == 0
+        assert composer.load_objective(db, ORG, OBJ)["plan"]["id"] == current["id"]
+        return
+    assert outcome["status"] == "behind" and outcome["failedPlayKeys"] == ["a"]
+    assert ticks["replanned"] == 1
+    successor = composer.load_objective(db, ORG, OBJ)["plan"]
+    impact = successor["estimated_impact"]
+    assert impact["reason"] == "below_target" and impact["predecessorId"] == current["id"]
+    decision = impact["strategyComparison"].get("shortfallAdaptation")
+    if mode != "in_window_loss":
+        assert decision is None
+        return
+    assert [s["playKey"] for s in successor["proposed_steps"]] == ["b","c","a"]
+    step = {s["playKey"]:s for s in successor["proposed_steps"]}
+    assert step["a"]["movesPrimary"] is False and step["a"]["status"] == "ready"
+    assert step["a"]["shortfallReview"]["disposition"] == "defer_failed_supporting_approach"
+    assert step["b"]["shortfallReview"]["disposition"] == "review_unfailed_alternative"
+    assert decision["supportingReview"]["deferredPlayKeys"] == ["a"]
+    assert decision["supportingReview"]["alternativePlayKeys"] == ["b"]
+    assert decision["evidenceFingerprint"] == outcome["evidenceFingerprint"]
+    assert decision["executionAuthorized"] is False and decision["causalSuperiorityEstablished"] is False
+    assert composer.replan_due_objectives(db, org_id=ORG, now=NOW, settings=settings)["replanned"] == 0
+    assert composer.load_objective(db, ORG, OBJ)["plan"]["id"] == successor["id"]
+    close = datetime(2027,1,2,tzinfo=timezone.utc)
+    assert composer.replan_due_objectives(db, org_id=ORG, now=close, settings=settings)["replanned"] == 1
+    terminal = composer.load_objective(db, ORG, OBJ)["plan"]
+    verdict = terminal["estimated_impact"]["datedVerdict"]
+    assert verdict["verdict"] == "inconclusive" and verdict["contributionStatus"] == "missed"
+    assert verdict["target"] == 100 and verdict["currency"] == "USD"
+    assert verdict["evidenceFingerprint"] == outcome["evidenceFingerprint"]
+    assert verdict["evidence"]["evidenceRefs"] == [{"receiptId":receipt,"resultId":result["id"]}]
+    assert composer.replan_due_objectives(db, org_id=ORG, now=close, settings=settings)["replanned"] == 0
+    assert composer.load_objective(db, ORG, OBJ)["plan"]["id"] == terminal["id"]

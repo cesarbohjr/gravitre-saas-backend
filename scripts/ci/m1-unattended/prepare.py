@@ -257,6 +257,22 @@ if N_CONTROL:
 # instead of directly invoking the measurement job. Keep the original paired
 # uninterrupted control and all eight Case N predicates intact.
 s = change_once(s, '    summary = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=at)', """    scheduled = N_CONTROL and KILL_MID_WRITE
+    dated_variant = N_CONTROL and os.environ.get("S2_N_DATED") == "1"
+    lifecycle = None
+    def apply_source_event():
+        from m1_unattended_observe import apply_dated_update_lifecycle
+        if len(actioned)!=1 or (GATE.get("readback") or {}).get("pass") is not True:
+            raise RuntimeError("no original independently read-back action")
+        return apply_dated_update_lifecycle(svc, org=requester_org, objective=oid, run=run_id,
+            actioned=actioned[0], fixture_state=globals()["state"], anchor=last, earliest=at)
+    def dated_snapshot():
+        ledger = sorted(rows(),key=lambda r:r["id"])
+        runs = (svc.table("workflow_runs").select("id,status,environment_id")
+            .eq("org_id",requester_org).limit(501).execute().data or [])
+        if len(runs)>=501:
+            raise RuntimeError("fixture run inventory exceeded bound")
+        return {"rows":ledger,"credit":credit_objective_results(ledger,oid),
+            "writes":globals()["state"].snapshot()["writes"],"runs":sorted(runs,key=lambda r:r["id"])}
     if scheduled:
         import asyncio
         from m1_scheduler_tick import run_product_tick, verify_update_ticks
@@ -270,12 +286,20 @@ s = change_once(s, '    summary = measure_pending_play_results(svc, org_id=reque
         early_tick = tick(last + _td(hours=hours) - _td(minutes=5))
         early_rows = rows()
         early_plan = plan_state(svc, requester_org, oid)
+        if dated_variant:
+            lifecycle = apply_source_event()
+            at = lifecycle["due"]
         cursor = len(fixture_state.snapshot()["requests"])
         due_tick = tick(at)
         due_reads = fixture_state.snapshot()["requests"][cursor:]
         confirmed_plan = plan_state(svc, requester_org, oid)
         summary = due_tick["summary"]
+        if dated_variant:
+            dated_before = dated_snapshot()
     else:
+        if dated_variant:
+            lifecycle = apply_source_event()
+            at = lifecycle["due"]
         summary = measure_pending_play_results(svc, org_id=requester_org, settings=get_settings(), now=at)""")
 s = change_once(s, '    credit = credit_objective_results(after, oid)', """    credit = credit_objective_results(after, oid)
     if scheduled:
@@ -306,47 +330,66 @@ s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPEC
         except Exception:
             learning = {}
         # Keep supplemental later-plan and terminal observations separate from the
-        # registered original below-target oracle. No source record, receipt or
-        # objective is changed to induce a dated loss.
-        later_checks, later_error = {}, None
+        # registered original below-target oracle. Historical source facts stay
+        # unchanged; the separate dated arm declares its external lifecycle
+        # before the first measurement.
+        later_checks, later_error, dated_result = {}, None, {}
         try:
-            from app.services.objective_capability_composer import REPLAN_EVERY
-            from m1_unattended_observe import later_update_clocks, verify_later_update
-            def snapshot():
-                ledger = sorted(rows(), key=lambda r: r["id"])
-                runs = (svc.table("workflow_runs").select("id,status,environment_id")
-                    .eq("org_id", requester_org).limit(501).execute().data or [])
-                if len(runs) >= 501:
-                    raise RuntimeError("fixture run inventory exceeded bound")
-                return dict(rows=ledger, credit=credit_objective_results(ledger, oid),
-                    writes=fixture_state.snapshot()["writes"], runs=sorted(runs, key=lambda r: r["id"]))
-            later_clocks = later_update_clocks(confirmed_plan, again_at, REPLAN_EVERY)
-            before_later = snapshot()
-            later_learning = read_update_learning(svc, org=requester_org,
-                environment=before_plan["environment"], verified=decisions)
-            later_ticks, later_plans = [], []
-            for clock in later_clocks:
-                later_ticks.append(tick(clock))
-                later_plans.append(plan_state(svc, requester_org, oid))
-            later_checks = verify_later_update(original=before_plan, confirmed=confirmed_plan,
-                later=later_plans[0], replay=later_plans[1], terminal=later_plans[2], terminal_replay=later_plans[3],
-                ticks=later_ticks, learning_rows=later_learning,
-                final_learning_rows=read_update_learning(svc, org=requester_org,
-                    environment=before_plan["environment"], verified=decisions),
-                original_learning_exact=learning.get("one_scoped_shadow_per_eligible_verified_loss") is True
-                    and learning.get("learning_replay_identical") is True,
-                before=before_later, after=snapshot())
+            if dated_variant:
+                from m1_unattended_observe import verify_dated_update
+                successor = repeated_plan
+                replay_again = tick(again_at)
+                replayed = plan_state(svc, requester_org, oid)
+                terminal_tick = tick(lifecycle["close"])
+                terminal = plan_state(svc, requester_org, oid)
+                terminal_replay_tick = tick(lifecycle["close"])
+                terminal_replay = plan_state(svc, requester_org, oid)
+                dated_result = verify_dated_update(original=before_plan, confirmed=confirmed_plan,
+                    successor=successor, replay=replayed, terminal=terminal, terminal_replay=terminal_replay,
+                    lifecycle=lifecycle, decisions=decisions, actioned=actioned[0],
+                    ticks=[early_tick,due_tick,replay_tick,replay_again,terminal_tick,terminal_replay_tick],
+                    before=dated_before, after=dated_snapshot())
+            else:
+                from app.services.objective_capability_composer import REPLAN_EVERY
+                from m1_unattended_observe import later_update_clocks, verify_later_update
+                def snapshot():
+                    ledger = sorted(rows(), key=lambda r: r["id"])
+                    runs = (svc.table("workflow_runs").select("id,status,environment_id")
+                        .eq("org_id", requester_org).limit(501).execute().data or [])
+                    if len(runs) >= 501:
+                        raise RuntimeError("fixture run inventory exceeded bound")
+                    return dict(rows=ledger, credit=credit_objective_results(ledger, oid),
+                        writes=fixture_state.snapshot()["writes"], runs=sorted(runs, key=lambda r: r["id"]))
+                later_clocks = later_update_clocks(confirmed_plan, again_at, REPLAN_EVERY)
+                before_later = snapshot()
+                later_learning = read_update_learning(svc, org=requester_org,
+                    environment=before_plan["environment"], verified=decisions)
+                later_ticks, later_plans = [], []
+                for clock in later_clocks:
+                    later_ticks.append(tick(clock))
+                    later_plans.append(plan_state(svc, requester_org, oid))
+                later_checks = verify_later_update(original=before_plan, confirmed=confirmed_plan,
+                    later=later_plans[0], replay=later_plans[1], terminal=later_plans[2], terminal_replay=later_plans[3],
+                    ticks=later_ticks, learning_rows=later_learning,
+                    final_learning_rows=read_update_learning(svc, org=requester_org,
+                        environment=before_plan["environment"], verified=decisions),
+                    original_learning_exact=learning.get("one_scoped_shadow_per_eligible_verified_loss") is True
+                        and learning.get("learning_replay_identical") is True,
+                    before=before_later, after=snapshot())
         except Exception as exc:
             later_error = type(exc).__name__
         globals()["N_SCHEDULE"] = {"checks": scheduled_checks, "ticks_completed": [
             bool(t["loop_completed"] and t["measurement_completed_once"] and t["replan_completed_once"])
             for t in (early_tick, due_tick, replay_tick)], "learning": learning,
-            "later_plan": later_checks, "later_error": later_error, "learning_diagnostic": learning_diagnostic}
+            "later_plan": later_checks, "later_error": later_error, "learning_diagnostic": learning_diagnostic,
+            "dated_update": dated_result}
     return {
-        "case": CASE, "expected_credit": EXPECTED_CREDIT,""")
+        "case": CASE, "expected_credit": EXPECTED_CREDIT,
+        "dated_lifecycle_verified": bool(dated_variant and lifecycle and lifecycle["proved"]),""")
 s = change_once(s, '    "prompts": {"user_messages_after_objective": 0},', """    "prompts": {"user_messages_after_objective": 0},
         **({"original_update_schedule": globals()["N_SCHEDULE"]} if globals().get("N_SCHEDULE") else {}),
-        **({"ticks": globals()["TICKS"]} if globals().get("TICKS") else {}),""")
+        **({"ticks": globals()["TICKS"]} if globals().get("TICKS") else {}),
+        **(globals().get("N_DATED_ORACLE") or {}),""")
 s = change_once(s, 'nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)', """if N_CONTROL and KILL_MID_WRITE:
     proof = globals().get("N_SCHEDULE") or {}
     measured_by_scheduler = bool(proof.get("checks") and all(proof["checks"].values()) and CREDIT.get("case_met")
@@ -358,6 +401,27 @@ s = change_once(s, 'nxt = next((s for s in auto_acceptance.STEPS if steps[s]["st
     _mark("G3-6_tick_or_event_triggers_measurement", measured_by_scheduler,
           "actual promotion scheduler observed original failure and replay" if measured_by_scheduler
           else "original scheduler measurement predicates not all satisfied")
+    if os.environ.get("S2_N_DATED") == "1":
+        verified = proof.get("dated_update") or {}
+        checks = verified.get("checks") or {}
+        replan_keys = ("declared_external_reopen_and_loss", "same_original_receipt_and_dated_primary_loss",
+            "settled_exact_approved_target", "scope_and_target_frozen", "actual_scheduler_ticks",
+            "verified_below_target_successor", "persisted_changed_supporting_approach",
+            "below_target_replay_no_duplicate_revision", "no_extra_writes_decisions_credit_or_dispatch")
+        g7 = measured_by_scheduler and all(checks.get(k) is True for k in replan_keys)
+        g8 = g7 and all(checks.get(k) is True for k in ("evidence_backed_terminal_verdict",
+            "terminal_replay_no_duplicate_revision")) and bool(verified.get("evidence_ids"))
+        _mark("G3-7_below_target_triggers_replan", g7,
+            "verified dated source loss triggered a persisted changed recommendation" if g7 else "dated adaptation not fully observed")
+        _mark("G3-8_success_verdict_recorded", g8,
+            "evidence-backed terminal verdict and replay" if g8 else "terminal verdict not fully observed")
+        if g7:
+            TICKS.append({"kind":"schedule","drove":"replan","outcome":"dated verified shortfall, changed persisted approach"})
+        if g8:
+            TICKS.append({"kind":"schedule","drove":"verdict","outcome":"window closed; receipted contribution missed; inconclusive total"})
+        N_DATED_ORACLE = {"replan":{"recorded":g7,"after_below_target":g7,"approach_changed":g7},
+            "verdict":{"recorded":g8,"value":"inconclusive" if g8 else None,"against_target":g8,
+                "evidence_ids":verified.get("evidence_ids") if g8 else []}}
 nxt = next((s for s in auto_acceptance.STEPS if steps[s]["status"] != "done"), None)""")
 s = change_once(s, 'RESTART: dict = {}\nif KILL_MID_WRITE:', """RESTART: dict = {}
 if N_CONTROL and not KILL_MID_WRITE:

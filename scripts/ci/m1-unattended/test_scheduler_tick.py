@@ -7,7 +7,7 @@ import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 from scheduler_tick import run_product_tick, verify_update_ticks
-from observe import later_update_clocks, verify_later_update, LATER_UPDATE_KEYS
+from observe import later_update_clocks, verify_later_update, LATER_UPDATE_KEYS, verify_dated_update, DATED_UPDATE_KEYS
 
 
 def evidence():
@@ -93,6 +93,51 @@ class TickTests(unittest.TestCase):
             altered = copy.deepcopy(args); edit(altered)
             self.assertFalse(all(verify_later_update(**altered).values()))
 
+    def test_dated_update_requires_actual_receipt_evidence_and_changed_approach(self):
+        fp = "a"*64
+        target = {"value":100,"currency":"USD","window":{"kind":"dated","timezone":"UTC","start":"2027-01-01","end":"2027-01-31"}}
+        receipt = {"receiptId":"receipt","runId":"run"}
+        source = {"record_id":"9001000","environment":"staging"}
+        original = dict(id="old",org="tenant",environment="workspace",approach=[("forecast-hygiene","ready",None,{},None)])
+        contract = dict(environmentId="workspace",metricKey="won_revenue",target=target,targetConfirmation=dict(
+            parentRevisionId="old",revisionId="confirmed",runId="run",originVerifiedResultId="decision",executionAuthorized=False))
+        confirmed = dict(original,id="confirmed",contract=contract,reason="confirmed_in_run_research_target")
+        ref = {"receiptId":"receipt","resultId":"decision"}
+        pace = dict(status="behind",basis="receipted_objective_contribution",environmentId="workspace",metricKey="won_revenue",
+            target=100,currency="USD",windowStart="2027-01-01",windowEnd="2027-01-31",
+            measured=0,expected=10,evidenceFingerprint=fp,evidenceRefs=[ref])
+        successor = dict(confirmed,id="successor",reason="below_target",signal="dated:behind:"+fp,dated_progress=pace,
+            approach=[("forecast-hygiene","ready",None,{},{"disposition":"defer_failed_supporting_approach"})],
+            shortfall_review=dict(evidenceFingerprint=fp,executionAuthorized=False,causalSuperiorityEstablished=False,
+                supportingReview=dict(deferredPlayKeys=["forecast-hygiene"],alternativePlayKeys=["other"])))
+        terminal = dict(successor,id="terminal",reason="dated_outcome_verdict",verdict=dict(verdict="inconclusive",
+            contributionStatus="missed",scope="receipted_objective_contribution",window=target["window"],target=100,
+            currency="USD",evidenceFingerprint=fp,evidence=dict(pace,status="missed")))
+        decision = dict(id="decision",metadata=dict(metric_key="won_revenue",play_key="forecast-hygiene",
+            governed_receipt=receipt,verification_state="VERIFIED FAILURE",source_of_record_verified=True,
+            counted_in_total=False,currency="USD",business_effective_date="2027-01-01",measurement_source=source))
+        tick = dict(loop_completed=True,measurement_completed_once=True,replan_completed_once=True)
+        boundary = dict(writes=[1],rows=[1],runs=[1],credit={"creditedReceipts":0})
+        args = dict(original=original,confirmed=confirmed,successor=successor,replay=copy.deepcopy(successor),
+            terminal=terminal,terminal_replay=copy.deepcopy(terminal),lifecycle=dict(proved=True,receipt=receipt,
+            source=source,day="2027-01-01",target=target),decisions=[decision],actioned={"metadata":{"governed_receipt":receipt}},
+            ticks=[tick]*6,before=boundary,after=copy.deepcopy(boundary))
+        result=verify_dated_update(**args)
+        self.assertEqual(set(result["checks"]),set(DATED_UPDATE_KEYS))
+        self.assertTrue(all(result["checks"].values()),result)
+        for edit in (
+            lambda a:a["lifecycle"].update(proved=False),
+            lambda a:a["decisions"][0]["metadata"].update(business_effective_date="2026-10-01"),
+            lambda a:a["successor"].update(approach=a["confirmed"]["approach"]),
+            lambda a:a["successor"]["shortfall_review"].update(executionAuthorized=True),
+            lambda a:a["successor"]["dated_progress"].update(evidenceRefs=[]),
+            lambda a:a["terminal"]["verdict"].update(evidenceFingerprint=None),
+            lambda a:a["terminal"]["verdict"].update(verdict="failed"),
+            lambda a:a["after"]["runs"].append(2),
+        ):
+            changed=copy.deepcopy(args);edit(changed)
+            self.assertFalse(all(verify_dated_update(**changed)["checks"].values()))
+    
     def test_shared_carrier_observes_underlying_calls_and_rejects_wrong_org(self):
         settings, client = object(), object()
         clock = datetime.now(timezone.utc)

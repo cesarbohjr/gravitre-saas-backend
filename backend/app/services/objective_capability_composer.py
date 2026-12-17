@@ -1029,6 +1029,7 @@ def strategy_comparison(plan: dict[str, Any]) -> dict[str, Any]:
                               else "insufficient" if evidence else "unavailable"),
             "decidedSamples": count if type(count) is int and count >= 0 else None,
             "observedWinRate": float(rate) if qualified else None,
+            **({"shortfallReview": step["shortfallReview"]} if isinstance(step.get("shortfallReview"), dict) else {}),
         }
         if qualified:
             # Wilson interval describes uncertainty in the historical proportion;
@@ -1868,11 +1869,13 @@ def _holds_confirmed_inputs(plan: Any) -> bool:
 
 
 def _apply_dated_shortfall_review(plan: dict[str, Any], outcome: dict[str, Any]) -> bool:
-    """Defer a failed-only primary approach behind a ready, unfailed alternative.
+    """Adapt recommendations only from exact, verified failed-only approaches.
 
-    This is a planning review, not a learned win-rate ranking or new authority.
-    A pace gap alone does not identify a failed strategy; preserve the order
-    when no qualifying alternative exists or the strategy cohort is qualified.
+    Keep the established ready-primary ordering rule. A supporting Play may
+    also have a verified primary-metric loss from its governed receipt.
+    Explicitly defer that attempted supporting approach and recommend ready
+    unaffected alternatives for review, without pretending that supporting
+    actions are primary, altering readiness, or authorizing another run.
     """
     from app.services.strategy_performance_ledger import MIN_SAMPLES_FOR_UCB
 
@@ -1883,31 +1886,62 @@ def _apply_dated_shortfall_review(plan: dict[str, Any], outcome: dict[str, Any])
             or _has_rankable_evidence(plan)):
         return False
     steps = plan.get("steps") or []
-    # Do not override stale, previously qualified strategic evidence either.
     if any(type((s.get("strategyEvidence") or {}).get("decidedSamples")) is int
            and s["strategyEvidence"]["decidedSamples"] >= MIN_SAMPLES_FOR_UCB for s in steps):
         return False
+    fingerprint = outcome.get("evidenceFingerprint")
+    if not isinstance(fingerprint, str) or len(fingerprint) != 64 or any(c not in "0123456789abcdef" for c in fingerprint):
+        return False
     failed_only = set(failed) - set(successful)
-    slots = [i for i, step in enumerate(steps)
-             if step.get("status") == "ready" and step.get("movesPrimary") is True]
-    eligible = [steps[i] for i in slots]
-    alternatives = [step for step in eligible if step["playKey"] not in failed]
-    deferred = [step for step in eligible if step["playKey"] in failed_only]
-    if not alternatives or not deferred:
+    primary_slots = [i for i, step in enumerate(steps)
+                     if step.get("status") == "ready" and step.get("movesPrimary") is True]
+    primary = [steps[i] for i in primary_slots]
+    primary_alts = [step for step in primary if step["playKey"] not in failed]
+    primary_deferred = [step for step in primary if step["playKey"] in failed_only]
+    deferred_keys, alternative_keys = [], []
+    if primary_alts and primary_deferred:
+        ordered = [step for step in primary if step["playKey"] not in failed_only] + primary_deferred
+        if [step["playKey"] for step in ordered] != [step["playKey"] for step in primary]:
+            for i, step in zip(primary_slots, ordered):
+                steps[i] = step
+            deferred_keys.extend(step["playKey"] for step in primary_deferred)
+            alternative_keys.extend(step["playKey"] for step in primary_alts)
+    supporting_slots = [i for i, step in enumerate(steps)
+                        if step.get("status") == "ready" and step.get("movesPrimary") is False]
+    supporting = [steps[i] for i in supporting_slots]
+    supporting_deferred = [step for step in supporting if step["playKey"] in failed_only]
+    supporting_alts = [step for step in supporting if step["playKey"] not in failed]
+    # Prefer a ready primary alternative, but do not change its readiness or
+    # imply that the observed supporting loss proves an alternative's win.
+    review_alts = primary_alts or supporting_alts
+    supporting_review = None
+    if supporting_deferred and review_alts:
+        for step in supporting_deferred:
+            step["shortfallReview"] = {"disposition": "defer_failed_supporting_approach",
+                                      "evidenceFingerprint": fingerprint, "executionAuthorized": False}
+        for step in review_alts:
+            step["shortfallReview"] = {"disposition": "review_unfailed_alternative",
+                                      "evidenceFingerprint": fingerprint, "executionAuthorized": False}
+        if supporting_alts:
+            ordered = [step for step in supporting if step["playKey"] not in failed_only] + supporting_deferred
+            for i, step in zip(supporting_slots, ordered):
+                steps[i] = step
+        supporting_review = {
+            "deferredPlayKeys": [step["playKey"] for step in supporting_deferred],
+            "alternativePlayKeys": [step["playKey"] for step in review_alts],
+            "basis": "receipted_primary_metric_loss_from_supporting_approach",
+        }
+        deferred_keys.extend(supporting_review["deferredPlayKeys"])
+        alternative_keys.extend(supporting_review["alternativePlayKeys"])
+    if not deferred_keys:
         return False
-    # Stable partition within ready primary slots only. Mixed-success
-    # approaches are not deferred, and no unavailable step is promoted.
-    ordered = [step for step in eligible if step["playKey"] not in failed_only] + deferred
-    if [step["playKey"] for step in ordered] == [step["playKey"] for step in eligible]:
-        return False
-    for i, step in zip(slots, ordered):
-        steps[i] = step
     plan["shortfallAdaptation"] = {
         "policy": "verified_failed_only_approach_review",
-        "evidenceFingerprint": outcome["evidenceFingerprint"],
-        "deferredPlayKeys": [step["playKey"] for step in deferred],
-        "alternativePlayKeys": [step["playKey"] for step in alternatives],
+        "evidenceFingerprint": fingerprint,
+        "deferredPlayKeys": list(dict.fromkeys(deferred_keys)),
+        "alternativePlayKeys": list(dict.fromkeys(alternative_keys)),
         "executionAuthorized": False, "causalSuperiorityEstablished": False,
+        **({"supportingReview": supporting_review} if supporting_review else {}),
     }
     return True
 
@@ -2058,7 +2092,7 @@ def replan_objective(
     before_steps = {s["playKey"]: s for s in previous}
     after_steps = {s["playKey"]: s for s in new_steps}
     for key in sorted(set(before_steps) & set(after_steps)):
-        for field in ("capabilityActions", "status", "approvals"):
+        for field in ("capabilityActions", "status", "approvals", "shortfallReview"):
             if before_steps[key].get(field) != after_steps[key].get(field):
                 changes.append({"playKey": key, "change": field,
                                 "before": before_steps[key].get(field), "after": after_steps[key].get(field)})

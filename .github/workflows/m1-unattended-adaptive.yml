@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [approve, crash, reject, update-approve, update-recover]
+        arm: [approve, crash, reject, update-approve, update-recover, update-dated]
     env:
       UNATTENDED_ARM: ${{ matrix.arm }}
       M1_CANDIDATE: ${{ github.sha }}
