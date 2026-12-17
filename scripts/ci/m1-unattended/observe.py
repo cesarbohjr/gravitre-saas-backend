@@ -531,6 +531,7 @@ def observe_update_learning(client, *, org, objective, run, original, early, con
     replay_learning = read_update_learning(client, org=org, environment=workspace, verified=verified)
     actual = {}
     candidate_ids = set()
+    primary_candidate_ids = set()
     exact = bool(expected and receipt.get("receiptId") and workspace)
     for row in replay_learning:
         meta = row.get("metadata") or {}
@@ -555,6 +556,8 @@ def observe_update_learning(client, *, org, objective, run, original, early, con
             exact = False
         if isinstance(candidate_id, str) and candidate_id:
             candidate_ids.add(candidate_id)
+            if decision.get("metric_key") == (original.get("contract") or {}).get("metricKey"):
+                primary_candidate_ids.add(candidate_id)
     exact = exact and set(actual) == set(expected) and len(candidate_ids) == len(expected)
     contract = confirmed.get("contract") or {}
     confirmation = contract.get("targetConfirmation") or {}
@@ -576,9 +579,10 @@ def observe_update_learning(client, *, org, objective, run, original, early, con
     return {
         "one_scoped_shadow_per_eligible_verified_loss": exact,
         "learning_replay_identical": bool(replay_learning) and due_learning == replay_learning,
-        "later_saved_plan_references_candidate": bool(exact and candidate_ids
-            and not (candidate_ids & set(original.get("candidates") or []))
-            and candidate_ids <= later and confirmed.get("id") != original.get("id")),
+        "later_saved_plan_references_candidate": bool(exact and primary_candidate_ids
+            and not (primary_candidate_ids & set(original.get("candidates") or []))
+            and primary_candidate_ids <= later and not (candidate_ids - primary_candidate_ids).intersection(later)
+            and confirmed.get("id") != original.get("id")),
         "target_confirmation_settled_once": settled,
         "historic_loss_precedes_approved_action": historical,
         "no_historical_loss_as_dated_shortfall": historical and confirmed.get("reason") != "below_target"
@@ -625,9 +629,16 @@ def verify_later_update(*, original, confirmed, later, replay, terminal, termina
         confirmed["environment"] == contract.get("environmentId") and all(
             p.get("org") == confirmed["org"] and p.get("environment") == confirmed["environment"]
             and p.get("contract") == contract for p in (later, replay, terminal, terminal_replay)))
-    ids = {((r.get("metadata") or {}).get("learning_candidate") or {}).get("id")
-           for r in learning_rows}
-    ids.discard(None)
+    # The product ranks a single exact objective metric segment. Require
+    # delivery/replay for every eligible loss, but never demand or permit
+    # supporting-metric candidate IDs in the primary metric's selection.
+    primary = contract.get("metricKey")
+    ids, other_ids = set(), set()
+    for row in learning_rows:
+        meta = row.get("metadata") or {}
+        candidate = (meta.get("learning_candidate") or {}).get("id")
+        if isinstance(candidate, str) and candidate:
+            (ids if meta.get("metric_key") == primary else other_ids).add(candidate)
     selected = set((later.get("strategy") or {}).get("learningCandidateIds") or [])
     revision = confirmed.get("revision")
     new_revision = bool(scoped and confirmed.get("id") and later.get("id") and
@@ -640,9 +651,10 @@ def verify_later_update(*, original, confirmed, later, replay, terminal, termina
             for t in ticks),
         "same_confirmed_contract_and_workspace": scoped,
         "fresh_scheduled_revision": new_revision,
-        "exact_learning_candidates_in_new_plan": bool(new_revision and original_learning_exact and ids
+        "exact_learning_candidates_in_new_plan": bool(new_revision and original_learning_exact and primary and ids
             and not ids.intersection(original.get("candidates") or [])
             and ids <= set(later.get("candidates") or []) and ids <= selected
+            and not other_ids.intersection(selected | set(later.get("candidates") or []))
             and not ids.intersection(later.get("stale_candidates") or [])
             and (later.get("strategy") or {}).get("source") == "strategy_performance_ledger"),
         "later_revision_replay_identical": bool(new_revision and later == replay),

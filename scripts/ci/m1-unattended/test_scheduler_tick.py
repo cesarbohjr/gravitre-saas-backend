@@ -59,7 +59,7 @@ class TickTests(unittest.TestCase):
 
     def test_later_plan_requires_fresh_scoped_candidates_and_honest_verdict(self):
         target = dict(value=100, currency="USD", window={"start":"2026-12-01", "end":"2026-12-31"})
-        contract = dict(environmentId="workspace", target=target)
+        contract = dict(environmentId="workspace", target=target, metricKey="won_revenue")
         original = dict(id="zero", candidates=[])
         confirmed = dict(id="one", revision=2, org="tenant", environment="workspace", contract=contract)
         later = dict(confirmed, id="two", revision=3, reason="scheduled", candidates=["shadow"],
@@ -68,7 +68,8 @@ class TickTests(unittest.TestCase):
             identity="terminal", verdict="inconclusive", scope="receipted_objective_contribution",
             evidenceFingerprint=None, target=target["value"], currency=target["currency"], window=target["window"]))
         snapshot = dict(writes=[1], rows=[2], credit={"creditedReceipts":0}, runs=[3])
-        learning = [{"metadata":{"learning_candidate":{"id":"shadow"}}}]
+        learning = [{"metadata":{"metric_key":"won_revenue","learning_candidate":{"id":"shadow"}}},
+                    {"metadata":{"metric_key":"deals_won","learning_candidate":{"id":"support"}}}]
         tick = dict(loop_completed=True, measurement_completed_once=True, replan_completed_once=True)
         args = dict(original=original, confirmed=confirmed, later=later, replay=copy.deepcopy(later),
             terminal=terminal, terminal_replay=copy.deepcopy(terminal), ticks=[tick]*4,
@@ -80,6 +81,7 @@ class TickTests(unittest.TestCase):
         for edit in (
             lambda a: a["later"].update(id="one"),
             lambda a: a["later"].update(stale_candidates=["shadow"]),
+            lambda a: a["later"]["strategy"]["learningCandidateIds"].append("support"),
             lambda a: a["later"].update(strategy={"source":"other", "learningCandidateIds":["shadow"]}),
             lambda a: a["terminal"]["verdict"].update(evidenceFingerprint="fabricated"),
             lambda a: a["terminal"]["verdict"].update(contributionStatus="missed"),
