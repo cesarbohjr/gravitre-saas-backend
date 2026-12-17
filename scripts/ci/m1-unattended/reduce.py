@@ -31,6 +31,36 @@ if not isinstance(m,dict):
 a=m.get("adaptation") or {}
 def booleans(value,keys):
     return {k:value.get(k) is True for k in keys}
+def reduce_learning_diagnostic(value):
+    """Allowlisted counts/flags only; never export candidate, receipt or record data."""
+    if not isinstance(value, dict):
+        return {}
+    def count(v):
+        return v if type(v) is int and 0 <= v <= 500 else None
+    flags = ("decision_ids_exact", "current_scope_configured", "cached_ledger_scope_configured")
+    fields = {"expected", "observed", "unique_shadow_ids"}
+    result = {k:count(value.get(k)) for k in fields}
+    result.update({k:value.get(k) is True for k in flags})
+    allowed_metrics = {"won_revenue", "deals_won", "opportunities_created", "qualified_pipeline_value", "other"}
+    allowed_checks = {"expected_result", "org", "loss_polarity", "strategy", "segment", "metric", "objective",
+        "play", "workspace", "environment", "original_revision", "approved_receipt", "candidate_id",
+        "candidate_policy", "candidate_shadow"}
+    source = value.get("by_metric")
+    result["by_metric"] = {}
+    due = value.get("due_ledger_scope")
+    if isinstance(due,dict):
+        result["due_ledger_scope"] = {phase:booleans(due[phase], ("ledger_present", "ledger_scope_matches"))
+            for phase in ("before","after") if isinstance(due.get(phase),dict)}
+    if isinstance(source, dict):
+        for k in allowed_metrics:
+            item = source.get(k)
+            if isinstance(item, dict):
+                failed = item.get("failed_checks")
+                result["by_metric"][k] = {"expected":count(item.get("expected")), "observed":count(item.get("observed")),
+                    "failed_checks":sorted({x for x in failed if isinstance(x,str) and x in allowed_checks})
+                        if isinstance(failed,list) else []}
+    return result
+
 recovery=booleans(r.get("checks") or {},(
  "same_workspace_run","one_original_complete_receipt","write_step_once","post_write_steps_completed",
  "no_step_reexecution","engine_finalized","separate_approver","initial_sequence","submitter_refused",
@@ -332,6 +362,7 @@ if case_id == "N":
         **({"update_recovery_pass": passed, "recovery_checks": recovery_checks,
             "original_update_scheduler_pass": scheduled_pass, "scheduler_checks": scheduler_checks,
             "original_update_learning_observation": learning_observation,
+            "original_update_learning_diagnostic": reduce_learning_diagnostic(schedule.get("learning_diagnostic")),
             "original_update_later_plan_checks": later_plan,
             "original_update_later_plan_observed": scheduled_pass and all(later_plan.values()),
             "original_update_later_plan_error": later_error if later_error in {"RuntimeError", "ValueError", "KeyError",

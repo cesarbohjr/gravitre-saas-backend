@@ -21,7 +21,20 @@ async def run_product_tick(*, client, org_id, clock, settings):
 
     if not org_id or clock.utcoffset() is None:
         raise ValueError("A bound fixture org and aware due clock are required")
-    sleeps, measured, replanned = [], [], []
+    sleeps, measured, replanned, learning_scope = [], [], [], []
+    def ledger_scope():
+        # Observe the actual singleton before delivery, without constructing it
+        # or modifying settings. A cached old profile is not proof of scope.
+        ledger = getattr(ranking, "_ledger", None)
+        profile = getattr(ledger, "settings", None)
+        configured = getattr(settings, "objective_verified_reuse_qualification_environment_id", None)
+        return {
+            "ledger_present": ledger is not None,
+            "ledger_scope_matches": bool(profile and configured
+                and getattr(profile, "objective_verified_reuse_qualification_enabled", False)
+                and getattr(profile, "objective_verified_reuse_qualification_org_id", None) == org_id
+                and getattr(profile, "objective_verified_reuse_qualification_environment_id", None) == configured),
+        }
     real_measure, real_replan = measurement.measure_pending_play_results, composer.replan_due_objectives
 
     class TickDone(Exception):
@@ -40,7 +53,9 @@ async def run_product_tick(*, client, org_id, clock, settings):
     def observe_measure(*args, **kwargs):
         if args != (client,) or kwargs.get("org_id") != org_id or kwargs.get("settings") is not settings:
             raise AssertionError("measurement escaped the signed-in scope")
+        before_scope = ledger_scope()
         value = real_measure(*args, **kwargs)
+        learning_scope.append({"before": before_scope, "after": ledger_scope()})
         measured.append(value)
         return value
 
@@ -78,6 +93,7 @@ async def run_product_tick(*, client, org_id, clock, settings):
             and not any(delivery.get(k) for k in ("errors", "pending")),
         "replan_completed_once": len(replanned) == 1 and isinstance(replanned[0], dict),
         "summary": summary,
+        "learning_scope": learning_scope[0] if len(learning_scope)==1 else {},
         "replan": replanned[0] if len(replanned) == 1 and isinstance(replanned[0], dict) else {},
     }
 

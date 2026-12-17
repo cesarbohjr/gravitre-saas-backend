@@ -298,10 +298,11 @@ s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPEC
             due_decisions=decisions, repeated_decisions=decisions_again, due_credit=credit, repeated_credit=credit_again,
             approved_sources=approved, independent_reads=due_reads,
             before_writes=boundary["writes"], after_writes=fixture_state.snapshot()["writes"])
+        learning_diagnostic = {"due_ledger_scope": due_tick.get("learning_scope") or {}}
         try:
             learning = observe_update_learning(svc, org=requester_org, objective=oid, run=run_id,
                 original=before_plan, early=early_plan, confirmed=confirmed_plan, repeated=repeated_plan,
-                verified=decisions, actioned=actioned[0], settings=scheduler_settings, decision_at=again_at, due_learning=due_learning)
+                verified=decisions, actioned=actioned[0], settings=scheduler_settings, decision_at=again_at, due_learning=due_learning, diagnostic=learning_diagnostic)
         except Exception:
             learning = {}
         # Keep supplemental later-plan and terminal observations separate from the
@@ -340,7 +341,7 @@ s = change_once(s, '    return {\n        "case": CASE, "expected_credit": EXPEC
         globals()["N_SCHEDULE"] = {"checks": scheduled_checks, "ticks_completed": [
             bool(t["loop_completed"] and t["measurement_completed_once"] and t["replan_completed_once"])
             for t in (early_tick, due_tick, replay_tick)], "learning": learning,
-            "later_plan": later_checks, "later_error": later_error}
+            "later_plan": later_checks, "later_error": later_error, "learning_diagnostic": learning_diagnostic}
     return {
         "case": CASE, "expected_credit": EXPECTED_CREDIT,""")
 s = change_once(s, '    "prompts": {"user_messages_after_objective": 0},', """    "prompts": {"user_messages_after_objective": 0},

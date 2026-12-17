@@ -112,6 +112,23 @@ class UpdateControlTests(unittest.TestCase):
         self.assertFalse(result["m1_certified"])
         self.assertNotIn("9001000", json.dumps(result))
 
+    def test_learning_diagnostic_exports_only_bounded_categories(self):
+        def change(_control, recovered):
+            recovered["original_update_schedule"]["learning_diagnostic"] = {
+                "expected":3, "observed":2, "unique_shadow_ids":1,
+                "decision_ids_exact":False, "current_scope_configured":True, "cached_ledger_scope_configured":False,
+                "private_receipt":"never-export-me",
+                "by_metric":{"won_revenue":{"expected":1,"observed":1,
+                    "failed_checks":["candidate_id","private-secret"]},
+                    "private-metric":{"expected":1,"observed":1,"failed_checks":["org"]}}}
+        code, result = self.run_recovery(change)
+        self.assertEqual(code, 0)
+        diagnosis = result["original_update_learning_diagnostic"]
+        self.assertEqual(diagnosis["by_metric"], {"won_revenue":{"expected":1,"observed":1,"failed_checks":["candidate_id"]}})
+        self.assertFalse(diagnosis["cached_ledger_scope_configured"])
+        self.assertTrue(diagnosis["current_scope_configured"])
+        self.assertNotIn("private", json.dumps(diagnosis))
+
     def test_scheduler_measurement_cannot_inherit_direct_job_pass(self):
         for change in (
             lambda c, r: r.pop("original_update_schedule"),

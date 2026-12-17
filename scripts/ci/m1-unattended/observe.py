@@ -508,7 +508,7 @@ def read_update_learning(client, *, org, environment, verified):
 
 
 def observe_update_learning(client, *, org, objective, run, original, early, confirmed,
-                            repeated, verified, actioned, settings, decision_at, due_learning):
+                            repeated, verified, actioned, settings, decision_at, due_learning, diagnostic=None):
     """Keep original historic UPDATE evidence separate from a new dated loss.
 
     Inspect actual delivery and persisted plan state; never manufacture a source
@@ -533,6 +533,15 @@ def observe_update_learning(client, *, org, objective, run, original, early, con
     candidate_ids = set()
     primary_candidate_ids = set()
     exact = bool(expected and receipt.get("receiptId") and workspace)
+    checks_by_metric = {}
+    metrics = {"won_revenue", "deals_won", "opportunities_created", "qualified_pipeline_value"}
+    def metric_label(meta):
+        key = meta.get("metric_key")
+        return key if key in metrics else "other"
+    def bucket(meta):
+        return checks_by_metric.setdefault(metric_label(meta), {"expected":0,"observed":0,"failed_checks":[]})
+    for meta in expected.values():
+        bucket(meta)["expected"] += 1
     for row in replay_learning:
         meta = row.get("metadata") or {}
         rid = str(meta.get("verified_result_id"))
@@ -542,23 +551,46 @@ def observe_update_learning(client, *, org, objective, run, original, early, con
             exact = False
         actual[rid] = row
         candidate_id = candidate.get("id")
-        if not (decision and row.get("org_id") == org and row.get("outcome_polarity") == "loss"
-                and row.get("strategy_key") == play_strategy_key(decision.get("play_key"))
-                and row.get("segment_key") == objective_segment_key(decision.get("metric_key"))
-                and meta.get("metric_key") == decision.get("metric_key")
-                and meta.get("objective_id") == objective and meta.get("play_key") == decision.get("play_key")
-                and meta.get("measurement_environment_id") == workspace
-                and meta.get("measurement_environment") == "staging"
-                and meta.get("plan_revision_id") == original.get("id")
-                and meta.get("governed_receipt_id") == receipt.get("receiptId")
-                and isinstance(candidate_id, str) and candidate_id
-                and candidate.get("policy") == "verified-play-ranking/v1" and candidate.get("state") == "shadow"):
+        row_checks = {
+            "expected_result": bool(decision),
+            "org": row.get("org_id") == org,
+            "loss_polarity": row.get("outcome_polarity") == "loss",
+            "strategy": row.get("strategy_key") == play_strategy_key(decision.get("play_key")),
+            "segment": row.get("segment_key") == objective_segment_key(decision.get("metric_key")),
+            "metric": meta.get("metric_key") == decision.get("metric_key"),
+            "objective": meta.get("objective_id") == objective,
+            "play": meta.get("play_key") == decision.get("play_key"),
+            "workspace": meta.get("measurement_environment_id") == workspace,
+            "environment": meta.get("measurement_environment") == "staging",
+            "original_revision": meta.get("plan_revision_id") == original.get("id"),
+            "approved_receipt": meta.get("governed_receipt_id") == receipt.get("receiptId"),
+            "candidate_id": isinstance(candidate_id, str) and bool(candidate_id),
+            "candidate_policy": candidate.get("policy") == "verified-play-ranking/v1",
+            "candidate_shadow": candidate.get("state") == "shadow",
+        }
+        info = bucket(decision or meta)
+        info["observed"] += 1
+        info["failed_checks"] = sorted(set(info["failed_checks"]) | {key for key, ok in row_checks.items() if not ok})
+        if not all(row_checks.values()):
             exact = False
         if isinstance(candidate_id, str) and candidate_id:
             candidate_ids.add(candidate_id)
             if decision.get("metric_key") == (original.get("contract") or {}).get("metricKey"):
                 primary_candidate_ids.add(candidate_id)
     exact = exact and set(actual) == set(expected) and len(candidate_ids) == len(expected)
+    if isinstance(diagnostic, dict):
+        def configured(profile):
+            return bool(getattr(profile, "objective_verified_reuse_qualification_enabled", False)
+                and getattr(profile, "objective_verified_reuse_qualification_org_id", None) == org
+                and getattr(profile, "objective_verified_reuse_qualification_environment_id", None) == workspace)
+        try:
+            from app.services.strategy_performance_ledger import get_strategy_performance_ledger
+            cached_configured = configured(get_strategy_performance_ledger().settings)
+        except Exception:
+            cached_configured = False
+        diagnostic.update(expected=len(expected), observed=len(replay_learning), unique_shadow_ids=len(candidate_ids),
+            decision_ids_exact=set(actual)==set(expected), current_scope_configured=configured(settings),
+            cached_ledger_scope_configured=cached_configured, by_metric=checks_by_metric)
     contract = confirmed.get("contract") or {}
     confirmation = contract.get("targetConfirmation") or {}
     target = contract.get("target") or {}
