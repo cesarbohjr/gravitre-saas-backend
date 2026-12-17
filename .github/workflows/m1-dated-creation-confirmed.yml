@@ -19,10 +19,10 @@ jobs:
         arm: [approve]
     env:
       UNATTENDED_ARM: ${{ matrix.arm }}
-      M1_CANDIDATE: 8ec1c8906788c3ea1118f403f9f5e9d8ecb27ce3
-      M1_TREE: a3ef9248544e5e159ef5ed2bd72c512d252aa6e0
+      M1_CANDIDATE: 2a4fc0ee642babbe382dcc322e98b6739a40c777
+      M1_TREE: 593e8d5f5535878ca7022416bd1f64c5722f5d4e
       S2_FIXTURE: 8048b76ad5fca2fb20a947794065469d0c4b210f
-      S2_BOOTSTRAP: 8ec1c8906788c3ea1118f403f9f5e9d8ecb27ce3
+      S2_BOOTSTRAP: 2a4fc0ee642babbe382dcc322e98b6739a40c777
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
