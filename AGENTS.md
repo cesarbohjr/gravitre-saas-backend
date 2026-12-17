@@ -4,6 +4,15 @@ Repository layout: Next.js app in `apps/web`, FastAPI backend in `backend`, prod
 
 Engineering standards and audit evidence rules live in `docs/ENGINEERING_STANDARDS.md` and `.cursor/rules/`.
 
+## Engineering continuity and M1 consolidation (mandatory)
+
+- `development` is the authoritative engineering integration branch for Core, Nexus, Frontend, Voice, Integration, autonomous expansion and financial expansion. At the start of every new agent session, inspect its current HEAD, the controlling Master Plan and acceptance checklist, and the existing work/evidence before changing code.
+- Do not create a new branch merely because a chat or agent session restarted. Work against `development` for routine engineering. If isolation is technically required, document the reason, source SHA, reconciliation target, and cleanup criterion; do not leave an orphaned parallel implementation.
+- For M1 reconciliation, inventory all existing M1 branches and unique changes. Account for application code, migrations, security and workspace boundaries, tests, run artifacts, and financial/autonomous expansion. Preserve unique changes or record a verified superseding implementation before retiring a branch. Do not blindly merge divergent histories or delete regression tests by accident.
+- Use logical Core, Nexus, Frontend, Voice, and Integration ownership lanes within the same codebase, not separate permanent branches. Reuse shared execution, approval, learning, monetary-evidence and workspace contracts instead of duplicating them.
+- Do not claim M1 certified until Freshservice, CRM, the original sales goal, AUTO-1–6, code health, historical audit and independent reviewer sign-off are evidenced against the same pinned integrated commit. Record exact commit SHA, test results, outstanding blockers, and next actions in version-controlled delivery notes.
+- Do not delete M1 branches until all unique work and audit evidence are preserved and the consolidated `development` implementation has passed required checks. Do not deploy to production or apply production migrations without separately required authorization.
+
 ## Cloud Agent — after Automate releases
 
 Use this when a change ships (or is about to ship) **Plays**, **Workflows**, or **Schedules** under `apps/web/app/(app)/plays`, `workflows`, or `schedules`, or backend routes/services that feed those pages (`/api/plays`, workflow fleet list, schedules aggregation).
