@@ -78,3 +78,52 @@ class ReducerTests(unittest.TestCase):
                 self.assertEqual((result["guards"]["zero_preapproval_reads"],
                                   result["guards"]["zero_preapproval_writes"]),expected)
                 self.assertEqual(result["settlement_waits"],["decision_excluded"])
+
+
+class SettlementTraceTests(unittest.TestCase):
+    def test_competing_claim_identity_and_artifact_redaction(self):
+        from diagnostic import observe_settlement_runs, reduce_settlement_snapshots, digest
+        from uuid import UUID
+        u = lambda i: str(UUID(int=i))
+        org, env, goal, revision, actor = map(u, range(1, 6))
+        origin, sibling, same_play, terminal, workflow, play, other_play = map(u, range(6, 13))
+        def run(id, wf, pr, status, approval, user=actor):
+            return {"id": id, "workflow_id": wf, "status": status, "approval_status": approval, "run_type": "execute",
+                "triggered_by": user, "environment_id": env, "parameters": {"_core_objective_environment": env,
+                "private": "sensitive", "play": {"run_id": pr, "key": "key", "objective_id": goal}}}
+        def claim(id, ids, i):
+            return {"id": id, "play_key": "key", "created_by": actor, "workflow_run_ids": ids,
+                "metadata": {"objective_id": goal, "execution_authority": "canonical_workflow_runtime",
+                    "objective_execution": {"revision": revision, "environment_id": env, "index": i}}}
+        tables = {"workflow_runs": [run(origin, workflow, play, "completed", "approved"),
+            run(sibling, u(13), other_play, "awaiting_approval", "pending_approval"),
+            run(same_play, u(14), play, "running", "approved"), run(terminal, u(15), other_play, "cancelled", "rejected")],
+            "play_runs": [claim(play, [origin, same_play], 0), claim(other_play, [sibling, terminal], 1)]}
+        class TracedQuery(Query):
+            def __init__(self, table): super().__init__(tables[table]); self.table = table
+            def eq(self, field, value): calls.append((self.table, field, value)); return self
+        calls = []
+        trace = observe_settlement_runs(SimpleNamespace(table=TracedQuery), org=org, objective=goal,
+            environment=env, origin=origin, revision=revision, reason="sql_competing_run")
+        self.assertTrue(trace["complete"])
+        self.assertIn(("workflow_runs", "environment_id", env), calls)
+        self.assertIn(("workflow_runs", "parameters->play->>objective_id", goal), calls)
+        self.assertIn(("play_runs", "metadata->>objective_id", goal), calls)
+        rows = {r["run"]:r for r in trace["runs"]}
+        self.assertEqual({k for k,r in rows.items() if r["sql_competitor"]}, {digest(sibling), digest(same_play)})
+        self.assertFalse(rows[digest(sibling)]["same_play"])
+        self.assertTrue(rows[digest(same_play)]["same_play"])
+        self.assertTrue(rows[digest(sibling)]["claim_frozen_revision"])
+        self.assertTrue(rows[digest(sibling)]["claim_links_run"])
+        self.assertEqual(rows[digest(sibling)]["claim_index"], 1)
+        self.assertEqual(reduce_settlement_snapshots([trace]), [trace])
+        trace["sensitive"] = org
+        trace["runs"][0]["unapproved_field"] = "sensitive"
+        trace["runs"][0]["workflow"] = "sensitive"
+        trace["runs"][0]["approval"] = "sensitive"
+        trace["runs"][0]["claim_actor"] = "sensitive"
+        import json
+        result=json.dumps(reduce_settlement_snapshots([trace]))
+        self.assertNotIn("sensitive",result)
+        self.assertNotIn(org,result)
+        self.assertNotIn(origin,result)

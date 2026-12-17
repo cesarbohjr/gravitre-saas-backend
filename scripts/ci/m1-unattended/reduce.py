@@ -2,6 +2,7 @@
 import json
 import sys
 from pathlib import Path
+from diagnostic import reduce_settlement_snapshots
 
 root,arm,product,tree,status,denied=sys.argv[1:]
 root=Path(root)
@@ -73,7 +74,7 @@ mechanics=all(guard.values()) and all(recovery.values()) and all(measurement.val
 adaptive=mechanics and all(adaptation.values())
 diag=read("diagnostic.json").get("exception_class")
 print(json.dumps(dict(arm=arm,checkout=product,tree=tree,guards=guard,recovery=recovery,measurement=measurement,
-    adaptation=adaptation,target_gate=target_gate,adaptation_diagnostics=adaptation_diagnostics,settlement_waits=settlement_waits,mechanics_pass=mechanics,adaptive_observed=adaptive,
+    adaptation=adaptation,target_gate=target_gate,adaptation_diagnostics=adaptation_diagnostics,settlement_waits=settlement_waits,settlement_snapshots=reduce_settlement_snapshots(m.get("settlement_snapshots")),mechanics_pass=mechanics,adaptive_observed=adaptive,
     terminal_status=r.get("terminal_status") if r.get("terminal_status") in ("completed","failed","partial_success") else None,
     terminal_reason_digest=r.get("terminal_reason_digest") if isinstance(r.get("terminal_reason_digest"),str) and len(r["terminal_reason_digest"])==64 else None,
     diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError","ValueError","APIError","ImportError","AttributeError"} else None,

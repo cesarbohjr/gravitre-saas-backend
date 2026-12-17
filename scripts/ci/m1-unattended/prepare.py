@@ -142,12 +142,23 @@ if hashlib.sha256(raw).hexdigest() != "bfd6a8a152870dee42be80a943a370f5554294492
 q = raw.decode()
 q = change_once(q, '    ticks = []', '''    ticks = []
     settlement_waits = []
+    settlement_snapshots = []
+    from m1_settlement_diagnostic import observe_settlement_runs, WAITS
     import logging
     class SettlementDiagnostic(logging.Handler):
         def emit(self, record):
             if record.name == "app.services.objective_in_run_confirmation" and record.msg == "objective_target_settlement_wait reason=%s":
                 if len(record.args) == 1 and isinstance(record.args[0], str):
-                    settlement_waits.append(record.args[0])
+                    reason = record.args[0]
+                    settlement_waits.append(reason)
+                    if reason in WAITS and len(settlement_snapshots) < 8:
+                        try:
+                            settlement_snapshots.append(observe_settlement_runs(client, org=org_id,
+                                objective=objective_id, environment=before["environment"], origin=run_id,
+                                revision=before["id"], reason=reason))
+                        except Exception:
+                            # Diagnostic failure cannot authorize or interrupt a product transition.
+                            settlement_snapshots.append({"reason": reason, "complete": False, "runs": []})
             elif record.name == "app.services.outcome_attribution_service":
                 if record.msg == "objective_replan_tick_deferred org_id=%s reason=measurement_or_learning_pending":
                     settlement_waits.append("measurement_or_learning_pending")
@@ -180,7 +191,7 @@ q = change_once(q, '    return {"result": "measured", **checks, "passed": all(ch
     settlement_logger.removeHandler(diagnostic)
     settlement_logger.setLevel(previous_level)
     attribution_logger.removeHandler(diagnostic)
-    return {"result": "measured", **checks, "adaptation": adaptation, "settlement_waits": settlement_waits, "passed": all(checks.values())}''')
+    return {"result": "measured", **checks, "adaptation": adaptation, "settlement_waits": settlement_waits, "settlement_snapshots": settlement_snapshots, "passed": all(checks.values())}''')
 for f,t in ((driver,s),(model,m),(child,c),(scheduler,q)):
     compile(t,str(f),"exec")
     f.write_text(t)
