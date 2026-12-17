@@ -365,6 +365,10 @@ def credit_objective_results(rows: list[dict[str, Any]], objective_id: str) -> d
             uncredited += 1
             continue
         key = str(meta.get("metric_key") or "")
+        if key in {"cash_collected", "invoices_collected"}:
+            # A cross-provider collection receipt is not yet qualified.
+            uncredited += 1
+            continue
         if key == "won_revenue":
             from app.outcome_packs.monetary import governed_won_revenue_valid
             import math

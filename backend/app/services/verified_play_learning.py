@@ -126,6 +126,9 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
     owner = safe_normalize_stored_dict(actioned, key="metadata")
     receipt = source_verified_action_receipt(verified, actioned)
     metric = str(meta.get("metric_key") or "")
+    if metric in {"cash_collected", "invoices_collected"}:
+        # Legacy zero-balance decisions have no qualified payment attribution.
+        return "ineligible"
     if metric == "won_revenue" and state == "VERIFIED SUCCESS" and owner.get("governed_receipt"):
         from app.outcome_packs.monetary import governed_won_revenue_valid
         if not receipt or not governed_won_revenue_valid(

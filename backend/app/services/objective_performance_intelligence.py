@@ -179,6 +179,8 @@ def _decision(row: dict, actioned: dict, receipt: dict, start: datetime, now: da
                 or not all(_finite_measurement(v) for v in (delta, row.get("before_value"), row.get("after_value")))
                 or not math.isclose(delta, row["after_value"]-row["before_value"], rel_tol=1e-9, abs_tol=1e-9)):
             return None
+        if metric in {"cash_collected", "invoices_collected"}:
+            return None  # no qualified cross-provider collection attribution yet
         if metric == "won_revenue":
             from app.outcome_packs.monetary import governed_won_revenue_valid
             if not governed_won_revenue_valid(

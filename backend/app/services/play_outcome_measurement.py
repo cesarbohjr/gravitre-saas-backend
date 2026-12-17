@@ -255,6 +255,10 @@ def tool_reader(
             return {"current": current.data, "baseline": None, "measurement_source": observed}
 
         current = invoke_compiled_read(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=False))
+        if recipe.key == "accounting-invoice-collection" and current.success:
+            from app.services.accounting_payment_evidence import reconcile_scoped_invoice_read
+            data = reconcile_scoped_invoice_read(client, org_id, ctx, current, record_id, windows, invoke_compiled_read)
+            return {"current": data, "baseline": None}
         baseline = None
         if recipe.baseline_read:
             baseline = invoke_compiled_read(ctx, recipe.read_action,
@@ -616,6 +620,11 @@ def measure_actioned_row(
                 )
             if decision.effective_date and decision.effective_date > now.astimezone(UTC).date().isoformat():
                 decision = ContributionDecision(metric, "undecided", reason="source business date is after readback")
+            if metric in {"cash_collected", "invoices_collected"} and decision.decision == "success":
+                # An accounting read establishes allocation, not that a reminder
+                # caused payment. Cross-provider approval/measurement receipts
+                # require a separately qualified authority contract.
+                decision = ContributionDecision(metric, "undecided", reason="cross-system collection attribution not qualified")
             if receipt and metric == "won_revenue" and decision.decision == "success":
                 from app.outcome_packs.monetary import governed_won_revenue_valid
                 if not governed_won_revenue_valid(
