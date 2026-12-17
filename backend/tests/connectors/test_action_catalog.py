@@ -94,11 +94,43 @@ def test_intercom_catalog_actions_implemented(catalog: dict) -> None:
 
 
 def test_hubspot_v4_actions_implemented(catalog: dict) -> None:
+    # Original v4 orchestration contract (d83511ced): these three actions.
+    # Subsequent catalog definitions classify the two reads in v1 and the
+    # consent-gated ticket creation in v3. Assert their original identities,
+    # implementation and safety semantics, not an obsolete packaging label.
+    # Any additional v4 entries must still satisfy the original assertions.
+    from app.services.catalog_write_authority import catalog_action_requires_write_approval
+
     hubspot = next(v for v in catalog["vendors"] if v["vendor"] == "hubspot")
-    if "v4" not in hubspot["tiers"]:
-        pytest.skip("hubspot v4 tier not yet in catalog")
     registered = set(list_registered_actions())
-    for action in hubspot["tiers"]["v4"]["actions"]:
+    expected = {
+        "hubspot.companies.search": ("v1", "read", "companies:read", True, False, False),
+        "hubspot.pipelines.list": ("v1", "read", "pipelines:read", True, False, False),
+        "hubspot.tickets.create": ("v3", "advanced", "tickets:write", False, True, True),
+    }
+    for tool, (tier, kind, scope, idempotent, destructive, approval) in expected.items():
+        matches = [
+            (catalog_tier, action)
+            for catalog_tier, block in hubspot["tiers"].items()
+            for action in block["actions"]
+            if action["tool"] == tool
+        ]
+        assert len(matches) == 1, tool
+        actual_tier, action = matches[0]
+        assert actual_tier == action["tier"] == tier, tool
+        assert tool in registered and action["implemented"] is True, tool
+        assert action["kind"] == kind, tool
+        assert f"hubspot:{scope}" in action["scopes"], tool
+        assert action["idempotent"] is idempotent, tool
+        assert action["destructive"] is destructive, tool
+        assert action["requiresApproval"] is approval, tool
+        assert action["readOnlyHint"] is (kind == "read" and not destructive), tool
+        assert action["destructiveHint"] is destructive, tool
+        assert catalog_action_requires_write_approval(
+            kind=action["kind"], destructive=action["destructive"],
+            requires_approval=action["requiresApproval"], scopes=action["scopes"],
+        ) is approval, tool
+    for action in hubspot["tiers"].get("v4", {}).get("actions", []):
         assert action["tool"] in registered
         assert action["implemented"] is True
 
