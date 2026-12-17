@@ -10,6 +10,7 @@ person rather than a form.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from unittest.mock import patch
 
@@ -42,12 +43,18 @@ def _status(turn: TurnResult) -> str:
 @pytest.mark.parametrize("surface", SURFACES)
 async def test_email_conversation_end_to_end(surface: str) -> None:
     searches: list[Any] = []
+    verification_work: list[Any] = []
 
     async def _fake_search(*args: Any, **kwargs: Any) -> dict[str, Any]:
         searches.append((args, kwargs))
         return {"results": []}
 
-    with ScenarioHarness() as h, patch("app.services.web_research.search_web", _fake_search):
+    with (
+        ScenarioHarness() as h,
+        patch("app.services.web_research.search_web", _fake_search),
+        patch("app.services.write_success_verification._dispatch_background",
+              lambda work, _name: verification_work.append(work)),
+    ):
         h.connected.append("gmail")
         # Stephanie is someone the user has corresponded with; the recipient
         # comes from the mailbox, never from the model's guess.
@@ -104,7 +111,25 @@ async def test_email_conversation_end_to_end(surface: str) -> None:
 
         approve = await conv.say("Okay, go ahead.", "Okay.")
         assert len(_sends(approve)) == 1, "a natural approval did not send exactly once"
-        assert shown in approve.text
+        assert "confirmation is pending" in approve.text.lower(), approve.text
+        runs = [r for r in h.db.rows("workflow_runs") if
+                r["parameters"].get("invoke_action") == "gmail.messages.send"]
+        assert len(runs) == 1 and runs[0]["status"] == "verifying", runs
+        assert not h.db.rows("domain_event_outbox")
+        assert len(verification_work) == 1
+        # Execute the actual post-acceptance worker with deterministic ordering.
+        # Merely returning SENT from the provider cannot authorize completion.
+        await asyncio.to_thread(verification_work[0])
+        assert runs[0]["status"] == "completed", runs
+        assert runs[0]["parameters"]["verification"]["verified"] is True
+        assert len(h.db.rows("domain_event_outbox", aggregate_id=runs[0]["id"])) == 1
+        sent = [row for row in h.connectors.mailbox if "SENT" in row.get("labelIds", [])]
+        assert len(sent) == 1 and sent[0]["headers"] == {"To": RECIPIENT, "Subject": "Quick update"}
+        assert "proposal is ready for review" in sent[0]["body"]
+        assert any(c.action == "gmail.messages.get" and c.params.get("message_id") == sent[0]["id"]
+                   for c in h.connectors.calls)
+        await asyncio.to_thread(verification_work[0])
+        assert len(h.db.rows("domain_event_outbox", aggregate_id=runs[0]["id"])) == 1
         assert "Verifiedly" not in approve.text and "Suggest only" not in approve.text
         if surface == "voice":
             assert "View in" not in approve.text, "link labels were spoken"
@@ -113,10 +138,12 @@ async def test_email_conversation_end_to_end(surface: str) -> None:
 
         after = await conv.say("Did you send the email?", "Okay.")
         assert after.text.startswith("Yes, it went to"), after.text
+        assert shown in after.text
         assert not _sends(after)
 
         again = await conv.say("Try again.", "Okay.")
         assert not _sends(again), "a bare retry after a confirmed send sent a duplicate"
         assert "won't send a duplicate" in again.text
+        assert h.connectors.actions().count("gmail.messages.send") == 1
 
     assert not searches, f"the email conversation triggered {len(searches)} web searches"

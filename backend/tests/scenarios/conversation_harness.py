@@ -47,6 +47,9 @@ STATEFUL_TABLES = {
     "approval_requests",
     "approvals",
     "organization_members",
+    # Canonical execution outcome persistence is part of conversational truth.
+    "workflow_runs",
+    "domain_event_outbox",
     # Connected accounts, when a test adds rows (account selection).
     "connectors",
 }
@@ -265,7 +268,66 @@ class ScenarioDB:
     def from_(self, name: str) -> _Q:
         return _Q(self, name)
 
-    def rpc(self, *_a: Any, **_k: Any) -> _Noop:
+    def rpc(self, name: str, args: dict[str, Any] | None = None, **_k: Any) -> Any:
+        params = args or {}
+        if name == "merge_workflow_run_parameters":
+            rows = self.rows("workflow_runs", id=params.get("p_run_id"))
+            if len(rows) != 1:
+                raise AssertionError("parameter merge requires exactly one run")
+            def merge() -> _Resp:
+                rows[0]["parameters"].update(copy.deepcopy(params["p_patch"]))
+                return _Resp(copy.deepcopy(rows[0]["parameters"]))
+            return SimpleNamespace(execute=merge)
+        # Reuse the sequential unit transport. Dedicated PG tests establish
+        # transaction and contention semantics; this is only a conversation seam.
+        if name in {"persist_workflow_run_outcome", "checkpoint_workflow_run_outcome"}:
+            from tests.services.outcome_rpc_fake import outcome_rpc
+
+            rows = self.rows("workflow_runs", id=params.get("p_run_id"), org_id=params.get("p_org_id"))
+            if len(rows) != 1:
+                raise AssertionError("outcome RPC requires exactly one scoped workflow run")
+            run = rows[0]
+            patch = params.get("p_patch") or {}
+            if not patch.get("require_chat_election"):
+                return outcome_rpc(run, name, params)
+
+            def elect() -> _Resp:
+                prior = run["parameters"]
+                if run["status"] == "completed" and prior.get("terminal_outcome_version") == 2:
+                    return outcome_rpc(run, name, params).execute()
+                actor = params.get("p_actor_id")
+                conversation = prior.get("conversation_id")
+                org = run["org_id"]
+                if not (
+                    run["status"] == "verifying"
+                    and params.get("p_status") == "completed"
+                    and params.get("p_completion_proven") is True
+                    and actor == run.get("triggered_by")
+                    and prior.get("verification_owns_terminal") is True
+                    and prior.get("provider_accepted") is True
+                    and (patch.get("verification") or {}).get("verified") is True
+                    and conversation == patch.get("conversation_id")
+                    and prior.get("invoke_action") == patch.get("invoke_action")
+                    and self.rows("conversations", id=conversation, org_id=org, user_id=actor)
+                    and self.rows("organization_members", org_id=org, user_id=actor)
+                ):
+                    raise AssertionError("verified chat election refused")
+                event = {
+                    "org_id": org, "event_type": "execution.chat_notification_elected",
+                    "aggregate_type": "workflow_run", "aggregate_id": run["id"],
+                    "idempotency_key": f"{run['id']}:completed",
+                    "payload": {"actor_id": actor, "status": "completed"},
+                }
+                if self.rows("domain_event_outbox", org_id=org, idempotency_key=event["idempotency_key"]):
+                    raise AssertionError("duplicate chat election")
+                clean = {**params, "p_patch": {k: v for k, v in patch.items() if k != "require_chat_election"}}
+                ack = outcome_rpc(run, name, clean).execute().data
+                if ack.get("accepted") is not True:
+                    raise AssertionError("chat outcome not accepted")
+                self.tables.setdefault("domain_event_outbox", []).append(event)
+                return _Resp({**ack, "chat_elected": True})
+
+            return SimpleNamespace(execute=elect)
         return _Noop()
 
     def __getattr__(self, name: str) -> Any:
@@ -474,7 +536,8 @@ class ConnectorCall:
 class Connectors:
     """Records every connector execution that got past governance."""
 
-    def __init__(self) -> None:
+    def __init__(self, db: ScenarioDB) -> None:
+        self.db = db
         self.calls: list[ConnectorCall] = []
         # Gmail messages the fake mailbox holds: {"id", "labelIds", "headers": {"From": ...}}.
         self.mailbox: list[dict[str, Any]] = []
@@ -497,7 +560,7 @@ class Connectors:
             "payload": {"headers": [{"name": k, "value": v} for k, v in (row.get("headers") or {}).items()]},
         }
 
-    def _gmail_search(self, query: str) -> list[dict[str, Any]]:
+    def _gmail_search(self, query: str, connector_id: str | None = None) -> list[dict[str, Any]]:
         """Gmail's ``q`` for the forms the lookup uses: from:/to:/cc: on a name
         (header match only, like Gmail) and ``-category:x`` exclusions."""
         import re as _re
@@ -509,6 +572,8 @@ class Connectors:
         excluded = {f"CATEGORY_{c.upper()}" for c in _re.findall(r"-category:(\w+)", query or "")}
         hits = []
         for row in self.mailbox:
+            if row.get("connector_id", connector_id) != connector_id:
+                continue
             if excluded & set(row.get("labelIds") or []):
                 continue
             headers = {k.lower(): str(v).lower() for k, v in (row.get("headers") or {}).items()}
@@ -516,8 +581,8 @@ class Connectors:
                 hits.append({"id": row["id"], "threadId": row.get("threadId") or f"thread-{row['id']}"})
         return hits
 
-    def _gmail_page(self, params: dict[str, Any]) -> dict[str, Any]:
-        hits = self._gmail_search(str(params.get("q") or params.get("query") or ""))
+    def _gmail_page(self, params: dict[str, Any], connector_id: str | None = None) -> dict[str, Any]:
+        hits = self._gmail_search(str(params.get("q") or params.get("query") or ""), connector_id)
         size = int(params.get("max_results") or params.get("maxResults") or 25)
         start = int(str(params.get("page_token") or params.get("pageToken") or "0") or 0)
         page: dict[str, Any] = {"messages": hits[start : start + size], "resultSizeEstimate": len(hits)}
@@ -576,6 +641,17 @@ class Connectors:
                 return NormalizedResult(
                     success=False, action=action, error_code=self.fail[action], error_message=self.fail[action]
                 )
+            connector_id = None
+            if low.startswith("gmail."):
+                # Resolve only connected fixture accounts, never echo an arbitrary ID.
+                accounts = [row["id"] for row in self.db.rows("connectors", org_id=ORG, type="gmail",
+                            status="connected") if not row.get("deleted_at")]
+                accounts = accounts or ["conn-gmail"]
+                requested = params.get("connector_id") or getattr(_ctx, "connector_id", None)
+                connector_id = requested or accounts[0]
+                if connector_id not in accounts:
+                    return NormalizedResult(success=False, action=action, error_code="not_found",
+                                            error_message="fixture Gmail account does not exist")
             if "searchconsole" in low or "search_console" in low:
                 data = {"rows": [{"keys": ["/pricing"], "clicks": 320, "impressions": 9100}]}
             elif "analytics" in low:
@@ -593,9 +669,12 @@ class Connectors:
                 else:
                     data = _ga_report(1200, 1500, 4100)
             elif "gmail" in low and "send" in low:
-                data = {"id": "msg-1", "threadId": "thread-1", "labelIds": ["SENT"]}
+                ordinal = 1 + sum("SENT" in (row.get("labelIds") or []) for row in self.mailbox)
+                data = {"id": f"msg-{ordinal}", "threadId": f"thread-{ordinal}", "labelIds": ["SENT"]}
+                self.mailbox.append({**data, "connector_id": connector_id, "headers": {"To": params["to"], "Subject": params["subject"]},
+                                     "body": params.get("body")})
             elif "gmail" in low and low.endswith(".list") and "messages" in low:
-                data = self._gmail_page(params)
+                data = self._gmail_page(params, connector_id)
             elif low.endswith("search_files"):
                 source = "microsoft365" if "microsoft" in low else "google_drive"
                 hits = self._file_search(source, str(params.get("query") or ""))
@@ -612,21 +691,20 @@ class Connectors:
             elif low == "microsoft365.users.get":
                 data = {"user": {"mail": self.outlook_me}}
             elif "gmail" in low and low.endswith(".get") and any(
-                r["id"] == (params.get("message_id") or params.get("id")) for r in self.mailbox
+                r["id"] == (params.get("message_id") or params.get("id"))
+                and r.get("connector_id", connector_id) == connector_id for r in self.mailbox
             ):
-                row = next(r for r in self.mailbox if r["id"] == (params.get("message_id") or params.get("id")))
+                row = next(r for r in self.mailbox if r["id"] == (params.get("message_id") or params.get("id"))
+                           and r.get("connector_id", connector_id) == connector_id)
                 data = {"message": self._gmail_message(row)}
             elif "gmail" in low and low.endswith(".get"):
-                data = {
-                    "id": params.get("id") or params.get("message_id") or "msg-1",
-                    "threadId": "thread-1",
-                    "labelIds": ["SENT"],
-                }
+                return NormalizedResult(success=False, action=action, error_code="not_found",
+                                        error_message="fixture Gmail message does not exist", connector_id=connector_id)
             elif "task" in low:
                 data = {"id": "task-1", "subject": params.get("subject") or params.get("title") or "Follow up"}
             else:
                 data = {"ok": True}
-            return NormalizedResult(success=True, action=action, data=data)
+            return NormalizedResult(success=True, action=action, data=data, connector_id=connector_id)
 
         return _run
 
@@ -729,7 +807,7 @@ class ScenarioHarness:
         self.db = ScenarioDB()
         self.db.tables["organization_members"] = [{"org_id": ORG, "user_id": USER, "role": role}]
         self.brain = Brain()
-        self.connectors = Connectors()
+        self.connectors = Connectors(self.db)
         self.connected = list(CONNECTED)
         self._stack = ExitStack()
         self.settings: Any = None

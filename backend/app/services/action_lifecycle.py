@@ -803,6 +803,16 @@ def recent_write_status_turn(
     pending_params = pending.get("params") if isinstance(pending.get("params"), dict) else {}
     pending_args = pending_params.get("args") if isinstance(pending_params.get("args"), dict) else {}
     recipient = str(pending_args.get("to") or "").strip()
+    # Terminal tasks may be compacted out of the active conversation. The
+    # latest verified write observation retains the approved target; do not
+    # reconstruct it from stale clarified params, chat history or a newer draft.
+    if not pending and stage == "COMPLETED" and obs and obs.get("success") and _observation_verified(obs):
+        proof = obs.get("structured") if isinstance(obs.get("structured"), dict) else {}
+        target = proof.get("to")
+        if isinstance(target, str):
+            recipient = target.strip()
+            if not email and "@" in recipient:
+                email = recipient
 
     def _reply(text: str) -> dict[str, Any]:
         return {

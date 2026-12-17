@@ -203,3 +203,32 @@ def test_knowledge_bookkeeping_is_silent_but_business_tool_progress_remains():
     assert skip_spoken_tool_progress("search_knowledge_base")
     assert not skip_spoken_tool_progress("searchDeals")
     assert not skip_spoken_tool_progress("sendEmail")
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_compacted_write_status_uses_only_verified_observation_target(verified):
+    # The active pending task is cleared on the next turn. The receipt is
+    # authoritative; a stale remembered draft cannot replace its target.
+    state = {
+        "clarified_params": {"to": "unrelated@example.test"},
+        "execution_observations": [{
+            "capability_id": "gmail.messages.send",
+            "success": True,
+            "structured": {
+                "to": "approved@example.test",
+                "verification": {"verified": verified, "read_action": "gmail.messages.get"},
+            },
+        }],
+    }
+    reply = recent_write_status_turn("Did you send the email?", state)
+    assert reply["provider_write"] is False
+    assert "unrelated@example.test" not in reply["message"]
+    if verified:
+        assert "Yes, it went to approved@example.test" in reply["message"]
+        retry = recent_write_status_turn("Try again.", state)
+        assert retry["provider_write"] is False
+        assert "to approved@example.test" in retry["message"]
+        assert "won't send a duplicate" in retry["message"]
+    else:
+        assert "approved@example.test" not in reply["message"]
+        assert "haven't confirmed" in reply["message"]

@@ -464,8 +464,25 @@ async def _change_recipient(
         RECIPIENT_CHANGE_KEY: marker,
     }
     if just_sent:
-        # The finished plan belongs to the email that already went out.
-        patch["execution_plan"] = None
+        # A resend is new work, not a revision of the completed execution.
+        # Clearing the plan with None lets authoritative projection restore the
+        # old terminal plan and incorrectly label the fresh draft completed.
+        from app.services.execution_plan_adapters import (
+            bridge_pending_task_with_plan, execution_plan_bundle_patch,
+            execution_plan_from_connector_action,
+        )
+        from app.services.execution_plan_service import ExecutionPlan
+
+        previous = ExecutionPlan.from_dict(state.get("execution_plan"))
+        plan = execution_plan_from_connector_action(
+            ChatConnectorExecutionService.plan_from_dict(new_params),
+        )
+        plan.conversation_id = conversation_id
+        if previous is not None:
+            plan.parent_plan_id = previous.plan_id
+            plan.revision = int(previous.revision or 1) + 1
+        plan, approval, projected = bridge_pending_task_with_plan(pending, existing_plan=plan)
+        patch.update(execution_plan_bundle_patch(plan, approval, pending_task=projected))
     else:
         plan_dict = execution_plan_with_revised_args(
             state, invoke_action=str(new_params.get("invoke_action") or ""), args=args

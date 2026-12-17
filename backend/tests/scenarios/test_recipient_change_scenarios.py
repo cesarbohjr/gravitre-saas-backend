@@ -16,7 +16,9 @@ All people, addresses and mail are invented fixtures.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -92,7 +94,15 @@ async def _staged(conv) -> TurnResult:
 
 async def _sent(conv) -> TurnResult:
     await _staged(conv)
-    sent = await conv.say("Yes.", _model)
+    work = []
+    with patch("app.services.write_success_verification._dispatch_background", lambda fn, _name: work.append(fn)):
+        sent = await conv.say("Yes.", _model)
+        assert len(work) == 1
+        await asyncio.to_thread(work[0])
+    runs = [row for row in conv.h.db.rows("workflow_runs") if
+            row["parameters"].get("invoke_action") == SEND]
+    assert len(runs) == 1 and runs[0]["status"] == "completed"
+    assert runs[0]["parameters"]["verification"]["verified"] is True
     sends = _sends(sent)
     assert len(sends) == 1 and sends[0].params["to"] == STEPHANIE
     return sent
@@ -115,7 +125,11 @@ async def test_a_new_address_after_the_send_says_it_already_went_and_offers_a_re
     with ScenarioHarness() as h:
         _gmail(h)
         conv = h.conversation(surface)
-        await _sent(conv)
+        first = await _sent(conv)
+        first_plan = first.task_state["execution_plan"]["plan_id"]
+        first_binding = _binding(first)
+        first_run = conv.h.db.rows("workflow_runs")[0]
+        first_proof = first_run["parameters"]["verification"].copy()
 
         offer = await conv.say("Send it to steph@work.example instead.", _model)
         assert not _sends(offer), "a second email went out without a new approval"
@@ -124,6 +138,10 @@ async def test_a_new_address_after_the_send_says_it_already_went_and_offers_a_re
         assert "I can send the same email to the new address." in offer.text
         assert _spoken("steph@work.example", surface) in offer.text  # the user approves the address
         assert _status(offer) == "awaiting_confirm"
+        assert _binding(offer) and _binding(offer) != first_binding
+        assert offer.task_state["execution_plan"]["plan_id"] != first_plan
+        assert offer.task_state["execution_plan"]["parent_plan_id"] == first_plan
+        assert first_run["status"] == "completed" and first_run["parameters"]["verification"] == first_proof
         args = _args(offer)
         assert args["to"] == "steph@work.example"
         assert args["subject"] == SUBJECT and args["body"].rstrip(".") == BODY
