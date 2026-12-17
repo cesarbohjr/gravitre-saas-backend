@@ -9,8 +9,8 @@ concurrency:
   group: m1-web-code-health
   cancel-in-progress: false
 env:
-  M1_CANDIDATE: bf814825c136be85072b31c2d99e414f64db644f
-  M1_TREE: c7d0dcc87418045aa260685ce27f4543ce51bb5f
+  M1_CANDIDATE: 4817ece77192ba9173ae34b4019f9d8634822d63
+  M1_TREE: 10a277c71dd12d19cae7581d33b97ba6b4b0874b
 jobs:
   web:
     runs-on: ubuntu-24.04
@@ -36,18 +36,22 @@ jobs:
       - name: Run existing Front regression and source guards
         run: |
           set -euo pipefail
-          pnpm --dir apps/web test
-          node scripts/check-chat-surface-drift.mjs
-          node scripts/check-user-facing-status-leak.mjs
-          node scripts/check-intelligence-customer-surface.mjs
-          node scripts/cognitive-regression-suite.mjs
+          sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" CI=true NODE_ENV=test bash -ec "$4"' _ "$(id -un)" "$HOME" "$PATH" '
+            pnpm --dir apps/web test
+            node scripts/check-chat-surface-drift.mjs
+            node scripts/check-user-facing-status-leak.mjs
+            node scripts/check-intelligence-customer-surface.mjs
+            node scripts/cognitive-regression-suite.mjs
+          '
       - name: Lint, typecheck and build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           set -euo pipefail
-          pnpm --dir apps/web lint
-          pnpm --dir apps/web typecheck
-          pnpm --dir apps/web build
+          sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder-anon-key FASTAPI_BASE_URL=http://127.0.0.1:8000 bash -ec "$4"' _ "$(id -un)" "$HOME" "$PATH" '
+            pnpm --dir apps/web lint
+            pnpm --dir apps/web typecheck
+            pnpm --dir apps/web build
+          '
         env:
           NEXT_TELEMETRY_DISABLED: '1'
           NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
