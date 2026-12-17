@@ -23,7 +23,8 @@ else:
     raise SystemExit("unknown currency variant")
 expected += ("two_ready_primary_alternatives","leading_primary_has_bound_pending_workflow",
  "initial_run_approval_required","requester_cannot_self_approve","reviewer_approves_run","separate_write_gate",
- "one_fingerprinted_write","approved_fixture_update_only","reviewer_approves_exact_write","run_completed",
+ "one_fingerprinted_write","approved_fixture_update_only","approved_update_record_exists_once",
+ "approved_update_record_is_open","reviewer_approves_exact_write","run_completed",
  "exactly_one_provider_update","updated_approved_record","one_receipt_and_action","receipt_bound_to_created_record",
  "future_event_in_target_window","no_revenue_or_loss_from_update_alone","one_verified_noncredited_loss",
  "same_receipt_and_source","actual_independent_record_read","signed_in_verified_shortfall","scheduler_input_revision_exact",
