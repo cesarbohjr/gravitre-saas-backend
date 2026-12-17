@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      M1_CANDIDATE: f819781cd330e88eaf03933fe27be3b8db70163e
-      M1_TREE: a504bdf55e1807b3b1a8bef1b63e18a2632e29fc
+      M1_CANDIDATE: 3c1ce02e9bcb9338a2dc9a89160ac11fc3620951
+      M1_TREE: ca212f5c8181b4cdec17c1b030eb3ee793840183
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/revenue-out"
           rc=0
-          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/revenue-out" PATH="$RUNNER_TEMP/revenue-env/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/revenue-env/bin/python" -m pytest -o addopts= -p no:cacheprovider -q --tb=short --junitxml="$RUNNER_TEMP/revenue-out/result.xml" tests/workflows/test_play_review_selection.py tests/outcome_packs/test_outcome_pack_capability_fallback.py tests/connectors/test_open_pipeline_evidence.py tests/test_verified_credit_replay.py tests/services/test_m1_consolidated_objective_lifecycle.py tests/services/test_m1_dated_receipt_pace.py tests/services/test_objective_performance_intelligence.py tests/services/test_objective_governed_research.py tests/services/test_objective_research_evidence.py tests/services/test_objective_research_confirmation.py tests/db/test_objective_research_confirmation_pg.py tests/services/test_objective_research_lifecycle.py tests/services/test_objective_research_continuation.py tests/services/test_payment_reconciliation.py tests/services/test_quickbooks_tools.py tests/services/pipecat_voice/test_voice_shared_turn_guardrails.py tests/services/pipecat_voice/test_reconnect_and_approval_contract.py tests/services/pipecat_voice/test_turn_scoped_cancellation.py >"$RUNNER_TEMP/revenue-private.log" 2>&1 || rc=$?
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/revenue-out" PATH="$RUNNER_TEMP/revenue-env/bin:/usr/bin:/bin" CI=true APP_ENV=dev PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 "$RUNNER_TEMP/revenue-env/bin/python" -m pytest -o addopts= -p no:cacheprovider -q --tb=short --junitxml="$RUNNER_TEMP/revenue-out/result.xml" tests/workflows/test_play_review_selection.py tests/outcome_packs/test_outcome_pack_capability_fallback.py tests/connectors/test_open_pipeline_evidence.py tests/test_verified_credit_replay.py tests/services/test_m1_consolidated_objective_lifecycle.py tests/services/test_m1_dated_receipt_pace.py tests/services/test_objective_performance_intelligence.py tests/services/test_objective_governed_research.py tests/services/test_objective_research_evidence.py tests/services/test_objective_research_confirmation.py tests/db/test_objective_research_confirmation_pg.py tests/services/test_objective_research_lifecycle.py tests/services/test_objective_research_continuation.py tests/services/test_payment_reconciliation.py tests/services/test_core_unconfirmed_finalize.py tests/services/test_a9_v2_measurement_source.py tests/services/test_play_outcome_reader_preflight.py tests/workflows/test_receipt_bound_crm_readback.py tests/services/test_quickbooks_tools.py tests/services/pipecat_voice/test_voice_shared_turn_guardrails.py tests/services/pipecat_voice/test_reconnect_and_approval_contract.py tests/services/pipecat_voice/test_turn_scoped_cancellation.py >"$RUNNER_TEMP/revenue-private.log" 2>&1 || rc=$?
           echo "$rc" > "$RUNNER_TEMP/revenue-exit"
       - name: Export exact results without private logs
         if: always()
@@ -47,7 +47,7 @@ jobs:
           cases=list(ET.parse(f).iter("testcase")) if f.exists() else []
           bad=[c.get("name") for c in cases if any(c.find(k) is not None for k in ("error","failure","skipped"))]
           classes={c.get("classname","").split(".")[-2] if c.get("classname","").split(".")[-1].endswith("Tests") else c.get("classname","").split(".")[-1] for c in cases}
-          expected={"test_play_review_selection","test_outcome_pack_capability_fallback","test_open_pipeline_evidence","test_verified_credit_replay","test_m1_consolidated_objective_lifecycle","test_m1_dated_receipt_pace","test_objective_performance_intelligence","test_objective_governed_research","test_objective_research_evidence","test_objective_research_confirmation","test_objective_research_confirmation_pg","test_objective_research_lifecycle","test_objective_research_continuation","test_payment_reconciliation","test_quickbooks_tools","test_voice_shared_turn_guardrails","test_reconnect_and_approval_contract","test_turn_scoped_cancellation"}
+          expected={"test_play_review_selection","test_outcome_pack_capability_fallback","test_open_pipeline_evidence","test_verified_credit_replay","test_m1_consolidated_objective_lifecycle","test_m1_dated_receipt_pace","test_objective_performance_intelligence","test_objective_governed_research","test_objective_research_evidence","test_objective_research_confirmation","test_objective_research_confirmation_pg","test_objective_research_lifecycle","test_objective_research_continuation","test_payment_reconciliation","test_core_unconfirmed_finalize","test_a9_v2_measurement_source","test_play_outcome_reader_preflight","test_receipt_bound_crm_readback","test_quickbooks_tools","test_voice_shared_turn_guardrails","test_reconnect_and_approval_contract","test_turn_scoped_cancellation"}
           modules={m for m in expected if any(m in c.get("classname","").split(".") for c in cases)}
           rc=(t/"revenue-exit").read_text().strip() if (t/"revenue-exit").exists() else None
           passed=rc=="0" and bool(cases) and not bad and modules==expected
@@ -68,8 +68,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      M1_CANDIDATE: f819781cd330e88eaf03933fe27be3b8db70163e
-      M1_TREE: a504bdf55e1807b3b1a8bef1b63e18a2632e29fc
+      M1_CANDIDATE: 3c1ce02e9bcb9338a2dc9a89160ac11fc3620951
+      M1_TREE: ca212f5c8181b4cdec17c1b030eb3ee793840183
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
