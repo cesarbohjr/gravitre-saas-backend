@@ -15,3 +15,13 @@ Nexus/Integration to inspect the implementation and exact artifacts before any a
 ## Targeted same-build reconciliation initiated
 
 The prior exact-pin proof is not transferable. Targeted requalification of the changed candidate is in progress: [native PostgreSQL/Redis recovery](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49952618064), [Decision Genome](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49952617950), [security/MSP](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49952628328), [signed-in fifth-outcome ranking](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49952628529). Independent review requested in [Command Centre](https://github.com/cesarbohjr/gravitre-saas-backend/pull/638#issuecomment-7791904779). These runs are not counted as passing until exact-pin artifacts are reviewed. Focused verified total: 224 (182 backend / 42 Front). No approval to advance S1, protected branches or M1 certification.
+
+## Newly verified exact-pin results
+
+- Signed-in positive revenue: **44/44 PASS**, [17070426813](artifact-17070426813.json), actual provider create, both separate approval gates, independent same-record source read, subsequent synthetic won event USD 125, signed-in dated progress and replay. No real transactions or causal-lift claim. Not original composite S2 certification.
+- Decision Genome PostgreSQL: **10/10 PASS** [17070527620](artifact-17070527620.json).
+- Native PostgreSQL/Redis recovery: **5/5 PASS** [17069683134](artifact-17069683134.json).
+- Security/MSP: **12/12 PASS**, zero egress [17070326720](artifact-17070326720.json).
+- Total verified focused checks on this pin: **295** (224 + 44 + 10 + 5 + 12). Scope-specific counts, not full Master Plan.
+- Signed-in primary failure diagnostic registered separately. It requires two ready primary Plays, an actual pending workflow for the leading one, separately approved immutable update, source-verified lost event, real scheduler plan change, and exact replay. Refuse without writes if no eligible leading primary has a pending workflow. Records signed-in binding and readiness so capability gaps can be distinguished from strategy failures.
+- Owner reconfirmed offline-only/no model spending. Unfulfilled historical 117 matched evaluation gate remains explicit; no waiver. Formal independent acceptance remains HOLD.
