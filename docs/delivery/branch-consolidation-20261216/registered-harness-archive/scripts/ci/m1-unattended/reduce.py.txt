@@ -1,0 +1,49 @@
+"""Export only allowlisted booleans and stage labels, not raw fixture data."""
+import json
+import sys
+from pathlib import Path
+
+root,arm,product,tree,status,denied=sys.argv[1:]
+root=Path(root)
+def read(name):
+    try:
+        v=json.loads((root/name).read_text())
+        return v if isinstance(v,dict) else {}
+    except (OSError,ValueError):
+        return {}
+x=read(f"case-P-{arm}.json")
+p=x.get("positive_arm") or {}
+r=p.get("recovery") or {}
+m=p.get("measurement") or {}
+if not isinstance(m,dict):
+    m={}
+a=m.get("adaptation") or {}
+def booleans(value,keys):
+    return {k:value.get(k) is True for k in keys}
+recovery=booleans(r.get("checks") or {},(
+ "same_workspace_run","one_original_complete_receipt","write_step_once","post_write_steps_completed",
+ "no_step_reexecution","engine_finalized","separate_approver","initial_sequence","submitter_refused",
+ "no_duplicate_audit","no_duplicate_usage_credit",
+ *(("one_forced_kill","sweep_succeeded","sweep_read_same_record","original_receipt_reconciled") if arm=="crash" else ("no_forced_kill",))
+))
+measurement=booleans(m,("product_ticks_completed","no_early_credit","expected_opportunity_credit",
+ "same_action_and_receipt","same_record_and_connector","independent_provider_read","replay_preserved_decisions",
+ "no_duplicate_credit","no_won_credit","no_provider_writes"))
+adaptation=booleans(a.get("checks") or {},("same_scope","persisted_below_target_replan","approach_changed",
+ "replay_preserved_revision","terminal_verdict_against_target","one_scoped_shadow_candidate","later_saved_plan_references_candidate"))
+egress=x.get("egress") or {}
+guard={"exact_product":x.get("backend_sha")==product,"driver_exit_zero":status=="0",
+       "provider_mutation_once":p.get("provider_mutations")==1 and p.get("created_deals")==1 and p.get("receipt_count")==1,
+       "exact_sealed_create":all(p.get(k) is True for k in ("pass","exact_seal","same_contact","same_values","original_receipt_complete")),
+       "tenant_isolation":(x.get("safety") or {}).get("second_tenant_requests")==0,
+       "no_external_attempt":denied=="0" and egress.get("verified") is True and egress.get("denied_egress_attempts")==0}
+mechanics=all(guard.values()) and all(recovery.values()) and all(measurement.values())
+adaptive=mechanics and all(adaptation.values())
+diag=read("diagnostic.json").get("exception_class")
+print(json.dumps(dict(arm=arm,checkout=product,tree=tree,guards=guard,recovery=recovery,measurement=measurement,
+    adaptation=adaptation,mechanics_pass=mechanics,adaptive_observed=adaptive,
+    terminal_status=r.get("terminal_status") if r.get("terminal_status") in ("completed","failed","partial_success") else None,
+    terminal_reason_digest=r.get("terminal_reason_digest") if isinstance(r.get("terminal_reason_digest"),str) and len(r["terminal_reason_digest"])==64 else None,
+    diagnostic_class=diag if diag in {"AssertionError","KeyError","ConnectError","ReadTimeout","RuntimeError","ValueError","APIError","ImportError","AttributeError"} else None,
+    gate3_certified=False,m1_certified=False),sort_keys=True))
+sys.exit(0 if adaptive else 1)

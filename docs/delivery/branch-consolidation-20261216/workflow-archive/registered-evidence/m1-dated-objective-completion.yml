@@ -1,0 +1,81 @@
+name: M1 agreed dated target adaptation and completion
+on:
+  push:
+    branches: [qualification/m1-registered-evidence-20261213]
+    paths: ['.github/workflows/m1-dated-objective-completion.yml']
+permissions:
+  contents: read
+concurrency:
+  group: m1-dated-objective-completion
+  cancel-in-progress: false
+env:
+  M1_CANDIDATE: 372fd83648cb0e28b9cd135d09a67ff59c64c094
+  M1_TREE: 7c2b238ced70c0e7cc0f6f5754667b75c05868dc
+jobs:
+  qualification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Verify exact successor and install locked dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+          test -x "$(pg_config --bindir)/initdb"
+          python -m venv "$RUNNER_TEMP/m1-dated"
+          "$RUNNER_TEMP/m1-dated/bin/python" -m pip install --no-cache-dir --retries 2 -r backend/requirements.txt 'psycopg[binary]==3.2.9' 'pytest==8.4.2'
+      - name: Validate target state, revision fencing, replay, and measured strategy changes offline
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          status=0
+          sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- "${@:2}"' _ "$(id -un)" env -i \
+            HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/m1-dated/bin:/usr/bin:/bin" \
+            GRAVITRE_PG_BIN="$(pg_config --bindir)" PYTHONPATH=. PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+            "$RUNNER_TEMP/m1-dated/bin/python" -m pytest -o addopts= -q --tb=short \
+            tests/workflows/test_dated_objective_completion.py \
+            tests/workflows/test_dated_objective_scheduler.py \
+            tests/workflows/test_receipt_bound_crm_readback.py \
+            tests/db/test_nexus_decision_genome_chain_pg.py \
+            tests/db/test_objective_continuation_scope_pg.py \
+            --junitxml="$RUNNER_TEMP/private-dated.xml" >"$RUNNER_TEMP/private-dated.log" 2>&1 || status=$?
+          python - "$status" <<'PY'
+          import os, sys, json, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])
+          report=root/"private-dated.xml"
+          cases=list(ET.parse(report).iter("testcase")) if report.exists() else []
+          required={"test_open_window_shortfall_saves_once_then_replay_does_not_replan",
+                    "test_closed_shortfall_records_inconclusive_verdict_not_replan",
+                    "test_closed_met_target_records_verified_success_and_replay_is_noop",
+                    "test_unestablished_target_does_not_get_false_terminal_verdict",
+                    "test_scheduled_tick_measures_then_persists_one_scoped_revision[verified_rank]",
+                    "test_scheduled_tick_measures_then_persists_one_scoped_revision[fresh_shortfall]"}
+          failures=[c.get("name") for c in cases if any(c.find(k) is not None for k in ("failure","error","skipped"))]
+          present={c.get("name") for c in cases}
+          passed=sys.argv[1]=="0" and required.issubset(present) and not failures and len(cases)>=29
+          result={"candidate":os.environ["M1_CANDIDATE"],"tree":os.environ["M1_TREE"],"tests":len(cases),"nonpassing":failures,"missing_required":sorted(required-present),"passed":passed,"m1_certified":False}
+          (root/"m1-dated-completion.json").write_text(json.dumps(result,sort_keys=True))
+          print(json.dumps(result,sort_keys=True))
+          if not passed and report.exists():
+              for c in cases:
+                  if c.get("name") in failures:
+                      for x in list(c):
+                          if x.tag in {"failure","error"}:
+                              print(c.get("name"), (x.get("message") or "").splitlines()[0][:180] if x.get("message") else x.tag)
+          raise SystemExit(not passed)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-dated-completion
+          path: ${{ runner.temp }}/m1-dated-completion.json
+          if-no-files-found: ignore
+          retention-days: 7

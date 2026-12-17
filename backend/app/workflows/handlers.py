@@ -483,8 +483,8 @@ def _receipt_bound_crm_readback(context: StepContext, cfg: dict[str, Any]) -> di
     """
     from dataclasses import replace
     from app.capability_ontology.registry import get_capability
-    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG, create_source_fields, measurement_source
-    from app.services.objective_outcome_receipts import committed_receipt_row
+    from app.services.approved_measurement_source import RECEIPT_SOURCE_ARG
+    from app.services.objective_outcome_receipts import committed_receipt_row, verified_create_source
     from app.services.outcome_verification import verify_sealed_write_readback
 
     def refuse(reason: str) -> None:
@@ -514,16 +514,18 @@ def _receipt_bound_crm_readback(context: StepContext, cfg: dict[str, Any]) -> di
     if len(vendors) != 1 or len(read_actions) != 1 or not context.client or not context.run_id:
         refuse("RECEIPT_READBACK_ACTION")
     receipt = committed_receipt_row(context.client, str(context.org_id), str(context.run_id), action)
-    if not isinstance(receipt, dict) or str(receipt.get("verified_record_id") or "") != record:
+    if not isinstance(receipt, dict):
         refuse("RECEIPT_READBACK_RECEIPT")
     connector = receipt.get("connector_id")
     args = receipt.get("original_args")
     if not isinstance(connector, str) or not connector or not isinstance(args, dict):
         refuse("RECEIPT_READBACK_RECEIPT")
-    source = args.get(RECEIPT_SOURCE_ARG)
-    bound_source = measurement_source(source) or create_source_fields(source)
-    if (str(args.get("connector_id") or connector) != connector
-            or (bound_source or {}).get("connector_id") != connector):
+    # Read create provenance independently of the base receipt schema and verify
+    # that its generation completed this exact approved dispatch.
+    source = verified_create_source(context.client, receipt, action, args)
+    if (source is None or source["record_id"] != record
+            or source["connector_id"] != connector
+            or source["environment"] != context.environment_name):
         refuse("RECEIPT_READBACK_RECEIPT")
     bound = replace(context, config={**cfg, "connector_id": connector})
     sealed = {k: v for k, v in args.items() if k != RECEIPT_SOURCE_ARG}

@@ -1,0 +1,54 @@
+name: M1 exact-source convergence preview
+on:
+  push:
+    branches: [qualification/m1-registered-evidence-20261213]
+    paths: ['.github/workflows/m1-exact-source-convergence.yml']
+permissions:
+  contents: read
+jobs:
+  merge-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      LIFECYCLE: e05c3b63802827af57bf135945ae0da0c3c2c219
+      LIFECYCLE_TREE: 158eb0fa1c151fa158183856a705420f7d8e61e9
+      INTEGRATION: 4cc1255890bcba4d239398193c189adc953eda74
+      INTEGRATION_TREE: 0270736ab0290977cbfcab41e4bd2dba196620e2
+      COMMON: e47ef19be501da2e25fb57a71b49169a6e3751d1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.LIFECYCLE }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: true
+      - name: Fetch only the pinned histories and verify identities
+        working-directory: source
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=100 origin "$LIFECYCLE" "$INTEGRATION"
+          test "$(git rev-parse HEAD)" = "$LIFECYCLE"
+          test "$(git rev-parse HEAD^{tree})" = "$LIFECYCLE_TREE"
+          test "$(git rev-parse "$INTEGRATION^{tree}")" = "$INTEGRATION_TREE"
+          test "$(git merge-base HEAD "$INTEGRATION")" = "$COMMON"
+      - name: Preview exact three-way merge without writing repository refs
+        working-directory: source
+        run: |
+          set -euo pipefail
+          git config user.name 'M1 merge preview'
+          git config user.email 'm1-preview@example.invalid'
+          rc=0
+          git merge --no-commit --no-ff "$INTEGRATION" > "$RUNNER_TEMP/merge.log" 2>&1 || rc=$?
+          test "$rc" -le 1
+          test "$(git rev-parse MERGE_HEAD)" = "$INTEGRATION"
+          python ../scripts/ci/m1-source-convergence/export_merge.py "$RUNNER_TEMP/m1-merge-preview"
+          git merge --abort
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m1-exact-source-merge-preview
+          path: ${{ runner.temp }}/m1-merge-preview/
+          if-no-files-found: error
+          retention-days: 7

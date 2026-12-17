@@ -1,0 +1,122 @@
+name: M1 preregistered Nexus Play ranking ablation
+on:
+  push:
+    branches: [qualification/m1-registered-evidence-20261213]
+    paths: ['.github/workflows/m1-nexus-frozen-ranking.yml']
+permissions:
+  contents: read
+concurrency:
+  group: m1-nexus-frozen-ranking
+  cancel-in-progress: false
+jobs:
+  frozen-ranking:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      M1_CANDIDATE: bf814825c136be85072b31c2d99e414f64db644f
+      M1_TREE: c7d0dcc87418045aa260685ce27f4543ce51bb5f
+      NEXUS_FIXTURE: 9f7a131bd59bab422c4872bd1dba73972775c613
+      NEXUS_FIXTURE_TREE: 7bea1dcf0e75371ab5c2065b8b735c31c8a6af5c
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.M1_CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.NEXUS_FIXTURE }}
+          path: nexus-fixture
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Verify both trees and install locked candidate dependencies
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "$M1_CANDIDATE"
+          test "$(git -C candidate rev-parse HEAD^{tree})" = "$M1_TREE"
+          test "$(git -C nexus-fixture rev-parse HEAD)" = "$NEXUS_FIXTURE"
+          test "$(git -C nexus-fixture rev-parse HEAD^{tree})" = "$NEXUS_FIXTURE_TREE"
+          python -m venv "$RUNNER_TEMP/nexus-frozen"
+          "$RUNNER_TEMP/nexus-frozen/bin/pip" install --no-cache-dir -q -r candidate/backend/requirements.txt
+      - name: Run the original matched ranking comparison with the candidate planner
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i \
+            HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/nexus-frozen/bin:/usr/bin:/bin" \
+            PYTHONPATH="$PWD/candidate/backend" M1_CANDIDATE="$M1_CANDIDATE" M1_TREE="$M1_TREE" \
+            NEXUS_FIXTURE="$NEXUS_FIXTURE" NEXUS_FIXTURE_TREE="$NEXUS_FIXTURE_TREE" \
+            "$RUNNER_TEMP/nexus-frozen/bin/python" - "$PWD/nexus-fixture/backend/app/ml" \
+            "$PWD/candidate/backend" "$RUNNER_TEMP/m1-nexus-frozen-ranking.json" <<'PY'
+          import importlib.util
+          import json
+          import os
+          from pathlib import Path
+          import runpy
+          import sys
+
+          fixture, candidate, output = map(Path, sys.argv[1:])
+          from app.services import objective_capability_composer as composer
+          assert Path(composer.__file__).is_relative_to(candidate)
+          name = "app.ml.nexus_ablation"
+          spec = importlib.util.spec_from_file_location(name, fixture / "nexus_ablation.py")
+          helper = importlib.util.module_from_spec(spec)
+          sys.modules[name] = helper
+          spec.loader.exec_module(helper)
+          report = runpy.run_path(str(fixture / "plan_ranking_ablation.py"))["run"]()
+          control = report["components"]["control_unused_input"]
+          strategy = report["components"]["strategy_ledger"]
+          passed = (
+              report["cases"] == 200
+              and strategy["verdict"] == "contributes"
+              and control["verdict"] == "no_value"
+              and control["changedCases"] == 0
+              and report["gateClosure"] is False
+          )
+          report.update(checkout=os.environ["M1_CANDIDATE"], tree=os.environ["M1_TREE"],
+                        fixtureCommit=os.environ["NEXUS_FIXTURE"], fixtureTree=os.environ["NEXUS_FIXTURE_TREE"],
+                        passed=passed, m1_certified=False, live_provider=False)
+          output.write_text(json.dumps(report, indent=2, sort_keys=True))
+          print(json.dumps(report, sort_keys=True))
+          raise SystemExit(0 if passed else 1)
+          PY
+      - name: Check archived provenance and fresh historical capability gate
+        if: always()
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i \
+            HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/nexus-frozen/bin:/usr/bin:/bin" \
+            PYTHONPATH="$PWD/candidate/backend" "$RUNNER_TEMP/nexus-frozen/bin/python" \
+            scripts/ci/m1-nexus-provenance.py "$PWD/candidate/backend" "$PWD/nexus-fixture/backend" \
+            "$RUNNER_TEMP/m1-historical-capability-coverage.json"
+          python - "$RUNNER_TEMP/m1-historical-capability-coverage.json" <<'PY_GATE'
+          import json
+          import sys
+          with open(sys.argv[1]) as report:
+              result = json.load(report)
+          closed = (result.get("product_commit") == "bf814825c136be85072b31c2d99e414f64db644f"
+                    and result.get("product_tree") == "c7d0dcc87418045aa260685ce27f4543ce51bb5f"
+                    and result.get("registry_structurally_consistent") is True
+                    and result.get("historical_summary", {}).get("gate_closed") is True
+                    and result.get("gate_closed") is True)
+          print("Historical matched evaluation gate:", "PASS" if closed else "BLOCKED")
+          raise SystemExit(not closed)
+          PY_GATE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-nexus-frozen-ranking
+          path: ${{ runner.temp }}/m1-nexus-frozen-ranking.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-historical-capability-coverage
+          path: ${{ runner.temp }}/m1-historical-capability-coverage.json
+          if-no-files-found: ignore
+          retention-days: 7

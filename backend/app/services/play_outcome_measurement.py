@@ -255,6 +255,10 @@ def tool_reader(
             return {"current": current.data, "baseline": None, "measurement_source": observed}
 
         current = invoke_compiled_read(ctx, recipe.read_action, read_params(recipe, record_id, windows, baseline=False))
+        # A scoped read must return from the same connector, not merely a
+        # successful record with a matching ID. Apply this to both operands.
+        if connector_id is not None and getattr(current, "connector_id", None) != connector_id:
+            return {"current": None, "baseline": None}
         if recipe.key == "accounting-invoice-collection" and current.success:
             from app.services.accounting_payment_evidence import reconcile_scoped_invoice_read
             data = reconcile_scoped_invoice_read(client, org_id, ctx, current, record_id, windows, invoke_compiled_read)
@@ -263,6 +267,8 @@ def tool_reader(
         if recipe.baseline_read:
             baseline = invoke_compiled_read(ctx, recipe.read_action,
                                             read_params(recipe, record_id, windows, baseline=True))
+            if connector_id is not None and getattr(baseline, "connector_id", None) != connector_id:
+                return {"current": None, "baseline": None}
         return {
             "current": current.data if current.success else None,
             "baseline": (baseline.data if baseline.success else None) if baseline is not None else None,

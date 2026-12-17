@@ -1,0 +1,14 @@
+{
+  "candidate": "2a4fc0ee642babbe382dcc322e98b6739a40c777",
+  "tree": "593e8d5f5535878ca7022416bd1f64c5722f5d4e",
+  "exit": 0,
+  "cases": 10,
+  "failed": [],
+  "errors": [],
+  "skipped": [],
+  "files": [
+    "tests.db.test_nexus_decision_genome_chain_pg"
+  ],
+  "uncovered": [],
+  "pass": true
+}

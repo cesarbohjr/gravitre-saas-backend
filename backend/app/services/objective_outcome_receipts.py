@@ -44,7 +44,7 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     ):
         source = None
     if source is None and isinstance(args, dict):
-        source = _verified_create_source(client, row, action, args)
+        source = verified_create_source(client, row, action, args)
     return {
         "receiptId": str(row["id"]),
         "runId": str(run_id),
@@ -55,7 +55,7 @@ def committed_run_receipt(client: Any, org_id: str, run_id: str, action: str) ->
     }
 
 
-def _verified_create_source(client: Any, row: dict[str, Any], action: str,
+def verified_create_source(client: Any, row: dict[str, Any], action: str,
                             args: dict[str, Any]) -> dict[str, str] | None:
     """A create's source (Core 7686358689): its three pre-bound fields plus the record id recorded once by a
     verified sealed read-back on this same receipt, in the generation that completed it. Else None."""
@@ -96,7 +96,7 @@ def committed_receipt_row(client: Any, org_id: str, run_id: str, action: str) ->
     rows = (
         client.table(RECEIPT_LEDGER)
         .select("id,org_id,idempotency_key,invoke_action,status,claim_generation,dispatch_claim_generation,"
-                "dispatch_committed_at,authority_run_id,connector_id,original_args,verified_record_id")
+                "dispatch_committed_at,authority_run_id,connector_id,original_args")
         .eq("org_id", org_id)
         .eq("authority_run_id", run_id)
         .eq("invoke_action", action)
@@ -212,7 +212,7 @@ def _gate_sealed_source(client: Any, org_id: str, action: str, source: dict[str,
     if row is None or str(row.get("id")) != receipt_id:
         return False
     original = row.get("original_args")
-    if not isinstance(original, dict) or _verified_create_source(client, row, action, original) != source:
+    if not isinstance(original, dict) or verified_create_source(client, row, action, original) != source:
         return False
     original = {k: v for k, v in original.items() if k != RECEIPT_SOURCE_ARG}
     seal_action = str(seal.get("invoke_action") or "")
