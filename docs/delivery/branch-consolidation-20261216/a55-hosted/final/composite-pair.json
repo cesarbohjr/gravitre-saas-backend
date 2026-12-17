@@ -1,0 +1,1 @@
+{"checks": {"adaptive_observed_in_recovered_journey": false, "both_pins_exact": true, "distinct_arms": true, "forced_restart_mechanics": true, "same_terminal_reasons": true, "same_terminal_status": true, "uninterrupted_control_mechanics": true}, "distinct_disposable_stacks": true, "gate3_certified": false, "m1_certified": false, "paired_mechanics_and_adaptation": false}
