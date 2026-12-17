@@ -21,12 +21,33 @@ def _fixture(pipe, path, page, capability=None):
     allowed_caps={hashlib.sha256(capability.encode()).hexdigest()} if capability is not None else set()
     lock=threading.Lock()
     with sqlite3.connect(path) as db:
-        db.execute('CREATE TABLE writes (id INTEGER PRIMARY KEY, cap_hash TEXT)')
+        db.execute('CREATE TABLE writes (id INTEGER PRIMARY KEY, cap_hash TEXT, record_json TEXT)')
     mutated=False
     release=threading.Event();release.set()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*_):pass
         def do_GET(self):
+            # Historical joined acceptance requires a source-of-record read,
+            # not the provider's write acknowledgement or the test's counter.
+            if self.path.startswith('/records/'):
+                record_id = self.path.removeprefix('/records/')
+                token = self.headers.get('X-QA-Capability', '')
+                cap_hash = hashlib.sha256(token.encode()).hexdigest()
+                if (not record_id.isascii() or not record_id.isdigit()
+                        or len(record_id) > 18 or capability is None
+                        or not any(hmac.compare_digest(cap_hash, value) for value in tuple(allowed_caps))):
+                    self.send_error(403); return
+                with lock, sqlite3.connect(path) as db:
+                    row = db.execute('SELECT id,record_json FROM writes WHERE id=? AND cap_hash=?',
+                                     (int(record_id), cap_hash)).fetchone()
+                if row is None:
+                    self.send_error(404); return
+                record = json.loads(row[1]) if row[1] else {}
+                data = json.dumps({**record, 'id': str(row[0])}).encode()
+                self.send_response(200); self.send_header('Content-Type','application/json')
+                self.send_header('Cache-Control','no-store')
+                self.send_header('Content-Length',str(len(data))); self.end_headers()
+                self.wfile.write(data); return
             if self.path=='/redirect':
                 self.send_response(302);self.send_header('Location','/page');self.end_headers();return
             if self.path=='/page':data,kind=page,'text/html'
@@ -36,11 +57,17 @@ def _fixture(pipe, path, page, capability=None):
         def do_POST(self):
             if self.path!='/write':self.send_error(404);return
             cap_hash=None
+            record_json=None
             if capability is not None:
                 try:
                     size=int(self.headers.get('Content-Length','0'))
                     if not 0<size<=4096:raise ValueError('bounds')
-                    token=json.loads(self.rfile.read(size)).get('cap','')
+                    payload=json.loads(self.rfile.read(size))
+                    token=payload.get('cap','')
+                    record=payload.get('record')
+                    if record is not None:
+                        if not isinstance(record,dict) or 'id' in record:raise ValueError('record shape')
+                        record_json=json.dumps(record,allow_nan=False)
                     if not isinstance(token,str):raise ValueError('shape')
                     cap_hash=hashlib.sha256(token.encode()).hexdigest()
                     if not any(hmac.compare_digest(cap_hash,value) for value in tuple(allowed_caps)):raise ValueError('scope')
@@ -49,7 +76,7 @@ def _fixture(pipe, path, page, capability=None):
             # Only this independent server owns the committed write counter.
             with lock, sqlite3.connect(path) as db:
                 db.execute('PRAGMA synchronous=FULL')
-                db.execute('INSERT INTO writes(cap_hash) VALUES(?)',(cap_hash,))
+                db.execute('INSERT INTO writes(cap_hash,record_json) VALUES(?,?)',(cap_hash,record_json))
             release.wait(10)
             self.send_response(204);self.end_headers()
     class Server(ThreadingHTTPServer):

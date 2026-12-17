@@ -204,7 +204,18 @@ def test_play_entry_point_decides_objective_credit(entry, monkeypatch):
                               (run_id,)).fetchone() == ("running", "approved")
             done = worker.child_worker(pg.host, pg.port, "", "lineage", "", lineage=True, local_executor=freshservice,
                                        write_params=dict(WRITE), check_result=handler_snapshot)
-            return ("completed" if done else "failed"), [], [], False
+            # This boundary fixture runs the real worker's governed dispatch,
+            # but substitutes its step engine (terminal fanout is tested below).
+            # Model the engine's persisted terminal state before the route
+            # reads back the canonical row; a returned tuple is not settlement.
+            status = "completed" if done else "failed"
+            persisted = db.execute(
+                "UPDATE workflow_runs SET status=%s WHERE id=%s AND org_id=%s "
+                "AND status='running' AND approval_status='approved' RETURNING status",
+                (status, run_id, ORG),
+            ).fetchone()
+            assert persisted == (status,)
+            return status, [], [], False
         monkeypatch.setattr(workflows, "execute_workflow_steps", step_engine)
 
         if entry == "goal_route":

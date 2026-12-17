@@ -42,9 +42,10 @@ def test_approvals_approve_alias_forwards_environment(monkeypatch: pytest.Monkey
     run_id = uuid4()
     captured: dict[str, object] = {}
 
-    async def fake_approve(run_id_arg, body, current_user, org_id, environment_name, settings):
+    async def fake_approve(run_id_arg, body, current_user, org_id, environment_name, settings, request=None):
         captured["environment_name"] = environment_name
         captured["settings"] = settings
+        captured["request"] = request
         return {"run_id": str(run_id_arg), "status": "pending_approval"}
 
     monkeypatch.setattr(workflows_module, "approve_run", fake_approve)
@@ -62,6 +63,7 @@ def test_approvals_approve_alias_forwards_environment(monkeypatch: pytest.Monkey
     assert response.status_code == 200
     assert captured["environment_name"] == "production"
     assert isinstance(captured["settings"], Settings)
+    assert captured["request"].url.path == f"/api/approvals/{run_id}/approve"
 
 
 def test_approve_run_emits_approval_recorded(monkeypatch: pytest.MonkeyPatch):
@@ -132,6 +134,7 @@ class _ChatApprovalTable:
     def __init__(self, store: dict) -> None:
         self.store = store
         self._update: dict | None = None
+        self.filters: list[tuple[str, object]] = []
 
     def select(self, *_a, **_k):
         return self
@@ -140,17 +143,30 @@ class _ChatApprovalTable:
         self._update = values
         return self
 
-    def eq(self, *_a, **_k):
+    def eq(self, key, value):
+        self.filters.append((key, value))
+        return self
+
+    def is_(self, key, value):
+        assert (key, value) == ("reviewed_at", "null")
+        self.filters.append((key, None))
         return self
 
     def limit(self, *_a, **_k):
         return self
 
     def execute(self):
-        if self._update is not None:
-            self.store["update"] = self._update
+        row = self.store["row"]
+        if self._update is not None and self.store.get("claim_before_update"):
+            row.update(status="approved", reviewed_at="2026-12-17T00:00:00Z")
+        if not all(row.get(key) == value for key, value in self.filters):
             return type("R", (), {"data": []})()
-        return type("R", (), {"data": [self.store["row"]]})()
+        if self._update is not None:
+            assert set(self.filters) == {("id", row["id"]), ("org_id", row["org_id"]),
+                                         ("status", "pending"), ("reviewed_at", None)}
+            self.store["update"] = self._update
+            row.update(self._update)
+        return type("R", (), {"data": [dict(row)]})()
 
 
 class _ChatApprovalClient:
@@ -162,9 +178,12 @@ class _ChatApprovalClient:
         return _ChatApprovalTable(self.store)
 
 
-def test_approvals_reject_alias_closes_chat_connector_write(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("claim_before_update", [False, True])
+def test_approvals_reject_alias_closes_chat_connector_write(monkeypatch: pytest.MonkeyPatch, claim_before_update):
     run_id = uuid4()
-    store = {"row": {"id": str(run_id), "type": "connector_chat", "status": "pending", "context": {}}}
+    store = {"row": {"id": str(run_id), "org_id": "org-1", "type": "connector_chat",
+                     "status": "pending", "reviewed_at": None, "context": {}},
+             "claim_before_update": claim_before_update}
 
     async def must_not_run(*_a, **_k):
         raise AssertionError("workflow reject must not run for chat writes")
@@ -178,7 +197,12 @@ def test_approvals_reject_alias_closes_chat_connector_write(monkeypatch: pytest.
     _authenticate()
     response = client.post(f"/api/approvals/{run_id}/reject", json={"comment": "Wrong list"})
 
-    assert response.status_code == 200, response.text
-    assert response.json()["status"] == "rejected"
-    assert store["update"]["status"] == "rejected"
-    assert store["update"]["context"] == {"rejection_reason": "Wrong list"}
+    if claim_before_update:
+        assert response.status_code == 409, response.text
+        assert "update" not in store
+        assert store["row"]["status"] == "approved"
+    else:
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "rejected"
+        assert store["update"]["status"] == "rejected"
+        assert store["update"]["context"] == {"rejection_reason": "Wrong list"}

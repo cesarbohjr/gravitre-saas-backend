@@ -3187,7 +3187,7 @@ async def approve_run(
                 except Exception:
                     logger.warning("objective_approved_research_unavailable")
 
-        final_status, step_rows, _, rate_limited = await asyncio.to_thread(
+        _final_status, _step_rows, _, rate_limited = await asyncio.to_thread(
             execute_workflow_steps,
             settings,
             org_id,
@@ -3210,13 +3210,28 @@ async def approve_run(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Retrieval temporarily unavailable",
             )
+        # Approval may be revoked or the run may be cancelled while the
+        # executor owns the workflow. Return its persisted scoped settlement,
+        # not the approval that was valid only at the start of execution.
+        try:
+            settled = await asyncio.to_thread(
+                get_run_with_steps, client, org_id, run_id_str, environment_name,
+            )
+        except Exception:
+            logger.warning("workflow_approval_settlement_read_unavailable run_id=%s", run_id_str)
+            settled = None
+        if not settled or not settled.get("status") or not settled.get("approval_status"):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Workflow settlement could not be read from the canonical run",
+            )
         return {
             "run_id": run_id_str,
-            "status": final_status,
-            "approval_status": "approved",
+            "status": settled["status"],
+            "approval_status": settled["approval_status"],
             "required_approvals": required,
             "approvals_received": approved_count,
-            "steps": [_step_to_out(s) for s in step_rows],
+            "steps": [_step_to_out(s) for s in settled.get("steps", [])],
             **({"objectiveResearch": research} if research is not None else {}),
         }
     pending: dict[str, Any] = {

@@ -308,6 +308,8 @@ def canonical_pg_cluster():
             "CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS "
             "$$ SELECT nullif(current_setting('request.jwt.claim.role',true),'') $$;",
             (MIGRATIONS / "20261016032018_write_invoke_idempotency.sql").read_text(),
+            (MIGRATIONS / "20261016032029_write_invoke_idempotency_grants.sql").read_text(),
+            (MIGRATIONS / "20261102095000_autonomous_atomic_write_claim.sql").read_text(),
             (MIGRATIONS / "20261118030000_write_recovery_context.sql").read_text(),
             (MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql").read_text(),
             (MIGRATIONS / "20261215200000_graph_recovery_owner_fence.sql").read_text(),

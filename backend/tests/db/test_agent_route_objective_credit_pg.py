@@ -106,7 +106,18 @@ def test_agent_run_cannot_be_edited_into_objective_credit(monkeypatch):
                                        write_params=dict(route.WRITE),
                                        check_result=lambda _c, r, p: snapshots.append(
                                            {"action": route.ACTION, "success": True, "params": p, **r.to_step_output()}))
-            return ("completed" if done else "failed"), [], [], False
+            # This boundary fixture runs the real worker's governed dispatch,
+            # but substitutes its step engine (terminal fanout is tested below).
+            # Model the engine's persisted terminal state before the route
+            # reads back the canonical row; a returned tuple is not settlement.
+            status = "completed" if done else "failed"
+            persisted = db.execute(
+                "UPDATE workflow_runs SET status=%s WHERE id=%s AND org_id=%s "
+                "AND status='running' AND approval_status='approved' RETURNING status",
+                (status, run_id, ORG),
+            ).fetchone()
+            assert persisted == (status,)
+            return status, [], [], False
         monkeypatch.setattr(workflows, "execute_workflow_steps", step_engine)
         approved = http.post(f"/api/workflows/runs/{run_id}/approve", json={})
         assert approved.status_code == 200 and approved.json()["status"] == "completed", approved.text

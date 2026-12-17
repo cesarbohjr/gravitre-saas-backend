@@ -218,8 +218,8 @@ def test_reviewed_step_that_binds_a_runtime_key_keeps_it():
     assert payload["skipped_nodes"] == ["reviewed"] and "upstream_outputs" not in payload
 
 
-def test_runs_outside_an_approved_objective_write_keep_their_parameters():
-    """The boundary is unchanged for reads, unapproved runs and ordinary workflows."""
+def test_reads_and_unapproved_runs_keep_parameters_but_all_approved_writes_isolate_context():
+    """Static sealed writes use one boundary independent of entry surface."""
     context = {"upstream_outputs": {"a": {}}, "skipped_nodes": [], "_core_objective_environment": ENV}
     read = params_for_step("invoke_tool", {"action": "freshservice.tickets.get", "params": {"ticket_id": 42}},
                            {**context, "approval_scope": {"definition_digest": "x"}})
@@ -228,4 +228,4 @@ def test_runs_outside_an_approved_objective_write_keep_their_parameters():
     assert "upstream_outputs" in unapproved
     ordinary = params_for_step("invoke_tool", {"action": ACTION, "params": {"ticket_id": 42, "status": 4}},
                                {"upstream_outputs": {}, "skipped_nodes": [], "approval_scope": {"definition_digest": "x"}})
-    assert "upstream_outputs" in ordinary
+    assert "upstream_outputs" not in ordinary and "skipped_nodes" not in ordinary
