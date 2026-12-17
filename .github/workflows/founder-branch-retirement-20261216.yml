@@ -1,0 +1,128 @@
+name: Founder-authorized one-time branch retirement
+on:
+  push:
+    branches: [development]
+    paths: [.github/workflows/founder-branch-retirement-20261216.yml]
+permissions:
+  contents: write
+concurrency:
+  group: founder-branch-retirement-20261216
+  cancel-in-progress: false
+jobs:
+  archive-and-retire:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development' && github.event.before == '3e489a3d709c3dd3b9482183b60c6b322bc3af8d' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Archive every old branch tip and independently restore bundle
+        run: |
+          cat > "$RUNNER_TEMP/retire.py" <<'PY'
+          import hashlib, json, os, pathlib, subprocess, sys
+          
+          out = pathlib.Path("retirement-evidence")
+          out.mkdir(exist_ok=True)
+          prefix = "refs/tags/archive/retired-branches-20261216/"
+          protected = {"refs/heads/main", "refs/heads/development"}
+          def git(*args, cwd=None):
+              return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+          def refs(pattern):
+              return {r: s for s, r in (line.split("\t", 1) for line in git("ls-remote", "--refs", "origin", pattern).splitlines())}
+          def dump(name, value):
+              (out / name).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+          def chunks(values, size=50):
+              for i in range(0, len(values), size):
+                  yield values[i:i+size]
+          def ensure(condition, msg):
+              if not condition:
+                  raise RuntimeError(msg)
+          
+          mode = sys.argv[1]
+          if mode == "archive":
+              original = refs("refs/heads/*")
+              ensure(protected <= original.keys(), "Protected refs missing")
+              ensure(original["refs/heads/development"] == os.environ["GITHUB_SHA"], "Development moved; abort before mutations")
+              ensure(original["refs/heads/main"] == "3e489a3d709c3dd3b9482183b60c6b322bc3af8d", "Main moved; abort")
+              ensure(len(original) > 2, "Nothing to retire")
+              git("fetch", "--no-tags", "origin", "+refs/heads/*:refs/remotes/origin/*")
+              retired = {ref: {"sha": sha, "tag": prefix + ref.removeprefix("refs/heads/")} for ref, sha in original.items() if ref not in protected}
+              for ref, item in retired.items():
+                  ensure(git("rev-parse", "refs/remotes/origin/" + ref.removeprefix("refs/heads/")) == item["sha"], "Ref changed during fetch: " + ref)
+                  git("cat-file", "-e", item["sha"] + "^{commit}")
+                  git("check-ref-format", item["tag"])
+              ensure(refs("refs/heads/*") == original, "Branch snapshot changed; abort")
+              existing = refs(prefix + "*")
+              expected = {item["tag"]: item["sha"] for item in retired.values()}
+              ensure(all(existing.get(tag, sha) == sha for tag, sha in expected.items()), "Archive tag collision; abort")
+              for tag, sha in expected.items():
+                  git("update-ref", tag, sha)
+              for batch in chunks(list(expected.items())):
+                  git("push", "--atomic", "origin", *(sha + ":" + tag for tag, sha in batch))
+              actual = refs(prefix + "*")
+              ensure(all(actual.get(tag) == sha for tag, sha in expected.items()), "Remote archive verification failed")
+              ensure(refs("refs/heads/*") == original, "Branch snapshot changed after archiving; abort before deleting")
+              dump("manifest.json", {"original_branches": original, "retired": retired, "protected": sorted(protected), "archive_tags_verified": len(expected), "archive_namespace": prefix})
+              bundle = out / "gravitre-retired-branches.bundle"
+              git("bundle", "create", str(bundle), "--all")
+              git("bundle", "verify", str(bundle))
+              restored = pathlib.Path(os.environ["RUNNER_TEMP"]) / "gravitre-archive-restore.git"
+              git("clone", "--mirror", str(bundle.resolve()), str(restored))
+              git("fsck", "--connectivity-only", "--no-reflogs", cwd=str(restored))
+              for tag, sha in expected.items():
+                  ensure(git("rev-parse", tag, cwd=str(restored)) == sha, "Restored bundle mismatch: " + tag)
+              with bundle.open("rb") as f:
+                  digest = hashlib.file_digest(f, "sha256").hexdigest()
+              dump("archive-verification.json", {"archive_tags_verified": len(expected), "bundle_restored_tags_verified": len(expected), "bundle_sha256": digest, "bundle_bytes": bundle.stat().st_size, "protected": {r: original[r] for r in protected}})
+              print("Archive verified: " + str(len(expected)) + " remote tags and restored bundle tips.")
+          elif mode == "delete":
+              manifest = json.loads((out / "manifest.json").read_text())
+              verification = json.loads((out / "archive-verification.json").read_text())
+              original, retired = manifest["original_branches"], manifest["retired"]
+              expected = {item["tag"]: item["sha"] for item in retired.values()}
+              ensure(not protected.intersection(retired), "Protected ref scheduled for deletion")
+              ensure(set(retired) == set(original) - protected, "Incomplete archive manifest")
+              ensure(verification["archive_tags_verified"] == verification["bundle_restored_tags_verified"] == len(retired), "Unverified archive or bundle")
+              ensure(refs("refs/heads/*") == original, "Branch list changed after archive; abort")
+              actual = refs(prefix + "*")
+              ensure(all(actual.get(tag) == sha for tag, sha in expected.items()), "Archive tags missing or changed")
+              remaining = dict(original)
+              for batch in chunks(list(retired.items())):
+                  ensure(refs("refs/heads/*") == remaining, "Concurrent branch changes; stop")
+                  actual = refs(prefix + "*")
+                  ensure(all(actual.get(item["tag"]) == item["sha"] for _, item in batch), "Archive tag missing; stop")
+                  # Explicit lease per retired ref: refuse any tip updated after snapshot.
+                  git("push", "--atomic", *("--force-with-lease=" + ref + ":" + item["sha"] for ref, item in batch), "origin", *(":" + ref for ref, item in batch))
+                  for ref, _ in batch:
+                      remaining.pop(ref)
+                  ensure(refs("refs/heads/*") == remaining, "Unexpected ref state after deletion")
+                  dump("deletion-progress.json", {"remaining": remaining, "deleted_count": len(original) - len(remaining)})
+              final = refs("refs/heads/*")
+              actual = refs(prefix + "*")
+              ensure(final == {r: original[r] for r in protected}, "Final branch verification failed")
+              ensure(all(actual.get(tag) == sha for tag, sha in expected.items()), "Final archive verification failed")
+              dump("final-verification.json", {"remaining_branches": final, "deleted_count": len(retired), "archive_tags_verified": len(expected), "restored_bundle_tips_verified": verification["bundle_restored_tags_verified"], "bundle_sha256": verification["bundle_sha256"]})
+              print("Retirement verified: only main and development remain; every archived tip matches.")
+          else:
+              raise RuntimeError("Unexpected mode")
+          PY
+          python3 "$RUNNER_TEMP/retire.py" archive
+      - name: Upload verified recoverable bundle and branch manifest before deletion
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gravitre-retired-branch-recovery-bundle
+          path: retirement-evidence/
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
+      - name: Retire only verified source refs with explicit tip leases
+        run: python3 "$RUNNER_TEMP/retire.py" delete
+      - name: Preserve verification and deletion ledger
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gravitre-retirement-verification
+          path: retirement-evidence/*.json
+          if-no-files-found: warn
+          retention-days: 90
