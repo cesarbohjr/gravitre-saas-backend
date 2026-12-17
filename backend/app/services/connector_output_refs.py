@@ -131,12 +131,20 @@ def extract_step_output_ref(step: dict[str, Any]) -> dict[str, Any] | None:
     return ref
 
 
-def _param_record_ids(params: dict[str, Any] | None) -> dict[str, str]:
-    """Record identifiers a step was invoked with (``contact_id``, ``page_url`` ...)."""
+def _param_record_ids(params: dict[str, Any] | None, *, action: str = "") -> dict[str, str]:
+    """Record identifiers a step was invoked with, including declared SDK record parameters."""
+    # The public SDK declaration is validated at registration (a closed write
+    # schema and exact record ID). Only that identifier is added; arbitrary
+    # payload fields, status values, and unregistered action hints stay out.
+    declared_id = None
+    if action:
+        from app.connectors.sdk.registry import get_public_partner_verification
+        proof = get_public_partner_verification(action)
+        declared_id = proof.record_id_param if proof is not None else None
     out: dict[str, str] = {}
     for key, value in (params or {}).items():
         name = str(key)
-        if not (name.endswith("_id") or name in {"id", "page_url", "url"}):
+        if not (name.endswith("_id") or name in {"id", "page_url", "url"} or name == declared_id):
             continue
         if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value).strip():
             out[name] = str(value).strip()[:500]
@@ -197,7 +205,7 @@ def enrich_invoke_tool_snapshot(
     from app.services.connector_outcome_effects import classify_write_effect
 
     payload = dict(data or {})
-    ids = _param_record_ids(params)
+    ids = _param_record_ids(params, action=action)
     if ids:
         payload["params_ids"] = ids
     nested = payload.get("data") if isinstance(payload.get("data"), dict) else {}

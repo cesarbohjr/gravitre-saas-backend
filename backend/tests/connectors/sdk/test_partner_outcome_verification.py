@@ -342,3 +342,39 @@ def test_sdk_definition_supplies_governed_receipt_source_and_independent_read():
         identity.return_value = None
         assert source() is None
         hs["records.change"].assert_not_called()
+
+
+def test_sdk_manifest_record_argument_survives_canonical_workflow_outcome_bridge(monkeypatch):
+    """Non-suffix SDK ID and nonstandard write verb travel through the actual step snapshot."""
+    from app.services.connector_outcome_effects import classify_write_effect, is_mutating_action
+    from app.services.connector_output_refs import collect_connector_output_refs, enrich_invoke_tool_snapshot
+    from app.services.execution_outcome import _play_writes
+    from app.services.play_outcome_measurement import source_record_candidates
+
+    pack = SimpleNamespace(pack_id="sdk-proof")
+    recipe = SimpleNamespace(key="sdk-proof-update", match_actions=[WRITE], source_system=VENDOR,
+                             record_type="ticket", record_id_fields=["record"])
+    monkeypatch.setattr("app.outcome_packs.registry.verification_recipes", lambda: [(pack, recipe)])
+
+    def snapshot(action, args):
+        snap = enrich_invoke_tool_snapshot(action=action, data={"accepted": True}, params=args)
+        return snap, collect_connector_output_refs([{"status": "completed", "output_snapshot": snap}])[0]
+
+    # No registration: a caller cannot declare arbitrary fields as record IDs.
+    _, before = snapshot(WRITE, ARGS)
+    assert "record" not in before.get("params_ids", {})
+    register_partner_connector(manifest(), handler_map(), readiness=Mock(return_value=True))
+    assert is_mutating_action(WRITE) and not is_mutating_action(READ)
+    assert classify_write_effect(invoke_action=WRITE, result_data={"outcome_effect": "read"}) == "unknown"
+    snap, ref = snapshot(WRITE, {**ARGS, "connector_id": "acct-1", "unrelated": "private"})
+    assert snap["outcome_effect"] == "unknown"  # a provider ack is not a verified business result
+    assert ref["params_ids"] == {"record": "42", "connector_id": "acct-1"}
+    event = SimpleNamespace(metadata={"connector_output_refs": [ref]}, verified_output=None)
+    write, = _play_writes(event)
+    assert source_record_candidates(write["action"], output=write["output"], params=write["params"]) == [{
+        "recipe_key": "sdk-proof-update", "pack_id": "sdk-proof", "system": VENDOR,
+        "record_type": "ticket", "record_id": "42",
+    }]
+    clear_partner_registry()
+    _, after = snapshot(WRITE, ARGS)
+    assert "record" not in after.get("params_ids", {})

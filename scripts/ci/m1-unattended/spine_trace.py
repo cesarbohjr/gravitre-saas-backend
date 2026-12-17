@@ -188,6 +188,31 @@ def install():
         sys.setprofile(observer)
 
 
+
+# The immutable restart driver prepends its fixture directory to PYTHONPATH.
+# Its original sitecustomize owns the loopback-only CRM redirect; Python
+# imports only that first sitecustomize in each restarted interpreter.
+FIXTURE_STARTUP_SHA256 = "585df4eb7dbace4f3b2fa293d68db25b15282fd713dc951873fc445ab47b6411"
+
+
+def attach_fixture_startup(fixture, hook):
+    """Compose the two startup hooks in the disposable archive only."""
+    startup = Path(fixture) / "sitecustomize.py"
+    original = startup.read_bytes()
+    if hashlib.sha256(original).hexdigest() != FIXTURE_STARTUP_SHA256:
+        raise ValueError("unexpected pinned CRM fixture startup")
+    observer = Path(hook) / "m1_spine_observer.py"
+    observer.write_bytes(Path(__file__).read_bytes())
+    composed = original + (
+        b"\n# Preserve the original redirect; also trace restarted interpreters.\n"
+        b"if os.environ.get('M1_SPINE_BACKEND') and os.environ.get('M1_SPINE_TRACE_DIR'):\n"
+        b"    from m1_spine_observer import install as install_spine_observer\n"
+        b"    install_spine_observer()\n"
+    )
+    compile(composed, str(startup), "exec")
+    startup.write_bytes(composed)
+
+
 def _read_trace(directory):
     events = []
     for file in sorted(Path(directory).glob("trace-*.jsonl")):
@@ -289,6 +314,10 @@ def compare(root, pair, candidate, tree):
 
 
 def main():
+    if sys.argv[1] == "attach-child":
+        _, _, fixture, hook = sys.argv
+        attach_fixture_startup(fixture, hook)
+        return
     if sys.argv[1] == "compare":
         _, _, root, pair_path, candidate, tree = sys.argv
         try:

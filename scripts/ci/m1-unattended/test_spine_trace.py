@@ -99,6 +99,53 @@ class SpineTraceTests(unittest.TestCase):
             self.assertNotIn("never-log-this",raw_trace)
             self.assertNotIn(RUN,raw_trace)
 
+    def test_restarted_worker_composes_immutable_redirect_and_observer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            backend=root/"backend"; fixture=root/"fixture"; hook=root/"hook"; private=root/"private"
+            fixture.mkdir(); hook.mkdir(); private.mkdir()
+            original = (
+                '"""HARNESS ONLY: activates the S2 HubSpot redirect in any Python process started with this folder on\n'
+                'PYTHONPATH and S2_HUBSPOT_FIXTURE set (e.g. the worker the restart case kills and restarts)."""\n'
+                'import os\n\nif os.environ.get("S2_HUBSPOT_FIXTURE"):\n'
+                '    import s2_hubspot_redirect\n\n    s2_hubspot_redirect.install()\n'
+            ).encode()
+            startup=fixture/"sitecustomize.py"; startup.write_bytes(original)
+            (fixture/"s2_hubspot_redirect.py").write_text(
+                "import os\ndef install():\n    os.environ['FIXTURE_REDIRECT_INSTALLED']='yes'\n")
+            (hook/"sitecustomize.py").write_bytes(Path(trace.__file__).read_bytes())
+            service=backend/"app/services"; service.mkdir(parents=True)
+            (service/"canvas_write_gate.py").write_text(
+                "def require_approved_authority_run(*, client, org_id, run_id, authority_ref):\n"
+                "    return {'id': run_id} if run_id == authority_ref else None\n")
+            (service/"tool_service.py").write_text(
+                "from app.services.canvas_write_gate import require_approved_authority_run\n"
+                "def invoke_tool(ctx, action, params=None):\n"
+                "    return require_approved_authority_run(client=None, org_id=ctx.org_id, "
+                "run_id=ctx.run_id, authority_ref=ctx.run_id)\n")
+            trace.attach_fixture_startup(fixture,hook)
+            self.assertTrue(startup.read_bytes().startswith(original))
+            self.assertEqual((hook/"m1_spine_observer.py").read_bytes(),Path(trace.__file__).read_bytes())
+            with self.assertRaises(ValueError):
+                trace.attach_fixture_startup(fixture,hook)
+            code=("import os\nfrom types import SimpleNamespace\n"
+                  "from app.services.tool_service import invoke_tool\n"
+                  "assert os.environ.get('FIXTURE_REDIRECT_INSTALLED') == 'yes'\n"
+                  f"ctx=SimpleNamespace(org_id={ORG!r},run_id={RUN!r})\n"
+                  "invoke_tool(ctx,'hubspot.deals.update',{'secret':'never-log-this'})\n"
+                  # The actual crash arm kills a child before the response;
+                  # records must already exist without interpreter shutdown.
+                  "os._exit(0)\n")
+            env={**os.environ,"PYTHONPATH":f"{fixture}:{backend}:{hook}:{backend}",
+                 "S2_HUBSPOT_FIXTURE":"http://127.0.0.1:12345",
+                 "M1_SPINE_BACKEND":str(backend),"M1_SPINE_TRACE_DIR":str(private)}
+            proc=subprocess.run([sys.executable,"-c",code],env=env,capture_output=True,text=True,timeout=10)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            observed=trace._read_trace(private)
+            self.assertEqual({r["stage"] for r in observed},{"write_invoke","write_authority"})
+            self.assertTrue(all(r["run"]==trace.ident(RUN) and r["org"]==trace.ident(ORG) for r in observed))
+            self.assertNotIn("never-log-this","".join(x.read_text() for x in private.glob("trace-*.jsonl")))
+
     def test_compare_same_pin_exact_digest_and_fail_closed(self):
         pair=dict.fromkeys(("registered_journeys_same_pin", "dated_unattended_nonconnector_autonomy_same_pin",
                              "actions_run_exact", "distinct_disposable_stacks", "dated_disposable_stack_proof"), True)

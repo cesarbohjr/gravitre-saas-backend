@@ -668,3 +668,146 @@ def test_future_receipt_vote_cannot_reorder_a_current_plan(world, monkeypatch):
     order, used, evidence = world.plan(rivals=(RIVAL_BEFORE,))
     assert (order, used) == ([PLAY, RIVAL_BEFORE], True)
     assert evidence[PLAY]["decidedSamples"] == MIN_SAMPLES_FOR_UCB
+
+
+@requires_pg
+def test_sdk_definition_receipted_outcome_changes_later_plan_at_same_threshold(world, monkeypatch):
+    """A fifth governed outcome from a different SDK definition feeds the existing ledger.
+
+    Uses the existing disposable PostgreSQL receipt/learning relations and
+    shared ACTIONED bridge, independent SDK read, credit, and ranking. As
+    with World.act, the approved run/receipt is a post-dispatch fixture;
+    this is not a signed-in third-connector or actual dispatch claim proof.
+    """
+    from unittest.mock import Mock
+
+    from app.connectors.sdk import clear_partner_registry
+    from app.connectors.sdk.registry import get_public_partner_executor, register_partner_connector
+    from app.outcome_packs import registry as packs
+    from app.services.approved_measurement_source import approved_write_source
+    from app.services.connector_output_refs import collect_connector_output_refs, enrich_invoke_tool_snapshot
+    from app.services.gate_write_seal import _fingerprint
+    from app.services.tool_types import NormalizedResult
+    from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
+    from tests.connectors.sdk.test_partner_outcome_verification import (
+        READ as sdk_read, WRITE as sdk_write, VENDOR as sdk_vendor, handler_map, manifest,
+    )
+
+    rivals = (RIVAL_BEFORE,)
+    assert world.plan(rivals=rivals)[:2] == ([RIVAL_BEFORE, PLAY], False)
+    for i in range(MIN_SAMPLES_FOR_UCB - 1):
+        assert world.measure(world.act(i)).verified >= 1
+    prior = world.credit()["attributedToObjective"][METRIC]
+    assert world.plan(rivals=rivals)[:2] == ([RIVAL_BEFORE, PLAY], False)
+
+    # Register only a new provider definition and matching business recipe.
+    # The recipe uses the existing SLA semantics and the SDK's declared ID
+    # argument "record" (not a built-in provider name or _id suffix).
+    definitions = packs.verification_recipes()
+    template_pack, template = next((p, r) for p, r in definitions
+        if ACTION in r.match_actions and any(c.metric_key == METRIC for c in r.contributions))
+    recipe = template.model_copy(update={
+        "key": "sdk-qualification-sla", "source_system": sdk_vendor, "match_actions": [sdk_write],
+        "read_action": sdk_read, "record_type": "ticket", "record_id_param": "key",
+        "record_id_fields": ["record"], "read_params": {}, "baseline_read": False,
+    })
+    monkeypatch.setattr(packs, "verification_recipes", lambda: [*definitions, (template_pack, recipe)])
+
+    # Test-owned connector row and independent provider table; no real token,
+    # remote network, provider calls, model calls or framework registration changes.
+    world.db.execute("ALTER TABLE connectors ADD COLUMN type text, ADD COLUMN vendor text")
+    world.db.execute("UPDATE connectors SET type=%s,vendor=%s WHERE id=%s", (sdk_vendor, sdk_vendor, CONNECTOR))
+    world.db.execute("CREATE TABLE fixture_sdk_records(id int PRIMARY KEY, account text, state text, priority int)")
+    run, receipt, ticket = _ids(100)
+    args = {"record": str(ticket), "status": "resolved", "priority": 2, "connector_id": CONNECTOR}
+    account = "fixture-sdk-account"
+
+    def scoped_connector(client, org_id, connector_id, *, environment_name):
+        rows = world.rows("connectors", "id=%s AND org_id=%s AND environment=%s AND deleted_at IS NULL",
+                          (connector_id, org_id, environment_name))
+        return rows[0] if len(rows) == 1 else None
+    monkeypatch.setattr("app.connectors.repository.get_connector", scoped_connector)
+    monkeypatch.setattr("app.connectors.rate_limit.enforce_rate_limit", lambda *_a, **_k: None)
+
+    actions = handler_map()
+    def sdk_provider_read(ctx, params):
+        # Provider evidence comes from its independent fixture table, not the
+        # caller's expected source or the committed write payload.
+        assert ctx.expected_measurement_source is None
+        observed_id, observed_account, state, priority = world.db.execute(
+            "SELECT id,account,state,priority FROM fixture_sdk_records WHERE id=%s", (int(params["key"]),)
+        ).fetchone()
+        source = {"connector_id": ctx.connector_id, "environment": ctx.environment_name,
+                  "account": observed_account, "record_id": str(observed_id)}
+        return NormalizedResult(True, sdk_read, {"ticket": {
+            "id": observed_id, "state": state, "priority": priority,
+            "created_at": "2026-12-08T08:00:00Z", "due_by": "2026-12-08T14:00:00Z",
+            "stats": {"resolved_at": "2026-12-08T12:00:00Z"},
+        }}, connector_id=ctx.connector_id, measurement_source=source)
+    actions["records.get"] = Mock(side_effect=sdk_provider_read)
+    clear_partner_registry()
+    try:
+        register_partner_connector(manifest(), actions, readiness=Mock(return_value=True),
+            measurement_identity=lambda _client, org, row: account if (
+                org == ORG and row["id"] == CONNECTOR and row["environment"] == "synthetic"
+            ) else None)
+        source = approved_write_source(world.client, ORG, environment="synthetic",
+                                       connector_id=CONNECTOR, action=sdk_write, arguments=args)
+        assert source == _source(ticket, account)
+
+        # Same generic in-run seal/receipt contract as S2. The fixture inserts
+        # the completed approved run and dispatch-committed receipt, NOT a
+        # fabricated claim that the real approval/dispatch route executed.
+        fp = _fingerprint(sdk_write, args)
+        assert fp and fp != _fingerprint(sdk_write, {**args, "status": "other"})
+        definition = {"steps": [{"id": "write-1", "type": "invoke_tool", "config": {"action": sdk_write}}]}
+        parameters = {"_core_objective_environment": ENV,
+            "play": {"key": PLAY, "version": "1", "objective_id": GOAL,
+                     "plan_revision_id": PLAN, "decision_id": _decision(PLAY)},
+            APPROVAL_SCOPE_KEY: {"gate_sealed_writes": [
+                {"node_id": "write-1", "gate_node_id": "approval", "invoke_action": sdk_write,
+                 "arguments": args, "fingerprint": fp}]}}
+        world.db.execute("""INSERT INTO workflow_runs(id,org_id,workflow_id,run_type,status,approval_status,
+                         definition_snapshot,parameters,environment,environment_id)
+                         VALUES (%s,%s,%s,'execute','completed','approved',%s,%s,'synthetic',%s)""",
+                         (run, ORG, WF, Jsonb(definition), Jsonb(parameters), ENV))
+        world.db.execute("""INSERT INTO write_invoke_idempotency(id,org_id,idempotency_key,invoke_action,status,
+                         claim_generation,authority_run_id,dispatch_claim_generation,dispatch_committed_at,
+                         connector_id,original_args) VALUES (%s,%s,%s,%s,'completed',1,%s,1,
+                         '2026-12-08T10:00:00Z',%s,%s)""",
+                         (receipt, ORG, "invoke:sdk:qualification", sdk_write, run, CONNECTOR,
+                          Jsonb({**args, "_approved_measurement_source": source})))
+        # Independent fixture provider state initially has the wrong account.
+        world.db.execute("INSERT INTO fixture_sdk_records VALUES (%s,'wrong-account','resolved',2)", (ticket,))
+        snap = enrich_invoke_tool_snapshot(action=sdk_write, data={"accepted": True}, params=args)
+        refs = collect_connector_output_refs([{"status": "completed", "output_snapshot": snap}])
+        event = ExecutionOutcomeEvent(org_id=ORG,status="completed",source="api",run_id=run,workflow_id=WF,
+                                      metadata={"connector_output_refs": refs})
+        assert eo._record_play_actioned_result(world.client,event,"completed","2026-12-08T10:00:01Z")
+        actioned, = world.rows("intelligence_outcome_events",
+                               "workflow_run_id=%s AND metadata->>'verification_state'='ACTIONED'", (run,))
+        assert actioned["metadata"]["governed_receipt"]["source"] == source
+        assert actioned["metadata"]["source_record_candidates"][0]["record_id"] == str(ticket)
+        assert world.credit()["attributedToObjective"][METRIC] == prior
+
+        # Execute the real SDK guarded executor for every independent read.
+        monkeypatch.setattr("app.services.sealed_read_execution.invoke_compiled_read",
+                            lambda ctx, action, params: get_public_partner_executor(action)(ctx, params))
+        reader = measurement.tool_reader(world.client, ORG, settings=SimpleNamespace(),
+                                          environment_name="synthetic", connector_id=CONNECTOR)
+        row = {**actioned, "created_at": (NOW - timedelta(hours=12)).isoformat()}
+        assert measurement.measure_actioned_row(world.client, ORG, row, reader=reader, now=NOW).verified == 0
+        assert world.credit()["attributedToObjective"][METRIC] == prior
+        assert world.plan(rivals=rivals)[:2] == ([RIVAL_BEFORE, PLAY], False)
+        world.db.execute("UPDATE fixture_sdk_records SET account=%s WHERE id=%s", (account, ticket))
+        result = measurement.measure_actioned_row(world.client, ORG, row, reader=reader, now=NOW)
+        assert result.verified >= 1, result.as_dict()
+        assert world.credit()["attributedToObjective"][METRIC] == prior + 1
+        assert world.plan(rivals=rivals)[:2] == ([PLAY, RIVAL_BEFORE], True)
+        assert world.plan(rivals=rivals, org=OTHER_ORG)[:2] == ([RIVAL_BEFORE, PLAY], False)
+        assert measurement.measure_actioned_row(world.client, ORG, row, reader=reader, now=NOW).verified == 0
+        assert world.credit()["attributedToObjective"][METRIC] == prior + 1
+        assert len(world.ledger()) == MIN_SAMPLES_FOR_UCB
+        actions["records.change"].assert_not_called()
+    finally:
+        clear_partner_registry()

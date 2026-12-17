@@ -79,6 +79,13 @@ def is_mutating_action(invoke_action: str | None) -> bool:
     action = str(invoke_action or "").strip().lower()
     if not action:
         return False
+    # Public SDK registration owns action access. Arbitrary partner verb names
+    # (e.g. "change") do not silently turn approved writes into reads.
+    from app.connectors.sdk.registry import get_public_partner_action
+
+    partner = get_public_partner_action(action)
+    if partner is not None:
+        return bool(partner.requires_approval)
     return any(marker in action for marker in MUTATING_ACTION_MARKERS)
 
 
@@ -211,6 +218,11 @@ def classify_write_effect(
         return "already_existed"
     if explicit in {"accepted_async", "noop", "unknown", "read", "created", "updated"}:
         # Honor explicit classifications from callers/vendors.
+        if explicit == "read":
+            from app.connectors.sdk.registry import get_public_partner_action
+            partner = get_public_partner_action(str(invoke_action or "").strip().lower())
+            if partner is not None and partner.requires_approval:
+                return "unknown"
         if explicit == "created" and not has_effect_proof(data, meta.get("verified_output")):
             # Soft: don't trust "created" without proof when mutating.
             if is_mutating_action(invoke_action) and success:

@@ -274,6 +274,9 @@ spine_env=()
 if [[ "$arm" == update-dated ]]; then
     install -d -m 755 "$scratch/spine-hook"
     install -m 644 "$work/scripts/ci/m1-unattended/spine_trace.py" "$scratch/spine-hook/sitecustomize.py"
+    # The pinned child prepends its own CRM redirect startup. Compose, do not
+    # replace it; both hooks must load in the actual killed/restarted worker.
+    python "$work/scripts/ci/m1-unattended/spine_trace.py" attach-child "$fixdir" "$scratch/spine-hook"
     sudo install -d -m 700 -o "$service" "$scratch/home/spine"
     spine_env+=(PYTHONPATH="$scratch/spine-hook:$scratch/src/backend"
         M1_SPINE_BACKEND="$scratch/src/backend" M1_SPINE_TRACE_DIR="$scratch/home/spine")
