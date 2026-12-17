@@ -1,4 +1,4 @@
-name: M1 Front Voice shared objective and financial qualification
+name: M1 revision-bound Front consent and shared Voice qualification
 on:
   push:
     branches: ['checkpoint/m1-unified-focused-qa-20261216']
@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      M1_CANDIDATE: ef4e9badf1996ac011c5a0000f36c6cb9e67b222
-      M1_TREE: bb6df2554a91f99728c2db41dbdd66be339ec707
+      M1_CANDIDATE: 2d488f6b8bc58278864a5f5e9a1fef4a0e4c609b
+      M1_TREE: c892e81bf83001ac63f6214deb9dd77fc9560b2f
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: m1-shared-voice-backend-regression
+          name: m1-governed-control-voice-backend-regression
           path: ${{ runner.temp }}/revenue-result.json
           if-no-files-found: error
           retention-days: 7
@@ -67,8 +67,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      M1_CANDIDATE: ef4e9badf1996ac011c5a0000f36c6cb9e67b222
-      M1_TREE: bb6df2554a91f99728c2db41dbdd66be339ec707
+      M1_CANDIDATE: 2d488f6b8bc58278864a5f5e9a1fef4a0e4c609b
+      M1_TREE: c892e81bf83001ac63f6214deb9dd77fc9560b2f
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -94,7 +94,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/front-out"
           rc=0
-          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/front-out" PATH="$PATH" CI=true NODE_ENV=test pnpm exec vitest run __tests__/gravitre/objective-measurement.test.ts __tests__/gravitre/goals-redesign.test.tsx __tests__/lib/voice-socket-reconnect.test.ts --reporter=json --outputFile="$RUNNER_TEMP/front-out/tests.json" >"$RUNNER_TEMP/front-private.log" 2>&1 || rc=$?
+          sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/front-out" PATH="$PATH" CI=true NODE_ENV=test pnpm exec vitest run __tests__/gravitre/objective-measurement.test.ts __tests__/gravitre/research-control.test.ts __tests__/gravitre/goals-redesign.test.tsx __tests__/lib/voice-socket-reconnect.test.ts --reporter=json --outputFile="$RUNNER_TEMP/front-out/tests.json" >"$RUNNER_TEMP/front-private.log" 2>&1 || rc=$?
           echo "$rc" > "$RUNNER_TEMP/front-out/tests-exit"
           rc=0
           sudo unshare --net -- runuser -u "$(id -un)" -- env -i HOME="$RUNNER_TEMP/front-out" PATH="$PATH" CI=true pnpm exec tsc --noEmit >"$RUNNER_TEMP/front-typecheck.log" 2>&1 || rc=$?
@@ -109,6 +109,8 @@ jobs:
           raw=json.loads(read("tests.json") or "{}")
           results={"candidate":os.environ["M1_CANDIDATE"],"tree":os.environ["M1_TREE"],"total":raw.get("numTotalTests"),"passed":raw.get("numPassedTests"),"failed":raw.get("numFailedTests"),"pending":raw.get("numPendingTests"),"test_exit":read("tests-exit"),"type_exit":read("types-exit"),"m1_certified":False}
           ok=results["test_exit"]=="0" and results["type_exit"]=="0" and bool(results["total"]) and results["total"]==results["passed"]
+          # Export test identities only; never raw logs, stack traces or request bodies.
+          results["failing_tests"]=[str(a.get("fullName",""))[:220] for t in raw.get("testResults",[]) for a in t.get("assertionResults",[]) if a.get("status")=="failed"]
           results["qualified"]=ok
           (p.parent/"front-result.json").write_text(json.dumps(results,sort_keys=True))
           print(json.dumps(results))
@@ -117,7 +119,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: m1-front-shared-objective-regression
+          name: m1-front-governed-control-regression
           path: ${{ runner.temp }}/front-result.json
           if-no-files-found: error
           retention-days: 7
