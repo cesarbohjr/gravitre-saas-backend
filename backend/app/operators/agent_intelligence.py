@@ -4420,6 +4420,22 @@ class AgentIntelligence:
                 if _context_task is not None and not _context_task.done():
                     _context_task.cancel()
                     _mark("context_prefetch_cancelled")
+                if live_turn.get("turn_terminal_state") == "cancelled":
+                    # Never pass a confirmed stop through answer composition,
+                    # speech observation, partial-text reconciliation or the
+                    # cognitive completion path. Close only an open text part;
+                    # the existing cancellation completion carries no answer.
+                    if text_id is not None:
+                        yield emit_text_end(text_id)
+                    yield AssistantStreamComplete(
+                        full_content="",
+                        tool_results=[],
+                        react_result=None,
+                        model="cancelled",
+                        message_id=message_id,
+                        task_state=live_turn.get("task_state"),
+                    )
+                    return
                 task_state = live_turn.get("task_state") or task_state
                 if conversation_id and isinstance(task_state, dict) and (
                     task_state.get("work_artifacts") or task_state.get("durable_deliverable")

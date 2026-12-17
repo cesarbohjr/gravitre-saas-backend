@@ -407,3 +407,34 @@ async def test_diagnostic_stream_releases_only_observed_counts(counts):
     assert _squash(shown) == _squash(complete.full_content) == _squash(expected)
     assert ("0 matching items" in shown) == ("result_count" in counts)
     assert not complete.pending_task
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("partial", [False, True])
+async def test_confirmed_live_stop_never_composes_or_delegates(partial):
+    """Actual stream consumer must not persist partial prose as a completed answer."""
+    async def stopped(**kwargs):
+        if partial and kwargs.get("on_text_delta"):
+            for sentence in _SENTENCES:
+                await kwargs["on_text_delta"](sentence)
+        return {"stop_pipeline": True, "turn_terminal_state": "cancelled",
+                "message": "", "model": "cancelled", "tool_results": [],
+                "task_state": {"stop_fixture": True}}
+
+    async def forbidden_classical(**_kwargs):
+        pytest.fail("confirmed stop delegated to classical")
+        yield  # pragma: no cover
+
+    query = "Explain product retention trends." if partial else "Explain a subscriber cancellation rate."
+    # The LIVE boundary is the injected fixture; unrelated optional model
+    # enrichment must stay offline even if an earlier stage attempts it.
+    with patch("app.services.model_router.ModelRouter.complete",
+               AsyncMock(side_effect=RuntimeError("offline cancelled-turn fixture"))):
+        timeline = await _run_typed_turn(stopped, query=query, react_stream=forbidden_classical)
+    if partial:
+        assert _deltas(timeline), "fixture must release text before the stop"
+    result = _complete(timeline)
+    assert result.model == "cancelled"
+    assert result.full_content == ""
+    assert result.tool_results == []
+    assert result.task_state == {"stop_fixture": True}

@@ -44,6 +44,9 @@ jobs:
             GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin PYTHONPATH=. \
             "$RUNNER_TEMP/voice-venv/bin/python" -m pytest -q --junitxml="$RUNNER_TEMP/voice-junit.xml" \
             tests/services/test_text_voice_task_execution_parity.py \
+            tests/services/test_live_fallthrough_terminal_contract.py \
+            tests/services/test_unified_turn_fallthrough_enum.py \
+            tests/operators/test_typed_live_streaming.py::test_confirmed_live_stop_never_composes_or_delegates \
             tests/db/test_objective_progress_assistant_read_pg.py \
             tests/db/test_voice_goal_readback_pg.py \
             tests/db/test_voice_goal_readback_m1_negative_control_pg.py \
