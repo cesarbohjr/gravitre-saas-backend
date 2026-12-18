@@ -200,6 +200,9 @@ class VoicePipelineSession:
     # Muted reply -> user_turn_starts when it was muted: a later start means
     # the user moved on, so the reply's result is shown instead of spoken.
     muted_at_turn_starts: dict[int, int] = field(default_factory=dict)
+    # Replies muted only because an explain aside ran over them (never by the
+    # user's "stop talking"): their result is still spoken after the aside.
+    aside_muted_reply_ids: set[int] = field(default_factory=set)
     # voice_explain_aside_v1 (with voice_interrupt_intents_v1).
     explain_aside_enabled: bool = False
     # Set by the cognitive LLM service: True while a confirmed turn runs.
@@ -310,6 +313,8 @@ class VoicePipelineSession:
 
     def mute_reply(self, reply_id: int | None = None) -> int:
         rid = self.reply_id if reply_id is None else int(reply_id)
+        # A silence asked for (or any ordinary mute) is never aside-only.
+        self.aside_muted_reply_ids.discard(rid)
         if rid == self.reply_id:
             self.recovery_record = None
         self.muted_reply_ids.add(rid)
@@ -321,6 +326,17 @@ class VoicePipelineSession:
         if len(self.muted_reply_ids) > 16:
             self.muted_reply_ids = set(sorted(self.muted_reply_ids)[-16:])
         return rid
+
+    def mute_reply_for_aside(self, reply_id: int) -> int:
+        """Mute the task's reply reopened behind an explain aside (not a silence the user asked for)."""
+        rid = self.mute_reply(reply_id)
+        self.aside_muted_reply_ids.add(rid)
+        if len(self.aside_muted_reply_ids) > 16:
+            self.aside_muted_reply_ids = set(sorted(self.aside_muted_reply_ids)[-16:])
+        return rid
+
+    def reply_muted_for_aside_only(self, reply_id: int) -> bool:
+        return int(reply_id) in self.aside_muted_reply_ids
 
     def reply_muted(self, reply_id: int | None = None) -> bool:
         rid = self.reply_id if reply_id is None else int(reply_id)

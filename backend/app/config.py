@@ -1409,6 +1409,18 @@ class Settings(BaseSettings):
             "voice_answer_first_v1",
         ),
     )
+    # Goal claim gate (#638): answer text goes out a sentence at a time and a
+    # sentence affirming a Goal was met, credited or is on track is dropped from
+    # the transcript, speech, the aside's running answer and the stored turn.
+    # The governed Goal readback is the only place Goal truth is said
+    # (voice_goal_claim_gate.py). Off until the runtime owner reviews it.
+    voice_goal_claim_gate_v1: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "VOICE_GOAL_CLAIM_GATE_V1",
+            "voice_goal_claim_gate_v1",
+        ),
+    )
     # Run context assembly concurrently with the unified-turn LIVE pass instead of
     # after it. LIVE is discarded on ~48% of turns (read/connector tool defer),
     # and on a measured spoken tool turn its 3.9s stacked in front of a 4.5s

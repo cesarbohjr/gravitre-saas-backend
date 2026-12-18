@@ -54,6 +54,34 @@ def _number(value: Any) -> str | None:
     return f"{value:,.2f}".rstrip("0").rstrip(".")
 
 
+# Units Core's metric definitions give that are said after the number. Others
+# (count, ratio, score, currency, ...) stay a bare number, as before.
+_SPOKEN_UNITS = {"percent": ("percent", "percent"), "minutes": ("minute", "minutes"), "days": ("day", "days")}
+
+
+def _metric_unit(result: dict[str, Any], metric_key: Any) -> str | None:
+    """The unit Core's read gives for the Goal's own metric, from ``metrics``."""
+    for entry in result.get("metrics") or []:
+        if isinstance(entry, dict) and entry.get("metricKey") == metric_key:
+            unit = entry.get("unit")
+            return unit if isinstance(unit, str) and unit in _SPOKEN_UNITS else None
+    return None
+
+
+def _measured(value: Any, unit: str | None) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if unit == "percent":
+        # One decimal, as the Web headline shows it ("66.7%").
+        text = f"{value:,.1f}".rstrip("0").rstrip(".")
+    else:
+        text = _number(value)
+    if unit is None:
+        return text
+    singular, plural = _SPOKEN_UNITS[unit]
+    return f"{text} {singular if unit != 'percent' and float(value) == 1 else plural}"
+
+
 def _count(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
@@ -160,11 +188,12 @@ def render_goal_progress(output: Any, *, conversation_id: str | None) -> str | N
         )
     if not parts:
         parts.append("Nothing has been verified for this goal yet.")
-    current = _number(result.get("current"))
+    unit = _metric_unit(result, result.get("metricKey"))
+    current = _measured(result.get("current"), unit)
     if current is None:
         parts.append(f"I don't have an independent measurement of {metric} yet.")
     else:
-        target = _number(result.get("target"))
+        target = _measured(result.get("target"), unit)
         if "currentCurrency" in result:
             current_currency = currency_code(result.get("currentCurrency"))
             target_currency = currency_code(result.get("targetCurrency"))
