@@ -165,4 +165,6 @@ NEXUS-LEARN-001: disposable HTTP artifact transfer remained on the approved warm
 
 Voice: the low-usage route's Core review fixes and the onset-hold transport pause are on development, both flags default off. WebRTC spoken-cancel work-cancel remains about 30 ms over the 500 ms limit on the offline trace; physical Voice, parity and the 50% large-model-call target remain open. [Voice lane entry](branch-consolidation-20261216/README.md#voice-lane-unpublished-work-reconciled-onto-development-2026-12-18-claude-voice).
 
+Voice / Core review: the low-usage fixes are accepted with one change (the pinned or fine-tuned agent check does not see the model on the agent row the PCM socket loads; flag stays default off until fixed); the onset-hold transport pause is accepted. [Core review](branch-consolidation-20261216/README.md#core-review-of-the-voice-low-usage-fixes-and-the-onset-hold-transport-pause-2026-12-18-claude-core).
+
 NEXUS-LEARN-001: newly published registry artifact URLs bind the model, version and SHA-256 of the uploaded bytes. Downloads verify those bytes before returning them. Legacy version-only rows remain readable. [Registry identity evidence](branch-consolidation-20261216/README.md#content-verified-registry-artifact-identity).

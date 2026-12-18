@@ -1148,3 +1148,43 @@ Core / Nexus / Integration · M1 Gate 4 · NEXUS-LEARN-001. Product base `0fe179
 Offline replay of test_registry_inference.py, test_federated_adoption_boundaries.py and test_learning_to_rank.py: 14 passed, 0 failed, 1 skipped (optional Flower runtime unavailable); pytest-asyncio and Starlette deprecations. Controls cover distinct bytes in one version, wrong and legacy upload responses, matching and mismatched download bytes, legacy reads and existing model/version/private-store checks. Changed paths: backend/app/ml/registry.py, backend/tests/ml/test_registry_inference.py, backend/tests/ml/test_federated_adoption_boundaries.py, this ledger, M1_ACCEPTANCE_CHECKLIST.md and m1-gap-ledger.md. No live object store run, artifact backfill, cache optimization or hosted timing measurement. Identity relies on the version row as the trusted reference; SHA-256 is not a publisher signature. Next: scope coefficient reuse to the verified content identity while retaining permission and deployment checks on every lookup; legacy artifacts require uncached handling. Gate 4 and M1 certification remain open.
 
 Remote development readback: [integrated registry change and tests](https://github.com/cesarbohjr/gravitre-saas-backend/commit/dd92aaf7801fa7c488de63671078821ab91d54d1), tree `932b86bfd8ff13c2bf9e6daac6e45faa18244e18`.
+
+#### Core review of the Voice low-usage fixes and the onset-hold transport pause (2026-12-18, Claude Core)
+
+Review only: no application, test, flag or migration change. Reviewed code commits `7af1ba118` and `40d8884d2` as they stand on development `0fe179c12b61a72e3eaaee681f0096729a81578c` (tree `2aa6b5e3641e105af0d092f760769cdb61bdef51`); the Voice runtime files are unchanged from there to `9292dd6fb`. Requested by the Voice lane entry above (`next_action`). No gate is closed by this entry.
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `0fe179c12` / `2aa6b5e36`; this entry is committed over `9292dd6fb0a98f6682956d4f06c498981894c00b` |
+| track / milestone / owner | Core review of Voice runtime / M1 (Voice V4–V5 stay open) / Voice owns the one requested change |
+| requirement_ids | Voice V4–V5; founder directive #638 7686438700 (low-usage prototype); Core review #638 7687162710 (M1, M2, L1–L3) |
+| changed_paths | this ledger, `m1-gap-ledger.md` |
+| passed | Local, provider-free, on `0fe179c12`: `tests/services/pipecat_voice` 1,874 passed, 1 skipped; `test_low_usage_core_review.py` + `test_low_usage_route.py` 55 passed. Core's own probes, below |
+| failed | One Core probe, by design: the M2 agent gate at the PCM socket entry (finding 1) |
+| not_run | Hosted CI on this head, full backend suite, any live, paid or physical session, the paired transport trace |
+| status_by_requirement | `7af1ba118`: REVIEWED, **accepted with one change** (flag stays default off until it lands). `40d8884d2`: REVIEWED, **accepted**, one low note |
+| remaining_blockers | Finding 1 before `VOICE_LOW_USAGE_ROUTE_V1` is enabled anywhere |
+| next_action / owner | Voice: fix finding 1 with a test that enters through the socket's agent row; Core re-reviews that change only |
+
+**`7af1ba118` — low-usage route fixes.**
+
+| Core item (7687162710) | Result | How it was checked |
+|---|---|---|
+| M1 a small-lane run that falls back had already written | FIXED | Probe: fallback at a tool event yields only today's path's write (the abandoned small run's deferred write is dropped); an answered run commits its deferred write at first answer text |
+| M2 policy half: small model blocked or policy unreadable | FIXED | Code reading and Voice's tests: blocked or unreadable policy keeps today's path, also for speculative runs |
+| M2 agent half: pinned or fine-tuned agent keeps its model | **NOT FIXED at the PCM socket entry** | Finding 1 |
+| L1 unreadable task state kept the pin | FIXED | Strict task-state read; unreadable gives no pin |
+| L2 inner stream closed only by garbage collection on barge-in | FIXED | Probe: inner stream is closed as soon as the wrapper is closed |
+| L3 tools after answer text | Characterised by a test, behind the same write gate | Accepted as is |
+
+**Finding 1 (MEDIUM, Voice owner).** `low_usage_route.small_lane_block_reason` decides from `agent.model`, `trained_model_id` and `config`. The PCM socket loads its agent row in `backend/app/routers/pipecat_voice.py` with `.select("id,name,voice_profile,department")` (falling back to `{"id": agent_id}`), and that row is what reaches `cognitive_llm` and `speculative_prefetch`. Probe with both row shapes: the gate returns `None`, so the small lane is allowed for an agent whose stored row pins a model or names a fine-tuned one. The brain loads the full agent later, but `model_override` is resolved before the agent's own model, so the small model still wins. Voice's tests set a full agent dictionary on the service and so do not see this. Either fix is acceptable: the router also selects `model, trained_model_id, config`; or the gate treats a row without a `model` key as unknown and blocks. The second is safer because it also covers the fallback row. Not reached today: the flag is default off and enabled nowhere. `voice_gateway.py` and `voice.py` select the whole row and are not affected.
+
+Residual, cost only, not a correctness defect: on a fallback at the knowledge-base tool event the retrieval has already run once and runs again on today's path.
+
+**`40d8884d2` — onset hold pauses the output transport.** Voice's two questions:
+- *A hold can never cancel work:* confirmed by code reading and the nine tests. The gate never touches the turn's work token; only a confirmed interruption cancels.
+- *A write that waited through an interruption is dropped:* confirmed. An interruption during a hold advances the gate's drop counter, the waiting write returns false, and pipecat (1.12.0) then does not push that frame downstream, so it is not counted as heard.
+
+Low note (Voice owner, test-only): a waiting write sits inside pipecat's own write timeout (`audio_out_write_timeout_secs`, default 10 s, not overridden in the app). The hold waits at most `ONSET_HOLD_MAX_S` + 0.5 s = 2.0 s, so there is margin today, but nothing ties the two values together; a hold longer than the write timeout would make pipecat treat the client as gone for the rest of the session. A test that pins "longest hold wait is shorter than the transport write timeout" would keep that from drifting. Also noted, same as with no hold: after a release, one frame already in flight can still be written if an interruption follows in the same loop tick.
+
+Not covered by this review: live or physical audio, the WebRTC 500 ms work-cancel result (unchanged, OPEN / NOT PASSED), spoken approval read-back (not changed by these commits), and the not-integrated call-census patch.
