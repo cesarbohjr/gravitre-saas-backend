@@ -61,6 +61,9 @@ logger = get_logger(__name__)
 # Long enough for Flux's start-of-turn (~0.7 s) plus classification; past it
 # the reply goes on, which is the behaviour before this flag.
 ONSET_HOLD_MAX_S = 1.5
+# A write waiting on the hold gives up this long after the hold's own limit.
+# The sum must stay below the transport's write timeout (pinned in a test).
+HELD_WRITE_WAIT_MARGIN_S = 0.5
 # Silero start window. Pipecat's default is 0.2 s; a hold is cheap to undo, so
 # reacting sooner is worth an occasional release.
 ONSET_START_SECS = 0.15
@@ -170,7 +173,7 @@ class OnsetHoldGate(FrameProcessor):
             return True
         dropped = self._dropped
         try:
-            await asyncio.wait_for(self._open.wait(), self._max_hold_s + 0.5)
+            await asyncio.wait_for(self._open.wait(), self._max_hold_s + HELD_WRITE_WAIT_MARGIN_S)
         except TimeoutError:
             logger.warning("voice_onset_hold_write_wait_expired")
         return self._dropped == dropped

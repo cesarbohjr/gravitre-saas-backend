@@ -201,3 +201,16 @@ def test_the_pipeline_pauses_the_output_transport_and_wires_the_quiet_release() 
     source = inspect.getsource(pipeline.build_pipecat_voice_task)
     assert "onset_gate.pause_transport_output(transport.output())" in source
     assert "on_quiet=onset_gate.release_if_wordless" in source
+
+
+def test_longest_hold_wait_stays_inside_the_transport_write_timeout() -> None:
+    # Core review of 40d8884d2: a write waiting on the hold sits inside
+    # pipecat's own write timeout. Nothing else ties the two values, so pin
+    # that every bound a held write can wait for is shorter than that timeout.
+    from pipecat.transports.base_transport import TransportParams
+
+    from app.services.pipecat_voice import onset_hold
+
+    write_timeout = TransportParams().audio_out_write_timeout_secs
+    longest_wait = onset_hold.ONSET_HOLD_MAX_S + onset_hold.HELD_WRITE_WAIT_MARGIN_S
+    assert 0 < longest_wait < write_timeout

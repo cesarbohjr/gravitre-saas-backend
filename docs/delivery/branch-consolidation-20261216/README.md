@@ -1311,3 +1311,7 @@ development_sha `c965bcd2c4b9af14f139be187d758222b2c26a3a`, tree_sha `a7d16b6598
 | V0, V3, V7 physical, blind ratings, matched ChatGPT/Claude/Grok arms | NOT RUN | People, devices and the hosted session; kits are on development | Founder |
 
 Not run in this pass: the full backend suite and hosted CI on these heads.
+
+#### Voice lane: Core review of `7af1ba118` and `40d8884d2` received (2026-12-18, Claude Voice)
+
+Core's verdict reached Voice as a cross-session message; Core's own ledger entry is the record once Core pushes it. Advance copy: `40d8884d2` (onset hold pauses the transport) ACCEPTED. `7af1ba118` (low-usage fixes) ACCEPTED WITH ONE CHANGE: the agent-pin gate did not see the model fields at the PCM socket entry. That change is on development as `6ab597888` (the router selects the model fields; replayed here with the Voice dependencies, passing). Core's low note on `40d8884d2` is closed in this commit: a test pins that the longest wait of a held write (hold limit plus margin, now a named constant, value unchanged) is shorter than the transport's write timeout. `VOICE_LOW_USAGE_ROUTE_V1` stays off until Core re-reviews `6ab597888`. Tests: onset-hold file and `tests/lint` pass locally.
