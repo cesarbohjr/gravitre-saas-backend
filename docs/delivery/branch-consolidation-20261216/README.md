@@ -812,3 +812,16 @@ Method: a git merge of the Core archive `94bbf19a7` is unsound (development alre
 #### Follow-up to the third Core batch — untrusted decision id on Objective execute (2026-12-18, Claude Nexus)
 
 `tests/db/test_goal_environment_handoff_pg.py` (`client_evidence`) expected an untrusted `decision_id` on Objective execute to be ignored (200). Since `c4ac6951e` the request refuses a named decision that is not the plan step's own (422), and that rule is the one both lanes carry. The test now asserts the refusal first (422, no run, no registration call, nothing observed) and then proves the remaining untrusted client evidence is still ignored. No application code changed. Local: 10 passed in the module. This was the only failing case in the hosted research and execution qualification on `c4ac6951e` and `1adc1338d`. Status: TESTED locally; hosted confirmation on the commit that adds this note is entered in the next update. M1 remains NOT CERTIFIED.
+
+#### Hosted results for the third Core batch and its follow-up (2026-12-18, Claude Nexus)
+
+| Commit | Hosted check | Result |
+|---|---|---|
+| `1adc1338de955859351d84c58d8f3601278fa969` | Registered signed-in journeys (run 50264942197, failed jobs re-run once after a download 403) | PASSED: S1 clean, S1 restart/reinstall, six S2 arms, comparison |
+| `1adc1338de955859351d84c58d8f3601278fa969` | Migration replay, MSP qualification, MSP browser journey | PASSED |
+| `99d250d0bb83b30f9a36fb214ba977d77c976927` (tree `5586ff3f1`) | Research and execution qualification (run 50268045904) | PASSED |
+| `99d250d0bb83b30f9a36fb214ba977d77c976927` | Backend regression (run 50268046047) | FAILED: 20,992 collected, 0 skipped; the only errors are the two cases of `tests/db/test_gate_seal_spend_postgrest_pg.py` added by the third batch; provider sandbox cases remain deferred |
+
+The registered journeys did not run on `99d250d0b` (it changes one test and this ledger), so the journey evidence is on `1adc1338d`, not on the head.
+
+Cause of the two regression errors: the ported fixture starts PostgREST against the disposable cluster over loopback TCP, and development's harness listens on TCP only when `GRAVITRE_PG_LOOPBACK=1`. The fixture now sets it. No application code changed. Verified in the Nexus container with the same PostgREST release the workflow pins (v16.6, checksum matched): this module, `test_nexus_portable_goal.py` and `test_nexus_scoped_llm_state_pg.py` together 51 passed. Hosted confirmation on the commit that adds this note is entered in the next update. M1 remains NOT CERTIFIED.

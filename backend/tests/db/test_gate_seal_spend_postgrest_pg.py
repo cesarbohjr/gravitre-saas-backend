@@ -45,10 +45,11 @@ def _schema() -> str:
 
 
 @pytest.fixture
-def rest():
+def rest(monkeypatch):
     binary = os.environ.get("GRAVITRE_POSTGREST_BIN")
     if not binary:
         pytest.skip("set GRAVITRE_POSTGREST_BIN for disposable PostgREST")
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")  # PostgREST reaches the cluster over loopback TCP
     with pg_cluster(_schema()) as pg, ExitStack() as stack:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
