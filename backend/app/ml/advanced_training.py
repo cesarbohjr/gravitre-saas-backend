@@ -8,13 +8,118 @@ from typing import Any
 import numpy as np
 
 from app.config import Settings, get_settings
+from app.core.logging import get_logger
 from app.ml.base import ModelMetrics
 from app.workflows.repository import get_supabase_client
 
+logger = get_logger(__name__)
+
+
+_VERIFICATION_PAGE = 250
+_RECEIPT_IDENTITY = ("receiptId", "runId", "action", "dispatchGeneration", "committedAt", "source")
+
+
+def _verified_receipt_records(client: Any, org_id: str, run_ids: set[str]) -> set[tuple[str, str]] | None:
+    """(run id, source record id) pairs that hold a VERIFIED, receipt-bound Play decision.
+
+    Evaluation custody section 2 item 2, with the Play-learning path's own rule and no new
+    definition: a ``play_business_result`` decision that is source-of-record verified, is a
+    counted VERIFIED SUCCESS or a decisive VERIFIED FAILURE (``deliver_verified_play_learning``),
+    passes ``source_verified_action_receipt`` against its ACTIONED owner, and whose receipt is
+    still the one committed receipt of that run in the governed write ledger
+    (``committed_run_receipt``). ``None`` means verification could not be established; the
+    caller then trains on nothing. Nothing is repaired or inferred.
+    """
+    from app.plays.impact import VERIFIED_FAILURE, VERIFIED_SUCCESS, counts_in_total
+    from app.plays.outcomes import PLAY_BUSINESS_RESULT_EVENT
+    from app.services.approved_measurement_source import measurement_source
+    from app.services.objective_outcome_receipts import committed_run_receipt, source_verified_action_receipt
+
+    def ledger():
+        return (client.table("intelligence_outcome_events").select("*").eq("org_id", org_id)
+                .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT))
+
+    def owned(row: Any) -> bool:
+        return (isinstance(row, dict) and str(row.get("org_id")) == org_id and bool(row.get("id"))
+                and row.get("outcome_event") == PLAY_BUSINESS_RESULT_EVENT)
+
+    try:
+        decisions: list[dict[str, Any]] = []
+        wanted = sorted(run_ids)
+        for offset in range(0, len(wanted), 100):
+            batch, cursor = wanted[offset:offset + 100], None
+            while True:
+                query = (ledger().eq("metadata->>source_of_record_verified", "true")
+                         .in_("workflow_run_id", batch).order("id"))
+                if cursor is not None:
+                    query = query.gt("id", cursor)
+                page = query.limit(_VERIFICATION_PAGE).execute().data
+                if not isinstance(page, list) or len(page) > _VERIFICATION_PAGE:
+                    return None
+                ids = [str(row.get("id") or "") if isinstance(row, dict) else "" for row in page]
+                if any(not key for key in ids) or ids != sorted(set(ids)) or (cursor is not None and ids and ids[0] <= cursor):
+                    return None
+                decisions.extend(page)
+                if len(page) < _VERIFICATION_PAGE:
+                    break
+                cursor = ids[-1]
+
+        eligible = []
+        for row in decisions:
+            meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+            state = meta.get("verification_state")
+            if (not owned(row) or str(row.get("workflow_run_id") or "") not in run_ids
+                    or meta.get("source_of_record_verified") is not True
+                    or state not in {VERIFIED_SUCCESS, VERIFIED_FAILURE}
+                    or (state == VERIFIED_SUCCESS and not counts_in_total(meta))
+                    or not meta.get("verified_from_actioned_outcome_id")):
+                continue
+            eligible.append((row, str(meta["verified_from_actioned_outcome_id"])))
+
+        owners: dict[str, dict[str, Any]] = {}
+        owner_ids = sorted({owner for _row, owner in eligible})
+        for offset in range(0, len(owner_ids), 100):
+            batch = owner_ids[offset:offset + 100]
+            rows = ledger().in_("id", batch).limit(len(batch) + 1).execute().data or []
+            if len(rows) > len(batch):
+                return None
+            for row in rows:
+                if not owned(row) or str(row["id"]) not in batch or str(row["id"]) in owners:
+                    return None
+                owners[str(row["id"])] = row
+
+        committed: dict[tuple[str, str], dict[str, Any] | None] = {}
+        verified: set[tuple[str, str]] = set()
+        for row, owner in eligible:
+            actioned = owners.get(owner)
+            receipt = source_verified_action_receipt(row, actioned) if actioned else None
+            action = receipt.get("action") if receipt else None
+            if not isinstance(action, str) or not action:
+                continue
+            run_id = str(row["workflow_run_id"])
+            if (run_id, action) not in committed:
+                committed[(run_id, action)] = committed_run_receipt(client, org_id, run_id, action)
+            current = committed[(run_id, action)]
+            if not current or any(receipt.get(k) != current.get(k) for k in _RECEIPT_IDENTITY):
+                continue
+            source = measurement_source(receipt.get("source"))
+            if source is not None:
+                verified.add((run_id, str(source["record_id"])))
+        return verified
+    except Exception as exc:  # noqa: BLE001 - an unreadable ledger is unknown, never "verified"
+        logger.warning("catalog_training_verification_unavailable org=%s error=%s", org_id, type(exc).__name__)
+        return None
+
 
 def _measured_revenue(org_id: str, settings: Settings) -> list[dict[str, Any]]:
-    rows = (get_supabase_client(settings).table("agent_action_outcomes")
-            .select("metric_value_before,metric_value_after,action_type,measured_at")
+    """Measured ``deal_amount`` rows whose write traces to a VERIFIED, receipt-bound outcome.
+
+    Fail closed: a row with no run or record, a run with no verified receipt-bound decision for
+    that record, or a verification ledger that cannot be read, contributes nothing.
+    """
+    client = get_supabase_client(settings)
+    rows = (client.table("agent_action_outcomes")
+            .select("metric_value_before,metric_value_after,action_type,measured_at,workflow_run_id,target_entity_id")
             .eq("org_id", org_id).eq("metric_name", "deal_amount")
             .not_.is_("measured_at", "null").order("measured_at").limit(10000).execute().data or [])
     valid = []
@@ -26,8 +131,15 @@ def _measured_revenue(org_id: str, settings: Settings) -> list[dict[str, Any]]:
             continue
         if not np.isfinite([before, after]).all() or not isinstance(row.get("action_type"), str) or measured.tzinfo is None:
             continue
+        if not row.get("workflow_run_id") or row.get("target_entity_id") in (None, ""):
+            continue
         valid.append({**row, "before": before, "after": after, "measured": measured})
-    return valid
+    if not valid:
+        return []
+    verified = _verified_receipt_records(client, str(org_id), {str(row["workflow_run_id"]) for row in valid})
+    if not verified:
+        return []
+    return [row for row in valid if (str(row["workflow_run_id"]), str(row["target_entity_id"])) in verified]
 
 
 async def train_bounded_outcome_model(org_id: str, model_name: str, *, settings: Settings | None = None) -> dict[str, Any]:

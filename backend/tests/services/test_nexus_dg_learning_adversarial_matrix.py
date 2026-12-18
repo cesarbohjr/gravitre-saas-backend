@@ -2,15 +2,16 @@
 
 Covers the cases the Gate 4 assessment found missing: contradictory outcomes on
 one receipt (A), delayed outcomes (B), revocation after a shadow candidate
-exists (C) and deletion (D).
+exists (C) and erasure (D).
 
 What runs for real (unchanged production code):
 
 * ``play_outcome_measurement.measure_actioned_row`` (decision write, claim and
   decision uniqueness, ``_emit_learning``) and ``recover_play_learning``;
-* ``verified_play_learning.deliver_verified_play_learning`` (all three channels);
+* ``verified_play_learning.deliver_verified_play_learning`` (all three channels) and
+  ``erase_play_learning_inputs``;
 * ``strategy_performance_ledger.StrategyPerformanceLedger`` (``_shadow_play_candidate``,
-  ``rank_strategies`` -> ``_rank_verified_cohort`` -> ``_receipted_rows``);
+  ``rank_strategies`` -> ``_rank_verified_cohort`` -> ``_available_rows`` -> ``_receipted_rows``);
 * ``objective_qualification_scope.allows_verified_reuse`` and
   ``objective_execution_scope.active_environment_id``;
 * ``objective_capability_composer.plan_objective`` -> ``strategy_evidence`` ->
@@ -26,24 +27,29 @@ qualification tests stub them). The qualification flags live on this module's
 own ``SimpleNamespace`` settings object only; no global setting is changed, no
 provider, model or network is used.
 
-A test named ``test_recorded_gap_*`` pins CURRENT behaviour that is NOT the
-safe behaviour. It is a record of a gap, not an endorsement; its docstring says
-how it must change when the gap is closed.
+Founder decisions of 2026-12-18 (code-health register CH-31..CH-33): a vote delivered late
+is not backdated for ranking (B), Play-learning inputs have one erasure path that
+reconciliation respects (D), and the per-metric decision rule is kept and pinned (A). No
+``test_recorded_gap_*`` test remains in this module.
 """
 from __future__ import annotations
 
+import inspect
 from copy import deepcopy
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
 from app.services import objective_capability_composer as composer
 from app.services import play_outcome_measurement as measurement
 from app.services import strategy_performance_ledger as spl
+from app.services import verified_play_learning as vpl
 from app.services.verified_play_learning import (
-    EVENT_TABLE, SIGNAL_TABLE, STRATEGY_TABLE, deliver_verified_play_learning,
+    DELIVERED_AT, ERASURE_EVENT, EVENT_TABLE, SIGNAL_TABLE, SOURCE, STRATEGY_TABLE,
+    deliver_verified_play_learning, erase_play_learning_inputs,
 )
 from tests.services.test_m1_consolidated_objective_lifecycle import approved_action, resource
 from tests.services.test_objective_performance_intelligence import ENV, NOW, OBJ, ORG, add_plan, fixture, uid
@@ -155,9 +161,35 @@ class World:
                 plan.get("strategySelection", {}).get("evidenceUsed", False),
                 {s["playKey"]: s["strategyEvidence"] for s in plan["steps"] if "strategyEvidence" in s})
 
-    def remove(self, table: str, keep) -> None:
-        """Storage-level removal. NOT a production path: the application has no delete for these tables."""
-        self.db.tables[table][:] = [row for row in self.db.tables.get(table, []) if keep(row)]
+    def delivered(self, org: str = ORG) -> dict[str, list[dict]]:
+        """What the Play-learning path delivered for one organization, per learning channel."""
+        return {table: deepcopy([r for r in self.db.rows(table) if r["org_id"] == org
+                                 and (r.get("metadata") or {}).get("learning_source") == SOURCE])
+                for table in LEARNING_TABLES}
+
+    def markers(self, org: str = ORG) -> list[dict]:
+        return deepcopy([r for r in self.db.rows(EVENT_TABLE)
+                         if r["org_id"] == org and r.get("outcome_event") == ERASURE_EVENT])
+
+    def untouched(self) -> dict[str, list[dict]]:
+        """Everything erasure must leave alone: receipts, runs, plans, ACTIONED rows and verified decisions."""
+        kept = {table: deepcopy(self.db.rows(table))
+                for table in ("write_invoke_idempotency", "workflow_runs", "play_runs", "goal_plans", "goals")}
+        kept["decisions"] = deepcopy([r for r in self.db.rows(EVENT_TABLE)
+                                      if r.get("outcome_event") == "play_business_result"])
+        return kept
+
+    def mirror_into(self, org: str) -> dict[str, list[dict]]:
+        """Another tenant holding the same delivered rows (same receipt ids), under its own row ids."""
+        for table, rows in self.delivered().items():
+            for row in rows:
+                self.db.table(table).insert({**row, "org_id": org,
+                                             "id": str(uuid5(NAMESPACE_URL, f"{org}:{row['id']}"))}).execute()
+        return self.delivered(org)
+
+    def reconcile(self, at: datetime) -> dict[str, int]:
+        """The scheduled reconciliation (one complete scan: fewer rows than the limit)."""
+        return measurement.recover_play_learning(self.db, org_id=ORG, limit=1000, now=at)
 
 
 @pytest.fixture()
@@ -166,6 +198,8 @@ def world(monkeypatch):
 
 
 M = T0 + timedelta(days=2)       # 2026-12-12T00:00Z: independent re-reads start here
+LEARNING_TABLES = (EVENT_TABLE, SIGNAL_TABLE, STRATEGY_TABLE)
+OTHER_ORG = uid(424242)
 
 
 def _candidate(row: dict) -> str:
@@ -212,7 +246,7 @@ def test_a_contradictory_reread_of_one_receipt_keeps_the_first_decision_and_one_
     vote, = world.receipt_votes(action)
     assert vote["outcome_polarity"] == ("win" if first_won else "loss")
     # Replaying the stored decision's delivery is an acknowledgement, never a second credit.
-    assert deliver_verified_play_learning(world.db, ORG, first["id"]) == "complete"
+    assert deliver_verified_play_learning(world.db, ORG, first["id"], delivered_at=M + timedelta(hours=3)) == "complete"
     assert world.learning_rows(SEGMENT) == cohort
     assert world.view(M + timedelta(hours=4)) == learned                        # exactly one credit, still five votes
 
@@ -250,7 +284,8 @@ def test_a_two_stored_opposite_decisions_on_one_receipt_cancel_out_in_later_plan
         counted_in_total=not first_won,
         decision_key=first["metadata"]["decision_key"] + "|second-read")
     world.db.table(EVENT_TABLE).insert(second).execute()
-    assert deliver_verified_play_learning(world.db, ORG, second["id"]) == "complete"
+    assert deliver_verified_play_learning(world.db, ORG, second["id"],
+                                          delivered_at=M + timedelta(hours=3)) == "complete"
 
     votes = world.receipt_votes(action)
     assert sorted(v["outcome_polarity"] for v in votes) == ["loss", "win"]     # both stored, append-only
@@ -262,26 +297,24 @@ def test_a_two_stored_opposite_decisions_on_one_receipt_cancel_out_in_later_plan
     assert _candidate(first_vote) not in evidence[play]["learningCandidateIds"]
     # Replays of either stored decision change nothing.
     stored = world.learning_rows()
-    assert {deliver_verified_play_learning(world.db, ORG, row["id"]) for row in (first, second)} == {"complete"}
+    assert {deliver_verified_play_learning(world.db, ORG, row["id"], delivered_at=M + timedelta(hours=5))
+            for row in (first, second)} == {"complete"}
     assert world.learning_rows() == stored
 
 
-def test_recorded_gap_a_failed_read_leaves_a_metric_open_that_a_later_opposite_read_credits_as_a_win(world):
-    """RECORDED GAP / owner judgment (cross-metric contradiction on one receipt). Not an endorsement.
+def test_a_pinned_rule_each_metric_of_one_receipt_is_measured_and_decided_separately(world):
+    """PINNED RULE (founder decision 2026-12-18, CH-31): decisions are per metric, not per receipt.
 
-    "First decision is final" holds per (ACTIONED row, metric, source record), not per receipt. A read
-    that finds the deal lost decides ``won_revenue`` (and the other failed metrics) as VERIFIED FAILURE
-    but leaves ``qualified_pipeline_value`` undecided (``pending``). When the same receipt is re-read
-    later and the source now says the opposite, that still-open metric is decided as a counted
-    VERIFIED SUCCESS and delivered as a WIN vote for the same Play, next to the receipt's LOSS votes.
+    Each metric is measured and decided separately: the first decision per (ACTIONED row, metric,
+    source record) is final for that metric only. One receipt may therefore be a failure on one
+    metric and a success on another. Here a read that finds the deal lost decides ``won_revenue``
+    (and the other failed metrics) as VERIFIED FAILURE and leaves ``qualified_pipeline_value``
+    undecided; a later read of the same receipt decides that still-open metric as a counted
+    VERIFIED SUCCESS and delivers it as a win vote next to the receipt's loss votes.
 
-    Safe part, asserted: within any one metric cohort (the planner reads exactly one) the receipt
-    still has at most one vote, and the ``won_revenue`` loss is not replaced.
-
-    Gap, asserted last: one receipt ends up with opposite polarities across metric cohorts, i.e. the
-    learner holds both "this write failed" and "this write succeeded". If the intended rule becomes
-    "one terminal polarity per receipt" (or "a failed read closes every metric of the write"), the
-    final assertions must be inverted to: no win vote exists for this receipt.
+    Within any one cohort a plan reads there is exactly one vote per receipt: a plan reads exactly
+    one metric cohort, the receipt has at most one vote in each, and a decided metric is never
+    replaced by a later read.
     """
     action, source = world.act(1)
     first = world.measure(action, source, M, won=False)
@@ -293,13 +326,16 @@ def test_recorded_gap_a_failed_read_leaves_a_metric_open_that_a_later_opposite_r
     assert not second.errors and second.failed == 0, second.as_dict()
     votes = world.receipt_votes(action, None)
     segments = [v["segment_key"] for v in votes]
-    assert len(segments) == len(set(segments))                 # still at most one vote per metric cohort
-    assert world.receipt_votes(action) == [loss]               # the planner's won_revenue cohort keeps its one loss
-    # RECORDED GAP: the later, opposite read credited the metric the failed read left open.
+    assert len(segments) == len(set(segments))                 # exactly one vote per receipt in every cohort
+    assert world.receipt_votes(action) == [loss]               # the decided won_revenue loss is not replaced
+    # The metric the first read left open is decided on its own, as a success.
     assert second.verified >= 1
     wins = [v for v in votes if v["outcome_polarity"] == "win"]
     assert [v["segment_key"] for v in wins] == ["objective:qualified_pipeline_value"]
     assert {v["outcome_polarity"] for v in votes} == {"loss", "win"}
+    # A plan for either metric counts this receipt once, with that metric's own decision.
+    evidence = world.view(M + timedelta(hours=4))[2]
+    assert (evidence[PLAY]["decidedSamples"], evidence[PLAY]["winRate"]) == (1, 0.0)
 
 
 # --------------------------------------------------------------------------- B. delayed outcome
@@ -343,24 +379,8 @@ def test_b_outcome_arriving_after_a_plan_never_reaches_that_plan_or_its_replay(w
     assert (order, used) == (LEARNED, True) and evidence[PLAY]["decidedSamples"] == THRESHOLD
 
 
-def test_recorded_gap_b_late_delivered_learning_is_backdated_into_earlier_decision_replays(world, monkeypatch):
-    """RECORDED GAP (replay fidelity). Not an endorsement of the behaviour asserted at the end.
-
-    When the measurement is on time but its learning DELIVERY lags (here: the strategy ledger is
-    unavailable while the decision is written, and ``recover_play_learning`` completes it later), the
-    recovered vote is written with ``created_at`` = the result's ``measured_at`` ("all channels retain
-    the original event time", verified_play_learning.py). The strategy ledger has no separate
-    availability/ingestion instant, and ``_rank_verified_cohort`` bounds only on ``created_at``.
-
-    Safe parts, asserted first: the plan made in between used only the four available votes, its
-    record and the saved plans are never rewritten, and plans made after recovery use five votes.
-
-    The gap, asserted last: a later REPLAY of the in-between decision instant now sees five votes and
-    returns a different plan than the one actually made, i.e. a chronological replay or holdout "as of
-    decision_at" is not reproducible across a delivery lag. When the ledger gains an availability
-    bound (or the replay is otherwise made faithful), invert the final assertions to
-    ``replay == record``.
-    """
+def _late_delivery(world, monkeypatch):
+    """Four on-time votes, then a fifth result measured on time whose vote is delivered a day late."""
     for n in range(1, THRESHOLD):
         world.outcome(n, M + timedelta(minutes=n), won=True)
     action, source = world.act(THRESHOLD)
@@ -379,18 +399,71 @@ def test_recorded_gap_b_late_delivered_learning_is_backdated_into_earlier_decisi
     assert [s["playKey"] for s in record["steps"]] == NEUTRAL and record["strategySelection"]["evidenceUsed"] is False
     saved = deepcopy(world.db.rows("goal_plans"))
 
-    recovered = measurement.recover_play_learning(world.db, org_id=ORG, limit=100, now=recovered_at)
+    recovered = world.reconcile(recovered_at)
     assert recovered["errors"] == 0 and recovered["pending"] == 0 and recovered["complete"] == recovered["scanned"] > 0
-    vote, = world.receipt_votes(action)
     assert world.db.rows("goal_plans") == saved                              # no saved plan is rewritten
-    assert world.view(recovered_at)[:2] == (LEARNED, True)                   # later plans may use it
+    assert measured_at < decided_at < recovered_at
+    return action, record, measured_at, decided_at, recovered_at
 
-    # RECORDED GAP: the vote is dated at measurement time, before the in-between decision ...
-    assert vote["created_at"] == measured_at.isoformat() and measured_at < decided_at < recovered_at
-    # ... so replaying that decision instant no longer reproduces the plan that was made.
-    replay = world.later_plan(decided_at)["plan"]
-    assert replay != record
-    assert [s["playKey"] for s in replay["steps"]] == LEARNED and replay["strategySelection"]["evidenceUsed"] is True
+
+def test_b_late_delivered_vote_is_not_backdated_into_earlier_decision_replays(world, monkeypatch):
+    """Safety proof (replay fidelity, CH-32): replaying a past decision instant returns the plan actually made.
+
+    The measurement is on time but its learning DELIVERY lags (the strategy ledger is unavailable
+    while the decision is written; ``recover_play_learning`` completes it a day later). Production
+    rule: the vote keeps ``created_at`` = the result's ``measured_at`` for attribution, and records
+    the instant it was actually delivered in ``metadata.delivered_at`` (verified_play_learning.py);
+    ``_rank_verified_cohort`` -> ``_available_rows`` (strategy_performance_ledger.py) admits a vote
+    only to decisions made at or after that instant. So the in-between decision replays unchanged,
+    the vote first counts at its delivery instant, and a later replay of the delivery never moves it.
+    """
+    action, record, measured_at, decided_at, recovered_at = _late_delivery(world, monkeypatch)
+    vote, = world.receipt_votes(action)
+    # Measurement time stays the attribution time; the delivery instant is recorded beside it.
+    assert vote["created_at"] == measured_at.isoformat()
+    assert vote["metadata"][DELIVERED_AT] == recovered_at.isoformat()
+    # The other channels carry no delivery instant and keep the measurement time.
+    event, = [r for r in world.delivered()[EVENT_TABLE] if r["metadata"]["verified_result_id"] == vote["metadata"]["verified_result_id"]]
+    assert DELIVERED_AT not in event["metadata"] and event["created_at"] == measured_at.isoformat()
+
+    # Replaying the in-between decision instant reproduces the plan that was made ...
+    assert world.later_plan(decided_at)["plan"] == record
+    # ... up to the last instant before the vote was delivered ...
+    just_before = world.view(recovered_at - timedelta(microseconds=1))
+    assert just_before[:2] == (NEUTRAL, False) and just_before[2][PLAY]["decidedSamples"] == THRESHOLD - 1
+    # ... and plans decided once it is available use it.
+    order, used, evidence = world.view(recovered_at)
+    assert (order, used) == (LEARNED, True) and evidence[PLAY]["decidedSamples"] == THRESHOLD
+
+    # A later reconciliation acknowledges the stored vote; its delivery instant is never moved.
+    stored = world.learning_rows()
+    again = world.reconcile(recovered_at + timedelta(days=1))
+    assert again["errors"] == 0 and again["pending"] == 0 and again["complete"] == again["scanned"] > 0
+    assert world.learning_rows() == stored
+    assert world.later_plan(decided_at)["plan"] == record
+
+
+def test_b_votes_stored_before_the_delivery_instant_existed_are_still_bounded_by_created_at(world, monkeypatch):
+    """Compatibility: a vote without ``metadata.delivered_at`` keeps ranking by its ``created_at``.
+
+    Rows written before the delivery instant was recorded cannot be re-dated (the ledger is
+    append-only and their delivery time is unknown). They stay observable from ``created_at`` on,
+    exactly as before; an unreadable delivery instant, by contrast, proves nothing and is excluded.
+    """
+    action, record, measured_at, decided_at, recovered_at = _late_delivery(world, monkeypatch)
+    for row in world.db.tables[STRATEGY_TABLE]:            # storage-level: make every vote a legacy row
+        row["metadata"].pop(DELIVERED_AT)
+    assert world.view(decided_at)[:2] == (LEARNED, True)                    # legacy bound: created_at only
+    before_measurement = world.view(measured_at - timedelta(microseconds=1))
+    assert before_measurement[:2] == (NEUTRAL, False) and before_measurement[2][PLAY]["decidedSamples"] == THRESHOLD - 1
+
+    late, = [row for row in world.db.tables[STRATEGY_TABLE]
+             if row["segment_key"] == SEGMENT
+             and row["metadata"]["governed_receipt_id"] == action["metadata"]["governed_receipt"]["receiptId"]]
+    for unreadable in ("not-a-time", "2026-12-12T00:00:00", None, 0):       # garbage or no timezone: excluded
+        late["metadata"][DELIVERED_AT] = unreadable
+        seen = world.view(recovered_at + timedelta(days=1))
+        assert seen[:2] == (NEUTRAL, False) and seen[2][PLAY]["decidedSamples"] == THRESHOLD - 1, unreadable
 
 
 # --------------------------------------------------------------------------- C. revocation
@@ -451,30 +524,33 @@ def test_c_revoked_qualification_stops_an_existing_shadow_candidate_from_influen
 # --------------------------------------------------------------------------- D. deletion
 
 
-LEARNING_TABLES = (EVENT_TABLE, SIGNAL_TABLE, STRATEGY_TABLE)
 
+def test_d_one_erasure_path_exists_and_is_the_only_deleter_of_play_learning_inputs():
+    """Source scan: ``erase_play_learning_inputs`` is the single application path that deletes Play-learning inputs.
 
-def test_recorded_gap_d_no_application_erasure_path_exists_for_play_learning_inputs():
-    """RECORDED GAP (consent/deletion). There is nothing to prove "deleted input stops influencing" against.
-
-    A source scan, not a behaviour proof: no module under ``app/`` deletes from the strategy ledger or
-    the learning-signal table, and the only delete on the outcome-event table is
-    ``dialogue_evaluation_feedback.purge_feedback``, which is filtered to ``dialogue_evaluated`` rows
-    and therefore cannot remove a ``play_business_result`` decision or its delivered learning. No
-    migration deletes from, or cascades an organization delete into, those three tables.
-
-    This test fails as soon as an erasure path is added. At that point replace it with a behavioural
-    proof that the erased input stops influencing later plans AND is not restored by
-    ``recover_play_learning`` (see the next test).
+    The only other delete on one of the three tables is ``dialogue_evaluation_feedback.purge_feedback``,
+    which is filtered to ``dialogue_evaluated`` rows and cannot remove a Play decision or its delivered
+    learning. The erasure function is not wired to any route, scheduler or other caller, and no
+    migration deletes from, or cascades an organization delete into, those tables. The behaviour of
+    the erasure path itself is proven by the tests below.
     """
     root = Path(__file__).resolve().parents[2]
-    deleting = sorted(
-        str(path.relative_to(root)) for path in (root / "app").rglob("*.py")
-        if ".delete()" in (text := path.read_text()) and any(table in text for table in LEARNING_TABLES))
-    assert deleting == ["app/services/dialogue_evaluation_feedback.py"]
+    sources = {str(path.relative_to(root)): path.read_text() for path in (root / "app").rglob("*.py")}
+    deleting = sorted(name for name, text in sources.items()
+                      if ".delete()" in text and any(table in text for table in LEARNING_TABLES))
+    assert deleting == ["app/services/dialogue_evaluation_feedback.py", "app/services/verified_play_learning.py"]
     from app.services import dialogue_evaluation_feedback as feedback
     assert (feedback.TABLE, feedback.EVENT) == (EVENT_TABLE, "dialogue_evaluated")
     assert feedback.EVENT != measurement.PLAY_BUSINESS_RESULT_EVENT
+
+    # Every delete in the Play-learning module is inside the erasure function, tenant- and source-scoped.
+    erase = inspect.getsource(erase_play_learning_inputs)
+    assert sources["app/services/verified_play_learning.py"].count(".delete()") == erase.count(".delete()") == 1
+    assert 'scoped(client.table(table).delete())' in erase
+    assert 'return query.eq("org_id", org_id).eq("metadata->>learning_source", SOURCE)' in erase
+    # Function and tests only: nothing else in the application refers to it.
+    assert [name for name, text in sources.items() if "erase_play_learning_inputs" in text] == [
+        "app/services/verified_play_learning.py"]
 
     import re
     statements = re.split(r";\s*\n", "\n".join(
@@ -485,48 +561,192 @@ def test_recorded_gap_d_no_application_erasure_path_exists_for_play_learning_inp
         assert "ON DELETE" not in ddl.upper() and "REFERENCES" not in ddl.upper(), table
 
 
-def test_recorded_gap_d_removed_learning_row_is_restored_by_reconciliation_while_its_outcome_remains(world):
-    """RECORDED GAP (consent/deletion). Characterizes what an erasure path would have to handle.
-
-    The removal below is done directly in the store because the application has no delete for these
-    tables (previous test); it stands for an operator-level row deletion, not a product feature.
-
-    Safe part: ranking reads the ledger live (no cached aggregate), so a removed vote stops influencing
-    the very next plan.
-
-    The gap: the vote is derived state. ``recover_play_learning`` (the scheduled reconciliation)
-    re-delivers every stored verified decision and "repairs only missing channels", so the removed
-    vote comes back and influences later plans again for as long as the verified outcome row exists.
-    Only removing the source decision as well makes the removal stick. When a real erasure path
-    exists, this test must become: erase through that path, run reconciliation, assert the input
-    stays gone.
-    """
-    for n in range(1, THRESHOLD):
-        world.outcome(n, M + timedelta(minutes=n), won=True)
-    action, _ = world.outcome(THRESHOLD, M + timedelta(minutes=THRESHOLD), won=True)
+def _learned_world(world):
+    """Five verified wins for PLAY: the plan is ranked by evidence. Returns the (action, source) pairs."""
+    actions = [world.outcome(n, M + timedelta(minutes=n), won=True) for n in range(1, THRESHOLD + 1)]
     assert world.view(M + timedelta(hours=1))[:2] == (LEARNED, True)
+    return actions
+
+
+def test_d_erased_organization_inputs_stop_influencing_plans_and_are_not_recreated(world):
+    """Safety proof (erasure, CH-33): erased Play-learning inputs are gone for the next plan and stay gone.
+
+    Production rule (verified_play_learning.py): ``erase_play_learning_inputs`` first writes a durable
+    marker in the outcome ledger, then deletes this organization's delivered rows from the strategy
+    ledger, the learning-signal table and the delivered learning events. ``deliver_verified_play_learning``
+    refuses (``ineligible``) every decision measured up to the marker's instant, so neither the
+    scheduled reconciliation nor a re-measurement re-creates a removed vote. Receipts, runs, plans,
+    ACTIONED rows and verified decisions are not learning inputs and are not touched. The erasure is
+    not a standing opt-out: a receipt measured after it is learned from normally.
+    """
+    actions = _learned_world(world)
+    delivered, kept = world.delivered(), world.untouched()
+    assert all(len(rows) >= THRESHOLD for rows in delivered.values())
+    erased_at = M + timedelta(hours=2)
+
+    result = erase_play_learning_inputs(world.db, ORG, now=erased_at, actor_id="operator-1", reason="deletion request")
+
+    assert result["scope"] == "org" and result["marker_created"] is True
+    assert result["removed"] == {table: len(rows) for table, rows in delivered.items()}
+    assert result["removed_total"] == sum(len(rows) for rows in delivered.values())
+    assert world.delivered() == {table: [] for table in LEARNING_TABLES}
+    assert world.untouched() == kept
+    marker, = world.markers()
+    assert marker["metadata"] == {"erasure_scope": "org", "erased_through": erased_at.isoformat(),
+                                  "actor_id": "operator-1", "reason": "deletion request"}
+
+    # The very next plan is not influenced by the erased inputs ...
+    order, used, evidence = world.view(M + timedelta(hours=3))
+    assert (order, used) == (NEUTRAL, False) and evidence[PLAY]["decidedSamples"] == 0
+    # ... reconciliation re-delivers nothing from the retained verified decisions ...
+    recovered = world.reconcile(M + timedelta(hours=4))
+    assert recovered["scanned"] > 0 and recovered["ineligible"] == recovered["scanned"]
+    assert (recovered["complete"], recovered["pending"], recovered["errors"]) == (0, 0, 0)
+    # ... nor does a re-measurement or a direct replay of a stored decision ...
+    again = world.measure(*actions[0], M + timedelta(hours=5), won=True)
+    assert (again.verified, again.failed, again.errors, again.learning_pending) == (0, 0, 0, 0), again.as_dict()
+    first, = world.decisions(actions[0][0])
+    assert deliver_verified_play_learning(world.db, ORG, first["id"], delivered_at=M + timedelta(hours=5)) == "ineligible"
+    assert world.delivered() == {table: [] for table in LEARNING_TABLES} and world.untouched() == kept
+    assert world.view(M + timedelta(hours=6))[:2] == (NEUTRAL, False)
+
+    # A receipt verified after the erasure is new input and is learned from.
+    action, _ = world.outcome(THRESHOLD + 1, M + timedelta(hours=7), won=True)
+    vote, = world.receipt_votes(action)
+    assert world.votes() == [vote]
+    assert world.view(M + timedelta(hours=8))[2][PLAY]["decidedSamples"] == 1
+
+
+def test_d_erasing_one_receipt_removes_only_that_receipt_and_keeps_it_removed(world):
+    """Safety proof (erasure, CH-33): the optional receipt argument narrows the erasure to one receipt.
+
+    Every delivered row of that receipt goes (all metric cohorts and all three channels); every other
+    receipt's rows are identical afterwards. The receipt's marker is permanent: reconciliation does
+    not re-create its votes.
+    """
+    actions = _learned_world(world)
+    action = actions[-1][0]
     receipt = action["metadata"]["governed_receipt"]["receiptId"]
-    decision, = world.decisions(action)
+    decision_ids = {r["id"] for r in world.db.rows(EVENT_TABLE)
+                    if (r.get("metadata") or {}).get("verified_from_actioned_outcome_id") == action["id"]}
 
-    def is_derived(row):
-        return (row.get("metadata") or {}).get("verified_result_id") == decision["id"]
+    def of_receipt(row):
+        return row["metadata"].get("verified_result_id") in decision_ids
 
-    world.remove(STRATEGY_TABLE, lambda row: not is_derived(row))
-    order, used, evidence = world.view(M + timedelta(hours=2))
+    before, kept = world.delivered(), world.untouched()
+    assert all(any(of_receipt(r) for r in rows) and not all(of_receipt(r) for r in rows) for rows in before.values())
+
+    result = erase_play_learning_inputs(world.db, ORG, receipt_id=receipt, now=M + timedelta(hours=2))
+
+    assert (result["scope"], result["receipt_id"], result["marker_created"]) == ("receipt", receipt, True)
+    assert result["removed"] == {table: sum(of_receipt(r) for r in rows) for table, rows in before.items()}
+    assert world.delivered() == {table: [r for r in rows if not of_receipt(r)] for table, rows in before.items()}
+    assert world.receipt_votes(action, None) == [] and world.untouched() == kept
+    marker, = world.markers()
+    assert marker["metadata"]["erasure_scope"] == "receipt" and marker["metadata"]["governed_receipt_id"] == receipt
+
+    order, used, evidence = world.view(M + timedelta(hours=3))
     assert (order, used) == (NEUTRAL, False) and evidence[PLAY]["decidedSamples"] == THRESHOLD - 1
+    after = world.delivered()
+    recovered = world.reconcile(M + timedelta(hours=4))
+    assert (recovered["pending"], recovered["errors"]) == (0, 0)
+    assert recovered["ineligible"] >= len(decision_ids) and recovered["complete"] > 0   # the others are acknowledged
+    assert world.delivered() == after and world.receipt_votes(action, None) == []
+    assert world.view(M + timedelta(hours=5))[2][PLAY]["decidedSamples"] == THRESHOLD - 1
 
-    # RECORDED GAP: reconciliation restores the removed vote from the retained outcome decision.
-    recovered = measurement.recover_play_learning(world.db, org_id=ORG, limit=100, now=M + timedelta(hours=3))
-    assert recovered["errors"] == 0 and recovered["pending"] == 0 and recovered["complete"] == recovered["scanned"] > 0
-    restored, = world.receipt_votes(action)
-    assert restored["metadata"]["governed_receipt_id"] == receipt
-    assert world.view(M + timedelta(hours=4))[:2] == (LEARNED, True)
 
-    # Removing the source decision together with everything derived from it does stick.
-    for table in LEARNING_TABLES:
-        world.remove(table, lambda row: not is_derived(row) and row["id"] != decision["id"])
-    recovered = measurement.recover_play_learning(world.db, org_id=ORG, limit=100, now=M + timedelta(hours=5))
-    assert recovered["errors"] == 0 and recovered["pending"] == 0 and recovered["complete"] == recovered["scanned"] > 0
-    assert world.receipt_votes(action) == []
-    order, used, evidence = world.view(M + timedelta(hours=6))
-    assert (order, used) == (NEUTRAL, False) and evidence[PLAY]["decidedSamples"] == THRESHOLD - 1
+@pytest.mark.parametrize("scope", ["org", "receipt"])
+def test_d_erasure_never_touches_another_organization(world, scope):
+    """Tenant safety: another organization's delivered rows, even for the same receipt id, are untouched."""
+    actions = _learned_world(world)
+    receipt = actions[-1][0]["metadata"]["governed_receipt"]["receiptId"]
+    foreign = world.mirror_into(OTHER_ORG)
+    assert all(len(rows) >= THRESHOLD for rows in foreign.values())
+    assert any(r["metadata"].get("governed_receipt_id") == receipt for r in foreign[STRATEGY_TABLE])
+
+    result = erase_play_learning_inputs(world.db, ORG, receipt_id=receipt if scope == "receipt" else None,
+                                        now=M + timedelta(hours=2))
+
+    assert result["org_id"] == ORG and result["removed_total"] > 0
+    assert world.delivered(OTHER_ORG) == foreign and world.markers(OTHER_ORG) == []
+    # The marker is tenant-scoped too: it does not stop the other organization's deliveries.
+    assert vpl._erased(world.db, OTHER_ORG, receipt, M.isoformat()) is False
+    assert vpl._erased(world.db, ORG, receipt, M.isoformat()) is True
+    # And erasing the other organization removes exactly its rows, nothing of this one.
+    mine = world.delivered()
+    other = erase_play_learning_inputs(world.db, OTHER_ORG, now=M + timedelta(hours=3))
+    assert other["removed"] == {table: len(rows) for table, rows in foreign.items()}
+    assert world.delivered() == mine and world.delivered(OTHER_ORG) == {table: [] for table in LEARNING_TABLES}
+
+
+@pytest.mark.parametrize("scope", ["org", "receipt"])
+def test_d_second_erasure_call_is_a_no_op(world, scope):
+    """Idempotence: repeating an erasure removes nothing, reports zero counts and changes no stored row."""
+    actions = _learned_world(world)
+    receipt = actions[-1][0]["metadata"]["governed_receipt"]["receiptId"] if scope == "receipt" else None
+    at = M + timedelta(hours=2)
+    first = erase_play_learning_inputs(world.db, ORG, receipt_id=receipt, now=at)
+    assert first["removed_total"] > 0 and first["marker_created"] is True
+    stored = {table: deepcopy(world.db.rows(table)) for table in world.db.tables}
+
+    second = erase_play_learning_inputs(world.db, ORG, receipt_id=receipt, now=at)
+
+    assert second == {**first, "removed": {table: 0 for table in LEARNING_TABLES}, "removed_total": 0,
+                      "marker_created": False}
+    assert {table: world.db.rows(table) for table in world.db.tables} == stored
+    # A repeat at a later instant still removes nothing. For one receipt it changes nothing at all;
+    # for the organization it only records the later cutoff (one more marker row).
+    later = erase_play_learning_inputs(world.db, ORG, receipt_id=receipt, now=at + timedelta(hours=1))
+    assert later["removed_total"] == 0 and later["marker_created"] is (scope == "org")
+    assert world.delivered() == {table: [r for r in rows if r["org_id"] == ORG
+                                         and (r.get("metadata") or {}).get("learning_source") == SOURCE]
+                                 for table, rows in stored.items() if table in LEARNING_TABLES}
+    assert len(world.markers()) == (2 if scope == "org" else 1)
+
+
+@pytest.mark.parametrize("bad", [
+    {"org_id": ""}, {"org_id": None}, {"org_id": " " + ORG}, {"receipt_id": ""}, {"receipt_id": 7},
+    {"now": datetime(2026, 12, 12)}])
+def test_d_erasure_refuses_an_unscoped_or_untimed_request_and_removes_nothing(world, bad):
+    """Fail closed: no organization, a malformed receipt or a clock without a timezone erases nothing."""
+    _learned_world(world)
+    stored = {table: deepcopy(world.db.rows(table)) for table in world.db.tables}
+    arguments = {"org_id": ORG, "receipt_id": None, "now": M + timedelta(hours=2), **bad}
+    with pytest.raises(ValueError):
+        erase_play_learning_inputs(world.db, arguments.pop("org_id"), **arguments)
+    assert {table: world.db.rows(table) for table in world.db.tables} == stored
+
+
+def test_d_unreadable_erasure_marker_delivers_nothing(world, monkeypatch):
+    """Fail closed: when the erasure markers cannot be read, a decision is left pending, never delivered."""
+    actions = _learned_world(world)
+    erase_play_learning_inputs(world.db, ORG, now=M + timedelta(hours=2))
+    real_table = world.db.table
+
+    class Unreadable:
+        def __getattr__(self, _name):
+            return lambda *_a, **_k: self
+
+        def execute(self):
+            raise RuntimeError("ledger unavailable")
+
+    seen = []
+
+    def table(name):
+        query = real_table(name)
+        real_eq = query.eq
+
+        def eq(column, value):
+            if (column, value) == ("outcome_event", ERASURE_EVENT):
+                seen.append(name)
+                return Unreadable()
+            return real_eq(column, value)
+        query.eq = eq
+        return query
+    monkeypatch.setattr(world.db, "table", table)
+    recovered = world.reconcile(M + timedelta(hours=3))
+    assert seen and recovered["scanned"] > 0 and recovered["pending"] == recovered["errors"] == recovered["scanned"]
+    assert recovered["complete"] == 0
+    monkeypatch.setattr(world.db, "table", real_table)
+    assert world.delivered() == {table: [] for table in LEARNING_TABLES}
+    assert world.decisions(actions[0][0])

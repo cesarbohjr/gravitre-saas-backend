@@ -74,6 +74,10 @@ class _Query:
         self.op, self.payload = "update", payload
         return self
 
+    def delete(self) -> "_Query":
+        self.op = "delete"
+        return self
+
     def eq(self, column: str, value: Any) -> "_Query":
         if isinstance(value, bool):
             # PostgREST filters native booleans and JSON text booleans alike.
@@ -152,6 +156,10 @@ class _Query:
                     row.update(copy.deepcopy(self.payload))
                     changed.append(copy.deepcopy(row))
             return _Response(changed)
+        if self.op == "delete":
+            removed = [copy.deepcopy(row) for row in rows if self._match(row)]
+            rows[:] = [row for row in rows if not self._match(row)]
+            return _Response(removed)
         raise AssertionError(self.op)
 
 

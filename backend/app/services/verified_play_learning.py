@@ -6,6 +6,7 @@ repairs only missing channels, and never repeats a provider action.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
@@ -17,6 +18,12 @@ SOURCE = "source_of_record_verified_play_result"
 EVENT_TABLE = "intelligence_outcome_events"
 SIGNAL_TABLE = "intelligence_learning_signals"
 STRATEGY_TABLE = "strategy_performance_records"
+# When a vote became available to the ranker. Recorded on the strategy vote only and
+# never part of its replay identity; ``created_at`` stays the measurement time.
+DELIVERED_AT = "delivered_at"
+# Durable erasure marker in the outcome ledger: a removed input is never re-delivered.
+ERASURE_EVENT = "play_learning_erased"
+_ERASURE_MARKER_CAP = 100
 
 
 def _event(client: Any, org_id: str, result_id: str) -> dict[str, Any] | None:
@@ -43,9 +50,128 @@ def _deliver(client: Any, table: str, row: dict[str, Any], identity: tuple[str, 
                 .limit(2).execute().data or [])
     if existing:
         return (len(existing) == 1 and str(existing[0].get("org_id")) == row["org_id"]
-                and all(existing[0].get(k) == row.get(k) for k in identity))
+                and all(_replay_value(existing[0].get(k)) == _replay_value(row.get(k)) for k in identity))
     acknowledged, _ = insert_once(client, table, row, identity=("org_id", *identity))
     return acknowledged
+
+
+def _replay_value(value: Any) -> Any:
+    """Replay identity ignores only the delivery instant, which differs on every attempt."""
+    return {k: v for k, v in value.items() if k != DELIVERED_AT} if isinstance(value, dict) else value
+
+
+def _instant(value: Any) -> datetime | None:
+    try:
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed.astimezone(timezone.utc) if parsed.utcoffset() is not None else None
+
+
+def _erased(client: Any, org_id: str, receipt_id: Any, measured: Any) -> bool:
+    """Whether this decision's learning input was erased. Unknown is erased; a failed read propagates.
+
+    An organization marker covers every decision measured up to its instant; a receipt marker
+    covers that receipt for good.
+    """
+    def markers():
+        return (client.table(EVENT_TABLE).select("id,org_id,outcome_event,metadata")
+                .eq("org_id", org_id).eq("outcome_event", ERASURE_EVENT))
+
+    def valid(row: Any, scope: str) -> bool:
+        return (isinstance(row, dict) and str(row.get("org_id")) == org_id
+                and row.get("outcome_event") == ERASURE_EVENT
+                and isinstance(row.get("metadata"), dict) and row["metadata"].get("erasure_scope") == scope)
+
+    if isinstance(receipt_id, str) and receipt_id:
+        rows = (markers().eq("metadata->>erasure_scope", "receipt")
+                .eq("metadata->>governed_receipt_id", receipt_id).limit(1).execute().data or [])
+        if any(valid(row, "receipt") and row["metadata"].get("governed_receipt_id") == receipt_id for row in rows):
+            return True
+    rows = markers().eq("metadata->>erasure_scope", "org").limit(_ERASURE_MARKER_CAP).execute().data or []
+    if not rows:
+        return False
+    at = _instant(measured)
+    # One marker per organization-wide request; a page that may be truncated proves nothing.
+    if at is None or len(rows) >= _ERASURE_MARKER_CAP:
+        return True
+    for row in rows:
+        through = _instant(row["metadata"].get("erased_through")) if valid(row, "org") else None
+        if through is None or at <= through:
+            return True
+    return False
+
+
+def erase_play_learning_inputs(client: Any, org_id: str, *, receipt_id: str | None = None,
+                               now: datetime | None = None, actor_id: str | None = None,
+                               reason: str | None = None) -> dict[str, Any]:
+    """Remove an organization's delivered Play-learning inputs, or one receipt's, and keep them removed.
+
+    Deletes only what ``deliver_verified_play_learning`` wrote (rows carrying this module's
+    ``learning_source``) from the three learning channels, always scoped by ``org_id``. Receipts,
+    runs, ACTIONED rows and verified decisions are not touched. The marker is written first, so
+    neither a concurrent delivery nor ``recover_play_learning`` re-creates a removed vote; the
+    marker row is also the durable record of the request. Idempotent: a repeat removes nothing.
+    Not wired to any route or schedule.
+    """
+    if not isinstance(org_id, str) or not org_id or org_id != org_id.strip():
+        raise ValueError("org_id is required")
+    if receipt_id is not None and (not isinstance(receipt_id, str) or not receipt_id or receipt_id != receipt_id.strip()):
+        raise ValueError("receipt_id must be a non-empty string")
+    at = _instant(now if now is not None else datetime.now(timezone.utc))
+    if at is None:
+        raise ValueError("now must be timezone-aware")
+    scope = "receipt" if receipt_id else "org"
+    stamp = at.isoformat()
+    # One marker per receipt; one per organization and instant (a later request extends the cutoff).
+    marker_id = str(uuid5(NAMESPACE_URL, "gravitre:play-learning-erasure:v1:" + ":".join(
+        [org_id, scope, receipt_id or stamp])))
+    marker = {"id": marker_id, "org_id": org_id, "outcome_event": ERASURE_EVENT,
+              "entity_type": "play_learning_input", "entity_id": receipt_id or org_id,
+              "measurement_status": "recorded", "created_at": stamp,
+              "metadata": {"erasure_scope": scope, "erased_through": stamp,
+                           **({"governed_receipt_id": receipt_id} if receipt_id else {}),
+                           **({"actor_id": actor_id} if actor_id else {}),
+                           **({"reason": reason} if reason else {})}}
+    held = (client.table(EVENT_TABLE).select("id,org_id,outcome_event").eq("org_id", org_id)
+            .eq("id", marker_id).limit(2).execute().data or [])
+    if held and (len(held) != 1 or str(held[0].get("org_id")) != org_id
+                 or held[0].get("outcome_event") != ERASURE_EVENT):
+        raise ValueError("play_learning_erasure_marker_unacknowledged")
+    created = False
+    if not held:
+        acknowledged, created = insert_once(client, EVENT_TABLE, marker, identity=("outcome_event",))
+        if not acknowledged:
+            raise ValueError("play_learning_erasure_marker_unacknowledged")
+
+    def scoped(query: Any) -> Any:
+        return query.eq("org_id", org_id).eq("metadata->>learning_source", SOURCE)
+
+    selectors: list[tuple[str, str]] = []
+    if receipt_id:
+        selectors.append(("metadata->>governed_receipt_id", receipt_id))
+        # Informational deliveries carry no receipt id: reach them through the receipt's decisions.
+        decisions = (client.table(EVENT_TABLE).select("id,org_id").eq("org_id", org_id)
+                     .eq("outcome_event", PLAY_BUSINESS_RESULT_EVENT)
+                     .eq("metadata->governed_receipt->>receiptId", receipt_id).limit(1000).execute().data or [])
+        if len(decisions) >= 1000 or any(str(row.get("org_id")) != org_id for row in decisions):
+            raise ValueError("play_learning_erasure_unverified")
+        selectors.extend(("metadata->>verified_result_id", str(row["id"])) for row in decisions)
+
+    removed = {}
+    for table in (STRATEGY_TABLE, SIGNAL_TABLE, EVENT_TABLE):
+        count = 0
+        for column, value in selectors or [("", "")]:
+            delete = scoped(client.table(table).delete())
+            remaining = scoped(client.table(table).select("id"))
+            if column:
+                delete, remaining = delete.eq(column, value), remaining.eq(column, value)
+            count += len(delete.execute().data or [])
+            if remaining.limit(1).execute().data:
+                raise ValueError("play_learning_erasure_unverified")
+        removed[table] = count
+    return {"org_id": org_id, "scope": scope, **({"receipt_id": receipt_id} if receipt_id else {}),
+            "removed": removed, "removed_total": sum(removed.values()), "marker_created": created}
 
 
 def credited_recommendation_id(verified: dict[str, Any], actioned: dict[str, Any], org_id: str) -> str | None:
@@ -164,8 +290,13 @@ def _preserve_legacy_revision(client: Any, org_id: str, metadata: dict[str, Any]
     return legacy if len(previous) == 1 and previous[0].get("metadata") == legacy else metadata
 
 
-def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> str:
+def deliver_verified_play_learning(client: Any, org_id: str, result_id: str, *,
+                                   delivered_at: datetime | None = None) -> str:
     """Return complete, pending or ineligible, derived only from stored decisions.
+
+    ``delivered_at`` is the trusted server instant of this delivery attempt (now when
+    omitted). A vote first stored by this attempt is available to plans decided at or after
+    that instant, never earlier, however long ago the result was measured.
 
     Do not use a caller's claimed polarity, parameters or receipt. A counted
     source-verified success or a decisive source-verified failure is eligible.
@@ -190,6 +321,13 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
             or state not in {"VERIFIED SUCCESS", "VERIFIED FAILURE"}
             or (state == "VERIFIED SUCCESS" and not counts_in_total(meta))):
         return "ineligible"
+    available = _instant(delivered_at if delivered_at is not None else datetime.now(timezone.utc))
+    if available is None:
+        raise ValueError("delivered_at must be timezone-aware")
+    stored_receipt = meta.get("governed_receipt")
+    if _erased(client, org_id, stored_receipt.get("receiptId") if isinstance(stored_receipt, dict) else None,
+               verified.get("measured_at") or verified.get("created_at")):
+        return "ineligible"  # erased input: reconciliation must not re-create it
     owner_id = str(meta.get("verified_from_actioned_outcome_id") or "")
     if not owner_id:
         return "ineligible"
@@ -297,7 +435,7 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str) -> 
     performance = {"id": key("strategy"), "org_id": org_id, "strategy_key": strategy,
                    "strategy_family": "route", "segment_key": segment,
                    "outcome_polarity": "win" if polarity == "positive" else "loss",
-                   "metadata": signal_meta, "created_at": timestamp}
+                   "metadata": {**signal_meta, DELIVERED_AT: available.isoformat()}, "created_at": timestamp}
     return ("complete" if _deliver(client, STRATEGY_TABLE, performance,
                                    ("strategy_key", "segment_key", "outcome_polarity", "metadata")) else "pending")
 

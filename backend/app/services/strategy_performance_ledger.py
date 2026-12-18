@@ -89,6 +89,29 @@ def _receipted_rows(rows: list[dict[str, Any]], provenance: str, environment: st
     return kept
 
 
+def _available_rows(rows: list[dict[str, Any]], at: datetime) -> list[dict[str, Any]]:
+    """Votes that had actually been delivered by the decision instant.
+
+    ``created_at`` is the measurement time (kept for attribution and already bounded by the
+    read). A vote delivered late records ``metadata.delivered_at``; it was not observable to
+    a plan decided before that instant, so a replay of that decision must not see it. Rows
+    written before the field existed fall back to ``created_at``. An unreadable delivery
+    instant proves nothing and is excluded.
+    """
+    kept = []
+    for row in rows:
+        meta = row.get("metadata") if isinstance(row, dict) and isinstance(row.get("metadata"), dict) else {}
+        if "delivered_at" in meta:
+            try:
+                delivered = datetime.fromisoformat(str(meta["delivered_at"]).replace("Z", "+00:00"))
+            except (TypeError, ValueError):
+                continue
+            if delivered.utcoffset() is None or delivered > at:
+                continue
+        kept.append(row)
+    return kept
+
+
 def _summarize_strategy(strategy_key: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
     wins = sum(1 for r in rows if r.get("outcome_polarity") == "win")
     losses = sum(1 for r in rows if r.get("outcome_polarity") == "loss")
@@ -325,7 +348,7 @@ class StrategyPerformanceLedger:
             rows = await run_io(read)
             if rows is None:
                 return []  # incomplete evidence is unknown, not zero wins
-            rows = _receipted_rows(rows, provenance, environment, environment_id)
+            rows = _receipted_rows(_available_rows(rows, at), provenance, environment, environment_id)
             return [_summarize_strategy(key, [r for r in rows if r.get("strategy_key") == key])
                     for key in dict.fromkeys(candidate_keys)]
         except Exception:  # noqa: BLE001

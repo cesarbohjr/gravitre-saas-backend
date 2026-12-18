@@ -36,13 +36,13 @@ Status values: OPEN, FIXED (test on `development`), HELD (kept explicit by owner
 | CH-23 | No guard for heavyweight initialization or for retired imports | OPEN |
 | CH-24 | Order-dependent tests: `tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py` (two cases in one parallel grouping) and `tests/e2e/test_stt_liveness_harness.py::test_unusable_tts_with_heard_history_never_stores_the_unspoken_reply` (two local parallel runs and hosted regression run 50343755043 on `5c7d7194d`; passes alone) | OPEN, Voice owner |
 
-## Learning-path gaps recorded as tests (Decision Genome)
+## Learning-path gaps (Decision Genome)
 
-Each is pinned by a `test_recorded_gap_*` test that must be inverted when the gap is closed.
+Opened as `test_recorded_gap_*` tests; closed by founder decision 2026-12-18. No `test_recorded_gap_*` test remains for these entries. Test paths are under `backend/`.
 
-| ID | Gap | Test |
-|---|---|---|
-| CH-30 | The catalog trainer reads outcome rows with no verified-receipt filter (consent-gated only) | `tests/ml/test_recorded_gap_catalog_trainer_unverified_outcomes.py` |
-| CH-31 | One receipt can produce failure votes on three metrics and a later success vote on a fourth | `tests/services/test_nexus_dg_learning_adversarial_matrix.py` |
-| CH-32 | A learning vote delivered late is dated at measurement time, so replaying an earlier decision instant can return a different plan from the one made | same module |
-| CH-33 | No erasure path exists for Play-learning inputs, and reconciliation re-creates a vote removed at storage level | same module |
+| ID | Gap | Status | Evidence |
+|---|---|---|---|
+| CH-30 | The catalog trainer read outcome rows with no verified-receipt filter (consent-gated only) | FIXED: `advanced_training._measured_revenue` admits a row only when its run and record hold a VERIFIED, receipt-bound decision whose receipt is still committed; nothing trains when that cannot be established. Covers `agentic_planning` and `world_model` | `tests/ml/test_catalog_trainer_verified_outcomes_only.py` |
+| CH-31 | One receipt can produce failure votes on some metrics and a later success vote on another | PINNED RULE (founder decision 2026-12-18), no application change: each metric is measured and decided separately; within any one cohort a plan reads there is exactly one vote per receipt | `tests/services/test_nexus_dg_learning_adversarial_matrix.py::test_a_pinned_rule_each_metric_of_one_receipt_is_measured_and_decided_separately`; `docs/delivery/nexus-dg-001-evaluation-custody.md` §2 |
+| CH-32 | A learning vote delivered late was dated at measurement time, so replaying an earlier decision instant could return a different plan from the one made | FIXED: the vote records `metadata.delivered_at`; the ranker admits it only to decisions at or after that instant. Measurement time stays in `created_at`. Votes stored before the field existed fall back to `created_at` | `tests/services/test_nexus_dg_learning_adversarial_matrix.py::test_b_late_delivered_vote_is_not_backdated_into_earlier_decision_replays`, `::test_b_votes_stored_before_the_delivery_instant_existed_are_still_bounded_by_created_at` |
+| CH-33 | No erasure path existed for Play-learning inputs, and reconciliation re-created a vote removed at storage level | FIXED: `verified_play_learning.erase_play_learning_inputs` (function only, not wired to any route or schedule) removes an organization's, or one receipt's, delivered learning rows and leaves a marker that delivery and reconciliation respect | `tests/services/test_nexus_dg_learning_adversarial_matrix.py` (`test_d_*`); `tests/db/test_nexus_dg_play_learning_erasure_pg.py` |

@@ -414,12 +414,12 @@ def _is_unique_violation(exc: Exception) -> bool:
 
 
 def _emit_learning(client: Any, org_id: str, verified: dict[str, Any], *, success: bool,
-                   actioned: dict[str, Any] | None = None) -> str:
+                   actioned: dict[str, Any] | None = None, now: datetime | None = None) -> str:
     """Deliver from stored identity; the arguments cannot authorize or change a learned outcome."""
     from app.services.verified_play_learning import deliver_verified_play_learning
 
     try:
-        return deliver_verified_play_learning(client, org_id, str(verified.get("id") or ""))
+        return deliver_verified_play_learning(client, org_id, str(verified.get("id") or ""), delivered_at=now)
     except Exception as exc:  # noqa: BLE001 - recovery retries stored decisions, never the provider
         logger.warning("play_measurement_learning_pending org_id=%s error=%s", org_id, type(exc).__name__)
         return "pending"
@@ -509,6 +509,8 @@ def _write_decision(
         business_effective_date=decision.effective_date,
     )
     success = decision.decision == "success"
+    # The vote becomes available at this measurement tick's own instant, not at wall-clock replay time.
+    delivered = datetime.fromisoformat(observed_at)
     counted = success and not _claimed(client, org_id, ck)
     for attempt in range(2):
         try:
@@ -533,10 +535,10 @@ def _write_decision(
         break
     if not success:
         summary.failed += 1
-        summary.learning_pending += int(_emit_learning(client, org_id, row, success=False, actioned=actioned) == "pending")
+        summary.learning_pending += int(_emit_learning(client, org_id, row, success=False, actioned=actioned, now=delivered) == "pending")
     elif counted:
         summary.verified += 1
-        summary.learning_pending += int(_emit_learning(client, org_id, row, success=True, actioned=actioned) == "pending")
+        summary.learning_pending += int(_emit_learning(client, org_id, row, success=True, actioned=actioned, now=delivered) == "pending")
     else:
         summary.assisted += 1
 
@@ -843,7 +845,7 @@ def recover_play_learning(client: Any, *, org_id: str | None, limit: int, now: d
             row_org, row_id = str(row.get("org_id") or ""), str(row.get("id") or "")
             if not row_org or not row_id or (org_id and row_org != org_id):
                 raise ValueError("invalid learning scan scope")
-            result[deliver_verified_play_learning(client, row_org, row_id)] += 1
+            result[deliver_verified_play_learning(client, row_org, row_id, delivered_at=now)] += 1
         except Exception as exc:  # noqa: BLE001
             result["pending"] += 1
             result["errors"] += 1

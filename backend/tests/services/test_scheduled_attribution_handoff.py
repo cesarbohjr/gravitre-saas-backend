@@ -101,7 +101,8 @@ def test_learning_recovery_rotates_and_retries_without_provider(monkeypatch):
         def execute(self):
             return SimpleNamespace(data=[{"id": i, "org_id": "org"} for i in ("a","b","c")
                                          if i > self.cursor][:self.cap])
-    def deliver(_client, org, result):
+    def deliver(_client, org, result, *, delivered_at):
+        assert delivered_at.utcoffset() is not None     # recovery passes its own trusted tick instant
         visited.append((org, result))
         return "pending" if result == "a" else "complete"
     monkeypatch.setattr(learning, "deliver_verified_play_learning", deliver)

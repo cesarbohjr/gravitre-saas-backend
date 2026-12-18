@@ -36,6 +36,13 @@ hashed. The label holder never edits predictions.
 5. Personal data is minimised to the features the model declares. Retention
    follows the org's consent and deletion requests.
 
+**Per-metric decisions** (founder decision 2026-12-18). Each metric is measured
+and decided separately: the first decision per original action, metric and
+source record is final for that metric only. One receipt may therefore be a
+failure on one metric and a success on another. Within any one cohort a plan
+reads (one metric, one workspace) there is exactly one vote per receipt; a
+receipt carrying two different votes in the same cohort counts for nobody.
+
 ## 3. Splits
 
 - Chronological: train strictly before holdout; holdout window fixed before any
@@ -82,10 +89,14 @@ deployment. This is an owner-approved scope change to the Master Plan's
 explicit-promotion requirement.
 
 What still applies: revocation or pause stops training and use (including
-persisted outputs, e.g. the `query_clusterer` fix held on #638), and the
-verified-outcome admission rule in §2 is still not enforced by the trainer.
-Until it is, consent for `agentic_planning` and `world_model` would train on
-unverified outcomes.
+persisted outputs, e.g. the `query_clusterer` fix held on #638). The
+verified-outcome admission rule in §2 item 2 is enforced by the catalog trainer
+for `agentic_planning` and `world_model` (founder decision 2026-12-18): an
+`agent_action_outcomes` row is used only when its run and record hold a
+VERIFIED, receipt-bound decision whose receipt is still committed, and nothing
+is trained when that cannot be established
+(`backend/tests/ml/test_catalog_trainer_verified_outcomes_only.py`). Consent
+remains the first gate; this adds no evidence of lift.
 
 ## 7. What is still missing
 

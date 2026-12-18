@@ -318,4 +318,10 @@ def test_verified_learning_keeps_legacy_partial_delivery_immutable():
     db.tables["strategy_performance_records"].clear()
     db.table("workflow_runs").update({"run_type": "execute"}).eq("id", run).execute()
     assert deliver_verified_play_learning(db, ORG, result["id"]) == "complete"
-    assert {table: rows(table) for table in original} == original
+    # The repaired vote is the same vote; only its own (later) delivery instant differs.
+    repaired = {table: rows(table) for table in original}
+    assert repaired["strategy_performance_records"][0]["metadata"]["delivered_at"] > \
+        original["strategy_performance_records"][0]["metadata"]["delivered_at"]
+    for records in (repaired, original):
+        records["strategy_performance_records"][0]["metadata"].pop("delivered_at")
+    assert repaired == original
