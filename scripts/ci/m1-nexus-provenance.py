@@ -162,6 +162,100 @@ plan_evaluation = {
     "gate_closed": False,
 }
 
+# Recover the original pairwise instrument and all three frozen synthetic cohorts.
+# A paid generator/judge is NOT instantiated. Replay only actual candidate-owned
+# evidence serialization for each preregistered eligible arm and null control;
+# negative-control equality here is input parity, NOT model-judgment quality.
+PAIRWISE_ORIGINALS = {
+    "app/ml/intelligence_ablation.py": "6cb09879f1f55526dee816eb8372fe9e442b995b",
+    "app/ml/ablation/intelligence_prereg.json": "c9e61349878515f2c24e622042f46f4e9f8c84a5",
+    "app/ml/ablation/intelligence_cohort.json": "f327c90a01e57e2ea31f2bd91d0091f44bbb43de",
+    "app/ml/ablation/intelligence_prereg_v2.json": "d2994f1ee8c8210c0217565b8a7dd7e6e8433063",
+    "app/ml/ablation/intelligence_cohort_v2.json": "1d8ed63726833537b7cfcf5bde985da7957961d6",
+    "app/ml/ablation/intelligence_prereg_v3.json": "b7def5c73020571cc92212ba533a9de6884c6e06",
+    "app/ml/ablation/intelligence_cohort_v3.json": "eb84667bc6d1156417430137ce09e6e52c092df0",
+    "tests/ml/test_intelligence_ablation.py": "86e97f16f9a66f96af80e686e4171077ce2e9632",
+    "scripts/generate_intelligence_ablation_cohort.py": "c317b360a1c40fff4601e23a64fe864a77f6ae7b",
+}
+pairwise_originals_verified = {
+    name: blob(fixture / name) == digest == blob(candidate / name)
+    for name, digest in PAIRWISE_ORIGINALS.items()
+}
+if not all(pairwise_originals_verified.values()):
+    raise SystemExit("pairwise original blob verification failed")
+
+from app.ml import intelligence_ablation
+from app.services import intelligence_router
+
+for module in (intelligence_ablation, intelligence_router):
+    if not Path(module.__file__).resolve().is_relative_to(candidate):
+        raise SystemExit("pairwise evidence source not on successor tree")
+
+def parse_evidence(text):
+    start, end = "<intelligence_evidence>", "</intelligence_evidence>"
+    if text.count(start) != 1 or text.count(end) != 1:
+        raise ValueError("pairwise evidence envelope missing or ambiguous")
+    return json.loads(text.split(start, 1)[1].split(end, 1)[0])
+
+pairwise_input_runs = []
+for suffix, path in (
+    ("", intelligence_ablation.PREREG_PATH),
+    ("_v2", intelligence_ablation.PREREG_V2_PATH),
+    ("_v3", intelligence_ablation.PREREG_V3_PATH),
+):
+    registered = nexus_ablation.load_preregistration(path)
+    cohort = nexus_ablation.load_frozen_cohort(registered, intelligence_ablation.ABLATION_DIR)
+    checks = {"synthetic_cohort": registered.get("synthetic") is True,
+              "unique_cases": len({case["id"] for case in cohort}) == len(cohort),
+              "exact_single_slot_removal": True, "identical_control_input": True}
+    counts = {arm: 0 for arm in registered["components"]}
+    status_only = {arm: 0 for arm in registered["components"] if arm != intelligence_ablation.CONTROL}
+    for case in cohort:
+        full_text = intelligence_ablation.evidence_block(case)
+        full = parse_evidence(full_text)
+        for arm in registered["components"]:
+            if arm == intelligence_ablation.CONTROL:
+                checks["identical_control_input"] &= (
+                    intelligence_ablation.evidence_block(case, None) == full_text)
+            else:
+                if not intelligence_ablation.informative(case, arm):
+                    continue
+                slot = full.get(arm, {})
+                if not isinstance(slot, dict) or slot.get("status") in intelligence_router._STATUS_ONLY_EVIDENCE:
+                    status_only[arm] += 1
+                dropped = parse_evidence(intelligence_ablation.evidence_block(case, arm))
+                checks["exact_single_slot_removal"] &= (
+                    arm in full and dropped == {key: value for key, value in full.items() if key != arm})
+            counts[arm] += 1
+    historic = json.loads((fixture / ("app/ml/ablation/intelligence_result" + suffix + ".json")).read_text())
+    historical_counts = {arm: data["cases"] for arm, data in historic["arms"].items()}
+    checks["original_preregistration_and_matched_input_denominator"] = (
+        historic["preregistration"] == registered["id"]
+        and historic["cohort_sha256"] == registered["cohort_sha256"]
+        and set(counts) == set(historical_counts)
+        and all(0 < n <= counts[arm] for arm, n in historical_counts.items())
+        and (not historic["complete"] or counts == historical_counts))
+    pairwise_input_runs.append({
+        "evaluation_id": registered["id"], "cohort_sha256": registered["cohort_sha256"],
+        "preregistration_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "synthetic_cases": len(cohort), "registered_input_pairs": counts,
+        "status_only_on_current_router": status_only,
+        "historical_scored_pairs": historical_counts,
+        "historical_complete": historic["complete"],
+        "checks": checks, "model_calls": 0, "actual_model_quality_reexecuted": False,
+        "gate_closed": False,
+    })
+pairwise_input_evaluation = {
+    "candidate_commit": product_commit, "candidate_tree": product_tree,
+    "migration_tree": migration_tree, "original_blobs_verified": pairwise_originals_verified,
+    "candidate_router_blob": blob(Path(intelligence_router.__file__)),
+    "matched_input_runs": pairwise_input_runs,
+    "provider_calls": 0, "paid_execution_authorized": False,
+    "scope": "candidate-owned frozen-cohort evidence input isolation only; no generated or judged answer comparison",
+    "gate_closed": False,
+}
+pairwise_checks_pass = all(all(run["checks"].values()) for run in pairwise_input_runs)
+
 # SHA comparison covers declared source, adapter and caller paths, not a whole transitive dependency graph.
 drift = {}
 for e in entries:
@@ -183,9 +277,11 @@ result = {"product_commit":product_commit,"product_tree":product_tree,
           "historical_summary":summary,"catalog_source_drift":drift,
           "capabilities_with_changed_declared_sources":sum(bool(x["changed_paths"]) for x in drift.values()),
           "historical_evidence_reference_only":True,"exact_head_plan_ranking_evaluation":plan_evaluation,
+          "exact_head_pairwise_input_evaluation":pairwise_input_evaluation,
           "gate_closed":False,"m1_certified":False}
 output.write_text(json.dumps(result,indent=2,sort_keys=True))
-print(json.dumps({k:v for k,v in result.items() if k not in {"catalog_source_drift","historical_summary","exact_head_plan_ranking_evaluation"}},sort_keys=True))
+print(json.dumps({k:v for k,v in result.items() if k not in {"catalog_source_drift","historical_summary","exact_head_plan_ranking_evaluation","exact_head_pairwise_input_evaluation"}},sort_keys=True))
 print("Exact-pin synthetic plan ranking:", json.dumps(plan_report, sort_keys=True), "checks:", json.dumps(plan_checks, sort_keys=True))
+print("Pairwise input requalification:", json.dumps(pairwise_input_evaluation, sort_keys=True))
 print("Historical registry:",summary["total"],"capabilities;",summary["gates"],"gate_closed:",summary["gate_closed"])
-raise SystemExit(0 if not errors and all(x["historical_integrity"] for x in reports.values()) and all(plan_checks.values()) else 1)
+raise SystemExit(0 if not errors and all(x["historical_integrity"] for x in reports.values()) and all(plan_checks.values()) and pairwise_checks_pass else 1)
