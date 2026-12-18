@@ -1290,3 +1290,24 @@ Commit `9033a338995e333596b63b6b96fb083fc2fa82a7`, tree `f854ed39b5fff931a98d036
   Cancel happened once in 5/5 trials on both transports, 0 restarts, 0 late provider chunks accepted. A backchannel continued the same reply 5/5 on both. Noise continued 5/5 on PCM and 4/5 on WebRTC; in the fifth WebRTC trial the scripted reply produced no audio at all (`reply_generated_ms` 0), so there was nothing to continue and nothing was cancelled. That trial is a harness fault, not a cancel, and is reported, not dropped.
 - **Why it is blocked.** Runtime work after confirmation takes about 8 to 11 ms on both transports. The overrun is the two stages before it: about 55 to 60 ms of WebRTC inbound delay (codec framing and the receiver's jitter buffer, before any network) plus the speech provider's own start-of-turn confirmation, measured at 421 to 479 ms on the graded paid PCM run. Their sum already exceeds 500 ms. Meeting the limit needs an earlier confirmation source or a lower inbound delay; cancelling on unconfirmed speech and changing the limit are both ruled out, and evaluating another confirmation source needs provider calls that are not authorised. What the customer hears stops at about 413 ms on WebRTC with the onset hold on, inside 500 ms.
 - **Next action.** Founder decision: authorise a paid evaluation of an earlier confirmation source, or define the work-cancel limit from audio arriving at the server. Owner: founder. Until then the item stays FAILED/BLOCKED and is not presented as met.
+
+#### Voice lane: open-item status after the 2026-12-18 close-out pass (Claude Voice)
+
+development_sha `c965bcd2c4b9af14f139be187d758222b2c26a3a`, tree_sha `a7d16b6598fc15052cd0d53ec9109c38835e7637`. Track Voice, milestone M1, owner Voice. No gate is PASS. M1 Voice is NOT CERTIFIED.
+
+| Item | Status | Remaining blocker | Owner |
+|---|---|---|---|
+| Aside-holds `a04709e89` | IMPLEMENTED, TESTED, INTEGRATED | Core review of the conflict resolutions | Core |
+| 24 Voice review candidates (`9f7a131bd`) | RECONCILED; summary-claim defect fixed, TESTED, INTEGRATED | Core review of the summary fix | Core |
+| CH-50 | RESOLVED (test defect), TESTED, INTEGRATED | none | — |
+| PCM agent model selection (`6ab597888`, another session) | Replayed with the Voice dependencies installed: `test_pcm_agent_model_gate.py` and `test_low_usage_core_review.py` pass (part of 154 passed) | Core re-review, as that entry says | Core |
+| WebRTC work-cancel within 500 ms | FAILED, BLOCKED (535.6 ms median) | Founder decision on confirmation source or where the limit is measured from | Founder |
+| Fewer large-model calls (50% target) | NOT MET (17.6% offline). Remainder patch NOT INTEGRATED: it no longer applies and changes shared reasoning (council, Composer) whose answer quality cannot be checked without model calls | Authorised quality evaluation | Founder |
+| CH-24 STT liveness test | OPEN, not reproduced locally | Hosted run evidence | Voice |
+| CH-43 | NOT ADOPTED until V0 | V0 hosted session | Founder/devices |
+| CH-44, CH-49, CH-51 | OWNER DECISION | Product or Core decision | Founder / Core |
+| CH-47, CH-48 | DEFERRED | Authorised behavioural evaluation | Founder |
+| CH-52 | OPEN | PR #610 harness files and workflow bodies were never reviewed line by line | Voice |
+| V0, V3, V7 physical, blind ratings, matched ChatGPT/Claude/Grok arms | NOT RUN | People, devices and the hosted session; kits are on development | Founder |
+
+Not run in this pass: the full backend suite and hosted CI on these heads.
