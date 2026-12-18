@@ -477,7 +477,16 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
                 self._interim_text = interim
                 return ProcessFrameResult.CONTINUE
             if self._is_bot_echo(interim):
+                # voice_onset_hold_v1: the mic heard the reply itself.
+                await self._release_onset_hold()
                 return ProcessFrameResult.CONTINUE
+            if interim and is_backchannel(interim_class) and self._onset_holding():
+                # voice_onset_hold_v1: the first words read as "uh-huh". The
+                # hold is only a pause, so resume the reply now instead of at
+                # the final transcript. Nothing is decided: the classification
+                # stays open, and words that turn into an interruption still
+                # cut the reply as they would with no hold at all.
+                await self._release_onset_hold()
             if self._intents_enabled() and interim:
                 if interim != self._interim_text:
                     self._interim_at = time.monotonic()

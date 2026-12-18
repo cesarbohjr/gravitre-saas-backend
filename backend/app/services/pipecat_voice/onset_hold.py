@@ -18,11 +18,23 @@ The words still decide what happens next:
   - a backchannel, echo or anything else the strategy resolves without an
     interruption releases them, and the reply goes on from exactly where it
     stopped, nothing lost;
-  - if nothing is decided within ``ONSET_HOLD_MAX_S`` (noise, a cough the
-    utterance gate drops), the frames are released anyway.
+  - when the first words already read as a backchannel the hold ends there
+    (the classification itself stays open);
+  - when the detector hears the sound end and no turn has started since the
+    hold (noise, a cough Flux never reports), the frames are released;
+  - if nothing is decided within ``ONSET_HOLD_MAX_S``, they are released anyway.
 
 Held frames were never sent, so heard-text accounting needs no change. The
 browser's own playback buffer is not paused here; that is the client's half.
+
+Holding frames before the output transport is not enough on its own: the TTS
+renders faster than real time, so by the time the caller speaks, seconds of
+the reply already sit in the output transport's paced audio queue. The gate
+therefore also pauses that queue's writes (``pause_transport_output``): queued
+audio stays queued, in order, and is either written on release or discarded by
+the transport's own interruption handling. The paired transport trace
+(tests/e2e/voice_scenarios/paired_transport_trace.py) showed the frame gate
+alone held nothing audible: the reply kept playing until the interruption.
 """
 from __future__ import annotations
 
@@ -36,7 +48,9 @@ from pipecat.frames.frames import (
     Frame,
     InputAudioRawFrame,
     InterruptionFrame,
+    ProposedUserStartedSpeakingFrame,
     SystemFrame,
+    UserStartedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
@@ -89,6 +103,14 @@ class OnsetHoldGate(FrameProcessor):
         self._held: list[tuple[Frame, FrameDirection]] = []
         self._held_at: float | None = None
         self._timeout: asyncio.TimerHandle | None = None
+        # A turn (Flux start of turn) began since the hold started.
+        self._turn_started = False
+        # Set while not holding; transport writes wait on it.
+        self._open = asyncio.Event()
+        self._open.set()
+        # Bumped when a hold ends in an interruption: a write that waited
+        # through that hold carries the interrupted reply and is discarded.
+        self._dropped = 0
 
     @property
     def holding(self) -> bool:
@@ -115,6 +137,8 @@ class OnsetHoldGate(FrameProcessor):
         if self.holding:
             return False
         self._held_at = self._clock()
+        self._turn_started = False
+        self._open.clear()
         try:
             loop = asyncio.get_running_loop()
             self._timeout = loop.call_later(
@@ -131,7 +155,41 @@ class OnsetHoldGate(FrameProcessor):
             self._timeout.cancel()
             self._timeout = None
         started, self._held_at = self._held_at, None
+        self._open.set()
         return None if started is None else round((self._clock() - started) * 1000, 1)
+
+    async def wait_until_released(self) -> bool:
+        """Wait while holding; True if the frame may still be written.
+
+        False when the hold ended in an interruption: the waiting frame belongs
+        to the reply that was cut, and writing it before the transport clears
+        its queue would play stale audio. Bounded: never longer than the hold
+        itself may last.
+        """
+        if self._open.is_set():
+            return True
+        dropped = self._dropped
+        try:
+            await asyncio.wait_for(self._open.wait(), self._max_hold_s + 0.5)
+        except TimeoutError:
+            logger.warning("voice_onset_hold_write_wait_expired")
+        return self._dropped == dropped
+
+    def pause_transport_output(self, output: Any) -> None:
+        """Make ``output``'s paced audio writes wait while the reply is held.
+
+        The output transport's media sender takes one frame at a time from its
+        queue and writes it; a write that waits keeps the rest queued in
+        order. An interruption cancels that wait together with the queue.
+        """
+        write = output.write_audio_frame
+
+        async def write_audio_frame(frame: Any) -> bool:
+            if not await self.wait_until_released():
+                return False
+            return await write(frame)
+
+        output.write_audio_frame = write_audio_frame
 
     async def release(self, reason: str) -> None:
         """Send the held frames in order and stop holding."""
@@ -144,7 +202,13 @@ class OnsetHoldGate(FrameProcessor):
         for frame, direction in frames:
             await self.push_frame(frame, direction)
 
+    async def release_if_wordless(self) -> None:
+        """The detector heard the sound end. With no turn started, it was not speech."""
+        if self.holding and not self._turn_started:
+            await self.release("no_speech")
+
     def _drop(self) -> None:
+        self._dropped += 1
         held_ms = self._stop()
         dropped = len(self._held)
         self._held = []
@@ -153,6 +217,9 @@ class OnsetHoldGate(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
+        if isinstance(frame, (ProposedUserStartedSpeakingFrame, UserStartedSpeakingFrame)) and self.holding:
+            # Words are on their way; the strategy decides, not the detector.
+            self._turn_started = True
         if isinstance(frame, InterruptionFrame) and self.holding:
             # A real interruption: what was held is cut with the rest.
             self._drop()
@@ -177,12 +244,14 @@ class SpeechOnsetDetector(FrameProcessor):
         analyzer: Any,
         reply_playing: Callable[[], bool],
         on_onset: Callable[[], Awaitable[None]],
+        on_quiet: Callable[[], Awaitable[None]] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self._analyzer = analyzer
         self._reply_playing = reply_playing
         self._on_onset = on_onset
+        self._on_quiet = on_quiet
         self._speaking = False
         self._disabled = analyzer is None
 
@@ -204,6 +273,10 @@ class SpeechOnsetDetector(FrameProcessor):
             logger.warning("voice_onset_hold_detector_disabled error=%s", exc)
             return
         speaking = state == VADState.SPEAKING
-        started, self._speaking = speaking and not self._speaking, speaking
+        started = speaking and not self._speaking
+        stopped = self._speaking and not speaking
+        self._speaking = speaking
         if started and self._reply_playing():
             await self._on_onset()
+        elif stopped and self._on_quiet is not None:
+            await self._on_quiet()

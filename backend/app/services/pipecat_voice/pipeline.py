@@ -429,6 +429,8 @@ def build_pipecat_voice_task(
             )
 
             onset_gate = OnsetHoldGate(voice_session=voice_session)
+            # Audio already queued in the output transport is held too.
+            onset_gate.pause_transport_output(transport.output())
             voice_session.onset_hold_active = False
             voice_session.onset_release_handler = onset_gate.release
 
@@ -439,6 +441,7 @@ def build_pipecat_voice_task(
                 analyzer=onset_analyzer,
                 reply_playing=lambda: get_turn_state(voice_session) == SPEAKING,
                 on_onset=_hold_on_onset,
+                on_quiet=onset_gate.release_if_wordless,
             )
 
     pipeline = Pipeline(
