@@ -379,6 +379,10 @@ async def get_org_context(
     return org_id
 
 
+# The 403 detail of the membership dependencies; routes may map it to their own shape.
+NOT_A_MEMBER_OF_ORG = "Not a member of this organization"
+
+
 async def require_admin(
     current_user: Annotated[dict, Depends(get_current_user)],
     org_id: Annotated[str | None, Depends(get_org_context)],
@@ -404,7 +408,7 @@ async def require_admin(
     if not r.data or len(r.data) == 0:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not a member of this organization",
+            detail=NOT_A_MEMBER_OF_ORG,
         )
     role = (r.data[0].get("role") or "").strip().lower()
     if not is_org_admin_role(role):
@@ -440,13 +444,13 @@ async def require_org_member(
     if not r.data:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not a member of this organization",
+            detail=NOT_A_MEMBER_OF_ORG,
         )
     role = (r.data[0].get("role") or "member").strip().lower()
     if not is_org_member_role(role):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not a member of this organization",
+            detail=NOT_A_MEMBER_OF_ORG,
         )
     return current_user, org_id, role
 
@@ -487,7 +491,7 @@ def require_capability(capability: str):
         if not r.data:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Not a member of this organization",
+                detail=NOT_A_MEMBER_OF_ORG,
             )
         role = (r.data[0].get("role") or "member").strip().lower()
         if is_org_admin_role(role):

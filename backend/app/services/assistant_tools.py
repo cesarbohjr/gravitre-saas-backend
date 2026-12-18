@@ -906,7 +906,8 @@ def tool_execute_workflow(
         except HTTPException as exc:
             detail = exc.detail
             if isinstance(detail, dict):
-                detail = detail.get("detail") or str(detail)
+                # Structured refusals (e.g. ``not_a_member``) carry their text in ``message``.
+                detail = detail.get("message") or detail.get("detail") or str(detail)
             return {"error": "workflow_execute_failed", "message": str(detail or exc.status_code)}
         status = str(result.get("status") or "queued")
         errors = [str(e) for e in (result.get("errors") or []) if e]

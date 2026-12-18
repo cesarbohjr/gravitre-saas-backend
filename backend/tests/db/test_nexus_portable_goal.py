@@ -105,7 +105,13 @@ class Query:
             else:
                 stmt = sql.SQL("SELECT to_jsonb(t.*) FROM {} t").format(self.table)
             if self.filters:
-                stmt += sql.SQL(" WHERE ")+sql.SQL(" AND ").join(sql.Identifier(k)+sql.SQL("=%s") for k,_ in self.filters)
+                # PostgREST-style JSON paths (a->b->>c) compare the text at that path.
+                def where(col):
+                    if "->" not in col:
+                        return sql.Identifier(col)+sql.SQL("=%s")
+                    root, *path = col.replace("->>", "->").split("->")
+                    return sql.Identifier(root)+sql.SQL(" #>> ")+sql.Literal(path)+sql.SQL("=%s")
+                stmt += sql.SQL(" WHERE ")+sql.SQL(" AND ").join(where(k) for k,_ in self.filters)
                 params.extend(v for _,v in self.filters)
             if self.operation == "update": stmt += sql.SQL(" RETURNING to_jsonb({}.*)").format(self.table)
         try:
@@ -298,7 +304,10 @@ def _goal_binding(monkeypatch,tmp_path,mode,steps):
         app.include_router(goals.router)
         app.dependency_overrides.update({goals.require_org_member:lambda:({"user_id":ACTOR},ORG,"admin"),
                                          goals.get_environment_context:lambda:"synthetic",goals.get_settings:lambda:settings})
-        response=TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute",json={"decision_id":OTHER})
+        # A named decision must be the step's own server-derived one (Core 2cbfff506); OTHER is refused 422.
+        from app.services.objective_decision_lineage import plan_decision_id
+        named=plan_decision_id(org_id=ORG,objective_id=GOAL,revision_id=PLAN,step_key="sla-rescue")
+        response=TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute",json={"decision_id":named})
         assert response.status_code==200 and response.json()["started"]==["sla-rescue"]
         handoffs = lambda: db.execute("SELECT h.step_row_id::text FROM core_planner_step_handoffs h").fetchall()
         if mode == "multi_unreviewed":

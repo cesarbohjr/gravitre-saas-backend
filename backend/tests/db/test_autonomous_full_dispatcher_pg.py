@@ -53,6 +53,9 @@ class _DispatchSql:
 DISPATCH = _DispatchSql()
 
 
+CONNECTOR_TOKENS: list[dict] = []
+
+
 class SqlRpc:
     def __init__(self, sock: str, port: str, name: str, args: dict):
         self.sock, self.port, self.name, self.args = sock, port, name, args
@@ -64,6 +67,12 @@ class SqlRpc:
             if value is None:
                 return "NULL"
             return "'" + str(value).replace("'", "''") + "'"
+        if self.name == "consume_connector_token":
+            # The local connector bucket is not part of the fenced SQL under test. Each request's
+            # token is granted and recorded: dispatch admission takes it before the commit, and the
+            # executor's own check then uses that admission instead of taking a second.
+            CONNECTOR_TOKENS.append({k: a.get(k) for k in ("p_step_type", "p_connector_type", "p_connector_id")})
+            return SimpleNamespace(data=True)
         if self.name == "stage_durable_core_handoff":
             keys = ["p_org_id", "p_environment", "p_run_id", "p_step_key", "p_action_key", "p_write_key"]
             expr = "to_json(public.stage_durable_core_handoff(" + ",".join(val(key) for key in keys) + "))"

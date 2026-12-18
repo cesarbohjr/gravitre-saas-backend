@@ -16,6 +16,26 @@ class PolicyResolutionError(Exception):
     """Raised when policy or role cannot be resolved."""
 
 
+class MembershipNotFound(PolicyResolutionError):
+    """The user has no membership in the org (e.g. it was revoked): a refusal, not a server error."""
+
+
+def not_a_member_detail() -> dict[str, str]:
+    """The one 403 detail every route gives a user who is no longer a member of the org."""
+    return {"code": "not_a_member", "message": "You are no longer a member of this workspace."}
+
+
+ROLE_NOT_PERMITTED_DETAIL = {"code": "role_not_permitted", "message": "Your role in this workspace doesn't allow this."}
+
+
+def role_refusal_detail(exc: Exception) -> dict[str, str]:
+    """The 403 detail for a role that could not be resolved: ``not_a_member`` for a revoked member,
+    else a generic refusal that does not echo the role or the allowed-role list (Nexus M-1)."""
+    if isinstance(exc, MembershipNotFound):
+        return not_a_member_detail()
+    return dict(ROLE_NOT_PERMITTED_DETAIL)
+
+
 def resolve_policy(
     client: Client,
     org_id: str,
@@ -76,7 +96,7 @@ def get_user_role(client: Client, org_id: str, user_id: str) -> str:
         .execute()
     )
     if not r.data or len(r.data) == 0:
-        raise PolicyResolutionError("User has no organization membership")
+        raise MembershipNotFound("User has no organization membership")
     role = (r.data[0].get("role") or "").strip().lower()
     if not role or role not in ALLOWED_ROLES:
         raise PolicyResolutionError(f"Invalid or missing role: {role!r}; allowed: {ALLOWED_ROLES}")
@@ -100,7 +120,7 @@ def get_member_role(client: Client, org_id: str, user_id: str) -> str:
         .execute()
     )
     if not r.data:
-        raise PolicyResolutionError("User has no organization membership")
+        raise MembershipNotFound("User has no organization membership")
     role = (r.data[0].get("role") or "").strip().lower()
     if not is_org_member_role(role):
         raise PolicyResolutionError(f"Invalid or missing role: {role!r}")

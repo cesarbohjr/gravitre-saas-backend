@@ -87,7 +87,7 @@ from app.operators.services.auto_execute_service import (
 from app.services.autonomous_budget_service import build_budget_status, update_operator_run_budgets
 from app.operators.services.plans import build_operator_action_plan
 from app.workflows.audit import write_audit_event
-from app.workflows.policy import PolicyResolutionError, get_user_role
+from app.workflows.policy import MembershipNotFound, PolicyResolutionError, get_user_role, not_a_member_detail
 
 router = APIRouter(prefix="/api/operators", tags=["operators"])
 agents_router = APIRouter(prefix="/api/agents", tags=["agents"])
@@ -154,6 +154,12 @@ class AgentVersionCreateRequest(BaseModel):
 class AgentIconSuggestRequest(BaseModel):
     name: str
     purpose: str | None = None
+
+
+def _refuse_revoked_member(exc: Exception) -> None:
+    """A user whose membership was revoked gets the shared 403 ``not_a_member``, not a 500 (Nexus M-1)."""
+    if isinstance(exc, MembershipNotFound):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=not_a_member_detail()) from exc
 
 
 def _env_allowed(operator: dict, environment: str) -> bool:
@@ -503,6 +509,7 @@ async def list_operators_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as exc:
+        _refuse_revoked_member(exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from exc
     if include_inactive and role != "admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required")
@@ -587,6 +594,7 @@ async def get_operator_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as exc:
+        _refuse_revoked_member(exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from exc
     if operator.get("status") != "active" and role != "admin":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Operator not found")
@@ -794,6 +802,7 @@ async def list_operator_versions_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as exc:
+        _refuse_revoked_member(exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from exc
     if operator.get("status") != "active" and role != "admin":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Operator not found")
@@ -923,6 +932,7 @@ async def list_operator_sessions_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as exc:
+        _refuse_revoked_member(exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from exc
     created_by = None
     if scope != "all" or role != "admin":
@@ -1020,6 +1030,7 @@ async def get_operator_session_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as exc:
+        _refuse_revoked_member(exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from exc
     if role != "admin" and session.get("created_by") != current_user["user_id"]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
@@ -1089,6 +1100,7 @@ async def create_operator_action_plan_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as exc:
+        _refuse_revoked_member(exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from exc
     if role != "admin" and session.get("created_by") != current_user["user_id"]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not permitted to update session")
@@ -1215,6 +1227,7 @@ async def run_operator_action_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as exc:
+        _refuse_revoked_member(exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from exc
     if operator.get("requires_admin") and role != "admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required")
@@ -1338,6 +1351,7 @@ async def list_agents_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as exc:
+        _refuse_revoked_member(exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from exc
     if include_inactive and role != "admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required")
@@ -1421,6 +1435,7 @@ async def get_agent_detail_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as exc:
+        _refuse_revoked_member(exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Role validation failed") from exc
     if operator.get("status") != "active" and role != "admin":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
@@ -1896,6 +1911,7 @@ async def list_sessions_route(
     try:
         role = get_user_role(client, org_id, current_user["user_id"])
     except PolicyResolutionError as exc:
+        _refuse_revoked_member(exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Role validation failed",

@@ -214,6 +214,17 @@ def push_to_webhook(
     return {"submitted": len(results), "results": results}
 
 
+def configured_webhook_urls(config: dict[str, Any]) -> frozenset[str]:
+    """Every Clay webhook URL the connector's saved config names (tables and connector level)."""
+    urls: set[str] = set()
+    for table in list_tables(config).get("tables") or []:
+        if isinstance(table, dict):
+            urls.add(str(table.get("webhook_url") or table.get("webhookUrl") or "").strip())
+    urls.add(str(config.get("webhook_url") or config.get("webhookUrl") or "").strip())
+    urls.discard("")
+    return frozenset(urls)
+
+
 def request_enrichment(
     api_key: str,
     config: dict[str, Any],
@@ -222,8 +233,20 @@ def request_enrichment(
     table_id: str | None = None,
     webhook_url: str | None = None,
 ) -> Any:
-    """Push leads into Clay for table enrichment workflows."""
+    """Push leads into Clay for table enrichment workflows.
+
+    The destination is always one the connector's saved config names: a table's
+    ``webhook_url`` or the connector ``webhook_url``. A caller-supplied ``webhook_url``
+    (which may come from run data) is used only when it is one of those; otherwise
+    nothing is sent. The connector's webhook secret therefore only goes to a URL the
+    connector owner configured.
+    """
     url = (webhook_url or "").strip()
+    if url and url not in configured_webhook_urls(config):
+        raise ClayAPIError(
+            "Clay destination is not one of this connector's configured tables; nothing was sent",
+            status_code=400,
+        )
     if not url:
         tables = list_tables(config).get("tables") or []
         if table_id:

@@ -2356,7 +2356,11 @@ def resume_workflow_graph(
         # no item of that batch was rejected (Nexus finding 8), read before it is resolved.
         try:
             gate_batch = _gate_batch(client, org_id, run_id, str(paused_at))
-            rejected_item = bool(stored_context.get("proposed_writes")) and _batch_has_rejected_item(client, gate_batch)
+            # A gate that recorded a batch the database no longer holds for it cannot vouch that
+            # no item was rejected (Nexus 7683964102). A gate without a batch is unaffected.
+            missing = bool(stored_context.get("batch_id")) and gate_batch is None
+            rejected_item = bool(stored_context.get("proposed_writes")) and (
+                missing or _batch_has_rejected_item(client, gate_batch))
         except Exception as exc:  # noqa: BLE001 - an unreadable batch cannot vouch for a write
             return _gate_record_failed(ctx, exc)
     if stored_context.get("batch_id") and gate_batch:
