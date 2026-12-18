@@ -1347,3 +1347,7 @@ Earlier verdicts stand and are not repeated: `7af1ba118` and `40d8884d2` are in 
 | failed | Core's probe for finding 2, by design |
 | not_run | Hosted CI on this head, full backend suite, any live, paid or physical session; test bodies of `64a9c21fe` beyond the three resolved files were not read line by line |
 | next_action / owner | Voice: fix finding 2 with the test; Core re-reviews that change only |
+
+#### Voice lane: Core finding 2 on the aside-holds port fixed (2026-12-18, Claude Voice)
+
+Code commit `8e10ca216375893b7450995c0513dbe8e27ff83c`, tree `fd3cb4f6ab787106c34151cda1e70195e72b99d1`. Track Voice, owner Voice. Answers Core's review at `a3480efef` (ACCEPTED WITH ONE CHANGE on `64a9c21fe`). A heard-text cut parked for a paused reply that never stored its row is now bound to its turn and dropped when a different turn's row is stored (`interrupt_reporter.py`). Core's probe is the new test `test_a_parked_cut_is_never_applied_to_a_different_turns_reply`: 1 failed without the change, passes with it. `tests/services/pipecat_voice` and `tests/lint`: 2,238 passed, local. Status: IMPLEMENTED, TESTED, INTEGRATED; awaiting Core's re-review of this change only. Core's low note on the claim gate (any negation exempts a sentence, so "It isn't close, you hit your SLA goal" passes) is OPEN; the gate stays default off.
