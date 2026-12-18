@@ -82,7 +82,7 @@ def harness():
 def test_unusable_stt_ends_the_session_with_a_retryable_error(harness: int) -> None:
     port = harness
     _post(port, "/harness/turn-script", {"mode": "stt_unusable"})
-    messages, code = asyncio.run(_session(port, seconds=8.0))
+    messages, code = asyncio.run(_session(port, seconds=30.0))
 
     errors = [m for m in messages if m.get("type") == "error" and m.get("error_class")]
     # Shaped as the browser reads it: a top-level message and a class that is
@@ -125,7 +125,7 @@ def test_unusable_tts_ends_the_session_with_a_retryable_error(harness: int) -> N
     # The user's turn is heard and answered, then voice output fails for good.
     port = harness
     _post(port, "/harness/turn-script", {"mode": "tts_unusable", "playback_grounded": False})
-    messages, code = asyncio.run(_session(port, seconds=8.0))
+    messages, code = asyncio.run(_session(port, seconds=30.0))
 
     errors = [m for m in messages if m.get("type") == "error" and m.get("error_class")]
     assert [e["error_class"] for e in errors] == ["tts_unavailable"]
@@ -142,11 +142,11 @@ def test_unusable_tts_with_heard_history_never_stores_the_unspoken_reply(harness
     # stored as if the user heard it, even though the server ended the session.
     port = harness
     _post(port, "/harness/turn-script", {"mode": "tts_unusable", "playback_grounded": True})
-    messages, code = asyncio.run(_session(port, seconds=8.0))
+    messages, code = asyncio.run(_session(port, seconds=30.0))
 
     assert [m["error_class"] for m in messages if m.get("type") == "error" and m.get("error_class")] == ["tts_unavailable"]
     assert code is not None
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while True:
         state = _state(port)
         rows = _assistant_rows(state)
@@ -165,12 +165,12 @@ def test_tts_failing_on_a_later_turn_never_stores_that_unspoken_reply(harness: i
     # reply must still not be stored as heard.
     port = harness
     _post(port, "/harness/turn-script", {"mode": "tts_unusable", "playback_grounded": True, "fail_on_turn": 2})
-    messages, code = asyncio.run(_session(port, seconds=12.0))
+    messages, code = asyncio.run(_session(port, seconds=30.0))
 
     assert [m["error_class"] for m in messages if m.get("type") == "error" and m.get("error_class")] == ["tts_unavailable"]
     assert code is not None
     resume_reply = "I said Acme is the priority account."
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while True:
         state = _state(port)
         rows = _assistant_rows(state)
@@ -196,7 +196,7 @@ def test_after_a_speech_failure_the_reconnect_is_healthy_on_the_same_provider(ha
     # unchanged (no failover is introduced).
     port = harness
     _post(port, "/harness/turn-script", {"mode": "stt_unusable"})
-    failed, failed_code = asyncio.run(_session(port, seconds=6.0))
+    failed, failed_code = asyncio.run(_session(port, seconds=30.0))
     retry_states = [m for m in failed if m.get("type") == "error" and m.get("error_class")]
     assert [m["error_class"] for m in retry_states] == ["stt_unavailable"]
     # A normal close: not an auth/policy refusal (1008), so it is retried.

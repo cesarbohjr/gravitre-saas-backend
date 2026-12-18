@@ -575,6 +575,12 @@ def _service(settings: Any, coordinator: SpeculativeGenerationCoordinator):
     service._push_llm_text = AsyncMock()
     service.start_ttfb_metrics = AsyncMock()
     service.stop_ttfb_metrics = AsyncMock()
+    # The prompt these tests bind (`_bound`) is "no base prompt". Without this
+    # the service builds the real one, which only came out empty because the
+    # build failed with no database; in a process where an earlier test left a
+    # client behind it succeeded, and the two wiring tests saw a prompt
+    # mismatch (code-health CH-24).
+    service.shared_turn_inputs = AsyncMock(return_value={"assistant_base_prompt": None})
     return service, deltas
 
 

@@ -152,6 +152,21 @@ async def test_relay_is_wired_into_the_live_pipeline_before_the_aggregator():
 
 
 @pytest.mark.asyncio
+async def test_repeated_provider_final_mirrors_only_once_but_original_frames_pass():
+    """Exact retransmission must not duplicate client captions or consume STT."""
+    first = TranscriptionFrame(user_id="u1", text="Please finish the report", timestamp="same-final")
+    retransmit = TranscriptionFrame(user_id="u1", text="Please finish the report", timestamp="same-final")
+    pushed, relay = await _drive([
+        (first, FrameDirection.DOWNSTREAM),
+        (retransmit, FrameDirection.DOWNSTREAM),
+    ])
+    assert sum(frame is first for frame in pushed) == 1
+    assert sum(frame is retransmit for frame in pushed) == 1
+    assert len(_transcript_messages(pushed)) == 1
+    assert relay.relayed_count == 1
+
+
+@pytest.mark.asyncio
 async def test_repeat_words_with_new_timestamp_remain_separate_utterances():
     """Two real 'yes' replies must not disappear just because text matches."""
     first = TranscriptionFrame(user_id="u1", text="yes", timestamp="turn-1")
