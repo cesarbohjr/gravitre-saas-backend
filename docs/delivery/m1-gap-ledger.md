@@ -154,3 +154,5 @@ NEXUS-LEARN-001: the actionable bottleneck definition and cohort admission crite
 NEXUS-LEARN-001: consent changed predictive evidence for two observed runs in the isolated duration-forecaster audit. Prospective accuracy and planning impact remain open. [Caller audit](branch-consolidation-20261216/README.md#workflow-duration-forecaster-caller-audit).
 
 NEXUS-LEARN-001: the success predictor supplied advisory classes and probabilities for observed synthetic runs only when consent was enabled. Prospective accuracy, calibration and downstream decision influence remain open. [Caller audit](branch-consolidation-20261216/README.md#workflow-success-predictor-caller-audit).
+
+NEXUS-LEARN-001: learned source reliability changed fresh retrieval order; the warm-result fixture retained the earlier order after consent denial. [Retrieval ranker audit](branch-consolidation-20261216/README.md#retrieval-ranker-caller-and-cache-audit). Gate 4 remains open.

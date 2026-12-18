@@ -181,3 +181,75 @@ async def test_hybrid_retrieval_reads_run_off_the_event_loop_and_together(servic
     assert rows and metrics["semantic_candidates"] == 1
     assert all(ident != loop_thread for ident in threads.values()), threads
     assert ticks > 0
+
+
+@pytest.mark.asyncio
+async def test_retrieval_ranker_consent_changes_same_candidate_order(mock_settings):
+    from app.ml.learning_to_rank import RETRIEVAL_RANKER_MODEL_NAME, RetrievalRanker
+
+    with patch("app.services.rag_service.get_settings", return_value=mock_settings), patch(
+        "app.services.rag_service.get_model_router"
+    ):
+        service = RAGService()
+    candidates = [
+        {"id": "A", "document_id": "one", "score": 0.8},
+        {"id": "B", "document_id": "two", "score": 0.6},
+        {"id": "C", "document_id": "three", "score": 0.3},
+    ]
+    ranker = RetrievalRanker()
+    await ranker.train([
+        {"source_reliability_score": float(i % 2), "outcome_helpful": bool(i % 2)}
+        for i in range(120)
+    ])
+    registry = AsyncMock()
+    registry.list_models.return_value = [
+        SimpleNamespace(name=RETRIEVAL_RANKER_MODEL_NAME, deployed_version=1, id="local")
+    ]
+    registry.load_model_artifact.return_value = ranker.save()
+    cache = MagicMock()
+    cache.record_hit = AsyncMock()
+    cache.record_miss = AsyncMock()
+    saved = {}
+
+    def read_cache(kind, *parts):
+        if kind == "rerank":
+            return candidates
+        if kind == "embedding":
+            return {"vector": [0.1], "method": "fixture"}
+        return saved.get((kind, parts))
+
+    def save_cache(kind, value, ttl, *parts):
+        saved[(kind, parts)] = value
+
+    cache.get_sync.side_effect = read_cache
+    cache.set_sync.side_effect = save_cache
+    with (
+        patch("app.services.rag_service.get_cache_service", return_value=cache),
+        patch("app.services.rag_service.get_supabase_client"),
+        patch("app.services.memory_source_liveness.epoch_parts", return_value=()),
+        patch("app.services.rag_service.search_chunks", return_value=candidates),
+        patch("app.services.rag_service.fetch_bm25_corpus", return_value=([], "fixture")),
+        patch("app.services.rag_service.fetch_source_reliability_scores", AsyncMock(
+            return_value={"one": 0.0, "two": 1.0, "three": 0.5}
+        )),
+        patch("app.ml.training_consent.training_is_approved", new_callable=AsyncMock) as consent,
+        patch("app.ml.learning_to_rank.get_model_registry", return_value=registry),
+    ):
+        async def retrieve():
+            rows, metrics = await service.retrieve_hybrid_rows("synthetic-org", "same query", top_k=3)
+            return [row["id"] for row in rows], metrics["reliability_weight"]
+
+        consent.return_value = True
+        order, weight = await retrieve()
+        assert order == ["B", "A", "C"] and weight == pytest.approx(0.35)
+        registry.load_model_artifact.assert_awaited_once_with("local", 1)
+        consent.reset_mock()
+        registry.reset_mock()
+        consent.return_value = False
+        # Force a final-result miss to compare the learned and fixed coefficients.
+        saved.clear()
+        order, weight = await retrieve()
+        assert order == ["A", "B", "C"] and weight == pytest.approx(0.15)
+        consent.assert_awaited_once_with("synthetic-org", "retrieval_ranker", service.settings)
+        registry.list_models.assert_not_awaited()
+        registry.load_model_artifact.assert_not_awaited()
