@@ -20,3 +20,18 @@ def test_goal_write_arguments_stay_bound(change, surface):
         payload[change] = "two"
     blocked = block_invoke_by_approval_scope(invoke_action=action, run_row={"required_approvals":1}, run_parameters=context, definition=definition, invoke_params=payload)
     assert (blocked["error_code"] if blocked else None) == ("approval_scope_args_mismatch" if change else None)
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_sources_only_write_omits_inherited_play_but_resolves_declared_inputs(scoped):
+    play = {"key": "fixture", "execution_authority": "canonical_workflow_runtime"}
+    inputs = {"play": play, "ticket": "one"}
+    if scoped:
+        inputs["approval_scope"] = {"fixture": True}
+    cfg = {"action": "hubspot.contacts.update", "param_sources": {"contact_id": "$ticket"}}
+    args = params_for_step("invoke_tool", cfg, inputs)
+    assert args["contact_id"] == "one"
+    assert "play" not in args
+    assert inputs["play"] is play
+    cfg["param_sources"]["play"] = {"source": "declared"}
+    assert params_for_step("invoke_tool", cfg, inputs)["play"] == {"source": "declared"}

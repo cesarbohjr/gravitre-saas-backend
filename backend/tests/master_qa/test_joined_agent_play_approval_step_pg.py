@@ -352,6 +352,15 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             data={"id": "1"} if approve_write else {"results": [{"id": "synthetic-contact-1"}]},
             connector_id="local-conn",
         )
+    if approve_write:
+        # Inspect the actual call boundary as well as the downstream fixture transport.
+        real_invoke = handlers.invoke_tool
+
+        def observe_invoke(ctx, action, params):
+            assert "play" not in params
+            return real_invoke(ctx, action, params)
+
+        monkeypatch.setattr(handlers, "invoke_tool", observe_invoke)
     vendor = Mock(side_effect=observed_vendor)
     resource = ResourceResolution(
         status="resolved", connector_id="hubspot", connection_id="local-conn",

@@ -6472,6 +6472,15 @@ def params_for_step(
     """
     cfg = config or {}
     params = dict(parameters)
+    play = parameters.get("play")
+    if isinstance(play, dict) and play.get("execution_authority") == "canonical_workflow_runtime":
+        from app.services.catalog_write_authority import invoke_action_requires_write_approval
+
+        action = (cfg.get("action") or cfg.get("tool_action")) if step_type == "invoke_tool" else STEP_TYPE_TO_ACTION.get(step_type)
+        if action and invoke_action_requires_write_approval(str(action)):
+            # The run owns routing metadata. Explicit step bindings below still
+            # resolve against the original parameters, including a named Play input.
+            params.pop("play", None)
     if cfg.get("connector_id"):
         params["connector_id"] = cfg["connector_id"]
     if step_type == "invoke_tool":
