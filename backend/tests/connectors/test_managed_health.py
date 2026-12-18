@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import pytest
 from app.connectors.managed_health import managed_auth_status
-from app.connectors.nango_registry import NANGO_CONNECTOR_REGISTRY
+from app.connectors.nango_registry import BUSINESS_CONNECTORS, NANGO_CONNECTOR_REGISTRY
 
 
 def settings(**kw):
@@ -24,13 +24,24 @@ def test_frontend_catalog_matches_canonical_registry():
     frontend = json.loads((Path(__file__).parents[3] / 'apps/web/lib/managed-connectors.json').read_text())
     by_vendor = {row['vendorKey']: row for row in frontend}
     assert len(by_vendor) == len(frontend), 'duplicate managed connector card'
-    assert {
-        vendor: (row['integrationId'], row['authMode'], row['providerSupported'])
-        for vendor, row in by_vendor.items()
-    } == {
-        spec.vendor: (spec.integration_id, spec.auth_mode, bool(spec.provider))
+    read_action_vendors = {'freshservice', 'okta'} | {row['vendor'] for row in BUSINESS_CONNECTORS}
+    assert by_vendor == {
+        spec.vendor: {
+            'vendorKey': spec.vendor,
+            'type': spec.display_name,
+            'integrationId': spec.integration_id,
+            'category': spec.category,
+            'description': spec.description,
+            'authMode': spec.auth_mode,
+            'providerSupported': bool(spec.provider),
+            'hasReadActions': spec.vendor in read_action_vendors,
+        }
         for spec in NANGO_CONNECTOR_REGISTRY.values()
     }
+    assert all(
+        type(row['providerSupported']) is bool and type(row['hasReadActions']) is bool
+        for row in frontend
+    )
 
 
 @pytest.mark.parametrize('status,config,expected', [
