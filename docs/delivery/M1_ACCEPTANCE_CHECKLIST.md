@@ -200,3 +200,5 @@ NEXUS-LEARN-001: disposable HTTP artifact transfer remained on the approved warm
 NEXUS-LEARN-001: newly published registry artifact URLs bind the model, version and SHA-256 of the uploaded bytes. Downloads verify those bytes before returning them. Legacy version-only rows remain readable. [Registry identity evidence](branch-consolidation-20261216/README.md#content-verified-registry-artifact-identity).
 
 NEXUS-LEARN-001: verified local ranker weights can be reused after a fresh consent and deployment lookup. The signed loopback probe observed one artifact transfer per 106 approved requests and zero after revocation. [Engineering evidence](branch-consolidation-20261216/README.md#verified-local-ranker-weight-reuse).
+
+CH-63: terminal workflow redelivery verified in disposable PostgreSQL and the shared canvas write gate aligned at `02e33d5d`. Three targeted suites passed (39 tests). Other CH-63 items and M1 remain open. [Engineering evidence](branch-consolidation-20261216/README.md#ch-63-terminal-workflow-redelivery-and-canvas-write-authority).
