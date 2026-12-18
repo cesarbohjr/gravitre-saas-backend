@@ -94,6 +94,10 @@ def should_defer_unified_turn_live_to_classical(
 
     # F2 primary: structured signal from LIVE reasoning.
     if needs_tool_sse is not None:
+        # A non-boolean value (for example the string "false") must not
+        # silently become a truthy routing vote. Fail closed instead.
+        if type(needs_tool_sse) is not bool:
+            raise TypeError("needs_tool_sse must be a boolean or None")
         return needs_tool_sse
 
     # Secondary safety net (reduced pattern bag).

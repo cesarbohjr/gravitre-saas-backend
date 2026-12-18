@@ -105,6 +105,13 @@ def _decide_with_structured_signal(signal, message="Post a Slack message"):
     )
 
 
+@pytest.mark.parametrize("invalid", ["false", "true", 0, 1, [], {}])
+def test_nonboolean_signal_cannot_select_execution_path(invalid):
+    """PR #611: truthiness of a non-boolean must never pick an execution path."""
+    with pytest.raises(TypeError, match="needs_tool_sse must be a boolean or None"):
+        _decide_with_structured_signal(invalid)
+
+
 # --- Recovered from historical PR #611 (e2e6c84f): cases development lacked ---
 
 

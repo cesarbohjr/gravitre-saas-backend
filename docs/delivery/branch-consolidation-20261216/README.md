@@ -1361,3 +1361,23 @@ Residual (LOW, Voice owner, not a blocker): in the service, `_end_pause_for` par
 ### Voice Goal claims in mixed affirmative and negative sentences
 
 Integration reproduced three false releases on `7eedd023f2b393a9e86d3693e6dcb63fbe222f6a`, tree `fe52f0983e0cca33b536883ebcfa99c692dc264a`. With the optional gate enabled, an unrelated negative clause could allow an affirmative Goal claim through speech and stored summaries. The shared classifier now checks independently worded clauses when negation is present. The offline `test_voice_goal_claim_gate.py` suite went from 3 failed / 26 passed to 29 passed, zero skips. It covers streamed fragments, scrubbed history, summary text and qualified language. Pattern coverage is bounded. Next: independent Core review and end-to-end Voice qualification. The gate stays default off; physical audio, live-provider acceptance and M1 certification remain open.
+
+#### Five fail-closed changes from the PR #611 review (2026-12-18, Claude Nexus)
+
+Founder decision 2026-12-18 ("yes, build the two held-back changes and the four fixes"; the fourth fix was then left out by founder decision, see CH-71). Each is ported from PR #611 head `e2e6c84fdf762afc8cabf809428452259be0c589` into current code. No setting, flag, migration, workflow or new store. Built on `0caf86fc2`.
+
+| Requirement | Change | Tests | Status |
+|---|---|---|---|
+| A non-boolean routing signal is not a vote | `backend/app/services/unified_turn_classical_fallback.py`: `needs_tool_sse` that is neither a boolean nor absent raises `TypeError` | `test_unified_turn_classical_fallback.py` (+6 cases) | TESTED |
+| A bare reason prefix names no reason | `backend/app/services/unified_turn_fallthrough.py`: `outcome_` or `unhandled_kind_` with nothing after it is not a known fall-through reason | `test_unified_turn_fallthrough_enum.py` (+6 cases) | TESTED |
+| The provider receives the ledger's idempotency key | `backend/app/services/write_invoke_idempotency.py`: `inject_provider_idempotency` always writes the ledger key; `build_write_idempotency_key` ignores a caller-supplied transport key. No internal caller passes one; keys computed without it are byte-identical before and after (40 combinations compared), so stored claims still match | `test_write_invoke_idempotency.py` (+3 functions, 4 cases) | TESTED |
+| Organization context is not shared across users | `backend/app/services/org_context_service.py`: cache keyed by user; `PermissionError` propagates and is not cached; an invalidation fences an in-flight load. Adds a 1,024-entry bound with expiry cleanup (not in the PR; the figure is arbitrary) | `test_org_context_service.py` (+6 functions, 7 cases) | TESTED |
+| Consensus claims no review it did not have | `backend/app/services/conversational_consensus_service.py`: without at least two distinct model-backed reviewers the primary answer is returned with no confidence figure and `independent_review_available` false | `test_consensus_provider_failure_honesty.py` (4); one stub line updated in `backend/tests/test_conversational_intelligence.py`, the same edit the PR made | TESTED |
+
+Results: the six modules 169 passed; 25 cases fail with the application changes removed. Full backend suite over `6c352423d` with the changes: 21,462 passed, 49 skipped, 0 failed, 26 errors (container-only: audit reader setup 17, Redis 9).
+
+Consequences to review: organization-context cache hits drop (one entry per user) and callers now see a raised `PermissionError` where they saw an empty snapshot (each caller's handling was not audited); an external caller that already sent its own transport key gets the ledger key instead.
+
+NOT INTEGRATED: the approved-write key change (CH-71, Core decision); the high-stakes consensus path still reports consensus as used when the review was unverified (CH-72); the PR's "only submit enabled sources" pool change.
+
+Status: TESTED locally; hosted results to follow. NOT REVIEWED by the Core owner, NOT CERTIFIED. M1 NOT CERTIFIED.

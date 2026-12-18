@@ -228,3 +228,122 @@ def test_invalidation_preserves_other_tenant_and_environment_cache(monkeypatch):
     service.get_snapshot(None, "tenant-a")
     assert calls[-1] == ("tenant-a", "production")
     assert len(calls) == 4
+
+
+@pytest.mark.parametrize("whole_org", [False, True])
+def test_invalidation_fences_inflight_snapshot(monkeypatch, whole_org):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    service = OrgContextService()
+    started, resume = Event(), Event()
+    calls = []
+
+    def fetch(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            started.set()
+            assert resume.wait(5)
+            return {"version": "before-source-removal"}
+        return {"version": "after-source-removal"}
+
+    monkeypatch.setattr(service, "_fetch_snapshot", fetch)
+    monkeypatch.setattr(service, "_format_markdown", lambda snapshot, depth: snapshot["version"])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        inflight = pool.submit(service.get_snapshot, None, "tenant-a")
+        try:
+            assert started.wait(5)
+            if whole_org:
+                service.invalidate_org("tenant-a")
+            else:
+                service.invalidate("tenant-a")
+        finally:
+            resume.set()
+        inflight.result(timeout=5)
+
+    assert service.get_snapshot(None, "tenant-a")["version"] == "after-source-removal"
+    assert len(calls) == 2
+
+
+def test_eco003_cached_org_context_is_partitioned_by_user(monkeypatch: pytest.MonkeyPatch):
+    """Identical org/env/depth does not confer another user's cached context."""
+    service = OrgContextService(cache_ttl_seconds=120)
+    observed: list[str | None] = []
+
+    def fetch(_client, org_id, *, environment_name, depth, user_id):
+        observed.append(user_id)
+        return {"orgId": org_id, "userView": user_id, "depth": depth}
+
+    monkeypatch.setattr(service, "_fetch_snapshot", fetch)
+    monkeypatch.setattr(service, "_format_markdown", lambda snap, depth: str(snap["userView"]))
+    client = MagicMock()
+    first = service.get_snapshot(client, "tenant-a", user_id="user-a")
+    again = service.get_snapshot(client, "tenant-a", user_id="user-a")
+    second = service.get_snapshot(client, "tenant-a", user_id="user-b")
+    system = service.get_snapshot(client, "tenant-a", user_id=None)
+
+    assert first is again
+    assert first["userView"] == "user-a"
+    assert second["userView"] == "user-b"
+    assert system["userView"] is None
+    assert observed == ["user-a", "user-b", None]
+    service.invalidate_org("tenant-a")
+    service.get_snapshot(client, "tenant-a", user_id="user-a")
+    assert observed[-1] == "user-a"
+
+
+def test_eco003_org_context_missing_table_fallback_does_not_hide_access_denial():
+    from app.services.org_context_service import _safe_query
+
+    def denied():
+        raise PermissionError("org context access denied")
+
+    with pytest.raises(PermissionError, match="org context access denied"):
+        _safe_query(denied, [])
+    assert _safe_query(lambda: (_ for _ in ()).throw(RuntimeError("temporary db outage")), []) == []
+
+
+def test_eco003_parallel_org_source_permission_denial_is_not_cached(monkeypatch: pytest.MonkeyPatch):
+    _patch_connector_availability(monkeypatch)
+
+    def deny(_client, _org_id):
+        raise PermissionError("user scope denied")
+
+    monkeypatch.setattr(org_context_module, "list_workflows", deny)
+    service = OrgContextService(cache_ttl_seconds=60)
+    with pytest.raises(PermissionError, match="user scope denied"):
+        service.get_snapshot(_client_with_org(), "tenant-a", user_id="user-a")
+    assert not service._cache
+
+
+def test_org_context_cache_stays_bounded_across_users(monkeypatch: pytest.MonkeyPatch):
+    """Per-user partitioning must not let the cache grow without limit."""
+    monkeypatch.setattr(org_context_module, "_CACHE_MAX_ENTRIES", 4)
+    service = OrgContextService(cache_ttl_seconds=120)
+    monkeypatch.setattr(
+        service, "_fetch_snapshot",
+        lambda _client, org_id, *, environment_name, depth, user_id: {"orgId": org_id, "userView": user_id},
+    )
+    monkeypatch.setattr(service, "_format_markdown", lambda snap, depth: "context")
+    for index in range(25):
+        service.get_snapshot(None, "tenant-a", user_id=f"user-{index}")
+        assert len(service._cache) <= 4
+    # The most recent caller is still served from cache, with its own view.
+    assert service.get_snapshot(None, "tenant-a", user_id="user-24")["userView"] == "user-24"
+
+
+def test_org_context_cache_drops_expired_entries_on_fill(monkeypatch: pytest.MonkeyPatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(org_context_module.time, "monotonic", lambda: clock["now"])
+    service = OrgContextService(cache_ttl_seconds=60)
+    monkeypatch.setattr(
+        service, "_fetch_snapshot",
+        lambda _client, org_id, *, environment_name, depth, user_id: {"orgId": org_id},
+    )
+    monkeypatch.setattr(service, "_format_markdown", lambda snap, depth: "context")
+    for index in range(10):
+        service.get_snapshot(None, "tenant-a", user_id=f"user-{index}")
+    assert len(service._cache) == 10
+    clock["now"] += 61
+    service.get_snapshot(None, "tenant-b", user_id="user-x")
+    assert len(service._cache) == 1
