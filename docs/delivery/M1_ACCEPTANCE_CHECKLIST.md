@@ -98,6 +98,7 @@ M1 doesn't get a final PASS until one **unattended** run on the pinned build dem
 Mandatory for M1. None of these is deferred to M2 or M3.
 - [ ] NEXUS-LEARN-001 capability audit
 - [ ] NEXUS-DG-001 Decision Genome acceptance
+  - Engineering evidence: [execution-feedback contamination safeguard recovered from historical #632](branch-consolidation-20261216/README.md#2026-12-17--nexus-execution-feedback-contamination-safeguard-recovered). This restores strict-boolean neutral execution telemetry, not verified business learning or DG certification. Hosted full gate and other original conditions remain open.
 - [ ] Code-health gate
 
 ## Certification
