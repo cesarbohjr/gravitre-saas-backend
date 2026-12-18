@@ -627,3 +627,58 @@ Strengthened the existing `backend/tests/connectors/test_managed_health.py::test
 NEXUS-DG-001 (eligible learning, unknown outcomes, poison/contamination negatives), NEXUS-LEARN-001 (historical capability reconciliation), M1 Gate 4. On current development base `33d6f5c1470607a6504bebbdace0b4d70d74943d`, inspected the actual `LearningSignalAggregator.ingest_feedback` and the original #632 source at `0ed04872d8af00be229ee50c5a68cf23aac9d61e`. The historical strict boolean, neutral observation safeguard was genuinely missing: the current code classified anything other than literal true as failure and tagged both execution success and failure as directional learning. Port only the original action_outcome branch into the current implementation. Valid boolean execution results are neutral telemetry with `evidence_kind=execution_observation`; malformed/unknown values are not fabricated as failure. Preserve all other feedback branches, current scoped verified Play delivery, storage, and approval semantics. No parallel learner or historical migration activated.
 
 Restore the six historical regression cases in the existing contamination suite and extend malformed inputs to 11 total cases (two known outcomes, nine invalid/unknown). Local failing-first verification executed the exact pre-/post-change method at its existing mocked ingestion boundary: **baseline 0/11, corrected 11/11**, plus Python syntax compilation. Full pytest runtime not installed in this workspace; hosted exact-build qualification and independent review still required. No gate is PASS on this result. Older #632 broad CRM/prediction provenance and versioned strategy proof remain subject to semantic reconciliation against current single verified learning path; do not blindly reintroduce their alternative migrations. 
+
+
+### 2026-12-18 — Nexus lane archive `9f7a131bd` reconciled against development (Claude Nexus)
+
+Source: archived `claude/fervent-euler-u99jdn` at `9f7a131bd59bab422c4872bd1dba73972775c613` (tag `archive/retired-branches-20261216/claude/fervent-euler-u99jdn`), merge base `44cff61936cf03467d082cb83bdb39c81eeb3acc`. Base for this entry: development `898bb467a5e8f9651f631466d761a6df60181cf2` / tree `98ee7a4891674d80b3b8086eb72ad985f1bc80ce`. Requirement IDs: NEXUS-DG-001, NEXUS-LEARN-001, D01–D12, N1–N5, M1 Gate 4. Owner: Nexus. No gate is PASS on this entry.
+
+Method: every file the archive changed was compared by blob with development (174 changed, 63 identical, 46 differ, 65 absent). Each absent test file was then executed unchanged against development, so "absent" is separated from "behaviour absent". 85 of the 86 archive commits have no patch-identical copy on development; 24 of them are Voice review candidates that the Voice owner must reconcile and are not assessed here.
+
+**Recovered in this commit (byte-identical to the archive, INTEGRATED, not REVIEWED):**
+
+- Regression tests that pass unchanged on development (14 passed, 0 skipped, local PostgreSQL 16): `backend/tests/services/test_nexus_shortlist_source.py` (6), `backend/tests/services/test_nexus_n3_routing_bounds.py` (3), `backend/tests/db/test_nexus_n2_outbox_certification_pg.py` (5).
+- Fifteen Nexus delivery records, at their original paths, as dated historical records. Three were dangling references from `m1-gap-ledger.md` (`m1-migration-apply-sheet.md`, `master-plan-patches/0001-m1-s2-auto-ownership.patch`, `nexus-learn-001-phase-a.md`). Their statuses describe 2026-12-13 builds and certify nothing on current development.
+
+**Already on development (verified):**
+
+| Archive work | State on development | Evidence |
+|---|---|---|
+| DG-001 stages 8 and 11, eligible-only learning (`9f7a131bd`, learning part of `1a18ed3b3`) | Superseded by `verified_play_learning` and the shared `source_verified_action_receipt` gate, which is stricter | #638 comment 7826195148: 13 independent cases, 81 passed, knockout fails 12 |
+| D12 source-copy guard (`d6cf125af`), training-job ownership (`20d9dda18`) | Integrated earlier (see "Successor: D12 privacy guard" above) | Files identical except later edits |
+| Ablation instruments, cohorts, preregistrations, plan-ranking result | Byte-identical | Blob comparison |
+
+**NOT INTEGRATED — a different implementation exists; behavioural equivalence is NOT VERIFIED:**
+
+| Archive work | Result of the archive's own test on development | Next action |
+|---|---|---|
+| D05 dated window and pace check (`60842c132`) | `test_objective_dated_target.py` 20 failed of 20 (composer API differs; development has `objective_target_window`) | Map each archive case onto the current window contract; port only missing cases |
+| D10 replan from the measured result (`0fb667885`) | `test_objective_replan_from_results.py` 11 failed, 1 passed (development has `without_result`) | Same |
+| D02 system-of-record evidence (`6361abcf0`) | `test_objective_source_evidence.py` 6 failed, 7 passed | Same |
+| D01 objective from verb and object (`5a68c9de5`, `1a18ed3b3`) | `test_objective_domain_inference.py` 15 failed, 5 passed (`classify_text` absent) | Compare with the current intake resolver before any port |
+| Forecasts framed as projections (`2fbe25c14`, owner decision A) | Import error (`FORECAST_READING` absent); the router has its own advisory-forecast wording | Confirm the owner-approved framing still holds in the evidence block |
+
+**NOT INTEGRATED — absent on development:**
+
+| Archive work | Paths at `9f7a131bd` | Why it is held |
+|---|---|---|
+| D03 research leads, D04 calculations, D06 saved assets | `backend/app/services/objective_external_research.py`, `objective_calculations.py`, `objective_registry_resources.py` and tests | Need adaptation to the newer research, currency and policy contracts; D06 has the scope defect recorded above |
+| Verified-outcome learning admission (`14d19c91a`, `d3fa13394`, `e044206bc`) | `backend/app/ml/verified_outcome_admission.py` and two test modules | `d3fa13394` turns admission on by default. Production learning is on founder hold; do not port without that decision |
+| N1 event contract and environment/correlation migration | `backend/app/services/nexus_event_contract.py`, `supabase/migrations/20261213140000_…` | Migration was approved for review only; `test_nexus_n1_event_proposal_pg.py` 2 failed on development |
+| N5 fair outbox claim and benchmark | `supabase/migrations/20261213140100_…`, `backend/benchmarks/nexus_n5/` | Same; `test_nexus_n5_fair_claim_proposal_pg.py` 2 failed, 1 passed |
+| Scoped learner state and attestor role | `supabase/migrations/20261213090000_…`, `scripts/nexus/*.sql` | Database roles and grants: founder authorization required |
+| Genome coverage manifest and module | `backend/app/ml/genome_coverage.py`, `genome_coverage_manifest.json` | `scripts/ci/m1-nexus-provenance.py` already loads them from this archive commit by pinned digest |
+| Three live ablation result files | `backend/app/ml/ablation/intelligence_result*.json` | Read by the same harness from the archive by pinned blob id |
+
+**Open finding from this pass (N4, Core owner):** `backend/tests/db/test_nexus_n4_cancel_fence_pg.py` is a strict expected-failure proof that a run cancelled after the last approval read is still dispatched at the commit. It still reports `xfailed` on development `898bb467a`, so the gap reproduces. The reviewed Core fix (`6c4219938`, `5f02c1b67`, migration `20261213150000_run_write_dispatch_authority_fence.sql` on archived `claude/magical-lovelace-b9p1wg` `94bbf19a7`) is not on development under that path. The test is not added here because the full backend inventory counts an expected failure as a skip. Next action: confirm whether a later development migration carries the fence; if not, port Core's fix and land this test with the marker removed.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | parent `898bb467a5e8f9651f631466d761a6df60181cf2` / `98ee7a4891674d80b3b8086eb72ad985f1bc80ce` |
+| track / milestone | Nexus / M1 |
+| requirement_ids | NEXUS-DG-001, NEXUS-LEARN-001, D01–D06, D10, N1–N5 |
+| changed_paths | three test modules, fifteen `docs/delivery` records, this ledger |
+| passed / failed / not_run | 14 local / 0 / hosted exact-head qualification not run |
+| status_by_requirement | all OPEN; this entry records INTEGRATED coverage and NOT INTEGRATED source only |
+| remaining_blockers | N4 late-cancel fence; D01, D02, D05, D10 equivalence; founder decisions on learning admission and the three review-only migrations |
+| next_action / owner | reconcile archived Core lane `94bbf19a7`, starting with the N4 fence / Nexus, with Core's contract |
