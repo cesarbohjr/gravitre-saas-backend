@@ -99,3 +99,77 @@ Keep the WAV recordings private. They contain your voice, so don't post them on 
 - Labels are placed by a person, to about 10–20 ms.
 - One room, one person and one recorder are one sample of conditions.
 - This kit does not measure comparative quality. Blind ratings (V4–V5) are separate.
+
+## CI readback on the owner-operated hardware rig
+
+The existing **Voice gates 2 and 3 execution** workflow now has an isolated
+readback path. GitHub-hosted CI validates the intake/scorer contract using
+synthetic unit tests; it cannot produce real iPhone or desktop speaker evidence.
+The physical readback is manual and requires the owner-provisioned, dedicated
+self-hosted runner carrying the `voice-v7-hil` label. This label is a setup
+requirement, not evidence that a runner has been registered. Do not register or
+repurpose a production runner. Install Python 3.12 on the hardware runner;
+no provider credentials or managed-service secrets are needed by the readback job.
+
+Perform the actual acoustic runs above only on the approved nonproduction
+endpoint of the exact candidate and with the separately authorized live
+providers. The device operator and independent reviewer must be distinct.
+Stage the four reviewed files in a private directory on the runner:
+`capture-manifest.json`, `checklist.json`, `ios.labels.txt`, `desktop.labels.txt`.
+Set `GRAVITRE_VOICE_V7_PACKET_DIR` in the dedicated runner service, not in
+the repository. Do not include WAV files, secrets or customer content in CI
+artifacts. Keep both original recordings privately available to the independent
+reviewer. Record SHA-256 digests for each reviewed label file and recording.
+
+The manifest schema is:
+
+```json
+{
+  "schema": "gravitre.voice-v7-capture.v1",
+  "candidate": "FULL_EXACT_COMMIT_SHA",
+  "tree": "FULL_EXACT_TREE_SHA",
+  "capture_kind": "independent_acoustic_recording",
+  "operator": "ACTUAL_OPERATOR",
+  "devices": {
+    "ios-safari": {
+      "health_sha": "FULL_EXACT_COMMIT_SHA",
+      "browser": "Safari",
+      "device_model": "ACTUAL_IPHONE_MODEL",
+      "independent_recorder": true,
+      "speaker_audible": true,
+      "sample_width_bits": 16,
+      "sample_rate_hz": 16000,
+      "recording_duration_seconds": 1200,
+      "recording_sha256": "ACTUAL_RECORDING_SHA256",
+      "labels_sha256": "ACTUAL_LABEL_SHA256"
+    },
+    "desktop": {
+      "health_sha": "FULL_EXACT_COMMIT_SHA",
+      "browser": "Chrome",
+      "device_model": "ACTUAL_DESKTOP_MODEL",
+      "independent_recorder": true,
+      "speaker_audible": true,
+      "sample_width_bits": 16,
+      "sample_rate_hz": 16000,
+      "recording_duration_seconds": 1200,
+      "recording_sha256": "ACTUAL_RECORDING_SHA256",
+      "labels_sha256": "ACTUAL_LABEL_SHA256"
+    }
+  }
+}
+```
+
+The values above are placeholders and formatting examples, not observations.
+Use the actual recording lengths/sample rates and browser used. Do not change
+the original V7 thresholds, trial counts or session requirements.
+
+Dispatch the existing workflow on `development` with
+`score_reviewed_physical_evidence=true` and
+`run_paid_voice_acceptance=false`. The hardware readback job validates the exact
+checkout, packet identity, both device declarations, distinct operator and
+reviewer, reviewed label digests, recording references, and calls the original
+V7 scorer. The sanitized artifact is `voice-v7-physical-score-readback`.
+Missing, invalid or below-threshold evidence fails the job.
+A successful score is **not** a certificate: independent physical provenance
+and actual reviewer acceptance still must be recorded. CI never claims to have
+heard the audio and never enables live providers or deploys anything.

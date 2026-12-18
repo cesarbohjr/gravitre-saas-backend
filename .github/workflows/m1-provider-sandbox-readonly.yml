@@ -1,0 +1,101 @@
+name: M1 dedicated provider sandbox read-only evidence
+on:
+  push:
+    branches: [development]
+    paths: ['.github/workflows/m1-provider-sandbox-readonly.yml', 'scripts/ci/m1-provider-sandbox-readonly.py', 'scripts/ci/test_m1_provider_sandbox_readonly.py']
+permissions:
+  contents: read
+concurrency:
+  group: m1-provider-sandbox-readonly
+  cancel-in-progress: false
+jobs:
+  dedicated-read-only:
+    # This is the founder's explicitly authorized one-time read-only search
+    # and verification. Do not enable on ordinary development pushes.
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development' && contains(github.event.head_commit.message, '[M1 sandbox read-only authorized 2026-12-17]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Existing nonproduction acceptance environment, NOT a claim these
+    # four providers are configured there. Probe only exact SANDBOX_* names.
+    environment: acceptance
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Validate carrier and pin exact development build
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m unittest discover -s scripts/ci -p test_m1_provider_sandbox_readonly.py
+          echo "M1_TREE=$(git rev-parse HEAD^{tree})" >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/m1-provider-sandbox-evidence"
+      - name: Check dedicated variable availability without reading providers or printing values
+        run: |
+          set -euo pipefail
+          python scripts/ci/m1-provider-sandbox-readonly.py --preflight-only --candidate "$GITHUB_SHA" --tree "$M1_TREE" --out "$RUNNER_TEMP/m1-provider-sandbox-evidence/preflight.json"
+        env:
+          APP_ENV: test
+          ENVIRONMENT: test
+          SANDBOX_CONFLUENCE_TOKEN: ${{ secrets.SANDBOX_CONFLUENCE_TOKEN }}
+          SANDBOX_CONFLUENCE_CLOUD_ID: ${{ secrets.SANDBOX_CONFLUENCE_CLOUD_ID }}
+          SANDBOX_CONFLUENCE_LIVE_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_LIVE_PAGE_ID }}
+          SANDBOX_CONFLUENCE_ARCHIVED_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_ARCHIVED_PAGE_ID }}
+          SANDBOX_CONFLUENCE_TRASHED_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_TRASHED_PAGE_ID }}
+          SANDBOX_CONFLUENCE_PURGED_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_PURGED_PAGE_ID }}
+          SANDBOX_HUBSPOT_TOKEN: ${{ secrets.SANDBOX_HUBSPOT_TOKEN }}
+          SANDBOX_HUBSPOT_LIVE_NOTE_ID: ${{ secrets.SANDBOX_HUBSPOT_LIVE_NOTE_ID }}
+          SANDBOX_HUBSPOT_ARCHIVED_NOTE_ID: ${{ secrets.SANDBOX_HUBSPOT_ARCHIVED_NOTE_ID }}
+          SANDBOX_HUBSPOT_DELETED_NOTE_ID: ${{ secrets.SANDBOX_HUBSPOT_DELETED_NOTE_ID }}
+          SANDBOX_ZENDESK_SUBDOMAIN: ${{ secrets.SANDBOX_ZENDESK_SUBDOMAIN }}
+          SANDBOX_ZENDESK_EMAIL: ${{ secrets.SANDBOX_ZENDESK_EMAIL }}
+          SANDBOX_ZENDESK_API_TOKEN: ${{ secrets.SANDBOX_ZENDESK_API_TOKEN }}
+          SANDBOX_ZENDESK_LIVE_TICKET_ID: ${{ secrets.SANDBOX_ZENDESK_LIVE_TICKET_ID }}
+          SANDBOX_ZENDESK_SOFT_DELETED_TICKET_ID: ${{ secrets.SANDBOX_ZENDESK_SOFT_DELETED_TICKET_ID }}
+          SANDBOX_NOTION_TOKEN: ${{ secrets.SANDBOX_NOTION_TOKEN }}
+          SANDBOX_NOTION_LIVE_PAGE_ID: ${{ secrets.SANDBOX_NOTION_LIVE_PAGE_ID }}
+          SANDBOX_NOTION_TRASHED_PAGE_ID: ${{ secrets.SANDBOX_NOTION_TRASHED_PAGE_ID }}
+          SANDBOX_NOTION_DELETED_PAGE_ID: ${{ secrets.SANDBOX_NOTION_DELETED_PAGE_ID }}
+      - name: Install exact repository test dependencies without provider credentials
+        run: python -m pip install --no-cache-dir -r backend/requirements-dev.txt
+      - name: Execute all four existing provider sandbox cases with GET-only guard
+        working-directory: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          log=$(mktemp "$RUNNER_TEMP/m1-sandbox-private.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          python ../scripts/ci/m1-provider-sandbox-readonly.py --candidate "$GITHUB_SHA" --tree "$M1_TREE" --out "$RUNNER_TEMP/m1-provider-sandbox-evidence/result.json" >"$log" 2>&1
+        env:
+          APP_ENV: test
+          ENVIRONMENT: test
+          GRAVITRE_PROVIDER_SANDBOX_TESTS: '1'
+          SANDBOX_CONFLUENCE_TOKEN: ${{ secrets.SANDBOX_CONFLUENCE_TOKEN }}
+          SANDBOX_CONFLUENCE_CLOUD_ID: ${{ secrets.SANDBOX_CONFLUENCE_CLOUD_ID }}
+          SANDBOX_CONFLUENCE_LIVE_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_LIVE_PAGE_ID }}
+          SANDBOX_CONFLUENCE_ARCHIVED_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_ARCHIVED_PAGE_ID }}
+          SANDBOX_CONFLUENCE_TRASHED_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_TRASHED_PAGE_ID }}
+          SANDBOX_CONFLUENCE_PURGED_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_PURGED_PAGE_ID }}
+          SANDBOX_HUBSPOT_TOKEN: ${{ secrets.SANDBOX_HUBSPOT_TOKEN }}
+          SANDBOX_HUBSPOT_LIVE_NOTE_ID: ${{ secrets.SANDBOX_HUBSPOT_LIVE_NOTE_ID }}
+          SANDBOX_HUBSPOT_ARCHIVED_NOTE_ID: ${{ secrets.SANDBOX_HUBSPOT_ARCHIVED_NOTE_ID }}
+          SANDBOX_HUBSPOT_DELETED_NOTE_ID: ${{ secrets.SANDBOX_HUBSPOT_DELETED_NOTE_ID }}
+          SANDBOX_ZENDESK_SUBDOMAIN: ${{ secrets.SANDBOX_ZENDESK_SUBDOMAIN }}
+          SANDBOX_ZENDESK_EMAIL: ${{ secrets.SANDBOX_ZENDESK_EMAIL }}
+          SANDBOX_ZENDESK_API_TOKEN: ${{ secrets.SANDBOX_ZENDESK_API_TOKEN }}
+          SANDBOX_ZENDESK_LIVE_TICKET_ID: ${{ secrets.SANDBOX_ZENDESK_LIVE_TICKET_ID }}
+          SANDBOX_ZENDESK_SOFT_DELETED_TICKET_ID: ${{ secrets.SANDBOX_ZENDESK_SOFT_DELETED_TICKET_ID }}
+          SANDBOX_NOTION_TOKEN: ${{ secrets.SANDBOX_NOTION_TOKEN }}
+          SANDBOX_NOTION_LIVE_PAGE_ID: ${{ secrets.SANDBOX_NOTION_LIVE_PAGE_ID }}
+          SANDBOX_NOTION_TRASHED_PAGE_ID: ${{ secrets.SANDBOX_NOTION_TRASHED_PAGE_ID }}
+          SANDBOX_NOTION_DELETED_PAGE_ID: ${{ secrets.SANDBOX_NOTION_DELETED_PAGE_ID }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m1-dedicated-provider-sandbox-proof
+          path: ${{ runner.temp }}/m1-provider-sandbox-evidence/*.json
+          if-no-files-found: error
+          retention-days: 7

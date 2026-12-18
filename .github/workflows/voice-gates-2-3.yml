@@ -1,5 +1,13 @@
 name: Voice gates 2 and 3 execution
 on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/voice-gates-2-3.yml'
+      - 'backend/scripts/voice_v7_ci_evidence.py'
+      - 'backend/tests/scripts/test_voice_v7_ci_evidence.py'
+      - 'backend/scripts/voice_v7_physical.py'
+      - 'backend/tests/scripts/test_voice_v7_physical.py'
   pull_request:
     paths:
       - 'backend/app/services/pipecat_voice/livekit_candidate.py'
@@ -58,10 +66,65 @@ on:
         type: boolean
         required: false
         default: false
+      score_reviewed_physical_evidence:
+        description: 'Read reviewed real-device evidence on the owner-provisioned voice-v7-hil runner; no provider calls'
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
   actions: read
 jobs:
+  physical-evidence-contract:
+    if: github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Exercise intake and original threshold oracle without network, secrets or devices
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m unittest discover -s backend/tests/scripts -p test_voice_v7_ci_evidence.py
+
+  physical-evidence-intake:
+    # A GitHub-hosted Linux runner is NOT a physical iOS/desktop acoustic rig.
+    # The owner connects the separate hardware runner and independently acquires
+    # the packet before dispatch. No online provider or deployment job here.
+    if: ${{ github.repository == 'cesarbohjr/gravitre-saas-backend' && github.ref == 'refs/heads/development' && github.event_name == 'workflow_dispatch' && inputs.score_reviewed_physical_evidence == true && inputs.run_paid_voice_acceptance == false }}
+    runs-on: [self-hosted, voice-v7-hil]
+    needs: physical-evidence-contract
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Score only the existing reviewed packet locally on the physical rig
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = self-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -n "${GRAVITRE_VOICE_V7_PACKET_DIR:-}"
+          tree=$(git rev-parse HEAD^{tree})
+          out="$RUNNER_TEMP/voice-v7-intake-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$out"
+          python3 backend/scripts/voice_v7_ci_evidence.py \
+            --packet "$GRAVITRE_VOICE_V7_PACKET_DIR" --candidate "$GITHUB_SHA" \
+            --tree "$tree" --out "$out/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: voice-v7-physical-score-readback
+          path: ${{ runner.temp }}/voice-v7-intake-${{ github.run_id }}-${{ github.run_attempt }}/report.json
+          if-no-files-found: ignore
+          retention-days: 7
   standing-batteries:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_paid_voice_acceptance == true }}
     needs: [paired-runtime-readiness, live-provider]
@@ -384,6 +447,7 @@ jobs:
           name: voice-live-provider-boundaries
           path: acceptance-results/provider-roundtrip.json
   governed-actions:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
