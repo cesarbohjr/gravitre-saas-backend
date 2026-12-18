@@ -890,3 +890,9 @@ Remote development readback: `5f699cd890dcfe352c42e280db08087ca3129793`, tree `4
 | `17d5ddfd78fc6e2a402596105dfdd25398c15e08` (tree `4e124639e`) | Backend regression (run 50316331433) | General inventory PASSED, 21,006 cases; MSP exact PASSED; overall failure only on the four deferred provider sandbox cases |
 
 The registered journeys did not trigger on `17d5ddfd7` (it changes one connector module outside their path filter, tests and this ledger). M1 remains NOT CERTIFIED; Gate 4 NOT MET; 43 findings PARTIAL, none closed.
+
+#### Gate 4 — NEXUS-LEARN-001 capability audit trigger and candidate validation
+
+The development push filter omitted live registry definitions and audited source inputs. A source-derived negative control failed on the original workflow. The existing provenance job now responds to the five live registry sources, candidate manifest and validator, declared source/learner modules, runtime callers and influence-evidence paths. It runs the current manifest validation alongside the original immutable historical audit. No capability is promoted by a structural check.
+
+Base `069d66cb020599767a9fe8892b4d8ed0d5c7b3c4`. Changed the Nexus provenance workflow and added tests/ml/test_nexus_provenance_inputs.py. Offline coverage and current manifest: 21 passed, zero skips; the trigger check passed again after preserving original wildcard filters. Owner: Nexus / Integration. Gate 4 remains OPEN: 117 blocked capability entries still require substantive audit evidence; physical/performance and independent review obligations remain outstanding. Four live-provider cases deferred; production acceptance and M1 certification open.

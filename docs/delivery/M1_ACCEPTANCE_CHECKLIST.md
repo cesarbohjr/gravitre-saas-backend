@@ -168,3 +168,5 @@ S1 engineering update: clean and restart/reinstall passed on the rollback. The d
 S1 clean and restart/reinstall succeeded on implementation bbe66627; S2 also passed its six hosted arms. Independent certification remains open. See the [registered execution evidence and Core/Nexus shard correction](branch-consolidation-20261216/README.md#corenexus--named-objective-decision-on-registered-execution).
 
 Backend CI reports engineering inventory qualification separately from four deferred provider cases. Production acceptance and M1 certification remain open. See the [reporting change and test evidence](branch-consolidation-20261216/README.md#backend-engineering-inventory-and-deferred-provider-reporting).
+
+Gate 4 / NEXUS-LEARN-001: the provenance workflow now validates the candidate capability manifest when its audited inputs change. The offline trigger and manifest suite passed 21 cases. The 117 capability dispositions and the Gate 4 verdict remain open. [Engineering evidence](branch-consolidation-20261216/README.md#gate-4--nexus-learn-001-capability-audit-trigger-and-candidate-validation).
