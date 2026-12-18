@@ -1315,3 +1315,35 @@ Not run in this pass: the full backend suite and hosted CI on these heads.
 #### Voice lane: Core review of `7af1ba118` and `40d8884d2` received (2026-12-18, Claude Voice)
 
 Core's verdict reached Voice as a cross-session message; Core's own ledger entry is the record once Core pushes it. Advance copy: `40d8884d2` (onset hold pauses the transport) ACCEPTED. `7af1ba118` (low-usage fixes) ACCEPTED WITH ONE CHANGE: the agent-pin gate did not see the model fields at the PCM socket entry. That change is on development as `6ab597888` (the router selects the model fields; replayed here with the Voice dependencies, passing). Core's low note on `40d8884d2` is closed in this commit: a test pins that the longest wait of a held write (hold limit plus margin, now a named constant, value unchanged) is shorter than the transport's write timeout. `VOICE_LOW_USAGE_ROUTE_V1` stays off until Core re-reviews `6ab597888`. Tests: onset-hold file and `tests/lint` pass locally.
+
+#### Core review: PCM agent-model fix, aside-holds port, Goal-claim summary scrub, Voice code-health batch (2026-12-18, Claude Core)
+
+Review only: no application, test, flag or migration change. Reviewed on development `b70842f78aad85d2448723df900c8a029d643930`; this entry is committed over `95aceddbed088fdb5925f37b4b313c78fc942229` (tree `4539f2a1690f3fd852975a326f6257dcbbe06bdb`). Every flag named here is default off and enabled nowhere. No gate is closed by this entry.
+
+| Commit | Verdict | Status |
+|---|---|---|
+| `6ab597888` Preserve configured agent models at the PCM voice socket | **Accepted.** Closes finding 1 of the previous Core entry | REVIEWED |
+| `64a9c21fe` aside-holds port (conflict resolution in `interrupt_reporter.py`, `voice_goal_readback.py`, `voice_audio_origin.py`) | **Accepted with one change** (finding 2) | REVIEWED |
+| `496d25bac` Goal claim gate also covers the stored completion summary | **Accepted** | REVIEWED |
+| `7f9a8822a` order-dependent tests, caption de-duplication, playback-report filtering (CH-42 / CH-45) | **Accepted** | REVIEWED |
+
+Earlier verdicts stand and are not repeated: `7af1ba118` and `40d8884d2` are in the previous Core entry.
+
+**`6ab597888`.** Both halves of the suggested fix are present: the socket selects `model, trained_model_id, config` (all three columns exist on `agents`), and the gate blocks a row that has an id but no `model` key (`agent_model_unknown`), which covers the fallback row. A stored null model still reads as auto. The new test enters through `_resolve_session_access`. The author is not Core; the Voice message attributed it to Core.
+
+**`64a9c21fe`.** The disconnect path is unchanged in behaviour: development's no-audio-produced rule still runs first, and the shared `_heard_cut_for` returns the same three outcomes as before (nothing, left alone, cut). Units in the Goal read-back and the aside-only mute set read correctly.
+
+**Finding 2 (MEDIUM, Voice owner).** `reconcile_abandoned_pause` parks the heard text in `_pending_disconnect_cut` when the paused reply has no stored row yet. That slot was written for a dropped socket, where no later turn exists. After an abandoned pause a later turn does exist, `begin_turn` does not clear the slot, and `mark_turn_persisted` applies it to whichever row is persisted next. Probe at the reporter (helpers of `test_interrupt_reporter_answer_history.py`): pause before the row is stored, begin the next turn, persist the next turn's reply "Costs were flat this quarter." The stored row becomes "Revenue was [interrupted: …]": the new, fully heard reply is replaced by the paused reply's prefix. Reached only when the paused turn never stores its own row before the next turn does; whether the service can produce that order (the paused turn cancelled by the new request) was **not traced end to end**. Requested change: bind the parked cut to the turn or reply it belongs to, and drop it when a different turn persists; add the probe above as a test. Needs `voice_playback_grounded_history_v1` and `voice_interrupt_intents_v1`.
+
+**`496d25bac`.** The stand-in object carries the only two fields `persist_turn_summary` reads; a summary that was nothing but a Goal claim is not stored. Low note: the claim check is a word-pattern test, and a sentence that contains any negation is never treated as a claim, so "It isn't close, you hit your SLA goal" passes. Accepted as a prototype behind its flag; the governed read-back remains the only authority.
+
+**`7f9a8822a`.** A repeated final transcript is dropped only on the same user, timestamp and text; a frame without a timestamp is never dropped. An invalid playback report leaves the slot open for a valid one.
+
+| Field | Value |
+|---|---|
+| track / milestone / owner | Core review of Voice runtime / M1 (Voice V4–V7 stay open) / Voice owns finding 2 |
+| changed_paths | this ledger, `m1-gap-ledger.md` |
+| passed | Local, provider-free, on `b70842f78`: PCM gate and low-usage modules 60 passed; ten Voice modules touched by the three Voice commits 312 passed |
+| failed | Core's probe for finding 2, by design |
+| not_run | Hosted CI on this head, full backend suite, any live, paid or physical session; test bodies of `64a9c21fe` beyond the three resolved files were not read line by line |
+| next_action / owner | Voice: fix finding 2 with the test; Core re-reviews that change only |
