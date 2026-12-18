@@ -464,3 +464,80 @@ Replayed `compare.py` and `spine_trace.py compare` on the eight downloaded arm d
 | backend-shard-5 | [17188423580](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17188423580) | `95f27379f2245db6d7bf882f8812346e5cba0846246bc88a7d7b09ba96b99932` |
 
 </details>
+
+### M1 connector independence review on 3ccfd076
+
+| Field | Evidence checkpoint |
+|---|---|
+| development_sha | `3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e` |
+| tree_sha | `5cf2e77594107c10337639d4a1a0a8a249de1fb4` |
+| milestone / track / owner | M1 HOLD. Nexus owns delivery. Integration assembled the evidence. Independent review and owner acceptance remain open. |
+| changed_paths | This ledger, M1_ACCEPTANCE_CHECKLIST.md and m1-gap-ledger.md. No product, grader, registry or workflow changes. |
+| requirement_ids / status_by_requirement | AUTO-3a/b/c NOT_RUN. The dated oracle still requires three independent decisions. Gates 1–4 remain open. |
+| passed / evidence_urls | [Previous verified archives](#m1-same-build-evidence-3ccfd076) plus [backend shard 9](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17189978717), SHA-256 `849f66f72a1f2a2418946cac22f3e66e089f68b53ce9b3da7e912f21f8a40988`. Shard 9 added 705 executions. [Shard 1](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17191193366) added 2,309 executions, SHA-256 `a46b9699fbc6d5fcf37ba39f5c1b0098010da6e09ea389a47d23e607c54219c0`. |
+| failed / not_run | All ten general shards and MSP passed. The full inventory verifier returns false because the four protected provider cases lack proof. |
+| remaining_blockers / next_action | Resolve the sandbox queue, verify the resulting same-run provider proof, obtain independent review below and retain the open historical, remediation, physical Voice and owner gates. |
+
+#### Independent decision record required
+
+The [registered evaluator](https://github.com/cesarbohjr/gravitre-saas-backend/blob/8048b76ad5fca2fb20a947794065469d0c4b210f/docs/delivery/m1-scenario-s2/fixture/auto_acceptance.py) (blob `c1061ca9e759335b75a660035f6eb3b654b36c0d`) reads each decision under `review` as a boolean `value` and named `by`. Bind the independent review in #638 to the SHA/tree above, [run 50207699098 attempt 1](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098), and the evidence for each key below. The separate approver of a CRM write does not supply this architecture review. Preserve the original redacted reports.
+
+1. **AUTO-3a** — `same_spine_as_s1`. The [runtime summary](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17188119755) binds S1 clean and S2 dated UPDATE. Both arms match the pinned source for all 11 sites. The [paired report](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17188741379) separately checks stack isolation, approval policy, rejection and recovery. The runtime observer covers these two arms only.
+2. **AUTO-3b** — `no_connector_specific_controller`. The [composer](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/objective_capability_composer.py#L1145) discovers eligible resources and composes the plan. Both arms enter [objective execution](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/routers/goals.py#L1233), [run approval](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/routers/workflows.py#L2970), [write authority](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/canvas_write_gate.py#L222) and [tool invocation](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/tool_service.py#L5313). The [receipt lookup](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/objective_outcome_receipts.py#L95), [measurement](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/play_outcome_measurement.py#L544), independent read through the same invoker, decision and [credit](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/objective_outcome_receipts.py#L302) also match. Inspect the boundaries below before accepting this criterion. Equal file hashes alone cannot prove which internal branches executed.
+3. **AUTO-3c** — `connector_definition_only`. The [SDK JUnit archive](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699059/artifacts/17186549055) contains 16 passing cases in [test_partner_outcome_verification.py](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/tests/connectors/sdk/test_partner_outcome_verification.py). Lines 211–254 add manifest and ontology bindings to existing capabilities and check connection, ambiguity, preference, policy classification and removal. Lines 99–164 cover normal, sealed and recovery verification. Lines 255–383 exercise scoped identity, governed source, independent read and the workflow receipt bridge. Both cross-provider account negatives at line 384 passed. The synthetic connector supplies handlers and identity, and the tests use fixture data. They do not demonstrate an entire third signed-in journey.
+
+**Provider-specific branches for review.** The shared executor [resolves built-in and SDK actions](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/tool_service.py#L5195) and [binds connector accounts](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/connector_execution_authority.py#L77). The Salesforce check at [5515](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/tool_service.py#L5515) validates update arguments. The HubSpot branch at [5664](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/tool_service.py#L5664) resolves an implicit account before the recovery claim when an explicit connector and prepared binding are absent. Freshservice requires the [original sealed provider binding](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/play_outcome_measurement.py#L771). The [shared reader](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/app/services/play_outcome_measurement.py#L240) checks Freshservice's reported source or derives the observed account and record for CRM, with an additional provider attestation for SDK reads. All paths require source equality. These checks protect provenance and recovery. None of these inspected branches creates a separate objective planner or approval controller.
+
+#### Backend and remediation evidence
+
+[Backend run 50207698925](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925) has 19,923 distinct general executions across all ten shards with no skips or errors. Replaying the [pinned verifier](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/scripts/ci/m1-backend-regression-shard.py#L190) on the downloaded archives confirmed the complete inventory hash, no duplicate assignments, exact execution lists and all 12 MSP cases. Only the four protected provider tests lack evidence out of 19,939 collected cases.
+
+The [earlier retry](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50201514001/job/154829656011) is waiting on one reviewer for p27-provider-sandbox. The [candidate job](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/job/154854503028) is pending with no pending deployment request. Both use the same non-cancelling concurrency group. The environment reviewer should resolve the older request first and review the candidate separately. Evidence from the older job cannot satisfy this inventory.
+
+**43-finding crosswalk.** All 43 registered findings have evidence of passing tests in their candidate files. P27-07 includes all 11 Voice turn trace tests, which check timing instrumentation without measuring physical latency. All 43 still require individual closure review under the [register](../master-qa-remediation-register.v2.json). No new closure or production claim. Shared files are counted once.
+
+<details>
+<summary>390 matched backend case IDs and 43 passing web tests</summary>
+
+For backend cases, remove the backend/ prefix from the registered path and form pytest node IDs including class, test name and any statically resolved parameter ID. Match the SHA-256 of each UTF-8 node ID against the assigned and executed lists on the registered shard. Counts are distinct confirmed matches per module, a lower bound where dynamic parameter IDs were unavailable. The web rows use exact paths in the [web job log](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698935/job/154844190778), excluding the similarly named production topology file under __tests__.
+
+| Finding IDs | Shard | Confirmed cases | Registered file |
+|---|---|---:|---|
+| ECO-001 | 0 | 1 | `test_actual_agent_selection.py` |
+| ECO-002 | 0 | 8 | `test_eco002_route_stage_metrics.py` |
+| ECO-003 | 0 | 19 | `test_eco003_context_scope_parity.py` |
+| ECO-004 | 5 | 7 | `test_transcript_relay.py` |
+| ECO-005, DEC-004 | 3 | 6 | `test_connector_connected_filter.py` |
+| ECO-006, DEC-020 | 7 | 5 | `test_pr605_cross_surface_ownership_inventory.py` |
+| ECO-007 | 9 | 2 | `test_workflow_source_audit.py` |
+| ECO-009 | 8 | 46 | `test_voice_tool_narration.py` |
+| ECO-010, P27-03 | 4 | 1 | `test_real_guard_postgres_consumer_pg.py` |
+| ECO-011, DEC-001, DEC-002, DEC-018 | 4 | 20 | `test_react_engine.py` |
+| ECO-012, DEC-003 | 9 | 6 | `test_live_fallthrough_terminal_contract.py` |
+| ECO-013 | 5 | 116 | `test_canonical_repository_persistence_pg.py` |
+| ECO-014, DEC-006 | 7 | 1 | `test_canonical_play_outbox_pg.py` |
+| ECO-015 | 3 | 13 | `test_eco015_action_vendor_authority.py` |
+| P27-01 | 6 | 11 | `test_p2701_release_identity_contract.py` |
+| P27-02, DEC-005, DEC-007 | 4 | 12 | `test_joined_agent_play_approval_step_pg.py` |
+| P27-04 | 0 | 2 | `test_actual_approval_resume_pg.py` |
+| P27-05 | 3 | 1 | `test_worker_process_crash_restart_pg.py` |
+| P27-06 | 7 | 3 | `test_runtime_guard_integration.py` |
+| P27-07 | 1 | 11 | `test_voice_turn_trace.py` |
+| P27-08 | 5 | 4 | `test_isolated_workflow_supervisor.py` |
+| DEC-008 | 5 | 6 | `test_audit_reader_dec008_reproduction.py` |
+| DEC-009 | 0 | 9 | `test_dec009_pipeline_bridge_contract.py` |
+| DEC-010 | 5 | 61 | `test_speculative_bounds_and_revisions.py` |
+| DEC-011 | 8 | 8 | `test_dec011_department_memory_fallback.py` |
+| DEC-012 | 2 | 1 | `test_actual_workflow_step_pg.py` |
+| DEC-014 | 0 | 6 | `test_expressive_tts_factory.py` |
+| DEC-019 | 4 | 4 | `test_dec019_terminal_writer_mirror_contract.py` |
+| ECO-008, DEC-013 | web | 6 | `lib/production-topology.audit.test.ts` |
+| DEC-015 | web | 13 | `__tests__/lib/pipecat-voice-routing.test.ts` |
+| DEC-016 | web | 12 | `lib/voice-api-proxy.audit.test.ts` |
+| DEC-017 | web | 12 | `__tests__/api/backend-routing.audit.test.ts` |
+
+</details>
+
+#### NEXUS-LEARN-001 and NEXUS-DG-001
+
+[Exact Nexus report](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699049/artifacts/17186824761) lists 117 blocked entries. Changed declared sources affect 6/33 architecture, 5/18 learning, 26/26 ML catalog, 5/33 orchestration and 7/7 router entries. The other 68 still require matched evidence. The frozen synthetic ranking comparison reproduced the original result, including its null control. Only the historical v2 pairwise report has a complete valid negative control. The [v3 report](https://github.com/cesarbohjr/gravitre-saas-backend/blob/9f7a131bd59bab422c4872bd1dba73972775c613/backend/app/ml/ablation/intelligence_result_v3.json) stopped at 94/100 in each arm with an inconclusive control. The current run checked input isolation only. No new model outputs were generated or judged.

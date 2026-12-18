@@ -1,6 +1,6 @@
 # M1 gap ledger (Nexus, M1 delivery owner)
 
-On [development 3ccfd076](branch-consolidation-20261216/README.md#m1-same-build-evidence-3ccfd076), the registered approve and crash arms each settled the target once and adapted. The dated run passed G3-7–10 and AUTO-1/2/4/5/6. AUTO-3 remains NOT_RUN. The linked evidence and outstanding gates supersede earlier blocker descriptions for this build. M1 remains **NOT CERTIFIED**.
+On [development 3ccfd076](branch-consolidation-20261216/README.md#m1-same-build-evidence-3ccfd076), the registered approve and crash arms each settled the target once and adapted. The dated run passed G3-7–10 and AUTO-1/2/4/5/6. [AUTO-3 review evidence and the 43-finding crosswalk](branch-consolidation-20261216/README.md#m1-connector-independence-review-on-3ccfd076) are available. All ten backend shards and MSP passed. Four provider cases await protected sandbox evidence. AUTO-3 remains NOT_RUN pending independent attestation. The linked evidence and outstanding gates supersede earlier blocker descriptions for this build. M1 remains **NOT CERTIFIED**.
 
 ## M1 certification evidence (current as of 2026-12-13 ~21:20 UTC)
 
