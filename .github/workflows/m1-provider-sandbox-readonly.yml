@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
+      checks: read
       actions: read
       contents: read
       deployments: read
@@ -23,6 +24,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/check-runs/154823769908/annotations" --jq '[.[] | {title,message}] | @json'
+          gh api "repos/$GITHUB_REPOSITORY/environments/p27-provider-sandbox" --jq '{rules: [.protection_rules[].type], deployment_branch_policy} | @json'
           rc=0
           gh api --paginate "repos/$GITHUB_REPOSITORY/environments?per_page=100" --jq '[.environments[].name] | @json' || rc=1
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" --jq '[.runners[] | {status, labels: [.labels[].name | select(test("sandbox|voice|hil|acceptance";"i"))]} | select(.labels | length > 0)] | @json' || rc=1
