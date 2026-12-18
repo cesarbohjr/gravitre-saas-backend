@@ -219,8 +219,6 @@ class IntelligenceRouter:
     ) -> dict[str, Any]:
         from app.services.intelligence_overview_policy import load_overview_policy
         from app.core.io_pool import run_io
-        with route_stage('overview_policy'):
-            overview_policy = await run_io(lambda: load_overview_policy(org_id, self.settings))
         with route_stage('dialogue_settings'):
             dialogue_settings = await load_chat_dialogue_settings(org_id, self.settings)
         with route_stage("sentiment"):
@@ -340,6 +338,9 @@ class IntelligenceRouter:
                 wrapped["entities"] = understanding["entities"]
             return wrapped
 
+        # Clarification consumes no optional enrichment or presentation policy.
+        with route_stage('overview_policy'):
+            overview_policy = await run_io(lambda: load_overview_policy(org_id, self.settings))
         with route_stage('model_selection'):
             model_selection = await self._model_selector.select(org_id, classification)
         with route_stage('enrichments'):

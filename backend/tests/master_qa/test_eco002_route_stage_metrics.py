@@ -116,7 +116,8 @@ class TestObserver(IsolatedAsyncioTestCase):
 
 
 class TestActualRouter(IsolatedAsyncioTestCase):
-    async def route(self, *, action=True, clarify=False, refuse=False, enabled=True):
+    async def route(self, *, action=True, clarify=False, refuse=False, enabled=True,
+                    policy_clarify=False, overview_loader=None):
         router = IntelligenceRouter.__new__(IntelligenceRouter)
         router.settings = object()
         router._understanding = SimpleNamespace(understand=AsyncMock(return_value={"domain": "sales"}))
@@ -137,14 +138,15 @@ class TestActualRouter(IsolatedAsyncioTestCase):
         router._route_to_knowledge_response = AsyncMock(return_value={"answer": "fixture"})
         router._guidance = SimpleNamespace(get_suggestions=AsyncMock(return_value=[]))
         router._consensus = SimpleNamespace(refine_if_warranted=AsyncMock(return_value={"consensus_used": False}))
-        policy = Mock(return_value={"mode": "execute", "reason": "governance"})
+        policy = Mock(return_value={"mode": "clarify" if policy_clarify else "execute",
+                                    "reason": "governance", "next_move": "Clarify?"})
         observations = []
 
         async def run_io(fn): return fn()
 
         with ExitStack() as stack:
             for target, value in {
-                "app.services.intelligence_overview_policy.load_overview_policy": lambda *_: {"adaptive": "conservative"},
+                "app.services.intelligence_overview_policy.load_overview_policy": overview_loader or (lambda *_: {"adaptive": "conservative"}),
                 "app.core.io_pool.run_io": run_io,
                 "app.services.knowledge_intelligence_service.enrich_classification_with_query_cluster": AsyncMock(return_value=classification),
                 "app.services.domain_routing_policy.build_routing_metadata": lambda *_: {},
@@ -179,7 +181,7 @@ class TestActualRouter(IsolatedAsyncioTestCase):
         router._risk_evaluator.evaluate.assert_not_awaited()
         router._route_to_execution.assert_not_awaited()
         self.assertEqual([s for s, _ in observed], [
-            "overview_policy", "dialogue_settings", "sentiment", "understanding", "classification",
+            "dialogue_settings", "sentiment", "understanding", "classification",
             "query_cluster", "clarification", "route_total",
         ])
         self.assertTrue(all(outcome == "ok" for _, outcome in observed))
@@ -208,3 +210,37 @@ class TestActualRouter(IsolatedAsyncioTestCase):
         router._model_selector.select.assert_not_awaited()
         router._route_to_execution.assert_not_awaited()
         self.assertEqual(observed[-2:], [("risk_evaluation", "error"), ("route_total", "error")])
+
+    async def test_unavailable_overview_does_not_block_either_clarification_exit(self):
+        for early in (True, False):
+            with self.subTest(early=early):
+                loader = Mock(side_effect=RuntimeError("overview unavailable"))
+                result, router, policy, _ = await self.route(
+                    clarify=early, policy_clarify=not early, overview_loader=loader)
+                self.assertEqual(result["dialogue_mode"], "clarify")
+                self.assertEqual(policy.call_count, int(not early))
+                loader.assert_not_called()
+                router._model_selector.select.assert_not_awaited()
+                router._route_to_execution.assert_not_awaited()
+                router._route_to_knowledge_response.assert_not_awaited()
+
+    async def test_dispatch_uses_loader_defaults_on_database_failure(self):
+        from app.services.intelligence_overview_policy import load_overview_policy, normalize_policy
+
+        with patch("app.workflows.repository.get_supabase_client", side_effect=ConnectionError) as db:
+            result, router, _, _ = await self.route(overview_loader=load_overview_policy)
+        db.assert_called_once()
+        self.assertEqual(result["intelligence_overview_policy"], normalize_policy({}))
+        router._risk_evaluator.evaluate.assert_awaited_once()
+        router._route_to_execution.assert_awaited_once()
+
+    async def test_unhandled_overview_error_stops_before_model_selection(self):
+        loader = Mock(side_effect=RuntimeError("overview unavailable"))
+        with patch.object(metrics, "observe_duration", wraps=metrics.observe_duration) as stages:
+            with self.assertRaisesRegex(RuntimeError, "overview unavailable"):
+                await self.route(overview_loader=loader)
+        loader.assert_called_once()
+        observed = [call.args[0] for call in stages.call_args_list]
+        self.assertIn("overview_policy", observed)
+        self.assertNotIn("model_selection", observed)
+        self.assertNotIn("execution_route", observed)

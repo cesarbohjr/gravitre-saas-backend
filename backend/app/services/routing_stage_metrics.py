@@ -23,8 +23,7 @@ logger = logging.getLogger(__name__)
 # Optional branches may be absent, so these are dependency/order evidence,
 # not a claim that every node ran or may be parallelized.
 ROUTE_STAGE_DEPENDENCIES: dict[str, tuple[str, ...]] = {
-    "overview_policy": (),
-    "dialogue_settings": ("overview_policy",),
+    "dialogue_settings": (),
     "sentiment": ("dialogue_settings",),
     "understanding": ("sentiment",),
     "classification": ("understanding",),
@@ -33,7 +32,8 @@ ROUTE_STAGE_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "context_assembly": ("clarification",),
     "risk_evaluation": ("context_assembly",),
     "dialogue_policy": ("context_assembly", "risk_evaluation"),
-    "model_selection": ("dialogue_policy",),
+    "overview_policy": ("dialogue_policy",),
+    "model_selection": ("overview_policy",),
     "enrichments": ("model_selection",),
     "strategy_binding": ("enrichments",),
     "execution_route": ("strategy_binding",),
@@ -48,7 +48,7 @@ ROUTE_STAGE_DEPENDENCIES: dict[str, tuple[str, ...]] = {
 STAGES = frozenset(ROUTE_STAGE_DEPENDENCIES)
 OUTCOMES = frozenset({"ok", "error", "cancelled"})
 OPTIONAL_STAGES = frozenset({
-    "context_assembly", "risk_evaluation", "dialogue_policy", "model_selection",
+    "context_assembly", "risk_evaluation", "dialogue_policy", "overview_policy", "model_selection",
     "enrichments", "strategy_binding", "execution_route", "knowledge_route",
     "consensus_debate", "consensus_refine", "proactive_guidance", "presentation", "decision_visibility",
 })
