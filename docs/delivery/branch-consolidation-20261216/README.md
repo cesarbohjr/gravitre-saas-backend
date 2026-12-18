@@ -1218,3 +1218,13 @@ Disposable signed HTTP revocation, real PostgreSQL/PostgREST and Redis, determin
 Probe, registry inference, RAG and learning-to-rank modules: 19 passed, zero skipped. Expanded learning-to-rank module: 8 passed including one added test for digest replacement under the same version, rollback to original digest, tenant separation, deployment removal and federated permission withdrawal. Counts overlap. Pytest-asyncio and Starlette deprecation notices. Paths: backend/app/ml/registry.py, backend/app/ml/learning_to_rank.py, backend/tests/db/ranker_loopback_probe.py, backend/tests/services/test_rag_service.py, backend/tests/test_learning_to_rank.py, this ledger, M1_ACCEPTANCE_CHECKLIST.md and m1-gap-ledger.md. Remaining: independent relevance/outcome evidence, hosted latency, four provider cases, independent review and M1 certification.
 
 Remote development readback: [integrated weight cache and tests](https://github.com/cesarbohjr/gravitre-saas-backend/commit/28f668e2370ad997b87781db4c6effb2b6f892d0), tree `f9fcd8bf49f0a2a5d62ea40d8de758ec4dc5b151`.
+
+#### Voice lane: code-health items CH-24 and CH-40 to CH-48 (2026-12-18, Claude Voice)
+
+Code commit `7f9a8822ad53cac220fe9b247a9df1528d640179`, tree `d372831b23b8d375c0619eae3fb424beb0ea6913`. Track Voice, milestone M1, owner Voice. No gate is closed.
+
+- **CH-24, speculative-revisions tests: FIXED (test isolation).** The two failing wiring tests depended on the real system-prompt build failing without a database. Reproduced in the 69-file register grouping (2 failed, 1,131 passed) and directly with a succeeding prompt builder (2 failed before, 3 passed after). Changed: `backend/tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py`.
+- **CH-24, STT liveness test: OPEN.** Not reproduced in 12 loaded local runs; cause not established. Failure-path time limits raised in `backend/tests/e2e/test_stt_liveness_harness.py`; they end early when healthy, and no assertion changed.
+- **CH-42 and CH-45: ADOPTED from PR #610, TESTED, INTEGRATED.** `transcript_relay.py`, `voice_turn_trace.py` and their tests. Without the runtime changes 2 tests fail.
+- **CH-40, CH-41, CH-46: decided, not adopted. CH-43: not adopted until V0 reads the hosted configuration. CH-47, CH-48: deferred, need a behavioural evaluation with model calls that are not authorised. CH-44: product decision, unchanged.** Reasons are in `docs/delivery/m1-code-health-register.md`.
+- Tests: `tests/services/pipecat_voice`, the liveness harness and `tests/lint`, 2,104 passed, 0 failed, 0 skipped, local. Lint on the changed runtime files equals the base set. Not run: full backend suite, hosted CI on this head. Not REVIEWED.
