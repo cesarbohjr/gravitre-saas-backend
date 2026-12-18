@@ -2,7 +2,7 @@ name: M1 complete backend regression on the shared candidate
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-provider-sandbox-readonly.yml', 'scripts/ci/m1-provider-sandbox-readonly.py', 'scripts/ci/test_m1_provider_sandbox_readonly.py', '.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-backend-sharded-health.yml', 'scripts/ci/m1-backend-regression-shard.py', 'scripts/ci/m1-backend-regression-services.sh', 'scripts/ci/test_m1_backend_regression.py', 'scripts/ci/qualify-msp-first-client.sh', 'backend/tests/integration/msp_qualification_nodeids.py']
+    paths: ['.github/workflows/m1-provider-sandbox-readonly.yml', 'scripts/ci/m1-provider-sandbox-readonly.py', 'scripts/ci/test_m1_provider_sandbox_readonly.py', '.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-backend-sharded-health.yml', 'scripts/ci/m1-backend-regression-shard.py', 'scripts/ci/m1-backend-regression-services.sh', 'scripts/ci/test_m1_backend_regression.py', 'scripts/ci/qualify-msp-first-client.sh', 'backend/tests/integration/msp_qualification_nodeids.py', 'backend/app/**', 'backend/tests/**', 'supabase/migrations/**']
 permissions:
   contents: read
 concurrency:
