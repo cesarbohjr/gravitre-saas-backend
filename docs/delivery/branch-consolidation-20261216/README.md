@@ -1385,3 +1385,26 @@ Status: TESTED locally; hosted results to follow. NOT REVIEWED by the Core owner
 ### Pinned Voice replay and governed Goal readback
 
 Development `0caf86fc267e73cb7e3f7af1e42deac287375c4e`, tree `9ce7e30f5c2be6adb695aae770d22818145c7891`. Replayed `test_low_usage_route.py`, `test_low_usage_core_review.py` and `test_pcm_agent_model_gate.py` with Pipecat 1.12.0 and the repository Voice extras. Initial runner lacked socksio (13 failed, 47 passed). With the HTTP transport dependency installed, 60 passed, zero skipped, three warnings. Core previously accepted `6ab597888` and closed finding 1 in its focused review above. Added eight paired turn-harness controls for mixed-clause unsupported claims across pending and measured-zero reads, both answer orders and flag states. `test_voice_goal_unsupported_claim.py` and `test_voice_goal_claim_gate.py`: 117 passed, zero skipped, two warnings. The enabled gate withheld the claim from transcript and speech frames and preserved the governed read. The disabled arm reproduced the original output. Independent Core review of the newer mixed-clause change, physical audio and M1 acceptance remain open.
+
+#### Hosted results for the 2026-12-18 Nexus batches; source-parse guard (2026-12-18, Claude Nexus)
+
+Remote readbacks (commit, tree): learning-path changes `fc0853b62ff31c4dc20219555716f096e630e2c1`, `3ab4b397287e42881ca53fa607b594b69aa48e8a`; PR #610 tests and documents `e5188203d266b5a0029240104fbf507da263a439`, `61fdee263bdbcf877599a281e7122a10a1b48276`; five fixes from the #610 review `66074dc41ff15ccdbc30e3fede557ea5de02cf38`, `b502a05d8da8ec3b4099293f06c4ad517f07a513`; PR #611 tests, scripts and documents `6c352423dc1230e160706e3592439be3127f2414`, `8edfafccdb84b71bd83e5bf186948f33d1e6a830`; five changes from the #611 review `6a1530cdf6bb4cdd1a0151db9e571b934713dd4b`, `474d5b195f08be406c862a74fd1b74bec0ceac7b`.
+
+| Commit | Hosted run | Result |
+|---|---|---|
+| `21ab65327` (earlier batch) | Backend regression 50357733971 | success |
+| `fc0853b62` | Signed-in journeys 50372731416; research and execution qualification 50372731407; Nexus provenance 50372731425 | all success |
+| `fc0853b62` | Backend regression 50372731436 | cancelled by a newer push; no result on this commit |
+| `e5188203d` | Voice platform readback 50377330672 | success |
+| `e5188203d` | Backend regression 50377330836 | cancelled by a newer push |
+| `66074dc41` | Signed-in journeys 50383097155; research and execution qualification 50383096907; Nexus provenance 50383096964 | all success |
+| `66074dc41` | Backend regression 50383097019 | cancelled by a newer push |
+| `6c352423d` | Research and execution qualification 50390153146; Gate26 PostgreSQL outbox evidence 50390153144 | success |
+| `6c352423d` | Backend regression 50390153109 | cancelled by a newer push |
+| `6a1530cdf` | Backend regression 50394892790 | cancelled by a newer push; research and execution qualification 50394892782 still running when recorded |
+
+No hosted backend regression has completed on any commit that contains these five batches: each run was cancelled when another lane pushed. Run 50387647161 on `6bdaba73e` (which contains the first three batches) was still in progress when recorded. Local full-suite results are in each batch's entry. The general inventory for these batches is therefore TESTED locally and NOT yet confirmed hosted.
+
+Added: `backend/tests/lint/test_python_sources_compile.py` (3 tests). Every Python file under `backend/app`, `backend/scripts` and `scripts` must parse; the three files already broken (CH-06) are listed and the list may only shrink. `tests/lint` 223 passed; adding one unparseable file under `backend/app` fails it. CH-06 is updated: the three scripts are not repaired (one is a retention purge, two call deployed services).
+
+Status: M1 NOT CERTIFIED. Gate 4 NOT MET.
