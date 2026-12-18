@@ -313,14 +313,38 @@ ON = SimpleNamespace(voice_low_usage_route_v1=True)
 OFF = SimpleNamespace(voice_low_usage_route_v1=False)
 
 
+_REAL_GATE = object()
+_REAL_GATE_METHOD = GravitreCognitiveLLMService._small_lane_block_reason
+
+
+@pytest.fixture(autouse=True)
+def _small_lane_gate_allows():
+    """Wiring tests run with the agent/policy gate open unless they say otherwise."""
+    with patch.object(
+        GravitreCognitiveLLMService, "_small_lane_block_reason", AsyncMock(return_value=None)
+    ):
+        yield
+
+
 async def _turn(
-    service: GravitreCognitiveLLMService, brain: _Brain, messages: list[dict[str, Any]]
+    service: GravitreCognitiveLLMService,
+    brain: _Brain,
+    messages: list[dict[str, Any]],
+    *,
+    gate: Any = None,
 ) -> None:
+    """One confirmed turn. ``gate`` stubs the small-lane agent/policy gate
+    (None: allowed); pass ``_REAL_GATE`` to run the real one."""
     with (
         state_reads_return_nothing(),
         patch(
             "app.operators.agent_intelligence.get_agent_intelligence",
             return_value=brain,
+        ),
+        patch.object(
+            GravitreCognitiveLLMService,
+            "_small_lane_block_reason",
+            _REAL_GATE_METHOD if gate is _REAL_GATE else AsyncMock(return_value=gate),
         ),
     ):
         await service._run_gravitre_turn(_Context(messages))

@@ -269,6 +269,63 @@ def brain_overrides(decision: LaneDecision) -> dict[str, Any]:
     return {"mode": "fast", "model_override": small_lane_model(), "voice_lane": SMALL}
 
 
+def small_lane_block_reason(
+    agent: dict[str, Any] | None,
+    *,
+    org_id: str,
+    client: Any = None,
+    client_factory: Callable[[], Any] | None = None,
+) -> str | None:
+    """Why this turn may not use the small lane, or None when it may.
+
+    The small lane pins a model, so it is only for agents left on auto with
+    no fine-tuned model, and only when the org's model policy allows the
+    small model. A pinned or fine-tuned agent keeps its own model, and a
+    policy that blocks the small model (or cannot be read) keeps today's path:
+    a blocked model would otherwise fail inside the brain as an error result
+    that never falls back. Blocking I/O (policy read): call off the loop.
+    """
+    from app.services.agent_finetune_service import explicit_agent_model
+
+    agent = agent if isinstance(agent, dict) else {}
+    if explicit_agent_model(agent):
+        return "agent_model_pinned"
+    config = agent.get("config") if isinstance(agent.get("config"), dict) else {}
+    if str(agent.get("trained_model_id") or config.get("trained_model_id") or "").strip():
+        return "agent_fine_tuned"
+    if str(config.get("model") or "").strip() and explicit_agent_model({"model": config.get("model")}):
+        return "agent_model_pinned"
+    try:
+        from app.services.ai_guardrails import AIModelPolicyError
+        from app.services.model_policy_service import (
+            assert_model_allowed,
+            load_org_model_policy,
+        )
+        from app.services.providers.provider_tool_router import (
+            resolve_provider_for_model,
+        )
+
+        model = small_lane_model()
+        if client is None and client_factory is not None:
+            client = client_factory()
+        policy = load_org_model_policy(client, org_id)
+        try:
+            assert_model_allowed(policy, provider=resolve_provider_for_model(model), model=model)
+        except AIModelPolicyError:
+            return "policy_blocked"
+    except Exception:
+        logger.debug("pipecat_voice_low_usage_policy_unreadable", exc_info=True)
+        return "policy_unreadable"
+    return None
+
+
+def gate_small_lane(decision: LaneDecision, block_reason: str | None) -> LaneDecision:
+    """Today's path when the small lane is not allowed for this agent or org."""
+    if decision.lane != SMALL or block_reason is None:
+        return decision
+    return LaneDecision(CURRENT, f"small_blocked:{block_reason}")
+
+
 def adoption_tier(tier: str | None, decision: LaneDecision | None) -> str | None:
     """Tier label a speculative run is matched on; a different lane never adopts."""
     if decision is None or tier is None:
@@ -310,16 +367,59 @@ async def small_lane_events(
 ) -> AsyncIterator[Any]:
     """Run the small lane; fall back to today's path before any answer text.
 
-    Falls back (once) when the small run fails before it produced text, or
-    when it reaches for a tool before answering: a turn that needs a tool was
-    not straightforward. Once answer text has been yielded nothing restarts,
-    so the user never hears an answer twice.
+    Falls back (once) when the small run fails before it produced text, when
+    it reaches for a tool before answering (a turn that needs a tool was not
+    straightforward), or when it hit a side effect a dry run may not do.
+
+    The small attempt runs inside a :class:`SpeculativeScope`, as the aside
+    does: its durable writes are deferred, committed at its first answer text
+    (or when it completes), and dropped on fallback, so today's path never
+    runs on top of writes from an attempt that was thrown away.
+
+    Once answer text has been yielded nothing restarts, so the user never
+    hears an answer twice. A tool the run asks for *after* text is not a
+    fallback: by then the attempt is committed and the tool goes through the
+    brain's own governance exactly as on today's path (approvals, tenant
+    scope, write gates); the small lane adds no shortcut there.
     """
+    from app.operators.stream_events import AssistantStreamComplete
+    from app.services.speculative_execution import (
+        SpeculativeScope,
+        SpeculativeSideEffectBlocked,
+        speculative_scope,
+        unadopted_scope,
+    )
+
+    # Inside a speculative run already (voice prefetch), that run's scope
+    # governs; a nested one would commit its writes early.
+    scope = None if unadopted_scope() is not None else SpeculativeScope()
     answered = False
+    committed = scope is None
     stream = small()
+    iterator = stream.__aiter__()
     reason: str | None = None
+    exhausted = False
+
+    async def _commit() -> None:
+        nonlocal committed
+        if not committed:
+            committed = True
+            await scope.commit()
+
     try:
-        async for event in stream:
+        while True:
+            try:
+                if scope is None:
+                    event = await iterator.__anext__()
+                else:
+                    with speculative_scope(scope):
+                        event = await iterator.__anext__()
+            except StopAsyncIteration:
+                exhausted = True
+                break
+            if not answered and scope is not None and scope.blocked:
+                reason = "side_effect_blocked"
+                break
             sse_type = str(getattr(event, "sse_type", "") or "")
             if not answered and sse_type in {
                 "tool-input-start",
@@ -327,22 +427,45 @@ async def small_lane_events(
             }:
                 reason = "tool_requested"
                 break
-            if sse_type == "text-delta" and str(
-                (getattr(event, "payload", None) or {}).get("delta") or ""
+            if not answered and (
+                (
+                    sse_type == "text-delta"
+                    and str((getattr(event, "payload", None) or {}).get("delta") or "")
+                )
+                or isinstance(event, AssistantStreamComplete)
             ):
+                # Adopt before anything of the attempt is used.
+                await _commit()
                 answered = True
             yield event
+        if exhausted and reason is None:
+            await _commit()
+    except SpeculativeSideEffectBlocked:
+        if answered:
+            raise
+        reason = "side_effect_blocked"
     except Exception as exc:
         if answered:
             raise
         reason = f"error:{type(exc).__name__}"
     finally:
-        aclose = getattr(stream, "aclose", None)
-        if reason is not None and aclose is not None:
-            try:
-                await aclose()
-            except Exception:
-                logger.debug("pipecat_voice_low_usage_close_failed", exc_info=True)
+        if not exhausted:
+            # Fallback, error, or the consumer stopped (barge-in): close the
+            # small run now instead of leaving it to the garbage collector.
+            # Its cleanup still runs under the scope when nothing was adopted.
+            aclose = getattr(stream, "aclose", None)
+            if aclose is not None:
+                try:
+                    if scope is not None and not committed:
+                        with speculative_scope(scope):
+                            await aclose()
+                    else:
+                        await aclose()
+                except Exception:
+                    logger.debug("pipecat_voice_low_usage_close_failed", exc_info=True)
+        if scope is not None and not committed:
+            # Fallback, or stopped before any answer: nothing of it is kept.
+            scope.discard()
     if reason is None:
         return
     logger.info("pipecat_voice_low_usage_fallback reason=%s", reason.split(":")[0])

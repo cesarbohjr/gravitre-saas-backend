@@ -1890,13 +1890,22 @@ class AgentIntelligence:
         from app.services.conversation_state_service import get_conversation_state_service
 
         gateway_state: dict[str, Any] = {}
+        # voice_low_usage_route_v1: a small-lane pin needs to know the state
+        # was read (strict), not defaulted to {} after a failed read.
+        _task_state_unreadable = False
         if conversation_id:
             try:
                 gateway_state = await get_conversation_state_service(
                     active_settings
-                ).get_task_state(conversation_id, org_id, client=client)
+                ).get_task_state(
+                    conversation_id,
+                    org_id,
+                    client=client,
+                    **({"strict": True} if voice_lane == "small" else {}),
+                )
             except Exception:  # noqa: BLE001
                 gateway_state = {}
+                _task_state_unreadable = True
         _cognitive_resolution = None
         _compiled_read_ingress = False
         _canonical_task_state: dict[str, Any] = (
@@ -2787,7 +2796,7 @@ class AgentIntelligence:
             conversation_tier.tier,
             spoken_mode=bool(spoken_mode),
             voice_lane=voice_lane,
-            task_state=_canonical_task_state,
+            task_state=None if _task_state_unreadable else _canonical_task_state,
         )
         requested_mode = normalize_mode(mode)
         mode_key = resolve_effective_intelligence_mode(

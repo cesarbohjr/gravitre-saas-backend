@@ -50,9 +50,11 @@ from app.services.pipecat_voice.low_usage_route import (
     brain_overrides,
     compact_history,
     decide_lane,
+    gate_small_lane,
     local_reply_events,
     local_verdict_allowed,
     low_usage_route_enabled,
+    small_lane_block_reason,
     small_lane_events,
 )
 from app.services.pipecat_voice.speculative_generation import (
@@ -1529,6 +1531,8 @@ class GravitreCognitiveLLMService(LLMService):
                     or self._approval_read_back_here()
                 ),
             )
+            if lane.lane == SMALL:
+                lane = gate_small_lane(lane, await self._small_lane_block_reason())
             if lane.lane == LOCAL:
                 local_answer = await self._local_lane_answer(user_text, history)
                 if local_answer is None:
@@ -3231,6 +3235,21 @@ class GravitreCognitiveLLMService(LLMService):
                 }
             )
         )
+
+    async def _small_lane_block_reason(self) -> str | None:
+        """Agent and org-policy gate for the small lane (policy read off the loop)."""
+        try:
+            from app.workflows.repository import get_supabase_client
+
+            return await asyncio.to_thread(
+                small_lane_block_reason,
+                self._agent,
+                org_id=self._org_id,
+                client_factory=lambda: get_supabase_client(self._app_settings),
+            )
+        except Exception as exc:  # noqa: BLE001 - fail closed to today's path
+            logger.debug("pipecat_voice_small_lane_gate_failed error=%s", type(exc).__name__)
+            return "gate_failed"
 
     async def _local_lane_answer(self, user_text: str, history: list[dict[str, Any]]) -> str | None:
         """The Intent Gateway's phrase-bank answer for this turn, or None.

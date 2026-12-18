@@ -617,7 +617,14 @@ def spoken_mode_for_turn(
     mode is kept only for a spoken turn with nothing pending in the
     conversation; any pending approval, offered action or plan, and every
     other turn, gets ``upgrade_spoken_mode_for_tier`` exactly as before.
+    ``task_state=None`` means the state could not be read: unknown is not
+    "nothing pending", so the pin is not kept.
     """
-    if spoken_mode and voice_lane == "small" and not has_pending_task_state(task_state):
+    if (
+        spoken_mode
+        and voice_lane == "small"
+        and isinstance(task_state, dict)
+        and not has_pending_task_state(task_state)
+    ):
         return mode, True
     return upgrade_spoken_mode_for_tier(mode, tier, spoken_mode=spoken_mode), False

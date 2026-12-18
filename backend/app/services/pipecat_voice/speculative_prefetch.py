@@ -344,6 +344,19 @@ class SpeculativePrefetchProcessor(FrameProcessor):
                 lane = low_usage_route.decide_lane(
                     query, history, tier=spec_tier, has_pending=is_confirm_utterance(query)
                 )
+                if lane.lane == low_usage_route.SMALL:
+                    from app.workflows.repository import get_supabase_client
+
+                    try:
+                        block = await asyncio.to_thread(
+                            low_usage_route.small_lane_block_reason,
+                            self._agent,
+                            org_id=self._org_id,
+                            client_factory=lambda: get_supabase_client(self._app_settings),
+                        )
+                    except Exception:  # noqa: BLE001 - fail closed to today's path
+                        block = "gate_failed"
+                    lane = low_usage_route.gate_small_lane(lane, block)
                 if run_holder:
                     run_holder[0].lane = lane.lane
                     run_holder[0].tier = low_usage_route.adoption_tier(spec_tier.tier, lane)
