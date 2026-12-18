@@ -924,6 +924,9 @@ class Settings(BaseSettings):
     # Review-draft generation in GenerativeAgentCoordinator calls a model only when this is on.
     # Off (default): the coordinator returns its review-ready outline and makes no model call.
     generative_review_draft_model_enabled: bool = False
+    # Compliance PHI stop: a connector's PHI tag blocks its use until HIPAA mode, BAA and region are
+    # in place. Tagging stays allowed; removing the tag is refused unless the owner sets this true.
+    phi_connector_untag_allowed: bool = False
     # Optional Tavily API key for assistant search_web tool (STA-148) / research fallback.
     tavily_api_key: str = ""
     # Serper (google.serper.dev) — preferred low-COGS research primary when selected.

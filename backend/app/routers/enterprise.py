@@ -58,7 +58,13 @@ from app.services.integration_health_score_service import (
     list_integration_health_history,
     record_integration_health_snapshot,
 )
-from app.services.hipaa_service import accept_baa, get_hipaa_status, set_hipaa_enabled, set_connector_phi_capable
+from app.services.hipaa_service import (
+    PhiUntagRefused,
+    accept_baa,
+    get_hipaa_status,
+    set_connector_phi_capable,
+    set_hipaa_enabled,
+)
 from app.services.transparency_service import build_transparency_export_bundle, list_decision_logs
 from app.workers.queue import is_queue_available
 from app.workflows.audit import write_audit_event
@@ -740,7 +746,12 @@ def update_connector_phi_route(
             connector_id=str(connector_id),
             phi_capable=body.phi_capable,
             actor_id=user["user_id"],
+            untag_allowed=getattr(settings, "phi_connector_untag_allowed", False) is True,
         )
+    except PhiUntagRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail={"code": exc.code, "message": str(exc)},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return {"connectorId": str(connector_id), "phiCapable": bool(row.get("phi_capable"))}

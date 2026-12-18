@@ -166,6 +166,18 @@ def set_hipaa_enabled(
     return get_hipaa_status(client, org_id)
 
 
+class PhiUntagRefused(Exception):
+    """Removing a connector's PHI tag is on hold (compliance PHI stop)."""
+
+    code = "phi_untag_on_hold"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Removing the PHI tag from a connector is on hold. The tag keeps the connector blocked "
+            "until HIPAA mode, an accepted BAA and the required data region are in place."
+        )
+
+
 def set_connector_phi_capable(
     client: Any,
     *,
@@ -173,7 +185,12 @@ def set_connector_phi_capable(
     connector_id: str,
     phi_capable: bool,
     actor_id: str,
+    untag_allowed: bool = False,
 ) -> dict[str, Any]:
+    # Tagging adds protection and is always allowed. Untagging removes it, so every caller is
+    # refused unless it passes the owner's explicit setting.
+    if phi_capable is not True and untag_allowed is not True:
+        raise PhiUntagRefused()
     updated = (
         client.table("connectors")
         .update({"phi_capable": phi_capable})
