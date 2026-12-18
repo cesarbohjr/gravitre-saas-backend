@@ -179,7 +179,30 @@
       "administrative_closed": true,
       "closure_disposition": "CONSOLIDATED_NOT_REMEDIATED",
       "consolidated_into": "ECO-002",
-      "consolidation_record": "docs/delivery/eco-001-to-eco-002-consolidation.md"
+      "consolidation_record": "docs/delivery/eco-001-to-eco-002-consolidation.md",
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_actual_agent_selection.py": {
+            "passed": 1,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
+      }
     },
     {
       "finding_id": "ECO-002",
@@ -213,8 +236,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -616,6 +639,101 @@
         "hosted_exact_head_verified": false,
         "measured_runtime_baseline": null,
         "finding_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/db/test_autonomous_full_dispatcher_pg.py": {
+            "passed": 4,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/db/test_write_recovery_leases_pg.py": {
+            "passed": 7,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_eco002_route_stage_latency_report.py": {
+            "passed": 2,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_eco002_route_stage_metrics.py": {
+            "passed": 8,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_eco003_context_scope_parity.py": {
+            "passed": 19,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_joined_agent_play_approval_step_pg.py": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_autonomous_invoke_receiver_integration.py": {
+            "passed": 2,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_outcome_ownership_connector_reconcile.py": {
+            "passed": 7,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_outcome_ownership_write_safety.py": {
+            "passed": 24,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_write_invoke_idempotency.py": {
+            "passed": 6,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_write_recovery_service.py": {
+            "passed": 23,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_write_recovery_worker.py": {
+            "passed": 7,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/test_intelligence_engine.py": {
+            "passed": 29,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -650,8 +768,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -784,6 +902,47 @@
         "live_p50_p95": null,
         "production_speedup_claimed": false,
         "finding_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_eco003_context_scope_parity.py": {
+            "passed": 19,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_agent_memory_service.py": {
+            "passed": 13,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_org_context_service.py": {
+            "passed": 8,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_unified_retrieval_service.py": {
+            "passed": 6,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -818,8 +977,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -878,6 +1037,60 @@
         "scope": "Final transcript relay to client; existing tests cover interim/upstream/empty refusal and actual live-pipeline wiring. Companion speculative revision and barge-in cases cover stale work and resumed answer. Physical source-to-device and 300 ms p95 NOT RUN.",
         "hosted_exact_head_verified": false,
         "finding_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/services/pipecat_voice/test_cognitive_llm_barge_in_and_seed.py": {
+            "passed": 3,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/pipecat_voice/test_flux_partial_bridge.py": {
+            "passed": 21,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py": {
+            "passed": 62,
+            "failed": 2,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/pipecat_voice/test_transcript_relay.py": {
+            "passed": 7,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/pipecat_voice/test_transcript_relay_backchannel.py": {
+            "passed": 8,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/pipecat_voice/test_voice_zero_playback_boundary.py": {
+            "passed": 2,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        },
+        "local_note": "test_speculative_bounds_and_revisions.py: two cases failed only in this parallel grouping (order-dependent shared state); the file passes alone (64 passed) and in the full local suite, and passed hosted. Test isolation in that module is an open item for the Voice owner."
       }
     },
     {
@@ -912,8 +1125,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -974,6 +1187,47 @@
         "exact_head_targeted_test_passed": false,
         "provider_readback_and_rollback_pending": true,
         "certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/connectors/test_connector_availability_service.py": {
+            "passed": 30,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_actual_workflow_step_pg.py": {
+            "passed": 1,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_connector_connected_filter.py": {
+            "passed": 11,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_chat_connector_execution.py": {
+            "passed": 43,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -1008,8 +1262,8 @@
       "retirement_authorized": false,
       "release_blocking": false,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -1102,6 +1356,47 @@
         "hosted_exact_head_verified": false,
         "finding_certified": false,
         "local_cases_passed": 5
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/scripts/test_pr605_cross_surface_ownership_inventory.py": {
+            "passed": 5,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_agent_platform_optimizer.py": {
+            "passed": 5,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_chat_tool_visibility.py": {
+            "passed": 4,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_tool_registry_read_cache_scope.py": {
+            "passed": 21,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -1136,8 +1431,8 @@
       "retirement_authorized": false,
       "release_blocking": false,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -1168,6 +1463,29 @@
         "main_merged": false,
         "remaining": "Protected manual/live qualification, external consumers, operations concurrency/cost and main release remain separately gated.",
         "release_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_workflow_source_audit.py": {
+            "passed": 2,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -1226,6 +1544,23 @@
         "source_url": "https://github.com/cesarbohjr/gravitre-saas-backend/blob/feat/master-qa-tranche27-orchestration/docs/delivery/pr611-r1-production-topology-and-routing-evidence.md",
         "observed": "Verified Vercel gravitre.app attachment, Railway API CNAME/TLS and healthy single backend+Redis; old Railway frontend offline/domainless. No user-authenticated route or safe retirement proof.",
         "scope": "PARTIAL_R1_NOT_CERTIFIED"
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": null,
+        "note": "Web test; run locally with vitest against this tree using an older dependency install. No hosted web run on this SHA.",
+        "local_nexus_container": {
+          "apps/web/lib/production-topology.audit.test.ts": {
+            "passed": 6,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -1260,8 +1595,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -1288,6 +1623,29 @@
         "live_provider_verified": false,
         "physical_device_verified": false,
         "integrated_with_master": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/services/pipecat_voice/test_voice_tool_narration.py": {
+            "passed": 46,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -1322,8 +1680,8 @@
       "retirement_authorized": false,
       "release_blocking": false,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -1467,6 +1825,59 @@
         "complete_hosted_ingress_cases_passed": 94,
         "postgres_cases_passed": 135,
         "full_backend_cases_passed": 17224
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/db/test_domain_event_outbox_pg.py": {
+            "passed": 26,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_canonical_repository_persistence_pg.py": {
+            "passed": 127,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_real_guard_postgres_consumer_pg.py": {
+            "passed": 1,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_durable_outcome_delivery.py": {
+            "passed": 10,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_execution_outcome_restart_receipts.py": {
+            "passed": 43,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/workflows/test_schema_sync.py": {
+            "passed": 23,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -1501,8 +1912,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -1530,7 +1941,30 @@
       "audit_observation": "phrase-based fallback still exists, active invocation unknown",
       "research_derived_acceptance_checks": [
         "Production fast conversational path: prove lightweight chat/voice routing is enabled for eligible turns, with negative tests for unauthorized downgrade and measured latency."
-      ]
+      ],
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/operators/test_react_engine.py": {
+            "passed": 20,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
+      }
     },
     {
       "finding_id": "ECO-012",
@@ -1564,8 +1998,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -1598,6 +2032,41 @@
         "hosted_status": "ALL_TEN_WORKFLOWS_SUCCESS",
         "hosted_sha": "37c49bb280cd07fe95c65b68caf1a254257efe79",
         "hosted_ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/45095846435"
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_runtime_guard_integration.py": {
+            "passed": 3,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/operators/test_typed_live_streaming.py": {
+            "passed": 25,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_live_fallthrough_terminal_contract.py": {
+            "passed": 19,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -1632,8 +2101,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -1795,7 +2264,48 @@
         "certifies_whole_finding": false
       },
       "sync_writer_revision_evidence": "docs/delivery/pr611-eco013-sync-writer-revision.md",
-      "claim_fallback_revision_evidence": "docs/delivery/pr611-eco013-claim-fallback-revision.md"
+      "claim_fallback_revision_evidence": "docs/delivery/pr611-eco013-claim-fallback-revision.md",
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_canonical_repository_persistence_pg.py": {
+            "passed": 127,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_joined_agent_play_approval_step_pg.py": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_eco013_unfinished_write_authority.py": {
+            "passed": 31,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_execution_plan_authority.py": {
+            "passed": 54,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
+      }
     },
     {
       "finding_id": "ECO-014",
@@ -1829,8 +2339,8 @@
       "retirement_authorized": false,
       "release_blocking": false,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -2017,6 +2527,65 @@
           "Hosted apply/readback/undo evidence",
           "Full original finding closure criteria"
         ]
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/db/test_domain_event_outbox_pg.py": {
+            "passed": 26,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_canonical_play_outbox_pg.py": {
+            "passed": 1,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_canonical_repository_persistence_pg.py": {
+            "passed": 127,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_joined_agent_play_approval_step_pg.py": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_durable_outcome_delivery.py": {
+            "passed": 10,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_execution_outcome_restart_receipts.py": {
+            "passed": 43,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/workflows/test_schema_sync.py": {
+            "passed": 23,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -2051,8 +2620,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -2113,6 +2682,41 @@
           "qa12_artifact_zip_sha256": "2238aa1e21d36d41b21632e021e4bd6e7630176d94ef3163673554172d9093a9",
           "certifies_whole_finding": false
         }
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/connectors/test_connector_availability_service.py": {
+            "passed": 30,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/connectors/test_eco015_action_vendor_authority.py": {
+            "passed": 13,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_connector_snapshot_authority.py": {
+            "passed": 8,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -2147,8 +2751,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -2171,6 +2775,29 @@
         "source_url": "https://github.com/cesarbohjr/gravitre-saas-backend/blob/feat/master-qa-tranche27-orchestration/docs/delivery/pr611-r1-production-topology-and-routing-evidence.md",
         "observed": "Verified Vercel gravitre.app attachment, Railway API CNAME/TLS and healthy single backend+Redis; old Railway frontend offline/domainless. No user-authenticated route or safe retirement proof.",
         "scope": "PARTIAL_R1_NOT_CERTIFIED"
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_p2701_release_identity_contract.py": {
+            "passed": 16,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -2205,8 +2832,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -2329,6 +2956,29 @@
         "scope": "Aggregate PostgreSQL cohort; no separate 23-case JUnit certificate. Forged lineage, current approval, complete steps. No external provider certification.",
         "full_ci_at_recording": "9/10 passed; Core comprehensive running",
         "finding_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_joined_agent_play_approval_step_pg.py": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -2363,8 +3013,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -2522,6 +3172,59 @@
           "Live provider and actual model acceptance",
           "Deployed rollback and owner approval"
         ]
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/db/test_domain_event_outbox_pg.py": {
+            "passed": 26,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_canonical_repository_persistence_pg.py": {
+            "passed": 127,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_joined_agent_play_approval_step_pg.py": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_real_guard_postgres_consumer_pg.py": {
+            "passed": 1,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_durable_outcome_delivery.py": {
+            "passed": 10,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_execution_outcome_restart_receipts.py": {
+            "passed": 43,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -2556,8 +3259,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -2680,6 +3383,35 @@
         "scope": "Aggregate PostgreSQL cohort; no separate 23-case JUnit certificate. Forged lineage, current approval, complete steps. No external provider certification.",
         "full_ci_at_recording": "9/10 passed; Core comprehensive running",
         "finding_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_actual_approval_resume_pg.py": {
+            "passed": 2,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_joined_agent_play_approval_step_pg.py": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -2714,8 +3446,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -2751,6 +3483,41 @@
         "remaining": "Actual provider uncertainty, deployed worker lease/revocation/cancellation and rollback acceptance remain separately required.",
         "release_certified": false,
         "acknowledgement_contract": "Canonical audit_logs storage returns a boolean acknowledgement; notification receipts require an actual inbox row ID; learning receipts require returned insert rows. Secondary audit_events/SIEM delivery is not inferred."
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_canonical_repository_persistence_pg.py": {
+            "passed": 127,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_worker_process_crash_restart_pg.py": {
+            "passed": 1,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_stale_run_recovery.py": {
+            "passed": 13,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -2785,8 +3552,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -2854,6 +3621,35 @@
           "Live provider and actual model acceptance",
           "Deployed rollback and owner approval"
         ]
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_joined_agent_play_approval_step_pg.py": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_runtime_guard_integration.py": {
+            "passed": 3,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -2888,8 +3684,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -2918,6 +3714,29 @@
         "live_provider_verified": false,
         "physical_device_verified": false,
         "integrated_with_master": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/services/pipecat_voice/test_voice_turn_trace.py": {
+            "passed": 11,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -2952,8 +3771,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -3093,6 +3912,59 @@
         "finding_certified": false,
         "executed_sha": "24012181c1ca3b1f3326c56c5c1d148fdc6c9c28",
         "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/44034030371"
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_canonical_repository_persistence_pg.py": {
+            "passed": 127,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_isolated_workflow_supervisor.py": {
+            "passed": 4,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/native_runtime/test_browser_evidence.py": {
+            "passed": 40,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_durable_outcome_delivery.py": {
+            "passed": 10,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_execution_outcome_restart_receipts.py": {
+            "passed": 43,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_stale_run_recovery.py": {
+            "passed": 13,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -3127,8 +3999,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -3153,7 +4025,30 @@
         "hosted_status": "ALL_TEN_WORKFLOWS_SUCCESS"
       },
       "audit_evidence_class": "SOURCE_CONFIRMED_FALLBACK",
-      "audit_observation": "reduced phrase-pattern fallback exists, no deletion authorized"
+      "audit_observation": "reduced phrase-pattern fallback exists, no deletion authorized",
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/operators/test_react_engine.py": {
+            "passed": 20,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
+      }
     },
     {
       "finding_id": "DEC-002",
@@ -3187,8 +4082,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -3213,7 +4108,30 @@
         "hosted_status": "ALL_TEN_WORKFLOWS_SUCCESS"
       },
       "audit_evidence_class": "SOURCE_CANDIDATE_REQUIRES_RUNTIME_PROOF",
-      "audit_observation": "Original audit and source candidate require caller/runtime evidence; no final root-cause claim."
+      "audit_observation": "Original audit and source candidate require caller/runtime evidence; no final root-cause claim.",
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/operators/test_react_engine.py": {
+            "passed": 20,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
+      }
     },
     {
       "finding_id": "DEC-003",
@@ -3247,8 +4165,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -3275,6 +4193,35 @@
         "hosted_status": "ALL_TEN_WORKFLOWS_SUCCESS",
         "hosted_sha": "37c49bb280cd07fe95c65b68caf1a254257efe79",
         "hosted_ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/45095846435"
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/operators/test_typed_live_streaming.py": {
+            "passed": 25,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_live_fallthrough_terminal_contract.py": {
+            "passed": 19,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -3309,8 +4256,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -3342,6 +4289,35 @@
         "targeted_result": "28 passed locally; 9 selected regression cases fail against pre-repair source",
         "remaining": "Full CI and actual governed provider receipts/scopes, native/managed precedence and deployed cross-surface qualification remain open.",
         "release_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/connectors/test_connector_availability_service.py": {
+            "passed": 30,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_connector_connected_filter.py": {
+            "passed": 11,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -3376,8 +4352,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -3533,7 +4509,42 @@
         "certifies_whole_finding": false
       },
       "sync_writer_revision_evidence": "docs/delivery/pr611-eco013-sync-writer-revision.md",
-      "claim_fallback_revision_evidence": "docs/delivery/pr611-eco013-claim-fallback-revision.md"
+      "claim_fallback_revision_evidence": "docs/delivery/pr611-eco013-claim-fallback-revision.md",
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_joined_agent_play_approval_step_pg.py": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_eco013_unfinished_write_authority.py": {
+            "passed": 31,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_execution_plan_authority.py": {
+            "passed": 54,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
+      }
     },
     {
       "finding_id": "DEC-006",
@@ -3567,8 +4578,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -3733,6 +4744,65 @@
         "complete_hosted_ingress_cases_passed": 94,
         "postgres_cases_passed": 135,
         "full_backend_cases_passed": 17224
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/db/test_domain_event_outbox_pg.py": {
+            "passed": 26,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_canonical_play_outbox_pg.py": {
+            "passed": 1,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_canonical_repository_persistence_pg.py": {
+            "passed": 127,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_joined_agent_play_approval_step_pg.py": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_durable_outcome_delivery.py": {
+            "passed": 10,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_execution_outcome_restart_receipts.py": {
+            "passed": 43,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/workflows/test_schema_sync.py": {
+            "passed": 23,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -3767,8 +4837,8 @@
       "retirement_authorized": false,
       "release_blocking": false,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -3949,6 +5019,59 @@
           "Hosted apply/readback/undo evidence",
           "Full original finding closure criteria"
         ]
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/db/test_domain_event_outbox_pg.py": {
+            "passed": 26,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_canonical_repository_persistence_pg.py": {
+            "passed": 127,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_joined_agent_play_approval_step_pg.py": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_durable_outcome_delivery.py": {
+            "passed": 10,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_execution_outcome_restart_receipts.py": {
+            "passed": 43,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/workflows/test_schema_sync.py": {
+            "passed": 23,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -3983,8 +5106,8 @@
       "retirement_authorized": false,
       "release_blocking": false,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -4058,6 +5181,30 @@
         "qa12_job_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/45709331651/job/139539499331",
         "passed": 31,
         "skipped": 0
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/test_audit_reader_dec008_reproduction.py": {
+            "passed": 24,
+            "failed": 0,
+            "errors": 17,
+            "skipped": 0
+          }
+        },
+        "local_note": "test_audit_reader_dec008_reproduction.py: 17 setup errors in the Nexus container only (its disposable database setup is not available here); the module passed hosted."
       }
     },
     {
@@ -4092,8 +5239,8 @@
       "retirement_authorized": false,
       "release_blocking": false,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -4160,6 +5307,29 @@
         "hosted_exact_head_verified": false,
         "finding_certified": false,
         "local_cases_passed": 9
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/services/test_dec009_pipeline_bridge_contract.py": {
+            "passed": 9,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -4194,8 +5364,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -4236,6 +5406,48 @@
         "scope": "Canonical speculative version/meaning-change/interruption tests and actual transcript relay cases supersede the absent candidate for bounded offline regression only; no physical threshold or finding closure.",
         "hosted_exact_head_verified": false,
         "finding_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/services/pipecat_voice/test_cognitive_llm_barge_in_and_seed.py": {
+            "passed": 3,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py": {
+            "passed": 62,
+            "failed": 2,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/pipecat_voice/test_transcript_relay.py": {
+            "passed": 7,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/pipecat_voice/test_voice_zero_playback_boundary.py": {
+            "passed": 2,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        },
+        "local_note": "test_speculative_bounds_and_revisions.py: two cases failed only in this parallel grouping (order-dependent shared state); the file passes alone (64 passed) and in the full local suite, and passed hosted. Test isolation in that module is an open item for the Voice owner."
       }
     },
     {
@@ -4270,8 +5482,8 @@
       "retirement_authorized": false,
       "release_blocking": false,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -4416,7 +5628,36 @@
         }
       },
       "audit_evidence_class": "SOURCE_CANDIDATE_REQUIRES_RUNTIME_PROOF",
-      "audit_observation": "Original audit and source candidate require caller/runtime evidence; no final root-cause claim."
+      "audit_observation": "Original audit and source candidate require caller/runtime evidence; no final root-cause claim.",
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/services/test_dec011_department_memory_fallback.py": {
+            "passed": 8,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_dec011_memory_cache_invalidation.py": {
+            "passed": 21,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
+      }
     },
     {
       "finding_id": "DEC-012",
@@ -4450,8 +5691,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -4540,6 +5781,35 @@
         "scope": "Aggregate PostgreSQL cohort; no separate 23-case JUnit certificate. Forged lineage, current approval, complete steps. No external provider certification.",
         "full_ci_at_recording": "9/10 passed; Core comprehensive running",
         "finding_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/master_qa/test_actual_workflow_step_pg.py": {
+            "passed": 1,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/operators/test_agent_intelligence.py": {
+            "passed": 42,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -4598,6 +5868,23 @@
         "source_url": "https://github.com/cesarbohjr/gravitre-saas-backend/blob/feat/master-qa-tranche27-orchestration/docs/delivery/pr611-r1-production-topology-and-routing-evidence.md",
         "observed": "Verified Vercel gravitre.app attachment, Railway API CNAME/TLS and healthy single backend+Redis; old Railway frontend offline/domainless. No user-authenticated route or safe retirement proof.",
         "scope": "PARTIAL_R1_NOT_CERTIFIED"
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": null,
+        "note": "Web test; run locally with vitest against this tree using an older dependency install. No hosted web run on this SHA.",
+        "local_nexus_container": {
+          "apps/web/lib/production-topology.audit.test.ts": {
+            "passed": 6,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -4632,8 +5919,8 @@
       "retirement_authorized": false,
       "release_blocking": false,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -4657,6 +5944,29 @@
         "live_provider_verified": false,
         "physical_device_verified": false,
         "integrated_with_master": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/services/pipecat_voice/test_expressive_tts_factory.py": {
+            "passed": 6,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -4712,6 +6022,23 @@
         "source": "apps/web/lib/pipecat-voice-client.ts",
         "scope": "Canonical trusted credential destination, exact WS path, TLS except loopback, org race rejection and fresh token on reconnect URL construction",
         "finding_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": null,
+        "note": "Web test; run locally with vitest against this tree using an older dependency install. No hosted web run on this SHA.",
+        "local_nexus_container": {
+          "apps/web/__tests__/lib/pipecat-voice-routing.test.ts": {
+            "passed": 13,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -4778,6 +6105,23 @@
         "collection": "New tests match the standard __tests__ glob. The older lib/voice-api-proxy.audit.test.ts is outside that default glob and is not counted as executed evidence here.",
         "remaining": "Deployed origin/environment readback, authenticated real-tenant acceptance, configured-host validation beyond existing resolver behavior, SSE/NDJSON/device parity, rollback and owner gates remain open. No runtime variables, DNS, deployment or provider data changed.",
         "release_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": null,
+        "note": "Web test; run locally with vitest against this tree using an older dependency install. No hosted web run on this SHA.",
+        "local_nexus_container": {
+          "apps/web/lib/voice-api-proxy.audit.test.ts": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -4850,6 +6194,23 @@
         "collection": "New tests match the standard __tests__ glob. The older lib/voice-api-proxy.audit.test.ts is outside that default glob and is not counted as executed evidence here.",
         "remaining": "Deployed origin/environment readback, authenticated real-tenant acceptance, configured-host validation beyond existing resolver behavior, SSE/NDJSON/device parity, rollback and owner gates remain open. No runtime variables, DNS, deployment or provider data changed.",
         "release_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": null,
+        "note": "Web test; run locally with vitest against this tree using an older dependency install. No hosted web run on this SHA.",
+        "local_nexus_container": {
+          "apps/web/__tests__/api/backend-routing.audit.test.ts": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -4884,8 +6245,8 @@
       "retirement_authorized": false,
       "release_blocking": true,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -4910,7 +6271,30 @@
         "hosted_status": "ALL_TEN_WORKFLOWS_SUCCESS"
       },
       "audit_evidence_class": "SOURCE_CANDIDATE_REQUIRES_RUNTIME_PROOF",
-      "audit_observation": "Original audit and source candidate require caller/runtime evidence; no final root-cause claim."
+      "audit_observation": "Original audit and source candidate require caller/runtime evidence; no final root-cause claim.",
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/operators/test_react_engine.py": {
+            "passed": 20,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
+      }
     },
     {
       "finding_id": "DEC-019",
@@ -4944,8 +6328,8 @@
       "retirement_authorized": false,
       "release_blocking": false,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -5126,6 +6510,65 @@
           "Hosted apply/readback/undo evidence",
           "Full original finding closure criteria"
         ]
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/db/test_domain_event_outbox_pg.py": {
+            "passed": 26,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_canonical_repository_persistence_pg.py": {
+            "passed": 127,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_dec019_terminal_writer_mirror_contract.py": {
+            "passed": 6,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/master_qa/test_joined_agent_play_approval_step_pg.py": {
+            "passed": 12,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_durable_outcome_delivery.py": {
+            "passed": 10,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/services/test_execution_outcome_restart_receipts.py": {
+            "passed": 43,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          "backend/tests/workflows/test_schema_sync.py": {
+            "passed": 23,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     },
     {
@@ -5160,8 +6603,8 @@
       "retirement_authorized": false,
       "release_blocking": false,
       "evidence": {
-        "ci_run_url": null,
-        "executed_sha": null,
+        "ci_run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
         "deploy_sha": null,
         "provider_readback": null
       },
@@ -5194,6 +6637,29 @@
         "source": "backend/scripts/pr605_cross_surface_ownership_inventory.py",
         "scope": "Expanded bounded static frontend socket, backend route and worker registration candidates; no runtime dispatch proof",
         "finding_certified": false
+      },
+      "head_regression_evidence": {
+        "recorded": "2026-12-18",
+        "recorded_by": "Claude Nexus",
+        "executed_sha": "0983acf2dfd69911dee876009e6f3bc5429ea936",
+        "executed_tree": "268b60278fc36b6f7e6e0a7f7238525bee4533a8",
+        "scope": "REGRESSION_FILES_NAMED_BY_THIS_RECORD_ONLY_NOT_FINDING_CLOSURE",
+        "hosted": {
+          "workflow": "M1 complete backend regression on the shared candidate",
+          "run_url": "https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040",
+          "general_inventory_passed": true,
+          "general_cases": 20979,
+          "skipped": 0,
+          "note": "The regression candidate is part of the general inventory, which passed with no skipped case. The run overall reports failure only on the four deferred provider sandbox cases."
+        },
+        "local_nexus_container": {
+          "backend/tests/scripts/test_pr605_cross_surface_ownership_inventory.py": {
+            "passed": 5,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        }
       }
     }
   ],
@@ -5204,5 +6670,6 @@
     "rule": "Advance code remediation for findings whose actual prerequisites are met. A blocked live acceptance check does not block unrelated engineering.",
     "validation": "Targeted regression and neighboring lifecycle checks per coherent batch; full CI at integration checkpoints; no unchanged-head reruns without a confirmed failure.",
     "completion": "Track source repair separately from exact-SHA CI, deployed acceptance, provider readback, rollback and owner approval. No release certification inferred from code-only checks."
-  }
+  },
+  "head_regression_evidence_note": "2026-12-18 (Claude Nexus): every record carries head_regression_evidence for development 0983acf2d. It records that the regression files a record names exist and pass on that exact SHA. It closes no finding: fix_verified, negative_test_verified, downstream_effect_verified, rollback_verified and owner_approval are unchanged (false) on all 43, and synthetic_status stays NOT_CERTIFIED."
 }

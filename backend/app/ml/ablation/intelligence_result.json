@@ -1,0 +1,122 @@
+{
+  "preregistration": "NEXUS-DG-001/router-intelligences/live-pairwise/v1",
+  "cohort_sha256": "2fad62680971cc83f81b09507750929048b2408f67ac99e31976c1468a787ee1",
+  "generator": "gpt-4o-mini",
+  "judge": "gpt-5.5",
+  "arms": {
+    "contextual": {
+      "cases": 45,
+      "net_preference": 0.2889,
+      "ci95": [
+        0.0,
+        0.5556
+      ],
+      "influence_rate": 0.8667,
+      "verdict": "inconclusive",
+      "full_wins": 26,
+      "ablated_wins": 13,
+      "ties": 6
+    },
+    "causal": {
+      "cases": 59,
+      "net_preference": 0.1017,
+      "ci95": [
+        -0.1186,
+        0.322
+      ],
+      "influence_rate": 0.7458,
+      "verdict": "inconclusive",
+      "full_wins": 25,
+      "ablated_wins": 19,
+      "ties": 15
+    },
+    "temporal": {
+      "cases": 72,
+      "net_preference": 0.1528,
+      "ci95": [
+        -0.0694,
+        0.375
+      ],
+      "influence_rate": 0.9306,
+      "verdict": "inconclusive",
+      "full_wins": 39,
+      "ablated_wins": 28,
+      "ties": 5
+    },
+    "relational": {
+      "cases": 74,
+      "net_preference": 0.3378,
+      "ci95": [
+        0.1351,
+        0.527
+      ],
+      "influence_rate": 0.9054,
+      "verdict": "contributes",
+      "full_wins": 46,
+      "ablated_wins": 21,
+      "ties": 7
+    },
+    "adaptive": {
+      "cases": 59,
+      "net_preference": 0.5932,
+      "ci95": [
+        0.3898,
+        0.7797
+      ],
+      "influence_rate": 0.9322,
+      "verdict": "contributes",
+      "full_wins": 45,
+      "ablated_wins": 10,
+      "ties": 4
+    },
+    "predictive": {
+      "cases": 61,
+      "net_preference": 0.0984,
+      "ci95": [
+        -0.1148,
+        0.3279
+      ],
+      "influence_rate": 0.7869,
+      "verdict": "inconclusive",
+      "full_wins": 27,
+      "ablated_wins": 21,
+      "ties": 13
+    },
+    "control_identical_input": {
+      "cases": 120,
+      "net_preference": 0.0667,
+      "ci95": [
+        -0.1,
+        0.2167
+      ],
+      "influence_rate": 0.75,
+      "verdict": "inconclusive",
+      "full_wins": 49,
+      "ablated_wins": 41,
+      "ties": 30
+    }
+  },
+  "not_measured": {
+    "sentiment": "Never runs on workspace surfaces (founder decision 2026-12-13); every chat surface is a workspace surface, so there is nothing to ablate."
+  },
+  "spend": {
+    "calls": 1590,
+    "usd_estimate": 11.4095,
+    "per_model": {
+      "gpt-4o-mini": {
+        "calls": 610,
+        "input_tokens": 236625,
+        "output_tokens": 110975
+      },
+      "gpt-5.5": {
+        "calls": 980,
+        "input_tokens": 852638,
+        "output_tokens": 176106
+      }
+    }
+  },
+  "stopped_early": null,
+  "complete": true,
+  "gateClosure": false,
+  "synthetic": true
+}

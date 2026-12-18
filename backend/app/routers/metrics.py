@@ -555,10 +555,10 @@ def runs(
             continue
         day = str(created_at)[:10]
         buckets.setdefault(day, {"completed": 0, "failed": 0, "pending": 0})
-        status = row.get("status")
-        if status == "completed":
+        run_status = row.get("status")
+        if run_status == "completed":
             buckets[day]["completed"] += 1
-        elif status == "failed":
+        elif run_status == "failed":
             buckets[day]["failed"] += 1
         else:
             buckets[day]["pending"] += 1

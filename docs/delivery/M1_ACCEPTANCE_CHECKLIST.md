@@ -142,6 +142,20 @@ Mandatory for M1. None of these is deferred to M2 or M3.
   - Engineering evidence: [execution-feedback contamination safeguard recovered from historical #632](branch-consolidation-20261216/README.md#2026-12-17--nexus-execution-feedback-contamination-safeguard-recovered). This restores strict-boolean neutral execution telemetry, not verified business learning or DG certification. Hosted full gate and other original conditions remain open.
 - [ ] Code-health gate
 
+### Gate 4 assessment against the original conditions — 2026-12-18 (Claude Nexus)
+
+**All three Gate 4 items stay unchecked: NOT MET.** Assessed on `development` `0983acf2d` (tree `268b60278`) against `GRAVITRE_MASTER_PLAN.md` lines 38–54 and the engineering detail it links. This is an engineering assessment for the independent reviewer, not an attestation.
+
+| Gate | What this tree shows | Why it is not met |
+|---|---|---|
+| NEXUS-LEARN-001 capability audit | The coverage manifest, its validator and test are now on this branch (recovered unchanged from the Nexus archive) and agree with the live registries: 117 capabilities, 0 structural errors. One deterministic plan-ranking ablation reproduces (top-1 0.65 with the ledger, 0.375 without; negative control unchanged) | Every one of the 117 entries is BLOCKED: 107 unverified, 6 partial, 2 dormant, 2 gated. 49 entries name sources that have changed since the audit. The manifest has no owner, version, permission, tenant-boundary or cost/latency fields and no PASS/FAIL/NA result. Ablation of the seven router intelligences and the catalog models needs a paid model judge (owner authorization) |
+| NEXUS-DG-001 Decision Genome | The chain test passes on disposable PostgreSQL (`tests/db/test_nexus_decision_genome_chain_pg.py`), the learning spine and contamination suites pass (Nexus PG 37, services 205, `tests/ml` 264 passed / 4 skipped for two optional packages) | The chain uses a fixture provider and synthetic improvement. Adapter and learner semantics are declared for 25 and 3 of 117. No canary, promotion or rollback test for Play learning; no preregistered calibration, latency or cost thresholds; no model-only versus Nexus versus Genome comparison (paid calls). Adversarial cases missing: drift, deletion, consent revoked after a candidate exists. The catalog trainer (`app/ml/advanced_training.py`) reads outcome rows with no verified-receipt filter, which conflicts with "do not learn from unverified success"; it is consent-gated only |
+| Code health | Web: type check clean, lint 0 errors (204 warnings), 3,110 tests passed / 5 skipped, guard scripts pass. Backend: 295 guard tests pass; confidence-honesty ratchet at 0; general inventory passed hosted on this SHA. New ratchet `tests/lint/test_no_undefined_names.py` | No code-health register exists. No backend lint or type check runs in any workflow and the repository pins no linter. No paired performance baselines. Duplicate planners listed in the spine audit are not adjudicated; compatibility paths have no owner or sunset. Three functions still have no caller |
+
+Defects found by this assessment (recorded in the consolidation ledger): one fixed with a test (`/metrics/runs` crashed instead of refusing a request with no organization); three left for an owner decision because the fix changes a held capability or needs a product choice (`generative_agent_coordinator` undefined `org_id`; connector update's PHI flag path reads `client` before it is assigned; Google Analytics OAuth callback calls an undefined helper).
+
+Hosted registered journey evidence is on `1adc1338d`, not on this exact tree; later commits change tests, documents and the one metrics fix.
+
 ## Certification
 - [ ] Gates 1–4 pass on one pinned commit and tree.
 - [ ] Independent reviewer sign-off.
