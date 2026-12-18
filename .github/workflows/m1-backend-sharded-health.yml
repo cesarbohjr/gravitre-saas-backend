@@ -101,6 +101,27 @@ jobs:
     uses: ./.github/workflows/msp-owner-create-qualification.yml
   provider-sandbox:
     uses: ./.github/workflows/m1-provider-sandbox-readonly.yml
+    # Only the dedicated sandbox inputs may cross the reusable workflow boundary.
+    secrets:
+      SANDBOX_CONFLUENCE_TOKEN: ${{ secrets.SANDBOX_CONFLUENCE_TOKEN }}
+      SANDBOX_CONFLUENCE_CLOUD_ID: ${{ secrets.SANDBOX_CONFLUENCE_CLOUD_ID }}
+      SANDBOX_CONFLUENCE_LIVE_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_LIVE_PAGE_ID }}
+      SANDBOX_CONFLUENCE_ARCHIVED_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_ARCHIVED_PAGE_ID }}
+      SANDBOX_CONFLUENCE_TRASHED_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_TRASHED_PAGE_ID }}
+      SANDBOX_CONFLUENCE_PURGED_PAGE_ID: ${{ secrets.SANDBOX_CONFLUENCE_PURGED_PAGE_ID }}
+      SANDBOX_HUBSPOT_TOKEN: ${{ secrets.SANDBOX_HUBSPOT_TOKEN }}
+      SANDBOX_HUBSPOT_LIVE_NOTE_ID: ${{ secrets.SANDBOX_HUBSPOT_LIVE_NOTE_ID }}
+      SANDBOX_HUBSPOT_ARCHIVED_NOTE_ID: ${{ secrets.SANDBOX_HUBSPOT_ARCHIVED_NOTE_ID }}
+      SANDBOX_HUBSPOT_DELETED_NOTE_ID: ${{ secrets.SANDBOX_HUBSPOT_DELETED_NOTE_ID }}
+      SANDBOX_ZENDESK_SUBDOMAIN: ${{ secrets.SANDBOX_ZENDESK_SUBDOMAIN }}
+      SANDBOX_ZENDESK_EMAIL: ${{ secrets.SANDBOX_ZENDESK_EMAIL }}
+      SANDBOX_ZENDESK_API_TOKEN: ${{ secrets.SANDBOX_ZENDESK_API_TOKEN }}
+      SANDBOX_ZENDESK_LIVE_TICKET_ID: ${{ secrets.SANDBOX_ZENDESK_LIVE_TICKET_ID }}
+      SANDBOX_ZENDESK_SOFT_DELETED_TICKET_ID: ${{ secrets.SANDBOX_ZENDESK_SOFT_DELETED_TICKET_ID }}
+      SANDBOX_NOTION_TOKEN: ${{ secrets.SANDBOX_NOTION_TOKEN }}
+      SANDBOX_NOTION_LIVE_PAGE_ID: ${{ secrets.SANDBOX_NOTION_LIVE_PAGE_ID }}
+      SANDBOX_NOTION_TRASHED_PAGE_ID: ${{ secrets.SANDBOX_NOTION_TRASHED_PAGE_ID }}
+      SANDBOX_NOTION_DELETED_PAGE_ID: ${{ secrets.SANDBOX_NOTION_DELETED_PAGE_ID }}
   complete-inventory:
     needs: [backend, msp-stack, provider-sandbox]
     if: ${{ !cancelled() }}

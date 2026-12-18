@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import threading
 from uuid import UUID
@@ -277,6 +278,25 @@ def summarize(scenario, raw, rows):
     return dict(checks=checks, source_digests=sources, all_stages=all(checks.values()))
 
 
+def pinned_sources(candidate, tree):
+    """Bind both observations to the immutable backend blobs, even on replay."""
+    if not all(isinstance(v, str) and re.fullmatch(r"[a-f0-9]{40}", v)
+               for v in (candidate, tree)):
+        raise ValueError("invalid source pin")
+    repo = Path(__file__).resolve().parents[3]
+
+    def git(*args):
+        return subprocess.check_output(["git", "--no-replace-objects", *args],
+                                       cwd=repo, stderr=subprocess.DEVNULL)
+
+    if git("cat-file", "-t", candidate).strip() != b"commit" or (
+        git("rev-parse", candidate + "^{tree}").strip() != tree.encode("ascii")
+    ):
+        raise ValueError("candidate and tree disagree")
+    return {path: hashlib.sha256(git("cat-file", "blob", f"{tree}:backend/{path}")).hexdigest()
+            for path in {path for path, _ in SITES.values()}}
+
+
 def compare(root, pair, candidate, tree):
     required = set(SITES)
     reports = {}
@@ -297,10 +317,11 @@ def compare(root, pair, candidate, tree):
                 raise ValueError("invalid path proof")
             reports[scenario] = report
         left, right = reports["s1-clean"], reports["s2-dated"]
+        expected = pinned_sources(candidate, tree)
         stage_ok = {k: left["checks"][k] is True and right["checks"][k] is True
-                    and left["source_digests"].get(k) == right["source_digests"].get(k)
+                    and left["source_digests"].get(k) == right["source_digests"].get(k) == expected[SITES[k][0]]
                     for k in SITES}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError):
         pass
     same_run = all(pair.get(k) is True for k in ("registered_journeys_same_pin",
         "dated_unattended_nonconnector_autonomy_same_pin", "actions_run_exact",

@@ -16,6 +16,27 @@ class CarrierTests(unittest.TestCase):
         return {**dict.fromkeys(sandbox.REQUIRED, "fixture"), "SANDBOX_ZENDESK_SUBDOMAIN": "demo-sandbox",
                 "APP_ENV": "test"}
 
+    def test_only_registered_inputs_cross_the_workflow_boundary(self):
+        # The hosted preflight runs before dependencies, including PyYAML.
+        workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+        caller = (workflows / "m1-backend-sharded-health.yml").read_text()
+        carrier = (workflows / "m1-provider-sandbox-readonly.yml").read_text()
+        call = caller.split("  provider-sandbox:\n", 1)[1].split("  complete-inventory:", 1)[0]
+        self.assertIn("uses: ./.github/workflows/m1-provider-sandbox-readonly.yml", call)
+        self.assertNotIn("secrets: inherit", call)
+        forwarded = call.split("    secrets:\n", 1)[1].splitlines()
+        declared = carrier.split("    secrets:\n", 1)[1].split("permissions:", 1)[0].splitlines()
+        self.assertCountEqual(forwarded, [
+            "      " + key + ": ${{ secrets." + key + " }}" for key in sandbox.REQUIRED])
+        self.assertCountEqual(declared, [
+            "      " + key + ": {required: false}" for key in sandbox.REQUIRED])
+        self.assertIn("environment: p27-provider-sandbox", carrier)
+        # Credentials may only come from secrets, never Actions variables.
+        for key in sandbox.REQUIRED:
+            self.assertEqual(carrier.count("          " + key + ": ${{ secrets." + key), 2)
+            if key.endswith(("_TOKEN", "_EMAIL")):
+                self.assertNotIn("vars." + key, carrier)
+
     def test_all_record_states_required(self):
         env=self.env()
         self.assertEqual(sandbox.preflight(env), ([],[]))

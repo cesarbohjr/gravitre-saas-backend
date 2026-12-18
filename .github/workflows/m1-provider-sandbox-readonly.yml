@@ -1,6 +1,28 @@
 name: M1 dedicated provider sandbox read-only evidence
 on:
   workflow_call:
+    # Environment secrets take precedence. Keep these optional so that
+    # environment-only installations reach the same all-input preflight.
+    secrets:
+      SANDBOX_CONFLUENCE_TOKEN: {required: false}
+      SANDBOX_CONFLUENCE_CLOUD_ID: {required: false}
+      SANDBOX_CONFLUENCE_LIVE_PAGE_ID: {required: false}
+      SANDBOX_CONFLUENCE_ARCHIVED_PAGE_ID: {required: false}
+      SANDBOX_CONFLUENCE_TRASHED_PAGE_ID: {required: false}
+      SANDBOX_CONFLUENCE_PURGED_PAGE_ID: {required: false}
+      SANDBOX_HUBSPOT_TOKEN: {required: false}
+      SANDBOX_HUBSPOT_LIVE_NOTE_ID: {required: false}
+      SANDBOX_HUBSPOT_ARCHIVED_NOTE_ID: {required: false}
+      SANDBOX_HUBSPOT_DELETED_NOTE_ID: {required: false}
+      SANDBOX_ZENDESK_SUBDOMAIN: {required: false}
+      SANDBOX_ZENDESK_EMAIL: {required: false}
+      SANDBOX_ZENDESK_API_TOKEN: {required: false}
+      SANDBOX_ZENDESK_LIVE_TICKET_ID: {required: false}
+      SANDBOX_ZENDESK_SOFT_DELETED_TICKET_ID: {required: false}
+      SANDBOX_NOTION_TOKEN: {required: false}
+      SANDBOX_NOTION_LIVE_PAGE_ID: {required: false}
+      SANDBOX_NOTION_TRASHED_PAGE_ID: {required: false}
+      SANDBOX_NOTION_DELETED_PAGE_ID: {required: false}
 permissions:
   contents: read
 concurrency:

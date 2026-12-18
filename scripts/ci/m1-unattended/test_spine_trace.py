@@ -13,7 +13,6 @@ import spine_trace as trace
 
 ORG, OBJ, RUN, APPROVAL = [str(UUID(int=i)) for i in range(1, 5)]
 DIGEST = hashlib.sha256(b"same code file").hexdigest()
-PIN, TREE = "a"*40, "b"*40
 
 
 def rows(vendor):
@@ -147,6 +146,11 @@ class SpineTraceTests(unittest.TestCase):
             self.assertNotIn("never-log-this","".join(x.read_text() for x in private.glob("trace-*.jsonl")))
 
     def test_compare_same_pin_exact_digest_and_fail_closed(self):
+        repo = Path(__file__).resolve().parents[3]
+        pin, tree = subprocess.check_output(
+            ["git", "log", "-1", "--format=%H %T"], cwd=repo, text=True).split()
+        sources = {stage: hashlib.sha256((repo / "backend" / path).read_bytes()).hexdigest()
+                   for stage, (path, _) in trace.SITES.items()}
         pair=dict.fromkeys(("registered_journeys_same_pin", "dated_unattended_nonconnector_autonomy_same_pin",
                              "actions_run_exact", "distinct_disposable_stacks", "dated_disposable_stack_proof"), True)
         with tempfile.TemporaryDirectory() as root:
@@ -154,17 +158,40 @@ class SpineTraceTests(unittest.TestCase):
                                            ("m1-unattended-update-dated","s2-dated","hubspot")):
                 d=Path(root)/name; d.mkdir()
                 result=trace.summarize(scenario,raw(vendor),rows(vendor))
-                result.update(schema=1,scenario=scenario,candidate=PIN,tree=TREE)
+                result.update(schema=1,scenario=scenario,candidate=pin,tree=tree,source_digests=sources.copy())
                 (d/"spine-proof.json").write_text(json.dumps(result))
-            good=trace.compare(root,pair,PIN,TREE)
+            good=trace.compare(root,pair,pin,tree)
             self.assertTrue(good["shared_runtime_path_observed"])
             self.assertFalse(good["auto3_certified"])
             self.assertFalse(good["same_engine_certified"])
-            self.assertFalse(trace.compare(root,{**pair,"distinct_disposable_stacks":False},PIN,TREE)["shared_runtime_path_observed"])
-            self.assertFalse(trace.compare(root,pair,PIN,"c"*40)["shared_runtime_path_observed"])
+            self.assertFalse(trace.compare(root,{**pair,"distinct_disposable_stacks":False},pin,tree)["shared_runtime_path_observed"])
+            self.assertFalse(trace.compare(root,pair,pin,"c"*40)["shared_runtime_path_observed"])
+            # Both reports can agree and still belong to the wrong source.
+            paths = list(Path(root).glob("*/spine-proof.json"))
+            for path in paths:
+                other = json.loads(path.read_text())
+                other["source_digests"]["plan"] = sources["write_invoke"]
+                path.write_text(json.dumps(other))
+            bad = trace.compare(root, pair, pin, tree)
+            self.assertFalse(bad["shared_runtime_path_observed"])
+            self.assertFalse(bad["shared_source_stage_checks"]["plan"])
+            self.assertTrue(bad["shared_source_stage_checks"]["strategy"])
+            for path in paths:
+                other = json.loads(path.read_text())
+                other["source_digests"] = sources
+                path.write_text(json.dumps(other))
             result["source_digests"]["write_invoke"]="f"*64
             (d/"spine-proof.json").write_text(json.dumps(result))
-            self.assertFalse(trace.compare(root,pair,PIN,TREE)["shared_runtime_path_observed"])
+            self.assertFalse(trace.compare(root,pair,pin,tree)["shared_runtime_path_observed"])
+
+
+    def test_invalid_or_unavailable_source_pin(self):
+        for pin, tree in [("HEAD", "b"*40), ("0"*40, "b"*40)]:
+            with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                trace.pinned_sources(pin, tree)
+        pin = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        with self.assertRaises(ValueError):
+            trace.pinned_sources(pin, "0"*40)
 
 
 if __name__ == "__main__":
