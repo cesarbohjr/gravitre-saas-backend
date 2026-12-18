@@ -74,3 +74,28 @@ def test_scrub_removes_only_dropped_sentences() -> None:
 
 def test_settings_default_off() -> None:
     assert Settings.model_fields["voice_goal_claim_gate_v1"].default is False
+
+
+@pytest.mark.parametrize("claim", [
+    "It isn't close, you hit your SLA goal.",
+    "You haven't met quota, but we reached our target.",
+    "Your team beat its target, but I didn't expect it.",
+])
+def test_other_clause_negation_does_not_release_goal_claim(claim: str) -> None:
+    from app.services.pipecat_voice.voice_goal_claim_gate import without_goal_claims
+
+    gate = GoalClaimGate()
+    for fragment in (claim[:10], claim[10:]):
+        assert gate.feed(fragment) == ""
+    assert gate.flush() == ""
+    assert gate.scrub(claim) == ""
+    assert without_goal_claims(claim + " I'll check the record.") == "I'll check the record."
+
+
+@pytest.mark.parametrize("text", [
+    "You haven't met quota, but you might reach your target.",
+    "You didn't say you hit your target.",
+    "If it's late, you hit your target only with an extension.",
+])
+def test_qualified_goal_language_is_preserved(text: str) -> None:
+    assert not is_unsupported_goal_claim(text)

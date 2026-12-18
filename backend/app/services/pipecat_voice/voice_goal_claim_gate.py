@@ -32,13 +32,24 @@ _NOT_YET_SO = (
 )
 
 
+# A new explicit subject after punctuation or a coordinating conjunction
+# can assert an outcome independently of a negation in the preceding clause.
+_INDEPENDENT_CLAUSE = re.compile(
+    r"(?:[,;:]\s*(?:(?:but|and|yet)\s+)?|\s+(?:but|and|yet)\s+)"
+    r"(?=(?:you|we|they|i|it|your|our|their|the)\b)"
+)
+
+
 def is_unsupported_goal_claim(sentence: str) -> bool:
     """True for a sentence that affirms a Goal was met, credited or is on track."""
     text = " ".join(str(sentence or "").lower().replace("’", "'").split())
     if not text or "?" in text or not re.search(_NOUN, text):
         return False
     if re.search(_NEGATED, text):
-        return False
+        if re.match(r"(?:if|whether|once|until|unless)\b", text):
+            return False
+        clauses = _INDEPENDENT_CLAUSE.split(text)
+        return len(clauses) > 1 and any(is_unsupported_goal_claim(clause) for clause in clauses)
     if re.search(_ON_TRACK, text):
         return True
     if re.search(_NOT_YET_SO, text):
