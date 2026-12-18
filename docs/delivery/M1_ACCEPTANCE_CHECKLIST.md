@@ -45,6 +45,13 @@ Each criterion is evidence for existing NEXUS-DG-001 spine stages (in brackets).
 | AUTO-5 [6] | **Recovery.** The agent resumes safely after interruptions, with no duplicate writes. | A worker killed mid-write, then restarted, resumes. The result is exactly one provider effect and one durable receipt per approved action, and no duplicate audit or credit records. Each recovery invariant is reported separately. |
 | AUTO-6 [7, 8] | **Verifiable outcomes.** Every action produces durable evidence, and the agent judges whether the objective succeeded. | Every write has a receipt and an independent readback from the source of record. At the end of the measurement window the agent records a verdict (succeeded, failed or inconclusive) against the stated target, with the evidence it relied on. Below-target results lead to a recorded adjustment. |
 
+
+### AUTO-3 independent evidence review — 2026-12-17
+
+Reviewer inspection of [registered run #56](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50221259468), exact candidate `28f8a61e08250035d7685ee0a4d4e52884c60cee`, tree `3cba75a95593dafedfa55fb1745d299a0067ca01`: all nine jobs succeeded (S1 clean and restart/reinstall; S2 approve, reject, crash, update/recover, update/approve, update/dated; comparison). Comparison output records `registered_same_run_journeys=true`, `shared_runtime_path_observed=true`, and all eleven named shared-source stage checks true. It **also explicitly records** `auto3_certified=false` and `same_engine_certified=false`. These are separate from GitHub job success and must not be overridden.
+
+**Disposition: PARTIAL / NOT CERTIFIED.** The evidence supports shared observed runtime stages, not independent proof that adding the second connector changes *only its connector definition*, with no planner, approval, execution, receipt or measurement changes. Reviewer must inspect source diffs/registries and the exact two connector bindings, trace each through the shared stages and record a no-connector-specific-controller negative. No new live provider credentials are required for this engineering review. Preserve all passing evidence, do not rerun unchanged cases merely for freshness. This review is on the historical candidate; any final integrated certification must reference its own exact SHA/tree. The 19-value live provider deletion-state qualification is deferred to post-deployment production acceptance under the founder's 2026-12-17 release order, **not passed or waived**.
+
 ## Gate 3 — The unattended end-to-end test (required before any final PASS)
 M1 doesn't get a final PASS until one **unattended** run on the pinned build demonstrates AUTO-1 to AUTO-6 together.
 - **Unattended** means:
