@@ -160,3 +160,5 @@ NEXUS-LEARN-001: learned source reliability changed fresh retrieval order; the w
 NEXUS-LEARN-001: the warm retrieval regression now exercises the consent-update handler. A query begun after revocation uses the fixed reliability weight; its result can be cached. [Engineering evidence](branch-consolidation-20261216/README.md#retrieval-cache-after-ranker-consent-revocation).
 
 NEXUS-LEARN-001: disposable signed HTTP revocation, SQL readback and Redis-backed warm retrieval passed. Approved/revoked retrieval p95 was 8.991/1.890 ms locally with fixture artifact bytes. [Loopback evidence](branch-consolidation-20261216/README.md#authenticated-ranker-revocation-and-warm-cache-latency).
+
+NEXUS-LEARN-001: disposable HTTP artifact transfer remained on the approved warm retrieval path; revoked requests performed zero transfers. [Transfer sensitivity and cache prerequisite](branch-consolidation-20261216/README.md#ranker-artifact-transfer-on-warm-retrievals).

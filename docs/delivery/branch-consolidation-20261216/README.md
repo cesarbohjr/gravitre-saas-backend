@@ -1078,3 +1078,18 @@ NOT INTEGRATED, by decision or rule: nine Voice-owner behaviour items (CH-40 to 
 NOT REVIEWED: 69 end-to-end harness files and 27 workflow bodies (bucketed by name only); web changes checked by symbol presence, no web tests run (CH-52).
 
 Status: TESTED locally. No Voice gate is claimed; physical and live Voice sessions were not run. M1 NOT CERTIFIED.
+
+#### Ranker artifact transfer on warm retrievals
+
+Nexus / Core / Integration, M1 Gate 4, NEXUS-LEARN-001. Tested product `e5188203d266b5a0029240104fbf507da263a439`, tree `61fdee263bdbcf877599a281e7122a10a1b48276`. Extended the opt-in signed HTTP/SQL/Redis probe to deliver the fixed 1,281-byte synthetic ranker over a real loopback HTTP connection with a fresh async HTTP client per transfer. The substituted artifact transport targets only the loopback fixture. Production private object storage, TLS, and hosted latency were not exercised.
+
+| Injected artifact delay | Consent | Samples | p50 ms | p95 ms | p99 ms |
+|---|---|---:|---:|---:|---:|
+| 0 ms | Approved | 100 | 14.540 | 18.952 | 25.027 |
+| 0 ms | Revoked | 100 | 1.711 | 2.355 | 3.240 |
+| 25 ms | Approved | 100 | 42.298 | 49.688 | 54.993 |
+| 25 ms | Revoked | 100 | 1.699 | 2.900 | 6.088 |
+
+Both arms passed (2 pytest cases, zero failed or skipped; Starlette and pytest-asyncio deprecations). Same registered admin route, independent PostgreSQL readback, Redis final-result hits and B/A/C → A/B/C order assertions as the preceding probe. Each arm excluded one cold retrieval and five warm-ups. Each made 106 artifact requests while approved, zero after revocation. Sequential service-call timings include registry access, loopback artifact fetch and deserialization. The 25-ms delay is experimental, not an estimate of remote store latency. Reproduce using the preceding probe's binary settings and pytest command.
+
+Cache design finding: registry.py computes current_version + 1, uploads to a deterministic model/version path with x-allow-overwrite=1, then records the version. A model/version cache key by itself cannot establish byte identity across concurrent writes or replacements. No runtime cache was introduced. Next Core/Nexus dependency: establish an immutable or content-verified artifact identity at upload/publication before reusing a parsed weight. Retain per-request tenant consent, deployment lookup and federated artifact permission; test replacement, rollback and revocation before qualifying latency improvements. Independent relevance, hosted performance, four deferred provider cases and M1 certification remain open. Changed paths: opt-in probe, this ledger, M1_ACCEPTANCE_CHECKLIST.md and m1-gap-ledger.md.

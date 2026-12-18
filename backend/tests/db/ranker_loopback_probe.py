@@ -12,8 +12,9 @@ from unittest.mock import patch, AsyncMock
 import httpx
 import jwt
 import redis
+import pytest
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from postgrest import SyncPostgrestClient
 from app.config import get_settings
 from app.routers.ml_admin import router
@@ -32,7 +33,8 @@ def port():
         return s.getsockname()[1]
 
 
-def test_loopback(mock_settings, tmp_path):
+@pytest.mark.parametrize("artifact_delay_ms", [0, 25])
+def test_loopback(mock_settings, tmp_path, artifact_delay_ms):
     org, admin, member = [str(uuid4()) for _ in range(3)]
     schema = f"""
     CREATE ROLE fixture_api LOGIN NOINHERIT; CREATE ROLE anon; CREATE ROLE service_role;
@@ -97,8 +99,25 @@ def test_loopback(mock_settings, tmp_path):
         stack.enter_context(patch("app.services.rag_service.fetch_source_reliability_scores",AsyncMock(return_value={"A":0.,"B":1.,"C":.5})))
         model=RetrievalRanker()
         asyncio.run(model.train([{"source_reliability_score":float(i%2),"outcome_helpful":bool(i%2)} for i in range(120)]))
-        download=stack.enter_context(patch.object(registry,"_download_artifact",AsyncMock(return_value=model.save())))
-        apiport=port()
+        artifact = model.save()
+        apiport = port()
+
+        @app.get("/fixture-artifact")
+        async def fixture_artifact():
+            if artifact_delay_ms:
+                await asyncio.sleep(artifact_delay_ms / 1000)
+            return Response(artifact, media_type="application/octet-stream")
+
+        async def fetch_fixture(url, *, model_id, version):
+            assert (url, model_id, version) == ("fixture-local", "local", 1)
+            async with httpx.AsyncClient(trust_env=False) as client:
+                response = await client.get(f"http://127.0.0.1:{apiport}/fixture-artifact")
+                response.raise_for_status()
+                return response.content
+
+        download = stack.enter_context(patch.object(
+            registry, "_download_artifact", AsyncMock(side_effect=fetch_fixture)
+        ))
         server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=apiport,log_level="error",access_log=False))
         thread=Thread(target=server.run,daemon=True)
         thread.start()
@@ -129,7 +148,7 @@ def test_loopback(mock_settings, tmp_path):
                 assert bool(metrics.get("cache_hit")) == (i>0)
                 if i>=6: samples.append(elapsed)
             samples.sort()
-            print("BENCH",state,[round(samples[idx],3) for idx in (49,94,98)],"ms")
+            print("BENCH",state,"artifact_delay_ms",artifact_delay_ms,"artifact_bytes",len(artifact),[round(samples[idx],3) for idx in (49,94,98)],"ms")
         asyncio.run(measure("approved","BAC"))
         assert download.await_count==106
         assert len(raw.keys("gie:retrieval:*"))==1
