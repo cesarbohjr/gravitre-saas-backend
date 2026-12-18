@@ -38,7 +38,7 @@ pytestmark = requires_pg
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("decision", [
-    "approve", "approve_write", "reject", "forbidden_approver", "foreign_tenant",
+    "approve", "approve_write", "unsealed_sources", "reject", "forbidden_approver", "foreign_tenant",
     "cancel_before_dispatch", "cancel_write_before_dispatch",
     "revoke_before_dispatch", "cancel_during_finalize",
     "terminal_persistence_failure", "settlement_readback_failure", "settlement_readback_error",
@@ -79,7 +79,7 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     definition = compiled.workflow_definition
     revoked_before_dispatch = decision == "revoke_before_dispatch"
     cancel_write_before_dispatch = decision == "cancel_write_before_dispatch"
-    approve_write = decision == "approve_write"
+    approve_write = decision in {"approve_write", "unsealed_sources"}
     governed_write = revoked_before_dispatch or cancel_write_before_dispatch or approve_write
     if governed_write:
         # Persist the write in the saved Canvas version so the approval
@@ -94,6 +94,8 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
                 "portal_id": "99887",
             },
         }
+        if decision == "unsealed_sources":
+            config["param_sources"] = config.pop("params")
         definition = {**definition, "steps": [{**step, "config": config}]}
     settings = SimpleNamespace(
         disable_execute=False, disable_connectors=False,
@@ -352,13 +354,19 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
             data={"id": "1"} if approve_write else {"results": [{"id": "synthetic-contact-1"}]},
             connector_id="local-conn",
         )
+    invoke_errors = []
     if approve_write:
         # Inspect the actual call boundary as well as the downstream fixture transport.
         real_invoke = handlers.invoke_tool
 
         def observe_invoke(ctx, action, params):
             assert "play" not in params
-            return real_invoke(ctx, action, params)
+            from app.services.tool_types import ToolValidationError
+            try:
+                return real_invoke(ctx, action, params)
+            except ToolValidationError as exc:
+                invoke_errors.append(exc.code)
+                raise
 
         monkeypatch.setattr(handlers, "invoke_tool", observe_invoke)
     vendor = Mock(side_effect=observed_vendor)
@@ -542,6 +550,11 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     approved = await workflows.approve_run(
         UUID(run_id), workflows.ApproveRejectRequest(comment="approved in QA"),
         {"user_id": "44444444-4444-4444-8444-444444444444"}, ORG, "synthetic", settings)
+    if decision == "unsealed_sources":
+        assert approved["status"] == "failed"
+        assert invoke_errors == ["approval_scope_args_mismatch"]
+        assert vendor.call_count == receiver.writes == 0
+        return
     assert approved["status"] == terminal, pg.value(
         f"SELECT concat_ws(' | ', error_code, error_message, logs) FROM public.workflow_steps WHERE run_id='{run_id}'"
     )

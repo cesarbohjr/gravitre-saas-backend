@@ -128,9 +128,10 @@ class ConversationalConsensusService:
             and len(opinions) == len(expected)
             and all(isinstance(op, dict) and isinstance(op.get("agent_name"), str)
                     and op.get("confidence_source") == CONFIDENCE_SOURCE_MODEL
-                    and isinstance(op.get("position"), str) and op["position"].strip()
+                    and op.get("position") in options
                     and isinstance(op.get("reasoning"), str) and op["reasoning"].strip()
                     for op in opinions)
+            and session.final_recommendation in options
             and {op["agent_name"] for op in opinions} == expected
         )
         dissenting_votes = [
@@ -144,7 +145,8 @@ class ConversationalConsensusService:
             if (op["agent_name"], op["position"]) in dissenting_votes
         ]
         result = {
-            "consensus_recommendation": session.final_recommendation if verified_review else recommendation,
+            # The council selects a review option; neither option is a rewritten answer.
+            "consensus_recommendation": recommendation,
             **label_confidence(session.final_confidence if verified_review else None,
                                source=CONFIDENCE_SOURCE_MODEL, is_estimate=True),
             "independent_review_available": verified_review,

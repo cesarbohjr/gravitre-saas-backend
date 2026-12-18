@@ -73,6 +73,9 @@ class ConsensusEngine:
             parsed = json.loads(raw[start : end + 1]) if start >= 0 and end > start else {}
             if not isinstance(parsed, dict) or parsed.get("vote") not in ("support", "oppose", "revise"):
                 raise ValueError("Missing or invalid persona vote")
+            confidence = parsed.get("confidence")
+            if type(confidence) not in (float, int) or not 0 <= confidence <= 1:
+                raise ValueError("Invalid persona confidence")
         except Exception as exc:  # noqa: BLE001
             # A persona that silently votes "revise" looks like deliberation.
             # Say why, so a dead model call cannot masquerade as consensus.
@@ -84,7 +87,7 @@ class ConsensusEngine:
             )
             used_fallback = True
             parsed = {"vote": "revise", "summary": "Unable to parse stance."}
-        confidence = float(parsed.get("confidence") or 0.5)
+            confidence = 0.5
         return {
             "persona": persona_key,
             "vote": str(parsed.get("vote") or "revise"),

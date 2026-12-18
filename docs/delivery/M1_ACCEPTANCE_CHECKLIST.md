@@ -204,3 +204,5 @@ NEXUS-LEARN-001: verified local ranker weights can be reused after a fresh conse
 CH-63: terminal workflow redelivery verified in disposable PostgreSQL and the shared canvas write gate aligned at `02e33d5d`. Three targeted suites passed (39 tests). Other CH-63 items and M1 remain open. [Engineering evidence](branch-consolidation-20261216/README.md#ch-63-terminal-workflow-redelivery-and-canvas-write-authority).
 
 CH-63: canonical Play routing metadata is filtered from inherited Canvas write arguments. Approved static dispatch and cancellation verified on the disposable joined path; successful source-only dispatch remains unverified. [Engineering ledger](branch-consolidation-20261216/README.md#ch-63-inherited-play-metadata-at-canvas-invoke).
+
+Delegated engineering sign-off recorded for CH-72 and the reviewed mixed-clause Voice correction. CH-63 source-only writes without a resolved approval were verified to stop before dispatch. [Ledger evidence](branch-consolidation-20261216/README.md#ch-72-council-options-and-source-only-canvas-approval).

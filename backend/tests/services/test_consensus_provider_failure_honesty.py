@@ -18,7 +18,7 @@ async def test_only_completed_model_reviews_can_refine_the_primary_response(monk
     opinions=[{'agent_name':['Validator', 'Fact Checker'][i], 'position':'Primary result', 'reasoning':'Evidence checked', 'confidence_source':source} for i,source in enumerate(sources)]
     service._council=SimpleNamespace(start_council=AsyncMock(return_value=SimpleNamespace(
         debate_rounds=[{'round':1,'opinions':opinions}],dissenting_opinions=[],
-        final_recommendation='Reviewed result',final_confidence=1.0)))
+        final_recommendation='Primary result',final_confidence=1.0)))
     service._persist_deliberation=AsyncMock()
     monkeypatch.setattr('app.services.conversational_consensus_service.load_chat_dialogue_settings',AsyncMock(return_value={'consensus_enabled':True}))
     result=await service.refine_if_warranted('org-a','Analyze supplied evidence','Primary result',
@@ -28,7 +28,7 @@ async def test_only_completed_model_reviews_can_refine_the_primary_response(monk
     assert result['consensus_used'] is available
     assert '100%' not in result['response']
     if available:
-        assert 'Reviewed result' in result['response']
+        assert result['response'].startswith('Primary result')
         assert persisted['confidence_is_estimate'] is True
     else:
         assert result['response']=='Primary result'
@@ -64,7 +64,7 @@ async def test_high_stakes_debate_requires_both_reviews(council, source, verifie
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["verified", "fallback", "missing_name", "duplicate", "blank_reason",
-                                  "invalid_name", "empty_final_round"])
+                                  "invalid_name", "empty_final_round", "revise", "unknown_option", "invalid_synthesis", "bad_confidence"])
 async def test_high_stakes_intelligence_route(monkeypatch, case):
     from unittest.mock import MagicMock
     from app.services.intelligence_router import IntelligenceRouter
@@ -75,8 +75,13 @@ async def test_high_stakes_intelligence_route(monkeypatch, case):
     classification = {"intent": "question_answering", "complexity": "critical",
                       "classification_confidence": 0.4, "requires_action": False}
 
+    primary = "Primary evidence. " * 160
+
     async def council_session(**kwargs):
-        opinions = [{"agent_name": agent["name"], "position": "Original", "reasoning": "Checked evidence",
+        position = kwargs["options"][1 if case == "revise" else 0]
+        if case == "unknown_option":
+            position = "outside the ballot"
+        opinions = [{"agent_name": agent["name"], "position": position, "reasoning": "Checked evidence",
                      "confidence_source": CONFIDENCE_SOURCE_MODEL} for agent in kwargs["agents"]]
         if case == "fallback":
             opinions[-1]["confidence_source"] = "heuristic"
@@ -93,14 +98,17 @@ async def test_high_stakes_intelligence_route(monkeypatch, case):
             rounds.append({"round": 2, "opinions": []})
         rounds.append({"type": "synthesis"})
         return SimpleNamespace(debate_rounds=rounds, final_confidence=0.8,
-                               final_recommendation="Reviewed", dissenting_opinions=[None, {"agent_name": "Validator", "position": "Original",
+                               final_recommendation="invalid" if case == "invalid_synthesis" else position, dissenting_opinions=[None, {"agent_name": "Validator", "position": position,
                                                                             "concerns": ["unverified text"]}])
 
     monkeypatch.setattr(engine._chat_consensus._council, "start_council", council_session)
     monkeypatch.setattr(engine._chat_consensus, "_persist_deliberation", AsyncMock())
     monkeypatch.setattr(engine, "_persist_deliberation", AsyncMock())
-    monkeypatch.setattr(engine, "_get_agent_stance", AsyncMock(return_value={
-        "persona": "validator", "vote": "support", "confidence_source": CONFIDENCE_SOURCE_MODEL}))
+    from app.services.model_router import get_model_router
+    import json
+    response = SimpleNamespace(content=json.dumps({"vote": "support", "confidence":
+                               "high" if case == "bad_confidence" else 0.8}))
+    monkeypatch.setattr(type(get_model_router()), "complete", AsyncMock(return_value=response))
     monkeypatch.setattr("app.operators.consensus_engine.get_consensus_engine", lambda settings: engine)
     monkeypatch.setattr("app.services.intelligence_overview_policy.load_overview_policy",
                         lambda *args: {"adaptive": "balanced"})
@@ -119,14 +127,14 @@ async def test_high_stakes_intelligence_route(monkeypatch, case):
         (router._clarification, "should_clarify", {"should_clarify": False}),
         (router._context_assembler, "assemble", {}), (router._model_selector, "select", {}),
         (router, "_run_enrichments", {}), (router._guidance, "get_suggestions", []),
-        (router, "_route_to_knowledge_response", {"answer": "Original", "confidence": 0.4}),
+        (router, "_route_to_knowledge_response", {"answer": primary, "confidence": 0.4}),
     ]:
         monkeypatch.setattr(obj, name, AsyncMock(return_value=value))
 
     result = await router.route("org", "user", "Review the supplied evidence")
-    verified = case == "verified"
+    verified = case in {"verified", "revise"}
     assert result["consensus_used"] is verified
-    assert result["answer"] == ("Reviewed" if verified else "Original")
+    assert result["answer"] == primary
     assert ("vote_breakdown" in result) is verified
     assert ("consensus_mode" in result) is verified
     stored = engine._persist_deliberation.await_args.args[1]

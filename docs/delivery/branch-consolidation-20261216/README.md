@@ -1509,3 +1509,11 @@ Low notes, owner Voice, none blocking while the flag is off:
 - Now withheld although not a claim (safe side, but true statements are dropped): "We want to hit the quota and beat last year." (kept before this change), "You have not yet, as far as I can see, hit the goal.", "Neither team hit its target.", "Nobody hit the quota.".
 
 Status: mixed-clause Goal-claim fix REVIEWED. CH-72 findings 5 and 6 remain OPEN with Integration. Not run: hosted CI, full backend suite, live or physical Voice. M1 NOT CERTIFIED.
+
+### CH-72 council options and source-only Canvas approval
+
+Base `df5d33e4a6688359813c9aee0a02c6e1fa482680`, tree `5f078a35d96250eb06764c431d7a6ca759b79f56`. Core’s later review supersedes the interrupted sign-off draft. Core reviewed the corrected mixed-clause Voice gate and documented residual language limitations while default off. Integration Lead accepts that scoped Voice disposition and signs off on the CH-72 findings 5 and 6 corrections under founder-delegated authority. No separate Core re-review of these latest edits is claimed.
+
+The council selects a review option and supplies no rewritten answer. Preserve the entire primary answer, require both individual positions and final selection to match offered options, and refuse malformed numeric stance confidence. The high-stakes router tests exercise real stance decoding and a synthetic council session, including a primary longer than the ballot limit, a revision vote, out-of-ballot position, invalid synthesis, and nonnumeric confidence. Selected consensus suites: 22 passed, 55 deselected, one warning.
+
+CH-63: reproduced the source-only failure through the registered approval route, Canvas handler and real invoke_tool. The first specific error is approval_scope_args_mismatch. The persisted definition contains param_sources, which the fingerprint builder explicitly refuses to treat as reviewed provider arguments. Play metadata was absent at invoke. Pinned a negative control: zero vendor calls and zero loopback writes. Companion approved static case completed with one write. Disposable PostgreSQL: 2 passed, 11 deselected, one warning. A successful dynamic write requires separate approval of resolved arguments. Other CH-63 items, physical Voice, provider acceptance and M1 certification remain open.
