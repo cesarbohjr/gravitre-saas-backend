@@ -1435,14 +1435,15 @@ async def update_connector_route(
     if body.status is not None:
         payload["status"] = body.status
     if body.phi_capable is not None:
-        from app.services.hipaa_service import set_connector_phi_capable
-
-        set_connector_phi_capable(
-            client,
-            org_id=org_id,
-            connector_id=str(connector_id),
-            phi_capable=body.phi_capable,
-            actor_id=_user["user_id"],
+        # The PHI flag has one authority: the admin-only compliance route, which audits the change.
+        # A general connector update never sets it (and nothing else in the request is applied).
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "phi_flag_not_set_here",
+                "message": "The PHI flag is not changed by a connector update. "
+                           "An administrator sets it in compliance settings.",
+            },
         )
     if body.webhook_url is not None:
         payload["webhook_url"] = body.webhook_url

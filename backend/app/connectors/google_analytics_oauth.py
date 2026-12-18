@@ -8,7 +8,6 @@ from urllib.parse import urlencode
 import httpx
 
 from app.config import Settings
-from app.connectors.google_analytics import list_ga4_properties
 from app.connectors.google_oauth_common import (
     GOOGLE_AUTHORIZE_URL,
     google_oauth_configured,
@@ -16,7 +15,6 @@ from app.connectors.google_oauth_common import (
     google_oauth_redirect_uri,
 )
 from app.connectors.google_oauth_tokens import (
-    exchange_google_code,
     format_google_refresh_failure,
     GoogleOAuthRefreshError,
     refresh_google_token,
@@ -25,7 +23,6 @@ from app.connectors.hubspot_oauth import (
     _connector_environment,
     load_oauth_tokens,
     mark_connector_oauth_failure,
-    mark_connector_oauth_success,
     store_oauth_tokens,
     token_needs_refresh,
 )
@@ -207,82 +204,6 @@ def link_ga4_property(
         property_name=property_name,
         property_resource=resource,
     )
-
-
-def complete_google_analytics_oauth_connection(
-    client: Any,
-    org_id: str,
-    connector_id: str,
-    code: str,
-    settings: Settings,
-    *,
-    environment_name: str | None = None,
-    reconnect: bool = False,
-) -> bool:
-    """Complete OAuth. Returns True when exactly one GA4 property was auto-linked."""
-    env = environment_name or _connector_environment(client, org_id, connector_id)
-    client_id, client_secret = google_analytics_credentials(settings, env)
-    if not client_id or not client_secret:
-        raise ValueError("Google Analytics OAuth is not configured")
-
-    tokens = exchange_google_code(
-        code,
-        client_id=client_id,
-        client_secret=client_secret,
-        redirect_uri=google_analytics_redirect_uri(settings),
-    )
-    store_oauth_tokens(client, org_id, connector_id, tokens, settings)
-    mark_connector_oauth_success(
-        client,
-        org_id,
-        connector_id,
-        tokens,
-        environment_name=env,
-        reconnect=reconnect,
-    )
-    existing = (
-        client.table("connectors")
-        .select("config")
-        .eq("id", connector_id)
-        .eq("org_id", org_id)
-        .limit(1)
-        .execute()
-    )
-    config = safe_normalize_stored_dict((existing.data or [{}])[0], key="config")
-    config["oauth_provider"] = "google_analytics"
-    client.table("connectors").update({"config": config}).eq("id", connector_id).eq("org_id", org_id).execute()
-
-    access = str(tokens.get("access_token") or "")
-    if not access:
-        return False
-
-    properties = list_ga4_properties(access)
-    ga4_only = [p for p in properties if p.get("property_type") in {None, "PROPERTY_TYPE_ORDINARY", "PROPERTY_TYPE_UNSPECIFIED"}]
-    candidates = ga4_only or properties
-    if len(candidates) == 1:
-        prop = candidates[0]
-        link_ga4_property(
-            client,
-            org_id,
-            connector_id,
-            property_id=str(prop["property_id"]),
-            property_name=prop.get("display_name"),
-            property_resource=prop.get("property_resource"),
-        )
-        _ensure_marketing_workflow_after_ga4_connect(client, org_id, settings)
-        return True
-    _ensure_marketing_workflow_after_ga4_connect(client, org_id, settings)
-    return False
-
-
-def _ensure_marketing_workflow_after_ga4_connect(
-    client: Any,
-    org_id: str,
-    settings: Settings,
-) -> None:
-    from app.services.marketing_workflow_service import on_marketing_connectors_updated
-
-    on_marketing_connectors_updated(client, org_id, settings)
 
 
 def google_analytics_connection_auth_status(

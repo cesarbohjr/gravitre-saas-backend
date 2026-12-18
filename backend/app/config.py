@@ -921,6 +921,9 @@ class Settings(BaseSettings):
     # AI governance / safety (chokepoint-enforced in ModelRouter)
     # Global LLM killswitch — when true, all model_router completions are refused.
     disable_ai: bool = False
+    # Review-draft generation in GenerativeAgentCoordinator calls a model only when this is on.
+    # Off (default): the coordinator returns its review-ready outline and makes no model call.
+    generative_review_draft_model_enabled: bool = False
     # Optional Tavily API key for assistant search_web tool (STA-148) / research fallback.
     tavily_api_key: str = ""
     # Serper (google.serper.dev) — preferred low-COGS research primary when selected.

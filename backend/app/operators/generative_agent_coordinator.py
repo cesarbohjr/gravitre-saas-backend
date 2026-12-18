@@ -47,7 +47,7 @@ class GenerativeAgentCoordinator:
             f"{department or ''} {context.get('goal') or context.get('prompt') or task_type}"
         )
         goal = str(context.get("goal") or context.get("prompt") or normalized)
-        draft = await self._generate_review_draft(normalized, goal, department)
+        draft = await self._generate_review_draft(org_id, normalized, goal, department)
         return {
             "status": "ok",
             "task_type": normalized,
@@ -62,10 +62,14 @@ class GenerativeAgentCoordinator:
 
     async def _generate_review_draft(
         self,
+        org_id: str,
         task_type: str,
         goal: str,
         department: str | None,
     ) -> str:
+        outline = f"Review-ready {task_type.replace('_', ' ')} outline for: {goal[:500]}"
+        if getattr(self.settings, "generative_review_draft_model_enabled", False) is not True:
+            return outline  # no model call unless the owner has switched drafting on
         try:
             from app.services.model_router import ModelRouter, TaskType
 
@@ -92,7 +96,7 @@ class GenerativeAgentCoordinator:
                 org_id,
                 exc,
             )
-        return f"Review-ready {task_type.replace('_', ' ')} outline for: {goal[:500]}"
+        return outline
 
 
 _generative_agent_coordinator: GenerativeAgentCoordinator | None = None

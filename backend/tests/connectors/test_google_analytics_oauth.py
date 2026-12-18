@@ -122,9 +122,9 @@ class _Connectors:
 
 
 def _callback(monkeypatch, properties):
-    """Run the sign-in callback with the token endpoint and Google's property list stubbed."""
-    from app.connectors import google_analytics_oauth as ga
-    from app.connectors import google_oauth_tokens
+    """Run the registered Google sign-in completion for Analytics with Google's endpoints stubbed."""
+    from app.connectors import google_analytics, google_oauth_tokens
+    from app.connectors import google_vendor_oauth as vendor_oauth
 
     exchanged: list[dict] = []
     stored: list[dict] = []
@@ -134,16 +134,16 @@ def _callback(monkeypatch, properties):
         return {"access_token": "access-1", "refresh_token": "refresh-1", "expires_in": 3600}
 
     monkeypatch.setattr(google_oauth_tokens, "token_request", token_request)
-    monkeypatch.setattr(ga, "store_oauth_tokens", lambda _c, org, connector, tokens, _s: stored.append(
+    monkeypatch.setattr(vendor_oauth, "store_oauth_tokens", lambda _c, org, connector, tokens, _s: stored.append(
         {"org": org, "connector": connector, "tokens": tokens}))
-    monkeypatch.setattr(ga, "mark_connector_oauth_success", lambda *_a, **_k: None)
-    monkeypatch.setattr(ga, "list_ga4_properties", lambda access: properties if access == "access-1" else [])
-    monkeypatch.setattr(ga, "_ensure_marketing_workflow_after_ga4_connect", lambda *_a, **_k: None)
+    monkeypatch.setattr(vendor_oauth, "mark_connector_oauth_success", lambda *_a, **_k: None)
+    monkeypatch.setattr(google_analytics, "list_ga4_properties",
+                        lambda access: properties if access == "access-1" else [])
     client = _Connectors()
     settings = SimpleNamespace(google_analytics_client_id="cid", google_analytics_client_secret="sec",
                                api_public_url="https://api.example.com", public_app_url="")
-    linked = ga.complete_google_analytics_oauth_connection(
-        client, "org-1", "conn-1", "auth-code", settings, environment_name="production")
+    linked = vendor_oauth.complete_google_vendor_oauth_connection(
+        client, "org-1", "conn-1", "google_analytics", "auth-code", settings, environment_name="production")
     return linked, exchanged, stored, client
 
 
@@ -160,6 +160,7 @@ def test_sign_in_callback_exchanges_the_code_and_links_the_only_property(monkeyp
     assert linked is True
     assert client.config["oauth_provider"] == "google_analytics"
     assert client.config["property_id"] == "123"
+    assert client.config["property_resource"] == "properties/123"
     assert client.updates[-1]["status"] == "connected"
 
 
@@ -177,12 +178,19 @@ def test_sign_in_callback_with_several_properties_stores_tokens_and_links_none(m
 def test_sign_in_callback_without_oauth_credentials_is_refused_before_any_exchange(monkeypatch):
     import pytest
 
-    from app.connectors import google_analytics_oauth as ga
     from app.connectors import google_oauth_tokens
+    from app.connectors import google_vendor_oauth as vendor_oauth
 
     monkeypatch.setattr(google_oauth_tokens, "token_request",
                         lambda **_k: pytest.fail("no exchange without credentials"))
-    monkeypatch.setattr(ga, "google_analytics_credentials", lambda *_a, **_k: ("", ""))
+    monkeypatch.setattr(vendor_oauth, "google_oauth_credentials", lambda *_a, **_k: ("", ""))
     with pytest.raises(ValueError, match="not configured"):
-        ga.complete_google_analytics_oauth_connection(
-            _Connectors(), "org-1", "conn-1", "auth-code", SimpleNamespace(), environment_name="production")
+        vendor_oauth.complete_google_vendor_oauth_connection(
+            _Connectors(), "org-1", "conn-1", "google_analytics", "auth-code", SimpleNamespace(),
+            environment_name="production")
+
+
+def test_the_analytics_module_keeps_no_second_sign_in_completion():
+    from app.connectors import google_analytics_oauth as ga
+
+    assert not hasattr(ga, "complete_google_analytics_oauth_connection")
