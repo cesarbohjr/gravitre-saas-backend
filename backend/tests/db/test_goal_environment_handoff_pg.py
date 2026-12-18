@@ -286,7 +286,14 @@ def test_original_uuid_survives_only_in_its_original_workspace(monkeypatch, chan
                                          goals.get_environment_context:lambda:"synthetic",goals.get_settings:lambda:settings})
         payload = {"environment_id":OTHER,"_core_objective_environment":OTHER}
         if change == "client_evidence":
-            payload.update(decision_id=OTHER, recommendation_id="untrusted", environment_id=OTHER)
+            # A named decision that is not this plan step's own is refused before anything is written;
+            # the other client evidence is ignored, as before.
+            refused = TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute",
+                                           json={**payload, "decision_id": OTHER, "recommendation_id": "untrusted"})
+            assert refused.status_code == 422, refused.text
+            assert db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (0,)
+            assert not observed and not targets and rpc_calls == []
+            payload.update(recommendation_id="untrusted", environment_id=OTHER)
         response=TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute",
                                      json=payload)
         review_counts=db.execute("""
