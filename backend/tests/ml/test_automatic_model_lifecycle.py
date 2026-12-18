@@ -107,6 +107,8 @@ class ConsentQuery:
             return SimpleNamespace(data=[{"settings": deepcopy(self.client.settings)}])
         assert any(key == "settings" for key, _ in self.filters), "CAS required"
         self.client.writes.append(self.payload)
+        if not self.client.conflict:
+            self.client.settings = deepcopy(self.payload["settings"])
         return SimpleNamespace(data=[] if self.client.conflict else [{"id": "org-a"}])
 
 

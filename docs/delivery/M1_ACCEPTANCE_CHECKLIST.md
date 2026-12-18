@@ -190,3 +190,5 @@ NEXUS-LEARN-001: consent changed predictive evidence for two observed runs in th
 NEXUS-LEARN-001: the success predictor supplied advisory classes and probabilities for observed synthetic runs only when consent was enabled. Prospective accuracy, calibration and downstream decision influence remain open. [Caller audit](branch-consolidation-20261216/README.md#workflow-success-predictor-caller-audit).
 
 NEXUS-LEARN-001: learned source reliability changed fresh retrieval order; the warm-result fixture retained the earlier order after consent denial. [Retrieval ranker audit](branch-consolidation-20261216/README.md#retrieval-ranker-caller-and-cache-audit). Gate 4 remains open.
+
+NEXUS-LEARN-001: the warm retrieval regression now exercises the consent-update handler. A query begun after revocation uses the fixed reliability weight; its result can be cached. [Engineering evidence](branch-consolidation-20261216/README.md#retrieval-cache-after-ranker-consent-revocation).

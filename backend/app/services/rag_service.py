@@ -155,6 +155,9 @@ class RAGService:
         cache_parts = retrieval_cache_parts(org_id, query, scope, top_k, filters) + epoch_parts(
             org_id, self.settings
         )
+        # A permission or artifact change can change the final ordering before TTL expiry.
+        learned_weight = await get_weight_for_org(org_id, self.settings, client)
+        cache_parts += ("reliability_weight", str(learned_weight))
         cached_payload = cache.get_sync("retrieval", *cache_parts)
         if isinstance(cached_payload, dict) and cached_payload.get("rows") is not None:
             await cache.record_hit("retrieval")
@@ -298,7 +301,6 @@ class RAGService:
             )
         rerank_ms = int((time.monotonic() - rerank_started) * 1000)
         reliability_scores = await fetch_source_reliability_scores(org_id, client)
-        learned_weight = await get_weight_for_org(org_id, self.settings, client)
         reranked = apply_reliability_adjustment(reranked, reliability_scores, learned_weight)
         retrieval_latency_ms = int((time.monotonic() - retrieval_started) * 1000)
         if message_id:

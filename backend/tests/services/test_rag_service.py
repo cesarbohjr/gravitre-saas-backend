@@ -187,6 +187,23 @@ async def test_hybrid_retrieval_reads_run_off_the_event_loop_and_together(servic
 async def test_retrieval_ranker_consent_changes_same_candidate_order(mock_settings):
     from app.ml.learning_to_rank import RETRIEVAL_RANKER_MODEL_NAME, RetrievalRanker
 
+    from fastapi import BackgroundTasks
+    from app.routers.ml_admin import TrainingPermissionUpdate, update_training_permission
+    from app.ml.training_consent import training_disclosure
+    from tests.ml.test_automatic_model_lifecycle import ConsentClient
+
+    org = "org-a"
+    name = "retrieval_ranker"
+    consent_db = ConsentClient()
+    digest = training_disclosure(name)["scope_digest"]
+
+    async def set_consent(state):
+        result = await update_training_permission(
+            name, TrainingPermissionUpdate(state=state, scope_digest=digest), BackgroundTasks(),
+            org, ({"user_id": "fixture-admin"},), mock_settings,
+        )
+        assert result["state"] == state
+
     with patch("app.services.rag_service.get_settings", return_value=mock_settings), patch(
         "app.services.rag_service.get_model_router"
     ):
@@ -232,24 +249,23 @@ async def test_retrieval_ranker_consent_changes_same_candidate_order(mock_settin
         patch("app.services.rag_service.fetch_source_reliability_scores", AsyncMock(
             return_value={"one": 0.0, "two": 1.0, "three": 0.5}
         )),
-        patch("app.ml.training_consent.training_is_approved", new_callable=AsyncMock) as consent,
+        patch("app.ml.training_consent.get_supabase_client", return_value=consent_db),
         patch("app.ml.learning_to_rank.get_model_registry", return_value=registry),
     ):
         async def retrieve():
-            rows, metrics = await service.retrieve_hybrid_rows("synthetic-org", "same query", top_k=3)
+            rows, metrics = await service.retrieve_hybrid_rows(org, "same query", top_k=3)
             return [row["id"] for row in rows], metrics["reliability_weight"]
 
-        consent.return_value = True
+        await set_consent("approved")
         order, weight = await retrieve()
         assert order == ["B", "A", "C"] and weight == pytest.approx(0.35)
         registry.load_model_artifact.assert_awaited_once_with("local", 1)
-        consent.reset_mock()
+        assert saved
         registry.reset_mock()
-        consent.return_value = False
-        # Force a final-result miss to compare the learned and fixed coefficients.
-        saved.clear()
+        await set_consent("revoked")
         order, weight = await retrieve()
         assert order == ["A", "B", "C"] and weight == pytest.approx(0.15)
-        consent.assert_awaited_once_with("synthetic-org", "retrieval_ranker", service.settings)
+        assert await retrieve() == (order, weight)
+        cache.record_hit.assert_any_await("retrieval")
         registry.list_models.assert_not_awaited()
         registry.load_model_artifact.assert_not_awaited()
