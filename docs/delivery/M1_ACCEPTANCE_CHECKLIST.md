@@ -62,6 +62,30 @@ Reviewer inspection of [registered run #56](https://github.com/cesarbohjr/gravit
 - Remaining engineering proof: Extend the existing disposable signed-in/core qualification (not a new engine) with a definition-only SDK connector using the same capability and verification contracts, real canonical plan/approval/dispatch and independent readback, an unapproved/mismatched payload refusal, durable receipt and replay/credit/no cross-tenant effect. Retain existing registered S1/S2 arms; reuse all unchanged evidence. Demonstrate no connector-specific controller/engine edits in the extension delta. Obtain independent attestation on the actual resulting artifact; then use the existing original reviewer fields/oracle, not edited certification flags. This is isolated internal engineering and needs no live provider secrets.
 - Gate 3: verified pair reports all G3-1–10 steps done and AUTO-1/2/4/5/6 PASS in the dated arm. AUTO-3 remains NOT_RUN, reported_gate3_pass and gate3_certified false. Do not call Gate 3 complete or proceed to M1 final certification on this artifact. Current development 599f7ce0 differs from 28f8a61e only in AGENTS and two delivery documents; the actual certification pin remains the tested tree.
 
+#### AUTO-3c engineering evidence for review — 2026-12-18 (Claude Nexus)
+
+**AUTO-3 stays OPEN / NOT PASSED.** This is new evidence for the independent reviewer, not an attestation, and Nexus does not certify its own work.
+
+`backend/tests/db/test_sdk_definition_governed_dispatch_pg.py` adds a connector by definition only (an SDK manifest, its handlers and its account identity, plus the existing SLA verification recipe re-pointed at its actions) and drives it on a disposable PostgreSQL ledger through the path S1 uses in `test_objective_freshservice_receipt_pg.py`. The change that adds it touches no planner, approval, execution, receipt or measurement module.
+
+| Reviewer's remaining proof | Covered by this test | How |
+|---|---|---|
+| Real canonical approval | Yes | Registered approve route; the requester is refused (403), a distinct eligible reviewer approves |
+| Governed dispatch | Yes | Worker → handler → `invoke_tool`; real claim, recovery binding, dispatch commit (with the N4 authority fence) and finalize RPCs; exact trace asserted; the executor is the one the SDK registry returns for the action |
+| Unapproved refusal | Yes | Before approval a worker that believes the run is running is refused at the claim; zero provider writes |
+| Mismatched payload refusal | Yes | The shared approval-scope check refuses a different status and a different record, and admits the sealed payload |
+| Durable receipt | Yes | One completed, dispatch-committed receipt bound to the run, connector and action, with the approved source from the definition's identity |
+| Independent readback and credit | Yes | The definition's guarded read of the provider fixture; one credit on the Objective metric |
+| Replay | Yes | Terminal redelivery and an in-flight replay: one provider write, one receipt, no second credit |
+| No cross-tenant effect | Yes | A second tenant with the same vendor: its provider record, receipts, outcome rows and credit are untouched; measuring as that tenant verifies nothing |
+| Real canonical plan | **No** | The run is seeded as S1's module seeds it; no planner runs here |
+| In-run gate node | **No** | The gate seal is written by the production `seal_gate_writes` through the real atomic merge, but the graph runtime's gate node is not executed |
+| Signed-in hosted arm | **No** | Local and backend-suite level only; not added to the registered signed-in workflow |
+
+Knockouts (each makes the test fail): the definition's identity returns another account; the reviewer is not a member; the provider write lands on the other tenant's record. Local result: 1 passed, twice. Hosted result on the pushed commit: not checked at the time of writing.
+
+Still needed for AUTO-3c: the plan stage and gate node for a definition-only connector (or the reviewer's ruling that the registered S2 arm already covers them generically), then independent attestation through the original oracle fields.
+
 ## Gate 3 — The unattended end-to-end test (required before any final PASS)
 M1 doesn't get a final PASS until one **unattended** run on the pinned build demonstrates AUTO-1 to AUTO-6 together.
 - **Unattended** means:
