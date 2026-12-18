@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from app.services.chat_connector_models import ConnectorActionPlan
 from app.services.connector_session_state import (
     ConnectorSessionState,
     bind_plan_from_session,

@@ -117,31 +117,32 @@ class ConversationalConsensusService:
             decision_method=DecisionMethod.MAJORITY_VOTE,
             max_rounds=1,
         )
-        minority = [
-            {
-                "agent": op.get("agent_name"),
-                "persona": op.get("agent_role") or op.get("role"),
-                "position": op.get("position"),
-                "concerns": op.get("concerns") or [],
-            }
-            for op in session.dissenting_opinions
+        # The producer may append a synthesis record after the voting round.
+        rounds = list(session.debate_rounds or [])
+        if rounds and isinstance(rounds[-1], dict) and rounds[-1].get("type") == "synthesis":
+            rounds.pop()
+        opinions = rounds[-1].get("opinions") if rounds and isinstance(rounds[-1], dict) else None
+        expected = {agent["name"] for agent in agent_defs}
+        verified_review = (
+            len(expected) >= 2 and isinstance(opinions, list)
+            and len(opinions) == len(expected)
+            and all(isinstance(op, dict) and isinstance(op.get("agent_name"), str)
+                    and op.get("confidence_source") == CONFIDENCE_SOURCE_MODEL
+                    and isinstance(op.get("position"), str) and op["position"].strip()
+                    and isinstance(op.get("reasoning"), str) and op["reasoning"].strip()
+                    for op in opinions)
+            and {op["agent_name"] for op in opinions} == expected
+        )
+        dissenting_votes = [
+            (record.get("agent_name"), record.get("position"))
+            for record in session.dissenting_opinions or [] if isinstance(record, dict)
         ]
-        # Council fallback votes and missing provenance are not independent
-        # assessments. Require two distinct model-backed reviewers; the
-        # displayed score is still an estimate, never outcome-verified.
-        rounds = getattr(session, "debate_rounds", None) or []
-        opinions = next((round_.get("opinions", []) for round_ in reversed(rounds)
-                         if isinstance(round_, dict) and round_.get("opinions")), [])
-        reviewers = {
-            opinion.get("agent_name") for opinion in opinions
-            if isinstance(opinion, dict)
-            and opinion.get("confidence_source") == CONFIDENCE_SOURCE_MODEL
-            and opinion.get("agent_name")
-        }
-        verified_review = (len(reviewers) >= 2 and bool(opinions)
-                           and all(isinstance(op, dict)
-                                   and op.get("confidence_source") == CONFIDENCE_SOURCE_MODEL
-                                   for op in opinions))
+        minority = [
+            {"agent": op["agent_name"], "persona": op.get("agent_role") or op.get("role"),
+             "position": op["position"], "concerns": op.get("concerns") or []}
+            for op in (opinions if verified_review else [])
+            if (op["agent_name"], op["position"]) in dissenting_votes
+        ]
         result = {
             "consensus_recommendation": session.final_recommendation if verified_review else recommendation,
             **label_confidence(session.final_confidence if verified_review else None,

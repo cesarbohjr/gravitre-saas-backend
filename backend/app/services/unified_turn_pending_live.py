@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.services.unified_turn_reasoning_service import UnifiedTurnShadowResult
 from app.config import Settings, get_settings
 from app.services.conversational_reply_service import compose_pending_social_aside
 from app.services.pending_reply_classifier import (
@@ -42,7 +43,6 @@ async def _execute_governed_pending_confirm(
         frozen_connector_write_params,
         resume_frozen_write_on_confirm,
     )
-    from app.services.unified_turn_reasoning_service import UnifiedTurnShadowResult
 
     params = frozen_connector_write_params(task_state) or {}
     invoke = str(params.get("invoke_action") or "").strip()
@@ -90,7 +90,6 @@ async def resolve_unified_live_pending_reply(
 ) -> "UnifiedTurnShadowResult | None":
     """Return a deterministic LIVE result when Module B owns this pending turn."""
     from app.services.pending_write_revision import apply_staged_write_revision
-    from app.services.unified_turn_reasoning_service import UnifiedTurnShadowResult
 
     # "Make the subject X" while a write waits for a yes changes the staged
     # write and asks again; it is not a hold, a new request or a yes. "Send
@@ -216,7 +215,6 @@ async def resolve_unified_live_channel_override_reply(
 ) -> "UnifiedTurnShadowResult | None":
     """Deterministic channel correction (e.g. 'No use Gmail' after wrong connector proposal)."""
     from app.services.gravitre_voice import detect_channel_override_integration
-    from app.services.unified_turn_reasoning_service import UnifiedTurnShadowResult
 
     override = detect_channel_override_integration(message)
     if not override:
@@ -296,7 +294,6 @@ async def resolve_unified_live_meta_capability_reply(
     )
     from app.services.conversational_turn_gate import ConversationalGateDecision
     from app.services.pending_reply_classifier import has_pending_family
-    from app.services.unified_turn_reasoning_service import UnifiedTurnShadowResult
 
     if has_pending_family(task_state):
         return None

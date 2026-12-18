@@ -16,10 +16,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[2] / "app"
 
 # file -> undefined names still present. Remove an entry when the module is fixed.
-KNOWN = {
-    # Annotation-only name under postponed annotations; nothing reads it at runtime.
-    "services/connector_parameter_inference.py": {"ConnectorActionPlan"},
-}
+KNOWN: dict[str, set[str]] = {}
 
 
 def _bound_names(tree: ast.AST) -> set[str]:

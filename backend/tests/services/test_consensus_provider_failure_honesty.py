@@ -15,7 +15,7 @@ from app.services.confidence_honesty import CONFIDENCE_SOURCE_MODEL
 async def test_only_completed_model_reviews_can_refine_the_primary_response(monkeypatch,sources,available):
     service=object.__new__(ConversationalConsensusService)
     service.settings=SimpleNamespace()
-    opinions=[{'agent_name':str(i),'confidence_source':source} for i,source in enumerate(sources)]
+    opinions=[{'agent_name':['Validator', 'Fact Checker'][i], 'position':'Primary result', 'reasoning':'Evidence checked', 'confidence_source':source} for i,source in enumerate(sources)]
     service._council=SimpleNamespace(start_council=AsyncMock(return_value=SimpleNamespace(
         debate_rounds=[{'round':1,'opinions':opinions}],dissenting_opinions=[],
         final_recommendation='Reviewed result',final_confidence=1.0)))
@@ -60,3 +60,75 @@ async def test_high_stakes_debate_requires_both_reviews(council, source, verifie
     assert bool(result["vote_breakdown"]) is verified
     assert (result["confidence"] is not None) is verified
     engine._persist_deliberation.assert_awaited_once_with("org", result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["verified", "fallback", "missing_name", "duplicate", "blank_reason",
+                                  "invalid_name", "empty_final_round"])
+async def test_high_stakes_intelligence_route(monkeypatch, case):
+    from unittest.mock import MagicMock
+    from app.services.intelligence_router import IntelligenceRouter
+    from app.operators.consensus_engine import ConsensusEngine
+
+    router = IntelligenceRouter()
+    engine = ConsensusEngine(router.settings)
+    classification = {"intent": "question_answering", "complexity": "critical",
+                      "classification_confidence": 0.4, "requires_action": False}
+
+    async def council_session(**kwargs):
+        opinions = [{"agent_name": agent["name"], "position": "Original", "reasoning": "Checked evidence",
+                     "confidence_source": CONFIDENCE_SOURCE_MODEL} for agent in kwargs["agents"]]
+        if case == "fallback":
+            opinions[-1]["confidence_source"] = "heuristic"
+        elif case == "missing_name":
+            del opinions[-1]["agent_name"]
+        elif case == "duplicate":
+            opinions[-1]["agent_name"] = opinions[0]["agent_name"]
+        elif case == "invalid_name":
+            opinions[-1]["agent_name"] = []
+        elif case == "blank_reason":
+            opinions[-1]["reasoning"] = " "
+        rounds = [{"round": 1, "opinions": opinions}]
+        if case == "empty_final_round":
+            rounds.append({"round": 2, "opinions": []})
+        rounds.append({"type": "synthesis"})
+        return SimpleNamespace(debate_rounds=rounds, final_confidence=0.8,
+                               final_recommendation="Reviewed", dissenting_opinions=[None, {"agent_name": "Validator", "position": "Original",
+                                                                            "concerns": ["unverified text"]}])
+
+    monkeypatch.setattr(engine._chat_consensus._council, "start_council", council_session)
+    monkeypatch.setattr(engine._chat_consensus, "_persist_deliberation", AsyncMock())
+    monkeypatch.setattr(engine, "_persist_deliberation", AsyncMock())
+    monkeypatch.setattr(engine, "_get_agent_stance", AsyncMock(return_value={
+        "persona": "validator", "vote": "support", "confidence_source": CONFIDENCE_SOURCE_MODEL}))
+    monkeypatch.setattr("app.operators.consensus_engine.get_consensus_engine", lambda settings: engine)
+    monkeypatch.setattr("app.services.intelligence_overview_policy.load_overview_policy",
+                        lambda *args: {"adaptive": "balanced"})
+    monkeypatch.setattr("app.services.intelligence_router.load_chat_dialogue_settings",
+                        AsyncMock(return_value={"sentiment_detection_enabled": False}))
+    monkeypatch.setattr("app.services.knowledge_intelligence_service.enrich_classification_with_query_cluster",
+                        AsyncMock(return_value=classification))
+    policy = MagicMock()
+    policy.select_mode.return_value = {"mode": "answer"}
+    monkeypatch.setattr("app.services.intelligence_router.get_dialogue_policy_engine", lambda **kwargs: policy)
+    visibility = SimpleNamespace(is_enabled=lambda: False)
+    monkeypatch.setattr("app.services.intelligence_visibility_service.get_intelligence_visibility_service",
+                        lambda settings: visibility)
+    for obj, name, value in [
+        (router._understanding, "understand", {}), (router._task_classifier, "classify", classification),
+        (router._clarification, "should_clarify", {"should_clarify": False}),
+        (router._context_assembler, "assemble", {}), (router._model_selector, "select", {}),
+        (router, "_run_enrichments", {}), (router._guidance, "get_suggestions", []),
+        (router, "_route_to_knowledge_response", {"answer": "Original", "confidence": 0.4}),
+    ]:
+        monkeypatch.setattr(obj, name, AsyncMock(return_value=value))
+
+    result = await router.route("org", "user", "Review the supplied evidence")
+    verified = case == "verified"
+    assert result["consensus_used"] is verified
+    assert result["answer"] == ("Reviewed" if verified else "Original")
+    assert ("vote_breakdown" in result) is verified
+    assert ("consensus_mode" in result) is verified
+    stored = engine._persist_deliberation.await_args.args[1]
+    assert stored["independent_review_available"] is verified
+    assert "unverified text" not in str(result)

@@ -37,6 +37,8 @@ from app.services.canonical_time_resolver import (
     user_facing_time_label,
 )
 from app.services.execution_plan_service import (
+    ExecutionObservation,
+    ExecutionStep,
     execution_plan_patch,
     mark_plan_terminal,
     reconcile_execution_plan,

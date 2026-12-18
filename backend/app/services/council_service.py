@@ -359,6 +359,7 @@ class AgentCouncilService:
             )
             if response.parsed:
                 parsed = AgentOpinion.model_validate(response.parsed)
+                parsed.agent_name = fallback.agent_name
                 parsed.agent_role = coerce_council_agent_role(parsed.agent_role.value)
                 parsed.vote_weight = float(agent.get("weight") or parsed.vote_weight or 1.0)
                 return parsed, False
