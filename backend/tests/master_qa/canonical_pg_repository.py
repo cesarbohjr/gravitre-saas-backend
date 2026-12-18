@@ -312,6 +312,8 @@ def canonical_pg_cluster():
             (MIGRATIONS / "20261102095000_autonomous_atomic_write_claim.sql").read_text(),
             (MIGRATIONS / "20261118030000_write_recovery_context.sql").read_text(),
             (MIGRATIONS / "20261128150000_run_write_dispatch_commit.sql").read_text(),
+            # The dispatch commit as it ships: the N4 authority fence replaces the function above.
+            (MIGRATIONS / "20261218090000_run_write_dispatch_authority_fence.sql").read_text(),
             (MIGRATIONS / "20261215200000_graph_recovery_owner_fence.sql").read_text(),
         ) as server:
             yield server

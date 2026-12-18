@@ -63,7 +63,7 @@ def test_sealed_freshservice_write_is_reverified_before_dispatch(case, refusal, 
         db.execute("UPDATE workflow_runs SET definition_snapshot = definition_snapshot || %s WHERE id=%s",
                    (Jsonb({"_core_objective_binding": binding}), RUN))
         _register_observed_lineage(db, step)
-        db.execute("UPDATE workflow_runs SET status='running', approval_status='approved' WHERE id=%s", (RUN,))
+        receipt.approve_directly(db)
         db.execute("UPDATE workflow_steps SET status='running' WHERE id=%s", (step,))
         db.execute("SET request.jwt.claim.role='service_role'")
         monkeypatch.setattr(worker, "ACTION", desk.FRESHSERVICE_STATUS_WRITE)

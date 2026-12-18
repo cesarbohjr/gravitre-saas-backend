@@ -126,6 +126,14 @@ def _register_lineage(db, step: str) -> None:
     assert db.execute("SELECT step_row_id::text FROM core_planner_step_handoffs").fetchall() == [(step,)], verdict
 
 
+def approve_directly(db) -> None:
+    """The run as an approval leaves it, without driving the route: approved and running, with the
+    reviewer's recorded approval (the dispatch commit counts current approve-capable approvers)."""
+    db.execute("UPDATE workflow_runs SET status='running', approval_status='approved' WHERE id=%s", (RUN,))
+    db.execute("INSERT INTO run_approvals(run_id, org_id, approver_id, status) VALUES (%s,%s,%s,'approved') "
+               "ON CONFLICT DO NOTHING", (RUN, ORG, REVIEWER))
+
+
 @pytest.mark.parametrize("case", ["committed", "uncertain_then_reconciled", "committed_unprepared"])
 def test_freshservice_objective_receipt_then_independent_credit(case, monkeypatch):
     # ``committed_unprepared``: the same governed write from a run without the sealed Objective binding,

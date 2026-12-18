@@ -682,3 +682,57 @@ Method: every file the archive changed was compared by blob with development (17
 | status_by_requirement | all OPEN; this entry records INTEGRATED coverage and NOT INTEGRATED source only |
 | remaining_blockers | N4 late-cancel fence; D01, D02, D05, D10 equivalence; founder decisions on learning admission and the three review-only migrations |
 | next_action / owner | reconcile archived Core lane `94bbf19a7`, starting with the N4 fence / Nexus, with Core's contract |
+
+### 2026-12-18 — Core, Integration and Voice lane archives reconciled against development (Claude Nexus)
+
+Base for this pass: development `06ac903c7`. Sources are read-only archive tags under `archive/retired-branches-20261216/`. Nothing here closes a gate or certifies a requirement.
+
+**Method.** For each archive: file comparison against development, each absent test file run unchanged on development, each non-patch-identical commit trial-applied on a detached checkout, and a trial merge of the whole archive. Only changes that applied without redesign and passed their own tests plus the full backend suite were landed.
+
+#### Core lane `claude/magical-lovelace-b9p1wg` `94bbf19a7` (merge base `44cff6193`)
+
+Integrated in this pass:
+
+| Item | Source | What landed | Status |
+|---|---|---|---|
+| N4 gaps 1-3: dispatch commit re-checks run status, trigger membership, eligible approvals and current policy under the run lock | `6c4219938`, `5f02c1b67` | `backend/app/services/run_dispatch_authority.py`, the `authority` argument on `commit_run_write_dispatch`, the event-run two-approval rule, migration `20261218090000_run_write_dispatch_authority_fence.sql`, `test_nexus_n4_cancel_fence_pg.py` (no expected-failure marker), `test_run_dispatch_authority.py`, fixture updates in the PG dispatch tests | IMPLEMENTED, TESTED, INTEGRATED. Not REVIEWED on development's tree, not CERTIFIED |
+| Core regression modules that pass unchanged on development | `94bbf19a7` | `tests/db/test_workflow_steps_service_role_writes_pg.py`, `tests/marketplace/test_outcome_pack_play_listings.py`, `tests/outcome_packs/test_objective_sales_intake.py`, `tests/services/test_domain_event_handler_set.py`, `tests/services/test_qualifying_profile_d11.py`, `tests/workflows/test_gov_q1_gate_records.py`, `tests/workflows/test_gov_q1_trusted_resume.py`, `tests/workflows/test_write_input_unresolved_stops.py` | TESTED, INTEGRATED (coverage only) |
+
+Migration note: the fence migration was `20261213150000` on the archive. It is re-timestamped to sort after development's newest migration (`20261217080000`), with no SQL change. It replaces `public.commit_run_write_dispatch` with a wider signature and must ship with the application that calls it (apply, reload schema, deploy). It has **not** been applied to any managed database; that needs separate founder authorization.
+
+Development-era harnesses that install the dispatch commit were updated to the shipped function: `tests/master_qa/canonical_pg_repository.py` now applies the fence, and `tests/master_qa/test_joined_agent_play_approval_step_pg.py` seeds the workspace rows the fence reads. Knockout: with the approver's membership removed, the joined `approve_write` case fails, so that test exercises the fence.
+
+Test scope (local, disposable PostgreSQL 16, no hosted run yet): fence modules 19 passed; Core's eight modules 124 passed; `tests/master_qa` 392 passed. Full backend suite with 4 workers on the ported tree: one failure caused by the port (the joined case above, fixed and rerun), eight failures in `test_nexus_portable_goal.py` and `test_nexus_scoped_llm_state_pg.py` and all errors in the audit-reader and Redis queue modules, which fail identically on unmodified `06ac903c7` in this container (no PostgREST binary, no Redis). The suite's total pass count was not captured. Hosted results on the pushed commit are the authority.
+
+This closes the open N4 finding recorded in the previous section for the code path. The proof is the PG test on a disposable local cluster.
+
+NOT INTEGRATED — Core. A trial merge of `94bbf19a7` into development conflicts in 44 files (36 both-modified, 8 both-added), about 135 hunks, concentrated in `workflows/execution_engine_runtime.py` (21), `services/stale_run_recovery.py` (18), `services/objective_capability_composer.py` (13), `workflows/handlers.py` (11), `services/tool_service.py` (8) and `routers/goals.py` (8). Applied one at a time, 84 of 108 commits conflict. Development carries its own implementation of several of the same behaviours (for example connector resolution before the write claim, and the approved measurement source on the fenced receipt), so each conflict is a choice between two designs, not a mechanical merge. Equivalence is NOT VERIFIED. Of Core's 56 test files absent from development, 8 pass unchanged (landed above) and 48 fail, skip or cannot import because the helpers they exercise have different names or do not exist.
+
+| Behaviour group (Core commits) | Evidence on development | Status |
+|---|---|---|
+| One approver rule at every approval point; approver_roles at claim (`87191229f`, `60b5002b6`; migration `20261213170000`) | `app.services.run_approver_rules` absent; tests cannot import | NOT INTEGRATED |
+| Revoked member refused as `not_a_member` on workflow and decision routes (`a121aef9d`, `cd9466d7b`, `4e1f5baa3`, `0331781c5`) | `policy.MembershipNotFound`, `not_a_member_detail` absent; 12 of 13 route cases fail | NOT INTEGRATED |
+| Requester decisions never release a write; batch approval lifecycle (`4bd5f1459`, `c8d153885`, `4b4c3d204`, `938690a96`, `43ce6bb70`) | 7 of 12 cases fail | NOT INTEGRATED or different implementation, NOT VERIFIED |
+| Dispatch admission keys for every write executor; governed `clay.crm.sync`; Clay record writes from the bound source only (`102409022`, `cbff45222`, `197808666`, `c92bcbd68`, `6f1d89d85`, `b379ee035`, `93912a9f6`, `ffba78cc3`, `e7735096b`, `31836ec14`) | `DISPATCH_ADMISSION_KEYS`, `_is_clay_record_write`, `configured_webhook_urls` absent | NOT INTEGRATED |
+| Stale-run recovery settles a committed write by sealed readback (`934c22ecd`) | development has its own recovery; Core test fixture does not fit | Different implementation, NOT VERIFIED |
+| Per-objective unattended continuation with member consent; G3-2 auto-confirm (`e61aab39e`, `141b44c7e` and follow-ups) | `continue_objective`, `return_objective_to_member` absent; 27 of 68 unit cases fail | Different implementation, NOT VERIFIED |
+| Governed write binding through the capability contract; decision lineage ids (`ac4051ba0`, `0583a99c1`, `bb4afd6c4`, `2cbfff506`; migration `20261213120000`) | `objective_write_contract`, `objective_decision_lineage` absent | NOT INTEGRATED or different implementation, NOT VERIFIED |
+| Write connector readiness before dispatch (`01a22b8de`) | `write_connector_readiness` absent | NOT INTEGRATED |
+| One scheduled run per fire window (`3b5a33579`; migration `20261213160000`) | migration absent; 3 PG cases fail | NOT INTEGRATED |
+| Agent interrupts service-role writes; approval_policies member-write lockdown (review-only migrations `20261213140000`, `20261213180000`) | migrations absent | NOT INTEGRATED; were review-only on the archive |
+| Sales Plays: empty evidence read stops the run; write waits for approval (`afe242964`, `c832ebc01`, `e3496bdb5`, `368b2b493`) | 57 of 60 and 8 of 13 cases fail | NOT INTEGRATED or different implementation, NOT VERIFIED |
+| Batch degeneracy honesty; C04 replay reports stored stage; agent step failure; would-claim log (`d804dfb43`, `5508d198a`, `141f7d17f`, `efc014e42`) | helpers absent | NOT INTEGRATED |
+
+Decision needed before more of Core's lane is ported: for each group above, whether development's implementation stands (then Core's negative cases are re-expressed against it) or Core's is ported. That is a runtime ownership decision; Nexus has not made it.
+
+#### Integration lane `claude/sleepy-euler-bwxrqq` `2b2270deb` (merge base `cf2170f5a`)
+
+The archive adds no runtime code that development lacks: its application tree is older than development (its diff against the merge base under `backend/app`, `apps`, `supabase`, `scripts` and `.github` is 208 insertions and 7,852 deletions). Its 154 files absent from development are all evidence and fixtures under `docs/delivery/integration-m1-objective-journey/`, `docs/delivery/m1-scenario-s2/` and one S1 suite note. They are historical evidence bound to retired commits and are not copied: development qualifies S1 and S2 through its hosted workflows. Status: NOT INTEGRATED, retained read-only at the archive tag, superseded as evidence.
+
+#### Voice lane
+
+| Archive | Result | Status |
+|---|---|---|
+| `claude/voice-v7-parity-kit` `7302b1c07` | Applies cleanly. Assistant arms and parity section in `voice_v7_physical.py`, `voice_parity_blind.py`, templates, `docs/delivery/voice-v7-parity-runbook.md` | TESTED on a detached checkout (with the next row: 85 passed). NOT INTEGRATED yet; next batch after a full-suite run |
+| `claude/voice-low-usage` `0e099f85d` | Applies cleanly. Per-turn usage counters and a low-usage route behind `VOICE_LOW_USAGE_ROUTE_V1`, default off, not enabled | TESTED on a detached checkout. NOT INTEGRATED yet; next batch after a full-suite run |
+| `claude/voice-aside-holds-h1h2` `a04709e89` (32 commits) | Conflicts in 9 Voice files (`cognitive_llm.py`, `interrupt_reporter.py`, `voice_audio_origin.py`, `voice_goal_readback.py` and tests). 10 files absent, including `voice_goal_claim_gate.py` | NOT INTEGRATED; needs the Voice owner |

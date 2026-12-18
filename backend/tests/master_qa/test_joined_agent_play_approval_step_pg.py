@@ -131,6 +131,26 @@ async def test_agent_play_approval_real_step_to_durable_consumer(pg, monkeypatch
     pg.psql("ALTER TABLE public.audit_logs ALTER COLUMN id SET DEFAULT gen_random_uuid();"
             "ALTER TABLE public.audit_events ALTER COLUMN id SET DEFAULT gen_random_uuid();")
     pg.psql("CREATE TABLE public.agent_jobs (status text);")
+    # N4 dispatch fence: the commit re-checks, under the run lock, that the requester is still a
+    # member and that the recorded approval comes from a current approve-capable member. The
+    # canonical cluster gets the workspace rows it reads; policy and roles resolve as the fixture's.
+    pg.psql(
+        "CREATE TABLE IF NOT EXISTS public.organizations(id uuid PRIMARY KEY);"
+        "ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS settings jsonb;"
+        f"INSERT INTO public.organizations(id) SELECT '{ORG}' "
+        f"WHERE NOT EXISTS (SELECT 1 FROM public.organizations WHERE id='{ORG}');"
+        "UPDATE public.organizations SET settings='{}'::jsonb WHERE settings IS NULL;"
+        "CREATE TABLE IF NOT EXISTS public.organization_members(org_id uuid, user_id text, role text);"
+        "INSERT INTO public.organization_members(org_id, user_id, role) VALUES "
+        f"('{ORG}', '33333333-3333-4333-8333-333333333333', 'admin'),"
+        f"('{ORG}', '44444444-4444-4444-8444-444444444444', 'admin');"
+    )
+    from app.services.run_dispatch_authority import DispatchAuthority
+    monkeypatch.setattr(
+        "app.services.run_dispatch_authority.current_dispatch_authority",
+        lambda *_a, **_k: DispatchAuthority(
+            required_approvals=1, capable_roles=["admin", "member", "owner"], role_settings={}),
+    )
     pg.psql((MIGRATIONS / "20260606200000_agent_execution_interrupts.sql").read_text())
     def connector_table(name):
         assert name == "connectors"

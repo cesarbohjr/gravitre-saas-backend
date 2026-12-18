@@ -1,9 +1,12 @@
 """Atomic autonomous approval claims on disposable PostgreSQL, including revocation."""
 from __future__ import annotations
+
 import concurrent.futures
 import json
-import os
+
 import pytest
+
+from tests.db.dispatch_authority_fixture import AUTHORITY_SQL, FENCE
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_write_invoke_idempotency_pg import BOOTSTRAP_SQL, ORG_A
 
@@ -93,8 +96,9 @@ def fenced_pg():
     with pg_cluster(
         BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(),
         AUTH_ROLE_SQL, CONTEXT.read_text(),
-        DISPATCH.read_text(),
-        f"INSERT INTO public.workflow_runs VALUES ('{OTHER_RUN}','{ORG_A}','approved',1);",
+        DISPATCH.read_text(), AUTHORITY_SQL, FENCE.read_text(),
+        f"INSERT INTO public.workflow_runs(id,org_id,approval_status,required_approvals) "
+        f"VALUES ('{OTHER_RUN}','{ORG_A}','approved',1);",
     ) as pg:
         yield pg
 
@@ -118,11 +122,13 @@ def _bind(pg, key, claim):
         f"'{claim['claim_token']}'::uuid,'{ACTION}','conn-a','{{}}'::jsonb)")
 
 
-def _dispatch(pg, key, claim, *, run=RUN, org=ORG_A, action=ACTION, generation=None):
+def _dispatch(pg, key, claim, *, run=RUN, org=ORG_A, action=ACTION, generation=None,
+              required=1, roles="ARRAY['admin','member','owner']", settings="'{}'::jsonb"):
     gen = claim["claim_generation"] if generation is None else generation
     return _fenced_rpc(pg,
         f"public.commit_run_write_dispatch('{org}'::uuid,'{run}'::uuid,"
-        f"'{key}','{claim['claim_token']}'::uuid,{gen}::bigint,'{action}')")
+        f"'{key}','{claim['claim_token']}'::uuid,{gen}::bigint,'{action}',"
+        f"{required}::integer,{roles}::text[],{settings})")
 
 
 def _prepare(pg, key):
@@ -174,7 +180,8 @@ def test_dispatch_rpc_not_callable_by_authenticated(fenced_pg):
     claim = _prepare(pg, "forbidden")
     result = pg.psql("SET ROLE authenticated; SET request.jwt.claim.role='authenticated'; "
         f"SELECT public.commit_run_write_dispatch('{ORG_A}'::uuid,'{RUN}'::uuid,"
-        f"'forbidden','{claim['claim_token']}'::uuid,1::bigint,'{ACTION}')", check=False)
+        f"'forbidden','{claim['claim_token']}'::uuid,1::bigint,'{ACTION}',"
+        "1,ARRAY['admin']::text[],'{}'::jsonb)", check=False)
     assert result.returncode != 0
     assert "permission denied" in result.stderr.lower()
 
@@ -201,8 +208,94 @@ def test_pre_dispatch_failure_cannot_downgrade_run_bound_key(fenced_pg):
 def test_existing_reservation_has_no_inferred_dispatch():
     with pg_cluster(BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text()) as pg:
         original = _call(pg, "historical")
-        pg.psql(AUTH_ROLE_SQL + CONTEXT.read_text() + DISPATCH.read_text())
+        pg.psql(AUTH_ROLE_SQL + CONTEXT.read_text() + DISPATCH.read_text() + AUTHORITY_SQL + FENCE.read_text())
         assert original["outcome"] == "claimed"
         assert pg.value("SELECT authority_run_id IS NULL AND dispatch_committed_at IS NULL "
                         "AND dispatch_claim_generation IS NULL FROM public.write_invoke_idempotency") == "t"
         assert _dispatch(pg, "historical", original)["outcome"] == "rejected"
+
+
+# Nexus N4 gaps 1-3: the dispatch commit re-checks current authority under the run lock.
+from tests.db.dispatch_authority_fixture import ACTOR, APPROVER
+
+
+def _no_commit(pg):
+    return pg.value("SELECT count(*) FROM public.write_invoke_idempotency WHERE dispatch_committed_at IS NOT NULL")
+
+
+@pytest.mark.parametrize("status", ["cancelled", "paused", "failed", "completed", "awaiting_approval"])
+def test_gap1_a_run_no_longer_running_never_dispatches(fenced_pg, status):
+    pg = fenced_pg
+    claim = _prepare(pg, f"status-{status}")
+    pg.psql(f"UPDATE public.workflow_runs SET status='{status}' WHERE id='{RUN}'")
+    assert _dispatch(pg, f"status-{status}", claim) == {"outcome": "denied", "reason": "run_not_dispatchable"}
+    assert _no_commit(pg) == "0"
+
+
+def test_gap2_a_removed_trigger_member_never_dispatches(fenced_pg):
+    pg = fenced_pg
+    claim = _prepare(pg, "trigger-removed")
+    pg.psql(f"DELETE FROM public.organization_members WHERE user_id='{ACTOR}'")
+    assert _dispatch(pg, "trigger-removed", claim)["reason"] == "trigger_not_member"
+    assert _no_commit(pg) == "0"
+
+
+@pytest.mark.parametrize("revoke", [
+    f"DELETE FROM public.organization_members WHERE user_id='{APPROVER}'",
+    f"UPDATE public.organization_members SET role='viewer' WHERE user_id='{APPROVER}'",
+    f"UPDATE public.run_approvals SET status='rejected' WHERE approver_id='{APPROVER}'",
+], ids=["approver_removed", "approver_demoted", "approval_withdrawn"])
+def test_gap2_an_approval_from_someone_no_longer_able_to_approve_does_not_count(fenced_pg, revoke):
+    pg = fenced_pg
+    claim = _prepare(pg, "approver-revoked")
+    pg.psql(revoke)
+    result = _dispatch(pg, "approver-revoked", claim)
+    assert result["outcome"] == "denied" and result["reason"] == "approvals_not_eligible"
+    assert _no_commit(pg) == "0"
+
+
+def test_gap2_a_role_matrix_that_no_longer_grants_approval_does_not_count(fenced_pg):
+    """The application derives capable roles from the settings it sends; a role dropped from them
+    no longer counts, and settings changed since they were read refuse the commit."""
+    pg = fenced_pg
+    claim = _prepare(pg, "matrix")
+    assert _dispatch(pg, "matrix", claim, roles="ARRAY['member']")["reason"] == "approvals_not_eligible"
+    pg.psql(f"UPDATE public.organizations SET settings='{{\"role_permissions\":{{}}}}' WHERE id='{ORG_A}'")
+    assert _dispatch(pg, "matrix", claim)["reason"] == "role_permissions_changed"
+    assert _no_commit(pg) == "0"
+
+
+def test_gap3_a_policy_tightened_after_approval_never_dispatches(fenced_pg):
+    pg = fenced_pg
+    claim = _prepare(pg, "tightened")
+    result = _dispatch(pg, "tightened", claim, required=2)
+    assert result["outcome"] == "denied" and result["reason"] == "approval_policy_tightened"
+    # Raising the stored count without a second eligible approval still sends nothing.
+    pg.psql(f"UPDATE public.workflow_runs SET required_approvals=2 WHERE id='{RUN}'")
+    assert _dispatch(pg, "tightened", claim, required=2)["reason"] == "approvals_not_eligible"
+    pg.psql(f"INSERT INTO public.organization_members VALUES ('{ORG_A}','{ACTOR}','member') ON CONFLICT DO NOTHING;"
+            f"INSERT INTO public.run_approvals VALUES ('{RUN}','{ORG_A}','{ACTOR}','approved')")
+    assert _dispatch(pg, "tightened", claim, required=2)["outcome"] == "committed"
+
+
+def test_unresolved_authority_never_dispatches(fenced_pg):
+    pg = fenced_pg
+    claim = _prepare(pg, "unresolved")
+    for override in ({"required": "NULL"}, {"roles": "NULL"}, {"settings": "NULL"}, {"required": 0}):
+        assert _dispatch(pg, "unresolved", claim, **override)["reason"] == "authority_unresolved"
+    assert _no_commit(pg) == "0"
+    assert _dispatch(pg, "unresolved", claim)["outcome"] == "committed"  # the current authority still dispatches
+
+
+def test_the_old_six_argument_commit_only_refuses(fenced_pg):
+    """Rollout (Nexus N4 review N2): an app not yet deployed gets a clean refusal, never a commit."""
+    pg = fenced_pg
+    claim = _prepare(pg, "old-app")
+    old_call = (f"public.commit_run_write_dispatch('{ORG_A}'::uuid,'{RUN}'::uuid,'old-app',"
+                f"'{claim['claim_token']}'::uuid,{claim['claim_generation']}::bigint,'{ACTION}')")
+    assert _fenced_rpc(pg, old_call) == {"outcome": "denied", "reason": "approval_revoked_or_missing"}
+    assert _no_commit(pg) == "0"
+    denied = pg.psql(f"SET ROLE authenticated; SELECT {old_call};", check=False)
+    assert denied.returncode != 0 and "permission denied" in denied.stderr
+    # The current signature still dispatches the same claim.
+    assert _dispatch(pg, "old-app", claim)["outcome"] == "committed"

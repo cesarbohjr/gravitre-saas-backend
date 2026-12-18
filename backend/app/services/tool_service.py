@@ -5898,15 +5898,30 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                 from app.services.write_invoke_idempotency import commit_run_write_dispatch
 
                 admit_write_before_dispatch(ctx, action, params, executor)
+                # Current policy and approve-capable roles, re-checked by the commit under the
+                # run lock with membership, approvals and run status (Nexus N4 gaps 1-3).
+                from app.services.run_dispatch_authority import (
+                    DispatchAuthorityUnresolved,
+                    current_dispatch_authority,
+                )
+
+                try:
+                    authority = current_dispatch_authority(ctx.client, str(ctx.org_id), str(ctx.run_id))
+                except DispatchAuthorityUnresolved as exc:
+                    raise ToolValidationError(
+                        "The run's current approval policy could not be checked; nothing was sent",
+                        code="workflow_approval_invalid",
+                    ) from exc
                 dispatch = commit_run_write_dispatch(
                     ctx.client, org_id=ctx.org_id, run_id=ctx.run_id,
                     idempotency_key=write_idempotency_key,
                     claim_token=write_claim_token, claim_generation=claim.claim_generation,
-                    invoke_action=action,
+                    invoke_action=action, authority=authority,
                 )
                 if dispatch.outcome == "denied":
                     raise ToolValidationError(
-                        "Workflow approval revoked before dispatch commitment",
+                        "Workflow approval no longer authorizes this write; nothing was sent "
+                        f"({dispatch.reason})",
                         code="workflow_approval_invalid",
                     )
                 if dispatch.outcome != "committed":

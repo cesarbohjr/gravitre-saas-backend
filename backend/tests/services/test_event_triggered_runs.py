@@ -101,3 +101,20 @@ async def test_policy_resolution_failure_fails_closed():
             execution_service=AsyncMock(),
         )
     assert out["status"] == "failed"
+
+
+HIGH_RISK = {"schema_version": "v1", "steps": [
+    {"id": "s1", "name": "Delete the contact", "type": "invoke_tool", "config": {"action": "hubspot.contacts.delete"}}]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("rule_on", "expected"), [(True, 2), (False, 1)])
+async def test_the_high_risk_two_approval_rule_applies_to_event_runs(rule_on, expected):
+    """Nexus N4 review N1: event runs opened with one approval although the org requires two for a
+    high-risk step, as manual and scheduled runs do; the dispatch fence then refused every write."""
+    with patch("app.services.org_approval_rules.load_approval_rules",
+               return_value=SimpleNamespace(two_approvals_high_risk=rule_on)):
+        out, create, pending, _ = await _start(HIGH_RISK)
+    assert out["status"] == "pending_approval"
+    assert pending.call_args.kwargs["required_approvals"] == expected
+    create.assert_not_called()
