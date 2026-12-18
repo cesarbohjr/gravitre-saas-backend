@@ -1207,6 +1207,12 @@ class AgentStepHandler(StepHandler):
                 client=context.client,
             )
         )
+        for part in ("source_output", "receiver_output"):
+            record = output.get(part) if isinstance(output, dict) else None
+            if isinstance(record, dict) and str(record.get("status")).lower() == "error":
+                from app.workflows.agent_dependency import AgentAnalysisFailed
+
+                raise AgentAnalysisFailed(_truncate_output_snapshot(output))
         summary = ""
         if isinstance(output, dict):
             summary = str(

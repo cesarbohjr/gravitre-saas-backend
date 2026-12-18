@@ -523,3 +523,92 @@ def test_recovery_continuation_preserves_completed_prefix(monkeypatch):
         RECOVERY_CONTINUATION.reset(token)
     assert result[0] == "completed"
     assert executed == ["a2"]
+
+
+@pytest.mark.parametrize("dependent", [False, True])
+@pytest.mark.parametrize("failed_part", ["source_output", "receiver_output"])
+def test_agent_error_stops_only_a_consumer(monkeypatch, dependent, failed_part):
+    from app.workflows import handlers
+
+    nodes, edges = _linear_graph_nodes_edges()
+    cfg = {"tool_action": "hubspot.contacts.search"}
+    if dependent:
+        cfg["param_sources"] = {"query": {"from_step": "a1", "path": ["summary"]}}
+    nodes[2] = {"id": "a2", "node_type": "connector", "config": cfg}
+    output = {failed_part: {"status": "error", "tool_calls": []}}
+
+    async def agent(*args, **kwargs):
+        return output
+
+    downstream = MagicMock()
+    downstream.execute.return_value = {"ok": True}
+    _patch_runtime(monkeypatch, lambda kind: handlers.AgentStepHandler() if kind == "agent" else downstream)
+    monkeypatch.setattr(handlers, "execute_agent_step_with_handoff", agent)
+    rows = []
+    monkeypatch.setattr(f"{_RUNTIME}.update_step", lambda **row: rows.append(row))
+    status, _, _, _ = execute_workflow_graph(MagicMock(), "org", "user", "run", nodes, edges, {}, MagicMock())
+    failed = [row for row in rows if row.get("status") == "failed"]
+    assert len(failed) == 1
+    assert failed[0]["output_snapshot"] == output
+    assert failed[0]["error_code"] == ("agent_analysis_required" if dependent else "agent_analysis_optional")
+    assert status == ("failed" if dependent else "completed")
+    assert downstream.execute.call_count == int(not dependent)
+
+
+def test_resume_carries_only_recorded_optional_agent_failure():
+    from app.workflows.execution_engine_runtime import _recorded_step_outputs
+
+    row = {"step_id": "a", "step_type": "agent", "status": "failed",
+           "error_code": "agent_analysis_optional", "output_snapshot": {"source_output": {"status": "error"}}}
+    assert "a" in _recorded_step_outputs({"steps": [row]})
+    for change in ({"error_code": "agent_analysis_required"}, {"step_type": "invoke_tool"}):
+        assert not _recorded_step_outputs({"steps": [{**row, **change}]})
+
+
+@pytest.mark.parametrize("dependent", [True, False])
+def test_linear_agent_failure_records_step_and_honors_binding(monkeypatch, dependent):
+    from app.workflows import execute
+    from app.workflows.agent_dependency import AgentAnalysisFailed
+
+    producer, consumer = MagicMock(), MagicMock()
+    producer.execute.side_effect = AgentAnalysisFailed({"source_output": {"status": "error", "tool_calls": []}})
+    consumer.execute.return_value = {"ok": True}
+    monkeypatch.setattr(execute, "get_handler", lambda kind: producer if kind == "agent" else consumer)
+    rows = []
+    for name in ("enforce_interrupt", "set_step_running", "write_audit_event",
+                 "emit_execute_step_completed", "emit_execute_step_failed", "update_run"):
+        monkeypatch.setattr(execute, name, MagicMock())
+    monkeypatch.setattr(execute, "update_step", lambda **row: rows.append(row))
+    monkeypatch.setattr(execute, "create_step", lambda **row: {"id": row["step_id"]})
+    monkeypatch.setattr(execute, "get_run_with_steps", lambda *args: {"steps": []})
+    monkeypatch.setattr("app.services.execution_outcome.finalize_execution_outcome", acknowledge_test_terminal)
+    cfg = {"param_sources": {"query": {"from_step": "a"}}} if dependent else {}
+    steps = [{"type": "agent", "id": "a", "name": "Agent"},
+             {"type": "invoke_tool", "id": "b", "name": "Later", "config": cfg}]
+    status, _, _, _ = execute.execute_workflow_steps(MagicMock(), "org", "user", "run",
+                                                       {"steps": steps}, {}, MagicMock())
+    assert status == ("failed" if dependent else "completed")
+    assert consumer.execute.call_count == int(not dependent)
+    assert rows[0]["status"] == "failed"
+
+
+def test_approval_checkpoint_accepts_only_the_durable_optional_failure():
+    from app.workflows.execution_engine_runtime import _verify_carried_state
+
+    nodes, edges = _approval_graph_nodes_edges()
+    nodes.insert(1, {"id": "analysis", "node_type": "agent", "metadata": {"agent_id": "reader"}})
+    edges[0] = {"from_node_id": "s1", "to_node_id": "analysis"}
+    edges.append({"from_node_id": "analysis", "to_node_id": "ap1"})
+    graph = build_execution_graph(nodes, edges)
+    batches = topological_batches(graph)
+    snapshot = {"source_output": {"status": "error", "tool_calls": []}}
+    row = {"step_id": "analysis", "step_type": "agent", "status": "failed", "step_index": 1,
+           "error_code": "agent_analysis_optional", "output_snapshot": snapshot}
+    outputs = {"s1": {"passthrough": True, "node_type": "source"}, "analysis": snapshot}
+    def verify(record, carried):
+        _verify_carried_state({"steps": [record]}, graph, batches, 2, "ap1", carried, [])
+    verify(row, outputs)
+    with pytest.raises(GraphValidationError):
+        verify({**row, "error_code": "agent_analysis_required"}, outputs)
+    with pytest.raises(GraphValidationError):
+        verify(row, {**outputs, "analysis": {"approved": True}})

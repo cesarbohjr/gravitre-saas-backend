@@ -131,3 +131,5 @@ Mandatory for M1. None of these is deferred to M2 or M3.
 - [ ] Owner acceptance.
 
 Live providers, production data, managed database changes and spending each still need separate owner approval. This checklist authorizes none of them.
+
+S1 engineering update: clean and restart/reinstall passed on the rollback. The dependency-scoped agent failure implementation and focused test scope are recorded in the [consolidation ledger](branch-consolidation-20261216/README.md#s1--dependency-scoped-agent-failure-core--integration). Same-build hosted qualification remains open.

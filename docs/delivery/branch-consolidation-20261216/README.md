@@ -759,3 +759,11 @@ By founder instruction on 2026-12-18, integration receipts, evidence reviews and
 | `5c2584e10032bc764b37704f6e75f81774d0c3ca` | `225e6d0a5` | Back-out of the agent step failure rule | `handlers.py` identical to `09d7b114e`; workflow tests pass; hosted S1 result pending when recorded |
 
 Founder decision 2026-12-18 on the agent step failure rule: adopt it scoped by dependency. An agent failure stops the run only when a later step uses that agent's output; otherwise the run continues and the step is recorded as failed. To be implemented only after the hosted signed-in S1 journey is green on the back-out commit. Status: NOT INTEGRATED.
+
+#### S1 — dependency-scoped agent failure (Core / Integration)
+
+The rollback on `5c2584e10032bc764b37704f6e75f81774d0c3ca` passed both registered arms of [run 50250054272](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50250054272), clean and restart/reinstall. This satisfies the founder's prerequisite for the scoped implementation above.
+
+On base `1d1b8b3c19cca87ce311ecd911b517d62d5e53e6` (tree `7eec80d0de0f1055bc0c1aa630ba5b36d7f0b155`), the graph and linear executors record reported source/receiver analysis errors as failed steps. A declared downstream consumer stops the run. An independent step can proceed. The graph persists the optional failure snapshot for historical outcome accounting and verifies it against the durable row at approval resume. Changes are in `backend/app/workflows/{agent_dependency,execute,execution_engine_runtime,handlers}.py` and `backend/tests/workflows/test_execution_engine.py`.
+
+Local focused qualification: 109 cases passed across the final affected test selections (43 graph/rollup, two linear, 64 checkpoint/resume). The initial fixture used a write without a durable dispatch journal and correctly refused; the isolated continuation test uses a read. S1 remains OPEN for same-build hosted acceptance and independent review. The prior rollback pass is historical evidence. Owner: Core / Integration.

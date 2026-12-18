@@ -15,6 +15,7 @@ from app.core.async_bridge import call_with_resource_retry
 from app.core.logging import get_logger, request_id_ctx
 from app.services.agent_interrupt_service import AgentExecutionInterrupted, enforce_interrupt
 from app.services.council_workflow_service import resolve_active_branch, should_skip_for_branch
+from app.workflows.agent_dependency import AgentAnalysisFailed, uses_agent_output
 from app.workflows.audit import write_audit_event
 from app.workflows.builder_sync import _node_to_step
 from app.workflows.constants import (
@@ -1076,6 +1077,22 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
                 },
             )
             return _NodeRunResult(node_id, step_index + 1)
+        except AgentAnalysisFailed as exc:
+            required = any(
+                uses_agent_output(step, node_id, immediate=child in ctx.graph.successors.get(node_id, ()))
+                for child in _downstream_node_ids(ctx.graph, node_id)
+                if (step := _node_to_step(ctx.graph.nodes_by_id[child], ctx.graph.nodes_by_id, ctx.edge_dicts))
+            )
+            code = "agent_analysis_required" if required else "agent_analysis_optional"
+            update_step(client=ctx.client, step_uuid=step_uuid, status=STEP_STATUS_FAILED,
+                        error_code=code, error_message=str(exc), output_snapshot=exc.output,
+                        completed_at=datetime.now(timezone.utc).isoformat())
+            emit_execute_step_failed(ctx.client, ctx.org_id, ctx.user_id, ctx.run_id, step_index, step_id, code)
+            if required:
+                return _NodeRunResult(node_id, step_index, halt="failed", error=str(exc))
+            with ctx.lock:
+                ctx.node_outputs[node_id] = exc.output
+            return _NodeRunResult(node_id, step_index + 1)
         except RateLimitError as exc:
             last_exc = exc
             if policy["on_failure"] == "skip":
@@ -1374,11 +1391,16 @@ def _downstream_node_ids(graph: ExecutionGraph, node_id: str) -> set[str]:
     return seen
 
 
+def _optional_agent_failure(row: dict[str, Any]) -> bool:
+    return (row.get("step_type") == "agent" and row.get("status") == STEP_STATUS_FAILED
+            and row.get("error_code") == "agent_analysis_optional")
+
+
 def _node_outputs_from_completed_steps(steps: list[dict[str, Any]]) -> dict[str, Any]:
     outputs: dict[str, Any] = {}
     for step in steps:
         status = str(step.get("status") or "")
-        if status not in {STEP_STATUS_COMPLETED, STEP_STATUS_SKIPPED}:
+        if status not in {STEP_STATUS_COMPLETED, STEP_STATUS_SKIPPED} and not _optional_agent_failure(step):
             continue
         node_id = str(step.get("step_id") or "")
         snapshot = step.get("output_snapshot")
@@ -1397,7 +1419,7 @@ def _prior_attempt_progress(client: Any, run_id: str, graph: ExecutionGraph) -> 
     try:
         rows = (
             client.table("workflow_steps")
-            .select("step_id,step_index,status,output_snapshot")
+            .select("step_id,step_type,step_index,status,error_code,output_snapshot")
             .eq("run_id", run_id)
             .execute()
         ).data or []
@@ -1595,7 +1617,7 @@ def _recorded_step_outputs(run: dict[str, Any]) -> dict[str, tuple[str, dict[str
     for row in sorted(rows, key=lambda r: int(r.get("step_index") or 0)):
         status = str(row.get("status") or "")
         node_id = str(row.get("step_id") or "")
-        if node_id and status in {STEP_STATUS_COMPLETED, STEP_STATUS_SKIPPED} and row.get("output_snapshot") is not None:
+        if node_id and (status in {STEP_STATUS_COMPLETED, STEP_STATUS_SKIPPED} or _optional_agent_failure(row)) and row.get("output_snapshot") is not None:
             recorded[node_id] = (status, _snapshot_dict(row.get("output_snapshot")))
     return recorded
 

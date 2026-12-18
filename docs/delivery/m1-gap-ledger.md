@@ -136,3 +136,5 @@ The implementation, qualification and evidence lists below are kept separate. Th
 
 - `test_platform_execution_2_0_automated_acceptance.py::test_k_tool_success_then_business_outcome_biases_plan` and `test_platform_execution_2_0_klm_invariants.py::test_outcome_bias_ignores_tool_success` fail at `951d74687`, the development merge before any Nexus commit on this branch, with `assert 'business_metric_improved' in ''`. Not caused by D02. Owner to confirm.
 - `test_connector_output_contract.py::test_verified_slack_post_message_summary_is_non_empty` and `...engagebay_contact_create...` fail on the branch without the D12 change too. They are pre-existing and not caused by D12.
+
+S1 engineering update: clean and restart/reinstall passed on the rollback. The dependency-scoped agent failure implementation and focused test scope are recorded in the [consolidation ledger](branch-consolidation-20261216/README.md#s1--dependency-scoped-agent-failure-core--integration). Same-build hosted qualification remains open.

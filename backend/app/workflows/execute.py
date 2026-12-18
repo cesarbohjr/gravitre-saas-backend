@@ -26,6 +26,7 @@ from app.services.council_workflow_service import (
     should_skip_for_branch,
 )
 from app.workflows import handlers as _handlers
+from app.workflows.agent_dependency import AgentAnalysisFailed, uses_agent_output
 from app.workflows.audit import write_audit_event
 from app.workflows.constants import (
     ERROR_CODE_EMAIL_FAILED,
@@ -338,6 +339,18 @@ def _execute_workflow_steps(
                 step_type,
                 duration_ms,
             )
+        except AgentAnalysisFailed as exc:
+            required = any(uses_agent_output(step, step_id) for step in steps_def[idx + 1:])
+            code = "agent_analysis_required" if required else "agent_analysis_optional"
+            update_step(client=client, step_uuid=step_uuid, status=STEP_STATUS_FAILED,
+                        error_code=code, error_message=str(exc), output_snapshot=exc.output,
+                        completed_at=datetime.now(timezone.utc).isoformat())
+            emit_execute_step_failed(client, org_id, user_id, run_id, idx, step_id, code)
+            if required:
+                run_failed = True
+                run_error_message = str(exc)
+                errors.append(run_error_message)
+                break
         except RateLimitError as e:
             rate_limited = True
             run_failed = True
