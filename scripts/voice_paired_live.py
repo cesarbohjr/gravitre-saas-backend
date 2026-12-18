@@ -31,6 +31,32 @@ PROMPT = ("Please rewrite this welcome note in a warmer tone, keeping the same m
           "Welcome to the team, Alex. We are happy you joined us.")
 
 
+INPUT_ONSET_STAGE = 'input.audio_onset'
+# A server arrival later than this after the client began sending is not taken
+# as the interrupting audio's arrival; the client-start reference then applies.
+MAX_ACCEPTED_INGRESS_MS = 250
+
+
+def interruption_ingress_ms(capture):
+    """Delay from the client starting the interrupting audio to its arrival at the server.
+
+    The first input-onset stage the runtime stamped at or after the client's
+    start. None when no such stage was observed or it falls outside
+    MAX_ACCEPTED_INGRESS_MS.
+    """
+    if capture.interrupt_at is None or capture.started is None:
+        return None
+    start_ms = (capture.interrupt_at - capture.started) * 1000
+    for entry in capture.interruption_timeline:
+        if entry.get('stage') != INPUT_ONSET_STAGE:
+            continue
+        delay = entry.get('from_input_start_ms', 0) - start_ms
+        if delay < -0.01:
+            continue
+        return round(max(0, delay), 2) if delay <= MAX_ACCEPTED_INGRESS_MS else None
+    return None
+
+
 def interruption_cutoff_observations(capture, cancel_pcm=None):
     """Receiver PCM cutoff, strictly relative to interruption recording start."""
     last = capture.speech_by_reply.get(capture.interrupted_reply)
@@ -49,6 +75,21 @@ def interruption_cutoff_observations(capture, cancel_pcm=None):
     logical = max(0, (cancelled_at - capture.interrupt_at) * 1000) if cancelled_at is not None else None
     result['original_token_cancel_observed_ms'] = logical
     result['logical_cancel_timing'] = 'event_loop_observation_upper_bound'
+    # Founder decision 2026-12-18: the 500 ms work-cancel limit runs from when
+    # the interrupting audio reached the server, not from when the client began
+    # sending it. The limit is unchanged. The receiver cutoff above still runs
+    # from the client's start: that is what the customer hears.
+    ingress = interruption_ingress_ms(capture)
+    result['interruption_ingress_ms'] = ingress
+    if ingress is None:
+        # No server arrival observed (or one outside the accepted bound): the
+        # stricter client-start reference applies.
+        result['work_cancel_reference'] = 'interruption_input_start'
+    else:
+        result['work_cancel_reference'] = 'interruption_audio_at_server'
+        logical = max(0, logical - ingress) if logical is not None else None
+    result['work_cancel_from_reference_ms'] = logical
+    result['work_cancel_limit_ms'] = 500
     if logical is None or logical > 500:
         # A natural TTS silence is not proof that the original work stopped.
         result.update(status="FAIL", logical_cancel_error="OriginalWorkCancellationDeadlineExceeded")

@@ -22,6 +22,9 @@ _CANCEL_NUMBERS = (
     "received_original_reply_cutoff_ms",
     "original_token_cancel_observed_ms",
     "cutoff_limit_ms",
+    "interruption_ingress_ms",
+    "work_cancel_from_reference_ms",
+    "work_cancel_limit_ms",
 )
 # Whether the spoken answer points at text the listener cannot see. Only the
 # yes/no result is printed, never the words.

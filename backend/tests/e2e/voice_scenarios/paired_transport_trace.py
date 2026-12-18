@@ -588,6 +588,13 @@ async def trial(transport: str, scenario: str, *, confirm_s: float, settings: An
                                       "pipeline.InterruptionFrame", "onset_release", "onset_drop")}
         out.update({k.replace("pipeline.", ""): v for k, v in ev.items()})
         out["token_cancel_ms"] = round((cancelled_at[0] - o) * 1000, 1) if cancelled_at else None
+        # The work-cancel limit runs from the interrupting audio reaching the
+        # server (founder decision 2026-12-18), so report that interval too.
+        out["token_cancel_from_server_onset_ms"] = (
+            round(out["token_cancel_ms"] - out["server_onset"], 1)
+            if out.get("token_cancel_ms") is not None and out.get("server_onset") is not None
+            else None
+        )
         out["token_cancelled"] = bool(token is not None and token.cancelled)
         after = [(t, r, n) for t, r, n in trace.received if t >= o and r == reply]
         sent_after = [t for t, rid, _n in trace.sent if t >= o]

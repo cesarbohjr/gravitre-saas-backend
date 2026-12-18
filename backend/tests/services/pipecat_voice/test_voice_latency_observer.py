@@ -64,6 +64,40 @@ async def test_optional_interruption_trace_deduplicates_without_retaining_words(
     assert 'private' not in str(records)
 
 
+@pytest.mark.asyncio
+async def test_input_onset_is_stamped_once_per_loud_stretch_and_only_for_a_sink():
+    import struct
+
+    from pipecat.frames.frames import InputAudioRawFrame
+
+    from app.services.pipecat_voice.voice_latency_observer import INPUT_ONSET_STAGE
+
+    def frame(level: int) -> InputAudioRawFrame:
+        return InputAudioRawFrame(struct.pack("<160h", *([level] * 160)), 16000, 1)  # 10 ms
+
+    records = []
+    session = SimpleNamespace(interruption_timing_sink=lambda stage, details: records.append((stage, details)))
+    observer = GravitreVoiceLatencyObserver(voice_session=session)
+    loud = frame(8000)
+    await observer.on_push_frame(_pushed(loud))
+    await observer.on_push_frame(_pushed(loud))  # the same frame at a later hop
+    await observer.on_push_frame(_pushed(frame(8000)))  # still the same loud stretch
+    assert records == [(INPUT_ONSET_STAGE, {})]
+    for _ in range(10):  # 100 ms of quiet is a gap inside speech, not a new onset
+        await observer.on_push_frame(_pushed(frame(0)))
+    await observer.on_push_frame(_pushed(frame(8000)))
+    assert len(records) == 1
+    for _ in range(25):  # 250 ms of quiet, then sound again
+        await observer.on_push_frame(_pushed(frame(0)))
+    await observer.on_push_frame(_pushed(frame(8000)))
+    assert records == [(INPUT_ONSET_STAGE, {}), (INPUT_ONSET_STAGE, {})]
+
+    silent_session = SimpleNamespace()
+    plain = GravitreVoiceLatencyObserver(voice_session=silent_session)
+    await plain.on_push_frame(_pushed(frame(8000)))
+    assert not hasattr(silent_session, "interruption_timing_sink") and plain._onset_stamped == 0
+
+
 class TestFluxPathStartsTheClock:
     @pytest.mark.asyncio
     async def test_proposed_user_stopped_speaking_starts_measurement_stock_class_misses(self):

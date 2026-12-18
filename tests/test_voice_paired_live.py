@@ -41,6 +41,53 @@ class IsolationTests(unittest.TestCase):
                 self.assertEqual(result.get('status') == 'FAIL', failed)
                 self.assertEqual(result['logical_cancel_timing'], 'event_loop_observation_upper_bound')
 
+    def test_work_cancel_limit_runs_from_audio_arriving_at_the_server(self):
+        # Founder decision 2026-12-18. The limit stays 500 ms; only its start
+        # moves, and only when the server's arrival stamp was observed.
+        def run(cancelled_at, timeline):
+            capture = paired.Capture()
+            capture.started, capture.interrupt_at, capture.interrupted_reply = 0, 10, 7
+            capture.speech_by_reply[7] = 10.1
+            capture.original_token_cancelled_at = cancelled_at
+            capture.interruption_timeline = timeline
+            return paired.interruption_cutoff_observations(capture, bytes(64000))
+
+        onset = lambda ms: {'stage': paired.INPUT_ONSET_STAGE, 'from_input_start_ms': ms}
+        # 536 ms after the client's start, 58 ms of it inbound delay: passes.
+        result = run(10.536, [onset(10058)])
+        self.assertNotEqual(result.get('status'), 'FAIL')
+        self.assertEqual(result['work_cancel_reference'], 'interruption_audio_at_server')
+        self.assertEqual(result['interruption_ingress_ms'], 58)
+        self.assertAlmostEqual(result['work_cancel_from_reference_ms'], 478, places=3)
+        self.assertEqual(result['work_cancel_limit_ms'], 500)
+        self.assertAlmostEqual(result['original_token_cancel_observed_ms'], 536, places=3)
+        # More than 500 ms after arrival still fails.
+        self.assertEqual(run(10.570, [onset(10058)]).get('status'), 'FAIL')
+        # No arrival stamp: the client-start reference applies and 536 ms fails.
+        result = run(10.536, [])
+        self.assertEqual(result.get('status'), 'FAIL')
+        self.assertEqual(result['work_cancel_reference'], 'interruption_input_start')
+        # A stamp from before the interruption, or implausibly late, is not used.
+        for timeline in ([onset(9000)], [onset(10300)]):
+            result = run(10.536, timeline)
+            self.assertEqual(result.get('status'), 'FAIL')
+            self.assertEqual(result['work_cancel_reference'], 'interruption_input_start')
+        # An earlier stamp does not hide the one that belongs to the interruption.
+        self.assertNotEqual(run(10.536, [onset(9000), onset(10058)]).get('status'), 'FAIL')
+        # A missing cancellation fails whatever the reference.
+        self.assertEqual(run(None, [onset(10058)]).get('status'), 'FAIL')
+
+    def test_receiver_cutoff_still_runs_from_the_clients_start(self):
+        capture = paired.Capture()
+        capture.started, capture.interrupt_at, capture.interrupted_reply = 0, 10, 7
+        capture.speech_by_reply[7] = 10.536
+        capture.original_token_cancelled_at = 10.1
+        capture.interruption_timeline = [{'stage': paired.INPUT_ONSET_STAGE, 'from_input_start_ms': 10058}]
+        result = paired.interruption_cutoff_observations(capture, bytes(64000))
+        self.assertEqual(result.get('status'), 'FAIL')
+        self.assertEqual(result['error_type'], 'OriginalReplyCutoffExceeded')
+        self.assertEqual(result['cutoff_reference'], 'interruption_input_start')
+
     def test_sdk_error_diagnostics_retain_no_provider_body(self):
         from loguru import logger
         with tempfile.TemporaryDirectory() as directory:

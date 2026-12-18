@@ -20,6 +20,7 @@ first-bot-speech measurement) untouched.
 from __future__ import annotations
 
 import time
+from array import array
 from collections import deque
 from typing import Any
 
@@ -39,6 +40,13 @@ from pipecat.observers.base_observer import FramePushed
 from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
 from pipecat.processors.frame_processor import FrameDirection
 
+# Input-onset stamp for acceptance timing: loud means a 16-bit peak at or above
+# INPUT_ONSET_PEAK; an onset is the first loud frame after INPUT_ONSET_QUIET_S
+# of input below it.
+INPUT_ONSET_STAGE = "input.audio_onset"
+INPUT_ONSET_PEAK = 1000
+INPUT_ONSET_QUIET_S = 0.2
+
 
 class GravitreVoiceLatencyObserver(UserBotLatencyObserver):
     """UserBotLatencyObserver, made to actually fire on the live Flux path.
@@ -56,6 +64,10 @@ class GravitreVoiceLatencyObserver(UserBotLatencyObserver):
         # Audio frames already counted (an observer sees a frame once per hop).
         self._audio_seen: set[int] = set()
         self._audio_order: deque[int] = deque()
+        # Input-onset stamping (acceptance sink only): see _stamp_input_onset.
+        self._onset_seen: deque[int] = deque(maxlen=64)
+        self._onset_quiet_s = INPUT_ONSET_QUIET_S
+        self._onset_stamped = 0
 
     def _count_audio(self, frame: Any) -> None:
         """Audio seconds for the turn's usage counters (TTS out, input to STT)."""
@@ -79,6 +91,37 @@ class GravitreVoiceLatencyObserver(UserBotLatencyObserver):
             trace.on_tts_audio_seconds(seconds)
         else:
             trace.on_input_audio_seconds(seconds)
+
+    def _stamp_input_onset(self, frame: Any) -> None:
+        """Stamp when loud input audio first reaches the pipeline after a quiet stretch.
+
+        Timing only, and only for a trusted acceptance controller's sink: the
+        moment interrupting audio arrived at the server, which is where the
+        work-cancel limit is measured from. The transport's inbound delay
+        (codec framing, jitter buffer, network) is before this moment.
+        """
+        sink = getattr(self._voice_session, 'interruption_timing_sink', None)
+        if not callable(sink) or not isinstance(frame, InputAudioRawFrame):
+            return
+        key = frame.id
+        if key in self._onset_seen:
+            return
+        self._onset_seen.append(key)
+        audio = getattr(frame, "audio", b"") or b""
+        rate = int(getattr(frame, "sample_rate", 0) or 0)
+        channels = int(getattr(frame, "num_channels", 1) or 1)
+        if rate <= 0 or len(audio) < 2:
+            return
+        samples = array("h")
+        samples.frombytes(audio[: len(audio) - (len(audio) % 2)])
+        if max(max(samples), -min(samples)) < INPUT_ONSET_PEAK:
+            self._onset_quiet_s += len(samples) / float(channels * rate)
+            return
+        was_quiet = self._onset_quiet_s >= INPUT_ONSET_QUIET_S
+        self._onset_quiet_s = 0.0
+        if was_quiet and self._onset_stamped < 50:
+            self._onset_stamped += 1
+            sink(INPUT_ONSET_STAGE, {})
 
     def _stamp_interruption(self, data: FramePushed) -> None:
         # Trusted acceptance controllers may attach a timing-only sink. Normal
@@ -120,6 +163,7 @@ class GravitreVoiceLatencyObserver(UserBotLatencyObserver):
     async def on_push_frame(self, data: FramePushed):
         try:
             self._stamp_interruption(data)
+            self._stamp_input_onset(data.frame)
             self._stamp_turn_trace(data.frame)
             self._count_audio(data.frame)
         except Exception:  # noqa: BLE001 - latency evidence must never break the pipeline

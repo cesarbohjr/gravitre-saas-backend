@@ -48,7 +48,15 @@ no out-of-band interrupt control. That identical cancel PCM and its digest are
 shared by both transports. Original-reply receiver cutoff is reported from both
 cancel-speech start and end; the limit is 500 ms after cancel-speech **start**.
 The original work token must also be independently observed cancelled within
-that same start-relative deadline. Recording-end timing is diagnostic only. The
+500 ms. From 2026-12-18 (founder decision) that work-cancel interval runs from
+when the interrupting audio reached the server (`input.audio_onset`, stamped by
+the runtime for the acceptance sink), not from cancel-speech start; the 500 ms
+limit itself is unchanged. The delay before arrival is reported as
+`interruption_ingress_ms`. When no arrival is observed, or it is more than
+250 ms after cancel-speech start, the start-relative reference applies. The
+receiver cutoff keeps its start-relative limit: it is what the customer hears.
+Results graded before this date used the start-relative reference and are not
+regraded. Recording-end timing is diagnostic only. The
 control-only case retains its separate 500 ms control-to-cutoff limit. Neither
 case alone certifies a business write was pending or prevented.
 
