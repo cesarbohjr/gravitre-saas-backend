@@ -220,6 +220,9 @@ def begin_write_effect(ctx: Any, action: str) -> dict[str, Any] | None:
     :func:`finish_write_effect`, or None for a READ or a call with no
     conversation.
     """
+    # Defense in depth: callers reaching the final effect boundary directly
+    # must not bypass the speculative fence in invoke_tool.
+    raise_if_speculative_blocks_invoke(action)
     if _conversation_key(ctx) is None or not action_is_mutating_write(action):
         return None
     raise_if_barge_in_blocks_invoke(ctx, action)

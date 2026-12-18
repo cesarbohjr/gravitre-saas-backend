@@ -71,3 +71,28 @@ Related items from the same review, also not applied:
 | CH-50 | `test_cancelled_voice_approval_replay_cannot_claim_execution_or_completion` fails on development | A spoken "yes" on an `awaiting_confirm` email is invoke-allowed; which PR change makes the test pass was not established | OPEN |
 | CH-51 | Objectives as operator tasks (`operator_task_intent.py`) | The PR treats any objective-shaped text as an operator task; development does not. Spoken routing already reaches the agent path, so low urgency | OWNER DECISION (Core) |
 | CH-52 | Not reviewed in PR #610 | 69 end-to-end harness files and 27 workflow bodies were bucketed by name only; web changes were checked by symbol presence, no web tests run. Workflows, one Playwright config, migration `20261127010000_voice3_preference_journal.sql` and six live-provider scripts were listed, not added | OPEN |
+
+## Work on historical PR #611 not on development
+
+Found by the 2026-12-18 review of PR #611 head `e2e6c84fdf762afc8cabf809428452259be0c589` against development. None is applied. Paths are under `backend/app/` unless stated.
+
+Seen by reading the diff only; no test proves the gap on development:
+
+| ID | Item | What the PR does | Status |
+|---|---|---|---|
+| CH-60 | Audit consumers read without pagination (`metrics/service.py`, `routers/enterprise.py` SOC2 export and workforce analytics, `routers/audit.py`) | Adds `audit/consumer_pagination.py` (keyset scan, tenant re-check, 100,000-row hard stop) and truncation headers on the export. On development a single select can be silently truncated by a row cap. The PR's tests could not run in the review container | OPEN; unproven |
+| CH-61 | Queue-approved write classification (`tool_service.invoke_tool`) | `assert_queue_write_ledger_classified` refuses a queue-approved action that is not registered as a write; development has no such check. Four pre-provider rejection and cancellation tests from the PR also fail, with harness drift not ruled out | OPEN; unproven, needs a targeted review |
+| CH-62 | Recipient change may keep the old approval (`pending_write_revision.py`, `execution_plan_adapters.py`) | Clears the pending action on every recipient change and invalidates a pending action whose plan id differs; development uses a different bridge | OPEN; unproven, needs a focused test first |
+| CH-63 | Smaller differences | Capture-transition retry and bounded diagnostics in `native_runtime/engine.py` and `runtime.py` (5 PR tests fail); parallel model-selection reads in `intelligence_router.py` (performance only); `canvas_write_gate.canvas_invoke_params` strips inherited Play metadata from write arguments (not verified); `workflow_worker.py` early return on redelivery for `verification_inconclusive` (not confirmed whether development's terminal set includes it) | OPEN; unproven |
+
+Left out by rule or pending a decision:
+
+| ID | Item | Note | Status |
+|---|---|---|---|
+| CH-64 | Always-on write ledger | The PR claims the ledger for every catalog write; development stages it behind `_write_takes_claim` with would-claim logging. A flag and policy change | OWNER DECISION (rollout) |
+| CH-65 | Managed OAuth connector family (BambooHR, Greenhouse, Ahrefs, Linear, GitLab, Shopify, PayPal, Meta, Sentry host allow-list; 13 files) | Absent on development; includes Finance and HR connectors, which are on hold | OWNER DECISION (product; Finance/HR hold) |
+| CH-66 | Register-named joined tests `tests/db/test_eco001_joined_chat_http_receiver_pg.py` and `test_eco001_joined_agent_worker_pg_receiver.py` are absent | The PR fixture is rejected by development's stricter approval-revision check (`APPROVAL_REVISION_STALE`); the two negative journeys pass. The fixture must be re-authored | OPEN |
+| CH-67 | PostgREST gates named by the 43-finding register could not be run in the review container (five test files, three runners, three script tests) | Their transport runs `initdb` as root there. Run where that transport works; the capped cases also need CH-60 | OPEN |
+| CH-68 | Twelve consolidated QA workflows (`qa-01` to `qa-12`) and the PR's deletion of 93 existing workflows | Not added and nothing deleted; the register references `qa-12-independent-acceptance.yml` | OWNER DECISION |
+| CH-69 | P27 HubSpot sandbox acceptance scripts | Tied to PR 611 and a live portal; they write to a live provider when run | OWNER DECISION (live provider) |
+| CH-70 | Not reviewed in PR #611 | 24 other differing files (scripts, native workers, web, lockfiles), 16 documents, and `services/goal_service.py` at function-name level only. Goal intelligence is inferred to be redesigned on development; equivalence not proven case by case | OPEN |

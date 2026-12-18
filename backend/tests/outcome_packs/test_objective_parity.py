@@ -334,3 +334,17 @@ async def test_revenue_objective_kernel_parity():
             assert persisted[-1][1]["active_objective"]["metricKey"] == contract["metricKey"]
             results.append(_comparable(objective))
     assert results[0] == results[1]
+
+
+@pytest.mark.parametrize("message", [
+    REVENUE,
+    "Increase sales by 15% this month.",
+    "Grow revenue by 15 percent this month.",
+    "Increase sales by 15% this month and identify the best opportunities.",
+    "Review the opportunities we created. Increase sales by 15% this month.",
+])
+def test_metric_in_the_percentage_clause_is_the_primary_target(message):
+    """The metric the stated percentage applies to leads; metrics named as follow-up work do not."""
+    parsed = oc.parse_objective(message)
+    assert parsed["candidates"][0]["metricKey"] == "won_revenue"
+    assert parsed["target"] == 15 and parsed["relative"] and parsed["period"] == "month"

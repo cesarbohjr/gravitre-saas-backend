@@ -862,9 +862,17 @@ async def post_session_turn(
                         .data
                         or []
                     )
-                    agent = rows[0] if rows else {"id": body.agent_id}
-                except Exception:  # noqa: BLE001
-                    agent = {"id": body.agent_id}
+                    if not rows:
+                        raise VoiceProviderError(
+                            "Agent voice unavailable", status_code=404, error_class="validation"
+                        )
+                    agent = rows[0]
+                except VoiceProviderError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    raise VoiceProviderError(
+                        "Agent voice unavailable", status_code=503, error_class="service_failure"
+                    ) from exc
 
             async for event in stream_voice_turn_events(
                 settings=settings,

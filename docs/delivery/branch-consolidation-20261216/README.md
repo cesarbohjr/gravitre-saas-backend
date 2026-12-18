@@ -1190,3 +1190,21 @@ Low note (Voice owner, test-only): a waiting write sits inside pipecat's own wri
 Not covered by this review: live or physical audio, the WebRTC 500 ms work-cancel result (unchanged, OPEN / NOT PASSED), spoken approval read-back (not changed by these commits), and the not-integrated call-census patch.
 
 Remote development readback (Core review entry above): `9f17ded2c309108e19ec32e2852abb0b5a507da2`, tree `d25cc42cce43e3f25b62409aedb904c593e16124`, a non-force push over `9292dd6fb`. Voice was also sent the verdict by session message.
+
+#### Five fail-closed fixes from the PR #610 review (2026-12-18, Claude Nexus)
+
+Founder decision 2026-12-18 ("yes, build and push the five fixes"). Each is taken from PR #610 head `a2fd2540276f4e6b71d046ebcaa9d2084913498f` and ported into current code. No setting, flag, policy, migration or workflow change. Built on `a6cc41c5c`.
+
+| Requirement | Change | Test (fails without the change) | Status |
+|---|---|---|---|
+| A terminal run has no write authority (Core) | `backend/app/services/canvas_write_gate.py`: `run_allows_catalog_write_execution` refuses a run whose status is cancelled, canceled, rejected, failed or completed, whatever its approval fields say | `backend/tests/services/test_canvas_write_approval_scope.py` (+2; 2 fail) | TESTED |
+| No write effect from an unconfirmed Voice run | `backend/app/services/voice_barge_in_write.py`: `begin_write_effect` applies the speculative check first, including when there is no conversation | `backend/tests/services/test_voice_final_effect_speculative_fence.py` (3; 2 fail) | TESTED |
+| Tool narration speaks only a real count | `backend/app/services/pipecat_voice/voice_tool_narration.py`: a count is spoken only when it is a positive whole number (a boolean is not a count) | `test_voice_tool_narration.py` (+1; fails) | TESTED |
+| Voice turn never proceeds with an agent it could not load | `backend/app/routers/voice.py` `post_session_turn`: a missing agent returns "Agent voice unavailable" (404) and a failed lookup returns it as 503; the caller-supplied agent id is no longer used as a fallback | `backend/tests/routers/test_voice_turn_agent_lookup_fails_closed.py` (3; 2 fail) | TESTED |
+| The metric the stated percentage applies to is the primary target (Core) | `backend/app/services/objective_capability_composer.py` `parse_objective`: metrics in the clause carrying the percentage rank first | `backend/tests/outcome_packs/test_objective_parity.py` (+5 cases; 3 fail) | TESTED |
+
+Results: the five modules 85 passed; all ten new failing-first cases fail with the changes removed. Full backend suite over `e5188203d` with the changes: 21,073 passed, 49 skipped, 0 failed, 26 errors (container-only: audit reader setup 17, Redis 9). The Objective, S1 and S2 fixture suites are inside that run and did not move.
+
+NOT INTEGRATED: the cached speech before authorisation on the same route (CH-49) and the nine Voice-owner items (CH-40 to CH-48). `docs/delivery/m1-code-health-register.md` also gains CH-60 to CH-70 for PR #611 items not brought in.
+
+Status: TESTED locally; hosted results to follow. NOT REVIEWED by the Voice or Core owner, NOT CERTIFIED. M1 NOT CERTIFIED.
