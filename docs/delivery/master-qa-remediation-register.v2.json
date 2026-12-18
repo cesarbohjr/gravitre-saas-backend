@@ -1187,8 +1187,8 @@
       "root_cause": "UNVERIFIED",
       "remediation": "Compare deployed frontends, actual DNS/traffic, build SHA and cost; do not create duplicate paid infra",
       "dependencies": [],
-      "regression_candidate": null,
-      "regression_state": "NOT_YET_IMPLEMENTED",
+      "regression_candidate": "apps/web/lib/production-topology.audit.test.ts",
+      "regression_state": "RESTORED_HISTORICAL_OFFLINE_CONTRACT_HOSTED_PENDING",
       "implementation_state": "PRODUCTION_TOPOLOGY_READONLY_PARTIAL_NOT_CLOSED",
       "implemented_commit": null,
       "synthetic_status": "NOT_CERTIFIED",
@@ -1214,7 +1214,11 @@
         "independent durable consumer/provider observation",
         "exact-SHA CI and release/rollback evidence"
       ],
-      "partial_test_evidence": null,
+      "partial_test_evidence": {
+        "scope": "OFFLINE_SOURCE_CONTRACT_ONLY_NOT_DEPLOYED_ACCEPTANCE",
+        "historical_source_sha": "4aa78f83e95c6276f2ce7b0db2f4b4dd1c0e0f7c",
+        "reason_not_certified": "Restored targeted source regression; actual exact-build provider topology, independent observation and release/rollback acceptance remain unproven."
+      },
       "audit_evidence_class": "INFRA_INVENTORY_CONFIRMED",
       "audit_observation": "Railway frontend and Vercel web paths exist; redundancy unproven",
       "r1_evidence": {
@@ -2128,8 +2132,8 @@
       "root_cause": "UNVERIFIED",
       "remediation": "Prove deployed SHA, route health and rollback without new testing services",
       "dependencies": [],
-      "regression_candidate": null,
-      "regression_state": "NOT_YET_IMPLEMENTED",
+      "regression_candidate": "backend/tests/master_qa/test_p2701_release_identity_contract.py",
+      "regression_state": "RESTORED_HISTORICAL_OFFLINE_CONTRACT_HOSTED_PENDING",
       "implementation_state": "PRODUCTION_TOPOLOGY_READONLY_PARTIAL_NOT_CLOSED",
       "implemented_commit": null,
       "synthetic_status": "NOT_CERTIFIED",
@@ -2155,7 +2159,11 @@
         "independent durable consumer/provider observation",
         "exact-SHA CI and release/rollback evidence"
       ],
-      "partial_test_evidence": null,
+      "partial_test_evidence": {
+        "scope": "OFFLINE_SOURCE_CONTRACT_ONLY_NOT_DEPLOYED_ACCEPTANCE",
+        "historical_source_sha": "65696b7c631a7724703b0675365e2b7db6401c8c",
+        "reason_not_certified": "Restored targeted source regression; actual exact-build provider topology, independent observation and release/rollback acceptance remain unproven."
+      },
       "audit_evidence_class": "SOURCE_CANDIDATE_REQUIRES_RUNTIME_PROOF",
       "audit_observation": "Original audit and source candidate require caller/runtime evidence; no final root-cause claim.",
       "r1_evidence": {
@@ -4551,8 +4559,8 @@
       "root_cause": "UNVERIFIED",
       "remediation": "Bind DNS, deploy SHA, traffic and pricing to owner before retiring duplicate host",
       "dependencies": [],
-      "regression_candidate": null,
-      "regression_state": "NOT_YET_IMPLEMENTED",
+      "regression_candidate": "apps/web/lib/production-topology.audit.test.ts",
+      "regression_state": "RESTORED_HISTORICAL_OFFLINE_CONTRACT_HOSTED_PENDING",
       "implementation_state": "PRODUCTION_TOPOLOGY_READONLY_PARTIAL_NOT_CLOSED",
       "implemented_commit": null,
       "synthetic_status": "NOT_CERTIFIED",
@@ -4578,7 +4586,11 @@
         "independent durable consumer/provider observation",
         "exact-SHA CI and release/rollback evidence"
       ],
-      "partial_test_evidence": null,
+      "partial_test_evidence": {
+        "scope": "OFFLINE_SOURCE_CONTRACT_ONLY_NOT_DEPLOYED_ACCEPTANCE",
+        "historical_source_sha": "4aa78f83e95c6276f2ce7b0db2f4b4dd1c0e0f7c",
+        "reason_not_certified": "Restored targeted source regression; actual exact-build provider topology, independent observation and release/rollback acceptance remain unproven."
+      },
       "audit_evidence_class": "SOURCE_CANDIDATE_REQUIRES_RUNTIME_PROOF",
       "audit_observation": "Original audit and source candidate require caller/runtime evidence; no final root-cause claim.",
       "r1_evidence": {
