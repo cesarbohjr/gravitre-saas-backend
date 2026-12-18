@@ -378,3 +378,27 @@ def test_sdk_manifest_record_argument_survives_canonical_workflow_outcome_bridge
     clear_partner_registry()
     _, after = snapshot(WRITE, ARGS)
     assert "record" not in after.get("params_ids", {})
+
+
+@pytest.mark.parametrize("verb", ["update", "create"])
+def test_recipe_cannot_borrow_another_vendors_measurement_account(verb):
+    from app.services.approved_measurement_source import approved_create_source, approved_write_source
+
+    bind = approved_create_source if verb == "create" else approved_write_source
+    args = {} if verb == "create" else {"deal_id": "42"}
+    row = {"id": "acct-1", "type": "hubspot", "environment": "development",
+           "org_id": "org-1", "config": {"hub_id": "123456"}}
+    recipes = [(None, SimpleNamespace(source_system=v, match_actions=[f"{v}.deals.{verb}"],
+                read_action=f"{v}.deals.get", record_id_param="deal_id", record_id_fields=["deal_id"]))
+               for v in ("hubspot", "unregistered_fixture")]
+    with patch("app.outcome_packs.registry.verification_recipes", return_value=recipes), \
+         patch("app.connectors.repository.get_connector", return_value=row):
+        def source(vendor):
+            return bind(object(), "org-1", environment="development", connector_id="acct-1",
+                        action=f"{vendor}.deals.{verb}", arguments=args)
+
+        expected = {"connector_id": "acct-1", "environment": "development", "account": "123456"}
+        if verb == "update":
+            expected["record_id"] = "42"
+        assert source("hubspot") == expected
+        assert source("unregistered_fixture") is None

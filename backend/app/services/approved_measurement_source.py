@@ -114,11 +114,13 @@ def approved_write_source(client: Any, org_id: str, *, environment: str, connect
     if not isinstance(connector, dict) or str(connector.get("id")) != connector_id:
         return None
     vendor = str(connector.get("type") or connector.get("vendor") or "").lower()
+    if not isinstance(action, str) or not vendor or action.partition(".")[0] != vendor:
+        return None
     from app.connectors.sdk.registry import get_public_partner_action
 
     sdk_action = get_public_partner_action(action)
     if sdk_action is not None:
-        if action.split(".", 1)[0] != vendor or str(connector.get("environment") or "") != environment:
+        if str(connector.get("environment") or "") != environment:
             return None
         # SDK field-assert proof only binds existing records. Other actions
         # can execute under policy but cannot earn governed Objective credit.
@@ -239,7 +241,10 @@ def approved_create_source(client: Any, org_id: str, *, environment: str, connec
     connector = get_connector(client, org_id, connector_id, environment_name=environment)
     if not isinstance(connector, dict) or str(connector.get("id")) != connector_id:
         return None
-    if str(connector.get("type") or "").lower() == "salesforce":
+    vendor = str(connector.get("type") or connector.get("vendor") or "").lower()
+    if not isinstance(action, str) or not vendor or action.partition(".")[0] != vendor:
+        return None
+    if vendor == "salesforce":
         return None
     return create_source_fields({"connector_id": connector_id, "environment": environment,
                                  "account": connector_account(connector)})
