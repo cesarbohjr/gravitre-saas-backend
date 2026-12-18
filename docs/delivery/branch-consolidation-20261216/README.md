@@ -1381,3 +1381,7 @@ Consequences to review: organization-context cache hits drop (one entry per user
 NOT INTEGRATED: the approved-write key change (CH-71, Core decision); the high-stakes consensus path still reports consensus as used when the review was unverified (CH-72); the PR's "only submit enabled sources" pool change.
 
 Status: TESTED locally; hosted results to follow. NOT REVIEWED by the Core owner, NOT CERTIFIED. M1 NOT CERTIFIED.
+
+### Pinned Voice replay and governed Goal readback
+
+Development `0caf86fc267e73cb7e3f7af1e42deac287375c4e`, tree `9ce7e30f5c2be6adb695aae770d22818145c7891`. Replayed `test_low_usage_route.py`, `test_low_usage_core_review.py` and `test_pcm_agent_model_gate.py` with Pipecat 1.12.0 and the repository Voice extras. Initial runner lacked socksio (13 failed, 47 passed). With the HTTP transport dependency installed, 60 passed, zero skipped, three warnings. Core previously accepted `6ab597888` and closed finding 1 in its focused review above. Added eight paired turn-harness controls for mixed-clause unsupported claims across pending and measured-zero reads, both answer orders and flag states. `test_voice_goal_unsupported_claim.py` and `test_voice_goal_claim_gate.py`: 117 passed, zero skipped, two warnings. The enabled gate withheld the claim from transcript and speech frames and preserved the governed read. The disabled arm reproduced the original output. Independent Core review of the newer mixed-clause change, physical audio and M1 acceptance remain open.

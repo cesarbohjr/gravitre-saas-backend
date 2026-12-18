@@ -469,3 +469,15 @@ def test_summary_cancel_control_a_cancelled_turn_stores_no_summary() -> None:
     h, stored, recalled = _with_summary(CLAIM_SUMMARY, cut=True)
     assert stored is None and recalled is None, (stored, recalled)
     assert [p for p in h.persisted if p.get("assistant_text")] == [], h.persisted
+
+
+@pytest.mark.parametrize("gate", [False, True], ids=["gate_off", "gate_on"])
+@pytest.mark.parametrize(("state", "answer_first"), CASES)
+def test_mixed_clause_claim_and_governed_read_share_a_turn(
+    state: str, answer_first: bool, gate: bool
+) -> None:
+    opening = "It isn't close, you hit your SLA goal."
+    transcript, spoken = _channels(state, opening, answer_first=answer_first, gate=gate)
+    for channel in (transcript, spoken):
+        assert ("you hit your SLA goal" in channel) is (not gate)
+        assert ff.GOVERNED[state] in channel
