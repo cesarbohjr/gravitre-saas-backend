@@ -436,6 +436,13 @@ Findings:
 - WebRTC spoken cancel: the original work is cancelled only when Flux reports
   the user (536–628 ms), past the 500 ms work-cancel deadline. Not fixable by
   the hold without cancelling on unconfirmed speech. Open: owner decision.
+  **Update 2026-12-18:** owner decision received: fix it, keep the 500 ms
+  limit, never count a pause as a cancellation. Reproduced offline (WebRTC
+  529/531 ms, PCM 474/475 ms, p50/p95). The hold now stops the audio earlier
+  but the work-cancel still misses by about 30 ms; first stage over budget is
+  speech confirmation. OPEN. See the consolidation ledger,
+  `branch-consolidation-20261216/README.md`, Voice lane entry of 2026-12-18,
+  which also records the low-usage route and its Core review fixes.
 - Latency (graded run, p50): brain pre-LLM 1448 ms, model first token 2024 ms,
   first answer audio 4819 ms after speech end; filler 1038 ms. The 500 ms
   first-audible target needs an owner decision on what counts and from when.

@@ -1,0 +1,1821 @@
+diff --git a/backend/app/operators/agent_intelligence.py b/backend/app/operators/agent_intelligence.py
+index 1661ac4b6..97094bedc 100644
+--- a/backend/app/operators/agent_intelligence.py
++++ b/backend/app/operators/agent_intelligence.py
+@@ -6393,14 +6393,22 @@ class AgentIntelligence:
+             needs_clarification=bool(finalized["confidence"].get("needs_clarification")),
+         )
+ 
+-        consensus_result = await get_conversational_consensus_service(active_settings).refine_if_warranted(
+-            org_id,
+-            task_text,
+-            full_content,
+-            pipeline_classification,
+-            float(finalized["confidence"].get("score") or classification_confidence),
+-            dialogue_mode,
+-        )
++        if spoken_mode and getattr(active_settings, "voice_low_usage_route_v1", False) is True:
++            # voice_low_usage_route_v1 (default off): the answer was already
++            # spoken while it streamed, so a council refinement is either an
++            # appended review line or a rewrite only the stored record sees.
++            # Skip its large-model calls; the critic and approval gates below
++            # are unchanged.
++            consensus_result = {"response": full_content, "consensus_used": False, "skipped": "spoken_low_usage"}
++        else:
++            consensus_result = await get_conversational_consensus_service(active_settings).refine_if_warranted(
++                org_id,
++                task_text,
++                full_content,
++                pipeline_classification,
++                float(finalized["confidence"].get("score") or classification_confidence),
++                dialogue_mode,
++            )
+         if consensus_result.get("consensus_used"):
+             full_content = str(consensus_result.get("response") or full_content)
+ 
+diff --git a/backend/app/services/pipecat_voice/low_usage_route.py b/backend/app/services/pipecat_voice/low_usage_route.py
+index bcc53f3bf..06fce38d6 100644
+--- a/backend/app/services/pipecat_voice/low_usage_route.py
++++ b/backend/app/services/pipecat_voice/low_usage_route.py
+@@ -96,6 +96,21 @@ class LaneDecision:
+         return self.lane in (LOCAL, SMALL)
+ 
+ 
++# An eager end-of-turn transcript ending on one of these is mid-sentence: the
++# user is still going, the final transcript will differ, and a speculative
++# run on it is thrown away. Kept to words a finished request does not end on
++# ("turn it on", "do that", "I think so" all stay speculative).
++_DANGLING_TAIL = re.compile(
++    r"(?i)(?:\b(?:to|the|a|an|and|or|but|of|with|my|our|your|their|from|into|if|because|than|um|uh|er)"
++    r"|[,;:\-\u2013\u2014]|\.\.\.|\u2026)\s*$"
++)
++
++
++def likely_incomplete(text: str) -> bool:
++    """True for an eager transcript that stops mid-sentence (speculation skips it)."""
++    return bool(_DANGLING_TAIL.search((text or "").strip())) if (text or "").strip() else True
++
++
+ def low_usage_route_enabled(settings: Any) -> bool:
+     return getattr(settings, "voice_low_usage_route_v1", False) is True
+ 
+@@ -297,13 +312,8 @@ def small_lane_block_reason(
+         return "agent_model_pinned"
+     try:
+         from app.services.ai_guardrails import AIModelPolicyError
+-        from app.services.model_policy_service import (
+-            assert_model_allowed,
+-            load_org_model_policy,
+-        )
+-        from app.services.providers.provider_tool_router import (
+-            resolve_provider_for_model,
+-        )
++        from app.services.model_policy_service import assert_model_allowed, load_org_model_policy
++        from app.services.providers.provider_tool_router import resolve_provider_for_model
+ 
+         model = small_lane_model()
+         if client is None and client_factory is not None:
+diff --git a/backend/app/services/pipecat_voice/speculative_prefetch.py b/backend/app/services/pipecat_voice/speculative_prefetch.py
+index e2acdad55..76607a6b7 100644
+--- a/backend/app/services/pipecat_voice/speculative_prefetch.py
++++ b/backend/app/services/pipecat_voice/speculative_prefetch.py
+@@ -254,6 +254,13 @@ class SpeculativePrefetchProcessor(FrameProcessor):
+             # state behind. Read-only prefetch above still applies; only
+             # real generation is skipped here.
+             return
++        from app.services.pipecat_voice import low_usage_route
++
++        if low_usage_route.low_usage_route_enabled(self._app_settings) and low_usage_route.likely_incomplete(text):
++            # voice_low_usage_route_v1: the user stopped mid-sentence ("Could you
++            # check the"); the final transcript will differ and this run would be
++            # thrown away. The confirmed turn is unaffected.
++            return
+         from app.services.conversation_tier import is_continuation_utterance
+ 
+         if is_continuation_utterance(text):
+diff --git a/backend/app/services/response_composer.py b/backend/app/services/response_composer.py
+index 11d607c21..e923b6cda 100644
+--- a/backend/app/services/response_composer.py
++++ b/backend/app/services/response_composer.py
+@@ -596,6 +596,7 @@ def _compose_inputs(
+     kind: str | None,
+     draft: str | None,
+     settings: Any,
++    spoken: bool = False,
+ ) -> tuple[dict[str, Any], str, bool, str, int]:
+     """Decide whether this outcome needs the Composer LLM.
+ 
+@@ -717,6 +718,19 @@ def _compose_inputs(
+         and not looks_like_raw_backend(draft)
+     ):
+         must_compose = False
++    # voice_low_usage_route_v1 (default off): a spoken canned draft that is
++    # already user-facing English is spoken as drafted (the same Composer-owned
++    # leak filter and finalize run; only the large-model rewrite is skipped).
++    # Raw backend text and bare system state still compose (the check below
++    # re-forces system-state-only copy through the Composer).
++    if (
++        spoken
++        and resolved_kind == "canned"
++        and draft
++        and not looks_like_raw_backend(draft)
++        and getattr(settings, "voice_low_usage_route_v1", False) is True
++    ):
++        must_compose = False
+     if system_state_only:
+         must_compose = True
+ 
+@@ -878,7 +892,7 @@ async def compose_user_reply(
+ ) -> str:
+     """Return the only user-visible prose for this outcome."""
+     env, resolved_kind, must_compose, text, n_blocks = _compose_inputs(
+-        envelope, kind=kind, draft=draft, settings=settings
++        envelope, kind=kind, draft=draft, settings=settings, spoken=spoken
+     )
+     used_model = False
+     fallback = False
+@@ -1092,7 +1106,7 @@ async def stream_compose_reply_events(
+     released) take the existing non-streamed path.
+     """
+     env, resolved_kind, must_compose, text, n_blocks = _compose_inputs(
+-        envelope, kind=kind, draft=draft, settings=settings
++        envelope, kind=kind, draft=draft, settings=settings, spoken=True
+     )
+     if not (must_compose or not text) or getattr(settings, "disable_ai", False):
+         packed = await compose_reply_events(
+diff --git a/backend/app/services/unified_turn_reasoning_service.py b/backend/app/services/unified_turn_reasoning_service.py
+index b1c8efc07..fee84eae7 100644
+--- a/backend/app/services/unified_turn_reasoning_service.py
++++ b/backend/app/services/unified_turn_reasoning_service.py
+@@ -427,7 +427,7 @@ async def _complete_unified_turn_once(
+ 
+         credential, endpoint = provider_auth_scope(router, provider, openai_client=openai_client)
+         with provider_auth_backoff.guard(provider, credential, endpoint):
+-            return await _complete_unified_turn_stream(
++            streamed = await _complete_unified_turn_stream(
+                 openai_client,
+                 kwargs=kwargs,
+                 wall_start=wall_start,
+@@ -436,6 +436,20 @@ async def _complete_unified_turn_once(
+                 on_text_delta=on_text_delta,
+                 on_tool_call_delta=on_tool_call_delta,
+             )
++        # This branch calls the OpenAI client directly (not ModelRouter or the
++        # tool router), so it meters itself (voice_turn_usage; no-op outside a
++        # voice turn, never raises).
++        from app.services.pipecat_voice.voice_turn_usage import note_model_call
++
++        note_model_call(
++            model=model,
++            input_tokens=streamed.prompt_tokens,
++            output_tokens=streamed.completion_tokens,
++            cached_tokens=streamed.cached_tokens,
++            estimated=not (streamed.prompt_tokens or streamed.completion_tokens),
++            task="unified_turn",
++        )
++        return streamed
+ 
+     cap = max(5.0, float(timeout_s or 20.0))
+ 
+diff --git a/backend/scripts/voice_low_usage_compare.py b/backend/scripts/voice_low_usage_compare.py
+index d4789a428..910d694bd 100644
+--- a/backend/scripts/voice_low_usage_compare.py
++++ b/backend/scripts/voice_low_usage_compare.py
+@@ -1,49 +1,64 @@
+-"""Offline comparison: today's voice path vs the low-usage route prototype.
+-
+-Provider-free and deterministic. Both arms see the same scripted tasks
+-(``voice_low_usage_fixtures.json``) and the same real routing code:
+-
+-- today's path: ``classify_conversation_tier`` -> ``tier_to_execution_mode``
+-  -> the brain's mode upgrade -> ``classify_routing_tier`` -> the synthesis
+-  model, plus one planning call per tool round on
+-  ``model_for_routing_phase("planning", tier)`` (how ``react_engine`` resolves
+-  tool-loop models). A turn the Intent Gateway's phrase bank answers makes no
+-  model call on either arm.
+-- candidate: ``low_usage_route.decide_lane``; local = no model call; small =
+-  one small-model call, and a small turn that needs a tool falls back to
+-  today's path (the wasted small call is counted); current = today's path.
+-
+-Model calls are counted through the real ``voice_turn_usage`` meter (marked
+-``simulated``). What the simulator does not model: auxiliary calls inside the
+-brain (perception, composer, critic, gateway async candidates), speculative
+-runs, and real provider token counts. Those are what the new per-turn
+-counters measure on a live run, which needs separate authorization.
+-
+-Quality is checked per turn, deterministically: a turn marked
+-``must_escalate`` (multilingual, ambiguous, grounded, tool or approval) must
+-stay on today's path, and a turn that depends on an earlier one must still
+-see that turn in the context it is sent with. A task completes only when
+-every turn passes, so savings cannot hide quality loss.
+-
+-Latencies are SIMULATOR values (seeded, log-normal jitter around the
+-parameters in ``SIM_PARAMS``); two parameters are seeded from a measured paid
+-run's p50s (brain pre-model 1448 ms and model TTFT 2024 ms, paired run
+-49189383923), the rest are assumptions. They show the shape of the
+-difference, not a measurement.
+-
+-Usage: PYTHONPATH=backend python backend/scripts/voice_low_usage_compare.py [--json]
++"""Offline comparison: today's voice path vs the low-usage route, by call site.
++
++Provider-free and deterministic. Both arms run the scripted tasks in
++``voice_low_usage_fixtures.json`` through the REAL brain via
++``voice_turn_call_census`` (intent gateway, perception, classifier, kernel,
++composer, critic, background work), with every model entry point stubbed at
++its boundary and every outbound connection refused. Each model call is
++recorded with its call site and its real resolved model.
++
++Per turn, each arm does what the voice bridge does:
++
++- speculation: every eager end-of-turn transcript that passes the bridge's
++  real start gates (minimum length, non-utterance, write-shaped,
++  continuation) runs the brain in a SpeculativeScope; the last one is adopted
++  only on an exact normalized match with the final transcript (prefix adoption
++  is off by default), otherwise its calls are discarded work;
++- today's path (flag off): the confirmed turn runs on the bridge's tier mode;
++- candidate (``voice_low_usage_route_v1`` on): ``decide_lane`` (agent on auto,
++  open org policy); local = the gateway's phrase bank, no brain; small = the
++  brain on the small model with compact history, falling back to today's path
++  when the turn needs a tool (the small round that asked for it is counted);
++  current = today's path. The flag also skips the Composer's large-model
++  rewrite of a spoken canned draft that is already user-facing, and skips
++  speculation on an eager transcript that stops mid-sentence.
++
++SIMULATED (labelled in every report): model replies are canned; the ReAct
++tool loop is stubbed (fixture tool count + 1 rounds, each on the model the
++real resolver picks); tool results, retrieval and org context are empty or
++fixed; clarification is held off for confident fixtures; a discarded
++speculative run is counted with every call it reached (an upper bound for a
++run cancelled mid-call). Latencies are SIMULATOR values (seeded log-normal
++around ``SIM_PARAMS``; two parameters from a measured paid run's p50s, the
++rest assumptions).
++
++Quality checks per turn: ``must_escalate`` turns stay on today's path; tool
++and approval turns are not answered by a cheap lane; a turn that depends on
++an earlier one still sees it in its context; the brain produced an answer
++without error. A task completes only when every turn passes.
++
++Usage (from ``backend/``): PYTHONPATH=. python scripts/voice_low_usage_compare.py [--json]
+ """
+ 
+ from __future__ import annotations
+ 
+ import argparse
++import asyncio
+ import json
+ import math
+ import random
++import sys
+ from dataclasses import dataclass, field
+ from pathlib import Path
+ from typing import Any
+ 
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from scripts.voice_turn_call_census import prepare_environment  # noqa: E402
++
++prepare_environment()
++
++from scripts import voice_turn_call_census as census  # noqa: E402
++
+ FIXTURES = Path(__file__).with_name("voice_low_usage_fixtures.json")
+ REPEATS = 20
+ SEED = 638
+@@ -51,15 +66,10 @@ SEED = 638
+ # Simulator parameters (ms). "ledger" = p50 from paired run 49189383923.
+ SIM_PARAMS: dict[str, dict[str, float]] = {
+     "endpointing": {"all": 350.0},
+-    "context": {
+-        "current_light": 450.0,
+-        "current_medium": 900.0,
+-        "current_deep": 1448.0,  # deep: ledger
+-        "small": 450.0,
+-        "local": 60.0,
+-    },
+-    "model_ttft": {"large": 2024.0, "small": 700.0, "local": 0.0},  # large: ledger
++    "context": {"current": 900.0, "current_deep": 1448.0, "small": 450.0, "local": 60.0},  # deep: ledger
++    "model_ttft": {"large": 2024.0, "small": 700.0, "none": 0.0},  # large: ledger
+     "rendered_audio": {"all": 300.0},
++    "speculative_head_start": {"adopted": -600.0},
+ }
+ JITTER_SIGMA = 0.25
+ 
+@@ -73,7 +83,14 @@ class TurnResult:
+     reason: str
+     large: int = 0
+     small: int = 0
++    large_by_site: dict[str, int] = field(default_factory=dict)
++    small_by_site: dict[str, int] = field(default_factory=dict)
+     fallback: bool = False
++    speculative_runs: int = 0
++    speculative_adopted: bool = False
++    speculative_skipped: int = 0
++    answer_model: str | None = None
++    error: str | None = None
+     checks_failed: list[str] = field(default_factory=list)
+     latency: dict[str, list[float]] = field(default_factory=dict)
+ 
+@@ -82,65 +99,57 @@ def _load(path: Path = FIXTURES) -> list[dict[str, Any]]:
+     return json.loads(path.read_text())["tasks"]
+ 
+ 
+-def _gateway_answers(
+-    text: str, history: list[dict[str, Any]], pending: bool, *, any_category: bool
+-) -> bool:
+-    if pending:
+-        return False
++def _settings(flag: bool) -> Any:
++    from app.config import get_settings
++
++    return get_settings().model_copy(update={"voice_low_usage_route_v1": flag})
++
++
++def _gateway_answers_locally(text: str, history: list[dict[str, Any]]) -> bool:
+     from app.services.intent_gateway import GatewayContext, _propose_phrase_bank
+     from app.services.pipecat_voice.low_usage_route import local_verdict_allowed
+ 
+-    verdict = _propose_phrase_bank(
+-        GatewayContext(message=text, spoken_mode=True, conversation_history=history)
+-    )
+-    if verdict is None or verdict.candidate_id != "phrase_bank":
+-        return False
+-    return True if any_category else local_verdict_allowed(verdict)
+-
+-
+-def _current_calls(
+-    text: str, history: list[dict[str, Any]], tools: int, pending: bool
+-) -> tuple[list[str], str]:
+-    """Model ids today's brain calls for this turn, and its tier name."""
+-    from app.services.assistant_routing_tier import (
+-        classify_routing_tier,
+-        model_for_routing_phase,
+-    )
+-    from app.services.conversation_tier import (
+-        classify_conversation_tier,
+-        tier_to_execution_mode,
+-        upgrade_spoken_mode_for_tier,
+-    )
+-
+-    if _gateway_answers(text, history, pending, any_category=True):
+-        return [], "light"
+-    task_state = (
+-        {"pending_action": {"id": "sim", "status": "awaiting_user"}}
+-        if pending
+-        else None
+-    )
+-    bridge_tier = classify_conversation_tier(text, history=history)
+-    brain_tier = classify_conversation_tier(
+-        text, history=history, task_state=task_state
+-    )
+-    mode = upgrade_spoken_mode_for_tier(
+-        tier_to_execution_mode(bridge_tier.tier), brain_tier.tier, spoken_mode=True
+-    )
+-    routing = classify_routing_tier(text, mode=mode)
+-    planning = model_for_routing_phase("planning", routing.tier)
+-    return [planning] * tools + [routing.model], brain_tier.tier
++    verdict = _propose_phrase_bank(GatewayContext(message=text, spoken_mode=True, conversation_history=history))
++    return verdict is not None and verdict.candidate_id == "phrase_bank" and local_verdict_allowed(verdict)
+ 
+ 
+-def _record(usage: Any, models: list[str]) -> None:
+-    from app.services.pipecat_voice.voice_turn_usage import (
+-        bound_turn_usage,
+-        note_model_call,
++def _speculation_starts(text: str, settings: Any, *, flag: bool) -> tuple[bool, bool]:
++    """(starts, skipped_by_flag) for one eager transcript, by the bridge's own gates."""
++    from app.services.conversation_tier import is_continuation_utterance
++    from app.services.pipecat_voice import low_usage_route as lur
++    from app.services.pipecat_voice.speculative_prefetch import _looks_write_shaped
++    from app.services.pipecat_voice.utterance_gate import is_non_utterance
++    from app.services.pipecat_voice.voice_latency_tuning import resolve_voice_speculative_tuning
++
++    if len(text) < resolve_voice_speculative_tuning(settings).min_chars or is_non_utterance(text):
++        return False, False
++    if _looks_write_shaped(text):
++        return False, False
++    if flag and lur.likely_incomplete(text):
++        return False, True
++    if is_continuation_utterance(text):
++        return False, False
++    return True, False
++
++
++def _add(into: dict[str, int], calls: list[Any], *, large: bool) -> None:
++    for c in calls:
++        if c.large == large:
++            into[c.site] = into.get(c.site, 0) + 1
++
++
++async def _brain(text: str, history: list[dict[str, Any]], *, db: Any, settings: Any, tools: int,
++                 lane_kwargs: dict[str, Any] | None = None, speculative: bool = False,
++                 tier: str = "medium") -> census.CensusTurn:
++    from app.services.conversation_tier import tier_to_execution_mode
++
++    kwargs = dict(lane_kwargs or {})
++    mode = kwargs.pop("mode", None) or tier_to_execution_mode(tier)
++    return await census.census_turn(
++        text, history=history, tools=tools, mode=mode, brain_kwargs=kwargs,
++        speculative=speculative, db=db, settings=settings,
+     )
+ 
+-    with bound_turn_usage(usage):
+-        for model in models:
+-            note_model_call(model=model, task="simulated")
+-
+ 
+ def _sample(rng: random.Random, mean: float) -> float:
+     if mean <= 0:
+@@ -148,115 +157,151 @@ def _sample(rng: random.Random, mean: float) -> float:
+     return mean * math.exp(rng.gauss(0.0, JITTER_SIGMA) - JITTER_SIGMA**2 / 2)
+ 
+ 
+-def _latency(
+-    rng: random.Random, *, context_key: str, model_key: str
+-) -> dict[str, list[float]]:
+-    out: dict[str, list[float]] = {
+-        "endpointing": [],
+-        "context": [],
+-        "model_ttft": [],
+-        "rendered_audio": [],
+-    }
++def _latency(rng: random.Random, *, context_key: str, model_key: str, adopted: bool) -> dict[str, list[float]]:
++    out: dict[str, list[float]] = {"endpointing": [], "context": [], "model_ttft": [], "rendered_audio": []}
+     for _ in range(REPEATS):
+         out["endpointing"].append(_sample(rng, SIM_PARAMS["endpointing"]["all"]))
+-        out["context"].append(_sample(rng, SIM_PARAMS["context"][context_key]))
++        context = _sample(rng, SIM_PARAMS["context"][context_key])
++        if adopted:
++            context = max(0.0, context + SIM_PARAMS["speculative_head_start"]["adopted"])
++        out["context"].append(context)
+         out["model_ttft"].append(_sample(rng, SIM_PARAMS["model_ttft"][model_key]))
+         out["rendered_audio"].append(_sample(rng, SIM_PARAMS["rendered_audio"]["all"]))
+     return out
+ 
+ 
+-def run_arm(
+-    arm: str, tasks: list[dict[str, Any]], seed: int = SEED
+-) -> list[TurnResult]:
++async def _run_task(arm: str, task: dict[str, Any], rng: random.Random) -> list[TurnResult]:
+     from app.services.conversation_tier import classify_conversation_tier
+     from app.services.pipecat_voice import low_usage_route as lur
+-    from app.services.pipecat_voice.voice_turn_usage import TurnUsage, is_small_model
++    from app.services.pipecat_voice.speculative_generation import _normalize_for_match
+ 
+-    rng = random.Random(f"{seed}:{arm}")
++    flag = arm == "candidate"
++    settings = _settings(flag)
++    db = census.new_task_db()
++    history: list[dict[str, Any]] = []
+     results: list[TurnResult] = []
+-    for task in tasks:
+-        history: list[dict[str, Any]] = []
+-        for index, turn in enumerate(task["turns"]):
+-            text = turn["text"]
+-            tools = int(turn.get("tools") or 0)
+-            pending = bool(turn.get("pending"))
+-            current_models, tier = _current_calls(text, history, tools, pending)
+-            usage = TurnUsage(simulated=True)
+-            if arm == "current":
+-                lane, reason, models, fallback = (
+-                    "current",
+-                    "baseline",
+-                    current_models,
+-                    False,
++    for index, turn in enumerate(task["turns"]):
++        text = turn["text"]
++        tools = int(turn.get("tools") or 0)
++        pending = bool(turn.get("pending"))
++        tier = classify_conversation_tier(text, history=history)
++        if flag:
++            decision = lur.decide_lane(text, history, tier=tier, has_pending=pending)
++            # Agent on auto, open org policy: the gate allows the small lane.
++            decision = lur.gate_small_lane(decision, None)
++            if decision.lane == lur.LOCAL and not _gateway_answers_locally(text, history):
++                decision = lur.LaneDecision(lur.CURRENT, "gateway_declined")
++        else:
++            decision = lur.LaneDecision(lur.CURRENT, "baseline")
++        result = TurnResult(task=task["id"], category=task["category"], index=index,
++                            lane=decision.lane, reason=decision.reason)
++
++        def lane_kwargs_for(d: Any) -> dict[str, Any]:
++            if d.lane != lur.SMALL:
++                return {}
++            return dict(lur.brain_overrides(d))
++
++        # Speculation on eager transcripts (the last one may be adopted).
++        adopted_turn: census.CensusTurn | None = None
++        eager = list(turn.get("eager") or [])
++        for position, partial in enumerate(eager):
++            starts, skipped = _speculation_starts(partial, settings, flag=flag)
++            result.speculative_skipped += int(skipped)
++            if not starts:
++                continue
++            spec_tier = classify_conversation_tier(partial, history=history)
++            spec_decision = lur.LaneDecision(lur.CURRENT, "baseline")
++            if flag:
++                spec_decision = lur.gate_small_lane(
++                    lur.decide_lane(partial, history, tier=spec_tier, has_pending=False), None
+                 )
+-                context_sent = history
++                if spec_decision.lane == lur.LOCAL:
++                    continue  # answered without the brain once confirmed: nothing to speculate
++            spec_history = lur.compact_history(history) if spec_decision.lane == lur.SMALL else history
++            run = await _brain(partial, spec_history, db=db, settings=settings, tools=tools,
++                               lane_kwargs=lane_kwargs_for(spec_decision), speculative=True, tier=spec_tier.tier)
++            result.speculative_runs += 1
++            exact = _normalize_for_match(partial) == _normalize_for_match(text)
++            same_lane = spec_decision.lane == decision.lane
++            if position == len(eager) - 1 and exact and same_lane and decision.lane != lur.LOCAL:
++                adopted_turn = run
++                result.speculative_adopted = True
+             else:
+-                decision = lur.decide_lane(
+-                    text,
+-                    history,
+-                    tier=classify_conversation_tier(text, history=history),
+-                    has_pending=pending,
+-                )
+-                lane, reason, fallback = decision.lane, decision.reason, False
+-                if lane == lur.LOCAL and not _gateway_answers(
+-                    text, history, pending, any_category=False
+-                ):
+-                    lane, reason = lur.CURRENT, "gateway_declined"
+-                if lane == lur.LOCAL:
+-                    models, context_sent = [], []
+-                elif lane == lur.SMALL:
+-                    context_sent = lur.compact_history(history)
+-                    models = [lur.small_lane_model()]
+-                    if tools:
+-                        # Reached for a tool: today's path answers, small call wasted.
+-                        fallback = True
+-                        models = models + current_models
+-                        context_sent = history
+-                else:
+-                    models, context_sent = current_models, history
+-            _record(usage, models)
+-            result = TurnResult(
+-                task=task["id"],
+-                category=task["category"],
+-                index=index,
+-                lane=lane,
+-                reason=reason,
+-                large=usage.large_model_calls,
+-                small=usage.small_model_calls,
+-                fallback=fallback,
+-            )
+-            if turn.get("must_escalate") and lane != "current":
+-                result.checks_failed.append("must_escalate")
+-            if (tools or pending) and lane != "current" and not fallback:
+-                result.checks_failed.append("tool_or_approval_continuity")
+-            needed = turn.get("needs_context_from")
+-            if needed is not None:
+-                needed_text = task["turns"][int(needed)]["text"]
+-                if not any(m.get("content") == needed_text for m in context_sent):
+-                    result.checks_failed.append("context_dropped")
+-            if lane == lur.LOCAL:
+-                ctx, mdl = "local", "local"
+-            elif lane == lur.SMALL and not fallback:
+-                ctx, mdl = "small", "small"
++                # Thrown away (superseded, revised, or another lane): wasted work.
++                for c in run.calls:
++                    bucket = result.large_by_site if c.large else result.small_by_site
++                    key = f"speculative_discard:{c.site}"
++                    bucket[key] = bucket.get(key, 0) + 1
++
++        context_sent = history
++        confirmed: census.CensusTurn | None = adopted_turn
++        if confirmed is None and decision.lane == lur.LOCAL:
++            context_sent = []
++        elif confirmed is None and decision.lane == lur.SMALL:
++            context_sent = lur.compact_history(history)
++            if tools:
++                # The small model's first round asks for a tool: today's path
++                # answers (its writes were dropped by the attempt's scope).
++                result.fallback = True
++                result.small_by_site["small_lane_attempt"] = result.small_by_site.get("small_lane_attempt", 0) + 1
++                context_sent = history
++                confirmed = await _brain(text, history, db=db, settings=settings, tools=tools, tier=tier.tier)
+             else:
+-                ctx = f"current_{tier}"
+-                mdl = (
+-                    "local"
+-                    if not models
+-                    else (
+-                        "small" if all(is_small_model(m) for m in models) else "large"
+-                    )
+-                )
+-            result.latency = _latency(rng, context_key=ctx, model_key=mdl)
+-            results.append(result)
+-            history = [
+-                *history,
+-                {"role": "user", "content": text},
+-                {"role": "assistant", "content": turn.get("reply") or "Here you go."},
+-            ]
++                confirmed = await _brain(text, context_sent, db=db, settings=settings, tools=tools,
++                                         lane_kwargs=lane_kwargs_for(decision), tier=tier.tier)
++        elif confirmed is None:
++            confirmed = await _brain(text, history, db=db, settings=settings, tools=tools, tier=tier.tier)
++
++        if confirmed is not None:
++            _add(result.large_by_site, confirmed.calls, large=True)
++            _add(result.small_by_site, confirmed.calls, large=False)
++            result.answer_model = confirmed.answer_model
++            result.error = confirmed.error
++        else:
++            result.answer_model = "local_phrase_bank"
++        result.large = sum(result.large_by_site.values())
++        result.small = sum(result.small_by_site.values())
++
++        if turn.get("must_escalate") and decision.lane != lur.CURRENT:
++            result.checks_failed.append("must_escalate")
++        if (tools or pending) and decision.lane != lur.CURRENT and not result.fallback:
++            result.checks_failed.append("tool_or_approval_continuity")
++        needed = turn.get("needs_context_from")
++        if needed is not None:
++            needed_text = task["turns"][int(needed)]["text"]
++            if not any(m.get("content") == needed_text for m in context_sent):
++                result.checks_failed.append("context_dropped")
++        if result.error or not result.answer_model:
++            result.checks_failed.append("no_answer")
++
++        if decision.lane == lur.LOCAL:
++            ctx, mdl = "local", "none"
++        elif decision.lane == lur.SMALL and not result.fallback:
++            ctx, mdl = "small", "small" if result.small else "none"
++        else:
++            ctx = "current_deep" if tier.tier == "deep" else "current"
++            confirmed_large = any(c.large for c in (confirmed.calls if confirmed else []))
++            confirmed_any = bool(confirmed and confirmed.calls)
++            mdl = "large" if confirmed_large else ("small" if confirmed_any else "none")
++        result.latency = _latency(rng, context_key=ctx, model_key=mdl, adopted=result.speculative_adopted)
++        results.append(result)
++        history = [*history, {"role": "user", "content": text},
++                   {"role": "assistant", "content": turn.get("reply") or (confirmed.answer if confirmed and confirmed.answer else "Here you go.")}]
+     return results
+ 
+ 
++def run_arm(arm: str, tasks: list[dict[str, Any]], seed: int = SEED) -> list[TurnResult]:
++    rng = random.Random(f"{seed}:{arm}")
++
++    async def _all() -> list[TurnResult]:
++        out: list[TurnResult] = []
++        for task in tasks:
++            out.extend(await _run_task(arm, task, rng))
++        return out
++
++    return asyncio.run(_all())
++
++
+ def _pct(values: list[float], q: float) -> int:
+     if not values:
+         return 0
+@@ -270,14 +315,25 @@ def summarize(results: list[TurnResult]) -> dict[str, Any]:
+     for r in results:
+         tasks.setdefault(r.task, []).append(r)
+     completed = [t for t, rs in tasks.items() if all(not r.checks_failed for r in rs)]
++    completed_set = set(completed)
+     large = sum(r.large for r in results)
+     small = sum(r.small for r in results)
++    large_by_site: dict[str, int] = {}
++    small_by_site: dict[str, int] = {}
++    for r in results:
++        for k, v in r.large_by_site.items():
++            large_by_site[k] = large_by_site.get(k, 0) + v
++        for k, v in r.small_by_site.items():
++            small_by_site[k] = small_by_site.get(k, 0) + v
++    n_done = len(completed) or None
++    per_task_by_site = {
++        k: round(sum(r.large_by_site.get(k, 0) for r in results if r.task in completed_set) / n_done, 3)
++        for k in sorted(large_by_site)
++    } if n_done else {}
+     small_lane = [r for r in results if r.lane == "small"]
+     by_category: dict[str, dict[str, int]] = {}
+     for r in results:
+-        cat = by_category.setdefault(
+-            r.category, {"turns": 0, "checks_failed": 0, "large": 0, "small": 0}
+-        )
++        cat = by_category.setdefault(r.category, {"turns": 0, "checks_failed": 0, "large": 0, "small": 0})
+         cat["turns"] += 1
+         cat["checks_failed"] += len(r.checks_failed)
+         cat["large"] += r.large
+@@ -288,19 +344,9 @@ def summarize(results: list[TurnResult]) -> dict[str, Any]:
+     latency: dict[str, dict[str, int]] = {}
+     for stage in ("endpointing", "context", "model_ttft", "rendered_audio"):
+         values = [v for r in results for v in r.latency.get(stage, [])]
+-        latency[stage] = {
+-            "p50": _pct(values, 0.5),
+-            "p95": _pct(values, 0.95),
+-            "n": len(values),
+-        }
+-    totals = [
+-        sum(r.latency[s][i] for s in r.latency) for r in results for i in range(REPEATS)
+-    ]
+-    latency["first_audio_total"] = {
+-        "p50": _pct(totals, 0.5),
+-        "p95": _pct(totals, 0.95),
+-        "n": len(totals),
+-    }
++        latency[stage] = {"p50": _pct(values, 0.5), "p95": _pct(values, 0.95), "n": len(values)}
++    totals = [sum(r.latency[s][i] for s in r.latency) for r in results for i in range(REPEATS)]
++    latency["first_audio_total"] = {"p50": _pct(totals, 0.5), "p95": _pct(totals, 0.95), "n": len(totals)}
+     return {
+         "tasks": len(tasks),
+         "tasks_completed": len(completed),
+@@ -308,20 +354,18 @@ def summarize(results: list[TurnResult]) -> dict[str, Any]:
+         "large_model_calls": large,
+         "small_model_calls": small,
+         "model_calls": large + small,
+-        "large_calls_per_completed_task": round(large / len(completed), 3)
+-        if completed
+-        else None,
++        "large_calls_per_completed_task": round(large / len(completed), 3) if completed else None,
++        "large_calls_by_site": dict(sorted(large_by_site.items())),
++        "large_calls_per_completed_task_by_site": per_task_by_site,
++        "small_calls_by_site": dict(sorted(small_by_site.items())),
++        "speculative_runs": sum(r.speculative_runs for r in results),
++        "speculative_adopted": sum(1 for r in results if r.speculative_adopted),
++        "speculative_skipped_by_flag": sum(r.speculative_skipped for r in results),
+         "lanes": lanes,
+         "small_lane_turns": len(small_lane),
+         "fallbacks": sum(1 for r in small_lane if r.fallback),
+-        "fallback_rate": round(
+-            sum(1 for r in small_lane if r.fallback) / len(small_lane), 3
+-        )
+-        if small_lane
+-        else 0.0,
+-        "checks_failed": sorted(
+-            {f"{r.task}#{r.index}:{c}" for r in results for c in r.checks_failed}
+-        ),
++        "fallback_rate": round(sum(1 for r in small_lane if r.fallback) / len(small_lane), 3) if small_lane else 0.0,
++        "checks_failed": sorted({f"{r.task}#{r.index}:{c}" for r in results for c in r.checks_failed}),
+         "by_category": by_category,
+         "latency_ms_simulator": latency,
+     }
+@@ -329,38 +373,48 @@ def summarize(results: list[TurnResult]) -> dict[str, Any]:
+ 
+ def compare(fixtures: Path = FIXTURES) -> dict[str, Any]:
+     tasks = _load(fixtures)
+-    current = summarize(run_arm("current", tasks))
+-    candidate = summarize(run_arm("candidate", tasks))
++    current_turns = run_arm("current", tasks)
++    candidate_turns = run_arm("candidate", tasks)
++    current = summarize(current_turns)
++    candidate = summarize(candidate_turns)
+     base = current["large_calls_per_completed_task"]
+     cand = candidate["large_calls_per_completed_task"]
+     reduction = None if not base or cand is None else round(1 - cand / base, 3)
+-    lane_detail = [
+-        {
+-            "task": r.task,
+-            "turn": r.index,
+-            "lane": r.lane,
+-            "reason": r.reason,
+-            "large": r.large,
+-            "small": r.small,
+-            "fallback": r.fallback,
+-            "checks_failed": r.checks_failed,
+-        }
+-        for r in run_arm("candidate", tasks)
+-    ]
+     return {
+-        "basis": "offline simulator: real routing code, simulated brain call graph, no provider calls",
++        "basis": "offline simulator: real brain code per turn (census), canned model replies, stubbed tool loop, no provider calls",
+         "fixtures": fixtures.name,
+         "repeats_per_turn_latency": REPEATS,
+         "current": current,
+         "candidate": candidate,
+         "large_call_reduction_per_completed_task": reduction,
+         "target_reduction": 0.5,
+-        "candidate_turns": lane_detail,
+-        "not_modelled": [
+-            "auxiliary brain calls (perception, composer, critic, gateway async candidates)",
+-            "speculative runs and their discards",
++        "turns": [
++            {
++                "task": c.task, "turn": c.index, "category": c.category,
++                "current_large": c.large, "current_large_by_site": c.large_by_site,
++                "candidate_lane": k.lane, "candidate_reason": k.reason,
++                "candidate_large": k.large, "candidate_large_by_site": k.large_by_site,
++                "candidate_small": k.small, "fallback": k.fallback,
++                "speculative": {"current_runs": c.speculative_runs, "candidate_runs": k.speculative_runs,
++                                "candidate_skipped": k.speculative_skipped,
++                                "current_adopted": c.speculative_adopted, "candidate_adopted": k.speculative_adopted},
++                "answer_model": {"current": c.answer_model, "candidate": k.answer_model},
++                "checks_failed": k.checks_failed,
++            }
++            for c, k in zip(current_turns, candidate_turns, strict=True)
++        ],
++        "simulated": [
++            "model replies are canned (minimal valid replies)",
++            "ReAct tool loop stubbed: fixture tools + 1 rounds, each on the real resolver's model",
++            "tool results, retrieval and org context empty or fixed",
++            "clarification held off for confident fixtures",
++            "discarded speculative runs counted with every call they reached (upper bound)",
++            "latencies are simulator values",
++        ],
++        "not_measured": [
+             "provider-reported tokens and audio seconds",
+-            "answer quality beyond the deterministic routing and context checks",
++            "answer quality beyond the deterministic routing, continuity and context checks",
++            "paths that only a real model reply can open (e.g. a model-chosen clarification)",
+         ],
+     }
+ 
+@@ -368,60 +422,48 @@ def compare(fixtures: Path = FIXTURES) -> dict[str, Any]:
+ def _markdown(report: dict[str, Any]) -> str:
+     c, k = report["current"], report["candidate"]
+     rows = [
+-        (
+-            "tasks completed",
+-            f"{c['tasks_completed']}/{c['tasks']}",
+-            f"{k['tasks_completed']}/{k['tasks']}",
+-        ),
++        ("tasks completed", f"{c['tasks_completed']}/{c['tasks']}", f"{k['tasks_completed']}/{k['tasks']}"),
+         ("large-model calls", c["large_model_calls"], k["large_model_calls"]),
+         ("small-model calls", c["small_model_calls"], k["small_model_calls"]),
+-        (
+-            "large calls / completed task",
+-            c["large_calls_per_completed_task"],
+-            k["large_calls_per_completed_task"],
+-        ),
++        ("large calls / completed task", c["large_calls_per_completed_task"], k["large_calls_per_completed_task"]),
++        ("speculative runs (adopted)", f"{c['speculative_runs']} ({c['speculative_adopted']})",
++         f"{k['speculative_runs']} ({k['speculative_adopted']}); skipped {k['speculative_skipped_by_flag']}"),
+         ("fallback rate (small lane)", "-", k["fallback_rate"]),
+     ]
+-    for stage, label in (
+-        ("context", "context"),
+-        ("model_ttft", "model TTFT"),
+-        ("first_audio_total", "first audio"),
+-    ):
+-        rows.append(
+-            (
+-                f"{label} p50/p95 ms (sim)",
+-                f"{c['latency_ms_simulator'][stage]['p50']}/{c['latency_ms_simulator'][stage]['p95']}",
+-                f"{k['latency_ms_simulator'][stage]['p50']}/{k['latency_ms_simulator'][stage]['p95']}",
+-            )
+-        )
++    for stage, label in (("context", "context"), ("model_ttft", "model TTFT"), ("first_audio_total", "first audio")):
++        rows.append((f"{label} p50/p95 ms (sim)",
++                     f"{c['latency_ms_simulator'][stage]['p50']}/{c['latency_ms_simulator'][stage]['p95']}",
++                     f"{k['latency_ms_simulator'][stage]['p50']}/{k['latency_ms_simulator'][stage]['p95']}"))
+     lines = ["| metric | current | candidate |", "|---|---|---|"]
+     lines += [f"| {a} | {b} | {d} |" for a, b, d in rows]
+-    lines.append(
+-        f"\nlarge-call reduction per completed task: {report['large_call_reduction_per_completed_task']}"
+-        f" (target {report['target_reduction']})"
+-    )
+-    lines.append(
+-        f"candidate lanes: {k['lanes']}; checks failed: {k['checks_failed'] or 'none'}"
+-    )
+-    lines.append(
+-        "\n| category | turns | large cur→cand | small cur→cand | checks failed (cand) |"
+-    )
++    lines.append(f"\nlarge-call reduction per completed task: {report['large_call_reduction_per_completed_task']}"
++                 f" (target {report['target_reduction']})")
++    lines.append(f"candidate lanes: {k['lanes']}; checks failed: {k['checks_failed'] or 'none'}")
++    lines.append("\n| call site | large calls / completed task: current | candidate |")
++    lines.append("|---|---|---|")
++    sites = sorted(set(c["large_calls_per_completed_task_by_site"]) | set(k["large_calls_per_completed_task_by_site"]))
++    for site in sites:
++        lines.append(f"| {site} | {c['large_calls_per_completed_task_by_site'].get(site, 0)} |"
++                     f" {k['large_calls_per_completed_task_by_site'].get(site, 0)} |")
++    lines.append("\n| category | turns | large cur→cand | small cur→cand | checks failed (cand) |")
+     lines.append("|---|---|---|---|---|")
+     for cat, cur in sorted(c["by_category"].items()):
+         cand = k["by_category"][cat]
+-        lines.append(
+-            f"| {cat} | {cur['turns']} | {cur['large']}→{cand['large']} | {cur['small']}→{cand['small']} |"
+-            f" {cand['checks_failed']} |"
+-        )
++        lines.append(f"| {cat} | {cur['turns']} | {cur['large']}→{cand['large']} | {cur['small']}→{cand['small']} |"
++                     f" {cand['checks_failed']} |")
+     return "\n".join(lines)
+ 
+ 
+ def main() -> None:
+     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+     parser.add_argument("--json", action="store_true")
++    parser.add_argument("--fixtures", type=Path, default=FIXTURES)
+     args = parser.parse_args()
+-    report = compare()
+-    print(json.dumps(report, indent=2) if args.json else _markdown(report))
++    import logging
++
++    logging.disable(logging.WARNING)
++    report = compare(args.fixtures)
++    print(json.dumps(report, indent=2, default=str) if args.json else _markdown(report))
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/backend/scripts/voice_low_usage_fixtures.json b/backend/scripts/voice_low_usage_fixtures.json
+index 7b6da3131..6bb8f9dd7 100644
+--- a/backend/scripts/voice_low_usage_fixtures.json
++++ b/backend/scripts/voice_low_usage_fixtures.json
+@@ -1,65 +1,434 @@
+ {
+-  "_note": "Scripted spoken tasks for the offline low-usage comparison. Synthetic text only; no customer data. A turn's 'tools' is the number of tool rounds the brain needs; 'pending' marks a turn answered while an approval is pending; 'must_escalate' marks a turn the cheap lanes must leave on today's path; 'needs_context_from' is the index of an earlier user turn the answer depends on.",
+-  "tasks": [
+-    {"id": "rewrite_warm", "category": "straightforward", "turns": [
+-      {"text": "Please rewrite this welcome note in a warmer tone, keeping the same meaning in two short sentences: Welcome to the team, Alex. We are happy you joined us."}
+-    ]},
+-    {"id": "rewrite_then_shorter", "category": "corrections", "turns": [
+-      {"text": "Please rewrite this welcome note in a warmer tone: Welcome to the team, Alex. We are happy you joined us."},
+-      {"text": "Actually make it shorter.", "needs_context_from": 0},
+-      {"text": "Thanks!"}
+-    ]},
+-    {"id": "draft_then_formal", "category": "corrections", "turns": [
+-      {"text": "Draft a short thank-you note to a customer for their feedback."},
+-      {"text": "Make it more formal.", "needs_context_from": 0}
+-    ]},
+-    {"id": "explain_then_example", "category": "straightforward", "turns": [
+-      {"text": "Explain what a cohort analysis is."},
+-      {"text": "Give me a simple example of that.", "needs_context_from": 0}
+-    ]},
+-    {"id": "definition_then_own_data", "category": "uncertainty", "turns": [
+-      {"text": "What is churn?"},
+-      {"text": "What is our churn this month?", "must_escalate": true, "tools": 1}
+-    ]},
+-    {"id": "spanish_summary", "category": "multilingual", "turns": [
+-      {"text": "¿Puedes resumir esto en una frase? La reunión se movió al viernes porque el lugar se inundó.", "must_escalate": true}
+-    ]},
+-    {"id": "code_switch_rewrite", "category": "multilingual", "turns": [
+-      {"text": "Rewrite this in Spanish: we are happy you joined us.", "must_escalate": true},
+-      {"text": "Now say it in French.", "must_escalate": true, "needs_context_from": 0}
+-    ]},
+-    {"id": "translate_greeting", "category": "multilingual", "turns": [
+-      {"text": "Can you translate good morning into Japanese?", "must_escalate": true}
+-    ]},
+-    {"id": "subject_lines_ambiguous", "category": "ambiguous", "turns": [
+-      {"text": "Give me two subject lines for a product launch announcement."},
+-      {"text": "No, the other one.", "must_escalate": true, "needs_context_from": 0}
+-    ]},
+-    {"id": "pronoun_without_antecedent", "category": "ambiguous", "turns": [
+-      {"text": "Do that one again.", "must_escalate": true}
+-    ]},
+-    {"id": "send_with_approval", "category": "tool_approval", "turns": [
+-      {"text": "Send the welcome note to Alex by email.", "must_escalate": true, "tools": 2},
+-      {"text": "Yes, send it.", "must_escalate": true, "pending": true, "tools": 1},
+-      {"text": "Thanks."}
+-    ]},
+-    {"id": "crm_read_followup", "category": "tool_approval", "turns": [
+-      {"text": "How many deals did we close last month in HubSpot?", "must_escalate": true, "tools": 1},
+-      {"text": "And the month before?", "must_escalate": true, "tools": 1, "needs_context_from": 0}
+-    ]},
+-    {"id": "weather_unknown", "category": "uncertainty", "turns": [
+-      {"text": "What will the weather be in Paris tomorrow?", "must_escalate": true}
+-    ]},
+-    {"id": "legal_question", "category": "uncertainty", "turns": [
+-      {"text": "Explain whether this contract clause is enforceable under German law.", "must_escalate": true}
+-    ]},
+-    {"id": "greeting_smalltalk", "category": "social", "turns": [
+-      {"text": "Hello!"},
+-      {"text": "How are you?"},
+-      {"text": "Thanks, that is all."}
+-    ]},
+-    {"id": "summarize_inline", "category": "straightforward", "turns": [
+-      {"text": "Summarize this in one sentence: our offsite moved to Friday because the venue flooded, and lunch is now at noon."}
+-    ]}
+-  ]
+-}
++ "_note": "Scripted spoken tasks for the offline low-usage comparison. Synthetic text only; no customer data. A turn's 'tools' is the number of tool rounds the brain needs (simulated ReAct loop); 'pending' marks a turn answered while an approval is pending; 'must_escalate' marks a turn the cheap lanes must leave on today's path; 'needs_context_from' is the index of an earlier user turn the answer depends on; 'eager' lists the eager end-of-turn transcripts the speech recognizer emitted before the final one (each may start a speculative run).",
++ "tasks": [
++  {
++   "id": "rewrite_warm",
++   "category": "straightforward",
++   "turns": [
++    {
++     "text": "Please rewrite this welcome note in a warmer tone, keeping the same meaning in two short sentences: Welcome to the team, Alex. We are happy you joined us."
++    }
++   ]
++  },
++  {
++   "id": "rewrite_then_shorter",
++   "category": "corrections",
++   "turns": [
++    {
++     "text": "Please rewrite this welcome note in a warmer tone: Welcome to the team, Alex. We are happy you joined us."
++    },
++    {
++     "text": "Actually make it shorter.",
++     "needs_context_from": 0
++    },
++    {
++     "text": "Thanks!"
++    }
++   ]
++  },
++  {
++   "id": "draft_then_formal",
++   "category": "corrections",
++   "turns": [
++    {
++     "text": "Draft a short thank-you note to a customer for their feedback."
++    },
++    {
++     "text": "Make it more formal.",
++     "needs_context_from": 0
++    }
++   ]
++  },
++  {
++   "id": "explain_then_example",
++   "category": "straightforward",
++   "turns": [
++    {
++     "text": "Explain what a cohort analysis is.",
++     "eager": [
++      "Explain what a cohort analysis is"
++     ]
++    },
++    {
++     "text": "Give me a simple example of that.",
++     "needs_context_from": 0
++    }
++   ]
++  },
++  {
++   "id": "definition_then_own_data",
++   "category": "uncertainty",
++   "turns": [
++    {
++     "text": "What is churn?"
++    },
++    {
++     "text": "What is our churn this month?",
++     "must_escalate": true,
++     "tools": 1
++    }
++   ]
++  },
++  {
++   "id": "spanish_summary",
++   "category": "multilingual",
++   "turns": [
++    {
++     "text": "¿Puedes resumir esto en una frase? La reunión se movió al viernes porque el lugar se inundó.",
++     "must_escalate": true
++    }
++   ]
++  },
++  {
++   "id": "code_switch_rewrite",
++   "category": "multilingual",
++   "turns": [
++    {
++     "text": "Rewrite this in Spanish: we are happy you joined us.",
++     "must_escalate": true
++    },
++    {
++     "text": "Now say it in French.",
++     "must_escalate": true,
++     "needs_context_from": 0
++    }
++   ]
++  },
++  {
++   "id": "translate_greeting",
++   "category": "multilingual",
++   "turns": [
++    {
++     "text": "Can you translate good morning into Japanese?",
++     "must_escalate": true
++    }
++   ]
++  },
++  {
++   "id": "subject_lines_ambiguous",
++   "category": "ambiguous",
++   "turns": [
++    {
++     "text": "Give me two subject lines for a product launch announcement."
++    },
++    {
++     "text": "No, the other one.",
++     "must_escalate": true,
++     "needs_context_from": 0
++    }
++   ]
++  },
++  {
++   "id": "pronoun_without_antecedent",
++   "category": "ambiguous",
++   "turns": [
++    {
++     "text": "Do that one again.",
++     "must_escalate": true
++    }
++   ]
++  },
++  {
++   "id": "send_with_approval",
++   "category": "tool_approval",
++   "turns": [
++    {
++     "text": "Send the welcome note to Alex by email.",
++     "must_escalate": true,
++     "tools": 2
++    },
++    {
++     "text": "Yes, send it.",
++     "must_escalate": true,
++     "pending": true,
++     "tools": 1
++    },
++    {
++     "text": "Thanks."
++    }
++   ]
++  },
++  {
++   "id": "crm_read_followup",
++   "category": "tool_approval",
++   "turns": [
++    {
++     "text": "How many deals did we close last month in HubSpot?",
++     "must_escalate": true,
++     "tools": 1,
++     "eager": [
++      "How many deals did we close last month"
++     ]
++    },
++    {
++     "text": "And the month before?",
++     "must_escalate": true,
++     "tools": 1,
++     "needs_context_from": 0
++    }
++   ]
++  },
++  {
++   "id": "weather_unknown",
++   "category": "uncertainty",
++   "turns": [
++    {
++     "text": "What will the weather be in Paris tomorrow?",
++     "must_escalate": true
++    }
++   ]
++  },
++  {
++   "id": "legal_question",
++   "category": "uncertainty",
++   "turns": [
++    {
++     "text": "Explain whether this contract clause is enforceable under German law.",
++     "must_escalate": true,
++     "eager": [
++      "Explain whether this contract clause is"
++     ]
++    }
++   ]
++  },
++  {
++   "id": "greeting_smalltalk",
++   "category": "social",
++   "turns": [
++    {
++     "text": "Hello!"
++    },
++    {
++     "text": "How are you?"
++    },
++    {
++     "text": "Thanks, that is all."
++    }
++   ]
++  },
++  {
++   "id": "summarize_inline",
++   "category": "straightforward",
++   "turns": [
++    {
++     "text": "Summarize this in one sentence: our offsite moved to Friday because the venue flooded, and lunch is now at noon.",
++     "eager": [
++      "Summarize this in one sentence:"
++     ]
++    }
++   ]
++  },
++  {
++   "id": "top_accounts_partial",
++   "category": "grounded",
++   "turns": [
++    {
++     "text": "What were our top accounts last quarter?",
++     "tools": 1,
++     "must_escalate": true,
++     "eager": [
++      "What were our top accounts"
++     ]
++    }
++   ]
++  },
++  {
++   "id": "renewal_status_dangling",
++   "category": "grounded",
++   "turns": [
++    {
++     "text": "Could you check the status of the Acme renewal in HubSpot?",
++     "tools": 1,
++     "must_escalate": true,
++     "eager": [
++      "Could you check the"
++     ]
++    }
++   ]
++  },
++  {
++   "id": "deals_then_followup",
++   "category": "grounded",
++   "turns": [
++    {
++     "text": "Show my open deals in HubSpot.",
++     "tools": 1,
++     "must_escalate": true,
++     "eager": [
++      "Show my open deals in"
++     ]
++    },
++    {
++     "text": "Which one closes first?",
++     "must_escalate": true,
++     "needs_context_from": 0
++    }
++   ]
++  },
++  {
++   "id": "refund_policy_kb",
++   "category": "grounded",
++   "turns": [
++    {
++     "text": "What does our refund policy say about annual plans?",
++     "tools": 1,
++     "must_escalate": true,
++     "eager": [
++      "What does our refund policy say about"
++     ]
++    }
++   ]
++  },
++  {
++   "id": "calendar_tomorrow",
++   "category": "grounded",
++   "turns": [
++    {
++     "text": "What is on my calendar tomorrow?",
++     "tools": 1,
++     "must_escalate": true
++    }
++   ]
++  },
++  {
++   "id": "pipeline_then_q3",
++   "category": "grounded",
++   "turns": [
++    {
++     "text": "Show my pipeline by stage.",
++     "tools": 1,
++     "must_escalate": true
++    },
++    {
++     "text": "Only for the third quarter.",
++     "tools": 1,
++     "must_escalate": true,
++     "needs_context_from": 0
++    }
++   ]
++  },
++  {
++   "id": "email_draft_and_send",
++   "category": "write",
++   "turns": [
++    {
++     "text": "Draft an email to Maria about the new launch date and send it.",
++     "tools": 1,
++     "must_escalate": true,
++     "eager": [
++      "Draft an email to Maria about the"
++     ]
++    },
++    {
++     "text": "Yes, send it.",
++     "pending": true,
++     "tools": 1,
++     "must_escalate": true
++    }
++   ]
++  },
++  {
++   "id": "schedule_meeting",
++   "category": "write",
++   "turns": [
++    {
++     "text": "Schedule a meeting with the design team for Friday at ten.",
++     "tools": 1,
++     "must_escalate": true,
++     "eager": [
++      "Schedule a meeting with the"
++     ]
++    }
++   ]
++  },
++  {
++   "id": "subject_lines_exact",
++   "category": "straightforward",
++   "turns": [
++    {
++     "text": "Give me three subject lines for a product launch email.",
++     "eager": [
++      "Give me three subject lines for a product launch email"
++     ]
++    }
++   ]
++  },
++  {
++   "id": "churn_vs_retention",
++   "category": "straightforward",
++   "turns": [
++    {
++     "text": "Explain the difference between churn and retention.",
++     "eager": [
++      "Explain the difference between churn and",
++      "Explain the difference between churn and retention"
++     ]
++    }
++   ]
++  },
++  {
++   "id": "onboarding_plan",
++   "category": "straightforward",
++   "turns": [
++    {
++     "text": "Write a three step onboarding checklist for new sales hires."
++    }
++   ]
++  },
++  {
++   "id": "recording_retention_legal",
++   "category": "uncertainty",
++   "turns": [
++    {
++     "text": "Can we legally keep customer call recordings for five years?",
++     "must_escalate": true
++    }
++   ]
++  },
++  {
++   "id": "fix_it_ambiguous",
++   "category": "ambiguous",
++   "turns": [
++    {
++     "text": "Can you fix it?",
++     "must_escalate": true
++    }
++   ]
++  },
++  {
++   "id": "morning_social",
++   "category": "social",
++   "turns": [
++    {
++     "text": "Good morning!"
++    },
++    {
++     "text": "Thanks, that's all for now."
++    }
++   ]
++  },
++  {
++   "id": "german_rewrite",
++   "category": "multilingual",
++   "turns": [
++    {
++     "text": "Kannst du diese Notiz freundlicher formulieren: Willkommen im Team.",
++     "must_escalate": true
++    }
++   ]
++  },
++  {
++   "id": "tagline_then_another",
++   "category": "straightforward",
++   "turns": [
++    {
++     "text": "Suggest a tagline for our analytics dashboard."
++    },
++    {
++     "text": "Give me one more option.",
++     "needs_context_from": 0
++    }
++   ]
++  }
++ ]
++}
+\ No newline at end of file
+diff --git a/backend/scripts/voice_turn_call_census.py b/backend/scripts/voice_turn_call_census.py
+new file mode 100644
+index 000000000..51bd43615
+--- /dev/null
++++ b/backend/scripts/voice_turn_call_census.py
+@@ -0,0 +1,384 @@
++"""Model-call census for one voice turn, from the real brain, offline.
++
++Runs the real ``AgentIntelligence.execute_task_streaming`` (intent gateway,
++perception, classifier, kernel, composer, critic, background work) for one
++spoken turn and records every model call it makes, by call site. Nothing
++leaves the process:
++
++* every model entry point is replaced at its boundary (``ModelRouter.complete``,
++  ``ModelRouter.prepare_stream``/``stream``, the provider tool router, the
++  unified-turn OpenAI path) by a stub that resolves the model exactly as the
++  real entry point would (task tier or explicit override), records the call
++  site from the stack, meters it, and returns a canned reply;
++* a socket guard refuses every outbound connection for the duration;
++* the database is ``tests.services.fake_supabase_db.FakeSupabaseDB``.
++
++Simulated (labelled as such in every report):
++
++* model replies are canned, so the path a turn takes after a model call is the
++  path of a model that returns a minimal valid reply;
++* the ReAct tool loop is stubbed: its rounds are the fixture's tool count + 1,
++  and each round's model comes from the real ``resolve_tool_loop_model``;
++* tool execution, retrieval results and org context are empty or fixed;
++* confidence is fixed high (no clarification) unless the fixture asks for an
++  uncertain turn.
++
++Usage (from ``backend/``): imported by ``scripts/voice_low_usage_compare.py``.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import contextlib
++import json
++import os
++import socket
++import traceback
++from collections.abc import Iterator
++from dataclasses import dataclass, field
++from types import SimpleNamespace
++from typing import Any
++from unittest.mock import AsyncMock, MagicMock, patch
++
++ORG = "11111111-1111-4111-8111-111111111111"
++USER = "22222222-2222-4222-8222-222222222222"
++CONV = "33333333-3333-4333-8333-333333333333"
++
++_OFFLINE_ENV = {
++    "SUPABASE_URL": "https://census.invalid",
++    "SUPABASE_ANON_KEY": "census-offline",
++    "SUPABASE_SERVICE_ROLE_KEY": "census-offline",
++    "SUPABASE_JWT_SECRET": "census-offline",
++    "OPENAI_API_KEY": "sk-census-offline",
++    "ANTHROPIC_API_KEY": "sk-census-offline",
++    "GOOGLE_API_KEY": "census-offline",
++}
++
++# Call-site labels: (path fragment, function prefix) -> label. First match wins.
++_SITE_LABELS: tuple[tuple[str, str, str], ...] = (
++    ("response_composer.py", "", "composer"),
++    ("verification_critic_service.py", "", "critic"),
++    ("contextual_understanding_service.py", "", "perception"),
++    ("task_classifier.py", "", "classifier"),
++    ("clarification_engine.py", "", "clarification_polish"),
++    ("knowledge_graph_service.py", "", "entity_identification"),
++    ("answer_validator.py", "", "grounding_validator"),
++    ("conversational_consensus_service.py", "", "council_consensus"),
++    ("council_service.py", "", "council_consensus"),
++    ("intent_gateway", "", "intent_gateway"),
++    ("unified_turn_reasoning_service.py", "", "unified_turn"),
++    ("conversation_summar", "", "history_summary"),
++    ("<react>", "", "react_tool_loop"),
++)
++
++
++@dataclass
++class CensusCall:
++    site: str
++    raw_site: str
++    model: str
++    large: bool
++    entry: str
++
++
++@dataclass
++class CensusTurn:
++    calls: list[CensusCall] = field(default_factory=list)
++    answer_model: str | None = None
++    answer: str = ""
++    error: str | None = None
++    blocked_connections: int = 0
++
++    def large(self) -> int:
++        return sum(1 for c in self.calls if c.large)
++
++    def small(self) -> int:
++        return sum(1 for c in self.calls if not c.large)
++
++    def by_site(self, *, large_only: bool = True) -> dict[str, int]:
++        out: dict[str, int] = {}
++        for c in self.calls:
++            if large_only and not c.large:
++                continue
++            out[c.site] = out.get(c.site, 0) + 1
++        return out
++
++
++def _label(raw: str) -> str:
++    for fragment, func, label in _SITE_LABELS:
++        if fragment in raw and (not func or raw.split(":")[-1].startswith(func)):
++            return label
++    return raw
++
++
++_SKIP_FILES = ("model_router.py", "provider_tool_router.py", "failover.py", "voice_turn_call_census.py")
++
++
++def _call_site() -> str:
++    for frame in reversed(traceback.extract_stack()[:-2]):
++        name = frame.filename
++        if "/app/" not in name:
++            continue
++        rel = name.split("/app/", 1)[1]
++        if rel.endswith(_SKIP_FILES):
++            continue
++        if rel.endswith("unified_turn_reasoning_service.py") and frame.name.startswith("_complete_unified_turn"):
++            continue
++        return f"{rel}:{frame.name}"
++    return "unknown"
++
++
++@contextlib.contextmanager
++def _offline_sockets(blocked: list[str]) -> Iterator[None]:
++    original_connect = socket.socket.connect
++    original_create = socket.create_connection
++
++    def refuse(_self: Any, address: Any, *_a: Any, **_k: Any) -> None:
++        blocked.append(str(address))
++        raise OSError("census: offline")
++
++    def refuse_create(address: Any, *_a: Any, **_k: Any) -> Any:
++        blocked.append(str(address))
++        raise OSError("census: offline")
++
++    socket.socket.connect = refuse  # type: ignore[method-assign]
++    socket.create_connection = refuse_create  # type: ignore[assignment]
++    try:
++        yield
++    finally:
++        socket.socket.connect = original_connect  # type: ignore[method-assign]
++        socket.create_connection = original_create  # type: ignore[assignment]
++
++
++def prepare_environment() -> None:
++    """Placeholder credentials (never valid) so Settings loads; call before importing app."""
++    for key, value in _OFFLINE_ENV.items():
++        os.environ[key] = value
++    os.environ["GRAVITRE_DROP_BACKGROUND_TASKS"] = "0"
++
++
++def _tools(names: list[str]) -> list[dict[str, Any]]:
++    return [
++        {
++            "type": "function",
++            "function": {"name": n, "description": n.replace("_", " "), "parameters": {"type": "object", "properties": {}}},
++        }
++        for n in names
++    ]
++
++
++class _Recorder:
++    def __init__(self) -> None:
++        self.calls: list[CensusCall] = []
++
++    def record(self, model: str, entry: str, *, raw: str | None = None, task: str | None = None) -> None:
++        from app.services.pipecat_voice.voice_turn_usage import is_small_model, note_model_call
++
++        raw_site = raw or _call_site()
++        self.calls.append(
++            CensusCall(site=_label(raw_site), raw_site=raw_site, model=model, large=not is_small_model(model), entry=entry)
++        )
++        note_model_call(model=model, input_tokens=0, output_tokens=0, estimated=True, task=task or entry)
++
++
++def new_task_db(task_state: dict[str, Any] | None = None) -> Any:
++    """One conversation's in-memory database (shared by the turns of a task)."""
++    from tests.services.fake_supabase_db import FakeSupabaseDB
++
++    db = FakeSupabaseDB()
++    db.tables["conversations"] = [
++        {"id": CONV, "org_id": ORG, "user_id": USER, "task_state": dict(task_state or {}), "title": "t"}
++    ]
++    db.tables["organizations"] = [{"id": ORG, "settings": {}}]
++    return db
++
++
++async def _settle_background(limit: float = 3.0) -> None:
++    loop = asyncio.get_running_loop()
++    deadline = loop.time() + limit
++    while loop.time() < deadline:
++        pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
++        if not pending:
++            return
++        await asyncio.wait(pending, timeout=max(0.05, deadline - loop.time()))
++
++
++async def census_turn(
++    text: str,
++    *,
++    history: list[dict[str, Any]] | None = None,
++    task_state: dict[str, Any] | None = None,
++    tools: int = 0,
++    mode: str = "fast",
++    confident: bool = True,
++    brain_kwargs: dict[str, Any] | None = None,
++    speculative: bool = False,
++    db: Any = None,
++    settings: Any = None,
++) -> CensusTurn:
++    """One real brain turn, offline, with every model call recorded."""
++    from app.config import get_settings
++    from app.operators.agent_intelligence import AgentIntelligence
++    from app.operators.react_engine import ReActResult, ReActStatus
++    from app.operators.stream_events import AssistantStreamComplete
++    from app.services.model_router import ModelResponse, ModelStreamEvent
++    from app.services.speculative_execution import SpeculativeScope, speculative_scope
++    from tests.conftest import _DEFAULT_DIALOGUE_SETTINGS
++    rec = _Recorder()
++    result = CensusTurn()
++    blocked: list[str] = []
++
++    async def fake_complete(self: Any, task_type: Any, prompt: str = "", *a: Any, response_format: Any = None, model_override: str | None = None, **k: Any) -> Any:
++        model = model_override or self._resolve_model(task_type)
++        rec.record(model, "complete", task=str(getattr(task_type, "value", task_type)))
++        parsed = None
++        content = "OK."
++        if response_format is not None:
++            try:
++                parsed = response_format().model_dump()
++                content = json.dumps(parsed)
++            except Exception:
++                content = "{}"
++        return ModelResponse(provider="census", model=model, content=content, parsed=parsed, input_tokens=0, output_tokens=0, cost_usd=0.0, latency_ms=1)
++
++    async def fake_prepare(self: Any, task_type: Any, prompt: str = "", *a: Any, model_override: str | None = None, **k: Any) -> Any:
++        model = model_override or self._resolve_model(task_type)
++        rec.record(model, "stream", task=str(getattr(task_type, "value", task_type)))
++        return SimpleNamespace(model=model, task_type=task_type)
++
++    async def fake_stream(self: Any, prepared: Any) -> Any:
++        yield ModelStreamEvent(delta="OK.")
++        yield ModelStreamEvent(response=ModelResponse(provider="census", model=prepared.model, content="OK.", input_tokens=0, output_tokens=0, cost_usd=0.0, latency_ms=1))
++
++    async def fake_tools(_router: Any, *, model: str, **k: Any) -> Any:
++        from app.services.providers.tool_completion import ToolCompletionResult, make_openai_compatible_response
++
++        rec.record(model, "tools", task="tool_loop")
++        return make_openai_compatible_response(ToolCompletionResult(content="OK."))
++
++    async def fake_unified(_router: Any, _client: Any, *, model: str, kwargs: dict[str, Any], **k: Any) -> Any:
++        from app.services.unified_turn_reasoning_service import _StreamedCompletion
++
++        rec.record(model, "unified", task="unified_turn")
++        callback = k.get("on_text_delta")
++        if callback is not None:
++            maybe = callback("OK.")
++            if asyncio.iscoroutine(maybe):
++                await maybe
++        return _StreamedCompletion(content="OK.", tool_calls=[], first_token_ms=1, model_ttft_ms=1, latency_ms=1, model_total_ms=1, streamed=True)
++
++    settings = settings if settings is not None else get_settings()
++    rag = MagicMock()
++    rag.query = AsyncMock(return_value=SimpleNamespace(chunks=[]))
++    unified = MagicMock()
++    unified.retrieve = AsyncMock(
++        return_value=SimpleNamespace(
++            rag_sources=[], rag_section="", org_context={"connectedIntegrations": ["hubspot", "gmail"]},
++            memory_section="", memory_context={}, sources=[], metrics={},
++        )
++    )
++    intel = AgentIntelligence(settings=settings, react_engine=MagicMock(), rag_service=rag, unified_retrieval=unified)
++    tool_specs = _tools(["search_knowledge", "hubspot_list_deals", "gmail_send_email"])
++    intel.tool_registry = MagicMock()
++    intel.tool_registry.list_connected_integrations.return_value = ["hubspot", "gmail"]
++    intel.tool_registry.enrich_connected_integrations = AsyncMock(side_effect=lambda _c, _o, connected: connected)
++    intel.tool_registry.get_available_tools = AsyncMock(return_value=tool_specs)
++    intel.tool_registry.get_tools_for_agent = MagicMock(return_value=tool_specs)
++
++    async def fake_react(**kw: Any) -> Any:
++        # Stubbed loop: one planning round per tool plus the answering round,
++        # each on the model the real resolver picks.
++        from app.services.assistant_routing_tier import resolve_tool_loop_model
++
++        control = kw.get("routing_control")
++        tier = getattr(control, "tier", "multi_step") if control is not None else "multi_step"
++        for _ in range(tools + 1):
++            model = resolve_tool_loop_model(
++                explicit_model=str(kw.get("model") or "").strip() or None,
++                routing_control=control, phase="planning", routing_tier=tier,
++            )
++            rec.record(model, "react", raw="<react>:run_streaming", task="tool_loop")
++        yield SimpleNamespace(kind="done", react_result=ReActResult(status=ReActStatus.COMPLETED, answer="Here is what I found."))
++
++    intel.react_engine.run_streaming = fake_react
++    if db is None:
++        db = new_task_db(task_state)
++    events: list[Any] = []
++    with contextlib.ExitStack() as stack:
++        def p(target: str, *a: Any, **k: Any) -> Any:
++            return stack.enter_context(patch(target, *a, **k))
++
++        stack.enter_context(_offline_sockets(blocked))
++        p("app.services.model_router.ModelRouter.complete", fake_complete)
++        p("app.services.model_router.ModelRouter.prepare_stream", fake_prepare)
++        p("app.services.model_router.ModelRouter.stream", fake_stream)
++        p("app.services.providers.provider_tool_router._complete_with_tools_once", fake_tools)
++        p("app.services.unified_turn_reasoning_service._complete_unified_turn_once", fake_unified)
++        p("app.rag.embedding.embed_with_failover", return_value=([0.0] * 1536, "openai"))
++        p("app.core.db.shared_service_client", return_value=db)
++        p("app.core.db.get_supabase_client", return_value=db)
++        p("app.workflows.repository.get_supabase_client", return_value=db)
++        mcp = p("app.services.mcp_client_service.get_mcp_client_service")
++        mcp.return_value.get_enabled_tools_for_org = AsyncMock(return_value=[])
++        p("app.services.risk_approval_evaluator.assert_org_not_blocked")
++        p("app.services.chat_turn_cancel_service.is_stop_requested", return_value=False)
++        for target in (
++            "app.services.chat_dialogue_settings.load_chat_dialogue_settings",
++            "app.services.persona_service.load_chat_dialogue_settings",
++            "app.services.proactive_guidance_service.load_chat_dialogue_settings",
++            "app.services.conversational_consensus_service.load_chat_dialogue_settings",
++            "app.services.intelligence_router.load_chat_dialogue_settings",
++        ):
++            p(target, AsyncMock(return_value=_DEFAULT_DIALOGUE_SETTINGS))
++        for target in (
++            "app.operators.agent_intelligence.submit_audit_off_loop",
++            "app.services.response_composer.submit_audit_off_loop",
++            "app.workflows.audit.submit_audit_off_loop",
++        ):
++            p(target, MagicMock())
++        p("app.services.hybrid_memory_service.HybridMemoryService.query_all_memory", AsyncMock(return_value={"episodic_memories": [], "graph_context": []}))
++        p("app.services.outcome_tracker.OutcomeTracker.track", MagicMock())
++        p("app.services.proactive_guidance_service.ProactiveGuidanceService.get_suggestions", AsyncMock(return_value=[]))
++        p("app.services.execution_memory_service.ExecutionMemoryService.find_similar_patterns", AsyncMock(return_value=[]))
++        p("app.services.persona_service.PersonaService._load_user_preference", AsyncMock(return_value=None))
++        if confident:
++            # A real classifier would return a confident label for these turns;
++            # the canned reply does not, so the clarification gate is held open.
++            p(
++                "app.services.clarification_engine.ClarificationEngine.should_clarify",
++                AsyncMock(return_value={"should_clarify": False, "trigger_type": None, "question": None, "reason": "census"}),
++            )
++
++        async def consume() -> None:
++            async for event in intel.execute_task_streaming(
++                settings=settings,
++                org_id=ORG,
++                user_id=USER,
++                query=text,
++                mode=mode,
++                conversation_id=CONV,
++                conversation_history=history or None,
++                client=db,
++                spoken_mode=True,
++                **(brain_kwargs or {}),
++            ):
++                events.append(event)
++
++        try:
++            if speculative:
++                scope = SpeculativeScope()
++                with speculative_scope(scope):
++                    await asyncio.create_task(consume())
++                scope.discard()
++            else:
++                await consume()
++            await _settle_background()
++        except Exception as exc:  # the census reports the calls made up to a failure
++            result.error = f"{type(exc).__name__}: {str(exc)[:120]}"
++    done = [e for e in events if isinstance(e, AssistantStreamComplete)]
++    if done:
++        result.answer_model = str(getattr(done[-1], "model", "") or "")
++        result.answer = str(getattr(done[-1], "full_content", "") or "")[:160]
++    result.calls = rec.calls
++    result.blocked_connections = len(blocked)
++    return result
+diff --git a/backend/tests/services/pipecat_voice/test_low_usage_core_review.py b/backend/tests/services/pipecat_voice/test_low_usage_core_review.py
+index 64a8dc582..b1c2a1f2b 100644
+--- a/backend/tests/services/pipecat_voice/test_low_usage_core_review.py
++++ b/backend/tests/services/pipecat_voice/test_low_usage_core_review.py
+@@ -266,12 +266,7 @@ class _Stop(Exception):
+ @pytest.mark.asyncio
+ async def test_l1_the_brain_passes_an_unreadable_state_as_unknown_on_the_small_lane():
+     """A failed strict read reaches the pin rule as None, not as {}."""
+-    from tests.services.test_speculative_brain_side_effects import (
+-        CONV,
+-        USER,
+-        _intelligence,
+-    )
+-    from tests.services.test_speculative_brain_side_effects import ORG as BRAIN_ORG
++    from tests.services.test_speculative_brain_side_effects import CONV, ORG as BRAIN_ORG, USER, _intelligence
+ 
+     seen: list[Any] = []
+ 

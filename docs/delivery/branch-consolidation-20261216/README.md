@@ -1095,3 +1095,46 @@ Both arms passed (2 pytest cases, zero failed or skipped; Starlette and pytest-a
 Cache design finding: registry.py computes current_version + 1, uploads to a deterministic model/version path with x-allow-overwrite=1, then records the version. A model/version cache key by itself cannot establish byte identity across concurrent writes or replacements. No runtime cache was introduced. Next Core/Nexus dependency: establish an immutable or content-verified artifact identity at upload/publication before reusing a parsed weight. Retain per-request tenant consent, deployment lookup and federated artifact permission; test replacement, rollback and revocation before qualifying latency improvements. Independent relevance, hosted performance, four deferred provider cases and M1 certification remain open. Changed paths: opt-in probe, this ledger, M1_ACCEPTANCE_CHECKLIST.md and m1-gap-ledger.md.
 
 Remote development readback: [integrated transfer probe and results](https://github.com/cesarbohjr/gravitre-saas-backend/commit/16c266529f89ae28ebb3ba3ed2c080092386a9ee), tree `aac98393bb35d16c769b135f82e42f01622336db`.
+
+#### Voice lane: unpublished work reconciled onto development (2026-12-18, Claude Voice)
+
+Founder instruction 2026-12-18: read `AGENTS.md` on development and bring the Voice lane's remaining changes into development with the consolidation. Built on `8c2a53e3a`. Two pieces of Voice work existed only in a private checkout (never pushed, based on `3a0bb6fd5` and `0e099f85d`); both applied to development without conflict. No gate is closed by this entry.
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | `40d8884d24b77b591ea79a04cd084668e9bce66a` / `aa80750c742b1fdc75d5d558344b3ca8a7911eeb` (code); this ledger commit follows |
+| track / milestone / owner | Voice / M1 (Voice V4–V5, V7 and parity stay open) / Voice owner; Core reviews Voice runtime |
+| requirement_ids | Voice V4–V5 (matched PCM vs WebRTC, spoken cancel), V7 (physical interruption, unchanged), founder directives #638 7686384108 (WebRTC cancellation) and 7686438700 (low-usage prototype) |
+| changed_paths | `backend/app/services/pipecat_voice/{low_usage_route,cognitive_llm,speculative_prefetch,onset_hold,pipeline,backchannel_turn_strategy}.py`, `backend/app/operators/agent_intelligence.py`, `backend/app/services/conversation_tier.py`, `backend/tests/services/pipecat_voice/{test_low_usage_core_review,test_low_usage_route,test_onset_hold_transport_pause}.py`, `backend/tests/e2e/voice_scenarios/paired_transport_trace.py`, `voice-lane-20261218/` evidence |
+| passed | Local, provider-free: `tests/services/pipecat_voice` + agent intelligence + conversation tier + speculative side effects, 2,075 passed, 0 failed, 0 skipped; `tests/lint` 220 passed. Lint findings on changed runtime files equal the base set |
+| failed | None in the scope run |
+| not_run | Full backend suite; hosted CI on this head; paired transport trace on this head (see below); any live, paid or physical session |
+| status_by_requirement | Low-usage Core fixes: IMPLEMENTED, TESTED, INTEGRATED, not re-REVIEWED. Onset-hold transport pause: IMPLEMENTED, TESTED, INTEGRATED, not REVIEWED. WebRTC 500 ms work-cancel: **OPEN / NOT PASSED** |
+| remaining_blockers | Listed per item below |
+| next_action | Core re-review of `7af1ba118` and review of `40d8884d2`; then the WebRTC work-cancel decision below |
+
+**1. Low-usage route: Core review fixes (`7af1ba118`).** Core reviewed `0e099f85d` and accepted it with two changes (#638 7687162710). The version integrated in `61232af0f` did not carry them. Now on development, flag `VOICE_LOW_USAGE_ROUTE_V1` still default off:
+- M1: the small attempt runs inside a `SpeculativeScope`, commits at first answer text, is discarded on fallback. A fallback no longer repeats durable writes or retrieval.
+- M2: the small lane is only for agents on auto with no fine-tuned model, and only when the org model policy allows the small model. A blocked or unreadable policy keeps today's path. The same gate covers speculative runs.
+- L1 unreadable task state is unknown; L2 the small run closes at once on barge-in; L3 characterised by a test.
+- Tests: `test_low_usage_core_review.py` (20). Against the pre-fix code 18 failed and 2 passed (the L3 characterisation and a positive control); with the fixes 20 passed.
+
+**2. Onset hold pauses the output transport (`40d8884d2`).** With `voice_onset_hold_v1` on (default off, not enabled anywhere), the frame gate alone held nothing audible, because the reply was already in the transport's paced queue. The gate now pauses that queue's writes; early backchannel words and a sound that ends with no turn release the hold. A hold is not a cancellation: the work token is still cancelled only by a confirmed interruption. Tests: `test_onset_hold_transport_pause.py` (9); without the runtime change 8 failed, 1 passed.
+
+**3. WebRTC spoken-cancel trace (historical, measured on `3a0bb6fd5`, not on this head).** Provider-free, production pipeline builder, scripted providers, local LiveKit server, 5 trials per cell. Timing origin: the moment the client starts sending the interrupting audio. Speech confirmation is a **model input** of 465 ms after audio reaches the server (median of graded paid run 49189383923), not a measurement. Summaries: `voice-lane-20261218/webrtc-cancel-trace-3a0bb6fd5/` (timings and counts only).
+
+| Event (p50 / p95 ms) | PCM before | PCM after, hold on | WebRTC before | WebRTC after, hold on |
+|---|---|---|---|---|
+| Audio reaches the server | 0.7 / 1.9 | 1.4 / 1.7 | 51.3 / 57.4 | 55.6 / 58.3 |
+| Speech confirmed | 467.0 / 468.3 | 467.1 / 467.8 | 517.2 / 522.9 | 521.1 / 524.1 |
+| Original work cancelled (limit 500) | 474.3 / 475.2 | 473.5 / 476.0 | **529.3 / 530.7** | **531.5 / 533.2** |
+| Original audio stops arriving at the client | 469.3 / 474.1 | 280.0 / 280.4 | 585.2 / 597.1 | 409.6 / 416.6 |
+
+- Spoken cancel: work cancelled exactly once 5/5 in every cell, original reply restarted 0/5, no audio of the cancelled reply sent after the interruption, none received 300 ms after the cutoff, including with 300 ms of late provider audio.
+- Backchannel and noise, hold on after the change: same reply continued 5/5 on both transports, no restarted work, 0 new model calls. The pause is audible: longest gap in the reply 190–193 ms (PCM) and 178–302 ms (WebRTC) for a backchannel, 364–371 ms for noise. Before the change, hold on, WebRTC continued 4/5 for both.
+- Reconnect: old session's work cancelled 5/5, 0 restarted.
+- **Still failing: WebRTC work-cancel, about 30 ms over the 500 ms limit, unchanged by the hold.** First stage over budget: speech confirmation. Audio takes about 50 ms longer to reach the server on WebRTC, confirmation follows about 465 ms later, and cancellation follows confirmation within about 12 ms. Meeting 500 ms needs earlier confirmation or less WebRTC ingress delay; cancelling on unconfirmed speech would treat a pause as a cancellation and is not done. The limit is unchanged. Not rerun on the development head: the confirmed-stop change (`69caf2fd5`) touched the cancel path, so these numbers are historical.
+
+**NOT INTEGRATED (preserved).** `voice-lane-20261218/voice-low-usage-call-census-wip.patch.txt`, base `7af1ba118`: a per-call-site census of large-model calls in a spoken turn, a rewritten comparison with broader fixtures, and three further default-off cuts (skip the council refinement on a spoken turn, skip the Composer rewrite of an already user-facing canned draft, skip speculation on a mid-sentence transcript). Unfinished: `test_low_usage_compare.py::test_candidate_passes_every_check_and_never_uses_more_large_calls` fails with it, and whether a spoken turn ever uses the council's output was not established. The earlier offline result stands: 17.6% fewer large-model calls per completed task on 16 synthetic tasks, against a 50% target. **Target NOT MET.**
+
+**Still open for the Voice owner, not touched here:** CH-24 (order-dependent Voice tests), CH-40 to CH-48, `voice-aside-holds-h1h2` `a04709e89`, the 24 Voice review candidates, V0, V3, V7 physical, blind ratings and the matched ChatGPT/Claude/Grok arms (NOT RUN). M1 NOT CERTIFIED.
