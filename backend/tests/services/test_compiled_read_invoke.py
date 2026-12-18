@@ -195,6 +195,54 @@ def test_capability_fallback_compiles_each_provider_read(monkeypatch):
         assert proof is None or proof.action_key == action
 
 
+def test_two_f1_read_providers_each_get_their_own_sealed_proof(monkeypatch):
+    """Two F1 read providers: each gets its own sealed proof for the action it runs."""
+    calls: list = []
+
+    def _fake_invoke(ctx, action, params):
+        calls.append((ctx.preflight_result, action))
+        if action == "hubspot.deals.search":
+            return NormalizedResult(success=False, action=action, error_code="RATE_LIMITED",
+                                    error_message="rate limited")
+        return NormalizedResult(success=True, action=action)
+
+    result = _capability_step(
+        monkeypatch,
+        [("hubspot", "hubspot.deals.search"), ("hubspot_list", "hubspot.deals.list")],
+        _fake_invoke,
+    )
+    assert result.success
+    assert [a for _p, a in calls] == ["hubspot.deals.search", "hubspot.deals.list"]
+    (first, _), (second, _) = calls
+    for proof, (_p, action) in zip((first, second), calls):
+        assert isinstance(proof, PreflightResult) and proof.ok and proof.proof_digest
+        assert proof.action_key == action
+    assert first is not second and first.proof_digest != second.proof_digest
+
+
+def test_capability_step_reads_through_the_real_invoke_tool(monkeypatch):
+    """Handler -> capability loop -> real invoke_tool -> executor, with the provider stubbed."""
+    from app.services import capability_availability as cap
+    from app.workflows import handlers
+
+    monkeypatch.setattr(handlers, "tool_context_from_step", lambda _c: _ctx())
+    monkeypatch.setattr(cap, "scoped_connected_hint", lambda *_a, **_k: ["hubspot"])
+    monkeypatch.setattr(cap, "load_blocks", lambda *_a, **_k: [])
+    monkeypatch.setattr(cap, "ordered_alternatives", lambda *_a, **_k: ([("hubspot", "hubspot.deals.search")], []))
+    step = MagicMock()
+    step.config = {}
+    step.parameters = {}
+    with _provider() as (mock_exec, seen):
+        result = handlers._invoke_canvas_registered_tool(
+            step, "capability.crm.pipeline.read", {"max_records": 2000}
+        )
+    assert result.success is True
+    mock_exec.assert_called()
+    proof = seen["ctx"].preflight_result
+    assert isinstance(proof, PreflightResult) and proof.ok and proof.action_key == "hubspot.deals.search"
+    assert seen["params"]["max_records"] == 2000
+
+
 def test_the_spine_still_refuses_an_uncompiled_provider_read():
     """Enforcement is unchanged: a provider F1 read with no bound proof is refused."""
     from app.services.read_preflight import enforce_invoke_preflight
@@ -204,12 +252,15 @@ def test_the_spine_still_refuses_an_uncompiled_provider_read():
     assert exc.value.code == "PREFLIGHT_REQUIRED"
 
 
-def test_a_deal_search_with_no_criteria_and_no_census_is_still_a_wrong_sibling(monkeypatch):
-    """The census counts as criteria; a bare page of search results still does not."""
+@pytest.mark.parametrize(
+    "params", [{"limit": 5}, {"max_records": 0}, {"max_records": -3}, {"max_records": "all"}, {"max_records": True}]
+)
+def test_a_deal_search_with_no_criteria_and_no_census_is_still_a_wrong_sibling(monkeypatch, params):
+    """A positive census counts as criteria; a bare search page or a bogus cap does not."""
     calls: list = []
     result = _capability_step(
         monkeypatch, [("hubspot", "hubspot.deals.search")],
-        lambda ctx, action, params: calls.append(action), params={"limit": 5},
+        lambda ctx, action, params: calls.append(action), params=params,
     )
     assert calls == []
     assert result.success is False and result.error_code == "WRONG_SIBLING_ACTION"

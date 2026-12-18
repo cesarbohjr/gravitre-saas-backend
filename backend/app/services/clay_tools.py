@@ -125,6 +125,10 @@ def _normalize_records_param(params: dict[str, Any]) -> list[dict[str, Any]]:
 def _exec_leads_push(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
     cid, api_key, config = _session(ctx, params)
     records = _normalize_records_param(params)
+    if not records and getattr(ctx, "run_id", None):
+        # In a workflow run the other params include runtime data (upstream_outputs, play):
+        # records come only from a source the Play binds, never from that ambient data.
+        raise ToolValidationError("clay.leads.push requires records bound from a named step; nothing was sent")
     if not records:
         payload = {
             k: v
@@ -206,25 +210,162 @@ def _exec_workflows_output_get(ctx: ToolContext, params: dict[str, Any]) -> Norm
     return NormalizedResult(success=True, action="clay.workflows.output.get", connector_id=cid, data=out)
 
 
-def _exec_crm_sync(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
-    cid, _, config = _session(ctx, params)
+CRM_SYNC_ACTION = "clay.crm.sync"
+# The most records one governed sync may send: each is one CRM provider request, and every one
+# of them is admitted before the dispatch commits (Nexus ruling, #638).
+CLAY_CRM_SYNC_MAX_BATCH = 25
+_CRM_TYPES = {"hubspot": "hubspot", "hs": "hubspot", "salesforce": "salesforce", "sfdc": "salesforce"}
+
+
+def _crm_records(params: dict[str, Any]) -> list[Any]:
     records = params.get("records")
     if not isinstance(records, list) or not records:
         record = params.get("record")
         records = [record] if isinstance(record, dict) else []
+    return records
+
+
+def _sendable(record: Any) -> bool:
+    if not isinstance(record, dict):
+        return False
+    properties = _clay_record_to_crm_properties(record)
+    return bool(properties.get("email") or properties.get("lastname"))
+
+
+def _configured_crm(config: dict[str, Any]) -> tuple[str, str]:
+    crm = str(config.get("crm_sync_target") or config.get("crmSyncTarget") or "").strip().lower()
+    crm_id = str(config.get("crm_connector_id") or config.get("crmConnectorId") or "").strip()
+    return crm, crm_id
+
+
+def _requested_crm(params: dict[str, Any]) -> tuple[str, str]:
+    crm = str(params.get("crm") or params.get("target") or "").strip().lower()
+    crm_id = str(params.get("crm_connector_id") or params.get("crmConnectorId") or "").strip()
+    return crm, crm_id
+
+
+def _crm_destination(params: dict[str, Any], config: dict[str, Any]) -> tuple[str, str]:
+    (asked_crm, asked_id), (cfg_crm, cfg_id) = _requested_crm(params), _configured_crm(config)
+    return (asked_crm or cfg_crm or "hubspot"), (asked_id or cfg_id)
+
+
+def _crm_destination_bound_by_approval(ctx: ToolContext, params: dict[str, Any], cid: str) -> bool:
+    """The run's sealed approval covers these exact arguments: a sealed write target (not
+    ``__UNSEALED__``) or a gate seal. Anything unreadable is not bound."""
+    try:
+        from app.services.canvas_write_gate import load_run_for_write_gate
+        from app.services.gate_write_seal import matching_gate_seal
+        from app.services.workflow_approval_scope import (
+            approval_scope_required,
+            scope_from_run_parameters,
+        )
+        from app.services.write_approval_fingerprints import invoke_target_allowed
+
+        run_row = load_run_for_write_gate(ctx.client, ctx.org_id, str(ctx.run_id))
+        if not approval_scope_required(run_row):
+            return False
+        raw = run_row.get("parameters") if isinstance(run_row.get("parameters"), dict) else {}
+        scope = scope_from_run_parameters(raw)
+        if not scope:
+            return False
+        invoke = {**params, "connector_id": cid}
+        step_id = str(ctx.step_id) if getattr(ctx, "step_id", None) else None
+        if step_id and matching_gate_seal(scope, CRM_SYNC_ACTION, invoke, step_id) is not None:
+            return True
+        targets = [t for t in (scope.get("allowed_write_targets") or [])
+                   if isinstance(t, dict) and t.get("invoke_action") == CRM_SYNC_ACTION
+                   and t.get("fingerprint") != "__UNSEALED__"]
+        return bool(targets) and invoke_target_allowed(invoke_action=CRM_SYNC_ACTION, params=invoke,
+                                                       allowed_targets=targets)
+    except Exception:  # noqa: BLE001 - an unreadable approval binds nothing
+        return False
+
+
+def _in_governed_run(ctx: ToolContext) -> bool:
+    """A run whose writes need approval scope (the same test the destination binding uses).
+    A run that cannot be read counts as governed, so a missing admission refuses."""
+    if not getattr(ctx, "run_id", None):
+        return False
+    try:
+        from app.services.canvas_write_gate import load_run_for_write_gate
+        from app.services.workflow_approval_scope import approval_scope_required
+
+        return bool(approval_scope_required(load_run_for_write_gate(ctx.client, ctx.org_id, str(ctx.run_id))))
+    except Exception:  # noqa: BLE001 - unreadable: fail closed
+        return True
+
+
+def admit_crm_sync_before_dispatch(ctx: ToolContext, params: dict[str, Any], take_token) -> None:
+    """A governed ``clay.crm.sync``: bind its CRM destination and admit every CRM request before
+    the dispatch commits (Nexus ruling, #638). Refusals here send nothing.
+
+    - The CRM connector and target must be the Clay connector's configured ones, or ones the
+      run's sealed approval binds; another connector named in params is refused.
+    - One token per record that would be sent, under the CRM connector's key, all admitted here;
+      a batch over ``CLAY_CRM_SYNC_MAX_BATCH`` or any token not granted refuses the sync.
+    - The executor then sends at most that many, to that destination, and meters nothing more.
+    """
+    from app.connectors.rate_limit import (
+        clear_crm_sync_admission,
+        note_crm_sync_admitted,
+    )
+
+    clear_crm_sync_admission()
+    connector_id = params.get("connector_id") or ctx.connector_id
+    try:
+        cid, _key, config = resolve_clay_connector(ctx.client, ctx.org_id, str(connector_id) if connector_id else None,
+                                                   ctx.settings, environment_name=ctx.environment_name)
+    except ClayAPIError as exc:
+        raise _handle_error(exc) from exc
+    (asked_crm, asked_id), (cfg_crm, cfg_id) = _requested_crm(params), _configured_crm(config)
+    crm, crm_id = _crm_destination(params, config)
+    differs = (asked_id and asked_id != cfg_id) or (asked_crm and asked_crm != (cfg_crm or "hubspot"))
+    if (differs or not cfg_id) and not _crm_destination_bound_by_approval(ctx, params, cid):
+        raise ToolValidationError(
+            "clay.crm.sync may only write to the Clay connector's configured CRM, or one the approval binds; "
+            "nothing was sent",
+            code="clay_crm_destination_unbound",
+        )
+    crm_type = _CRM_TYPES.get(crm)
+    if not crm_id or crm_type is None:
+        raise ToolValidationError("clay.crm.sync has no supported CRM destination; nothing was sent",
+                                  code="clay_crm_destination_unbound")
+    count = sum(1 for record in _crm_records(params) if _sendable(record))
+    if count > CLAY_CRM_SYNC_MAX_BATCH:
+        raise ToolValidationError(
+            f"clay.crm.sync sends at most {CLAY_CRM_SYNC_MAX_BATCH} records in a governed run; nothing was sent",
+            code="clay_crm_batch_too_large",
+        )
+    step_type = getattr(ctx, "step_type", None) or crm_type
+    for _ in range(count):
+        take_token(ctx, step_type, crm_type, crm_id)  # RateLimitError refuses before the commit
+    note_crm_sync_admitted(crm, crm_id, count)
+
+
+def _exec_crm_sync(ctx: ToolContext, params: dict[str, Any]) -> NormalizedResult:
+    from app.connectors.rate_limit import clear_crm_sync_admission, crm_sync_admission
+
+    cid, _, config = _session(ctx, params)
+    admitted = crm_sync_admission()
+    clear_crm_sync_admission()
+    records = _crm_records(params)
     if not records:
         raise ToolValidationError("clay.crm.sync requires records or record")
 
-    crm = str(params.get("crm") or params.get("target") or config.get("crm_sync_target") or config.get("crmSyncTarget") or "hubspot").strip().lower()
-    crm_connector_id = str(
-        params.get("crm_connector_id")
-        or params.get("crmConnectorId")
-        or config.get("crm_connector_id")
-        or config.get("crmConnectorId")
-        or ""
-    ).strip()
+    crm, crm_connector_id = _crm_destination(params, config)
     if not crm_connector_id:
         raise ToolValidationError("clay.crm.sync requires crm_connector_id or connector config crm_connector_id")
+    if admitted is None and _in_governed_run(ctx):
+        # A governed run reaches CRM requests only through the dispatch admission (Nexus, #638).
+        raise ToolValidationError("clay.crm.sync was not admitted for this governed run; nothing was sent",
+                                  code="clay_crm_not_admitted")
+    if admitted is not None:
+        # Admitted before the dispatch committed: send only to that destination, at most that many.
+        admitted_crm, admitted_id, admitted_count = admitted
+        sendable = sum(1 for record in records if _sendable(record))
+        if (crm, crm_connector_id) != (admitted_crm, admitted_id) or sendable > admitted_count:
+            raise ToolValidationError("clay.crm.sync differs from what was admitted; nothing was sent",
+                                      code="clay_crm_admission_mismatch")
 
     crm_row = get_connector(ctx.client, ctx.org_id, crm_connector_id, environment_name=ctx.environment_name)
     if not crm_row:

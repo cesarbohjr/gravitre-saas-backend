@@ -104,9 +104,15 @@ def test_real_invoke_tool_never_reissues_uncertain_autonomous_write(tmp_path, pr
             ))
             finalize = stack.enter_context(patch("app.services.write_invoke_idempotency.finalize_write_invoke", return_value=WriteFinalizeResult(outcome="finalized")))
             stack.enter_context(patch("app.workers.workflow_queue.assert_current_workflow_claim_live"))
+            # S2 3c: the write dispatches on the org's connector for the system; the recovery
+            # context is bound to that same connector (an empty one is refused).
+            stack.enter_context(patch("app.connectors.repository.get_connector_by_type",
+                                      return_value={"id": "conn-1", "status": "active", "org_id": org_id,
+                                                    "environment": "acceptance"}))
             assert process_workflow_run_job(settings, raw_job) is True
             assert receiver.writes == 1
             bound.assert_called_once()
+            assert bound.call_args.kwargs["connector_id"] == "conn-1"
             dispatch.assert_called_once()
             assert dispatch.call_args.kwargs["claim_token"] == "first"
             assert dispatch.call_args.kwargs["claim_generation"] == 1

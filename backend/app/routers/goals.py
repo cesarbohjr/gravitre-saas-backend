@@ -9,10 +9,13 @@ from app.core.db import shared_service_client
 
 from app.auth.dependencies import get_current_user, get_environment_context, get_org_context, require_org_member
 from app.config import Settings, get_settings
+from app.core.logging import get_logger
 from app.services.confidence_honesty import CONFIDENCE_SOURCE_HEURISTIC, label_confidence
 from app.services.pending_goal_recommendation import goal_recommendation_reviewer
 from app.services.goal_service import get_goal_service
 from app.services.objective_capital_allocation import CapitalScenario
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/goals", tags=["goals"])
 
@@ -606,6 +609,10 @@ def create_objective(
         if exc.code == "42501":
             raise HTTPException(status_code=403, detail="Objective continuation scope is no longer eligible") from exc
         raise
+    from app.services.objective_continuation import consent_audit
+
+    # The member consented; definitionConfirmedBy records whether Core or the member confirmed.
+    consent_audit(client, org, consent["actorId"], saved["objectiveId"], consent)
     if background is not None and getattr(settings, "objective_initial_continuation_enabled", False):
         background.add_task(
             _start_initial_continuation, client, settings, org, environment_name,
@@ -892,8 +899,11 @@ def enable_research_objective_continuation(
 class ObjectiveInputConfirmRequest(BaseModel):
     revision_id: str | None = Field(default=None, alias="revisionId", max_length=36)
     play_key: str | None = Field(default=None, alias="playKey", max_length=120)
-    action: Literal["freshservice.tickets.update_status"] | None = None
+    # Any catalog write; eligibility comes from its capability contract, not its name.
+    action: str | None = Field(default=None, max_length=200, pattern=r"^[a-z0-9_]+\.[A-Za-z0-9_.]+$")
     connector_id: str | None = Field(default=None, alias="connectorId", max_length=36)
+    # Version 2: the write's own arguments, validated against its catalog input schema.
+    arguments: dict[str, Any] | None = None
     ticket_id: int | None = Field(default=None, alias="ticketId", strict=True, gt=0, le=2**63 - 1)
     target_status: int | None = Field(default=None, alias="targetStatus", strict=True)
     confirmed: Literal[True]
@@ -935,12 +945,21 @@ def confirm_objective_inputs(
 
     if pending_research(objective):
         raise HTTPException(status_code=409, detail="Confirm the researched target first")
+    response = {"objectiveId": objective_id, "status": "clarification_required", "dispatchable": False}
+    if body.arguments is not None:
+        # Version 2 is chosen by the request's shape, never by the provider it names.
+        if body.ticket_id is not None or body.target_status is not None:
+            return {**response, "reason": "Send either the write's arguments or the ticket fields, not both"}
+        return _confirm_governed_write(client, settings, body, response, scope_parts=(
+            org, environment_name, environment_id, user["user_id"], objective_id), objective=objective)
     fields = {"revisionId": body.revision_id, "playKey": body.play_key, "action": body.action,
               "connectorId": body.connector_id, "ticketId": body.ticket_id, "targetStatus": body.target_status}
     missing = [key for key, value in fields.items() if value is None or value == ""]
-    response = {"objectiveId": objective_id, "status": "clarification_required", "dispatchable": False}
     if missing:
         return {**response, "missingInputs": missing}
+    if body.action != "freshservice.tickets.update_status":
+        # The legacy ticket form is the typed version 1 binding; other writes send arguments.
+        return {**response, "missingInputs": ["arguments"]}
     try:
         assert body.revision_id and body.play_key and body.connector_id
         assert body.ticket_id is not None and body.target_status is not None
@@ -960,6 +979,48 @@ def confirm_objective_inputs(
         except CapabilityBindingRequired as exc:
             return {**response, "reason": str(exc)}
     result = persist_confirmed_binding(client, scope=scope, selected=selected, binding=binding)
+    if result is None:
+        return {**response, "reason": "The selected plan or connector changed. Verify the inputs again."}
+    return {**response, **result}
+
+
+def _confirm_governed_write(
+    client: Any, settings: Any, body: ObjectiveInputConfirmRequest, response: dict[str, Any], *,
+    scope_parts: tuple[str, str, str, str, str], objective: dict[str, Any],
+) -> dict[str, Any]:
+    """Version 2 confirmation: any governed write with a capability contract."""
+    from uuid import UUID
+
+    from app.services.objective_capability_binding import (
+        BindingScope, CapabilityBindingRequired, GovernedWriteInput, bind_governed_write_input,
+        persist_confirmed_governed_write,
+    )
+
+    fields = {"revisionId": body.revision_id, "playKey": body.play_key, "action": body.action,
+              "connectorId": body.connector_id, "arguments": body.arguments}
+    missing = [key for key, value in fields.items() if value is None or value == "" or value == {}]
+    if missing:
+        return {**response, "missingInputs": missing}
+    try:
+        assert body.revision_id and body.play_key and body.connector_id and body.action
+        for value in (body.revision_id, body.connector_id):
+            if str(UUID(value)) != value:
+                raise ValueError
+    except ValueError:
+        return {**response, "reason": "Select valid revision and connector identifiers"}
+    org, environment_name, environment_id, actor_id, objective_id = scope_parts
+    scope = BindingScope(org, environment_name, environment_id, actor_id, objective_id, body.revision_id, body.play_key)
+    selected = GovernedWriteInput(body.connector_id, body.action, dict(body.arguments or {}))
+    binding = None
+    if objective["plan"]["id"] == body.revision_id:
+        try:
+            binding = bind_governed_write_input(client, settings, scope=scope, selected=selected)
+        except CapabilityBindingRequired as exc:
+            return {**response, "reason": str(exc)}
+    try:
+        result = persist_confirmed_governed_write(client, scope=scope, selected=selected, binding=binding)
+    except CapabilityBindingRequired as exc:
+        return {**response, "reason": str(exc)}
     if result is None:
         return {**response, "reason": "The selected plan or connector changed. Verify the inputs again."}
     return {**response, **result}
@@ -1211,7 +1272,11 @@ def replan_objective_route(
 
 
 class ObjectiveExecuteRequest(BaseModel):
-    decision_id: str | None = Field(default=None, max_length=36, validation_alias=AliasChoices("decisionId", "decision_id"))
+    # The planner decision this execution acts on; a lowercase UUID under either spelling.
+    decision_id: str | None = Field(
+        default=None, max_length=36, validation_alias=AliasChoices("decisionId", "decision_id"),
+        pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    )
     revision_id: str | None = Field(default=None, alias="revisionId", max_length=36)
 
 
@@ -1308,7 +1373,13 @@ async def _execute_objective(
     prepared = (plan.get("estimated_impact") or {}).get("bindingDispatchable") is False
     if selected is not None and selected != expected_revision:
         raise HTTPException(status_code=409, detail="Prepared Objective revision changed" if prepared else "Objective revision changed")
+    decision_id = body.decision_id if body else None
     if prepared and selected is None:
+        if decision_id is not None:
+            # A named decision must resolve before any answer, early ones included.
+            from app.services.objective_decision_lineage import UNRESOLVED_DETAIL
+
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
         return {"objectiveId": objective_id, "started": [], "steps": [{
             "state": "clarification_required",
             "reason": {
@@ -1331,17 +1402,29 @@ async def _execute_objective(
         if refusals:
             return {"objectiveId": objective_id, "started": [], "steps": requests,
                     "continuationRefusals": refusals}
+    elif not prepared:
+        # A step whose Play needs a caller-supplied record id is not started here (Objective
+        # runs supply none); the steps that can start still run. A prepared revision supplies
+        # its confirmed inputs through its binding, so it is left to the Play run's own check.
+        from app.services.objective_continuation import mark_member_input_steps
+
+        try:
+            mark_member_input_steps(client, settings, org, environment_name, requests, {"playInstallations": installs})
+        except Exception:  # unchanged on failure: the Play run's own preflight still decides
+            logger.warning("objective_member_input_check_failed objective_id=%s", objective_id, exc_info=True)
     started = []
     runnable = [request for request in requests if request["state"] == "runnable"]
     if prepared and len(runnable) != 1:
         raise HTTPException(status_code=409, detail="Prepared Objective requires one runnable Play")
-    if body and body.decision_id is not None:
-        from app.services.objective_decision_lineage import UNRESOLVED_DETAIL, plan_decision_resolves
+    from app.services.objective_decision_lineage import UNRESOLVED_DETAIL, plan_decision_resolves
 
-        if not any(plan_decision_resolves(org_id=org, objective_id=objective_id,
-                                          revision_id=str(expected_revision or ""), step_key=request["playKey"],
-                                          decision_id=body.decision_id) for request in runnable):
-            raise HTTPException(status_code=422, detail=UNRESOLVED_DETAIL)
+    # Lineage feeds attribution: a named decision must be one runnable step's
+    # own server-derived decision, or nothing is written.
+    if decision_id is not None and not any(
+            plan_decision_resolves(org_id=org, objective_id=objective_id, revision_id=str(plan.get("id") or ""),
+                                   step_key=str(request["playKey"]), decision_id=decision_id)
+            for request in runnable):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
     if not runnable:
         return {"objectiveId": objective_id, "started": started, "steps": requests}
     try:
@@ -1381,6 +1464,13 @@ async def _execute_objective(
                     installationId=str(request["installationId"]),
                     objectiveId=objective_id,
                     capabilityVendors=request["capabilityVendors"],
+                    # The revision the claims were built from; the Play run checks it against its claim.
+                    planRevisionId=expected_revision,
+                    # Only the step whose own decision was named carries it; every
+                    # run records its derived decision regardless.
+                    decisionId=decision_id if decision_id is not None and plan_decision_resolves(
+                        org_id=org, objective_id=objective_id, revision_id=str(expected_revision or ""),
+                        step_key=str(request["playKey"]), decision_id=decision_id) else None,
                 ),
                 member=member,
                 environment_name=environment_name,

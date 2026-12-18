@@ -121,3 +121,39 @@ def test_forecast_write_admission_uses_the_real_executors_token_before_dispatch(
             dispatch()
         assert not events
         assert clock.now == 103
+
+
+# --- every governed run write, not only the managed service desk (#638 Nexus 7681501626) ----------
+
+def test_a_hubspot_write_is_admitted_on_its_resolved_connector_under_the_executors_key(world):
+    clock, state, _ctx = world
+    state["free_at"] = clock.now + 1.0
+    ctx = SimpleNamespace(client=object(), org_id="org-1", step_type="invoke_tool", connector_id=None)
+    from app.services import tool_service
+
+    desk.admit_write_before_dispatch(ctx, "hubspot.deals.update", {"connector_id": "conn-h"},
+                                     tool_service._exec_hubspot_deals_update)
+    assert clock.sleeps == [1.0]
+    assert state["admitted"] == [("org-1", "invoke_tool", "hubspot", "conn-h")]  # = _enforce_tool_rate_limit's key
+
+
+def test_a_write_falls_back_to_the_context_connector_and_the_vendor_step_type(world):
+    clock, state, _ctx = world
+    state["free_at"] = clock.now
+    ctx = SimpleNamespace(client=object(), org_id="org-1", step_type=None, connector_id="conn-ctx")
+    executor = lambda c, p: None
+    executor.__module__ = "app.services.tool_service"
+    desk.admit_write_before_dispatch(ctx, "salesforce.opportunities.update", {}, executor)
+    assert state["admitted"] == [("org-1", "salesforce", "salesforce", "conn-ctx")]
+
+
+@pytest.mark.parametrize("action,params", [
+    ("hubspot.deals.update", {"connector_id": "c"}),   # an executor outside the module map (e.g. private runtime)
+    ("hubspot.deals.update", {}),                        # no resolved connector
+])
+def test_other_writes_are_not_admitted_or_delayed(world, action, params):
+    clock, state, _ctx = world
+    ctx = SimpleNamespace(client=object(), org_id="org-1", step_type=None, connector_id=None)
+    executor = object() if params else __import__("app.services.tool_service", fromlist=["x"])._exec_hubspot_deals_update
+    desk.admit_write_before_dispatch(ctx, action, params, executor)
+    assert state["attempts"] == 0 and clock.sleeps == [] and state["admitted"] == []

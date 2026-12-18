@@ -123,9 +123,13 @@ def bound_record_ids(definition: Any, action: str) -> set[str] | None:
     if not isinstance(marker, dict):
         return None
     arguments = marker.get("arguments") if isinstance(marker.get("arguments"), dict) else {}
-    if marker.get("action") != action or arguments.get("ticket_id") in (None, ""):
+    if marker.get("action") != action:
         return set()
-    return {str(arguments["ticket_id"])}
+    # Version 2 seals the record id its capability contract named; version 1 the ticket.
+    record = marker.get("recordId") if marker.get("version") == 2 else arguments.get("ticket_id")
+    if record in (None, ""):
+        return set()
+    return {str(record)}
 
 
 def objective_receipt_metadata(

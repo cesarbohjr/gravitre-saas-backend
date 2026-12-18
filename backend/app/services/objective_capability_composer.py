@@ -1053,8 +1053,15 @@ def strategy_comparison(plan: dict[str, Any]) -> dict[str, Any]:
 
 def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
                    evidence: dict[str, dict[str, Any]] | None = None,
-                   source_evidence: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Strongest achievable plan: direct, ready Plays first; no evidence overrides readiness."""
+                   source_evidence: dict[str, Any] | None = None,
+                   without_result: set[str] | frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Strongest achievable plan: direct, ready Plays first; no evidence overrides readiness.
+
+    ``without_result`` (results-driven replanning): Plays the previous revision ran whose
+    measured actions earned no verified result. They are left out while another runnable
+    Play remains, and listed as ``triedWithoutResult``; with no alternative the plan keeps
+    them, so the caller sees an unchanged approach and records that instead.
+    """
     order = {"ready": 0, "degraded": 1, "blocked": 2}
     include_evidence = evidence is not None
     evidence = evidence or {}
@@ -1079,6 +1086,11 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
         order[r["status"]], 0 if r["movesPrimary"] else 1,
         -_evidence_rank(evidence.get(r["playKey"])), not grounded(r), r["playKey"],
     ))
+    tried = [r for r in ranked if r["playKey"] in without_result and r["status"] != "blocked"]
+    if tried and any(r["status"] != "blocked" and r["playKey"] not in without_result for r in ranked):
+        ranked = [r for r in ranked if r not in tried]
+    else:
+        tried = []
     steps = []
     unlocks = []
     for resource in ranked:
@@ -1117,6 +1129,7 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
         **({"strategySelection": {"source": "strategy_performance_ledger", "evidenceUsed": any(
             _evidence_rank(evidence.get(s["playKey"])) != 0.5 for s in steps),
             **({"learningCandidateIds": candidate_ids} if candidate_ids else {})}} if include_evidence else {}),
+        **({"triedWithoutResult": [{"playKey": r["playKey"], "name": r["name"]} for r in tried]} if tried else {}),
     }
 
     result["strategyComparison"] = strategy_comparison(result)
@@ -1159,6 +1172,7 @@ def plan_objective(
     target_currency: str | None = None,
     research_actor_id: str | None = None,
     decision_at: datetime | None = None,
+    without_result: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     # A single internal decision clock is shared by the planner and ledger.
     decision_at = decision_at if decision_at is not None else _now()
@@ -1213,11 +1227,13 @@ def plan_objective(
                 decision_at=decision_at,
             )
             evidence_complete = bool(evidence) and set(evidence) == {r["playKey"] for r in resources}
-            plan = recommend_plan(contract, resources, evidence=evidence if evidence_complete else None, **({"source_evidence": source_packet} if source_packet is not None else {}))
+            plan = recommend_plan(contract, resources, evidence=evidence if evidence_complete else None,
+                                  without_result=without_result,
+                                  **({"source_evidence": source_packet} if source_packet is not None else {}))
         else:
-            plan = recommend_plan(contract, resources)
+            plan = recommend_plan(contract, resources, without_result=without_result)
     else:
-        plan = recommend_plan(contract, resources)
+        plan = recommend_plan(contract, resources, without_result=without_result)
     if evidence_complete:
         plan["strategySelection"]["decisionAt"] = decision_at.isoformat()
     from app.services.objective_scenario_intelligence import evaluate_scenarios
@@ -1662,7 +1678,8 @@ def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
                revision: int, reason: str, promotion_root_id: str | None = None,
                predecessor: str | None = None, shortfall_signal: str | None = None,
                planned_at: datetime | None = None,
-               required_agents: list[str] | None = None) -> str | None:
+               required_agents: list[str] | None = None,
+               lineage: dict[str, Any] | None = None) -> str | None:
     """Insert one plan revision and return its id: the ``revisionId`` clients confirm against.
 
     ``None`` when the store returned no row; callers then report the revision as
@@ -1673,6 +1690,8 @@ def _save_plan(client: Any, org_id: str, goal_id: str, brief: dict[str, Any], *,
         fields["estimated_impact"]["promotionRootId"] = promotion_root_id
     if shortfall_signal:
         fields["estimated_impact"]["shortfallSignal"] = shortfall_signal
+    if lineage:
+        fields["estimated_impact"]["replanLineage"] = lineage
     row = {"org_id": org_id, "goal_id": goal_id, **fields}
     # The planner only recomposes Plays/connectors; it owns no authority to
     # remove independently recorded agent dependencies from an existing plan.
@@ -1961,8 +1980,15 @@ def replan_objective(
     verified_progress: dict[str, Any] | None = None,
     dated_verdict: dict[str, Any] | None = None,
     decision_at: datetime | None = None,
+    without_result: set[str] | frozenset[str] = frozenset(),
+    lineage: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Re-resolve resources against current availability; save a new plan revision when it changed."""
+    """Re-resolve resources against current availability; save a new plan revision when it changed.
+
+    A results-driven replan passes the Plays that earned no verified result
+    (``without_result``) and the measurement it is based on (``lineage``); it saves a
+    revision only when the approach changed, never a repeat of the measured plan.
+    """
     decision_at = decision_at if decision_at is not None else _now()
     if decision_at.utcoffset() is None:
         return None
@@ -2016,6 +2042,7 @@ def replan_objective(
         settings=settings,
         constraints=contract.get("constraints"),
         existing_contract=contract, decision_at=decision_at,
+        **({"without_result": without_result} if without_result else {}),
     )
     prior_verdict = previous_impact.get("datedVerdict") or {}
     if dated_verdict or (prior_verdict and prior_verdict.get("window") == target.get("window")
@@ -2115,14 +2142,198 @@ def replan_objective(
                     or latest.get("success_metrics") != goal.get("success_metrics")):
                 return None
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
+        revision_lineage = None
+        if lineage:
+            revision_lineage = {**lineage, "previousRevisionId": predecessor,
+                                "actionsBefore": [s.get("playKey") for s in previous],
+                                "actionsAfter": [s.get("playKey") for s in new_steps],
+                                "triedWithoutResult": (brief.get("plan") or {}).get("triedWithoutResult") or []}
         revision_id = _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
                                  promotion_root_id=promotion.get("revisionId"), predecessor=predecessor,
                                  shortfall_signal=shortfall_signal or previous_impact.get("shortfallSignal"),
-                                 planned_at=decision_at, required_agents=required_agents)
+                                 planned_at=decision_at, required_agents=required_agents,
+                                 **({"lineage": revision_lineage} if revision_lineage else {}))
         if revision_id is None:
             return None
     return {"objectiveId": objective_id, "changed": bool(changes), "changes": changes,
             "revision": revision + (1 if changes or force else 0), **public_brief(brief), "revisionId": revision_id}
+
+
+REPLAN_AUDIT_ACTION = "objective.replanned_below_target"
+_DECIDED = {"VERIFIED SUCCESS", "VERIFIED FAILURE", "INCONCLUSIVE"}
+# Research lifecycles after which no further shortfall-driven plan is written.
+_RESEARCH_CLOSED = frozenset({"verified_target_met", "window_closed_target_met", "window_closed_review_required",
+                              "window_closed_prior_verified_target_met", "confirmation_inconsistent"})
+
+
+def _scheduled_replan_scope(client: Any, org_id: str, goal: dict[str, Any]) -> tuple[str, str, str] | None:
+    """The bound workspace name and id and the current revision a scheduled replan may write for.
+
+    None for a promoted (review-only) objective, one with no bound active workspace
+    (production is never guessed), or one whose plan holds member-confirmed inputs.
+    """
+    from app.services.objective_execution_scope import objective_environment_id
+
+    metrics = goal.get("success_metrics") or {}
+    if metrics.get("promotion"):
+        return None
+    bound_id = (metrics.get("contract") or {}).get("environmentId")
+    if not bound_id:
+        return None
+    rows = client.table("environments").select("name").eq("org_id", org_id).eq(
+        "id", bound_id).eq("is_active", True).limit(2).execute().data or []
+    if len(rows) != 1 or not isinstance(rows[0].get("name"), str) or not rows[0]["name"].strip():
+        return None
+    environment_name = rows[0]["name"]
+    if objective_environment_id(client, org_id, environment_name, goal) != bound_id:
+        return None
+    plan = goal.get("plan") or {}
+    revision_id = _revision_id(plan)
+    if not revision_id or _holds_confirmed_inputs(plan):
+        return None
+    return environment_name, bound_id, revision_id
+
+
+def _acted_revision(client: Any, org_id: str, action: dict[str, Any]) -> str | None:
+    """The revision an ACTIONED result executed under, proven from its claimed, approved run.
+
+    Play parameters alone are not trusted; a receipt that reports a different revision
+    than the proven one names none.
+    """
+    from app.services.verified_play_learning import _bound_learning_run, _receipt_plan_revision
+
+    meta = action.get("metadata") if isinstance(action.get("metadata"), dict) else {}
+    receipt = meta.get("governed_receipt") if isinstance(meta.get("governed_receipt"), dict) else {}
+    source = receipt.get("source") if isinstance(receipt.get("source"), dict) else {}
+    run = _bound_learning_run(client, org_id, str(receipt.get("runId") or ""),
+                              meta.get("objective_environment_id"), str(source.get("environment") or ""))
+    if not run:
+        return None
+    revision = _receipt_plan_revision(client, org_id, run, receipt, meta.get("objective_id"), meta.get("play_key"))
+    lineage = receipt.get("lineage") if isinstance(receipt.get("lineage"), dict) else {}
+    reported = lineage.get("planRevisionId")
+    return None if reported and reported != revision else revision
+
+
+def revision_results(client: Any, org_id: str, goal: dict[str, Any]) -> dict[str, Any] | None:
+    """What the objective's current revision did and how it measured, or None if it has not acted.
+
+    Only actions proven to have executed under this revision count. ``settled`` is False while
+    any of their required measurements is undecided. ``withoutResult`` are the Plays whose
+    actions earned no credited result; ``measurementId`` is the latest decision on them.
+    """
+    from app.plays.outcomes import list_play_business_results
+    from app.services.objective_outcome_receipts import credit_objective_results
+
+    objective_id = str(goal.get("id") or "")
+    revision_id = _revision_id(goal.get("plan"))
+    if not objective_id or not revision_id:
+        return None
+    rows = list_play_business_results(client, org_id, limit=5000, since=goal.get("created_at"), max_limit=5000)
+    actions: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        if (str(meta.get("verification_state") or "") == "ACTIONED" and str(meta.get("objective_id") or "") == objective_id
+                and row.get("id") and _acted_revision(client, org_id, row) == revision_id):
+            actions[str(row["id"])] = row
+    if not actions:
+        return None
+    decisions = [r for r in rows if isinstance(r.get("metadata"), dict)
+                 and str(r["metadata"].get("verified_from_actioned_outcome_id") or "") in actions
+                 and str(r["metadata"].get("verification_state") or "") in _DECIDED]
+    credit = credit_objective_results([*actions.values(), *decisions], objective_id)
+    by_play: dict[str, list[dict[str, Any]]] = {}
+    for action_id, action in actions.items():
+        play_key = str((action.get("metadata") or {}).get("play_key") or "")
+        if play_key:
+            mine = [d for d in decisions if str(d["metadata"].get("verified_from_actioned_outcome_id")) == action_id]
+            by_play.setdefault(play_key, []).extend([action, *mine])
+    without_result = sorted(k for k, played in by_play.items()
+                            if credit_objective_results(played, objective_id)["creditedReceipts"] == 0)
+    latest = max(decisions, key=lambda d: str(d.get("measured_at") or d.get("created_at") or ""), default=None)
+    return {
+        "revisionId": revision_id,
+        "settled": credit["actionsAwaitingVerification"] == 0 and latest is not None,
+        "measurementId": str(latest["id"]) if latest else None,
+        "triedPlays": sorted(by_play),
+        "withoutResult": without_result,
+    }
+
+
+def replan_below_target(client: Any, org_id: str, objective_id: str, *, settings: Any = None,
+                        trigger: str = "schedule", now: datetime | None = None) -> dict[str, Any]:
+    """When the current revision acted, its measurements settled and the objective is still
+    below target, save a new revision that changes the approach, based on that measurement.
+
+    Unknown progress never triggers it, nor does a closed or met lifecycle. The workspace is
+    the objective's own bound, active one. The new revision carries ``replanLineage`` (the
+    measurement, the previous revision, the actions before and after). It runs only through
+    the normal Execute path, approval gates included; nothing here dispatches.
+    """
+    from app.services.business_metrics_service import _finite_measurement
+    from app.services.objective_completion import CLOSED_OR_MET
+    from app.services.objective_in_run_confirmation import target_settlement_required
+
+    goal = load_objective(client, org_id, objective_id)
+    outcome: dict[str, Any] = {"objectiveId": objective_id, "trigger": trigger}
+    if goal is None or str(goal.get("status") or "") != "active":
+        return {**outcome, "outcome": "not_active"}
+    scope = _scheduled_replan_scope(client, org_id, goal)
+    if scope is None:
+        return {**outcome, "outcome": "workspace_unavailable"}
+    environment_name, _bound_id, revision_id = scope
+    if target_settlement_required(settings, org_id, environment_name, goal):
+        return {**outcome, "outcome": "target_settlement_pending", "revisionId": revision_id}
+    results = revision_results(client, org_id, goal)
+    if results is None:
+        return {**outcome, "outcome": "revision_not_acted"}
+    if not results["settled"]:
+        return {**outcome, "outcome": "measurement_pending", "revisionId": results["revisionId"]}
+    progress = objective_progress(client, org_id, objective_id, **({"decision_at": now} if now else {})) or {}
+    remaining = progress.get("remaining")
+    # A measurement read for a concurrently changed plan is not this revision's.
+    if (not _finite_measurement(remaining)
+            or progress.get("revisionId") not in (None, results["revisionId"])):
+        return {**outcome, "outcome": "progress_unknown", "revisionId": results["revisionId"]}
+    if remaining <= 0:
+        return {**outcome, "outcome": "target_met", "revisionId": results["revisionId"]}
+    if ((progress.get("completionLifecycle") or {}).get("status") in CLOSED_OR_MET
+            or (progress.get("researchLifecycle") or {}).get("status") in _RESEARCH_CLOSED):
+        return {**outcome, "outcome": "lifecycle_closed", "revisionId": results["revisionId"]}
+    lineage = {"basedOnMeasurementId": results["measurementId"], "trigger": trigger,
+               "measured": {"current": progress.get("current"), "target": progress.get("target"),
+                            "remaining": remaining, "metricKey": progress.get("metricKey")}}
+    replanned = replan_objective(client, org_id, objective_id, environment_name=environment_name, settings=settings,
+                                 reason="below_target", without_result=set(results["withoutResult"]), lineage=lineage,
+                                 require_workspace_binding=True, expected_revision=results["revisionId"],
+                                 **({"decision_at": now} if now else {}))
+    if not replanned:
+        return {**outcome, "outcome": "not_replanned", "revisionId": results["revisionId"]}
+    outcome.update({"previousRevisionId": results["revisionId"], "basedOnMeasurementId": results["measurementId"],
+                    "withoutResult": results["withoutResult"]})
+    if not replanned["changed"]:
+        # Every runnable alternative has been tried: no repeat revision; a member decides next.
+        outcome["outcome"] = "no_alternative"
+    else:
+        outcome.update({"outcome": "replanned", "revisionId": replanned["revisionId"],
+                        "changes": replanned["changes"]})
+    _record_replan(client, org_id, goal, outcome)
+    return outcome
+
+
+def _record_replan(client: Any, org_id: str, goal: dict[str, Any], outcome: dict[str, Any]) -> None:
+    logger.info("objective_replan_below_target objective_id=%s outcome=%s", outcome.get("objectiveId"),
+                outcome.get("outcome"))
+    continuation = (goal.get("success_metrics") or {}).get("continuation") or {}
+    actor = continuation.get("actorId") if isinstance(continuation, dict) else None
+    if not actor:
+        return  # the revision's replanLineage is the durable record; the audit needs a member actor
+    try:
+        from app.workflows.audit import write_audit_event
+
+        write_audit_event(client, org_id, str(actor), REPLAN_AUDIT_ACTION, "goal", str(outcome["objectiveId"]), outcome)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("objective_replan_audit_failed objective_id=%s err=%s", outcome.get("objectiveId"), exc)
 
 
 def _verified_shortfall_signal(progress: dict[str, Any] | None, *, direction: str, unit: str, now: datetime) -> str | None:
@@ -2252,28 +2463,28 @@ def replan_due_objectives(
         if not goal_org or (org_id and goal_org != org_id):
             continue
         try:
+            # Results-driven first: a revision that acted, settled and is still below target.
+            # It applies the same workspace, promotion and settlement checks as the rest.
+            try:
+                below = replan_below_target(client, goal_org, str(goal["id"]), settings=settings,
+                                            trigger="schedule", now=now)
+            except Exception as exc:  # the checks below still decide this objective
+                logger.warning("objective_below_target_replan_failed goal_id=%s err=%s", goal.get("id"), exc)
+                below = {}
+            if below.get("outcome") == "replanned":
+                replanned += 1
+                continue
             current = load_objective(client, goal_org, str(goal["id"]))
             if not current or current.get("status") != "active":
                 continue
-            metrics = current.get("success_metrics") or {}
-            # Review-only promoted objectives have no authorized measurement path.
-            if metrics.get("promotion"):
+            # Review-only promoted objectives have no authorized measurement path, and
+            # production is never guessed for a scheduled write.
+            scope = _scheduled_replan_scope(client, goal_org, current)
+            if scope is None:
                 continue
-            contract = metrics.get("contract") or {}
-            bound_id = contract.get("environmentId")
-            if not bound_id:
-                continue  # never guess production for a scheduled write
-            rows = client.table("environments").select("name").eq("org_id", goal_org).eq(
-                "id", bound_id).eq("is_active", True).limit(2).execute().data or []
-            if len(rows) != 1 or not isinstance(rows[0].get("name"), str) or not rows[0]["name"].strip():
-                continue
-            environment_name = rows[0]["name"]
-            if objective_environment_id(client, goal_org, environment_name, current) != bound_id:
-                continue
+            environment_name, bound_id, revision_id = scope
+            contract = (current.get("success_metrics") or {}).get("contract") or {}
             plan = current.get("plan") or {}
-            revision_id = _revision_id(plan)
-            if not revision_id or _holds_confirmed_inputs(plan):
-                continue
             # For the qualified unattended targetless path, settlement must
             # win the same successor fence before any scheduled strategy change.
             # No authority or measurement is inferred while the gate is pending.
@@ -2338,8 +2549,7 @@ def replan_due_objectives(
                 from app.services.objective_research_lifecycle import research_lifecycle
 
                 lifecycle = research_lifecycle(current, progress or {}, now=now) or {}
-                if lifecycle.get("status") in {"verified_target_met", "window_closed_target_met",
-                                               "window_closed_review_required", "window_closed_prior_verified_target_met", "confirmation_inconsistent"}:
+                if lifecycle.get("status") in _RESEARCH_CLOSED:
                     if verdict and lifecycle.get("status") != "confirmation_inconsistent":
                         # Record the existing dated verdict exactly once; never treat closed/missed
                         # contribution pace as authority for another execution or below-target cycle.

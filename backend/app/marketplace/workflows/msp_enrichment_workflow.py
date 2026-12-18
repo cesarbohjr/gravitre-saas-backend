@@ -110,8 +110,8 @@ def build_msp_enrichment_workflow_steps() -> list[dict[str, Any]]:
     """Ordered steps: Apollo membership → Clay enrich → HubSpot CRM + list membership.
 
     Records flow via ``from_step`` bindings (not agent-set ``$clay_records`` /
-    ``$enriched_records`` run parameters). Runtime also falls back to scanning prior
-    step outputs for those aliases so older installs keep working.
+    ``$enriched_records`` run parameters). Those aliases resolve only from the named
+    record steps (``tool_service._DOLLAR_STEP_FALLBACKS``); no other step output is scanned.
     """
     clay_prep_task = (
         f'Using apollo.lists.list / contacts.search / people.search / lists.add results for '

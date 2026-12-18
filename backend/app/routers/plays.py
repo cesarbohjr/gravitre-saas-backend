@@ -54,6 +54,10 @@ class RunPlayRequest(BaseModel):
     # business entity. Both are checked against the org; needs work_loop_links_enabled.
     work_object_id: str | None = Field(default=None, alias="workObjectId", max_length=64)
     business_entity_id: str | None = Field(default=None, alias="businessEntityId", max_length=64)
+    # Lineage carried into the run and its governed receipt. Accepted only on an
+    # Objective execution, where Core's claim fixes the plan revision.
+    plan_revision_id: str | None = Field(default=None, alias="planRevisionId", max_length=36)
+    decision_id: str | None = Field(default=None, alias="decisionId", max_length=36)
 
     model_config = {"populate_by_name": True}
 
@@ -504,6 +508,43 @@ async def run_play(
     return await _run_play(play_key, body, member, environment_name, settings)
 
 
+def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | None, play_key: str = "") -> dict[str, str]:
+    """Plan revision and decision ids for this run, or a refusal.
+
+    Only an Objective execution carries them, so a manual Play run cannot attach
+    credit lineage to itself. The plan revision is the one Core's claim fixed; a
+    different value is refused. The decision id is derived on the server from the
+    claim and this Play's step key; a client may only name that same value.
+    """
+    from uuid import UUID
+
+    from app.services.objective_decision_lineage import (
+        UNRESOLVED_DETAIL,
+        plan_decision_id,
+    )
+
+    supplied = {"plan_revision_id": body.plan_revision_id, "decision_id": body.decision_id}
+    if objective_claim is None:
+        if any(value is not None for value in supplied.values()):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Plan and decision ids are accepted only on Objective execution")
+        return {}
+    for value in supplied.values():
+        try:
+            if value is not None and str(UUID(value)) != value:
+                raise ValueError
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Plan and decision ids must be canonical UUIDs") from exc
+    if body.plan_revision_id is not None and body.plan_revision_id != objective_claim.revision:
+        raise ObjectiveClaimConflict("Plan revision does not match the Objective claim")
+    derived = plan_decision_id(org_id=objective_claim.org_id, objective_id=objective_claim.objective_id,
+                               revision_id=objective_claim.revision, step_key=play_key)
+    if body.decision_id is not None and body.decision_id != derived:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=UNRESOLVED_DETAIL)
+    return {"plan_revision_id": objective_claim.revision, "decision_id": derived}
+
+
 def objective_workflow_definition(client: Any, *, org_id: str, workflow_id: str, workflow: dict[str, Any],
                                   environment_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """The active definition an Objective run executes, and the parameters it starts with.
@@ -638,12 +679,19 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         return {"playRunId": row["id"], "status": row.get("status"),
                 "objectiveReplay": True, "executionAuthority": "canonical_workflow_runtime"}
 
+    run_lineage = _run_lineage(body, objective_claim, play_key)
     if objective_claim is not None:
         if (objective_claim.org_id != org_id or objective_claim.actor_id != user.get("user_id")
                 or objective_claim.objective_id != body.objective_id
                 or active_environment_id(client, org_id, environment_name) != objective_claim.environment_id):
             raise ObjectiveClaimConflict("Objective execution scope changed")
         prior = existing_objective_claim(client, objective_claim, play_key=play.key)
+        if prior is None and continuation:
+            # One execution per revision step: unattended continuation never starts a step
+            # that any member already started; it reports that run instead.
+            from app.services.objective_execution_scope import revision_step_run
+
+            prior = revision_step_run(client, objective_claim, play_key=play.key)
         if prior is not None:
             return replay(prior)
 
@@ -799,6 +847,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
     if objective_claim is not None:
         play_row["metadata"]["objective_id"] = objective_claim.objective_id
         play_row["metadata"]["objective_execution"] = objective_claim.marker()
+        play_row["metadata"].update(run_lineage)
         if objective_claim.intervention_slot:
             from app.services.objective_intervention_policy import history_for_objective, prior_play_blocker
 
@@ -840,6 +889,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                             "execution_authority": "canonical_workflow_runtime",
                             **opportunity_metadata,
                             "objective_id": body.objective_id,
+                            **run_lineage,
                             "capability_vendors": dict(body.capability_vendors or {}),
                             **({"work_object_id": work_object_id} if work_object_id else {}),
                             **({"business_entity_id": business_entity_id} if business_entity_id else {}),

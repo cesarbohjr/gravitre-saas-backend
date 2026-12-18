@@ -76,7 +76,11 @@ def reviewer_ineligibility(client: Any, org_id: str, run: dict[str, Any], review
     role = _current_role(client, org_id, reviewer)
     if role is None:
         return "not_member"
-    if role not in selected_reviewer_roles(run):
+    from app.services.run_approver_rules import role_may_approve
+
+    # The shared approver rule: a configured list as written (an owner satisfies admin), or any
+    # approve_writes role when no list was configured. Checked after the requester rule above.
+    if not role_may_approve(run, role):
         return "role_not_selected"
     if not has_capability(client, org_id, role, "approve_writes"):
         return "capability"
@@ -121,6 +125,24 @@ HOLD_MESSAGES = {
 }
 
 
+def _approve_capable_roles(client: Any, org_id: str) -> tuple[dict[str, Any], list[str]]:
+    """The org's settings and every role that holds ``approve_writes`` under them.
+
+    Every capable role, not only the run's snapshot roles: the function applies the approver
+    list itself (owner satisfies ``admin``; a safe-default run admits any capable role), so
+    narrowing here would drop approvals that the ruling allows (Nexus F1, #638 7682413993).
+    """
+    from app.auth.org_role_permissions import (
+        assignable_role_keys,
+        load_org_settings,
+        role_holds_capability,
+    )
+
+    settings = load_org_settings(client, org_id)
+    roles = {"owner", *assignable_role_keys(settings)}
+    return settings, sorted(role for role in roles if role_holds_capability(settings, role, "approve_writes"))
+
+
 def claim_objective_run(client: Any, org_id: str, run: dict[str, Any]) -> dict[str, Any]:
     """Claim an Objective run in one transaction with its eligibility and revision checks.
 
@@ -131,12 +153,9 @@ def claim_objective_run(client: Any, org_id: str, run: dict[str, Any]) -> dict[s
     function refuses if those settings changed. Any failure leaves the run
     pending (fail closed).
     """
-    from app.auth.org_role_permissions import load_org_settings, role_holds_capability
     from app.workflows import repository
 
-    settings = load_org_settings(client, org_id)
-    capable = sorted(
-        role for role in selected_reviewer_roles(run) if role_holds_capability(settings, role, "approve_writes"))
+    settings, capable = _approve_capable_roles(client, org_id)
     try:
         data = client.rpc("claim_objective_run", {
             "p_org_id": str(org_id), "p_run_id": str(run["id"]),

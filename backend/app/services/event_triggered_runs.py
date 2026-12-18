@@ -213,11 +213,16 @@ async def _start_event_triggered_run(
     import app.operators  # noqa: F401
     from app.billing.service import get_plan_for_org
     from app.routers.workflows import _evaluate_run_policy, _open_pending_approval_run
-    from app.workflows.policy import PolicyResolutionError, resolve_policy
+    from app.workflows.policy import (
+        PolicyResolutionError,
+        resolution_source,
+        resolve_policy,
+    )
 
     run_hash = compute_run_hash(definition, parameters, str(definition.get("schema_version") or "v1"))
     try:
-        required, roles = resolve_policy(client, org_id, workflow_id, "execute")
+        resolution = resolve_policy(client, org_id, workflow_id, "execute")
+        required, roles = resolution
     except PolicyResolutionError as exc:
         # Fail closed: without a policy we cannot know who must approve.
         logger.error("%s_policy_resolution_failed workflow_id=%s error=%s", source, workflow_id, exc)
@@ -258,6 +263,7 @@ async def _start_event_triggered_run(
                 approver_roles=decision.approver_roles,
                 approval_floor_applied=decision.approval_floor_applied,
                 trigger_type=trigger_type,
+                approver_roles_source=resolution_source(resolution),
             )
         except HTTPException as exc:
             return {"workflow_id": workflow_id, "status": "skipped", "reason": str(exc.detail)}
@@ -276,7 +282,8 @@ async def _start_event_triggered_run(
         status="running",
         approval_status="approved",
         required_approvals=0,
-        approver_roles=[],
+        approver_roles=decision.approver_roles,
+        approver_roles_source=resolution_source(resolution),
         environment_name=environment_name,
         trigger_type=trigger_type,
     )

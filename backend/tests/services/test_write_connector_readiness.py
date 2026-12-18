@@ -118,7 +118,10 @@ def test_a_disconnected_connector_never_commits_and_is_not_fenced_uncertain():
             step_type="invoke_tool", step_index=0, config={}, parameters=kwargs["parameters"],
             step_outputs={}, client=kwargs["client"], is_dry_run=False,
         )
-        outcome["result"] = handlers._invoke_canvas_registered_tool(step, ACTION, {"id": "contact-1"})
+        try:
+            outcome["result"] = handlers._invoke_canvas_registered_tool(step, ACTION, {"id": "contact-1"})
+        except ToolConnectorNotConnectedError as exc:  # refused before the claim (S2 3c)
+            outcome["result"] = SimpleNamespace(success=False, error_code=exc.code)
         return ("failed", [], [], False)
 
     settings = SimpleNamespace(write_authority_mode="enforce", write_invoke_idempotency_enabled=True,
@@ -170,6 +173,8 @@ def test_a_disconnected_connector_never_commits_and_is_not_fenced_uncertain():
         process_workflow_run_job(settings, job)
     assert sent == []
     dispatch.assert_not_called()
-    assert [c.kwargs["status"] for c in finalize.call_args_list] == ["failed"]
+    # S2 3c: with no connector resolving, the refusal now comes before the claim, so there is
+    # no claim to settle (previously the claim was taken and then released as failed).
+    assert finalize.call_args_list == []
     result = outcome["result"]
     assert result.success is False and result.error_code == "connector_not_connected"

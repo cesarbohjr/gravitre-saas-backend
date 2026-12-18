@@ -177,6 +177,36 @@ def get_active_batch_for_run(client: Any, org_id: str, run_id: str) -> dict[str,
     return batch
 
 
+def _with_items(client: Any, rows: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    if not rows:
+        return None
+    batch = dict(rows[0])
+    batch["items"] = list_items_for_batch(client, str(batch["id"]))
+    return batch
+
+
+def get_batch_for_gate(client: Any, org_id: str, run_id: str, node_id: str) -> dict[str, Any] | None:
+    """The gate's latest batch, whatever its status (Nexus 7683816345, condition 1).
+
+    For the rejected-item check: a batch every item of which was decided is ``resolved``, and a
+    rejected item in it must still stop a shown write from being sealed.
+    """
+    result = (
+        client.table("approval_batches").select("*").eq("org_id", org_id).eq("run_id", run_id)
+        .eq("node_id", node_id).order("created_at", desc=True).limit(1).execute()
+    )
+    return _with_items(client, result.data)
+
+
+def get_batch_by_id(client: Any, org_id: str, run_id: str, batch_id: str) -> dict[str, Any] | None:
+    """One batch of this org and run by id, whatever its status."""
+    result = (
+        client.table("approval_batches").select("*").eq("id", batch_id).eq("org_id", org_id)
+        .eq("run_id", run_id).limit(1).execute()
+    )
+    return _with_items(client, result.data)
+
+
 def normalize_batch_for_api(batch: dict[str, Any]) -> dict[str, Any]:
     items = batch.get("items") or []
     return {

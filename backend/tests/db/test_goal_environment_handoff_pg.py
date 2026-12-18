@@ -179,7 +179,13 @@ class Query:
             else:
                 stmt = sql.SQL("SELECT to_jsonb(t.*) FROM {} t").format(self.table)
             if self.filters or self.null_filters or self.scan_filters:
-                clauses = [sql.Identifier(k)+sql.SQL("=%s") for k,_ in self.filters]
+                # PostgREST-style JSON paths (a->b->>c) compare the text at that path.
+                def where(col):
+                    if "->" not in col:
+                        return sql.Identifier(col)+sql.SQL("=%s")
+                    root, *path = col.replace("->>", "->").split("->")
+                    return sql.Identifier(root)+sql.SQL(" #>> ")+sql.Literal(path)+sql.SQL("=%s")
+                clauses = [where(k) for k,_ in self.filters]
                 clauses.extend(sql.Identifier(k)+sql.SQL(" IS NULL") for k in self.null_filters)
                 clauses.extend(c for c, _ in self.scan_filters)
                 stmt += sql.SQL(" WHERE ")+sql.SQL(" AND ").join(clauses)

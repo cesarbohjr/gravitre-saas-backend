@@ -265,7 +265,8 @@ async def execute_agent_step_with_handoff(
         "receiver_output": None,
     }
 
-    if not next_agent_id:
+    if not next_agent_id or str(source_output.get("status") or "").lower() == "error":
+        # A failed source agent hands nothing on: the step fails on its error (no handoff).
         output["summary"] = source_output.get("summary")
         return output
 

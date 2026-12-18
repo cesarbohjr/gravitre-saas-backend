@@ -506,9 +506,24 @@ def create_execute_run(
     rollback_of_run_id: str | None = None,
     *, objective_environment_id: str | None = None,
     opportunity_environment_id: str | None = None,
+    approver_roles_source: str | None = None,
 ) -> dict:
-    """Create execute run with approval snapshot. workflow_id required."""
+    """Create execute run with approval snapshot. workflow_id required.
+
+    ``approver_roles_source`` (``policy`` or ``safe_default``) records where the run's approver
+    list came from, for the shared approver rule. It is recorded on every new run, pending or not,
+    so a mid-run gate on a run that opened without approval follows the same rule (Nexus F3).
+    Only this argument sets it; a value arriving in caller parameters is dropped, and a run
+    recorded without it (including every run created before this change) keeps its list enforced.
+    """
+    from app.services.run_approver_rules import SOURCE_KEY, SOURCES
+
     parameters = strip_resume_state(parameters, org_id=org_id)
+    if isinstance(parameters, dict) and SOURCE_KEY in parameters:
+        logger.warning("approver_roles_source_dropped org_id=%s workflow_id=%s", org_id, workflow_id)
+        parameters = {k: v for k, v in parameters.items() if k != SOURCE_KEY}
+    if approver_roles_source in SOURCES:
+        parameters = {**(parameters or {}), SOURCE_KEY: approver_roles_source}
     if objective_environment_id is None and isinstance(parameters, dict) and "_core_objective_environment" in parameters:
         # Only the Objective path (which passes objective_environment_id) may open an
         # Objective-governed run; a marker arriving in caller parameters is dropped.

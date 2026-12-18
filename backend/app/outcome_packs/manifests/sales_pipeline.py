@@ -244,13 +244,17 @@ PLAYS: list[dict[str, Any]] = [
         agent_seed=_SEED_OPS,
         task="Score each late-stage deal for risk with evidence and create a seller task for the top risks.",
         evidence_steps=[
-            tool_step("read-late-stage", "Read late-stage deals", "capability.crm.pipeline.read", param_sources={"max_records": 2000}),
+            tool_step("read-late-stage", "Read late-stage deals", "capability.crm.pipeline.read", param_sources={"max_records": 2000}, require_records=True),
         ],
         action_steps_after=[
             approval_step("approve-risk-task", "Approve risk follow-up task", "Creates a CRM task"),
             tool_step("risk-task", "Create risk follow-up task", "capability.crm.task.create",
-                      param_sources={"deal_id": "$DEAL_ID", "body": "$RISK_NOTE"}),
+                      param_sources={"deal_id": selected("deal-risk-review-analyze", "deal_id"),
+                                     "body": selected("deal-risk-review-analyze", "note"),
+                                     "connector_id": {"from_step": "read-late-stage", "path": ["record_read_source", "connector_id"]}}),
         ],
+        select=["deal_id", "note"],
+        select_members={"deal_id": "read-late-stage"},
         approvals=[{"when": "capability.crm.task.create", "required": True}],
         capability_groups=[["crm.pipeline.read"], ["crm.task.create"]],
         required_connector_groups=[["hubspot", "salesforce", "pipedrive"]],
@@ -318,13 +322,15 @@ PLAYS: list[dict[str, Any]] = [
         agent_seed=_SEED_AE,
         task="Summarize the meeting, propose the next step and owner, and draft the seller's follow-up note.",
         evidence_steps=[
-            tool_step("read-meeting", "Read the meeting", "capability.crm.meeting.read", param_sources={"deal_id": "$DEAL_ID"}),
+            tool_step("read-meeting", "Read the meeting", "capability.crm.meeting.read", param_sources={"deal_id": "$DEAL_ID"}, require_records=True),
         ],
         action_steps_after=[
             approval_step("approve-next-step-task", "Approve the next-step task", "Creates a CRM task"),
+            # The deal is the meeting's own record, from the triggering event; the note is the analysis's.
             tool_step("log-next-step", "Log the next step", "capability.crm.task.create",
-                      param_sources={"deal_id": "$DEAL_ID", "body": "$NEXT_STEP_NOTE"}),
+                      param_sources={"deal_id": "$DEAL_ID", "body": selected("meeting-next-step-coach-analyze", "note")}),
         ],
+        select=["note"],
         approvals=[{"when": "capability.crm.task.create", "required": True}],
         capability_groups=[["crm.meeting.read"], ["crm.task.create"]],
         required_connector_groups=[["hubspot"]],

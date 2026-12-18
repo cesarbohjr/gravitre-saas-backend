@@ -7,6 +7,7 @@ approval gate, and the write never executes.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -14,6 +15,7 @@ import pytest
 from app.marketplace.pack_prewiring import definition_with_sequential_graph
 from app.outcome_packs.manifests import growth_pipeline, sales_pipeline
 from app.workflows.constants import RUN_STATUS_AWAITING_APPROVAL
+from app.workflows.definition_resolver import _overlay_step_bindings_onto_graph_nodes
 from app.workflows.execution_engine import execute_workflow_graph
 
 _RUNTIME = "app.workflows.execution_engine_runtime"
@@ -53,16 +55,40 @@ def test_the_engine_halts_at_the_approval_and_never_runs_the_write(key, monkeypa
     class Recording:
         supports_execute = True
 
+        def __init__(self, step_type):
+            self.step_type = step_type
+
         def execute(self, context):
             executed.append(context.step_id)
-            return {"ok": True}
+            if self.step_type == "agent":  # a selection, so the gate has the exact write to show
+                return {"ok": True, "selection": {"deal_id": "D-7", "properties": {"x": 1}, "note": "n"}}
+            # A read names the connection it ran on; the write after the gate is bound to it.
+            return {"ok": True, "record_read_source": {"connector_id": "conn-1"},
+                    "opportunity_candidate": {"contact_id": "C-1", "connector_id": "conn-1"}}
 
+    claimed: dict[str, str] = {}
+
+    def create_step_row(**kw):
+        row_id = f"row-{kw['step_index']}-{kw['step_id']}"
+        claimed[row_id] = kw["step_id"]
+        return {"id": row_id}
+
+    def rpc(name, args):
+        # The dispatch journal acknowledges the claimed step and its checkpoint, as the database does.
+        if name != "journal_graph_dispatch":
+            return MagicMock()
+        step_uuid = args["p_step_uuid"]
+        checkpoint = {**args["p_checkpoint"], "journal_step_uuid": step_uuid, "journal_step_id": claimed[step_uuid]}
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data={"accepted": True, "checkpoint": checkpoint}))
+
+    client = MagicMock()
+    client.rpc.side_effect = rpc
     for name, value in {
-        "get_handler": lambda _t: Recording(),
+        "get_handler": Recording,
         "enforce_interrupt": lambda *a, **k: None,
         "resolve_active_branch": lambda _o: None,
         "should_skip_for_branch": lambda *a, **k: False,
-        "create_step": lambda **kw: {"id": f"row-{kw['step_index']}-{kw['step_id']}"},
+        "create_step": create_step_row,
         "claim_pending_step": lambda *a, **k: None,
         "set_step_running": lambda *a, **k: None,
         "update_step": lambda *a, **k: None,
@@ -78,8 +104,9 @@ def test_the_engine_halts_at_the_approval_and_never_runs_the_write(key, monkeypa
     monkeypatch.setattr("app.services.execution_outcome.finalize_execution_outcome", lambda *a, **k: None)
 
     graph = definition["graph"]
+    nodes = _overlay_step_bindings_onto_graph_nodes(graph["nodes"], definition["steps"])  # as execute.py runs it
     status, _, errors, _ = execute_workflow_graph(
-        MagicMock(), "org-1", "user-1", "run-1", graph["nodes"], graph["edges"], {}, MagicMock(),
+        MagicMock(), "org-1", "user-1", "run-1", nodes, graph["edges"], {"DEAL_ID": "D-7"}, client,
     )
 
     steps = _PLAYS[key]["workflow_steps"]

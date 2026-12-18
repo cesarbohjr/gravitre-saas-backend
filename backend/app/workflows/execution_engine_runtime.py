@@ -124,6 +124,7 @@ class _GraphRunContext:
     step_index: int = 0
     recovery_token: str | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
+    handed_back: bool = False  # the run's Objective was already returned to a member
 
 
 def _node_policy(node: dict[str, Any]) -> dict[str, Any]:
@@ -1089,6 +1090,8 @@ def _execute_graph_node(ctx: _GraphRunContext, node_id: str, step_index: int) ->
                         completed_at=datetime.now(timezone.utc).isoformat())
             emit_execute_step_failed(ctx.client, ctx.org_id, ctx.user_id, ctx.run_id, step_index, step_id, code)
             if required:
+                # The analysis never ran and the run cannot go on: a member decides what happens next.
+                _hand_objective_back(ctx, _agent_failure_reason(exc.output))
                 return _NodeRunResult(node_id, step_index, halt="failed", error=str(exc))
             with ctx.lock:
                 ctx.node_outputs[node_id] = exc.output
@@ -1391,9 +1394,140 @@ def _downstream_node_ids(graph: ExecutionGraph, node_id: str) -> set[str]:
     return seen
 
 
+def _agent_failure_reason(output: Any) -> str:
+    """``providers_unavailable`` when the failed agent's typed code says no model provider answered."""
+    for part in ("source_output", "receiver_output"):
+        record = output.get(part) if isinstance(output, dict) else None
+        if isinstance(record, dict) and str(record.get("status")).lower() == "error":
+            if str(record.get("error_code") or "") == "providers_unavailable":
+                return "providers_unavailable"
+            break
+    return "agent_step_error"
+
+
 def _optional_agent_failure(row: dict[str, Any]) -> bool:
     return (row.get("step_type") == "agent" and row.get("status") == STEP_STATUS_FAILED
             and row.get("error_code") == "agent_analysis_optional")
+
+
+def _paused_gate_state(run: dict[str, Any]) -> tuple[ExecutionGraph, list[list[str]], int, str, set[str]]:
+    """``(graph, batches, batch_index, gate, done)`` for the run's paused gate, bound to the approved
+    definition. Raises on anything unreadable; callers treat that as releasing a write."""
+    params = safe_normalize_stored_dict(run, key="parameters")
+    checkpoint = params.get(_CHECKPOINT_KEY) if isinstance(params.get(_CHECKPOINT_KEY), dict) else {}
+    gate = str(checkpoint.get("paused_at_node") or params.get("paused_at_node") or "")
+    if not gate:
+        raise GraphValidationError("no paused gate")
+    graph, batches, batch_index = _bind_checkpoint_to_definition(run, checkpoint, paused_at=gate)
+    if gate not in graph.nodes_by_id:
+        raise GraphValidationError("unknown gate")
+    done = set(safe_normalize_stored_dict(checkpoint, key="node_outputs")) | {
+        str(n) for n in (checkpoint.get("skipped_nodes") or [])}
+    return graph, batches, batch_index, gate, done
+
+
+def _reachable_past_open_gates(graph: ExecutionGraph, undecided: set[str]) -> set[str]:
+    """Nodes reachable from the graph's entry nodes along any edge (every branch of a condition
+    counts) without passing through an undecided gate. A node reached only through such a gate
+    waits for that gate; one reachable around it (a merge after a conditional gate) does not
+    (Nexus 7683618325, F1)."""
+    seen: set[str] = set()
+    pending = [str(n) for n in graph.entry_nodes]
+    while pending:
+        node_id = pending.pop()
+        if node_id in seen:
+            continue
+        seen.add(node_id)
+        if node_id in undecided:
+            continue
+        pending.extend(str(n) for n in graph.successors.get(node_id, []))
+    return seen
+
+
+def _any_write(graph: ExecutionGraph, candidates: list[str], undecided: set[str]) -> bool:
+    from app.services.outcome_verification import step_action, step_is_consequential
+
+    reachable = _reachable_past_open_gates(graph, undecided)
+    edges = _graph.graph_edge_dicts(graph)
+    for node_id in candidates:
+        node = graph.nodes_by_id.get(node_id)
+        if node is None:
+            return True
+        if node_id not in reachable or _is_approval_node(node):
+            continue
+        try:
+            step = _node_to_step(node, graph.nodes_by_id, edges)
+        except Exception:  # noqa: BLE001
+            return True
+        if step is not None and step_is_consequential(step.get("type"), step_action(step)):
+            return True
+    return False
+
+
+def _approval_nodes(graph: ExecutionGraph) -> set[str]:
+    return {nid for nid, node in graph.nodes_by_id.items() if _is_approval_node(node)}
+
+
+def paused_gate_releases_write(run: dict[str, Any]) -> bool:
+    """Whether resuming past the run's paused gate (approval, or a ``skip`` rejection) lets a
+    consequential step run.
+
+    A resume runs every later batch, not only the gate's descendants, and skipped nodes do not
+    propagate. Released: every node of a later batch that has not run and is reachable without
+    passing an undecided gate (Nexus 7683183061 M2, 7683618325 F1). Anything unreadable counts as
+    a write, so requester consent fails closed (owner, #638 7682337319).
+    """
+    try:
+        graph, batches, batch_index, gate, done = _paused_gate_state(run)
+    except Exception:  # noqa: BLE001 - unreadable means a write
+        return True
+    later = [str(n) for batch in batches[batch_index + 1:] for n in batch if str(n) not in done]
+    undecided = (_approval_nodes(graph) - done) - {gate}
+    return _any_write(graph, later, undecided)
+
+
+def _route_rerun_releases_write(graph: ExecutionGraph, batches: list[list[str]], batch_index: int,
+                                gate: str, done: set[str], route_node: str | None) -> bool:
+    """A route-upstream rerun (``_resume_graph_from_node``) clears the route node and everything
+    downstream of it, then runs from the route node's batch: these are the nodes it reruns before
+    reaching the paused gate again (Nexus 7683618325, F2)."""
+    if not route_node or route_node not in graph.nodes_by_id:
+        return True
+    cleared = {route_node} | _downstream_node_ids(graph, route_node)
+    start = _batch_index_for_node(batches, route_node)
+    rerun = [str(n) for batch in batches[start:batch_index + 1] for n in batch
+             if str(n) in cleared or str(n) not in done]
+    undecided = (_approval_nodes(graph) - done) | (_approval_nodes(graph) & cleared) | {gate}
+    return _any_write(graph, [n for n in rerun if n != gate], undecided)
+
+
+def paused_gate_rejection_releases_write(run: dict[str, Any], *, route_node: str | None = None,
+                                         partial: bool = False) -> bool:
+    """Whether rejecting the run's paused gate lets a consequential step run.
+
+    ``skip`` resumes the later batches like an approval. ``route_upstream``, or a partial batch
+    decision, reruns from the route node (``route_node`` when the batch names one, else the gate's
+    ``reject_route_node_id``). ``fail_workflow`` ends the run. Unreadable counts as a write.
+    """
+    try:
+        graph, batches, batch_index, gate, done = _paused_gate_state(run)
+        policy = _node_policy(graph.nodes_by_id[gate])
+    except Exception:  # noqa: BLE001
+        return True
+    on_reject = policy["on_reject"]
+    if not partial and on_reject == "skip":
+        return paused_gate_releases_write(run)
+    if partial or on_reject == "route_upstream":
+        route = route_node or policy.get("reject_route_node_id")
+        try:
+            rerun = _route_rerun_releases_write(graph, batches, batch_index, gate, done,
+                                                str(route) if route else None)
+        except Exception:  # noqa: BLE001
+            return True
+        # The rerun clears the paused gate's output too; that it pauses again is the gate's
+        # behaviour, not something this check can vouch for, so what lies past it counts as well.
+        return rerun or paused_gate_releases_write(run)
+    return False
 
 
 def _node_outputs_from_completed_steps(steps: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1832,10 +1966,14 @@ def _trusted_approval_context(
 
 
 def _gate_batch(client: Any, org_id: str, run_id: str, paused_at: str) -> dict[str, Any] | None:
-    """The run's active approval batch, only when it belongs to this gate."""
-    from app.workflows.approval_batch_service import get_active_batch_for_run
+    """This gate's latest approval batch, whatever its status (Nexus 7683816345, condition 1).
 
-    batch = get_active_batch_for_run(client, org_id, run_id)
+    A batch whose items were all decided is ``resolved``; a rejected item in it still stops a
+    shown write from being sealed, so the lookup never filters on status.
+    """
+    from app.workflows.approval_batch_service import get_batch_for_gate
+
+    batch = get_batch_for_gate(client, org_id, run_id, paused_at)
     if not batch or str(batch.get("node_id") or "") != paused_at:
         return None
     return batch
@@ -2100,14 +2238,27 @@ def resolve_approval_batch_and_resume(
     client: Any,
     environment_name: str = "default",
     target_confirmation: dict[str, str] | None = None,
+    resolved_in_this_request: bool = False,
 ) -> tuple[str, list[dict], list[str], bool]:
-    """Resolve a batch approval gate after per-item decisions (STA-290)."""
+    """Resolve a batch approval gate after per-item decisions (STA-290).
+
+    Deciding the last pending item marks the batch ``resolved``. Only the decide request that
+    resolved it passes ``resolved_in_this_request``: that batch is then loaded by its id
+    whatever its status (Nexus 7683816345, condition 2). Every resume below claims the run
+    from ``awaiting_approval`` by compare-and-set, so a second resume of the run is refused.
+    """
     from app.workflows.approval_batch_service import (
         get_active_batch_for_run,
+        get_batch_by_id,
         summarize_batch_items,
     )
 
-    batch = get_active_batch_for_run(client, org_id, run_id)
+    if resolved_in_this_request:
+        batch = get_batch_by_id(client, org_id, run_id, batch_id)
+        if batch and str(batch.get("status") or "") != "resolved":
+            batch = None
+    else:
+        batch = get_active_batch_for_run(client, org_id, run_id)
     if not batch or str(batch["id"]) != str(batch_id):
         raise GraphValidationError("Approval batch not found for run")
     summary = summarize_batch_items(batch.get("items") or [])
@@ -2266,6 +2417,86 @@ def _seal_approved_gate_writes(ctx: _GraphRunContext, gate: str, approval_contex
     return {**approval_context, "proposed_writes": writes}
 
 
+GATE_EXPIRED = "expired"
+GATE_EXPIRED_MESSAGE = "Approval gate expired; nothing was written"
+
+
+def _hand_objective_back(ctx: _GraphRunContext, reason: str) -> None:
+    """An Objective's Play run returns its objective to a member; a failure is logged, not raised."""
+    play = ctx.parameters.get("play") if isinstance(ctx.parameters.get("play"), dict) else {}
+    if not play.get("objective_id"):
+        return
+    if getattr(ctx, "handed_back", False):  # once per run: a resource retry must not hand back again
+        return
+    ctx.handed_back = True
+    from app.services.objective_continuation import return_objective_to_member
+
+    try:
+        return_objective_to_member(ctx.client, ctx.org_id, str(play["objective_id"]), run_id=ctx.run_id,
+                                   reason=reason)
+    except Exception as exc:  # noqa: BLE001 - the run still stops; the handback failure is logged
+        logger.error("objective_handback_failed run_id=%s error=%s", ctx.run_id, exc)
+
+
+def _expire_gate(ctx: _GraphRunContext, gate: str, approval_context: dict[str, Any],
+                 reason: str | None) -> tuple[str, list[dict], list[str], bool]:
+    """An unanswered gate expires: the decision is recorded, nothing after it runs, the run fails.
+
+    Whatever the gate's reject route, an expiry never skips past the gate or re-runs work:
+    no one decided. The recorded decision is not an approval, so no seal can be backed by it.
+    An Objective's Play run hands the objective back to a member (Nexus condition 4).
+    """
+    decision = {"approved": False, "decision": GATE_EXPIRED, "comment": reason, "approval_context": approval_context}
+    ctx.node_outputs[gate] = decision
+    try:
+        _record_gate_decision(ctx, gate, decision, skipped=False)
+    except Exception as exc:  # noqa: BLE001 - the decision must not be carried unrecorded
+        # The run stops either way; the objective still goes back to a member, so its
+        # unattended consent cannot outlive a gate nobody answered (Nexus N6).
+        _hand_objective_back(ctx, "approval_gate_expired")
+        return _gate_record_failed(ctx, exc)
+    merge_run_parameters(ctx.client, ctx.run_id, {_CHECKPOINT_KEY: None, "paused_at_node": None})
+    _hand_objective_back(ctx, "approval_gate_expired")
+    return _finalize_run(ctx, final_status=RUN_STATUS_FAILED, errors=[GATE_EXPIRED_MESSAGE],
+                         run_error_message=GATE_EXPIRED_MESSAGE, rate_limited=False)
+
+
+def expire_stale_approval_gates(settings: Settings, client: Any, org_id: str, *, older_than: Any,
+                                environment_name: str | None = None, limit: int = 50) -> list[str]:
+    """Expire this org's runs that have waited at an approval gate since before ``older_than``.
+
+    No default age and no schedule are set here: how long a gate may wait is an owner
+    decision. Each run is expired through the trusted resume path, which claims it first, in
+    the run's own environment (``environment_name`` narrows the sweep to one). One run's
+    failure never stops the sweep, and every run left waiting is logged with its reason: a
+    run-level approval (no graph gate checkpoint) is not expired by this path (Nexus N6).
+    """
+    cutoff = older_than.isoformat() if hasattr(older_than, "isoformat") else str(older_than)
+    query = (client.table("workflow_runs").select("id,environment,parameters").eq("org_id", org_id)
+             .eq("status", RUN_STATUS_AWAITING_APPROVAL).lt("updated_at", cutoff))
+    if environment_name is not None:
+        query = query.eq("environment", environment_name)
+    rows = query.limit(limit).execute().data or []
+    expired: list[str] = []
+    for row in rows:
+        run_id = str(row.get("id") or "")
+        run_env = str(row.get("environment") or environment_name or "default")
+        params = safe_normalize_stored_dict(row, key="parameters")
+        checkpoint = params.get(_CHECKPOINT_KEY) if isinstance(params.get(_CHECKPOINT_KEY), dict) else {}
+        if not (checkpoint.get("paused_at_node") or params.get("paused_at_node")):
+            logger.warning("approval_gate_expiry_not_supported run_id=%s environment=%s reason=run_level_approval",
+                           run_id, run_env)
+            continue
+        try:
+            expire_approval_gate(settings, org_id, run_id, client=client, environment_name=run_env)
+            expired.append(run_id)
+        except GraphValidationError as exc:  # answered or changed meanwhile: nothing to expire
+            logger.info("approval_gate_expiry_skipped run_id=%s environment=%s reason=%s", run_id, run_env, exc)
+        except Exception as exc:  # noqa: BLE001 - one run's failure must not stop the sweep
+            logger.error("approval_gate_expiry_failed run_id=%s environment=%s error=%s", run_id, run_env, exc)
+    return expired
+
+
 def resume_workflow_graph(
     settings: Settings,
     org_id: str,
@@ -2278,7 +2509,48 @@ def resume_workflow_graph(
     comment: str | None = None,
     target_confirmation: dict[str, str] | None = None,
 ) -> tuple[str, list[dict], list[str], bool]:
-    """Resume a graph run paused at an approval node (STA-139)."""
+    """Resume a graph run paused at an approval node (STA-139): a member approves or rejects.
+
+    Only ``approved`` and ``rejected`` come through here. Expiry revokes an Objective's
+    unattended consent, so a caller cannot ask for it: only ``expire_approval_gate``, the
+    system path, expires a gate (Nexus 7676939960, N2).
+    """
+    if str(decision or "").lower() not in {"approved", "rejected"}:
+        raise GraphValidationError("decision must be approved or rejected")
+    return _resume_gate(settings, org_id, user_id, run_id, decision=decision, client=client,
+                        environment_name=environment_name, comment=comment,
+                        target_confirmation=target_confirmation)
+
+
+def expire_approval_gate(
+    settings: Settings,
+    org_id: str,
+    run_id: str,
+    *,
+    client: Any,
+    environment_name: str = "default",
+    comment: str | None = "approval_gate_expired",
+) -> tuple[str, list[dict], list[str], bool]:
+    """The system expiry of one unanswered gate, through the same trusted resume path.
+
+    Not reachable from any route: the actor is always ``system``.
+    """
+    return _resume_gate(settings, org_id, "system", run_id, decision=GATE_EXPIRED, client=client,
+                        environment_name=environment_name, comment=comment)
+
+
+def _resume_gate(
+    settings: Settings,
+    org_id: str,
+    user_id: str,
+    run_id: str,
+    *,
+    decision: str,
+    client: Any,
+    environment_name: str = "default",
+    comment: str | None = None,
+    target_confirmation: dict[str, str] | None = None,
+) -> tuple[str, list[dict], list[str], bool]:
     run = get_run_with_steps(client, org_id, run_id, environment_name)
     if not run:
         raise GraphValidationError("Run not found")
@@ -2299,8 +2571,8 @@ def resume_workflow_graph(
     approval_context = _trusted_approval_context(graph, str(paused_at), checkpoint, params)
     on_reject = approval_context["on_reject"]
     normalized = str(decision or "").lower()
-    if normalized not in {"approved", "rejected"}:
-        raise GraphValidationError("decision must be approved or rejected")
+    if normalized not in {"approved", "rejected", GATE_EXPIRED}:
+        raise GraphValidationError("decision must be approved, rejected or expired")
     from app.services.objective_in_run_confirmation import KEY, confirm_gate, record_gate_confirmation
     target_receipt = None
     if normalized == "approved" and (stored_context.get("proposed_writes") or KEY in stored_context
@@ -2328,6 +2600,9 @@ def resume_workflow_graph(
         skipped_nodes=list(checkpoint.get("skipped_nodes") or []),
         step_index=int(checkpoint.get("step_index") or 0),
     )
+
+    if normalized == GATE_EXPIRED:
+        return _expire_gate(ctx, str(paused_at), approval_context, comment)
 
     if normalized == "rejected":
         ctx.node_outputs[str(paused_at)] = {

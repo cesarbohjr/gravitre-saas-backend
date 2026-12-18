@@ -39,9 +39,26 @@ def note_connector_admitted(org_id: str, step_type: str, connector_type: str, co
     _admitted.set((str(org_id), step_type, connector_type, str(connector_id)))
 
 
+# A governed clay.crm.sync admitted before its dispatch committed: (crm, crm connector id, count).
+_crm_sync_admitted: ContextVar[tuple[str, str, int] | None] = ContextVar("crm_sync_admission", default=None)
+
+
 def clear_connector_admission() -> None:
     """Drop an admission no request used (for example, the dispatch commit was refused)."""
     _admitted.set(None)
+    _crm_sync_admitted.set(None)
+
+
+def note_crm_sync_admitted(crm: str, crm_connector_id: str, count: int) -> None:
+    _crm_sync_admitted.set((str(crm), str(crm_connector_id), int(count)))
+
+
+def crm_sync_admission() -> tuple[str, str, int] | None:
+    return _crm_sync_admitted.get()
+
+
+def clear_crm_sync_admission() -> None:
+    _crm_sync_admitted.set(None)
 
 
 def _consume(client, org_id: str, step_type: str, connector_type: str, connector_id: str) -> None:

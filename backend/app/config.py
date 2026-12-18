@@ -17,6 +17,8 @@ from app.public_urls import (
 class Settings(BaseSettings):
     # Initial Objective continuation uses canonical approvals; activation is opt-in.
     objective_initial_continuation_enabled: bool = False
+    # Scheduled continuation of later revisions is a second, separate opt-in.
+    objective_scheduled_continuation_enabled: bool = False
     # Research qualification is separate from continuation and learning approval.
     objective_source_research_qualification_enabled: bool = False
     objective_source_research_org_id: str | None = None

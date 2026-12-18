@@ -137,6 +137,24 @@ def existing_objective_claim(client: Any, claim: ObjectivePlayClaim, *, play_key
     return row
 
 
+def revision_step_run(client: Any, claim: ObjectivePlayClaim, *, play_key: str) -> dict | None:
+    """A Play run any member already started for this revision's step, else None.
+
+    Unattended continuation asks before it starts a step, so it never runs a revision
+    step a person already started. More than one match cannot be told apart: refused.
+    """
+    rows = _rows(client.table("play_runs").select("id,org_id,play_key,created_by,status,metadata")
+                 .eq("org_id", claim.org_id).eq("play_key", play_key)
+                 .eq("metadata->>objective_id", claim.objective_id)
+                 .eq("metadata->objective_execution->>environment_id", claim.environment_id)
+                 .eq("metadata->objective_execution->>revision", claim.revision).limit(2))
+    if not rows:
+        return None
+    if len(rows) != 1 or not rows[0].get("id"):
+        raise ObjectiveClaimConflict("Objective revision step has more than one recorded execution")
+    return rows[0]
+
+
 def reserve_objective_play(client: Any, row: dict, claim: ObjectivePlayClaim) -> dict | None:
     """A confirmed insert owns this dispatch. A duplicate may only read status."""
     try:

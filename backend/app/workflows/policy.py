@@ -36,6 +36,24 @@ def role_refusal_detail(exc: Exception) -> dict[str, str]:
     return dict(ROLE_NOT_PERMITTED_DETAIL)
 
 
+class PolicyResolution(tuple):
+    """``(required_approvals, approver_roles)``, plus ``source``: ``policy`` when an approval-policy
+    row applied (even one with an empty list, which the approval floor then fills), else
+    ``safe_default``. Unpacks as the plain pair, so existing callers are unchanged."""
+
+    source: str
+
+    def __new__(cls, required_approvals: int, approver_roles: list[str], source: str):
+        obj = super().__new__(cls, (required_approvals, approver_roles))
+        obj.source = source
+        return obj
+
+
+def resolution_source(resolution: object) -> str | None:
+    """The source of a ``resolve_policy`` result; None for a plain pair (an unknown source)."""
+    return getattr(resolution, "source", None)
+
+
 def resolve_policy(
     client: Client,
     org_id: str,
@@ -58,9 +76,10 @@ def resolve_policy(
     if r.data and len(r.data) > 0:
         row = r.data[0]
         if run_type in (row.get("run_types") or []):
-            return (
+            return PolicyResolution(
                 int(row.get("required_approvals", 1)),
                 list(row.get("approver_roles") or []),
+                "policy",
             )
     # 2) Org default (workflow_id IS NULL)
     r = (
@@ -74,12 +93,13 @@ def resolve_policy(
     if r.data and len(r.data) > 0:
         row = r.data[0]
         if run_type in (row.get("run_types") or []):
-            return (
+            return PolicyResolution(
                 int(row.get("required_approvals", 1)),
                 list(row.get("approver_roles") or []),
+                "policy",
             )
     # 3) Safe default
-    return SAFE_DEFAULT_REQUIRED_APPROVALS, list(SAFE_DEFAULT_APPROVER_ROLES)
+    return PolicyResolution(SAFE_DEFAULT_REQUIRED_APPROVALS, list(SAFE_DEFAULT_APPROVER_ROLES), "safe_default")
 
 
 def get_user_role(client: Client, org_id: str, user_id: str) -> str:

@@ -15,6 +15,7 @@ from app.services.gate_write_seal import (
     _fingerprint,
     gate_seal_is_current,
     matching_gate_seal,
+    seal_for_node,
 )
 from app.services.workflow_approval_scope import (
     APPROVAL_SCOPE_KEY,
@@ -260,3 +261,54 @@ def test_malformed_approval_scope_cannot_be_replaced_by_new_seals():
     with pytest.raises(ValueError, match="Approval scope"):
         seal_gate_writes(client, "run", {APPROVAL_SCOPE_KEY: ["malformed"]}, "gate", [])
     client.table.assert_not_called()
+
+
+def test_an_approval_edit_cannot_set_the_approval_scope_or_what_the_gate_shows():
+    """Finding 1 (and Nexus 16:36): ``approval_scope`` and ``approval_context`` are platform-owned."""
+    from app.services.decision_queue_actions import _edit_run, _platform_owned
+
+    assert _platform_owned(APPROVAL_SCOPE_KEY) and _platform_owned("approval_context")
+    written: list[dict] = []
+
+    class Table:
+        def update(self, row):
+            written.append(row)
+            return self
+
+        def eq(self, *_a):
+            return self
+
+        def execute(self):
+            return type("R", (), {"data": [{"id": "r"}]})()
+
+    client = type("C", (), {"table": lambda _s, _t: Table()})()
+    stored = {"approval_scope": {"gate_sealed_writes": []}, "approval_context": {"proposed_writes": [1]}, "note": "a"}
+    _edit_run(client, "o", {"id": "r", "parameters": stored},
+              {"approval_scope": {"gate_sealed_writes": [_SEAL]}, "approval_context": {"proposed_writes": [2]}, "note": "b"})
+    assert written == [{"parameters": {**stored, "note": "b"}}]
+
+
+def test_seal_for_node_needs_exactly_one_seal():
+    scope = {GATE_SEALS_KEY: [_SEAL, {**_SEAL}]}
+    assert seal_for_node({APPROVAL_SCOPE_KEY: scope}, "update-deal") is None
+    assert seal_for_node({APPROVAL_SCOPE_KEY: {GATE_SEALS_KEY: [_SEAL]}}, "update-deal") == _SEAL
+    assert seal_for_node({}, "update-deal") is None
+
+
+def test_run_creation_scope_carries_no_gate_seals():
+    """A seal planted in run parameters is replaced when the run's scope is sealed from its definition."""
+    from app.services.workflow_approval_scope import seal_approval_scope
+
+    assert GATE_SEALS_KEY not in seal_approval_scope({"steps": [], GATE_SEALS_KEY: [_SEAL]})
+
+
+def test_the_carried_state_check_sets_aside_only_the_spend_binding():
+    """Nexus 7677396862: the binding is the seal's bookkeeping; every other part of the decision still counts."""
+    from app.workflows.execution_engine_runtime import _same_json, _without_seal_binding
+
+    decision = {"approved": True, "decision": "approved", "comment": None}
+    bound = {**decision, SEAL_SPENT_KEY: "write-3"}
+    assert _same_json(_without_seal_binding(decision), _without_seal_binding(bound))
+    assert not _same_json(_without_seal_binding({**decision, "approved": False}), _without_seal_binding(bound))
+    assert not _same_json(_without_seal_binding({**decision, "extra": 1}), _without_seal_binding(bound))
+    assert _without_seal_binding("not a decision") == "not a decision"

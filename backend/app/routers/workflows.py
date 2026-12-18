@@ -69,6 +69,7 @@ from app.workflows.policy import (
     check_concurrency,
     get_user_role,
     resolve_policy,
+    resolution_source,
     widen_to_member_role,
     validate_execute_steps,
 )
@@ -1832,7 +1833,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
     if prepared_objective_scope is not None or prepared_objective_digest is not None:
         from app.services.objective_capability_binding import (
             BindingScope, CapabilityBindingRequired, compile_objective_approval_candidate,
-            _scope_for_freshservice, _stamp,
+            recheck_prepared_connector,
         )
         from app.services.objective_capability_composer import load_objective
 
@@ -1850,11 +1851,9 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             candidate = compile_objective_approval_candidate(
                 scope=scope, prepared_plan=current.get("plan") or {}, definition=definition)
             marker = candidate["definition"]["_core_objective_binding"]
-            connector = _scope_for_freshservice(client, scope, marker["arguments"]["connector_id"])
-            if ((connector.revision, connector.workspace_id, connector.client_id)
-                    != (_stamp(marker["connectorRevision"]).isoformat(),
-                        marker["providerWorkspaceId"], marker["providerClientId"])
-                    or candidate["approval_scope"]["definition_digest"] != prepared_objective_digest):
+            # The sealed connector is still authorized and unchanged, for either binding version.
+            recheck_prepared_connector(client, scope, marker)
+            if candidate["approval_scope"]["definition_digest"] != prepared_objective_digest:
                 raise CapabilityBindingRequired("Prepared Objective approval snapshot changed")
         except CapabilityBindingRequired as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -1894,7 +1893,8 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
 
     # Policy resolution
     try:
-        required_approvals, approver_roles = resolve_policy(client, org_id, workflow_id, "execute")
+        resolution = resolve_policy(client, org_id, workflow_id, "execute")
+        required_approvals, approver_roles = resolution
     except PolicyResolutionError as e:
         _refuse_if_not_member(e)
         logger.error("policy_resolution_failure org_id=%s workflow_id=%s error=%s stop_condition", org_id, workflow_id, e)
@@ -1981,6 +1981,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 approval_status="pending_approval",
                 required_approvals=required_approvals,
                 approver_roles=approver_roles,
+                approver_roles_source=resolution_source(resolution),
                 environment_name=environment_name,
                 **({"objective_environment_id": objective_environment_id} if objective_environment_id is not None else {}),
                 **({"opportunity_environment_id": opportunity_environment_id}
@@ -2121,7 +2122,8 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 status=RUN_STATUS_RUNNING,
                 approval_status="approved",
                 required_approvals=0,
-                approver_roles=[],
+                approver_roles=approver_roles,
+                approver_roles_source=resolution_source(resolution),
                 environment_name=environment_name,
                 workflow_version_id=workflow_version_id,
             )
@@ -2308,6 +2310,7 @@ def _open_pending_approval_run(
     schedule_id: str | None = None,
     rollback_of_run_id: str | None = None,
     start: float | None = None,
+    approver_roles_source: str | None = None,
 ) -> dict:
     """Create a run that waits for approval: the one governed path every trigger uses.
 
@@ -2330,6 +2333,7 @@ def _open_pending_approval_run(
             approval_status="pending_approval",
             required_approvals=required_approvals,
             approver_roles=approver_roles,
+            approver_roles_source=approver_roles_source,
             environment_name=environment_name,
             workflow_version_id=workflow_version_id,
             trigger_type=trigger_type,
@@ -2461,7 +2465,8 @@ def _execute_workflow_with_context(
     run_hash = compute_run_hash(definition, parameters, schema_version)
 
     try:
-        required_approvals, approver_roles = resolve_policy(client, org_id, workflow_id, "execute")
+        resolution = resolve_policy(client, org_id, workflow_id, "execute")
+        required_approvals, approver_roles = resolution
     except PolicyResolutionError as e:
         _refuse_if_not_member(e)
         logger.error("policy_resolution_failure org_id=%s workflow_id=%s error=%s stop_condition", org_id, workflow_id, e)
@@ -2550,6 +2555,7 @@ def _execute_workflow_with_context(
             schedule_id=schedule_id,
             rollback_of_run_id=rollback_of_run_id,
             start=start,
+            approver_roles_source=resolution_source(resolution),
         )
     else:
         try:
@@ -2564,7 +2570,8 @@ def _execute_workflow_with_context(
                 status=RUN_STATUS_RUNNING,
                 approval_status="approved",
                 required_approvals=0,
-                approver_roles=[],
+                approver_roles=approver_roles,
+                approver_roles_source=resolution_source(resolution),
                 environment_name=environment_name,
                 workflow_version_id=workflow_version_id,
                 trigger_type=trigger_type,
@@ -3080,6 +3087,8 @@ async def approve_run(
             client, org_id, run, current_user["user_id"], has_capability=has_capability)
         if reason is not None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=objective_review.denied_detail(reason))
+    else:
+        _refuse_unless_run_approver(run, role)
     try:
         insert_run_approval(
             client=client,
@@ -3465,6 +3474,13 @@ def resume_graph_run(
             detail=capability_denied_detail("approve_writes"),
         )
 
+    _refuse_unless_run_approver(run, role)
+
+    if str(body.decision or "").lower() not in {"approved", "rejected"}:
+        # Expiry is the system's alone (Nexus 7676939960, N2): it revokes an Objective's consent.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="decision must be approved or rejected")
+    _refuse_requester_write_approval(run, current_user["user_id"], decision=str(body.decision).lower())
+
     from app.workflows.execution_engine import GraphValidationError, resume_workflow_graph
 
     try:
@@ -3505,7 +3521,7 @@ def _require_graph_approval_admin(
     org_id: str,
     user_id: str,
     settings: Settings,
-) -> None:
+) -> str:
     require_feature(get_plan_for_org(client, org_id), "approvals")
     try:
         role = widen_to_member_role(get_user_role, client, org_id, user_id)
@@ -3527,6 +3543,74 @@ def _require_graph_approval_admin(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=capability_denied_detail("approve_writes"),
         )
+    return role
+
+
+def _predicted_batch_decision(batch: dict, decisions: list) -> tuple[str | None, str | None]:
+    """What resuming would do once these item decisions are applied: ``approved``, ``rejected``,
+    ``partial`` (with the route node a rejected item names), or None while items stay pending."""
+    status_by_key = {str(item.get("item_key")): str(item.get("status") or "pending")
+                     for item in (batch.get("items") or []) if isinstance(item, dict)}
+    routes = {str(item.get("item_key")): str(item.get("route_to_node_id") or item.get("source_node_id") or "")
+              for item in (batch.get("items") or []) if isinstance(item, dict)}
+    for d in decisions:
+        status_by_key[str(d.item_key)] = str(getattr(d, "decision", "") or "").lower()
+        if getattr(d, "route_to_node_id", None):
+            # A decision may name its own route; applying it stores that route on the item.
+            routes[str(d.item_key)] = str(d.route_to_node_id)
+    states = set(status_by_key.values())
+    if not states or "pending" in states or not states <= {"approved", "rejected"}:
+        return None, None
+    if states == {"approved"}:
+        return "approved", None
+    if states == {"rejected"}:
+        return "rejected", None
+    route = next((routes[k] for k, v in status_by_key.items() if v == "rejected" and routes.get(k)), None)
+    return "partial", route
+
+
+def _refuse_requester_write_approval(run: dict, user_id: str | None, item_keys: list[str] | None = None, *,
+                                     decision: str = "approved", route_node: str | None = None) -> None:
+    """The separate-reviewer rule at mid-run gates (owner, #638 7682337319).
+
+    On a governed Objective run, the requester may consent to read-only work continuing, but a
+    requester decision may never release a write, whatever the requester's role:
+    - ``approved``: refused when resuming past the gate releases a consequential step;
+    - ``rejected``: refused when the rejection still continues the run into one (``skip``) or
+      reruns one (``route_upstream``);
+    - ``partial``: a batch decision that reruns from the route node, judged the same way.
+    Rejecting a ``fail_workflow`` gate stays allowed. Unreadable state counts as a write.
+    """
+    from app.services import objective_review_eligibility as objective_review
+    from app.workflows.execution_engine_runtime import (
+        paused_gate_rejection_releases_write,
+        paused_gate_releases_write,
+    )
+
+    if not objective_review.is_objective_run(run):
+        return
+    if str(user_id or "").strip() != str(run.get("triggered_by") or "").strip():
+        return
+    if decision == "approved":
+        releases = paused_gate_releases_write(run)
+    elif decision in {"rejected", "partial"}:
+        releases = paused_gate_rejection_releases_write(run, route_node=route_node, partial=decision == "partial")
+    else:
+        releases = True
+    if not releases:
+        return
+    detail = objective_review.denied_detail("requester")
+    if item_keys:
+        detail = {**detail, "items": sorted(item_keys)}
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
+def _refuse_unless_run_approver(run: dict, role: str | None) -> None:
+    """The shared approver rule (owner ruling, #638 7681355679), after membership and approve_writes."""
+    from app.services import run_approver_rules
+
+    if not run_approver_rules.role_may_approve(run, role):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=run_approver_rules.denied_detail())
 
 
 @router.get("/runs/{run_id}/approval-batch")
@@ -3580,7 +3664,7 @@ def decide_run_approval_batch(
             detail="Organization context required",
         )
     client = get_supabase_client(settings)
-    _require_graph_approval_admin(client, org_id, current_user["user_id"], settings)
+    role = _require_graph_approval_admin(client, org_id, current_user["user_id"], settings)
     run_id_str = str(run_id)
     run = get_run_with_steps(client, org_id, run_id_str, environment_name)
     if not run:
@@ -3590,6 +3674,7 @@ def decide_run_approval_batch(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Run is not awaiting in-graph approval",
         )
+    _refuse_unless_run_approver(run, role)
 
     from app.workflows.approval_batch_service import (
         ApprovalBatchError,
@@ -3605,6 +3690,23 @@ def decide_run_approval_batch(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active approval batch for run")
     if not body.decisions:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one item decision is required")
+    approved_keys = [
+        str(d.item_key) for d in body.decisions if str(getattr(d, "decision", "") or "").lower() == "approved"]
+    rejected_keys = [
+        str(d.item_key) for d in body.decisions if str(getattr(d, "decision", "") or "").lower() == "rejected"]
+    # Refused before any decision is applied. An approved item is judged as approving the gate.
+    # A call that resumes is judged by what resuming would then do, from every recorded item
+    # state plus this call's decisions, whatever this call decides itself (Nexus 7683183061 M1,
+    # 7683618325 F2, 7683740731): all approved releases the gate, all rejected follows
+    # on_reject, a mix reruns from the route node. A requester's rejection that leaves items
+    # pending, or does not resume, releases nothing and is recorded.
+    if approved_keys:
+        _refuse_requester_write_approval(run, current_user["user_id"], approved_keys)
+    if body.resume:
+        outcome, route = _predicted_batch_decision(batch, body.decisions)
+        if outcome is not None:
+            _refuse_requester_write_approval(run, current_user["user_id"], approved_keys + rejected_keys,
+                                             decision=outcome, route_node=route)
 
     try:
         updated = apply_batch_decisions(
@@ -3639,6 +3741,8 @@ def decide_run_approval_batch(
             batch_id=str(batch["id"]),
             client=client,
             environment_name=environment_name,
+            # This request decided the last pending item, so the batch it resumes is resolved.
+            resolved_in_this_request=str(updated.get("status") or "") == "resolved",
             **({"target_confirmation": body.target_confirmation} if body.target_confirmation is not None else {}),
         )
     except GraphValidationError as exc:

@@ -62,10 +62,12 @@ class TestObjectiveApproval(TestCase):
                    emit_execute_started=lambda *_:None,emit_execute_rejected=lambda *_:None,
                    execute_workflow_steps=dispatch,_step_to_out=lambda s:s,
                    ERROR_CODE_RAG_UNAVAILABLE="RAG",PolicyResolutionError=ValueError,logger=None)
-        node=next(n for n in ast.parse(MODULE.read_text()).body
-                  if isinstance(n,ast.AsyncFunctionDef) and n.name=="approve_run")
+        body=ast.parse(MODULE.read_text()).body
+        node=next(n for n in body if isinstance(n,ast.AsyncFunctionDef) and n.name=="approve_run")
         node.decorator_list=[]
-        isolated_route=ast.fix_missing_locations(ast.Module(body=[node],type_ignores=[]))
+        # The shared approver rule a non-Objective run goes through; the real helper, not a stub.
+        approver_rule=next(n for n in body if isinstance(n,ast.FunctionDef) and n.name=="_refuse_unless_run_approver")
+        isolated_route=ast.fix_missing_locations(ast.Module(body=[approver_rule,node],type_ignores=[]))
         exec(compile(isolated_route,str(MODULE),"exec",flags=__future__.annotations.compiler_flag),scope)
         with patch.dict(sys.modules,mocks),patch.object(services,"objective_review_eligibility",eligibility,create=True):
             return asyncio.run(scope["approve_run"](RUN,SimpleNamespace(comment=None),{"user_id":"reviewer"},
