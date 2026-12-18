@@ -1060,3 +1060,21 @@ One cold call and five warm-ups excluded per state. Sequential wall clock around
 Replay from backend with disposable server binaries: set GRAVITRE_PG_BIN, GRAVITRE_POSTGREST_BIN, RANK_REDIS_BIN and GRAVITRE_PG_LOOPBACK=1, run `python -m pytest -qs tests/db/ranker_loopback_probe.py` in a loopback-only test environment. Opt-in probe: 1 passed, zero skips; pytest-asyncio and Starlette deprecations. Changed paths: backend/tests/db/ranker_loopback_probe.py, this ledger, M1_ACCEPTANCE_CHECKLIST.md and m1-gap-ledger.md. Next: quantify remote artifact-transfer cost or evaluate a scoped, versioned local artifact cache while preserving per-request authorization. Hosted performance, independent ranking quality, four deferred provider cases and M1 certification remain open.
 
 Remote development readback: [integrated opt-in probe and evidence](https://github.com/cesarbohjr/gravitre-saas-backend/commit/8606c1d5251566771a3fda263f48d6ce8936132c), tree `60e9a5cb34bf59fd96ffbd55186581a6abb7cc64`.
+
+#### Historical PR #610 (Voice) reviewed; missing tests and requirement documents ported (2026-12-18, Claude Nexus)
+
+Founder instruction 2026-12-18: review #610 and #611 and bring the missing work into development. Source: PR #610 head `a2fd2540276f4e6b71d046ebcaa9d2084913498f`, merge base `cf8b95d25` (2026-11-07). Of 259 changed paths, 42 were identical or already superseded on development; 217 were candidates. Built on `0040c72f7`.
+
+Ported (tests and documents only; no application, config, flag, workflow, Playwright or migration change):
+- Added to existing modules: `backend/tests/services/pipecat_voice/test_transcript_relay.py` (2), `test_reconnect_and_approval_contract.py` (1), `backend/tests/outcome_packs/test_objective_parity.py` (2), `backend/tests/operators/test_agent_intelligence.py` (1), `backend/tests/services/test_autonomous_worker_dispatch_boundary.py` (2), `backend/tests/services/test_tier1_voice_service.py` (5 tests, 10 cases).
+- New modules: `backend/tests/services/pipecat_voice/test_reply_pcm_recovery_processors.py` (3; development had no test of reply-audio recovery through the real processors), `test_harness_conversation_state.py` (2).
+- Documents: the 2026-12-01 parity mandate appended to `docs/delivery/voice-parity-standard.md`; `docs/delivery/gravitre-voice-3-master-engineering-qa-plan.md` added (a proposal dated 2026-11-07 that defines the gates the mandate names; its hypotheses were not re-checked line by line).
+- `docs/delivery/m1-code-health-register.md`: CH-40 to CH-52 record what was not brought in.
+
+Results: ported cases 23 passed on three consecutive runs; with their modules 115 passed twice. Full backend suite over `fc0853b62` with the ports: 21,059 passed, 49 skipped, 0 failed, 26 errors (container-only: audit reader setup 17, Redis 9).
+
+NOT INTEGRATED, by decision or rule: nine Voice-owner behaviour items (CH-40 to CH-48); cached speech before authorisation (CH-49); objectives as operator tasks (CH-51); 27 experiment workflows, a differing `ci.yml`, `isolated-acceptance.yml` and `voice-duplex-guard.yml`; `playwright.voice.config.ts`; migration `20261127010000_voice3_preference_journal.sql` and its test; six live-provider scripts; the paired-screening contract (it carries staging rules for a speech-engine candidate development does not have); 13 status or evidence documents tied to old commits. Five fail-closed fixes from this review are a separate entry.
+
+NOT REVIEWED: 69 end-to-end harness files and 27 workflow bodies (bucketed by name only); web changes checked by symbol presence, no web tests run (CH-52).
+
+Status: TESTED locally. No Voice gate is claimed; physical and live Voice sessions were not run. M1 NOT CERTIFIED.

@@ -46,3 +46,28 @@ Opened as `test_recorded_gap_*` tests; closed by founder decision 2026-12-18. No
 | CH-31 | One receipt can produce failure votes on some metrics and a later success vote on another | PINNED RULE (founder decision 2026-12-18), no application change: each metric is measured and decided separately; within any one cohort a plan reads there is exactly one vote per receipt | `tests/services/test_nexus_dg_learning_adversarial_matrix.py::test_a_pinned_rule_each_metric_of_one_receipt_is_measured_and_decided_separately`; `docs/delivery/nexus-dg-001-evaluation-custody.md` §2 |
 | CH-32 | A learning vote delivered late was dated at measurement time, so replaying an earlier decision instant could return a different plan from the one made | FIXED: the vote records `metadata.delivered_at`; the ranker admits it only to decisions at or after that instant. Measurement time stays in `created_at`. Votes stored before the field existed fall back to `created_at` | `tests/services/test_nexus_dg_learning_adversarial_matrix.py::test_b_late_delivered_vote_is_not_backdated_into_earlier_decision_replays`, `::test_b_votes_stored_before_the_delivery_instant_existed_are_still_bounded_by_created_at` |
 | CH-33 | No erasure path existed for Play-learning inputs, and reconciliation re-created a vote removed at storage level | FIXED: `verified_play_learning.erase_play_learning_inputs` (function only, not wired to any route or schedule) removes an organization's, or one receipt's, delivered learning rows and leaves a marker that delivery and reconciliation respect | `tests/services/test_nexus_dg_learning_adversarial_matrix.py` (`test_d_*`); `tests/db/test_nexus_dg_play_learning_erasure_pg.py` |
+
+## Voice work on historical PR #610 not on development (Voice owner)
+
+Found by the 2026-12-18 review of PR #610 head `a2fd2540276f4e6b71d046ebcaa9d2084913498f` against development. Each is a product behaviour that the PR has and development lacks. None is applied; each needs the Voice owner's decision, and the prompt change needs a behavioural evaluation first. Paths are under `backend/app/`.
+
+| ID | Item | What the PR does | Status |
+|---|---|---|---|
+| CH-40 | Provider-turn identity for speculative adoption (`services/pipecat_voice/flux_stt.py`, `speculative_generation.py`, `speculative_prefetch.py`, `cognitive_llm.py`, `pipeline.py`) | Stamps frames with the provider turn and adopts a speculative run only when that provider turn was committed; turns off interim cache warming in live sessions. Interacts with the speculation tuning already on development | OWNER DECISION |
+| CH-41 | Hard-final stabilisation (`final_turn_stability.py`) | New processor behind `VOICE_FINAL_STABILITY_V2` (default off) with 400 ms and 1200 ms windows and 12 tests; adds config fields | OWNER DECISION |
+| CH-42 | Transcript relay de-duplication | Suppresses an exact retransmission (same user, timestamp and text) of a provider final in the client caption mirror; development mirrors it twice | OWNER DECISION |
+| CH-43 | Speech-model allowlist (`tts_factory.py`) | Refuses an unknown live speech model; on development anything not starting with `eleven_v3` goes to the streaming adapter. Confirm every configured model is on the list before adopting | OWNER DECISION |
+| CH-44 | Voice identity and catalogue (`resolve_effective_voice`, `exact_voice_id`, `VOICE_3_APPROVED_VOICE_IDS`, `selected_key`, cache keyed by exact voice id) | Absent on development, while the web client already references `exact_voice_id` in two files | OWNER DECISION (Voice and product) |
+| CH-45 | Playback telemetry filtering (`voice_turn_trace.py`) | Ignores boolean or out-of-range playback telemetry instead of recording a receipt with a null delta | OWNER DECISION |
+| CH-46 | Model settings (`cognitive_llm.py`) | Initialises the Pipecat model settings explicitly; development leaves them unset. Depends on the pinned Pipecat version | OWNER DECISION |
+| CH-47 | Spoken registers prompt | Adds Professional, Casual, Social and Expressive register rules to `spoken_prompt_v2_section` | OWNER DECISION; needs a behavioural evaluation |
+| CH-48 | Few-shot library (`runtime_fewshots.json`) | Grows by about 4,100 lines and raises the test minimums. The file was not reviewed | OWNER DECISION; needs a behavioural evaluation |
+
+Related items from the same review, also not applied:
+
+| ID | Item | Note | Status |
+|---|---|---|---|
+| CH-49 | Cached speech before authorisation on `POST /session/turn` (`routers/voice.py`) | The PR removes the pre-authorisation audio and the startup speech warm-up. On development the cached draft is retired (empty), so nothing is spoken there today; the code path remains | OWNER DECISION |
+| CH-50 | `test_cancelled_voice_approval_replay_cannot_claim_execution_or_completion` fails on development | A spoken "yes" on an `awaiting_confirm` email is invoke-allowed; which PR change makes the test pass was not established | OPEN |
+| CH-51 | Objectives as operator tasks (`operator_task_intent.py`) | The PR treats any objective-shaped text as an operator task; development does not. Spoken routing already reaches the agent path, so low urgency | OWNER DECISION (Core) |
+| CH-52 | Not reviewed in PR #610 | 69 end-to-end harness files and 27 workflow bodies were bucketed by name only; web changes were checked by symbol presence, no web tests run. Workflows, one Playwright config, migration `20261127010000_voice3_preference_journal.sql` and six live-provider scripts were listed, not added | OPEN |

@@ -156,3 +156,61 @@ def test_conversational_voice_settings_use_natural_baseline():
         "style": 0.0,
         "use_speaker_boost": True,
     }
+
+
+@pytest.mark.parametrize("settings,kwargs,status", [
+    (_settings(), {"text": "hello"}, 503),
+    (_settings(elevenlabs_api_key="k"), {"text": "  "}, 400),
+])
+def test_http_batch_and_stream_validation_parity(settings, kwargs, status):
+    """Batch and streaming synthesis refuse the same input identically, before any provider call."""
+    from app.services import tier1_voice_service as tvs
+
+    with patch.object(tvs, "_get_elevenlabs_http_client") as client:
+        with pytest.raises(VoiceProviderError) as batch:
+            tvs.synthesize_speech(settings, **kwargs)
+        with pytest.raises(VoiceProviderError) as stream:
+            list(tvs.synthesize_speech_stream(settings, **kwargs))
+    assert batch.value.status_code == stream.value.status_code == status
+    assert str(batch.value) == str(stream.value)
+    client.assert_not_called()
+
+
+# Saved voice selections must keep resolving to the same provider voice.
+def _named_voices():
+    from app.services.tier1_voice_service import DEFAULT_VOICES
+
+    return DEFAULT_VOICES
+
+
+@pytest.mark.parametrize("name", sorted(_named_voices()))
+def test_saved_named_voice_preserved_until_migration(name):
+    from app.services.tier1_voice_service import resolve_voice_id
+
+    key, voice_id = resolve_voice_id(_settings(), name)
+    assert key == name
+    assert voice_id == _named_voices()[name]["id"]
+
+
+def test_custom_voice_id_is_case_sensitive_and_not_rewritten():
+    from app.services.tier1_voice_service import resolve_voice_id
+
+    custom_id = "AbC123def456GHI789"
+    assert resolve_voice_id(_settings(), custom_id) == (custom_id, custom_id)
+
+
+def test_existing_custom_preset_override_is_preserved():
+    from app.services.tier1_voice_service import resolve_voice_id
+
+    custom_id = "CaseSensitiveVoice123"
+    assert resolve_voice_id(
+        _settings(elevenlabs_voice_sarah=custom_id), "sarah"
+    ) == ("sarah", custom_id)
+
+
+def test_configured_default_voice_is_respected():
+    from app.services.tier1_voice_service import resolve_voice_id
+
+    assert resolve_voice_id(_settings(elevenlabs_default_voice="josh"), None) == (
+        "josh", _named_voices()["josh"]["id"]
+    )
