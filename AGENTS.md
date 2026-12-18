@@ -23,6 +23,11 @@ Engineering standards and audit evidence rules live in `docs/ENGINEERING_STANDAR
 - If direct integration is blocked by access, repository policy, concurrent changes or tooling that insists on a branch/PR, stop and report the blocker. Do not bypass the directive by creating another branch or PR, force-pushing, rewriting history, or overwriting another agent's work.
 - `main` is not a working branch. This directive does not authorize production releases, deployments, production database migrations, branch deletion, or changes to existing security and acceptance requirements.
 
+
+### Founder gate-closure rule — no partial passes (2026-12-17)
+
+A milestone or engineering gate is **PASS** only when every required acceptance invariant, negative, exact-build artifact, independent review and required approval is satisfied. Any missing item means the gate is **OPEN / NOT PASSED**, even if individual CI jobs pass; never present `PARTIAL`, `TESTED` or `IMPLEMENTED` as a completed gate. Preserve granular progress internally for continuity, but do not stop at an evidence memo when a fixable engineering requirement remains: inspect the source, implement the missing behavior, run affected tests, and complete the proof before moving to unrelated work, subject to genuine external/permission blockers. Never fabricate attestation or override explicit `*_certified=false` fields. Notify the founder only on genuine completed gates, with evidence and remaining dependencies.
+
 ## Founder directive — execution and continuity (mandatory)
 
 This is the standing execution mandate for every Gravitre engineering session, regardless of agent, tool, milestone or lane. The development-only rule above has no exceptions. Do not reinterpret older Master Plan instructions, PR links, archived runner pins or tooling defaults as authorization to work on another branch.
