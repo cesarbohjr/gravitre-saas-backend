@@ -1533,3 +1533,19 @@ All three affected pytest modules passed locally: 64 passed, zero skips, one rep
 ### CH-63 parallel model-selection read comparison
 
 Compared development `0f178af199d1e790df70bccb6b3a3e515a392389` with the scoped read helper from retained `e2e6c84f`. Executed the two development route-stage blocks in source order and the historical helper against identical fixture inputs using the development I/O pool. Each sample asserted one policy read and one model selection for the same organization and identical outputs. Four warmup pairs, 40 measured pairs per condition, alternating order, one request at a time. Median / nearest-rank p95 in milliseconds: zero injected delay, serial 0.060 / 0.114 and parallel 0.083 / 0.116; 10 ms per read (blocking policy and asynchronous selector), serial 20.564 / 20.789 and parallel 10.464 / 10.688. These are read-pair timings only. Development loads overview before both clarification exits; the historical helper runs after those exits. This comparison did not exercise full-route clarification, denial, cancellation, real dependency latency or concurrent traffic. Retain serial scheduling pending representative full-route parity and latency evidence. Hosted native SDK performance, live-provider acceptance and M1 certification remain open.
+
+### CH-63 full-router scheduling comparison
+
+Compared decorated development IntelligenceRouter.route at `f3129e3e8f9a9a2ac2ea6611cf4155dc7626b5c5` with the same route using the e2e6c84f paired-read helper after dialogue policy. Both ran the ECO-002 offline dependencies and the real I/O pool. Both clarification exits returned identical responses and never selected a model. Serial read overview once per clarification; parallel skipped it. Risk denial preceded selection. Model denial and external cancellation after selector entry propagated. No clarification, denial or cancellation dispatched to either downstream handler. Each successful case called only its matching handler once and returned identical fixture output. Cancellation cannot interrupt a blocking overview read already running in a thread.
+
+Local elapsed time from route invocation to return, 10 ms injected per read, eight simultaneous same-shape requests per burst. One warmup and five measured bursts per shape and schedule; order alternated by round. Median / nearest-rank p95 (ms):
+
+| Shape | n per schedule | Serial | Parallel |
+|---|---:|---:|---:|
+| Knowledge | 40 | 22.32 / 24.19 | 12.00 / 12.54 |
+| Governed action | 40 | 22.20 / 23.98 | 12.21 / 12.49 |
+| Early clarification | 40 | 11.19 / 11.77 | 0.50 / 0.53 |
+| Dialogue-policy clarification | 40 | 11.55 / 14.65 | 0.70 / 2.16 |
+| Pooled | 160 | 18.21 / 23.98 | 6.91 / 12.48 |
+
+This synthetic workload covers four route shapes equally; production proportions and service latency distributions remain unverified. Moving overview past both exits also changes whether an overview exception can preempt clarification. Resolve the intended error ordering and validate under a representative isolated workload before changing development scheduling. Hosted native SDK performance, live-provider acceptance and M1 certification remain open.
