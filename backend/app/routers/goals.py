@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AliasChoices, AwareDatetime, BaseModel, Field
 from supabase import create_client
 from app.core.db import shared_service_client
 
@@ -1211,6 +1211,7 @@ def replan_objective_route(
 
 
 class ObjectiveExecuteRequest(BaseModel):
+    decision_id: str | None = Field(default=None, max_length=36, validation_alias=AliasChoices("decisionId", "decision_id"))
     revision_id: str | None = Field(default=None, alias="revisionId", max_length=36)
 
 
@@ -1334,6 +1335,13 @@ async def _execute_objective(
     runnable = [request for request in requests if request["state"] == "runnable"]
     if prepared and len(runnable) != 1:
         raise HTTPException(status_code=409, detail="Prepared Objective requires one runnable Play")
+    if body and body.decision_id is not None:
+        from app.services.objective_decision_lineage import UNRESOLVED_DETAIL, plan_decision_resolves
+
+        if not any(plan_decision_resolves(org_id=org, objective_id=objective_id,
+                                          revision_id=str(expected_revision or ""), step_key=request["playKey"],
+                                          decision_id=body.decision_id) for request in runnable):
+            raise HTTPException(status_code=422, detail=UNRESOLVED_DETAIL)
     if not runnable:
         return {"objectiveId": objective_id, "started": started, "steps": requests}
     try:

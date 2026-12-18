@@ -138,3 +138,5 @@ The implementation, qualification and evidence lists below are kept separate. Th
 - `test_connector_output_contract.py::test_verified_slack_post_message_summary_is_non_empty` and `...engagebay_contact_create...` fail on the branch without the D12 change too. They are pre-existing and not caused by D12.
 
 S1 engineering update: clean and restart/reinstall passed on the rollback. The dependency-scoped agent failure implementation and focused test scope are recorded in the [consolidation ledger](branch-consolidation-20261216/README.md#s1--dependency-scoped-agent-failure-core--integration). Same-build hosted qualification remains open.
+
+S1 clean and restart/reinstall succeeded on implementation bbe66627; S2 also passed its six hosted arms. Independent certification remains open. See the [registered execution evidence and Core/Nexus shard correction](branch-consolidation-20261216/README.md#corenexus--named-objective-decision-on-registered-execution).

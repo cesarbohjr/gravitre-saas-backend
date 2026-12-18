@@ -307,6 +307,12 @@ def _goal_binding(monkeypatch,tmp_path,mode,steps):
         # A named decision must be the step's own server-derived one (Core 2cbfff506); OTHER is refused 422.
         from app.services.objective_decision_lineage import plan_decision_id
         named=plan_decision_id(org_id=ORG,objective_id=GOAL,revision_id=PLAN,step_key="sla-rescue")
+        if mode == "valid":
+            for field in ("decision_id", "decisionId"):
+                refused = TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute", json={field: OTHER})
+                assert refused.status_code == 422
+                assert db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (0,)
+                assert not targets and not rpc_calls
         response=TestClient(app).post(f"/api/goals/objectives/{GOAL}/execute",json={"decision_id":named})
         assert response.status_code==200 and response.json()["started"]==["sla-rescue"]
         handoffs = lambda: db.execute("SELECT h.step_row_id::text FROM core_planner_step_handoffs h").fetchall()

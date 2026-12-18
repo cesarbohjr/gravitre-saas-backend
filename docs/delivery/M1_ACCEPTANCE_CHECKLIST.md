@@ -133,3 +133,5 @@ Mandatory for M1. None of these is deferred to M2 or M3.
 Live providers, production data, managed database changes and spending each still need separate owner approval. This checklist authorizes none of them.
 
 S1 engineering update: clean and restart/reinstall passed on the rollback. The dependency-scoped agent failure implementation and focused test scope are recorded in the [consolidation ledger](branch-consolidation-20261216/README.md#s1--dependency-scoped-agent-failure-core--integration). Same-build hosted qualification remains open.
+
+S1 clean and restart/reinstall succeeded on implementation bbe66627; S2 also passed its six hosted arms. Independent certification remains open. See the [registered execution evidence and Core/Nexus shard correction](branch-consolidation-20261216/README.md#corenexus--named-objective-decision-on-registered-execution).
