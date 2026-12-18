@@ -71,7 +71,8 @@ async def test_canvas_run_unapproved_blocks_write(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", [None, "arguments", "definition"])
+@pytest.mark.parametrize("change", [None, "arguments", "definition", "partial_success",
+                                    "flagged_for_review", "verification_inconclusive", "success", "error"])
 async def test_canvas_run_approved_uses_projected_reviewed_definition(monkeypatch, change):
     engine = ReActEngine.__new__(ReActEngine)
     engine.registry = MagicMock()
@@ -102,6 +103,8 @@ async def test_canvas_run_approved_uses_projected_reviewed_definition(monkeypatc
         args["name"] = "Unreviewed list"
     if change == "definition":
         row["definition_snapshot"]["steps"][0]["config"]["name"] = "Unreviewed list"
+    terminal = change not in (None, "arguments", "definition")
+    row["status"] = change if terminal else "running"
     client = ProjectedRunClient(row)
     ctx = ToolContext(
         settings=Settings(), client=client, org_id="org", actor_id="user", run_id="run1",
@@ -116,6 +119,10 @@ async def test_canvas_run_approved_uses_projected_reviewed_definition(monkeypatc
     if change is None:
         assert result.get("success") is True
         engine.registry.execute_tool.assert_awaited_once()
+    elif terminal:
+        assert result["success"] is False
+        assert result["error_code"] == "canvas_write_authority_blocked"
+        engine.registry.execute_tool.assert_not_awaited()
     else:
         assert result["success"] is False
         engine.registry.execute_tool.assert_not_awaited()

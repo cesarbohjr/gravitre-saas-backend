@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.catalog_write_authority import invoke_action_requires_write_approval
+from app.services.execution_outcome import is_terminal_run_status
 from app.services.tool_types import ToolContext
 from app.services.conversation_turn_controller import bind_canvas_step_args
 from app.services.tool_service import STEP_TYPE_TO_ACTION
@@ -88,7 +89,7 @@ def run_allows_catalog_write_execution(run_row: dict[str, Any] | None) -> bool:
     run_status = str(run_row.get("status") or "").strip().lower()
     # Approval alone is not execution authority after cancellation, rejection,
     # failure or completion. Fail closed for any known terminal run state.
-    if run_status in {"cancelled", "canceled", "rejected", "failed", "completed"}:
+    if is_terminal_run_status(run_status) or run_status in {"canceled", "rejected", "success", "error"}:
         return False
     if required < 1:
         return False
