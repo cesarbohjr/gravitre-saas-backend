@@ -203,3 +203,28 @@ def test_build_assistant_system_prompt_includes_production_connectors(monkeypatc
 
     prompt = _build_assistant_system_prompt(settings, "org-1", environment_name="production")
     assert "hubspot" in prompt.lower()
+
+
+# --- Recovered from historical PR #611 (e2e6c84f): cases development lacked ---
+
+
+def test_invalidation_preserves_other_tenant_and_environment_cache(monkeypatch):
+    service = OrgContextService()
+    calls = []
+
+    def fetch(client, org_id, **kwargs):
+        calls.append((org_id, kwargs["environment_name"]))
+        return {"orgId": org_id}
+
+    monkeypatch.setattr(service, "_fetch_snapshot", fetch)
+    monkeypatch.setattr(service, "_format_markdown", lambda snapshot, depth: "context")
+    service.get_snapshot(None, "tenant-a")
+    service.get_snapshot(None, "tenant-a", environment_name="test")
+    service.get_snapshot(None, "tenant-b")
+    service.invalidate("tenant-a")
+    service.get_snapshot(None, "tenant-a", environment_name="test")
+    service.get_snapshot(None, "tenant-b")
+    assert len(calls) == 3
+    service.get_snapshot(None, "tenant-a")
+    assert calls[-1] == ("tenant-a", "production")
+    assert len(calls) == 4

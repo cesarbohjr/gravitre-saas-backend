@@ -410,3 +410,75 @@ def test_pre_dispatch_failure_run_keeps_requested_workspace():
                       account=None, environment="staging", with_context=False)
     assert spies["create_run"].call_args.kwargs["environment_name"] == "staging"
     spies["scheduler"].assert_not_called()
+
+
+# --- Recovered from historical PR #611 (e2e6c84f): cases development lacked ---
+
+
+def _finalize_pr611(
+    plan: ConnectorActionPlan, result: ExecutionResult, *,
+    environment="production", with_context=True, ingress_environment=None,
+):
+    """Run the real chat finalize path and expose lifecycle write spies."""
+    service = ChatConnectorExecutionService()
+    scheduler = MagicMock()
+    terminalizer = MagicMock()
+    update_run = MagicMock()
+    merge_params = MagicMock()
+    tool_ctx = MagicMock()
+    tool_ctx.connector_id = "conn-1"
+    tool_ctx.environment_name = environment
+    if not with_context:
+        tool_ctx = None
+
+    with patch(
+        "app.workflows.repository.create_run", return_value={"id": "run-1"}
+    ) as create_run, patch("app.workflows.repository.create_step", MagicMock()), patch(
+        "app.workflows.repository.update_step", MagicMock()
+    ), patch(
+        "app.workflows.repository.update_run", update_run
+    ), patch(
+        "app.workflows.repository.merge_run_parameters", merge_params
+    ), patch(
+        "app.services.execution_outcome.finalize_execution_outcome", terminalizer
+    ), patch(
+        "app.services.write_success_verification.schedule_write_success_verification",
+        scheduler,
+    ):
+        service._finalize_connector_outcome(
+            MagicMock(),
+            org_id="org-1",
+            user_id="user-1",
+            conversation_id="conv-1",
+            plan=plan,
+            result=result,
+            tool_ctx=tool_ctx,
+            connector_id="conn-1",
+            environment_name=ingress_environment,
+        )
+    return {
+        "create_run": create_run,
+        "scheduler": scheduler,
+        "terminalizer": terminalizer,
+        "update_run": update_run,
+        "merge_params": merge_params,
+    }
+
+
+@pytest.mark.parametrize("success", [True, False])
+@pytest.mark.parametrize("context_environment,with_context,ingress_environment,expected", [
+    ("synthetic", True, "production", "synthetic"),
+    ("staging", True, None, "staging"),
+    (None, False, "synthetic", "synthetic"),
+    (None, False, None, "production"),
+])
+def test_connector_outcome_persists_the_execution_environment(
+    success, context_environment, with_context, ingress_environment, expected
+):
+    from dataclasses import replace
+    plan = _plan("hubspot.contacts.create", "hubspot", {"properties": {"firstname": "QA"}})
+    result = replace(_ok_result("hubspot"), success=success)
+    spies = _finalize_pr611(plan, result, environment=context_environment,
+                      with_context=with_context, ingress_environment=ingress_environment)
+    spies["create_run"].assert_called_once()
+    assert spies["create_run"].call_args.kwargs["environment_name"] == expected

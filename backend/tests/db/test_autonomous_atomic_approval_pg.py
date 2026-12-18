@@ -299,3 +299,62 @@ def test_the_old_six_argument_commit_only_refuses(fenced_pg):
     assert denied.returncode != 0 and "permission denied" in denied.stderr
     # The current signature still dispatches the same claim.
     assert _dispatch(pg, "old-app", claim)["outcome"] == "committed"
+
+
+# --- Recovered from historical PR #611 (e2e6c84f): cases development lacked ---
+
+
+DUE = MIGRATIONS / "20261118040000_write_recovery_due_queue.sql"
+
+
+LEASES = MIGRATIONS / "20261118050000_write_recovery_leases.sql"
+
+
+@pytest.fixture
+def fenced_pg_pr611():
+    from tests.db.write_recovery_context_fixture import AUTH_ROLE_SQL
+    with pg_cluster(
+        BOOT, MIGRATION.read_text(), GRANTS.read_text(), ATOMIC.read_text(),
+        AUTH_ROLE_SQL, CONTEXT.read_text(), DUE.read_text(), LEASES.read_text(),
+        DISPATCH.read_text(),
+        f"INSERT INTO public.workflow_runs VALUES ('{OTHER_RUN}','{ORG_A}','approved',1);",
+    ) as pg:
+        yield pg
+
+
+def _dispatch_pr611(pg, key, claim, *, run=RUN, org=ORG_A, action=ACTION, generation=None):
+    gen = claim["claim_generation"] if generation is None else generation
+    return _fenced_rpc(pg,
+        f"public.commit_run_write_dispatch('{org}'::uuid,'{run}'::uuid,"
+        f"'{key}','{claim['claim_token']}'::uuid,{gen}::bigint,'{action}')")
+
+
+def test_committed_dispatch_expiration_blocks_retry_and_negative_recovery(fenced_pg_pr611):
+    pg = fenced_pg_pr611
+    claim = _prepare(pg, "recovery")
+    assert _dispatch_pr611(pg, "recovery", claim)["outcome"] == "committed"
+    pg.psql("UPDATE public.write_invoke_idempotency SET lease_expires_at=clock_timestamp()-interval '1 second'")
+    lease = _fenced_rpc(pg, "coalesce((SELECT row_to_json(x) FROM public.claim_due_write_recoveries(1,60) x),'{}'::json)")
+    assert lease["idempotency_key"] == "recovery"
+    assert _reserve(pg, "recovery")["outcome"] == "blocked"
+    assert _dispatch_pr611(pg, "recovery", claim)["outcome"] == "rejected"
+    # Even a service-role caller with the valid recovery token cannot
+    # release a committed generation using negative readback alone.
+    neg = pg.psql("SET ROLE service_role; SET request.jwt.claim.role='service_role'; "
+        f"SELECT public.settle_leased_write_recovery('{ORG_A}'::uuid,'recovery',"
+        f"'{lease['recovery_lease_token']}'::uuid,'failed','{{}}'::jsonb)", check=False)
+    assert neg.returncode != 0
+    assert "committed_dispatch_requires_reconciliation" in neg.stderr
+    assert pg.value("SELECT status FROM public.write_invoke_idempotency") == "uncertain"
+    stale = _fenced_rpc(pg,
+        f"public.finalize_write_invoke_idempotency('{ORG_A}'::uuid,'recovery',"
+        f"'{claim['claim_token']}'::uuid,'completed','{{}}'::jsonb)")
+    assert stale["outcome"] == "rejected"
+    positive = _fenced_rpc(pg,
+        f"public.settle_leased_write_recovery('{ORG_A}'::uuid,'recovery',"
+        f"'{lease['recovery_lease_token']}'::uuid,'completed',"
+        f"'{{\"success\":true,\"action\":\"{ACTION}\",\"data\":{{\"id\":\"verified-1\"}}}}'::jsonb)")
+    assert positive["outcome"] == "reconciled"
+    replay = _reserve(pg, "recovery")
+    assert replay["outcome"] == "replay"
+    assert replay["result"]["data"]["id"] == "verified-1"

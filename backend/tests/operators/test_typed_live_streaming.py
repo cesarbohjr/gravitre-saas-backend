@@ -438,3 +438,259 @@ async def test_confirmed_live_stop_never_composes_or_delegates(partial):
     assert result.full_content == ""
     assert result.tool_results == []
     assert result.task_state == {"stop_fixture": True}
+
+
+# --- Recovered from historical PR #611 (e2e6c84f): cases development lacked ---
+
+
+async def _run_typed_turn_pr611(fake_live, *, streaming: bool = True, query: str | None = None, react_runner=None, requested_tools=None):
+    # A fresh question per turn: in-process caches remember an org's recent
+    # questions, and a repeat would skip LIVE altogether.
+    query = query or next(_TOPICS)
+    intel = _make_intelligence(streaming=streaming)
+    if react_runner is not None:
+        intel.react_engine.run_streaming = react_runner
+    client = MagicMock()
+    client.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(
+        data=[]
+    )
+
+    async def fake_prepare(**_kwargs) -> AssistantTurnContext:
+        return AssistantTurnContext(
+            retrieval=UnifiedRetrievalBundle(org_context={"connectedIntegrations": ["hubspot"]}),
+            agent={"id": "assistant", "name": "Assistant"},
+            connected_integrations=["hubspot"],
+            context_explanation="ctx",
+        )
+
+    orchestrator = MagicMock()
+    orchestrator.prepare_assistant_turn = fake_prepare
+    orchestrator.finalize_confidence = MagicMock(
+        return_value={"score": 0.8, "band": "high", "needs_clarification": False}
+    )
+    company = MagicMock()
+    company.get_context_for_prompt = AsyncMock(return_value="")
+
+    timeline: list[tuple[float, object]] = []
+    with ExitStack() as stack:
+        stack.enter_context(patch_agent_streaming_dialogue_pipeline())
+        mcp = stack.enter_context(patch("app.services.mcp_client_service.get_mcp_client_service"))
+        mcp.return_value.get_enabled_tools_for_org = AsyncMock(return_value=[])
+        stack.enter_context(
+            patch(
+                "app.operators.agent_intelligence.get_company_intelligence_orchestrator",
+                return_value=company,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "app.operators.agent_intelligence.build_entity_context_section",
+                AsyncMock(return_value=""),
+            )
+        )
+        org_service = stack.enter_context(
+            patch("app.operators.agent_intelligence.get_org_context_service")
+        )
+        org_service.return_value.get_context_bundle.return_value = (
+            {"orgName": "Acme", "connectedIntegrations": ["hubspot"]},
+            "Org block",
+        )
+        stack.enter_context(
+            patch(
+                "app.operators.agent_intelligence.maybe_summarize_history",
+                AsyncMock(
+                    return_value=SimpleNamespace(messages=[], summary=None, summary_updated=False)
+                ),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "app.services.intelligence_orchestrator.get_intelligence_orchestrator",
+                return_value=orchestrator,
+            )
+        )
+        stack.enter_context(
+            patch("app.services.unified_turn_reasoning_service.apply_unified_turn_live", fake_live)
+        )
+        # These are streaming-contract tests, not a live council evaluation.
+        # The fallback answer can trigger consensus; never send unit-test
+        # prompts to a real model provider from this helper.
+        stack.enter_context(
+            patch(
+                "app.services.conversational_consensus_service.get_conversational_consensus_service",
+                return_value=SimpleNamespace(refine_if_warranted=AsyncMock(return_value={"consensus_used": False})),
+            )
+        )
+        async for event in intel.execute_task_streaming(
+            org_id="org-1",
+            user_id="user-1",
+            query=query,
+            mode="fast",
+            requested_tools=requested_tools if requested_tools is not None else ["agent_status"],
+            client=client,
+            spoken_mode=False,
+        ):
+            timeline.append((time.perf_counter(), event))
+    return timeline
+
+
+@pytest.mark.asyncio
+async def test_stopped_live_result_never_enters_classical_or_success_composition():
+    """ECO-012/DEC-003: a known stop is terminal, not an ordinary fallback."""
+    from app.services.unified_turn_reasoning_service import (
+        UnifiedTurnShadowResult, apply_unified_turn_live,
+    )
+
+    stopped = UnifiedTurnShadowResult(
+        outcome_kind="skipped", fallthrough_reason="chat_stop", error="stopped",
+        user_message="This partial model text must not become a completion.",
+    )
+    audit = MagicMock()
+    decisions = []
+
+    async def actual_live(**kwargs):
+        with (
+            patch("app.services.unified_turn_pending_live.resolve_unified_live_pending_reply", AsyncMock(return_value=None)),
+            patch("app.services.unified_turn_reasoning_service.run_unified_turn_shadow", AsyncMock(return_value=stopped)),
+            patch("app.workflows.audit.write_audit_event", audit),
+        ):
+            decision = await apply_unified_turn_live(**kwargs)
+            decisions.append(decision)
+            return decision
+
+    classical_calls = []
+
+    async def forbidden_classical(**kwargs):
+        classical_calls.append(kwargs)
+        raise AssertionError("Stopped LIVE turn reached the classical executor")
+        yield SimpleNamespace(kind="done", react_result=ReActResult(
+            status=ReActStatus.COMPLETED, answer=_CLASSICAL,
+        ))
+
+    with patch("app.services.context_compiler.compile_unified_reasoning_context", AsyncMock(
+        return_value=SimpleNamespace(to_trace_dict=lambda: {}),
+    )):
+        timeline = await _run_typed_turn_pr611(
+            actual_live, query="Explain customer acquisition costs for a stopped turn.",
+            react_runner=forbidden_classical,
+        )
+    assert classical_calls == []
+    assert decisions[0]["stop_pipeline"] is True
+    assert decisions[0]["turn_terminal_state"] == "cancelled"
+    complete = _complete(timeline)
+    assert complete.model == "cancelled"
+    assert complete.full_content == ""
+    assert complete.tool_results == []
+    assert _deltas(timeline) == []
+    assert stopped.fallthrough_reason == "chat_stop"
+    payload = stopped.to_audit_payload()
+    assert payload["classical_path_active"] is False
+    assert payload["shadow_user_visible"] is False
+    assert payload["turn_terminal_state"] == "cancelled"
+    assert audit.call_count == 1
+    assert audit.call_args.args[3] == "unified_turn.live.cancelled"
+
+
+@pytest.mark.asyncio
+async def test_eco001_real_agent_streaming_live_handoff_reaches_governed_registry_once():
+    """ECO-001 / DEC-001: actual AgentIntelligence stream, LIVE decision and tool spine.
+
+    Synthetic model, independent local provider stub and provider permissions are
+    controlled; the LIVE caller, one-shot handoff, registry and invoke_tool run.
+    No real CRM request or assertion of deployed parity.
+    """
+    from app.operators.stream_events import ReActStreamEvent
+    from app.services.live_classical_handoff import consume_handoff
+    from app.services.tool_registry import get_tool_registry
+    from app.services.tool_types import ToolContext, NormalizedResult
+    from app.services import tool_service
+    from app.services.unified_turn_reasoning_service import (
+        UnifiedTurnShadowResult, apply_unified_turn_live,
+    )
+
+    selected = UnifiedTurnShadowResult(
+        outcome_kind="conversational_reply",
+        user_message="A read is needed.",
+        tool_name="hubspot_search_contacts",
+        tool_invoke_action="hubspot.contacts.search",
+        tool_arguments={"query": "qa-eco001"},
+        needs_tool_sse=True,
+    )
+    provider_calls = []
+    registry_results = []
+
+    def synthetic_provider(ctx, params):
+        provider_calls.append((ctx.org_id, ctx.actor_id, dict(params)))
+        return NormalizedResult(
+            success=True, action="hubspot.contacts.search",
+            data={"results": [{"id": "isolated-contact-1"}]},
+        )
+
+    async def actual_live(**kwargs):
+        with (
+            patch(
+                "app.services.unified_turn_pending_live.resolve_unified_live_pending_reply",
+                new_callable=AsyncMock, return_value=None,
+            ),
+            patch(
+                "app.services.unified_turn_reasoning_service.run_unified_turn_shadow",
+                new_callable=AsyncMock, return_value=selected,
+            ) as model,
+            patch("app.services.unified_turn_reasoning_service.emit_unified_turn_shadow_audit"),
+        ):
+            decision = await apply_unified_turn_live(**kwargs)
+            model.assert_awaited_once()
+            return decision
+
+    async def governed_react(**_kwargs):
+        handoff = consume_handoff()
+        assert handoff is not None, "LIVE failed to hand off the selected read"
+        assert handoff["tool_name"] == "hubspot_search_contacts"
+        assert handoff["tool_arguments"] == {"query": "qa-eco001"}
+        # Consume the REAL actor/tenant execution context constructed by the
+        # AgentIntelligence caller; a forged test context would miss a broken
+        # route-to-ReAct identity propagation.
+        ctx = _kwargs["ctx"]
+        assert isinstance(ctx, ToolContext)
+        assert ctx.org_id == "org-1"
+        assert ctx.actor_id == "user-1"
+        assert ctx.client is not None
+        assert ctx.conversation_id is None
+        result = await get_tool_registry().execute_invoke_action(
+            ctx=ctx, invoke_action="hubspot.contacts.search",
+            args=dict(handoff["tool_arguments"]),
+            tool_name=handoff["tool_name"],
+        )
+        registry_results.append(result)
+        assert result["success"] is True
+        assert consume_handoff() is None, "one LIVE decision dispatched twice"
+        yield ReActStreamEvent(
+            kind="done",
+            react_result=ReActResult(
+                status=ReActStatus.COMPLETED, answer="Found one synthetic contact."
+            ),
+        )
+
+    with (
+        patch.object(tool_service, "_resolve_tool_executor", return_value=synthetic_provider),
+        patch.object(tool_service, "assert_agent_tool_permission"),
+        patch.object(tool_service, "_write_tool_audit"),
+        patch("app.services.conversation_write_guard.assert_org_write_allowed"),
+        patch("app.services.hipaa_service.enforce_hipaa_for_tool_invoke"),
+        patch("app.services.agent_guardrail_limits.enforce_agent_guardrail_limits"),
+        patch("app.services.read_preflight.enforce_invoke_preflight", side_effect=lambda ctx, action, params: params),
+        patch("app.services.read_action_result_cache.get_cached_read_result", return_value=None),
+        patch("app.services.read_action_result_cache.set_cached_read_result"),
+    ):
+        timeline = await _run_typed_turn_pr611(
+            actual_live,
+            query="Search my HubSpot contacts for qa-eco001",
+            react_runner=governed_react,
+            requested_tools=["hubspot_search_contacts"],
+        )
+
+    assert len(provider_calls) == 1
+    assert provider_calls[0][0:2] == ("org-1", "user-1")
+    assert provider_calls[0][2]["query"] == "qa-eco001"
+    assert len(registry_results) == 1
+    assert _complete(timeline).full_content

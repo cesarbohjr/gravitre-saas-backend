@@ -159,3 +159,74 @@ def test_atomic_terminal_cleanup_does_not_clear_a_new_pending_approval():
     patch = terminal_task_cleanup(completed)
     assert patch is not None and "pending_task" not in patch  # retain receipt, never reapprove
     assert not has_pending_family(completed)
+
+
+# --- Recovered from historical PR #611 (e2e6c84f): cases development lacked ---
+from app.config import Settings  # noqa: E402
+from app.services.conversation_state_service import ConversationStateService  # noqa: E402
+from app.services.conversation_turn_controller import (
+    prepare_conversation_turn,
+    terminal_task_cleanup,
+)
+from tests.services.fake_supabase_db import FakeSupabaseDB  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("terminal_status", "keep_receipt"),
+    [("cancelled", False), ("completed", False), ("failed", False), ("completed", True)],
+)
+@pytest.mark.asyncio
+async def test_terminal_approval_cannot_be_confirmed_on_the_next_turn(
+    mock_settings: Settings, terminal_status: str, keep_receipt: bool,
+) -> None:
+    pending = {"status": terminal_status, "params": {"label": "Create list"}}
+    if keep_receipt:
+        pending = {
+            "type": "connector_action",
+            "status": terminal_status,
+            "params": {
+                "kind": "write",
+                "invoke_action": "gmail.messages.send",
+                "args": {"to": "pat@example.test"},
+            },
+            "result": {"success": True},
+        }
+    state = {"pending_task": pending, "current_plan": {"goal": "Create list"}}
+    db = FakeSupabaseDB()
+    db.tables["conversations"] = [{"id": "conv-1", "org_id": "org-1", "task_state": state}]
+
+    turn = await prepare_conversation_turn(
+        message="yes",
+        org_id="org-1",
+        conversation_id="conv-1",
+        task_state=state,
+        client=db,
+        settings=mock_settings,
+    )
+
+    stored = db.tables["conversations"][0]["task_state"]
+    assert stored["pending_task"] == (pending if keep_receipt else None)
+    assert stored["current_plan"] is None
+    assert not has_pending_family(stored)
+    assert not turn.pending_confirm
+    assert turn.pending_reply_intent is None
+
+
+@pytest.mark.asyncio
+async def test_locked_terminal_cleanup_preserves_a_newer_approval(mock_settings: Settings) -> None:
+    db = FakeSupabaseDB()
+    db.tables["conversations"] = [{
+        "id": "conv-1",
+        "org_id": "org-1",
+        "task_state": {"pending_task": {"status": "cancelled"}},
+    }]
+    service = ConversationStateService(mock_settings)
+    stale = await service.get_task_state("conv-1", "org-1", client=db)
+    assert terminal_task_cleanup(stale) is not None
+
+    await service.update_task_state("conv-1", "org-1", _awaiting_confirm_state(), client=db)
+    current = db.snapshot()
+    await service.update_task_state_from("conv-1", "org-1", terminal_task_cleanup, client=db)
+
+    assert db.snapshot() == current
+    assert has_pending_family(current["conversations"][0]["task_state"])

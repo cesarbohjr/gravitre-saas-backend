@@ -1,0 +1,35 @@
+{
+  "published_voice_commit": "a2bb7b69a8946a06a8c34071460c70cf781e7665",
+  "tested_commit": "7977d7c9d6f4b088acba59e752f9422db5490f68",
+  "identical_source_tree": "4b4cc4eb7e1e77653887da552aff9f334086e00e",
+  "runner_source": "39745e2d1d97f713765264caa1fcc5ee8dee841c",
+  "runner_entrypoint_sha256": "709ceb8ad4f312378899ba021b0d4ea08c281d7df7bf5a29e224e390a927a230",
+  "dependency_manifest_sha256": "8253d3cf32e62794746a57a3a542f9f33f6185392a9ac60beb865268ebe379c1",
+  "scope": "Offline Voice acceptance and shared objective routing in isolated Linux network namespaces.",
+  "checks": {
+    "pipeline": {
+      "passed": 6,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0,
+      "junit_sha256": "b1f829035fe0ba6e437db36159e623e2c70a212dca4293632e8ba7d064913501",
+      "log_sha256": "ca83489a69f5c5b7e0801ada71a43a46222ea61b96a05f02ec495d88dae82bb8"
+    },
+    "governance": {
+      "passed": 28,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0,
+      "junit_sha256": "08de1126ffb76f07a62c02bf41f89c1cafb89981b61aa5d72a8691e56fda8fd9",
+      "log_sha256": "ec0ed4f2bccd8b066e3106ef290a5abba6f0ad9ffd891d9bba7cdfb1eee7aa85"
+    },
+    "objective_and_routing": {
+      "passed": 44,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0,
+      "junit_sha256": "b155a4058d904222e86833f4963b2f1ad337fe8b520b3b2116f272ac5b7d1428",
+      "log_sha256": "f7cbab8873a08bd5b8678171bbef8d65cd95a8357b5398924d2f41f86e1a1e63"
+    }
+  }
+}

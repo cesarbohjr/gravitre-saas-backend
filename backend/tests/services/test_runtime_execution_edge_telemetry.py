@@ -232,3 +232,27 @@ def test_synthetic_end_to_end_correlation_graph_without_customer_data(monkeypatc
     assert plan_hash != run_hash and event_hash != run_hash
     for raw in (plan, run, "synthetic-ci-audit-key"):
         assert raw not in caplog.text
+
+
+# --- Recovered from historical PR #611 (e2e6c84f): cases development lacked ---
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("kind", ["handoff", "outbox", "plan"])
+def test_log_sink_failure_is_advisory_for_each_execution_boundary(monkeypatch, kind):
+    monkeypatch.setenv("PR605_EXECUTION_EDGE_TELEMETRY_ENABLED", "true")
+    monkeypatch.setenv("PR605_EXECUTION_EDGE_HMAC_KEY", "bounded-test-key-" * 3)
+    def unavailable(*_args):
+        raise RuntimeError("log sink unavailable")
+    monkeypatch.setattr(telemetry.logger, "info", unavailable)
+    run_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    if kind == "handoff":
+        emitted = telemetry.emit_handoff(owner="outcome", stage="observed", correlation_id=run_id,
+                                         source="terminal_fanout")
+    elif kind == "outbox":
+        emitted = telemetry.emit_outbox_run_link(event_id="42", aggregate_type="workflow_run",
+                                                 aggregate_id=run_id, event_type="execution.outcome_finalized")
+    else:
+        emitted = telemetry.emit_plan_run_link(plan_id="isolated-plan", run_id=run_id,
+                                               source="orchestration_step")
+    assert emitted is False
