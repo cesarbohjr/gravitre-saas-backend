@@ -64,3 +64,49 @@ async def test_same_workflow_with_detector_consent_enabled_and_disabled():
             collect.reset_mock()
             registry.reset_mock()
             record.reset_mock()
+
+
+@pytest.mark.asyncio
+async def test_held_out_terminal_labels_are_independent_of_anomaly_flags():
+    # Fixed synthetic terminal records. Each feature profile has both outcomes:
+    # an unusual duration can finish successfully and an ordinary run can fail.
+    held_out = [
+        ("ordinary-completed", 120, "completed"),
+        ("ordinary-failed", 120, "failed"),
+        ("slow-completed", 90000, "completed"),
+        ("slow-failed", 90000, "failed"),
+    ]
+    training = [{"duration_ms": 100 + i, "step_count": 3} for i in range(40)]
+    detector = AnomalyDetector()
+    await detector.train(features_to_anomaly_input(training))
+    rows = [{"run_id": run, "duration_ms": duration, "step_count": 3, "status": status}
+            for run, duration, status in held_out]
+    features = features_to_anomaly_input(rows)
+    assert all(set(row) == {"duration_ms", "error_count", "retry_count", "step_count"} for row in features)
+    flags, scores = await detector.predict(features, return_probabilities=True)
+    assert list(map(bool, flags)) == [False, False, True, True]
+    assert len(scores) == len(rows)
+    labels = [row["status"] == "failed" for row in rows]
+    assert list(zip(labels, map(bool, flags))) == [
+        (False, False), (True, False), (False, True), (True, True)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_alert_boundary_requires_explicit_risk_even_for_a_flagged_run():
+    engine = PredictiveOperationsEngine()
+    advisory = {"status": "ok", "predictions": [True], "probabilities": [{"anomaly_score": 1.0}]}
+    async def alerts(card):
+        pack = {"predictions": {"workflow_anomaly_detector": card}}
+        return await engine.generate_early_warning_alerts(
+            "synthetic-anomaly-org", domains=["operations"],
+            precomputed={"operations": pack}, persist_suggestions=False,
+        )
+
+    assert await alerts(advisory) == []
+    assert await alerts(dict(advisory, risk_score=0.64)) == []
+    # Consumer positive control only. No product adapter supplies this field.
+    at_threshold = await alerts(dict(advisory, risk_score=0.65))
+    assert len(at_threshold) == 1
+    assert at_threshold[0]["route"] == "optimization_suggestions"
+    assert at_threshold[0]["advisory_only"] is True

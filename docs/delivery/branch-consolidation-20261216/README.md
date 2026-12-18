@@ -952,3 +952,15 @@ Added (tests and documents only; no application change):
 - `docs/delivery/m1-code-health-register.md` opened (the Master Plan requires one; none existed).
 
 Status: TESTED locally. Gate 4 NOT MET. M1 NOT CERTIFIED.
+
+#### Workflow anomaly detector — alert intent and labeled outcomes
+
+| Checkpoint | Evidence |
+|---|---|
+| Track / milestone / requirement | Nexus and Core, M1 Gate 4, NEXUS-LEARN-001. PARTIAL. |
+| Product pin | `21ab653277e3d6f6daf235017390a5833b84c1ae`, tree `afc2bc070f06098031fce7e59c93720261ea3fbe`. |
+| Intended use | [Catalog](../../../backend/app/ml/model_catalog.py) declares advisory bottleneck detection. CompanyIntelligenceOrchestrator synthesizes recent anomalies into company context and persists an anomaly count. PredictiveOperationsEngine also exposes per-run predictions to the operations and support packs. BusinessSignalsEngine forwards eligible pack alerts. The early-warning contract requires status ok and a numeric top-level risk_score ≥0.65. No detector-specific requirement or adapter translating its batch-relative score into that field was found. Broader anomaly-alert roadmap language does not specify this mapping. |
+| Held-out outcome check | Fit the production IsolationForest on 40 synthetic runs. Score four separate fixture records with the production four-feature projection. Each duration profile has one completed and one failed terminal label, fixed before scoring and excluded from model inputs. Ordinary (120 ms): neither flagged. Slow (90,000 ms): both flagged. Treating failure as positive gives TP=1, FP=1, TN=1, FN=1. These deliberately matched cases demonstrate the ambiguity; they cannot estimate field precision, recall or warning lead time. |
+| Consumer control | A flagged advisory with anomaly_score=1.0 yielded zero alerts. A test-supplied risk_score of 0.64 yielded zero; 0.65 yielded one advisory optimization-suggestions alert. No score mapping or runtime behavior was changed. |
+| Paths and replay | Extended backend/tests/services/test_workflow_anomaly_caller_ablation.py plus this ledger, M1_ACCEPTANCE_CHECKLIST.md and m1-gap-ledger.md. From backend: `python -m pytest -q tests/services/test_workflow_anomaly_caller_ablation.py tests/services/test_phase_c_predictive_ops.py tests/ml/test_anomaly_forecasting.py`. 13 passed, zero failed or skipped. Pytest-asyncio and Starlette deprecation notices. |
+| Remaining dependency | No independently observed workflow outcome cohort with scoped measurements and adjudicated actionable bottleneck labels was identified. The terminal-outcome unit fixture only acknowledges supplied statuses. Before alerting, Core and Nexus need an owner-approved alert target, observation time, lead-time requirement and false-alert budget, then a held-out evaluation on authorized labeled runs using only features available at decision time. Persisted tenant evidence, independent review, four live-provider cases, Gate 4 and M1 certification remain open. |

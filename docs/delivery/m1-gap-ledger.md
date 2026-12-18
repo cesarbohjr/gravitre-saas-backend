@@ -146,3 +146,5 @@ Backend CI reports engineering inventory qualification separately from four defe
 Gate 4 / NEXUS-LEARN-001: the provenance workflow now validates the candidate capability manifest when its audited inputs change. The offline trigger and manifest suite passed 21 cases. The 117 capability dispositions and the Gate 4 verdict remain open. [Engineering evidence](branch-consolidation-20261216/README.md#gate-4--nexus-learn-001-capability-audit-trigger-and-candidate-validation).
 
 M1 Gate 4 / NEXUS-LEARN-001 remains open. A paired synthetic workflow produced a detector advisory only with consent enabled. Neither arm produced an early-warning alert. [Workflow anomaly detector caller audit](branch-consolidation-20261216/README.md#gate-4--workflow-anomaly-detector-caller-audit).
+
+NEXUS-LEARN-001 remains partial. The catalog specifies advisory bottleneck detection. On four held-out synthetic terminal outcomes the detector flagged both slow runs, including a completion, and missed one failure. [Labeled workflow anomaly audit](branch-consolidation-20261216/README.md#workflow-anomaly-detector--alert-intent-and-labeled-outcomes).
