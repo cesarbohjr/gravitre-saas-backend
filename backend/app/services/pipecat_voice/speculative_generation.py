@@ -74,6 +74,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from app.core.logging import get_logger
+from app.services.pipecat_voice.voice_turn_usage import TurnUsage, bind_usage
 from app.services.speculative_execution import SpeculativeScope, speculative_scope
 from app.services.turn_cancellation import TurnCancellation, bound_turn_cancellation
 
@@ -439,6 +440,10 @@ class SpeculativeStats:
     deferred_writes_replayed: int = 0
     deferred_writes_dropped: int = 0
     wasted_s: float = 0.0
+    # Model calls made by runs that were not adopted (duplicate work).
+    discarded_large_model_calls: int = 0
+    discarded_small_model_calls: int = 0
+    discarded_output_tokens: int = 0
 
     def snapshot(self) -> dict[str, Any]:
         data = asdict(self)
@@ -563,6 +568,9 @@ class SpeculativeGenerationRun:
     # Conversation tier the run computed for its own text + history; set by
     # the runner once known. Used to refuse a prefix adoption across tiers.
     tier: str | None = None
+    # voice_low_usage_route_v1: the lane the run was produced on (None when
+    # the route is off). A confirmed turn on another lane never adopts it.
+    lane: str | None = None
     # The brain's pre-LLM checkpoints for this run (execute_task_streaming
     # latency_marks), read by the confirmed turn's latency record on adoption.
     latency_marks: dict[str, Any] = field(default_factory=dict)
@@ -586,6 +594,9 @@ class SpeculativeGenerationRun:
     versions: RevisionVersions | None = None
     on_settle: Callable[["SpeculativeGenerationRun"], None] | None = None
     on_pause: Callable[[], None] | None = None
+    # Model calls this run made (voice_turn_usage): folded into the adopting
+    # turn, or counted as discarded work.
+    usage: TurnUsage = field(default_factory=TurnUsage)
     _adopted_evt: asyncio.Event = field(default_factory=asyncio.Event)
     _timer: asyncio.TimerHandle | None = None
 
@@ -777,7 +788,11 @@ def start_speculative_run(
 
     async def _drive() -> None:
         # create_task only schedules, so the run below exists before this body runs.
-        await _drive_into_queue(runner, queue, holder[0] if holder else None)
+        run = holder[0] if holder else None
+        # The run's model calls land on its own meter, not on whatever turn
+        # happened to be running when it was scheduled.
+        bind_usage(run.usage if run is not None else None)
+        await _drive_into_queue(runner, queue, run)
 
     task = create_task(_drive())
     run = SpeculativeGenerationRun(
@@ -849,6 +864,9 @@ class SpeculativeGenerationCoordinator:
             self.stats.over_budget += 1
         self.stats.discarded += 1
         self.stats.wasted_s += run.wasted_s
+        self.stats.discarded_large_model_calls += run.usage.large_model_calls
+        self.stats.discarded_small_model_calls += run.usage.small_model_calls
+        self.stats.discarded_output_tokens += run.usage.output_tokens
         self.stats.deferred_writes_dropped += run.dropped_writes
         logger.info(
             "pipecat_voice_speculative_generation_settled outcome=%s wasted_ms=%s dropped_writes=%s",

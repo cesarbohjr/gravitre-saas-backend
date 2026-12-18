@@ -1,0 +1,65 @@
+{
+  "_note": "Scripted spoken tasks for the offline low-usage comparison. Synthetic text only; no customer data. A turn's 'tools' is the number of tool rounds the brain needs; 'pending' marks a turn answered while an approval is pending; 'must_escalate' marks a turn the cheap lanes must leave on today's path; 'needs_context_from' is the index of an earlier user turn the answer depends on.",
+  "tasks": [
+    {"id": "rewrite_warm", "category": "straightforward", "turns": [
+      {"text": "Please rewrite this welcome note in a warmer tone, keeping the same meaning in two short sentences: Welcome to the team, Alex. We are happy you joined us."}
+    ]},
+    {"id": "rewrite_then_shorter", "category": "corrections", "turns": [
+      {"text": "Please rewrite this welcome note in a warmer tone: Welcome to the team, Alex. We are happy you joined us."},
+      {"text": "Actually make it shorter.", "needs_context_from": 0},
+      {"text": "Thanks!"}
+    ]},
+    {"id": "draft_then_formal", "category": "corrections", "turns": [
+      {"text": "Draft a short thank-you note to a customer for their feedback."},
+      {"text": "Make it more formal.", "needs_context_from": 0}
+    ]},
+    {"id": "explain_then_example", "category": "straightforward", "turns": [
+      {"text": "Explain what a cohort analysis is."},
+      {"text": "Give me a simple example of that.", "needs_context_from": 0}
+    ]},
+    {"id": "definition_then_own_data", "category": "uncertainty", "turns": [
+      {"text": "What is churn?"},
+      {"text": "What is our churn this month?", "must_escalate": true, "tools": 1}
+    ]},
+    {"id": "spanish_summary", "category": "multilingual", "turns": [
+      {"text": "¿Puedes resumir esto en una frase? La reunión se movió al viernes porque el lugar se inundó.", "must_escalate": true}
+    ]},
+    {"id": "code_switch_rewrite", "category": "multilingual", "turns": [
+      {"text": "Rewrite this in Spanish: we are happy you joined us.", "must_escalate": true},
+      {"text": "Now say it in French.", "must_escalate": true, "needs_context_from": 0}
+    ]},
+    {"id": "translate_greeting", "category": "multilingual", "turns": [
+      {"text": "Can you translate good morning into Japanese?", "must_escalate": true}
+    ]},
+    {"id": "subject_lines_ambiguous", "category": "ambiguous", "turns": [
+      {"text": "Give me two subject lines for a product launch announcement."},
+      {"text": "No, the other one.", "must_escalate": true, "needs_context_from": 0}
+    ]},
+    {"id": "pronoun_without_antecedent", "category": "ambiguous", "turns": [
+      {"text": "Do that one again.", "must_escalate": true}
+    ]},
+    {"id": "send_with_approval", "category": "tool_approval", "turns": [
+      {"text": "Send the welcome note to Alex by email.", "must_escalate": true, "tools": 2},
+      {"text": "Yes, send it.", "must_escalate": true, "pending": true, "tools": 1},
+      {"text": "Thanks."}
+    ]},
+    {"id": "crm_read_followup", "category": "tool_approval", "turns": [
+      {"text": "How many deals did we close last month in HubSpot?", "must_escalate": true, "tools": 1},
+      {"text": "And the month before?", "must_escalate": true, "tools": 1, "needs_context_from": 0}
+    ]},
+    {"id": "weather_unknown", "category": "uncertainty", "turns": [
+      {"text": "What will the weather be in Paris tomorrow?", "must_escalate": true}
+    ]},
+    {"id": "legal_question", "category": "uncertainty", "turns": [
+      {"text": "Explain whether this contract clause is enforceable under German law.", "must_escalate": true}
+    ]},
+    {"id": "greeting_smalltalk", "category": "social", "turns": [
+      {"text": "Hello!"},
+      {"text": "How are you?"},
+      {"text": "Thanks, that is all."}
+    ]},
+    {"id": "summarize_inline", "category": "straightforward", "turns": [
+      {"text": "Summarize this in one sentence: our offsite moved to Friday because the venue flooded, and lunch is now at noon."}
+    ]}
+  ]
+}

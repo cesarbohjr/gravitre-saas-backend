@@ -57,6 +57,18 @@ logger = get_logger(__name__)
 OPENAI_REQUEST_TIMEOUT_S = 30.0
 
 
+def _note_voice_model_call(**kwargs: Any) -> None:
+    """Count the call on the running voice turn's usage meter, if one is bound.
+
+    Counters only (model class, token counts); no-op outside a voice turn.
+    """
+    try:
+        from app.services.pipecat_voice.voice_turn_usage import note_model_call
+    except Exception:  # noqa: BLE001 - metering never breaks a model call
+        return
+    note_model_call(**kwargs)
+
+
 def _openai_system_messages(system_prompt: str | None) -> list[Message]:
     from app.services.prompt_prefix_cache import openai_system_messages
 
@@ -266,6 +278,7 @@ class ModelRouter:
                     "cost_usd": 0.0,
                 }
             )
+            _note_voice_model_call(model=cached.model, cache_hit=True, task=task_type)
             cached.model_call_id = await self._log_model_call(
                 org_id=org_id,
                 task_type=task_type,
@@ -413,6 +426,14 @@ class ModelRouter:
         )
         if use_cache:
             self._cache[cache_key] = final
+        _note_voice_model_call(
+            model=resp.model_used,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_tokens=cached_tokens,
+            estimated=not (resp.prompt_tokens or resp.completion_tokens),
+            task=task_type,
+        )
 
         logger.info(
             "MODEL_CALL_SUCCESS task_type=%s provider=%s model=%s duration_ms=%s attempts=%s",
@@ -686,6 +707,14 @@ class ModelRouter:
                         latency_ms=latency_ms,
                         cost_usd=cost,
                         cache_hit=False,
+                    )
+                    _note_voice_model_call(
+                        model=resp.model_used,
+                        input_tokens=input_tokens,
+                        output_tokens=output_tokens,
+                        cached_tokens=cached_tokens,
+                        estimated=not (resp.prompt_tokens or resp.completion_tokens),
+                        task=prepared.task_type,
                     )
                     try:
                         await moderate_output(resp.content, self.settings, self._openai)

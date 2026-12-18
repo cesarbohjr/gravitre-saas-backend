@@ -1810,6 +1810,7 @@ class AgentIntelligence:
     interrupt_payload: dict[str, Any] | None = None,
     workspace_focus: dict[str, Any] | None = None,
     latency_marks: dict[str, Any] | None = None,
+    voice_lane: str | None = None,
 ) -> AsyncIterator[AssistantStreamEvent | AssistantStreamComplete]:
         """Streaming variant for assistant / agent chat surfaces.
 
@@ -2776,10 +2777,14 @@ class AgentIntelligence:
             from app.services.operator_task_intent import resolve_default_text_intelligence_mode
 
             mode = resolve_default_text_intelligence_mode(task_text)
-        from app.services.conversation_tier import upgrade_spoken_mode_for_tier
+        from app.services.conversation_tier import spoken_mode_for_turn
 
-        mode = upgrade_spoken_mode_for_tier(
-            mode, conversation_tier.tier, spoken_mode=bool(spoken_mode)
+        mode, voice_small_lane = spoken_mode_for_turn(
+            mode,
+            conversation_tier.tier,
+            spoken_mode=bool(spoken_mode),
+            voice_lane=voice_lane,
+            task_state=_canonical_task_state,
         )
         requested_mode = normalize_mode(mode)
         mode_key = resolve_effective_intelligence_mode(
@@ -2847,6 +2852,9 @@ class AgentIntelligence:
             "routingTier": routing_control.tier,
             "maxToolRounds": routing_control.max_iterations,
         }
+        if voice_lane:
+            routing_sse["voiceLane"] = str(voice_lane)
+            routing_sse["voiceLaneHonored"] = bool(voice_small_lane)
 
         from app.services.agent_platform_optimizer import build_progress_steps
 

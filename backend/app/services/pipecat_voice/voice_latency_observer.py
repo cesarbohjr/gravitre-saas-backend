@@ -20,12 +20,14 @@ first-bot-speech measurement) untouched.
 from __future__ import annotations
 
 import time
+from collections import deque
 from typing import Any
 
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
     EagerTranscriptionFrame,
+    InputAudioRawFrame,
     InterimTranscriptionFrame,
     InterruptionFrame,
     ProposedUserStartedSpeakingFrame,
@@ -51,6 +53,32 @@ class GravitreVoiceLatencyObserver(UserBotLatencyObserver):
         self._turn_trace = turn_trace
         self._voice_session = voice_session
         self._interruption_seen: set[int] = set()
+        # Audio frames already counted (an observer sees a frame once per hop).
+        self._audio_seen: set[int] = set()
+        self._audio_order: deque[int] = deque()
+
+    def _count_audio(self, frame: Any) -> None:
+        """Audio seconds for the turn's usage counters (TTS out, input to STT)."""
+        trace = self._turn_trace
+        if trace is None or not isinstance(frame, (TTSAudioRawFrame, InputAudioRawFrame)):
+            return
+        key = frame.id
+        if key in self._audio_seen:
+            return
+        self._audio_seen.add(key)
+        self._audio_order.append(key)
+        if len(self._audio_order) > 512:
+            self._audio_seen.discard(self._audio_order.popleft())
+        rate = int(getattr(frame, "sample_rate", 0) or 0)
+        channels = int(getattr(frame, "num_channels", 1) or 1)
+        audio = getattr(frame, "audio", b"") or b""
+        if rate <= 0 or not audio:
+            return
+        seconds = len(audio) / float(2 * channels * rate)
+        if isinstance(frame, TTSAudioRawFrame):
+            trace.on_tts_audio_seconds(seconds)
+        else:
+            trace.on_input_audio_seconds(seconds)
 
     def _stamp_interruption(self, data: FramePushed) -> None:
         # Trusted acceptance controllers may attach a timing-only sink. Normal
@@ -93,6 +121,7 @@ class GravitreVoiceLatencyObserver(UserBotLatencyObserver):
         try:
             self._stamp_interruption(data)
             self._stamp_turn_trace(data.frame)
+            self._count_audio(data.frame)
         except Exception:  # noqa: BLE001 - latency evidence must never break the pipeline
             pass
         if data.direction == FrameDirection.DOWNSTREAM:

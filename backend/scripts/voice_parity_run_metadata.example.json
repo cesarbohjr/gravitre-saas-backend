@@ -1,0 +1,24 @@
+[
+  {
+    "labels": "gravitre-ios.labels.txt",
+    "assistant": "gravitre",
+    "product": "Gravitre LIVE",
+    "mode": "voice (WebRTC)",
+    "app_version": "build <git sha>",
+    "date": "2026-12-20",
+    "device": "iPhone 15, iOS 18.2, Safari",
+    "network": "home Wi-Fi, ~60 Mbps, ~25 ms RTT",
+    "language": "en"
+  },
+  {
+    "labels": "chatgpt-ios.labels.txt",
+    "assistant": "chatgpt",
+    "product": "ChatGPT",
+    "mode": "Advanced Voice",
+    "app_version": "<app version from settings>",
+    "date": "2026-12-20",
+    "device": "iPhone 15, iOS 18.2, ChatGPT app",
+    "network": "home Wi-Fi, ~60 Mbps, ~25 ms RTT",
+    "language": "en"
+  }
+]
