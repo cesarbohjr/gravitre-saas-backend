@@ -156,6 +156,13 @@ Defects found by this assessment (recorded in the consolidation ledger): one fix
 
 Hosted registered journey evidence is on `1adc1338d`, not on this exact tree; later commits change tests, documents and the one metrics fix.
 
+#### Gate 4 follow-up — 2026-12-18 (Claude Nexus)
+
+Gate 4 stays NOT MET. Added since the assessment:
+- **Code-health register opened:** [`m1-code-health-register.md`](m1-code-health-register.md). Four of the defects it lists are fixed or held by founder decision; the planners, uncalled functions, missing linter and missing baselines remain open.
+- **Decision Genome adversarial cases** (tests only, 24 cases): contradictory outcomes on one receipt are written once (application check and unique index, in memory and on PostgreSQL) and an ambiguous receipt counts for nobody; an outcome that arrives after a plan does not reach that plan or its replay; revoking the qualification scope after shadow candidates exist stops them ranking the next plan (seven revocations). Four gaps are recorded as tests instead of being closed: the catalog trainer reads unverified rows; one receipt can vote both ways across metrics; a late-delivered vote is backdated to measurement time; no erasure path exists for Play-learning inputs. Each needs an owner decision or an application change that this lane has not made.
+- The Play-learning path has no consent input; the qualification scope is its only admission control.
+
 ## Certification
 - [ ] Gates 1–4 pass on one pinned commit and tree.
 - [ ] Independent reviewer sign-off.
