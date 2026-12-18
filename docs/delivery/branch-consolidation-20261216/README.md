@@ -879,3 +879,14 @@ Integration / M1 backend health. [Hosted inventory 50290347040](https://github.c
 Changed the existing sharded-health workflow, reducer and reducer tests. Offline: 14 reducer tests and 5 dedicated-provider contract tests passed, including conflicting evidence, missing proof, skipped tests and exact-identity controls. Hosted confirmation pending on the implementation commit. Owner: Integration.
 
 Remote development readback: `5f699cd890dcfe352c42e280db08087ca3129793`, tree `4a58e53d829f1ac73a59d531fd25799b39ea96b4`. Reconciled with concurrent parent `17d5ddfd78fc6e2a402596105dfdd25398c15e08` and reran all 14 reducer tests successfully. [Hosted backend verification](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50316640264) pending.
+
+#### Hosted results for the Gate 4 and Google Analytics commits (2026-12-18, Claude Nexus)
+
+| Commit | Hosted check | Result |
+|---|---|---|
+| `022284b0be6a4f3be96c61dda5e70127416f0864` | Registered signed-in journeys (run 50307930075) | PASSED |
+| `022284b0be6a4f3be96c61dda5e70127416f0864` | Research and execution qualification (run 50307930280) | PASSED |
+| `022284b0be6a4f3be96c61dda5e70127416f0864` | Backend regression (run 50307930149) | General inventory PASSED, 21,003 cases; MSP exact PASSED; overall failure only on the four deferred provider sandbox cases |
+| `17d5ddfd78fc6e2a402596105dfdd25398c15e08` (tree `4e124639e`) | Backend regression (run 50316331433) | General inventory PASSED, 21,006 cases; MSP exact PASSED; overall failure only on the four deferred provider sandbox cases |
+
+The registered journeys did not trigger on `17d5ddfd7` (it changes one connector module outside their path filter, tests and this ledger). M1 remains NOT CERTIFIED; Gate 4 NOT MET; 43 findings PARTIAL, none closed.
