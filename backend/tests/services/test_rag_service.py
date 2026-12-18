@@ -222,7 +222,9 @@ async def test_retrieval_ranker_consent_changes_same_candidate_order(mock_settin
     registry.list_models.return_value = [
         SimpleNamespace(name=RETRIEVAL_RANKER_MODEL_NAME, deployed_version=1, id="local")
     ]
-    registry.load_model_artifact.return_value = ranker.save()
+    registry.version_artifact_url.return_value = "legacy-url"
+    registry._validate_artifact_url = MagicMock(return_value=None)
+    registry._download_artifact = AsyncMock(return_value=ranker.save())
     cache = MagicMock()
     cache.record_hit = AsyncMock()
     cache.record_miss = AsyncMock()
@@ -259,7 +261,7 @@ async def test_retrieval_ranker_consent_changes_same_candidate_order(mock_settin
         await set_consent("approved")
         order, weight = await retrieve()
         assert order == ["B", "A", "C"] and weight == pytest.approx(0.35)
-        registry.load_model_artifact.assert_awaited_once_with("local", 1)
+        registry._download_artifact.assert_awaited_once_with("legacy-url", model_id="local", version=1)
         assert saved
         registry.reset_mock()
         await set_consent("revoked")
@@ -268,4 +270,4 @@ async def test_retrieval_ranker_consent_changes_same_candidate_order(mock_settin
         assert await retrieve() == (order, weight)
         cache.record_hit.assert_any_await("retrieval")
         registry.list_models.assert_not_awaited()
-        registry.load_model_artifact.assert_not_awaited()
+        registry._download_artifact.assert_not_awaited()

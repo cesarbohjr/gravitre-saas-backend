@@ -86,7 +86,9 @@ async def test_get_weight_for_org_uses_deployed_ranker():
 
     registry = MagicMock()
     registry.list_models = AsyncMock(return_value=[deployed])
-    registry.load_model_artifact = AsyncMock(return_value=artifact)
+    registry.version_artifact_url = AsyncMock(return_value="legacy-url")
+    registry._validate_artifact_url.return_value = None
+    registry._download_artifact = AsyncMock(return_value=artifact)
 
     with patch("app.ml.learning_to_rank.get_model_registry", return_value=registry), patch(
         "app.ml.training_consent.training_is_approved", AsyncMock(return_value=True)
@@ -129,3 +131,56 @@ async def test_training_features_distinguish_observed_zero_from_missing_reliabil
     outcomes.select.return_value.eq.assert_called_once_with("org_id", "org-1")
     documents.select.return_value.eq.assert_called_once_with("org_id", "org-1")
     feedback.select.return_value.eq.assert_called_once_with("org_id", "org-1")
+
+
+@pytest.mark.asyncio
+async def test_local_weight_identity_replacement_rollback_and_federated_permission(monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.ml.learning_to_rank import RETRIEVAL_RANKER_MODEL_NAME, get_weight_for_org
+    from app.ml.registry import ModelRegistry
+
+    org = str(uuid4())
+    registry = ModelRegistry()
+    registry._settings = SimpleNamespace(blob_read_write_token="vercel_blob_rw_fixture_test")
+    deployed = SimpleNamespace(id="local", name=RETRIEVAL_RANKER_MODEL_NAME, deployed_version=1)
+    registry.list_models = AsyncMock(return_value=[deployed])
+    monkeypatch.setattr("app.ml.learning_to_rank.get_model_registry", lambda: registry)
+    consent = AsyncMock(return_value=True)
+    monkeypatch.setattr("app.ml.training_consent.training_is_approved", consent)
+    permission = AsyncMock(return_value=True)
+    monkeypatch.setattr("app.ml.federated_adoption.artifact_permission", permission)
+
+    def artifact(weight, federation=None):
+        ranker = RetrievalRanker()
+        ranker.learned_reliability_weight = weight
+        ranker.federation = federation
+        data = ranker.save()
+        digest = hashlib.sha256(data).hexdigest()
+        return f"https://fixture.private.blob.vercel-storage.com/models/local/v1/{digest}.pkl", data
+
+    first, updated, federated = artifact(0.2), artifact(0.3), artifact(0.25, {"round": "fixture"})
+    registry.version_artifact_url = AsyncMock(return_value=first[0])
+    registry._download_artifact = AsyncMock(side_effect=lambda url, **kw: dict([first, updated, federated])[url])
+
+    async def weight(tenant=org):
+        return await get_weight_for_org(tenant, registry.settings, None)
+
+    assert await weight() == 0.2
+    registry.version_artifact_url.return_value = updated[0]
+    assert await weight() == 0.3
+    registry.version_artifact_url.return_value = first[0]
+    assert await weight() == 0.2
+    assert registry._download_artifact.await_count == 2
+    assert await weight(str(uuid4())) == 0.2
+    assert registry._download_artifact.await_count == 3
+    registry.version_artifact_url.return_value = federated[0]
+    assert await weight() == 0.25
+    permission.return_value = False
+    assert await weight() == RELIABILITY_WEIGHT
+    assert registry._download_artifact.await_count == 5
+    registry.list_models.return_value = []
+    assert await weight() == RELIABILITY_WEIGHT
+    assert consent.await_count == registry.list_models.await_count == 7

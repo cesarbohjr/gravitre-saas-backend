@@ -325,13 +325,17 @@ class ModelRegistry:
             raise ValueError(f"Model {model_id} not found")
         model_data = result.data[0]
         load_version = version or model_data["deployed_version"] or model_data["current_version"]
+        artifact_url = await self.version_artifact_url(model_id, load_version)
+        return await self._download_artifact(artifact_url, model_id=model_id, version=load_version)
+
+    async def version_artifact_url(self, model_id: str, version: int) -> str:
+        client = await run_io(self._get_client)
         version_result = await run_io(
-            client.table("model_versions").select("artifact_url").eq("model_id", model_id).eq("version", load_version).execute
+            client.table("model_versions").select("artifact_url").eq("model_id", model_id).eq("version", version).execute
         )
         if not version_result.data:
-            raise ValueError(f"Version {load_version} not found")
-        artifact_url = version_result.data[0]["artifact_url"]
-        return await self._download_artifact(artifact_url,model_id=model_id,version=load_version)
+            raise ValueError(f"Version {version} not found")
+        return version_result.data[0]["artifact_url"]
 
     async def log_prediction(
         self,

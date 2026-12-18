@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import os
 import secrets
@@ -100,6 +101,10 @@ def test_loopback(mock_settings, tmp_path, artifact_delay_ms):
         model=RetrievalRanker()
         asyncio.run(model.train([{"source_reliability_score":float(i%2),"outcome_helpful":bool(i%2)} for i in range(120)]))
         artifact = model.save()
+        digest = hashlib.sha256(artifact).hexdigest()
+        artifact_url = f"https://fixture.private.blob.vercel-storage.com/models/local/v1/{digest}.pkl"
+        pg.psql(f"UPDATE model_versions SET artifact_url='{artifact_url}'")
+        registry._settings = settings.model_copy(update={"blob_read_write_token": "vercel_blob_rw_fixture_local", "blob_store_id": "fixture"})
         apiport = port()
 
         @app.get("/fixture-artifact")
@@ -109,10 +114,11 @@ def test_loopback(mock_settings, tmp_path, artifact_delay_ms):
             return Response(artifact, media_type="application/octet-stream")
 
         async def fetch_fixture(url, *, model_id, version):
-            assert (url, model_id, version) == ("fixture-local", "local", 1)
+            assert (url, model_id, version) == (artifact_url, "local", 1)
             async with httpx.AsyncClient(trust_env=False) as client:
                 response = await client.get(f"http://127.0.0.1:{apiport}/fixture-artifact")
                 response.raise_for_status()
+                assert hashlib.sha256(response.content).hexdigest() == digest
                 return response.content
 
         download = stack.enter_context(patch.object(
@@ -150,9 +156,9 @@ def test_loopback(mock_settings, tmp_path, artifact_delay_ms):
             samples.sort()
             print("BENCH",state,"artifact_delay_ms",artifact_delay_ms,"artifact_bytes",len(artifact),[round(samples[idx],3) for idx in (49,94,98)],"ms")
         asyncio.run(measure("approved","BAC"))
-        assert download.await_count==106
+        assert download.await_count==1
         assert len(raw.keys("gie:retrieval:*"))==1
         asyncio.run(measure("revoked","ABC"))
-        assert download.await_count==106
+        assert download.await_count==1
         entries=[json.loads(raw.get(key)) for key in raw.keys("gie:retrieval:*")]
         assert sorted(x["metrics"]["reliability_weight"] for x in entries)==[0.15,0.35]

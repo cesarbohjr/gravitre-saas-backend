@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pickle
+from threading import Lock
 from datetime import datetime, timezone
 from typing import Any
 
@@ -215,6 +216,12 @@ async def count_training_examples(org_id: str, client: Any) -> int:
     return int(getattr(result, "count", None) or 0)
 
 
+# Cache only scalar weights from verified, non-federated artifacts.
+_local_weights: dict[tuple[str, str, int, str], float] = {}
+_weights_lock = Lock()
+_MAX_LOCAL_WEIGHTS = 256
+
+
 async def get_weight_for_org(org_id: str, settings: Any, client: Any) -> float:
     """Return learned reliability weight for org, or v5 fixed constant."""
     try:
@@ -229,7 +236,16 @@ async def get_weight_for_org(org_id: str, settings: Any, client: Any) -> float:
         ranker_model = next((m for m in models if m.name == RETRIEVAL_RANKER_MODEL_NAME), None)
         if not ranker_model or not ranker_model.deployed_version:
             return RELIABILITY_WEIGHT
-        artifact = await registry.load_model_artifact(ranker_model.id, ranker_model.deployed_version)
+        model_id, version = ranker_model.id, ranker_model.deployed_version
+        url = await registry.version_artifact_url(model_id, version)
+        digest = registry._validate_artifact_url(url, model_id, version)
+        key = (org_id, model_id, version, url)
+        if digest is not None:
+            with _weights_lock:
+                cached = _local_weights.get(key)
+            if cached is not None:
+                return cached
+        artifact = await registry._download_artifact(url, model_id=model_id, version=version)
         ranker = RetrievalRanker()
         ranker.load(artifact)
         from app.ml.federated_adoption import artifact_permission
@@ -237,7 +253,13 @@ async def get_weight_for_org(org_id: str, settings: Any, client: Any) -> float:
             return RELIABILITY_WEIGHT
         weight = ranker.get_learned_weight()
         if weight is not None:
-            return clip_reliability_weight(weight)
+            bounded = clip_reliability_weight(weight)
+            if digest is not None and ranker.federation is None:
+                with _weights_lock:
+                    if key not in _local_weights and len(_local_weights) >= _MAX_LOCAL_WEIGHTS:
+                        del _local_weights[next(iter(_local_weights))]
+                    _local_weights[key] = bounded
+            return bounded
     except Exception as exc:  # noqa: BLE001
         logger.debug("retrieval_ranker_load_fallback org_id=%s error=%s", org_id, exc)
     return RELIABILITY_WEIGHT
