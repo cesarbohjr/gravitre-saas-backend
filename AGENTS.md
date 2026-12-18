@@ -1,5 +1,13 @@
 # Gravitre — agent instructions
 
+## Founder release sequencing directive — 2026-12-17 (mandatory)
+
+Engineering work and qualification occur on `development` before controlled promotion to `main`. Complete M1/M2/M3 engineering and internal acceptance using deterministic offline tests, isolated CI, security/tenant negatives and same-build integration evidence. After required preproduction gates pass and an explicitly authorized merge/deployment, run live external-provider connector acceptance in production using controlled test identities and disposable records. Investigate failures promptly, fix on `development`, requalify, promote through `main`, deploy and retest. No direct production hotfix, production deployment or merge is authorized by this instruction.
+
+The 19-input Confluence/HubSpot/Zendesk/Notion dedicated provider-sandbox qualification is **deferred live-provider acceptance**, not a prerequisite for current M1 *engineering* completion. Preserve its four exact cases, account identity checks, GET-only boundaries, strict no-skip evidence and original acceptance criteria. Do not report this gate PASS or M1 fully certified before the required production-stage evidence exists. Distinguish `ENGINEERING_QUALIFIED` from `PRODUCTION_ACCEPTED` in checklists, CI summaries and notifications. The founder's existing fourteen final live QA cases remain required; track provider deletion semantics as an additional distinct case only after confirming it is not already covered (do not assume a fifteenth test).
+
+Do not request or provision the 19 provider secrets/fixture IDs during current engineering execution, or let that external-account dependency stall unrelated Core, Nexus, Voice, Front or backend engineering gates. Keep offline connector contract and security tests mandatory before promotion. Any changes to CI reporting must preserve full inventory and negative-case evidence and must not silently turn a missing live-provider proof into a green *full certification* status. All agents must announce meaningful milestone/gate closures with exact SHA, evidence and remaining blockers.
+
 Repository layout: Next.js app in `apps/web`, FastAPI backend in `backend`, production at https://gravitre.app.
 
 Engineering standards and audit evidence rules live in `docs/ENGINEERING_STANDARDS.md` and `.cursor/rules/`.
