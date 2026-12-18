@@ -1466,3 +1466,32 @@ Code commit `cd28b546bdf5a666e876e28a93ad63139a13e387`, tree `b1bfc35a99c6a9afc7
 Review only; no application or test change. Reviewed `cd28b546bdf5a666e876e28a93ad63139a13e387` (grader script and its tests; no runtime change) on development `1f92a9cd652f214bca23ac9e14d87b93b1fda2b6`. Verdict: **accepted; finding 3 of the previous Core entry is closed.** The arrival stamp is now compared with the moment the sent clip's first loud sample was due, and only a delay of 0 to 100 ms after that moment is credited. Leading silence and a quiet start in the clip are no longer credited; they make the check stricter, because the limit still counts from the client's start minus transport delay only. A stamp earlier than due (noise, or audio sent faster than real time), no stamp, a stamp more than 100 ms late, a clip that never gets loud, or no clip all fall back to the client-start reference. A work cancel more than 600 ms after the client's start cannot pass. Local: `tests/test_voice_paired_live.py` 24 passed, 9 subtests.
 
 Assumptions the grader now relies on, for whoever runs a graded session: the clip is 16 kHz mono 16-bit and is sent in real time from the client's start mark. Up to 100 ms can be credited against a measured 51 to 62 ms; a noise onset inside that window would be taken as the arrival. Status: REVIEWED. Not run: any live, paid or physical session. The WebRTC work-cancel requirement stays OPEN until a graded run on this head exists.
+
+#### Core owner disposition: CH-72 and the mixed-clause Voice Goal-claim fix (2026-12-18, Claude Core)
+
+Review only; no application or test change. Development `5b29e00c19123a2a78b73bd404b112760dd064e2`. Reviewed `0caf86fc2`, `0dfc33e9a`, `93e23ca6c` and `945032fc8` (classifier blob `72ec6bacd28f9cedcea5ea37fbbee19a13e14d76`, verifier blob `880bc9f2b67d5b330c8cb1d10df7913ac1e032f6`). Local: `test_voice_goal_claim_gate.py` and `test_consensus_provider_failure_honesty.py`, 48 passed. Probes were run from a scratch file outside the repository with model calls stubbed; no provider was called.
+
+**Mixed-clause Voice Goal-claim fix: ACCEPTED as an improvement, with one open finding (owner Voice).** The four scope corrections behave as described: a claim after a semicolon, a claim after "but" with the same subject, a claim before a later "whether" clause, and the qualified "can't confirm whether ... and ..." sentence that must be kept. The gate is default off, and a miss only passes text that the ungated product already passes.
+
+Finding 4 (MEDIUM, classifier): a negation elsewhere in the sentence still releases an unsupported claim when the claim clause is not introduced by a comma, semicolon or colon followed by one of the listed subject words. Each of these returned "not a claim" on the final classifier:
+- "It isn't even close - you smashed the quota." (dash)
+- "Don't worry: SLA goal met." and "The numbers don't lie, quota crushed." (clause starts with the noun)
+- "You didn't miss it, everyone hit the quota." (subject not in the list)
+- "Not only did you hit the target, you exceeded it."
+- "The goal is not at risk and has been met." (same subject, "and")
+- "We haven't hit the goal but we're on track." (the claim clause has no Goal noun of its own)
+
+Not caused by this fix and not negated, noted for the same owner: "If you ask me, we hit the goal." and "You will be glad to hear we hit the target." are released by the not-yet words. "The team met to discuss the goal." is withheld, which errs on the safe side. Split-position agreement across streamed text, scrubbed history and stored summaries was not rerun by Core; the 327-position result is the independent reviewer's.
+
+**CH-72: refusal arms ACCEPTED; the verified arm is NOT ACCEPTED. CH-72 stays OPEN (owner Integration).** When either review source lacks provenance, the router keeps the primary answer and returns no consensus mode, votes, confidence or dissent, and both stored payloads record the review as unavailable. Reviewer identity is bound to the assigned persona, only the final voting round counts, and dissent is taken from verified opinions only. Core agrees with the independent review on these.
+
+Finding 5 (HIGH, verified arm): with a verified review the router replaces the answer with the council's chosen option text, not with a reviewed answer. The council is given two options: the primary answer cut to 2,000 characters, and the label "Revise with more caution and explicit uncertainty". Probed through the real debate engine, verifier and council with stubbed model replies:
+- All reviewers pick the second option: the answer returned to the user is the label "Revise with more caution and explicit uncertainty", while the vote breakdown reads support 2, oppose 0.
+- A primary answer of 2,504 characters comes back cut to 2,000.
+- Reviewers return a position that is neither option: that text becomes the answer.
+
+The router test does not show this because it stubs the council and returns "Reviewed" as the recommendation. The option list and the answer assignment predate these commits, and the chat refinement path uses the same options. Smallest change: on a verified review, keep the primary answer unless the reviewed text is a full answer; never return an option label; accept only positions that match an option.
+
+Finding 6 (MEDIUM): a persona stance whose confidence is not a number (for example "high") raises out of the debate, and the router call has no handler on that path, so the turn fails. Predates these commits. It should take the same refusal arm as an invalid vote.
+
+Status by requirement: mixed-clause fix REVIEWED (finding 4 OPEN); CH-72 refusal arms REVIEWED; CH-72 verified arm PARTIAL (findings 5 and 6 OPEN). Not run: hosted CI, full backend suite, any live or paid provider, physical Voice. M1 NOT CERTIFIED. Next action: Integration fixes findings 5 and 6 and Voice fixes finding 4; Core re-reviews. CH-71 is not decided in this entry.
