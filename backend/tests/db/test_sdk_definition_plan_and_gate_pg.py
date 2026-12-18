@@ -183,7 +183,7 @@ def _ready_steps(brief: dict) -> list[dict]:
     return [step for step in (brief.get("plan") or {}).get("steps") or [] if step.get("status") == "ready"]
 
 
-@pytest.mark.parametrize("decision", ["approved", "rejected", "tampered"])
+@pytest.mark.parametrize("decision", ["approved", "rejected", "tampered", "changed_properties"])
 def test_definition_only_connector_is_planned_then_gated_in_run(monkeypatch, decision):
     with pg_cluster(*s1._schema(), (MIGRATIONS / "20261116160849_atomic_workflow_run_parameters.sql").read_text(),
                     SCHEMA_ADDITIONS) as pg, psycopg.connect(
@@ -291,6 +291,10 @@ def test_definition_only_connector_is_planned_then_gated_in_run(monkeypatch, dec
         assert request["playKey"] == PLAY
         catalog_play = next(p for p in sales_pipeline.PLAYS if p["key"] == request["playKey"])
         definition = definition_with_sequential_graph(catalog_play["workflow_steps"])
+        write_config = next(step["config"] for step in definition["steps"] if step["id"] == "update-deal")
+        assert not write_config.get("params")
+        assert set(write_config["param_sources"]) == {"deal_id", "properties", "connector_id"}
+        assert all(source.get("from_step") for source in write_config["param_sources"].values())
         # The run parameters the Play run passes on (plays._run_play), sealed as the run-start route seals them.
         parameters = {"_core_objective_environment": ENV_ID,
                       "play": {"key": request["playKey"], "objective_id": objective["id"],
@@ -359,11 +363,15 @@ def test_definition_only_connector_is_planned_then_gated_in_run(monkeypatch, dec
         assert run_state()[0] == "awaiting_approval" and writes() == [] and receipts() == []
         current["user_id"] = REVIEWER
 
-        if decision == "tampered":
+        if decision in {"tampered", "changed_properties"}:
             # The checkpoint is changed after the gate showed the write: another record of the same read.
             other = next(key for key in provider[ACCOUNT] if key != selection["deal_id"])
             tampered = json.loads(json.dumps(paused["_graph_execution"]))
-            tampered["approval_context"]["proposed_writes"][0]["arguments"]["deal_id"] = other
+            offered = tampered["approval_context"]["proposed_writes"][0]["arguments"]
+            if decision == "tampered":
+                offered["deal_id"] = other
+            else:
+                offered["properties"] = {"next_step": "Different instruction"}
             db.execute("UPDATE workflow_runs SET parameters = parameters || %s WHERE id=%s",
                        (Jsonb({"_graph_execution": tampered}), RUN))
         resumed = http.post(f"/api/workflows/runs/{RUN}/resume",
@@ -392,6 +400,7 @@ def test_definition_only_connector_is_planned_then_gated_in_run(monkeypatch, dec
         assert [seal["gate_node_id"] for seal in seals] == [gate]
         # One provider write, with the sealed record and values on the sealed connection.
         sent, = writes()
+        assert "play" not in sent
         assert {k: sent[k] for k in shown[0]["arguments"]} == shown[0]["arguments"]
         assert provider[ACCOUNT][selection["deal_id"]] == {**untouched[ACCOUNT][selection["deal_id"]],
                                                            **selection["properties"]}

@@ -182,3 +182,5 @@ CH-63: terminal workflow redelivery verified in disposable PostgreSQL and the sh
 CH-63: canonical Play routing metadata is filtered from inherited Canvas write arguments. Approved static dispatch and cancellation verified on the disposable joined path; successful source-only dispatch remains unverified. [Engineering ledger](branch-consolidation-20261216/README.md#ch-63-inherited-play-metadata-at-canvas-invoke).
 
 Delegated engineering sign-off recorded for CH-72 and the reviewed mixed-clause Voice correction. CH-63 source-only writes without a resolved approval were verified to stop before dispatch. [Ledger evidence](branch-consolidation-20261216/README.md#ch-72-council-options-and-source-only-canvas-approval).
+
+CH-63: source-only Canvas dispatch after resolved-argument approval verified, including replay, changed target and changed values. [Engineering evidence](branch-consolidation-20261216/README.md#ch-63-resolved-source-only-canvas-write).
