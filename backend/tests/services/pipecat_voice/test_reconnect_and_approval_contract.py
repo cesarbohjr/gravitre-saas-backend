@@ -754,6 +754,32 @@ def test_reconnect_does_not_clear_newer_outcome_marker():
     assert state.state[recovery.UNDELIVERED_KEY] == replacement
 
 
+def test_cancelled_voice_approval_replay_cannot_claim_execution_or_completion() -> None:
+    """Cross-service regression: voice approval + durable outcome truth gate.
+
+    From PR #610, with its first assertion corrected: a "yes" while the action
+    is still awaiting confirmation is the approval itself and is allowed (the
+    control). The invariant is what follows a cancellation.
+    """
+    from app.services.outcome_completion_gate import (
+        outcome_claim_from_state,
+        require_verified_completion,
+    )
+
+    state = _email("awaiting_confirm", "appr-cancelled")
+    assert classify_spoken_write_approval("yes", task_state=state).invoke_allowed is True
+    # Canonical cancellation removes the pending action; late confirmations
+    # and repeated reconnects must not resurrect the original approval.
+    state["pending_task"] = None
+    for _ in range(3):
+        assert classify_spoken_write_approval("yes", task_state=state).invoke_allowed is False
+        claim = outcome_claim_from_state(state)
+        assert claim.may_claim_executed is False
+        assert claim.may_claim_complete is False
+        with pytest.raises(ValueError):
+            require_verified_completion(state)
+
+
 def test_uncertain_recovery_replay_never_promotes_to_success() -> None:
     """A claimed write after worker interruption is unknown, never done."""
     from app.services.outcome_completion_gate import outcome_claim_from_state
