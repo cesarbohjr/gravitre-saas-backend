@@ -166,3 +166,5 @@ Live providers, production data, managed database changes and spending each stil
 S1 engineering update: clean and restart/reinstall passed on the rollback. The dependency-scoped agent failure implementation and focused test scope are recorded in the [consolidation ledger](branch-consolidation-20261216/README.md#s1--dependency-scoped-agent-failure-core--integration). Same-build hosted qualification remains open.
 
 S1 clean and restart/reinstall succeeded on implementation bbe66627; S2 also passed its six hosted arms. Independent certification remains open. See the [registered execution evidence and Core/Nexus shard correction](branch-consolidation-20261216/README.md#corenexus--named-objective-decision-on-registered-execution).
+
+Backend CI reports engineering inventory qualification separately from four deferred provider cases. Production acceptance and M1 certification remain open. See the [reporting change and test evidence](branch-consolidation-20261216/README.md#backend-engineering-inventory-and-deferred-provider-reporting).

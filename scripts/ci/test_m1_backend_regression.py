@@ -59,7 +59,7 @@ class FullInventoryTests(unittest.TestCase):
             "errors": [], "skipped": 0, "skipped_cases": [], "exit": 0,
         } for i, ids in enumerate(self.assigned)]
 
-    def verify(self, shards=None, msp=True):
+    def verify(self, shards=None, msp=True, deferred=False):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             for n, shard in enumerate(self.shards if shards is None else shards):
@@ -76,7 +76,7 @@ class FullInventoryTests(unittest.TestCase):
                 p.write_text(json.dumps(self.provider))
             stream = io.StringIO()
             with contextlib.redirect_stdout(stream):
-                rc = SHARD.verify(root, COMMIT, TREE, SHARD.SHARD_COUNT, MIGRATION, COUNT)
+                rc = SHARD.verify(root, COMMIT, TREE, SHARD.SHARD_COUNT, MIGRATION, COUNT, provider_deferred=deferred)
             return rc, json.loads(stream.getvalue())
 
     def test_exact_union_passes_but_never_certifies_m1(self):
@@ -95,6 +95,29 @@ class FullInventoryTests(unittest.TestCase):
                 self.assertEqual(self.verify()[0], 1)
         self.provider = None
         self.assertEqual(self.verify()[0], 1)
+
+    def test_explicit_deferral_qualifies_only_engineering(self):
+        self.provider = None
+        with TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "summary"
+            with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
+                rc, report = self.verify(deferred=True)
+            self.assertIn("M1 certification: OPEN", summary.read_text())
+        self.assertEqual(rc, 0)
+        self.assertEqual(report["engineering_inventory_status"], "ENGINEERING_QUALIFIED")
+        self.assertEqual(report["provider_status"], "DEFERRED")
+        self.assertEqual(report["provider_cases"], sorted(SHARD.PROVIDER_NODES))
+        for key in ("passed", "provider_exact_passed", "production_accepted", "m1_certified"):
+            self.assertFalse(report[key])
+        self.assertEqual(self.verify(msp=False, deferred=True)[0], 1)
+        self.shards[0]["skipped"] = 1
+        self.assertEqual(self.verify(deferred=True)[0], 1)
+
+    def test_deferred_mode_refuses_unexpected_provider_artifact(self):
+        rc, report = self.verify(deferred=True)
+        self.assertEqual((rc, report["provider_status"]), (1, "CONFLICT"))
+        self.provider["skips"] = 1
+        self.assertEqual(self.verify(deferred=True)[0], 1)
 
     def test_missing_msp_or_shard_is_failure(self):
         self.assertEqual(self.verify(msp=False)[0], 1)

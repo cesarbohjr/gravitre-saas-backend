@@ -123,6 +123,7 @@ jobs:
       SANDBOX_NOTION_TRASHED_PAGE_ID: ${{ secrets.SANDBOX_NOTION_TRASHED_PAGE_ID }}
       SANDBOX_NOTION_DELETED_PAGE_ID: ${{ secrets.SANDBOX_NOTION_DELETED_PAGE_ID }}
   complete-inventory:
+    name: Backend engineering inventory and provider acceptance status
     needs: [backend, msp-stack, provider-sandbox]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
@@ -150,13 +151,20 @@ jobs:
         with:
           pattern: m1-dedicated-provider-sandbox-proof
           path: ${{ runner.temp }}/backend-regression
-      - name: Verify the shards covered the same full inventory without overlap
+      - name: Verify engineering inventory and report deferred provider acceptance
+        env:
+          PROVIDER_JOB: ${{ needs.provider-sandbox.result }}
+          PROVIDER_REQUESTED: ${{ contains(github.event.head_commit.message, '[M1 sandbox read-only authorized 2026-12-17]') }}
         run: |
           set -euo pipefail
           migration_tree=$(git rev-parse HEAD:supabase/migrations)
           migration_count=$(git ls-tree --name-only HEAD -- supabase/migrations/ | grep -c '\.sql$')
-          python -m unittest discover -s scripts/ci -p 'test_m1_backend_regression.py'
-          python scripts/ci/m1-backend-regression-shard.py verify "$RUNNER_TEMP/backend-regression" \
+          env -u GITHUB_STEP_SUMMARY python -m unittest discover -s scripts/ci -p 'test_m1_backend_regression.py'
+          mode=verify
+          if [[ "$PROVIDER_JOB" == skipped && "$PROVIDER_REQUESTED" == false ]]; then
+            mode=verify-engineering-deferred
+          fi
+          python scripts/ci/m1-backend-regression-shard.py "$mode" "$RUNNER_TEMP/backend-regression" \
             "$M1_CANDIDATE" "$M1_TREE" 10 "$migration_tree" "$migration_count" >"$RUNNER_TEMP/backend-regression-summary.json" || {
               cat "$RUNNER_TEMP/backend-regression-summary.json"
               exit 1

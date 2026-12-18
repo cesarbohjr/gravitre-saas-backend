@@ -187,7 +187,7 @@ def verify_msp(report, expected, checkout, tree, migration_tree, migration_count
                     for module in MSP_STACK_MODULES))
 
 
-def verify(directory, checkout, tree, count, migration_tree, migration_count):
+def verify(directory, checkout, tree, count, migration_tree, migration_count, *, provider_deferred=False):
     evidence = [json.loads(path.read_text()) for path in directory.glob("*/backend-shard.json")]
     assigned = [item for shard in evidence for item in shard["assigned"]]
     inventories = {(shard["collected"], shard["collection_hash"]) for shard in evidence}
@@ -210,10 +210,27 @@ def verify(directory, checkout, tree, count, migration_tree, migration_count):
                 and shard["executed"] == len(shard["assigned"]) and not shard["errors"]
                 and shard["skipped"] == 0 and shard["exit"] == 0 for shard in evidence)
     )
-    passed = inventory_passed and msp_passed and provider_passed
+    engineering_passed = inventory_passed and msp_passed
+    passed = engineering_passed and provider_passed
+    proof_dir = directory / "m1-dedicated-provider-sandbox-proof"
+    deferred = provider_deferred and not proof_dir.exists()
+    provider_status = "PASS" if provider_passed else "OPEN"
+    if provider_deferred:
+        provider_status = "DEFERRED" if deferred else "CONFLICT"
+    report_ok = engineering_passed and (deferred if provider_deferred else provider_passed)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as stream:
+            print("### Backend regression inventory", file=stream)
+            print(f"- Engineering inventory: {'ENGINEERING_QUALIFIED' if engineering_passed else 'OPEN'} "
+                  f"(general: {len(assigned)} assigned, MSP: {len(msp_ids)} assigned).", file=stream)
+            print(f"- Dedicated provider cases ({len(PROVIDER_NODES)}): {provider_status}.", file=stream)
+            print("- Production acceptance: OPEN. M1 certification: OPEN.", file=stream)
     print(json.dumps({
         "checkout": checkout, "tree": tree, "migration_tree": migration_tree,
         "migration_count": migration_count, "tests": len(combined),
+        "engineering_inventory_status": "ENGINEERING_QUALIFIED" if engineering_passed else "OPEN",
+        "provider_status": provider_status, "production_accepted": False,
+        "provider_cases": sorted(PROVIDER_NODES),
         "provider_assigned": len(PROVIDER_NODES), "provider_exact_passed": provider_passed,
         "general_assigned": len(assigned), "msp_assigned": len(msp_ids),
         "msp_exact_passed": msp_passed, "general_inventory_passed": inventory_passed,
@@ -222,13 +239,14 @@ def verify(directory, checkout, tree, count, migration_tree, migration_count):
         "skipped_cases": [case for shard in evidence for case in shard.get("skipped_cases", [])],
         "passed": passed, "m1_certified": False,
     }, sort_keys=True))
-    return int(not passed)
+    return int(not report_ok)
 
 
 if __name__ == "__main__":
     command, *args = sys.argv[1:]
     if command == "run":
         sys.exit(run(Path(args[0]), int(args[1]), int(args[2])))
-    if command == "verify":
-        sys.exit(verify(Path(args[0]), args[1], args[2], int(args[3]), args[4], int(args[5])))
+    if command in {"verify", "verify-engineering-deferred"}:
+        sys.exit(verify(Path(args[0]), args[1], args[2], int(args[3]), args[4], int(args[5]),
+                        provider_deferred=command == "verify-engineering-deferred"))
     raise SystemExit(2)

@@ -871,3 +871,9 @@ Remote readback of the Gate 4 commit: `022284b0be6a4f3be96c61dda5e70127416f0864`
 Finding for the code-health register: that function has **no caller** in `app/`. The registered Google callback route completes Analytics sign-in through `google_vendor_oauth.complete_google_vendor_oauth_connection`, which carries its own Analytics property-link branch and never had this defect. The repaired function is an older duplicate of that branch. Keeping or removing it is an owner decision under the code-health gate (duplicate authority); it is left in place, now correct. The live branch in `google_vendor_oauth` has no direct test of its Analytics property linking: OPEN, test-only.
 
 Still awaiting an owner decision: `generative_agent_coordinator` undefined `org_id` (paid-model rule) and the connector update PHI flag path (compliance PHI stop).
+
+#### Backend engineering inventory and deferred provider reporting
+
+Integration / M1 backend health. [Hosted inventory 50290347040](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50290347040/job/155144341256) counted 20,979 general and 12 MSP cases on `0983acf2`; its four provider cases remained open. On base `022284b0be6a4f3be96c61dda5e70127416f0864`, the backend health workflow now selects engineering-only exit semantics only for an unrequested, skipped dedicated job with no provider artifact. The JSON and job summary report the engineering inventory and dedicated-provider verdict separately. The strict full-inventory verdict still requires exact same-build provider proof. Production acceptance and M1 certification stay open. No provider inputs requested.
+
+Changed the existing sharded-health workflow, reducer and reducer tests. Offline: 14 reducer tests and 5 dedicated-provider contract tests passed, including conflicting evidence, missing proof, skipped tests and exact-identity controls. Hosted confirmation pending on the implementation commit. Owner: Integration.
