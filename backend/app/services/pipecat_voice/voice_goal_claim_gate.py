@@ -32,37 +32,56 @@ _NOT_YET_SO = (
 )
 
 
-# A new explicit subject after punctuation or a coordinating conjunction
-# can assert an outcome independently of a negation in the preceding clause.
-_INDEPENDENT_CLAUSE = re.compile(
-    r"(?:[,;:]\s*(?:(?:but|and|yet)\s+)?|\s+(?:but|and|yet)\s+)"
-    r"(?=(?:you|we|they|i|it|your|our|their|the)\b)"
+# A negation or a not-yet word excuses a claim only from inside the claim's own
+# clause, before the claim word ("haven't hit", "might reach"). One elsewhere in
+# the sentence ("It isn't even close - you smashed the quota.") excuses nothing.
+_CLAUSE_BREAK = re.compile(r"(;|:|,(?!\d)|\s[-–—]+\s|—|–|\s+(?:but|and|yet|so)\s+)")
+_CONDITION_HEAD = re.compile(r"(?:if|whether|once|until|unless|when)\b")
+_REPORTED_DOUBT = re.compile(r"\b(?:whether|if)\b")
+# Turns of phrase that look like a negation or a condition but assert the claim.
+_ASSERTIVE_IDIOM = re.compile(
+    r"\bnot only\b|\bif you ask me\b|\bif i'm honest\b|\bif anything\b|"
+    r"\b(?:you(?:'ll| will) be|i'm|i am|we're|we are) (?:glad|happy|pleased|delighted|thrilled|excited) "
+    r"to (?:hear|know|say|report|share|announce|tell you)(?: that)?\b"
 )
+_CLAIM_WORD = re.compile(f"{_ON_TRACK}|{_ACHIEVED}")
+
+
+def _segment_makes_claim(segment: str) -> bool:
+    """One semicolon-free stretch: does any of its clauses assert the outcome?"""
+    segment = segment.strip()
+    if not segment or _CONDITION_HEAD.match(segment):
+        # "Once you hit your target, I'll let you know." is a condition throughout.
+        return False
+    pieces = _CLAUSE_BREAK.split(segment)
+    doubted = False
+    for index in range(0, len(pieces), 2):
+        clause = pieces[index]
+        if index and "but" in pieces[index - 1]:
+            # A contrast leaves the scope of an earlier "whether".
+            doubted = False
+        for claim in _CLAIM_WORD.finditer(clause):
+            if doubted:
+                continue
+            if re.search(_NEGATED, clause[: claim.start()]):
+                continue
+            if re.search(_NOT_YET_SO, clause[: claim.end()]):
+                continue
+            return True
+        if _REPORTED_DOUBT.search(clause):
+            # "I can't confirm whether we finished on time and you hit your goal":
+            # what follows shares the doubt.
+            doubted = True
+    return False
 
 
 def is_unsupported_goal_claim(sentence: str) -> bool:
     """True for a sentence that affirms a Goal was met, credited or is on track."""
     text = " ".join(str(sentence or "").lower().replace("’", "'").split())
-    if ";" in text:
-        return any(is_unsupported_goal_claim(part) for part in text.split(";"))
     if not text or "?" in text or not re.search(_NOUN, text):
         return False
-    if re.search(_NEGATED, text):
-        if re.match(r"(?:if|whether|once|until|unless)\b", text):
-            return False
-        # A contrast can introduce a new predicate with the same subject.
-        contrast = re.split(r"\s+but\s+", text)
-        if len(contrast) > 1:
-            return any(is_unsupported_goal_claim(part) for part in contrast)
-        # Coordinated complements of an uncertain report share its qualifier.
-        prefix = re.split(r"\bwhether\b", text, maxsplit=1)[0]
-        clauses = _INDEPENDENT_CLAUSE.split(prefix)
-        return len(clauses) > 1 and any(is_unsupported_goal_claim(clause) for clause in clauses)
-    if re.search(_ON_TRACK, text):
-        return True
-    if re.search(_NOT_YET_SO, text):
-        return False
-    return bool(re.search(_ACHIEVED, text))
+    text = " ".join(_ASSERTIVE_IDIOM.sub(" ", text).split()).lstrip(" ,")
+    return any(_segment_makes_claim(part) for part in text.split(";"))
 
 
 def _sentence_end(text: str) -> int:

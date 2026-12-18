@@ -103,3 +103,34 @@ def test_other_clause_negation_does_not_release_goal_claim(claim: str) -> None:
 ])
 def test_qualified_goal_language_is_preserved(text: str) -> None:
     assert not is_unsupported_goal_claim(text)
+
+
+# Core finding 4: a negation or a not-yet word outside the claim's own clause
+# releases nothing.
+@pytest.mark.parametrize("claim", [
+    "It isn't even close - you smashed the quota.",
+    "It isn't even close — you smashed the quota.",
+    "Don't worry: SLA goal met.",
+    "The numbers don't lie, quota crushed.",
+    "You didn't miss it, everyone hit the quota.",
+    "Not only did you hit the target, you exceeded it.",
+    "The goal is not at risk and has been met.",
+    "We haven't hit the goal but we're on track.",
+    "If you ask me, we hit the goal.",
+    "You will be glad to hear we hit the target.",
+    "We could do better next month, but we hit the goal.",
+])
+def test_a_negation_or_hedge_in_another_clause_releases_nothing(claim: str) -> None:
+    assert is_unsupported_goal_claim(claim), claim
+
+
+@pytest.mark.parametrize("text", [
+    "We haven't hit or exceeded the target.",
+    "You haven't hit the goal, and I don't think you've reached it.",
+    "If we close two more deals, we hit the goal.",
+    "I don't know if you hit the goal.",
+    "You closed 1,200 tickets, which doesn't meet the target.",
+    "You might hit the goal, and you might even exceed it.",
+])
+def test_a_negation_or_hedge_in_the_claims_own_clause_still_excuses_it(text: str) -> None:
+    assert not is_unsupported_goal_claim(text), text
