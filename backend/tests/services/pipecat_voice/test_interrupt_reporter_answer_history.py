@@ -555,6 +555,32 @@ async def test_an_abandoned_pause_before_the_row_is_stored_cuts_it_once_stored(d
 
 
 @pytest.mark.asyncio
+async def test_a_parked_cut_is_never_applied_to_a_different_turns_reply(db: FakeSupabase) -> None:
+    # Core review of 64a9c21fe, finding 2: the paused reply never stored its
+    # row (the new request replaced it). The heard text parked for it must not
+    # cut the next turn's stored reply.
+    conv = db.seed_conversation(org_id=ORG, user_id=USER)
+    env = await _setup(conv, grounded=True)
+    reporter = env["reporter"]
+    reporter.begin_turn("How did revenue do?")
+    await _speak(env, words=SPOKEN[:12])
+    meta = reporter.reconcile_abandoned_pause(env["session"].reply_id)
+    assert meta is not None and meta["action"] == "pending_until_persisted"
+
+    second_text = "Costs were flat this quarter."
+    second_id = "00000000-0000-4000-8000-0000000000d6"
+    reporter.begin_turn("And costs?")
+    _persist_conversation_turn(
+        SETTINGS, org_id=ORG, user_id=USER, conversation_id=conv, user_text="And costs?",
+        assistant_text=second_text, tool_results=[], assistant_message_id=second_id,
+    )
+    reporter.mark_turn_persisted(conversation_id=conv, assistant_message_id=second_id)
+    await _finish(reporter)
+    stored = [row["content"] for row in db.rows("conversation_messages", role="assistant")]
+    assert stored == [second_text]
+
+
+@pytest.mark.asyncio
 async def test_an_abandoned_pause_with_the_flag_off_or_no_reply_is_a_no_op(db: FakeSupabase) -> None:
     conv = db.seed_conversation(org_id=ORG, user_id=USER)
     env = await _setup(conv, grounded=False)

@@ -208,7 +208,10 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         self.on_assistant_rewritten: Any | None = None
         # voice_playback_grounded_history_v1: heard text of a reply the socket
         # dropped before the turn was stored, applied once it is.
-        self._pending_disconnect_cut: str | None = None
+        # Bound to the turn it was parked in (``_turn_seq``): a different turn's
+        # row must never be cut with it.
+        self._pending_disconnect_cut: tuple[int, str] | None = None
+        self._turn_seq = 0
         if voice_session is not None:
             voice_session.answer_expected = self.answer_expected
             voice_session.speech_stop_handler = self.silence_current_reply
@@ -291,6 +294,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
 
     def begin_turn(self, user_text: str) -> None:
         self._active_user_text = str(user_text or "").strip()
+        self._turn_seq += 1
         self._active_assistant_message_id = None
         self._active_user_row_stored = False
 
@@ -303,10 +307,15 @@ class ElevenLabsInterruptReporter(FrameProcessor):
             self._conversation_id = conversation_id
         self._active_assistant_message_id = assistant_message_id or None
         pending, self._pending_disconnect_cut = self._pending_disconnect_cut, None
+        if pending is not None and pending[0] != self._turn_seq:
+            # Parked for an earlier turn that never stored its reply (a new
+            # request replaced it). This row is a different reply: leave it.
+            logger.info("pipecat_parked_heard_cut_dropped reason=different_turn")
+            pending = None
         if pending is not None and assistant_message_id:
             # The socket dropped while this reply was still generating; its
             # completed row was just written in full. Cut it to what was heard.
-            task = self.create_task(self._persist_interrupted_assistant_text(pending))
+            task = self.create_task(self._persist_interrupted_assistant_text(pending[1]))
             self._post_interrupt_tasks.add(task)
             task.add_done_callback(self._post_interrupt_tasks.discard)
 
@@ -369,7 +378,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         text, meta = cut
         turn = self._snapshot_turn()
         if not turn.assistant_message_id:
-            self._pending_disconnect_cut = text
+            self._pending_disconnect_cut = (self._turn_seq, text)
             meta["action"] = "pending_until_persisted"
         else:
             task = self.create_task(self._persist_interrupted_assistant_text(text, turn))
@@ -427,7 +436,7 @@ class ElevenLabsInterruptReporter(FrameProcessor):
         turn = self._snapshot_turn()
         if not turn.assistant_message_id:
             # Not stored yet (still generating): cut it when it is.
-            self._pending_disconnect_cut = text
+            self._pending_disconnect_cut = (self._turn_seq, text)
             meta["action"] = "pending_until_persisted"
         else:
             await self._persist_interrupted_assistant_text(text, turn)
