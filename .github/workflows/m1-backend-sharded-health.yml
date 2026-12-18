@@ -2,7 +2,7 @@ name: M1 complete backend regression on the shared candidate
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-backend-sharded-health.yml', 'scripts/ci/m1-backend-regression-shard.py', 'scripts/ci/m1-backend-regression-services.sh', 'scripts/ci/test_m1_backend_regression.py', 'scripts/ci/qualify-msp-first-client.sh', 'backend/tests/integration/msp_qualification_nodeids.py']
+    paths: ['.github/workflows/m1-provider-sandbox-readonly.yml', 'scripts/ci/m1-provider-sandbox-readonly.py', 'scripts/ci/test_m1_provider_sandbox_readonly.py', '.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-backend-sharded-health.yml', 'scripts/ci/m1-backend-regression-shard.py', 'scripts/ci/m1-backend-regression-services.sh', 'scripts/ci/test_m1_backend_regression.py', 'scripts/ci/qualify-msp-first-client.sh', 'backend/tests/integration/msp_qualification_nodeids.py']
 permissions:
   contents: read
 concurrency:
@@ -99,8 +99,10 @@ jobs:
           retention-days: 7
   msp-stack:
     uses: ./.github/workflows/msp-owner-create-qualification.yml
+  provider-sandbox:
+    uses: ./.github/workflows/m1-provider-sandbox-readonly.yml
   complete-inventory:
-    needs: [backend, msp-stack]
+    needs: [backend, msp-stack, provider-sandbox]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -123,6 +125,10 @@ jobs:
         with:
           name: msp-qualification-result
           path: ${{ runner.temp }}/backend-regression/msp-qualification-result
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: m1-dedicated-provider-sandbox-proof
+          path: ${{ runner.temp }}/backend-regression
       - name: Verify the shards covered the same full inventory without overlap
         run: |
           set -euo pipefail

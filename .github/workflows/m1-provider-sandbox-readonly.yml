@@ -1,8 +1,6 @@
 name: M1 dedicated provider sandbox read-only evidence
 on:
-  push:
-    branches: [development]
-    paths: ['.github/workflows/m1-provider-sandbox-readonly.yml', 'scripts/ci/m1-provider-sandbox-readonly.py', 'scripts/ci/test_m1_provider_sandbox_readonly.py']
+  workflow_call:
 permissions:
   contents: read
 concurrency:

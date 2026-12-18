@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import sys
 import time
 from pathlib import Path
@@ -23,6 +24,26 @@ MSP_QUALIFICATION_MODULES = MSP_STACK_MODULES | {
     "tests/integration/test_msp_local_config.py",
 }
 SHARD_COUNT = 10
+SANDBOX = runpy.run_path(str(Path(__file__).with_name("m1-provider-sandbox-readonly.py")))
+PROVIDER_NODES = {SANDBOX["FILE"] + "::" + name for name in SANDBOX["TESTS"]}
+
+
+def verify_provider(directory, checkout, tree):
+    path = directory / "m1-dedicated-provider-sandbox-proof/result.json"
+    if not path.is_file():
+        return False
+    report = json.loads(path.read_text())
+    required = {
+        "candidate": checkout, "tree": tree, "sandbox_tests": "PASS",
+        "required_variables": 19, "missing_variable_names": [], "blockers": [],
+        "pytest_exit": 0, "blocked_outbound_attempts": 0, "exact_census": True,
+        "collected": 4, "skips": 0, "failures": 0, "passed": sorted(SANDBOX["TESTS"]),
+        "m1_certified": False,
+    }
+    return len(PROVIDER_NODES) == 4 and all(
+        type(report.get(k)) is type(v) and report[k] == v for k, v in required.items()
+    )
+
 _HASH = re.compile(r"[0-9a-f]{64}")
 
 
@@ -79,7 +100,11 @@ class RegressionShard:
             case_id = digest(item.nodeid)
             self.inventory.append(case_id)
             module = item.nodeid.split("::", 1)[0]
-            if module in self.msp_assigned:
+            if item.nodeid in PROVIDER_NODES:
+                # Keep the exact IDs in the full collection. Only the protected
+                # environment can run these four, with its own required proof.
+                other.append(item)
+            elif module in self.msp_assigned:
                 self.msp_assigned[module].append(case_id)
                 other.append(item)
             elif module_shard(module) == self.index:
@@ -168,7 +193,8 @@ def verify(directory, checkout, tree, count, migration_tree, migration_count):
     inventories = {(shard["collected"], shard["collection_hash"]) for shard in evidence}
     expected_msp = evidence[0].get("msp_assigned", {}) if evidence else {}
     msp_ids = [item for ids in expected_msp.values() for item in ids]
-    combined = assigned + msp_ids
+    combined = assigned + msp_ids + [digest(node) for node in PROVIDER_NODES]
+    provider_passed = verify_provider(directory, checkout, tree)
     msp_path = directory / "msp-qualification-result" / "msp-qualification-result.json"
     msp_report = json.loads(msp_path.read_text()) if msp_path.is_file() else None
     msp_passed = verify_msp(msp_report, expected_msp, checkout, tree, migration_tree, migration_count)
@@ -184,10 +210,11 @@ def verify(directory, checkout, tree, count, migration_tree, migration_count):
                 and shard["executed"] == len(shard["assigned"]) and not shard["errors"]
                 and shard["skipped"] == 0 and shard["exit"] == 0 for shard in evidence)
     )
-    passed = inventory_passed and msp_passed
+    passed = inventory_passed and msp_passed and provider_passed
     print(json.dumps({
         "checkout": checkout, "tree": tree, "migration_tree": migration_tree,
         "migration_count": migration_count, "tests": len(combined),
+        "provider_assigned": len(PROVIDER_NODES), "provider_exact_passed": provider_passed,
         "general_assigned": len(assigned), "msp_assigned": len(msp_ids),
         "msp_exact_passed": msp_passed, "general_inventory_passed": inventory_passed,
         "missing_shards": sorted(set(range(count)) - {shard["index"] for shard in evidence}),

@@ -46,6 +46,12 @@ class FullInventoryTests(unittest.TestCase):
         }
         self.assigned = [[SHARD.digest(f"test:shard:{n}")] for n in range(SHARD.SHARD_COUNT)]
         all_ids = [i for ids in self.assigned + list(self.expected.values()) for i in ids]
+        all_ids.extend(map(SHARD.digest, SHARD.PROVIDER_NODES))
+        self.provider = dict(candidate=COMMIT, tree=TREE, sandbox_tests="PASS",
+                             required_variables=19, missing_variable_names=[], blockers=[],
+                             pytest_exit=0, blocked_outbound_attempts=0, exact_census=True,
+                             collected=4, skips=0, failures=0, passed=sorted(SHARD.SANDBOX["TESTS"]),
+                             m1_certified=False)
         self.shards = [{
             "checkout": COMMIT, "tree": TREE, "index": i, "total": SHARD.SHARD_COUNT,
             "collected": len(all_ids), "collection_hash": SHARD.digest("\n".join(sorted(all_ids))),
@@ -64,6 +70,10 @@ class FullInventoryTests(unittest.TestCase):
                 p = root / "msp-qualification-result/msp-qualification-result.json"
                 p.parent.mkdir()
                 p.write_text(json.dumps(self.msp))
+            if self.provider:
+                p = root / "m1-dedicated-provider-sandbox-proof/result.json"
+                p.parent.mkdir()
+                p.write_text(json.dumps(self.provider))
             stream = io.StringIO()
             with contextlib.redirect_stdout(stream):
                 rc = SHARD.verify(root, COMMIT, TREE, SHARD.SHARD_COUNT, MIGRATION, COUNT)
@@ -72,10 +82,19 @@ class FullInventoryTests(unittest.TestCase):
     def test_exact_union_passes_but_never_certifies_m1(self):
         rc, result = self.verify()
         self.assertEqual(rc, 0)
-        self.assertEqual(result["tests"], 15)
+        self.assertEqual(result["tests"], 19)
         self.assertEqual(result["msp_assigned"], 5)
         self.assertTrue(result["passed"])
         self.assertFalse(result["m1_certified"])
+
+    def test_requires_exact_same_build_provider_proof(self):
+        for k, v in dict(candidate=TREE, tree=COMMIT, sandbox_tests="NOT_RUN",
+                         blocked_outbound_attempts=1, pytest_exit=1, skips=1,
+                         passed=["wrong"] * 4, exact_census=False, failures=1).items():
+            with self.subTest(key=k), patch.dict(self.provider, {k: v}):
+                self.assertEqual(self.verify()[0], 1)
+        self.provider = None
+        self.assertEqual(self.verify()[0], 1)
 
     def test_missing_msp_or_shard_is_failure(self):
         self.assertEqual(self.verify(msp=False)[0], 1)
@@ -150,13 +169,14 @@ class FullInventoryTests(unittest.TestCase):
             plugin = SHARD.RegressionShard(SHARD.module_shard(ordinary), SHARD.SHARD_COUNT,
                                            Path(directory) / "progress.json")
             items = [SimpleNamespace(nodeid=f"{module}::test_real") for module in (msp, ordinary)]
+            items.extend(SimpleNamespace(nodeid=n) for n in SHARD.PROVIDER_NODES)
             discarded = []
             config = SimpleNamespace(hook=SimpleNamespace(pytest_deselected=lambda items: discarded.extend(items)))
             plugin.pytest_collection_modifyitems(config, items)
-            self.assertEqual(len(plugin.inventory), 2)
+            self.assertEqual(len(plugin.inventory), 6)
             self.assertEqual(plugin.msp_assigned[msp], self.expected[msp])
             self.assertEqual(plugin.selected, [SHARD.digest(f"{ordinary}::test_real")])
-            self.assertEqual(len(discarded), 1)
+            self.assertEqual(len(discarded), 5)
             item = items[0]
             plugin.pytest_runtest_logstart(item.nodeid, None)
             progress = json.loads(plugin.progress.read_text())
