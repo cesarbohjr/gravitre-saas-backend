@@ -152,3 +152,5 @@ NEXUS-LEARN-001 remains partial. The catalog specifies advisory bottleneck detec
 NEXUS-LEARN-001: the actionable bottleneck definition and cohort admission criteria are recorded. No eligible independently labeled run was found in the retained evidence searched; warning lead time and false-alert rate remain unmeasured. [Evaluation ledger](branch-consolidation-20261216/README.md#actionable-workflow-bottleneck-and-cohort-eligibility).
 
 NEXUS-LEARN-001: consent changed predictive evidence for two observed runs in the isolated duration-forecaster audit. Prospective accuracy and planning impact remain open. [Caller audit](branch-consolidation-20261216/README.md#workflow-duration-forecaster-caller-audit).
+
+NEXUS-LEARN-001: the success predictor supplied advisory classes and probabilities for observed synthetic runs only when consent was enabled. Prospective accuracy, calibration and downstream decision influence remain open. [Caller audit](branch-consolidation-20261216/README.md#workflow-success-predictor-caller-audit).

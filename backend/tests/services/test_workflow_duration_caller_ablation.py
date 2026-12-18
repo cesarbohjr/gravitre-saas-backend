@@ -4,22 +4,28 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.ml.feature_extraction import features_to_forecaster_train
-from app.ml.forecasting import WorkflowForecaster
+from app.ml.feature_extraction import features_to_forecaster_train, features_to_success_train
+from app.ml.forecasting import WorkflowForecaster, WorkflowSuccessPredictor
 from app.ml.intelligence_training import CATALOG_MODEL_NAMES
 from app.services.intelligence_router import IntelligenceRouter
 from app.services.predictive_operations_engine import PredictiveOperationsEngine
 
 
+@pytest.mark.parametrize("name", ["workflow_duration_forecaster", "workflow_success_predictor"])
 @pytest.mark.asyncio
-async def test_duration_consent_changes_router_evidence_for_observed_runs():
-    name = "workflow_duration_forecaster"
+async def test_consent_changes_router_evidence_for_observed_runs(name):
     org = "synthetic-duration-org"
     engine = PredictiveOperationsEngine()
     training = [{"step_count": n, "duration_ms": n * 100} for n in range(1, 41)]
-    features, durations = features_to_forecaster_train(training)
-    artifact = WorkflowForecaster(target="duration_ms", algorithm="gradient_boosting")
-    await artifact.train(features, durations)
+    if name == "workflow_success_predictor":
+        for row in training:
+            row["status"] = "completed" if row["step_count"] <= 20 else "failed"
+        features, targets = features_to_success_train(training)
+        artifact = WorkflowSuccessPredictor()
+    else:
+        features, targets = features_to_forecaster_train(training)
+        artifact = WorkflowForecaster(target="duration_ms", algorithm="gradient_boosting")
+    await artifact.train(features, targets)
     registry = AsyncMock()
     registry.list_models.return_value = [
         SimpleNamespace(name=CATALOG_MODEL_NAMES[name], id="fixture", deployed_version=1)
@@ -48,8 +54,14 @@ async def test_duration_consent_changes_router_evidence_for_observed_runs():
         card = enabled["predictions"][name]
         assert card["advisory_only"] and not card["used_fallback"]
         assert card["run_ids"] == ["short", "long"]
-        short, long = card["predictions"]
-        assert 0 < short < long
+        if name == "workflow_success_predictor":
+            assert card["predictions"] == ["success", "failure"]
+            for label, scores in zip(card["predictions"], card["probabilities"], strict=True):
+                assert scores[label] > 0.5
+                assert scores["success"] + scores["failure"] == pytest.approx(1)
+        else:
+            short, long = card["predictions"]
+            assert 0 < short < long
         collect.assert_called_once_with(engine.settings, org)
         registry.list_models.assert_awaited_once_with(org_id=org)
         registry.load_model_artifact.assert_awaited_once_with("fixture", 1)
