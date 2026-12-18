@@ -71,6 +71,8 @@ class ConsensusEngine:
             start = raw.find("{")
             end = raw.rfind("}")
             parsed = json.loads(raw[start : end + 1]) if start >= 0 and end > start else {}
+            if not isinstance(parsed, dict) or parsed.get("vote") not in ("support", "oppose", "revise"):
+                raise ValueError("Missing or invalid persona vote")
         except Exception as exc:  # noqa: BLE001
             # A persona that silently votes "revise" looks like deliberation.
             # Say why, so a dead model call cannot masquerade as consensus.
@@ -154,6 +156,7 @@ class ConsensusEngine:
                     "metadata": {
                         "risk_analysis": payload.get("risk_analysis"),
                         "source": "consensus_engine",
+                        "independent_review_available": payload.get("independent_review_available") is True,
                         "personas": payload.get("personas") or [],
                         "advisory_only": True,
                     },
@@ -181,17 +184,21 @@ class ConsensusEngine:
             context,
             personas,
         )
+        verified = council.get("independent_review_available") is True and all(
+            stance.get("confidence_source") == CONFIDENCE_SOURCE_MODEL for stance in stances
+        )
         consensus_text = str(council.get("consensus_recommendation") or recommendation)
         result = {
-            "consensus_recommendation": consensus_text,
-            "confidence": aggregated.get("confidence", council.get("confidence")),
-            "vote_breakdown": aggregated.get("vote_breakdown") or {},
-            "minority_opinions": aggregated.get("minority_opinions") or council.get("minority_opinions") or [],
+            "independent_review_available": verified,
+            "consensus_recommendation": consensus_text if verified else recommendation,
+            "confidence": aggregated.get("confidence") if verified else None,
+            "vote_breakdown": (aggregated.get("vote_breakdown") or {}) if verified else {},
+            "minority_opinions": (aggregated.get("minority_opinions") or council.get("minority_opinions") or []) if verified else [],
             "risk_analysis": (
                 "High-stakes recommendation reviewed by multiple advisory personas. "
-                "Approval still required before any action."
+                "Approval still required before any action." if verified else "Independent review unavailable."
             ),
-            "consensus_explanation": str(council.get("consensus_explanation") or ""),
+            "consensus_explanation": str(council.get("consensus_explanation") or "") if verified else "",
             "advisory_only": True,
             "approval_required": True,
             "scope_note": SCOPE_NOTE,

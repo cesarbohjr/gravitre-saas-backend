@@ -409,11 +409,12 @@ class IntelligenceRouter:
                         {"request": request, "classification": classification},
                         list(HIGH_STAKES_DEBATE_PERSONAS),
                     )
-                result["answer"] = str(debate.get("consensus_recommendation") or primary_answer)
-                result["consensus_used"] = True
-                result["consensus_mode"] = "high_stakes_debate"
-                result["vote_breakdown"] = debate.get("vote_breakdown")
-                result["minority_opinions"] = debate.get("minority_opinions")
+                result["consensus_used"] = debate.get("independent_review_available") is True
+                if result["consensus_used"]:
+                    result["answer"] = str(debate.get("consensus_recommendation") or primary_answer)
+                    result["consensus_mode"] = "high_stakes_debate"
+                    result["vote_breakdown"] = debate.get("vote_breakdown")
+                    result["minority_opinions"] = debate.get("minority_opinions")
             else:
                 with route_stage('consensus_refine'):
                     refined = await self._consensus.refine_if_warranted(

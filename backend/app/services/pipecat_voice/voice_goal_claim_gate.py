@@ -43,12 +43,20 @@ _INDEPENDENT_CLAUSE = re.compile(
 def is_unsupported_goal_claim(sentence: str) -> bool:
     """True for a sentence that affirms a Goal was met, credited or is on track."""
     text = " ".join(str(sentence or "").lower().replace("’", "'").split())
+    if ";" in text:
+        return any(is_unsupported_goal_claim(part) for part in text.split(";"))
     if not text or "?" in text or not re.search(_NOUN, text):
         return False
     if re.search(_NEGATED, text):
         if re.match(r"(?:if|whether|once|until|unless)\b", text):
             return False
-        clauses = _INDEPENDENT_CLAUSE.split(text)
+        # A contrast can introduce a new predicate with the same subject.
+        contrast = re.split(r"\s+but\s+", text)
+        if len(contrast) > 1:
+            return any(is_unsupported_goal_claim(part) for part in contrast)
+        # Coordinated complements of an uncertain report share its qualifier.
+        prefix = re.split(r"\bwhether\b", text, maxsplit=1)[0]
+        clauses = _INDEPENDENT_CLAUSE.split(prefix)
         return len(clauses) > 1 and any(is_unsupported_goal_claim(clause) for clause in clauses)
     if re.search(_ON_TRACK, text):
         return True

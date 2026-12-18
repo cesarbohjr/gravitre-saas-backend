@@ -78,6 +78,9 @@ def test_settings_default_off() -> None:
 
 @pytest.mark.parametrize("claim", [
     "It isn't close, you hit your SLA goal.",
+    "You hit your goal, and I don’t know whether Sam did.",
+    "You didn't miss your deadline, but hit your SLA goal.",
+    "If you didn't meet the deadline, we'll investigate; you hit your SLA goal.",
     "You haven't met quota, but we reached our target.",
     "Your team beat its target, but I didn't expect it.",
 ])
@@ -95,6 +98,7 @@ def test_other_clause_negation_does_not_release_goal_claim(claim: str) -> None:
 @pytest.mark.parametrize("text", [
     "You haven't met quota, but you might reach your target.",
     "You didn't say you hit your target.",
+    "I can't confirm whether we finished on time and you hit your SLA goal.",
     "If it's late, you hit your target only with an extension.",
 ])
 def test_qualified_goal_language_is_preserved(text: str) -> None:

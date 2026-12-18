@@ -1408,3 +1408,9 @@ No hosted backend regression has completed on any commit that contains these fiv
 Added: `backend/tests/lint/test_python_sources_compile.py` (3 tests). Every Python file under `backend/app`, `backend/scripts` and `scripts` must parse; the three files already broken (CH-06) are listed and the list may only shrink. `tests/lint` 223 passed; adding one unparseable file under `backend/app` fails it. CH-06 is updated: the three scripts are not repaired (one is a retention purge, two call deployed services).
 
 Status: M1 NOT CERTIFIED. Gate 4 NOT MET.
+
+### Voice mixed-clause independent review and CH-72
+
+On `b8ea9e5e3fd630dfaefca7590dd413e1fb6a3c9a` (tree `427e1f10b5c9ebeff7ab0b611414a6de8e3d58b9`), an independent integration reviewer reproduced two unsupported Goal claims passing and one qualified statement being dropped. Re-review caught a fourth case involving uncertainty in a later clause. Final classifier blob `72ec6bacd28f9cedcea5ea37fbbee19a13e14d76` passed independent review across 327 split positions, with agreement across streamed text, scrubbed history and stored summaries. This is a delegated independent engineering review. Standing Core owner: please review the four scope corrections against the final classifier. No receipt from that owner yet. Default off; physical Voice and M1 remain open.
+
+CH-72: high-stakes debate now preserves the primary answer and suppresses unverified votes, confidence and consensus attribution when either review source lacks provenance. Four synthetic cases check the returned and persistence payloads. Initial broader consensus run hit three runner setup errors from missing socksio; reran with retained Voice dependencies. Combined Voice and consensus selection: 132 passed, 25 deselected, two warnings. Exact paths are in this commit. Remaining: full high-stakes router replay and owner review. No hosted or live-provider evidence.

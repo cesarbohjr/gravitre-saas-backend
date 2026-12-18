@@ -34,3 +34,29 @@ async def test_only_completed_model_reviews_can_refine_the_primary_response(monk
         assert result['response']=='Primary result'
         assert persisted['confidence'] is None
         assert persisted['consensus_explanation']==''
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("council,source,verified", [
+    (True, CONFIDENCE_SOURCE_MODEL, True),
+    (False, CONFIDENCE_SOURCE_MODEL, False),
+    (None, CONFIDENCE_SOURCE_MODEL, False),
+    (True, "heuristic", False),
+])
+async def test_high_stakes_debate_requires_both_reviews(council, source, verified):
+    from app.operators.consensus_engine import ConsensusEngine
+
+    engine = object.__new__(ConsensusEngine)
+    engine._get_agent_stance = AsyncMock(return_value={
+        "persona": "validator", "vote": "support", "confidence_source": source,
+    })
+    engine._chat_consensus = SimpleNamespace(deliberate=AsyncMock(return_value={
+        "independent_review_available": council, "consensus_recommendation": "Revised",
+    }))
+    engine._persist_deliberation = AsyncMock()
+    result = await engine.deliberate("org", "Original", {}, ["validator"])
+    assert result["independent_review_available"] is verified
+    assert result["consensus_recommendation"] == ("Revised" if verified else "Original")
+    assert bool(result["vote_breakdown"]) is verified
+    assert (result["confidence"] is not None) is verified
+    engine._persist_deliberation.assert_awaited_once_with("org", result)
