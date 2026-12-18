@@ -32,25 +32,45 @@ PROMPT = ("Please rewrite this welcome note in a warmer tone, keeping the same m
 
 
 INPUT_ONSET_STAGE = 'input.audio_onset'
-# A server arrival later than this after the client began sending is not taken
-# as the interrupting audio's arrival; the client-start reference then applies.
-MAX_ACCEPTED_INGRESS_MS = 250
+# Same loudness rule as the runtime's stamp (voice_latency_observer.INPUT_ONSET_PEAK).
+INPUT_ONSET_PEAK = 1000
+# Only transport delay is credited. Offline WebRTC inbound delay measured
+# 51-62 ms; a stamp later than this after the clip's first loud sample was due
+# is not the interrupting audio's arrival, and the client-start reference applies.
+MAX_ACCEPTED_INGRESS_MS = 100
 
 
-def interruption_ingress_ms(capture):
-    """Delay from the client starting the interrupting audio to its arrival at the server.
+def first_loud_offset_ms(cancel_pcm):
+    """Where the sent clip (16 kHz mono 16-bit) first gets loud, in ms; None if it never does."""
+    import array
+    samples = array.array('h')
+    samples.frombytes(bytes(cancel_pcm[:len(cancel_pcm) - (len(cancel_pcm) % 2)]))
+    for index, value in enumerate(samples):
+        if abs(value) >= INPUT_ONSET_PEAK:
+            return index / 16
+    return None
 
-    The first input-onset stage the runtime stamped at or after the client's
-    start. None when no such stage was observed or it falls outside
-    MAX_ACCEPTED_INGRESS_MS.
+
+def interruption_ingress_ms(capture, cancel_pcm=None):
+    """Transport delay of the interrupting audio: client send to arrival at the server.
+
+    The runtime stamps the first loud input frame. The clip's own first loud
+    sample says when that frame was sent, so leading silence or a quiet start
+    in the clip is never credited as delay. None when no usable stamp exists:
+    none at or after the expected moment, or one more than
+    MAX_ACCEPTED_INGRESS_MS after it. Without the clip (control-only case)
+    nothing can be checked and None is returned.
     """
-    if capture.interrupt_at is None or capture.started is None:
+    if capture.interrupt_at is None or capture.started is None or cancel_pcm is None:
         return None
-    start_ms = (capture.interrupt_at - capture.started) * 1000
+    offset = first_loud_offset_ms(cancel_pcm)
+    if offset is None:
+        return None
+    expected_ms = (capture.interrupt_at - capture.started) * 1000 + offset
     for entry in capture.interruption_timeline:
         if entry.get('stage') != INPUT_ONSET_STAGE:
             continue
-        delay = entry.get('from_input_start_ms', 0) - start_ms
+        delay = entry.get('from_input_start_ms', 0) - expected_ms
         if delay < -0.01:
             continue
         return round(max(0, delay), 2) if delay <= MAX_ACCEPTED_INGRESS_MS else None
@@ -79,10 +99,10 @@ def interruption_cutoff_observations(capture, cancel_pcm=None):
     # the interrupting audio reached the server, not from when the client began
     # sending it. The limit is unchanged. The receiver cutoff above still runs
     # from the client's start: that is what the customer hears.
-    ingress = interruption_ingress_ms(capture)
+    ingress = interruption_ingress_ms(capture, cancel_pcm)
     result['interruption_ingress_ms'] = ingress
     if ingress is None:
-        # No server arrival observed (or one outside the accepted bound): the
+        # No usable server arrival (none, too late, or no clip to check it against): the
         # stricter client-start reference applies.
         result['work_cancel_reference'] = 'interruption_input_start'
     else:

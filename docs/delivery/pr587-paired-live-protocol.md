@@ -52,8 +52,11 @@ The original work token must also be independently observed cancelled within
 when the interrupting audio reached the server (`input.audio_onset`, stamped by
 the runtime for the acceptance sink), not from cancel-speech start; the 500 ms
 limit itself is unchanged. The delay before arrival is reported as
-`interruption_ingress_ms`. When no arrival is observed, or it is more than
-250 ms after cancel-speech start, the start-relative reference applies. The
+`interruption_ingress_ms`. Only transport delay is credited: the arrival is
+compared with the offset of the sent clip's first loud sample, so silence or a
+quiet start in the clip is not counted. When no arrival is observed, or it is
+more than 100 ms after that expected moment, the start-relative reference
+applies, so a cancel later than 600 ms after cancel-speech start never passes. The
 receiver cutoff keeps its start-relative limit: it is what the customer hears.
 Results graded before this date used the start-relative reference and are not
 regraded. Recording-end timing is diagnostic only. The
