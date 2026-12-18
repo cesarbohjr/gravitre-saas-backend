@@ -86,3 +86,103 @@ def test_link_ga4_property_sets_connected_status():
     assert updates[0]["status"] == "connected"
     assert updates[0]["config"]["property_id"] == "545453247"
     assert updates[0]["config"]["health"]["authStatus"] == "connected"
+
+
+class _Connectors:
+    """One connector row; records each update so the test can read what the callback stored."""
+
+    def __init__(self):
+        self.config: dict = {}
+        self.updates: list[dict] = []
+        self._update: dict | None = None
+
+    def table(self, _name):
+        return self
+
+    def select(self, *_a, **_k):
+        self._update = None
+        return self
+
+    def update(self, payload):
+        self._update = payload
+        return self
+
+    def eq(self, *_a, **_k):
+        return self
+
+    def limit(self, *_a, **_k):
+        return self
+
+    def execute(self):
+        if self._update is not None:
+            self.updates.append(self._update)
+            self.config = dict(self._update.get("config") or self.config)
+            self._update = None
+        return SimpleNamespace(data=[{"config": dict(self.config)}])
+
+
+def _callback(monkeypatch, properties):
+    """Run the sign-in callback with the token endpoint and Google's property list stubbed."""
+    from app.connectors import google_analytics_oauth as ga
+    from app.connectors import google_oauth_tokens
+
+    exchanged: list[dict] = []
+    stored: list[dict] = []
+
+    def token_request(*, client_id, client_secret, body):
+        exchanged.append({"client_id": client_id, "client_secret": client_secret, **body})
+        return {"access_token": "access-1", "refresh_token": "refresh-1", "expires_in": 3600}
+
+    monkeypatch.setattr(google_oauth_tokens, "token_request", token_request)
+    monkeypatch.setattr(ga, "store_oauth_tokens", lambda _c, org, connector, tokens, _s: stored.append(
+        {"org": org, "connector": connector, "tokens": tokens}))
+    monkeypatch.setattr(ga, "mark_connector_oauth_success", lambda *_a, **_k: None)
+    monkeypatch.setattr(ga, "list_ga4_properties", lambda access: properties if access == "access-1" else [])
+    monkeypatch.setattr(ga, "_ensure_marketing_workflow_after_ga4_connect", lambda *_a, **_k: None)
+    client = _Connectors()
+    settings = SimpleNamespace(google_analytics_client_id="cid", google_analytics_client_secret="sec",
+                               api_public_url="https://api.example.com", public_app_url="")
+    linked = ga.complete_google_analytics_oauth_connection(
+        client, "org-1", "conn-1", "auth-code", settings, environment_name="production")
+    return linked, exchanged, stored, client
+
+
+def test_sign_in_callback_exchanges_the_code_and_links_the_only_property(monkeypatch):
+    linked, exchanged, stored, client = _callback(monkeypatch, [
+        {"property_id": "123", "display_name": "Site", "property_resource": "properties/123",
+         "property_type": "PROPERTY_TYPE_ORDINARY"}])
+
+    assert exchanged == [{"client_id": "cid", "client_secret": "sec", "grant_type": "authorization_code",
+                          "code": "auth-code",
+                          "redirect_uri": "https://api.example.com/api/connectors/oauth/google/callback"}]
+    assert stored == [{"org": "org-1", "connector": "conn-1",
+                       "tokens": {"access_token": "access-1", "refresh_token": "refresh-1", "expires_in": 3600}}]
+    assert linked is True
+    assert client.config["oauth_provider"] == "google_analytics"
+    assert client.config["property_id"] == "123"
+    assert client.updates[-1]["status"] == "connected"
+
+
+def test_sign_in_callback_with_several_properties_stores_tokens_and_links_none(monkeypatch):
+    linked, exchanged, stored, client = _callback(monkeypatch, [
+        {"property_id": "123", "property_type": "PROPERTY_TYPE_ORDINARY"},
+        {"property_id": "456", "property_type": "PROPERTY_TYPE_ORDINARY"}])
+
+    assert len(exchanged) == 1 and len(stored) == 1
+    assert linked is False
+    assert "property_id" not in client.config
+    assert all("status" not in update for update in client.updates)
+
+
+def test_sign_in_callback_without_oauth_credentials_is_refused_before_any_exchange(monkeypatch):
+    import pytest
+
+    from app.connectors import google_analytics_oauth as ga
+    from app.connectors import google_oauth_tokens
+
+    monkeypatch.setattr(google_oauth_tokens, "token_request",
+                        lambda **_k: pytest.fail("no exchange without credentials"))
+    monkeypatch.setattr(ga, "google_analytics_credentials", lambda *_a, **_k: ("", ""))
+    with pytest.raises(ValueError, match="not configured"):
+        ga.complete_google_analytics_oauth_connection(
+            _Connectors(), "org-1", "conn-1", "auth-code", SimpleNamespace(), environment_name="production")

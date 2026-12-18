@@ -225,7 +225,7 @@ def complete_google_analytics_oauth_connection(
     if not client_id or not client_secret:
         raise ValueError("Google Analytics OAuth is not configured")
 
-    tokens = exchange_google_analytics_code(
+    tokens = exchange_google_code(
         code,
         client_id=client_id,
         client_secret=client_secret,

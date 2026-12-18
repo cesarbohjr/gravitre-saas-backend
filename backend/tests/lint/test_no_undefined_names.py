@@ -19,8 +19,6 @@ APP = Path(__file__).resolve().parents[2] / "app"
 KNOWN = {
     # Annotation-only name under postponed annotations; nothing reads it at runtime.
     "services/connector_parameter_inference.py": {"ConnectorActionPlan"},
-    # Real runtime defect: the callback helper is called but defined and imported nowhere.
-    "connectors/google_analytics_oauth.py": {"exchange_google_analytics_code"},
 }
 
 
