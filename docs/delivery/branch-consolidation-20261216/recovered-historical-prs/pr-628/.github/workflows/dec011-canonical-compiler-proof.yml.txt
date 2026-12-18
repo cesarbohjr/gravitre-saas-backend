@@ -1,0 +1,123 @@
+name: DEC-011 isolated canonical compiler proof
+on:
+  pull_request:
+    branches: [feat/master-qa-tranche27-orchestration]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  compile:
+    if: ${{ github.head_ref == 'experiment/dec011-canonical-compiler-proof-20261202' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check PyYAML==6.0.3 pytest
+      - name: Register retained source contracts and generate canonical QA03
+        run: |
+          python - <<'PY'
+          import json, pathlib, runpy
+          root = pathlib.Path('.')
+          compiler = runpy.run_path('scripts/build-canonical-workflows.py')
+          contracts = root / 'docs/delivery/master-qa-workflow-source-contracts.json'
+          data = json.loads(contracts.read_text())
+          names = ('dec011-event-wakeup-acceptance', 'dec011-real-postgres-wakeup')
+          assert len(data) == 94 and not any(n in data for n in names)
+          for name in names:
+              source = root / '.github/workflows' / (name + '.yml')
+              data[name] = compiler['load'](source)
+          contracts.write_text(json.dumps(data, indent=2) + '\n')
+          owner = root / 'scripts/audit-workflow-migration.py'
+          old = 'pr605-gate26-postgres-outbox\','
+          new = 'pr605-gate26-postgres-outbox dec011-event-wakeup-acceptance dec011-real-postgres-wakeup\','
+          body = owner.read_text()
+          assert body.count(old) == 1
+          owner.write_text(body.replace(old, new))
+          for name in names:
+              (root / '.github/workflows' / (name + '.yml')).unlink()
+          (root / '.github/workflows/dec011-canonical-compiler-proof.yml').unlink()
+          assert len(list((root / '.github/workflows').glob('*.y*ml'))) == 12
+          report = compiler['generate'](root.resolve())
+          assert (report['source_count'], report['source_job_count'], report['candidate_count'], report['automatic_source_event_contract_count']) == (96,125,12,99)
+          candidate = root / '.github/workflow-candidates/qa-03-data-recovery.yml'
+          installed = root / '.github/workflows/qa-03-data-recovery.yml'
+          installed.write_text(installed.read_text().splitlines(keepends=True)[0] + candidate.read_text().split('\n',1)[1])
+          # Verify all generated lanes, not just the affected lane.
+          compiler['generate'](root.resolve(), check=True)
+          print('DEC011_CANONICAL_COMPILER_CHECK=PASS 96 sources 125 jobs 12 lanes 99 event contracts')
+          PY
+      - name: Existing compiler and routing regressions
+        run: |
+          python scripts/build-canonical-workflows.py --root . --check
+          python -m unittest discover -s scripts/tests -p 'test_*workflow*.py'
+          python -m pytest -q --confcutdir=backend/tests/master_qa backend/tests/master_qa/test_master_qa_workflow_consolidation.py backend/tests/master_qa/test_p27_hubspot_tool_dispatch.py tests/test_manual_acceptance_workflows.py
+      - name: Verify exact generated source jobs and emit bounded generation evidence
+        run: |
+          python - <<'PY'
+          import json, pathlib, runpy, hashlib
+          root = pathlib.Path('.')
+          compiler = runpy.run_path('scripts/build-canonical-workflows.py')
+          router = runpy.run_path('scripts/route-workflow-event.py')
+          contracts = json.loads((root/'docs/delivery/master-qa-workflow-source-contracts.json').read_text())
+          report = json.loads((root/'docs/delivery/master-qa-workflow-replacement-parity.json').read_text())
+          names = ('dec011-event-wakeup-acceptance','dec011-real-postgres-wakeup')
+          lane = compiler['load'](root/'.github/workflows/qa-03-data-recovery.yml')
+          for name in names:
+              source = contracts[name]
+              record = next(r for r in report['sources'] if r['source'].endswith('/'+name+'.yml'))
+              assert record['lane'] == '03-data-recovery'
+              original = next(iter(source['jobs'].values()))
+              job = lane['jobs'][next(iter(record['jobs'].values()))]
+              assert original['steps'] == job['steps']
+              assert original.get('services') == job.get('services')
+              assert original.get('env') == job.get('env')
+              assert job['permissions'] == {'contents':'read'}
+              assert compiler['expression'](original['if']) in job['if']
+              assert next(iter(record['jobs'].values())) in lane['jobs']['source_outcomes']['needs']
+          for base in ('main','feat/master-qa-tranche27-orchestration'):
+              event = {'repository':{'full_name':'cesarbohjr/gravitre-saas-backend'},'action':'synchronize','pull_request':{'base':{'ref':base}}}
+              selected = router['select'](report['sources'],'03-data-recovery','pull_request',event,paths=[])['selected']
+              assert set(names) <= set(selected)
+          event['pull_request']['base']['ref'] = 'unrelated'
+          assert not set(names) & set(router['select'](report['sources'],'03-data-recovery','pull_request',event,paths=[])['selected'])
+          print('DEC011_CANONICAL_ROUTING_AND_JOB_PARITY=PASS')
+          # Export exact compiler outputs; never reconstruct files from masked logs.
+          import shutil
+          export = root / 'dec011-compiler-export'
+          export.mkdir()
+          files = [
+              '.github/workflow-candidates/qa-03-data-recovery.yml',
+              '.github/workflows/qa-03-data-recovery.yml',
+              'docs/delivery/master-qa-workflow-source-contracts.json',
+              'docs/delivery/master-qa-workflow-replacement-parity.json',
+              'scripts/audit-workflow-migration.py',
+              'scripts/tests/test_canonical_workflows.py',
+              'scripts/tests/test_workflow_event_router.py',
+          ]
+          manifest = {'schema_version':1,'proof_sha':'','core_baseline':'33b78a0aa6c4890fc00a2ac5993605157e529ccf','files':{},'remove':['.github/workflows/'+n+'.yml' for n in names]}
+          import os
+          manifest['proof_sha'] = os.environ['GITHUB_HEAD_REF'] and os.environ['PROOF_SHA']
+          for file in files:
+              dst = export / file
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(root/file,dst)
+              manifest['files'][file] = {'sha256':hashlib.sha256(dst.read_bytes()).hexdigest(),'bytes':dst.stat().st_size}
+          (export/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+          print('DEC011_CHECKSUMMED_EXPORT=PASS',len(files))
+          PY
+        env:
+          PROOF_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Upload checksummed compiler export
+        uses: actions/upload-artifact@v4
+        with:
+          name: dec011-canonical-compiler-export
+          path: dec011-compiler-export/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

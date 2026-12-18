@@ -1,0 +1,114 @@
+# Experimental lane only; not a canonical certification or deployment workflow.
+name: DEC-011 experimental scheduler acceptance
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    branches: [feat/master-qa-tranche27-orchestration]
+permissions:
+  contents: read
+concurrency:
+  group: dec011-experiment-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
+jobs:
+  matched-scheduler:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/dec011-scheduler-resource-acceptance' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      APP_ENV: dev
+      GRAVITRE_REQUIRE_PG: '1'
+      GRAVITRE_REQUIRE_REDIS: '1'
+      REDIS_URL: redis://127.0.0.1:16379/15
+      SUPABASE_URL: https://test.supabase.co
+      SUPABASE_ANON_KEY: anon-test
+      SUPABASE_SERVICE_ROLE_KEY: service-role-test
+      SUPABASE_JWT_SECRET: jwt-secret-test
+      OPENAI_API_KEY: sk-test-openai
+      EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.EXPECTED_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - name: Verify exact source and install disposable infrastructure
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          sudo apt-get update -y -q
+          sudo apt-get install -y -q postgresql postgresql-client redis-server
+          PGVER="$(ls /usr/lib/postgresql | sort -V | tail -1)"
+          echo "GRAVITRE_PG_BIN=/usr/lib/postgresql/${PGVER}/bin" >> "$GITHUB_ENV"
+          python -m pip install -r requirements-dev.txt
+          redis-server --bind 127.0.0.1 --port 16379 --save '' --appendonly no --daemonize yes
+          redis-cli -p 16379 ping | grep -qx PONG
+      - name: Verify targeted Redis filter regression
+        run: python -m pytest -q tests/services/test_dec011_reconciliation_filter.py
+      - name: Execute mandatory real scheduler and matched resource experiment
+        run: |
+          set -euo pipefail
+          mkdir -p ../autonomous-write-evidence
+          python -m pytest -q --no-header 'tests/workers/test_workflow_queue_redis_integration.py::test_dec011_physical_payload_retention_diagnostic[durable_cleanup]' --junitxml=../autonomous-write-evidence/experimental-junit.xml
+      - name: Validate mandatory exact-head evidence
+        run: |
+          python - <<'PY'
+          import hashlib, json, math, os, pathlib, statistics, xml.etree.ElementTree as ET
+          root = pathlib.Path("../autonomous-write-evidence")
+          files = ["experimental-junit.xml", "dec011-scheduler-concurrency.json",
+                   "dec011-scheduler-matched-overhead.json", "dec011-cache-erasure.json"]
+          suite = ET.parse(root / files[0]).getroot()
+          if suite.tag != "testsuite":
+              suite = suite.find("testsuite")
+          assert int(suite.attrib["tests"]) == 1
+          assert all(int(suite.attrib.get(k, 0)) == 0 for k in ("failures","errors","skipped"))
+          report = json.loads((root / files[2]).read_text())
+          assert report["phase_seconds"] == 34 and len(report["pairs"]) == 2
+          assert [p["order"] for p in report["pairs"]] == [[False,True],[True,False]]
+          count = 0
+          for pair in report["pairs"]:
+              assert len(pair["phases"]) == 2
+              for enabled, phase in zip(pair["order"], pair["phases"]):
+                  assert phase["scheduler_enabled"] is enabled
+                  assert phase["control_keys"] == 10000 and phase["traffic_count"] == 680
+                  records = phase["records"]
+                  assert len(records) == 680
+                  count += len(records)
+                  assert all(math.isfinite(r[k]) and r[k] >= 0 for r in records for k in ("latency_ms","schedule_lag_ms"))
+                  raw = sorted(r["latency_ms"] for r in records)
+                  assert math.isclose(statistics.median(raw), phase["p50_ms"])
+                  assert math.isclose(raw[645], phase["p95_ms"])
+                  assert phase["elapsed_seconds"] >= 34
+                  for k, v in phase["resource_deltas"].items():
+                      assert math.isfinite(v) and v >= 0
+                      assert math.isclose(v, phase["resource_after"][k]-phase["resource_before"][k], abs_tol=1e-9)
+                  rows = phase["scheduler_records"]
+                  assert len(rows) == (2 if enabled else 0)
+                  for replica in rows:
+                      assert not any("error" in r for r in replica)
+                      assert {"indexed","reconciliation"} <= {r["kind"] for r in replica}
+          assert count == 2720
+          fault = json.loads((root / files[1]).read_text())
+          assert len(set(fault["replica_pids"])) == 2
+          assert fault["late_write_count"] == 20 and fault["unaffected_tenant_preserved"]
+          assert fault["index_eviction_injected"]
+          manifest = {"head_sha": os.environ["EXPECTED_SHA"], "run_id": os.environ["GITHUB_RUN_ID"],
+                      "scope": "isolated experiment; not master plan certification",
+                      "traffic_records": count, "passed": True,
+                      "files": {name: hashlib.sha256((root/name).read_bytes()).hexdigest() for name in files}}
+          (root/"experimental-manifest.json").write_text(json.dumps(manifest, indent=2)+"\n")
+          PY
+      - name: Upload experimental evidence (including failures)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dec011-experimental-${{ env.EXPECTED_SHA }}
+          path: autonomous-write-evidence/
+          if-no-files-found: error
+          retention-days: 30
