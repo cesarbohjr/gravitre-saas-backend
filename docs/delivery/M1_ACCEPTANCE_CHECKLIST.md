@@ -202,3 +202,5 @@ NEXUS-LEARN-001: newly published registry artifact URLs bind the model, version 
 NEXUS-LEARN-001: verified local ranker weights can be reused after a fresh consent and deployment lookup. The signed loopback probe observed one artifact transfer per 106 approved requests and zero after revocation. [Engineering evidence](branch-consolidation-20261216/README.md#verified-local-ranker-weight-reuse).
 
 CH-63: terminal workflow redelivery verified in disposable PostgreSQL and the shared canvas write gate aligned at `02e33d5d`. Three targeted suites passed (39 tests). Other CH-63 items and M1 remain open. [Engineering evidence](branch-consolidation-20261216/README.md#ch-63-terminal-workflow-redelivery-and-canvas-write-authority).
+
+CH-63: canonical Play routing metadata is filtered from inherited Canvas write arguments. Approved static dispatch and cancellation verified on the disposable joined path; successful source-only dispatch remains unverified. [Engineering ledger](branch-consolidation-20261216/README.md#ch-63-inherited-play-metadata-at-canvas-invoke).
