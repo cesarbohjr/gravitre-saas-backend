@@ -59,6 +59,26 @@ def _sentence_end(text: str) -> int:
     return -1
 
 
+def without_goal_claims(text: str) -> str:
+    """``text`` without any sentence that affirms a Goal was met, credited or on track.
+
+    For text the gate never streamed: the brain's own completion summary, which
+    is stored and handed to later turns as context. Text with no such sentence
+    is returned unchanged.
+    """
+    rest = str(text or "")
+    kept: list[str] = []
+    dropped = False
+    while rest:
+        end = _sentence_end(rest)
+        sentence, rest = (rest, "") if end < 0 else (rest[:end], rest[end:])
+        if is_unsupported_goal_claim(sentence):
+            dropped = True
+        else:
+            kept.append(sentence)
+    return " ".join("".join(kept).split()) if dropped else str(text or "")
+
+
 class GoalClaimGate:
     """Release answer text a sentence at a time, without unsupported Goal claims."""
 

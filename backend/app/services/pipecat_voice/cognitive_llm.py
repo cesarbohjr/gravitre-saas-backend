@@ -11,6 +11,7 @@ import contextlib
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from pipecat.frames.frames import (
@@ -95,7 +96,7 @@ from app.services.pipecat_voice.voice_silence_guard import (
     with_ack_deadline,
     with_silence_ticks,
 )
-from app.services.pipecat_voice.voice_goal_claim_gate import GoalClaimGate
+from app.services.pipecat_voice.voice_goal_claim_gate import GoalClaimGate, without_goal_claims
 from app.services.pipecat_voice.voice_goal_readback import is_goal_progress_tool, render_goal_progress
 from app.services.pipecat_voice.voice_tool_narration import (
     narrate_tool_completed,
@@ -2255,13 +2256,23 @@ class GravitreCognitiveLLMService(LLMService):
                     self._conversation_id = persisted_id
                     from app.services.shared_turn_preparation import persist_turn_summary
 
+                    summary_event = complete_event
+                    if claim_gate is not None and getattr(complete_event, "summary", None):
+                        # The gate only sees streamed answer text. The brain's
+                        # own summary is stored and recalled as later context,
+                        # so a Goal claim in it is withheld the same way; a
+                        # summary that was nothing else is not stored.
+                        summary_event = SimpleNamespace(
+                            summary_updated=getattr(complete_event, "summary_updated", False),
+                            summary=without_goal_claims(str(complete_event.summary)),
+                        )
                     await asyncio.to_thread(
                         persist_turn_summary,
                         self._app_settings,
                         conversation_id=persisted_id,
                         org_id=self._org_id,
                         user_id=self._user_id,
-                        complete=complete_event,
+                        complete=summary_event,
                     )
                     if self._interrupt_reporter is not None:
                         self._interrupt_reporter.mark_turn_persisted(

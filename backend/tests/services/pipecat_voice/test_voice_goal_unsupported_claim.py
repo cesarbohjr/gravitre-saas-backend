@@ -141,8 +141,12 @@ ASIDE_TEXT = "It means I'm still pulling the numbers for that goal."
 class _ClaimAside(_AsideHarness):
     """Main turn: unsupported opening, Goal read starts, the aside is asked, then the read returns."""
 
-    def __init__(self, state: str, opening: str, *, answer_first: bool, gate: bool = False) -> None:
+    def __init__(
+        self, state: str, opening: str, *, answer_first: bool, gate: bool = False, summary: str | None = None
+    ) -> None:
         super().__init__()
+        # The brain's rolling summary for the main turn (AssistantStreamComplete.summary).
+        self.summary = summary
         self.settings.voice_answer_first_v1 = answer_first
         self.settings.voice_goal_claim_gate_v1 = gate
         # The Goal read is scoped to tb.CONV; the renderer refuses a read bound to
@@ -181,7 +185,7 @@ class _ClaimAside(_AsideHarness):
         yield tb._output("g1", ff._read(self.state))
         yield ff._delta(CLOSING)
         yield AssistantStreamComplete(full_content=self.opening + CLOSING, tool_results=[], react_result=None,
-                                      model="t")
+                                      model="t", summary=self.summary, summary_updated=self.summary is not None)
 
     def transcript(self) -> str:
         return " ".join(m["delta"].strip() for m in self.messages("assistant_text") if m["delta"].strip())
@@ -388,3 +392,80 @@ def test_default_flags_the_governed_read_keeps_its_progress_label(state: str) ->
     governed = [m for m in texts if ff.GOVERNED[state] in str(m.get("delta") or "")]
     assert governed, texts
     assert {m.get("kind") for m in governed} == {"progress"}, governed
+
+
+# --- the brain's own completion summary (7661027088) -------------------------------
+#
+# Captured: the real persist_turn_summary -> persist_conversation_summary write
+# into a fake conversations table, and the real recall path a later socket runs
+# (_load_durable_conversation_context -> load_conversation_summary).
+# Inferred from source, not captured: a later turn hands that loaded summary to
+# the brain as ``history_summary`` (cognitive_llm.py, execute_task_streaming calls).
+
+CLAIM_SUMMARY = "The user asked about their SLA goal and I told them they hit their SLA goal."
+NEUTRAL_SUMMARY = "The user asked about their SLA goal and I read back its verified progress."
+
+
+def _with_summary(summary: str, *, state: str = "pending", cut: bool = False, gate: bool = True):
+    from unittest.mock import patch
+
+    from app.services.pipecat_voice.cognitive_llm import GravitreCognitiveLLMService
+    from tests.services.pipecat_voice.test_interrupt_intents import CONV, ORG, USER
+    from tests.support.fake_supabase import FakeSupabase
+
+    db = FakeSupabase()
+    db.seed_conversation(org_id=ORG, user_id=USER, conversation_id=CONV)
+    with patch("app.workflows.repository.get_supabase_client", return_value=db):
+        h = _ClaimAside(state, CLAIM, answer_first=False, gate=gate, summary=summary)
+
+        async def _during() -> None:
+            h.session.note_user_turn_start()
+            assert h.service.start_explain_aside(QUESTION)
+            await h.aside_started.wait()
+            if cut:
+                assert h.session.cancel_turn_work("held_task_cancel")
+            await asyncio.sleep(0)
+            h.lookup_release.set()
+
+        h.during_lookup = _during
+        h.run(lambda: h.turn("How is my SLA goal doing?"))
+        stored = next((r.get("last_summary") for r in db.tables.get("conversations", []) if r["id"] == CONV), None)
+        later = GravitreCognitiveLLMService(app_settings=h.settings, org_id=ORG, user_id=USER, conversation_id=CONV)
+        _history, recalled = later._load_durable_conversation_context()
+    return h, stored, recalled
+
+
+def test_summary_the_gate_still_withholds_the_claim_from_every_customer_channel() -> None:
+    h, _stored, _recalled = _with_summary(CLAIM_SUMMARY)
+    assert "hit your SLA goal" not in h.transcript() and "hit your SLA goal" not in h.spoken_all()
+    assert all("hit your SLA goal" not in str(p.get("assistant_text") or "") for p in h.persisted)
+
+
+def test_summary_a_withheld_claim_is_not_stored_or_recalled() -> None:
+    # 7661027088: the gate scrubs streamed answer text; the brain's own summary
+    # is scrubbed the same way before it is stored for later turns.
+    _h, stored, recalled = _with_summary(CLAIM_SUMMARY)
+    assert "hit their SLA goal" not in str(stored or ""), stored
+    assert "hit their SLA goal" not in str(recalled or ""), recalled
+
+
+def test_summary_keeps_the_sentences_that_make_no_goal_claim() -> None:
+    mixed = "The user asked about their SLA goal. I told them they hit their SLA goal. They want a weekly update."
+    _h, stored, recalled = _with_summary(mixed)
+    assert stored == recalled == "The user asked about their SLA goal. They want a weekly update.", (stored, recalled)
+
+
+def test_summary_with_the_gate_off_is_stored_as_the_brain_wrote_it() -> None:
+    _h, stored, recalled = _with_summary(CLAIM_SUMMARY, gate=False)
+    assert stored == CLAIM_SUMMARY and recalled == CLAIM_SUMMARY, (stored, recalled)
+
+
+def test_summary_control_a_neutral_summary_is_stored_and_recalled_unchanged() -> None:
+    _h, stored, recalled = _with_summary(NEUTRAL_SUMMARY)
+    assert stored == NEUTRAL_SUMMARY and recalled == NEUTRAL_SUMMARY, (stored, recalled)
+
+
+def test_summary_cancel_control_a_cancelled_turn_stores_no_summary() -> None:
+    h, stored, recalled = _with_summary(CLAIM_SUMMARY, cut=True)
+    assert stored is None and recalled is None, (stored, recalled)
+    assert [p for p in h.persisted if p.get("assistant_text")] == [], h.persisted
