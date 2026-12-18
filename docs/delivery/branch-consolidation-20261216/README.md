@@ -1272,3 +1272,21 @@ Status: TESTED locally. No finding in the 43-finding register is closed by this 
 ### PCM agent model selection
 
 Five offline socket session lookup and small-model gate cases passed on `46928e02`: automatic, pinned, trained, config-pinned, and missing agent row. The lookup now selects the model fields and the fallback preserves standard routing. The four changed source/test paths had identical preimages on `6c352423dc1230e160706e3592439be3127f2414` (tree `8edfafccdb84b71bd83e5bf186948f33d1e6a830`). Both audio suites stopped at collection because Pipecat was absent. Next: Core re-review and replay with the Voice dependencies. Low-usage routing stays default off; physical latency, provider acceptance and M1 certification remain open.
+
+#### Voice lane: CH-50 resolved and WebRTC cancel trace rerun on the current head (2026-12-18, Claude Voice)
+
+Commit `9033a338995e333596b63b6b96fb083fc2fa82a7`, tree `f854ed39b5fff931a98d0362442b1cf20877654f`. Track Voice, milestone M1, owner Voice. No gate is closed.
+
+- **CH-50: RESOLVED as a test defect, TESTED, INTEGRATED.** The spoken-approval classifier is byte-identical in PR #610 and on development, so the PR test fails in both. Its first assertion denied a "yes" on an action still awaiting confirmation; that is the approval path and existing development tests assert it is allowed. Ported with that line corrected into `backend/tests/services/pipecat_voice/test_reconnect_and_approval_contract.py` (49 passed). No runtime change.
+- **WebRTC spoken-cancel work-cancel deadline (500 ms from the start of the client's interrupting audio): still FAILS on WebRTC. BLOCKED, not fixable in the runtime under the current rules.** Rerun on development `46928e020`, provider-free, local LiveKit, hold on, 5 trials per cell, 465 ms modelled confirmation. Evidence: `voice-lane-20261218/webrtc-cancel-trace-46928e020/hold_on.trials.jsonl` (timings only).
+
+  | Event, ms (median / max) | PCM | WebRTC |
+  |---|---|---|
+  | Audio reaches the server | 0.8 / 1.4 | 58.7 / 61.6 |
+  | Speech confirmed | 467.0 / 467.9 | 524.5 / 528.1 |
+  | Work cancelled (limit 500) | 474.9 / 475.5 | 535.6 / 546.6 |
+  | Client audio stops | 279.7 / 284.4 | 412.5 / 416.6 |
+
+  Cancel happened once in 5/5 trials on both transports, 0 restarts, 0 late provider chunks accepted. A backchannel continued the same reply 5/5 on both. Noise continued 5/5 on PCM and 4/5 on WebRTC; in the fifth WebRTC trial the scripted reply produced no audio at all (`reply_generated_ms` 0), so there was nothing to continue and nothing was cancelled. That trial is a harness fault, not a cancel, and is reported, not dropped.
+- **Why it is blocked.** Runtime work after confirmation takes about 8 to 11 ms on both transports. The overrun is the two stages before it: about 55 to 60 ms of WebRTC inbound delay (codec framing and the receiver's jitter buffer, before any network) plus the speech provider's own start-of-turn confirmation, measured at 421 to 479 ms on the graded paid PCM run. Their sum already exceeds 500 ms. Meeting the limit needs an earlier confirmation source or a lower inbound delay; cancelling on unconfirmed speech and changing the limit are both ruled out, and evaluating another confirmation source needs provider calls that are not authorised. What the customer hears stops at about 413 ms on WebRTC with the onset hold on, inside 500 ms.
+- **Next action.** Founder decision: authorise a paid evaluation of an earlier confirmation source, or define the work-cancel limit from audio arriving at the server. Owner: founder. Until then the item stays FAILED/BLOCKED and is not presented as met.
