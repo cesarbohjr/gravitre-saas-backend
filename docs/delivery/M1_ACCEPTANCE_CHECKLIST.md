@@ -181,3 +181,5 @@ Gate 4 / NEXUS-LEARN-001: the provenance workflow now validates the candidate ca
 M1 Gate 4 / NEXUS-LEARN-001 remains open. A paired synthetic workflow produced a detector advisory only with consent enabled. Neither arm produced an early-warning alert. [Workflow anomaly detector caller audit](branch-consolidation-20261216/README.md#gate-4--workflow-anomaly-detector-caller-audit).
 
 NEXUS-LEARN-001 remains partial. The catalog specifies advisory bottleneck detection. On four held-out synthetic terminal outcomes the detector flagged both slow runs, including a completion, and missed one failure. [Labeled workflow anomaly audit](branch-consolidation-20261216/README.md#workflow-anomaly-detector--alert-intent-and-labeled-outcomes).
+
+NEXUS-LEARN-001: the actionable bottleneck definition and cohort admission criteria are recorded. No eligible independently labeled run was found in the retained evidence searched; warning lead time and false-alert rate remain unmeasured. [Evaluation ledger](branch-consolidation-20261216/README.md#actionable-workflow-bottleneck-and-cohort-eligibility).
