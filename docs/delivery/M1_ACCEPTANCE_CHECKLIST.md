@@ -86,6 +86,23 @@ Knockouts (each makes the test fail): the definition's identity returns another 
 
 Still needed for AUTO-3c: the plan stage and gate node for a definition-only connector (or the reviewer's ruling that the registered S2 arm already covers them generically), then independent attestation through the original oracle fields.
 
+#### AUTO-3c plan stage and in-run gate evidence for review — 2026-12-18 (Claude Nexus)
+
+**AUTO-3 stays OPEN / NOT PASSED.** New evidence for the independent reviewer, not an attestation. The two rows marked **No** above are left as written for the ticket-shaped definition; this note covers them with a second definition and states its limits.
+
+`backend/tests/db/test_sdk_definition_plan_and_gate_pg.py` (three cases: approved, rejected, tampered; no application change) registers a CRM-shaped definition-only connector (`proof_sdk`: manifest, two handlers, readiness and account identity, two capability bindings) and runs it through the catalog Play `stalled-deal-recovery`, whose steps are capability-bound. A ticket-shaped definition cannot do this in-run today: the `sla-rescue` Play names `freshservice.tickets.*` actions in its steps. That is a finding against connector independence for S1's Play, recorded here for the reviewer.
+
+| Proof | Covered | What runs in production code | What is fixture |
+|---|---|---|---|
+| Plan stage | Yes, for planning | `POST /api/goals/objectives` → `plan_objective`, connector availability and readiness, `recommend_plan`, `save_objective` on PostgreSQL; then `load_objective` and `execution_requests`. The planner is deterministic; no model is stubbed. Before the definition is registered the plan has no ready step; after, the stored step names `proof_sdk` actions and `crm.deal.update: always` approval; another tenant with the same vendor row is not connected; zero provider calls | The hand-off from plan to run: the test inserts the run row (vendors taken from `execution_requests` on the stored revision). The execute route, `compile_objective_write` and durable hand-off lineage are not driven |
+| In-run gate node | Yes | Registered approve route (requester refused, 403) → `execute_workflow_graph`: read, analysis, pause at the approval node showing exactly one write; registered resume route → shown-versus-recomputed check → `seal_gate_writes` → approval-scope check → real claim, recovery binding, dispatch commit and finalize RPCs on PostgreSQL; one provider write with the sealed arguments; one receipt; second resume sends nothing. Rejected and tampered: no seal, no RPC, no receipt, provider untouched | The analysis model (deterministic stub at the seam `test_sales_play_in_run_inputs` uses), the provider (local dict), the dispatch journal RPC and terminal finalizer (acknowledged), rate limit, events and auth dependencies |
+
+Limits the reviewer should weigh: (1) emptying the plan's vendor list in the run parameters does not fail the test, because `proof_sdk` is the only connected vendor for those capabilities, so the run's vendor choice is not shown to depend on the plan; (2) the plan's measurement block still names `hubspot` and the `crm-deal-progress` recipe, and readback, measurement, credit and replay are not asserted for this definition (the ticket-shaped module above covers them for the other); (3) the approved run ends `partial_success` because the definition declares no write verification; (4) the run's terminal status in the rejected and tampered cases is not asserted (the terminal finalizer is a fixture); (5) local only, not a signed-in hosted arm.
+
+Knockouts run (each makes the test fail, each restored): capability bindings absent; readiness false; the shown-versus-approved check disabled in the engine (tampered case then writes; repeated independently by Nexus); the analysis selects a record outside the run's read; the objective marker removed (requester then admitted); the provider handler writes another record. Local result: 3 passed; with the ticket-shaped module 4 passed.
+
+Still needed for AUTO-3c: the reviewer's ruling on whether this plus the registered S2 arm covers the plan stage and gate node generically; the S1 Play's vendor-named steps; a signed-in hosted arm; then independent attestation through the original oracle fields.
+
 ## Gate 3 — The unattended end-to-end test (required before any final PASS)
 M1 doesn't get a final PASS until one **unattended** run on the pinned build demonstrates AUTO-1 to AUTO-6 together.
 - **Unattended** means:

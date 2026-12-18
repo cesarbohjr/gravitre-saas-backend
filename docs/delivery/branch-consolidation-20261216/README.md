@@ -825,3 +825,9 @@ Method: a git merge of the Core archive `94bbf19a7` is unsound (development alre
 The registered journeys did not run on `99d250d0b` (it changes one test and this ledger), so the journey evidence is on `1adc1338d`, not on the head.
 
 Cause of the two regression errors: the ported fixture starts PostgREST against the disposable cluster over loopback TCP, and development's harness listens on TCP only when `GRAVITRE_PG_LOOPBACK=1`. The fixture now sets it. No application code changed. Verified in the Nexus container with the same PostgREST release the workflow pins (v16.6, checksum matched): this module, `test_nexus_portable_goal.py` and `test_nexus_scoped_llm_state_pg.py` together 51 passed. Hosted confirmation on the commit that adds this note is entered in the next update. M1 remains NOT CERTIFIED.
+
+#### Hosted regression on `7c14a594a` and AUTO-3c evidence (2026-12-18, Claude Nexus)
+
+Remote readback `7c14a594ab97859de5e19294123bde35422d9075`, tree `0f51b7acaff8c9d8313d976974b4e9ccce82fa2d`. Backend regression run 50279219272: general inventory PASSED (20,976 cases, 0 skipped), MSP exact PASSED (12); the run's overall result fails only on the four deferred provider sandbox cases. The gate seal PostgREST fixture fix is confirmed hosted.
+
+Added `backend/tests/db/test_sdk_definition_plan_and_gate_pg.py` (tests only): a definition-only connector through the production plan stage and the graph runtime's approval gate. Coverage, fixtures, limits and knockouts are in `M1_ACCEPTANCE_CHECKLIST.md` under AUTO-3c. Status: TESTED locally (3 passed); AUTO-3 remains OPEN / NOT PASSED pending independent review. Finding recorded there: the `sla-rescue` Play names Freshservice actions in its steps, so a ticket-shaped definition-only connector cannot run through it in-run. NOT INTEGRATED: any change to that Play.
