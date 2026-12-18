@@ -541,3 +541,37 @@ For backend cases, remove the backend/ prefix from the registered path and form 
 #### NEXUS-LEARN-001 and NEXUS-DG-001
 
 [Exact Nexus report](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699049/artifacts/17186824761) lists 117 blocked entries. Changed declared sources affect 6/33 architecture, 5/18 learning, 26/26 ML catalog, 5/33 orchestration and 7/7 router entries. The other 68 still require matched evidence. The frozen synthetic ranking comparison reproduced the original result, including its null control. Only the historical v2 pairwise report has a complete valid negative control. The [v3 report](https://github.com/cesarbohjr/gravitre-saas-backend/blob/9f7a131bd59bab422c4872bd1dba73972775c613/backend/app/ml/ablation/intelligence_result_v3.json) stopped at 94/100 in each arm with an inconclusive control. The current run checked input isolation only. No new model outputs were generated or judged.
+
+### M1 provider sandbox setup for 3ccfd076
+
+Development SHA `3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e`, tree `5cf2e77594107c10337639d4a1a0a8a249de1fb4`. Core and Integration, M1 code health, HOLD. This supersedes the earlier queue status. Changes are limited to this ledger, M1_ACCEPTANCE_CHECKLIST.md and m1-gap-ledger.md.
+
+The [sandbox job](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/job/154876257007) started on attempt 2. [Preflight archive](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17192368535) SHA-256 `f20f965b063ae4396a0b0be83b9f54cd12df775c0cc6d706d24f5ee9f8183ea3` reports all 19 inputs unavailable. The four provider cases were NOT_RUN. No provider requests occurred. The [inventory job](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/job/154885937697) confirmed 19,923 general and 12 MSP cases with no skips or missing shards. It failed the combined gate because the provider proof is missing.
+
+**Owner setup.** In GitHub repository Settings → Environments → p27-provider-sandbox, configure the following exact names using dedicated sandbox accounts and existing test records in each listed state. All 19 can be environment secrets. Only the 14 noncredential fields also support variables. The reusable workflow reads environment secrets directly. The caller does not forward repository secrets. Never put credentials in chat, source files or issue comments.
+
+| Name | GitHub environment storage |
+|---|---|
+| `SANDBOX_CONFLUENCE_TOKEN` | Secret only |
+| `SANDBOX_CONFLUENCE_CLOUD_ID` | Secret or variable |
+| `SANDBOX_CONFLUENCE_LIVE_PAGE_ID` | Secret or variable |
+| `SANDBOX_CONFLUENCE_ARCHIVED_PAGE_ID` | Secret or variable |
+| `SANDBOX_CONFLUENCE_TRASHED_PAGE_ID` | Secret or variable |
+| `SANDBOX_CONFLUENCE_PURGED_PAGE_ID` | Secret or variable |
+| `SANDBOX_HUBSPOT_TOKEN` | Secret only |
+| `SANDBOX_HUBSPOT_LIVE_NOTE_ID` | Secret or variable |
+| `SANDBOX_HUBSPOT_ARCHIVED_NOTE_ID` | Secret or variable |
+| `SANDBOX_HUBSPOT_DELETED_NOTE_ID` | Secret or variable |
+| `SANDBOX_ZENDESK_SUBDOMAIN` | Secret or variable |
+| `SANDBOX_ZENDESK_EMAIL` | Secret only |
+| `SANDBOX_ZENDESK_API_TOKEN` | Secret only |
+| `SANDBOX_ZENDESK_LIVE_TICKET_ID` | Secret or variable |
+| `SANDBOX_ZENDESK_SOFT_DELETED_TICKET_ID` | Secret or variable |
+| `SANDBOX_NOTION_TOKEN` | Secret only |
+| `SANDBOX_NOTION_LIVE_PAGE_ID` | Secret or variable |
+| `SANDBOX_NOTION_TRASHED_PAGE_ID` | Secret or variable |
+| `SANDBOX_NOTION_DELETED_PAGE_ID` | Secret or variable |
+
+Use an Atlassian sandbox site, a HubSpot sandbox or developer test account, a Zendesk subdomain containing sandbox and a Notion workspace named with sandbox. Verify the [record states and account guards](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e/backend/tests/integration/test_provider_deletion_sandbox.py). The workflow performs GET requests only and does not prepare the records.
+
+**Integration next action.** Once configured, rerun only the failed jobs of [run 50207698925](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925). Require all four named provider cases and the combined inventory on that same build. Keep the earlier shard evidence and the independent acceptance gates intact.
