@@ -415,3 +415,52 @@ Reproduced a provider mismatch in the canonical approved measurement helper. A r
 ### M1 sandbox CI admission, 2026-12-17
 
 71150e52 / c9bc2f32 had six successful workflows and four credential-gated skips on backend shard 7 (50194777721). See #638 comment 7826636905. GitHub CI 50201442635 identified p27-provider-sandbox. The read-only test job 50201514001 on 0db12661 was refused before execution. Diagnostic 50201598740 on a6c35cbd / 1691d485 confirmed required reviewers and a custom branch policy excluding development. No credentials verified or provider calls made. Runner inventory returned 403. Preserve required review and isolation. Repository administrator must permit development on this dedicated sandbox before retry. Retire temporary metadata probes. Keep all M1 gates open pending matching evidence.
+
+### M1 same-build evidence 3ccfd076
+
+| Field | Checkpoint |
+|---|---|
+| development_sha | `3ccfd076add19ffa1b2d8e50d3a4e0a152d0821e` |
+| tree_sha | `5cf2e77594107c10337639d4a1a0a8a249de1fb4` |
+| track / milestone / owner | Core, Integration, Nexus, Voice and Front / M1 HOLD / Nexus delivery, independent reviewer and owner acceptance outstanding |
+| changed_paths | Evidence only in this ledger, M1_ACCEPTANCE_CHECKLIST.md and m1-gap-ledger.md. Subsequent development through c10373ec changed only AGENTS.md, README.md and GRAVITRE_MASTER_PLAN.md. Results belong exclusively to the pin above. |
+| requirement_ids / passed | [S1 and S2](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098) clean and restart/reinstall, approve, crash, reject, update control, recovery and dated update. Dated G3-7–10 and AUTO-1/2/4/5/6 passed. |
+| failed / not_run | No failure in the eight arms or the paired comparison. Original CREATE crash is not a registered Gate 3 pass. Dated AUTO-3a/b/c NOT_RUN. No same-engine, Gate 3 or M1 certification. |
+| status_by_requirement | SDK 1,930/1,930, Nexus 154/154, offline Voice 784/784, PG17 361/361. [Web](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698935/job/154844190778) 3,110 passed, five skipped. [Backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925) eight successful shards with 16,909 executions, no skips or errors. Shards 1 and 9 running at observation. |
+| remaining_blockers | NEXUS-LEARN-001 and NEXUS-DG-001 open. All 117 historical entries blocked, 49 with source drift. Matched input checks did not rerun model quality. 43 findings mapped, zero verified closures, 30 P0 blocked. Physical Voice p95 ≤300 ms, complete code health, independent review and owner acceptance outstanding. |
+| next_action | Preserve the pin. Review the [protected sandbox job](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/job/154854503028) with the authorized environment reviewer and consume the complete same-run backend verdict. Independently assess AUTO-3 against the evidence below. Retain the original registered grader. |
+
+[Founder handoff](https://github.com/cesarbohjr/gravitre-saas-backend/issues/638#issuecomment-7797871828) and [claim trace](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/49996015270/artifacts/17089279527) explain the earlier refusal. Claim 3 competed with three untouched sibling proposals, claims 0–2. The canonical RPC in `20261217080000_reconcile_unstarted_objective_alternatives.sql` already handles these under lock. Both CREATE arms report all ten adaptation predicates true, including one target settlement, no effects from retired alternatives, a persisted replan, one scoped shadow candidate, later plan reuse and unchanged revision on replay. No dispatcher serialization restored.
+
+Replayed `compare.py` and `spine_trace.py compare` on the eight downloaded arm directories with run ID 50207699098, the pinned commit, tree, migrations tree and inventory digest. Both reports matched hosted bytes. Independently hashed the seven backend files in `spine_trace.SITES` against each arm's `spine-proof.json` for S1 clean and S2 dated. All 22 stage digests matched the pinned files. This supports AUTO-3a. For AUTO-3b review the provider-specific source checks in `play_outcome_measurement.tool_reader` and `_default_reader` within the shared measurement path. For AUTO-3c the SDK JUnit case `test_new_connector_definition_resolves_existing_capabilities_without_engine_change` proves registry resolution only. Neither observation establishes independent connector-neutral acceptance.
+
+<details>
+<summary>evidence_urls and verified GitHub archive SHA-256 values</summary>
+
+| Evidence | Artifact | SHA-256 |
+|---|---|---|
+| m1-unattended-pair-summary | [17188741379](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17188741379) | `8298c83f6dd3bc0534d55693843a59e8eec2b7e2cf5d02f5acf5600c64f105b9` |
+| m1-unattended-update-recover | [17188515416](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17188515416) | `0aa2caa727517a3a1b68ce9d2d09794068ac41a93cc6bb970089209174de8f89` |
+| m1-unattended-crash | [17188421366](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17188421366) | `7229cab30e7022cc9f29b1d636a7d0560ce19abbf7ef2608bcb0dba46c0c0c7d` |
+| m1-unattended-reject | [17188121424](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17188121424) | `8ea2ca86b98d6ff386e42cd4e04d778b284a952a98101dd7bea650d5eb700412` |
+| m1-unattended-spine-summary | [17188119755](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17188119755) | `ae97a41f5ed15b9c0081a10820bc4da2d0aab17c2db0642f0114ed82bf50b123` |
+| m1-signed-in-clean | [17187986947](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17187986947) | `671fcb116a5246861d91e204d5c48181e96336f81c7296fbd7814d333a501e18` |
+| m1-unattended-update-approve | [17187834310](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17187834310) | `0798e20e4f2e5eb3cc7050aee08bfc51f6b34d3a51f43ba2940e2f5f04d59f5d` |
+| m1-unattended-approve | [17186943778](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17186943778) | `125a8bc9cb93edecafeec22f8646fe88fcfd2a1dc41695c07c308ddf2fe3ce2d` |
+| m1-signed-in-restart_reinstall | [17186799299](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17186799299) | `c08663d42caf5d89d8d7cc78ece3b5b145014deb4d4143f07ad65efdc62d5814` |
+| m1-unattended-update-dated | [17186484261](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699098/artifacts/17186484261) | `e88fe3abf1af99901d304d7e6430879416410841dd24a0ccdbef3323cbe45cff` |
+| m1-isolated-research-qualification | [17186549055](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699059/artifacts/17186549055) | `c5de4fb9117beaf2daf5bc45ea56f95f93fdd418ff372b9a8f0d780d244375ff` |
+| nexus-provenance-and-attribution | [17186824761](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207699049/artifacts/17186824761) | `b7e859cdac0d10505b49ccb3ba32fc6e6aebb045c338813f94af28deb19c5ff8` |
+| m1-voice-platform-proof | [17188061191](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698969/artifacts/17188061191) | `973522350676c363af823b9c22d10e53e7f9851ad0a78b3c7a5c9d23d1449aae` |
+| m1-consolidated-migration-replay | [17187414502](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698977/artifacts/17187414502) | `0d9f776fe04d8f0e1010657cdfe10ea59d832f4d291a7b52948d9739dec0aca8` |
+| backend-shard-7 | [17189885056](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17189885056) | `daeae43b4c8953d68e972b7f635b9f7316dd69f057dc2b84875fc3251c4a877d` |
+| backend-shard-6 | [17189805946](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17189805946) | `00dd81bdb663bba58d1d0c38a84cde3bb903d5d7aae8564e4170e5a4404ea1cf` |
+| backend-shard-4 | [17189689718](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17189689718) | `bb7b0757d596f836e59ea99e625a0a94adbdf676ce1be54a24688739323b3fc4` |
+| backend-shard-2 | [17189586398](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17189586398) | `c45eca519d488a12ca07dc47dc55b076b88c79e3f769d33374e2883f4e3084ab` |
+| msp-qualification-result | [17189066458](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17189066458) | `a60584b098f945707bb4be1e4c21071ca24f62c8fe4ad36bb5d8fc20b10e6db5` |
+| backend-shard-3 | [17188908721](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17188908721) | `00a0badd12c92daca9abb28d5ed64f04702a1b931fe353c658141ff54d06708f` |
+| backend-shard-8 | [17188901967](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17188901967) | `1c25c25eed6c3727e9096baabc414f0243360429784486dc8bfe76efff15ba34` |
+| backend-shard-0 | [17188842792](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17188842792) | `5d63051f6673149b62ce9ce876825b4d61a024927de3fc341ca502e3e6df7b5e` |
+| backend-shard-5 | [17188423580](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50207698925/artifacts/17188423580) | `95f27379f2245db6d7bf882f8812346e5cba0846246bc88a7d7b09ba96b99932` |
+
+</details>

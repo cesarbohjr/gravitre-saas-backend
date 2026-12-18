@@ -2,6 +2,8 @@
 
 **Status:** NOT CERTIFIED. **M1 owner:** Nexus. **Repository:** `cesarbohjr/gravitre-saas-backend`. **Decision record:** issue #638.
 
+On [development 3ccfd076](branch-consolidation-20261216/README.md#m1-same-build-evidence-3ccfd076), the registered approve and crash arms each settled the target once and adapted. The dated run passed G3-7–10 and AUTO-1/2/4/5/6. AUTO-3 remains NOT_RUN. The linked evidence and outstanding gates supersede earlier blocker descriptions for this build. M1 remains **NOT CERTIFIED**.
+
 This checklist collects in one place what M1 needs for a final PASS. It adds requirements; it removes none. The Master Plan gates (NEXUS-LEARN-001, NEXUS-DG-001 and the code-health gate, currently on PR #632) still apply in full. Where this file and the Master Plan differ, the stricter requirement wins.
 
 ## One engine, not one solution per scenario
