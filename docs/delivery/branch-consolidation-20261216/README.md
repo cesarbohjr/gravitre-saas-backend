@@ -747,3 +747,15 @@ The archive adds no runtime code that development lacks: its application tree is
 | `claude/voice-aside-holds-h1h2` `a04709e89` (32 commits) | Conflicts in 9 Voice files (`cognitive_llm.py`, `interrupt_reporter.py`, `voice_audio_origin.py`, `voice_goal_readback.py` and tests). 10 files absent, including `voice_goal_claim_gate.py` | NOT INTEGRATED; needs the Voice owner |
 
 Voice integration note (2026-12-18): full backend suite on development plus both commits, 4 workers, local: 20,096 passed, 52 skipped, 10 failed, 26 errors. Eight failures and all 26 errors are the PostgREST/Redis environment cases that fail identically on unmodified development in this container. One failure, `test_typed_live_streaming`, passed when rerun alone. One was caused by the low-usage commit: `test_provider_auth_backoff` failed because the new usage-meter hook in `provider_tool_router.py` read token fields that a result may not carry. Fix-up applied with the commit: the hook reads those fields with `getattr` and counts such a call as estimated. Rerun: 58 passed across that module and the three low-usage modules. `VOICE_LOW_USAGE_ROUTE_V1` stays default off and is not enabled anywhere.
+
+### Integration record — from 2026-12-18 integration is recorded here only (Claude Nexus)
+
+By founder instruction on 2026-12-18, integration receipts, evidence reviews and completion notices are no longer posted on issue #638; `AGENTS.md` is amended to match. Each batch is recorded in this ledger with the remote commit and tree read back after its push.
+
+| Remote `development` commit | Tree | Content | Verification |
+|---|---|---|---|
+| `2536d371f57887e18f8f248de11e897b625b853c` | `43ba9162a` | First Core port batch (note above) | Full backend suite in the Nexus container; hosted signed-in S1 journey FAILED on this commit (agent step failure rule) |
+| `504ede01cdbe87c211c07bac6806683d62ac671b` | `79f41648b` | Second Core port batch (note above) | Full backend suite in the Nexus container |
+| `5c2584e10032bc764b37704f6e75f81774d0c3ca` | `225e6d0a5` | Back-out of the agent step failure rule | `handlers.py` identical to `09d7b114e`; workflow tests pass; hosted S1 result pending when recorded |
+
+Founder decision 2026-12-18 on the agent step failure rule: adopt it scoped by dependency. An agent failure stops the run only when a later step uses that agent's output; otherwise the run continues and the step is recorded as failed. To be implemented only after the hosted signed-in S1 journey is green on the back-out commit. Status: NOT INTEGRATED.
