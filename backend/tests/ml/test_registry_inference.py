@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -72,7 +73,7 @@ async def test_upload_artifact_uses_vercel_blob_put_api(monkeypatch):
             return None
 
         def json(self):
-            return {"url": "https://example.private.blob.vercel-storage.com/models/m1/v1.pkl"}
+            return {"url": "https://example.private.blob.vercel-storage.com/" + captured["response_path"]}
 
     class _Client:
         def __init__(self, *args, **kwargs):
@@ -85,6 +86,7 @@ async def test_upload_artifact_uses_vercel_blob_put_api(monkeypatch):
             return None
 
         async def put(self, url, params=None, content=None, headers=None):
+            captured.setdefault("response_path", params["pathname"])
             captured["url"] = url
             captured["params"] = params
             captured["headers"] = headers
@@ -94,10 +96,20 @@ async def test_upload_artifact_uses_vercel_blob_put_api(monkeypatch):
     monkeypatch.setattr("app.ml.registry.httpx.AsyncClient", _Client)
 
     url = await registry._upload_artifact("m1", 1, b"pickle-bytes")
-    assert url.endswith("/models/m1/v1.pkl")
+    pathname = f"models/m1/v1/{hashlib.sha256(b'pickle-bytes').hexdigest()}.pkl"
+    assert url.endswith("/" + pathname)
     assert captured["url"] == "https://blob.vercel-storage.com/"
-    assert captured["params"] == {"pathname": "models/m1/v1.pkl"}
+    assert captured["params"] == {"pathname": pathname}
     assert captured["headers"]["Authorization"] == "Bearer vercel_blob_rw_example_testonly"
     assert captured["headers"]["x-api-version"] == "12"
     assert captured["headers"]["x-vercel-blob-access"] == "private"
     assert captured["content"] == b"pickle-bytes"
+
+    # A different payload for the same version must target a different object.
+    captured.pop("response_path")
+    other = await registry._upload_artifact("m1", 1, b"replacement")
+    assert other != url
+    for unexpected in (pathname, "models/m1/v1.pkl"):
+        captured["response_path"] = unexpected
+        with pytest.raises(ValueError, match="uploaded content"):
+            await registry._upload_artifact("m1", 1, b"replacement")

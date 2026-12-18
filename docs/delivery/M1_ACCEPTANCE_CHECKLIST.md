@@ -196,3 +196,5 @@ NEXUS-LEARN-001: the warm retrieval regression now exercises the consent-update 
 NEXUS-LEARN-001: disposable signed HTTP revocation, SQL readback and Redis-backed warm retrieval passed. Approved/revoked retrieval p95 was 8.991/1.890 ms locally with fixture artifact bytes. [Loopback evidence](branch-consolidation-20261216/README.md#authenticated-ranker-revocation-and-warm-cache-latency).
 
 NEXUS-LEARN-001: disposable HTTP artifact transfer remained on the approved warm retrieval path; revoked requests performed zero transfers. [Transfer sensitivity and cache prerequisite](branch-consolidation-20261216/README.md#ranker-artifact-transfer-on-warm-retrievals).
+
+NEXUS-LEARN-001: newly published registry artifact URLs bind the model, version and SHA-256 of the uploaded bytes. Downloads verify those bytes before returning them. Legacy version-only rows remain readable. [Registry identity evidence](branch-consolidation-20261216/README.md#content-verified-registry-artifact-identity).

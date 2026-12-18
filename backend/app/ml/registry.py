@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import asyncio
+import hashlib
 import re
 from urllib.parse import urlparse
 from typing import Any
@@ -360,7 +361,8 @@ class ModelRegistry:
         if not blob_token:
             raise ValueError("BLOB_READ_WRITE_TOKEN not configured")
         # Store is private-access; downloads must send the same Bearer token.
-        filename = f"models/{model_id}/v{version}.pkl"
+        digest = hashlib.sha256(data).hexdigest()
+        filename = f"models/{model_id}/v{version}/{digest}.pkl"
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.put(
                 "https://blob.vercel-storage.com/",
@@ -384,10 +386,11 @@ class ModelRegistry:
                 )
             response.raise_for_status()
             result = response.json()
-        self._validate_artifact_url(result["url"],model_id,version)
+        if self._validate_artifact_url(result["url"], model_id, version) != digest:
+            raise ValueError("Published artifact URL does not match uploaded content")
         return result["url"]
 
-    def _validate_artifact_url(self,url: str,model_id: str,version: int) -> None:
+    def _validate_artifact_url(self, url: str, model_id: str, version: int) -> str | None:
         # Same store-id normalization as Vercel's resolveBlobAuth helper.
         # A tenant-editable registry URL must not receive the global Blob key
         # or point at another model's private artifact in the same store.
@@ -404,11 +407,19 @@ class ModelRegistry:
                 or type(version) is not int or version < 1
                 or parsed.scheme != 'https' or parsed.username or parsed.password or parsed.port not in {None,443}
                 or parsed.hostname != store.lower()+'.private.blob.vercel-storage.com'
-                or parsed.path != f'/models/{model_id}/v{version}.pkl' or parsed.query or parsed.fragment):
+                or parsed.params or parsed.query or parsed.fragment):
             raise ValueError('Artifact must belong to the configured private store and requested model/version')
 
+        prefix = f"/models/{model_id}/v{version}"
+        if parsed.path == prefix + ".pkl":
+            return None  # Historical version rows predate content-addressed publication.
+        match = re.fullmatch(re.escape(prefix) + r"/([0-9a-f]{64})\.pkl", parsed.path)
+        if not match:
+            raise ValueError("Artifact path must match the requested model and version")
+        return match.group(1)
+
     async def _download_artifact(self, url: str, *, model_id: str, version: int) -> bytes:
-        self._validate_artifact_url(url,model_id,version)
+        expected_digest = self._validate_artifact_url(url, model_id, version)
         limit = 128*1024*1024
         async with asyncio.timeout(60):
             async with httpx.AsyncClient(timeout=60.0,follow_redirects=False) as client:
@@ -425,6 +436,8 @@ class ModelRegistry:
                             raise ValueError('Artifact exceeds bounded model size')
         if not content:
             raise ValueError('Empty model artifact')
+        if expected_digest is not None and hashlib.sha256(content).hexdigest() != expected_digest:
+            raise ValueError("Downloaded artifact content digest mismatch")
         return bytes(content)
 
 

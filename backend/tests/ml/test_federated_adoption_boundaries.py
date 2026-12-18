@@ -1,4 +1,5 @@
 """Real source capture, delivery boundaries and existing-job wakeup contracts."""
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -50,6 +51,11 @@ async def test_registry_streams_only_the_own_private_version_with_no_redirects()
         def stream(self,method,url,headers): captured['headers']=headers; return Response()
     with patch('app.ml.registry.httpx.AsyncClient',Client):
         assert await registry._download_artifact('https://example.private.blob.vercel-storage.com/models/model/v1.pkl',model_id='model',version=1)==b'abc'
+        prefix = "https://example.private.blob.vercel-storage.com/models/model/v1/"
+        digest = hashlib.sha256(b"abc").hexdigest()
+        assert await registry._download_artifact(prefix + digest + ".pkl", model_id="model", version=1) == b"abc"
+        with pytest.raises(ValueError, match="digest mismatch"):
+            await registry._download_artifact(prefix + "0" * 64 + ".pkl", model_id="model", version=1)
     assert captured['follow_redirects'] is False
     assert captured['headers']['Authorization']=='Bearer vercel_blob_rw_example_testonly'
 
