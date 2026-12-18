@@ -189,6 +189,20 @@ def existing_successful_write(
     return None
 
 
+def replay_verification_status(pending: dict[str, Any] | None) -> str:
+    """What a replayed ``already_done`` reply may claim (C04 b2): the stored stage, never more.
+
+    ``verified`` only when the stored write reached COMPLETED (positive readback) or was stored
+    as verified; an EXECUTED_UNVERIFIED write, or one with no recorded stage, is ``unverified``.
+    """
+    blob = pending if isinstance(pending, dict) else {}
+    lifecycle = str(blob.get("lifecycle") or "").strip().upper()
+    status = str(blob.get("status") or "").strip().lower()
+    if lifecycle == "COMPLETED" or (not lifecycle and status == "verified"):
+        return "verified"
+    return "unverified"
+
+
 def claim_pending_write(
     pending: dict[str, Any] | None,
     *,

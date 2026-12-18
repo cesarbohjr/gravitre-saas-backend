@@ -18,6 +18,8 @@
 | M4 | `20261213150000_run_write_dispatch_authority_fence.sql` | 7678893728 | Core `claude/magical-lovelace-b9p1wg` (`5f02c1b67` and later) | **Yes:** the app that calls the new signature | Apply → reload schema → deploy app |
 | M5 | `20261213160000_workflow_runs_schedule_window_unique.sql` | 7679640131 | Core `claude/magical-lovelace-b9p1wg` (`3b5a33579`) | No: the app may deploy before or after | Quiet window |
 
+On `development` (2026-12-18) M4 is carried as `20261218090000_run_write_dispatch_authority_fence.sql` and M5 as `20261218110000_workflow_runs_schedule_window_unique.sql`, SQL unchanged; neither has been applied to a managed database.
+
 **Never edit a migration that has already been applied.** If a file must change before it is applied, it goes back through review and owner approval.
 
 ---

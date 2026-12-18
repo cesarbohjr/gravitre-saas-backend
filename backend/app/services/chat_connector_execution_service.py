@@ -2930,8 +2930,13 @@ class ChatConnectorExecutionService:
                 error_code="WRITE_CLAIM_UNAUTHORIZED",
             )
         if outcome == "already_done":
+            from app.services.action_lifecycle import replay_verification_status
             from app.services.outcome_verification import evidence_is_verified
-            verified = evidence_is_verified(pending.get("result"))
+
+            # C04 b2: a replay reports the stored stage; it never upgrades an unverified write.
+            # The stored result must also still carry positive readback evidence.
+            verified = (replay_verification_status(claimed) == "verified"
+                        and evidence_is_verified(pending.get("result")))
             return ExecutionResult(
                 success=True,
                 entity_type="connector",
@@ -2939,7 +2944,8 @@ class ChatConnectorExecutionService:
                 result_url=f"/ai?c={conversation_id}" if conversation_id else "/ai",
                 title=plan.label,
                 body=("This action already completed. I did not run it again." if verified else
-                      "I cannot independently confirm the earlier result. I did not run it again."),
+                      "This action was already sent, but I could not confirm it took effect. "
+                      "I did not run it again."),
                 integration=plan.integration,
                 task_label=plan.label,
                 outcome_verified=verified,

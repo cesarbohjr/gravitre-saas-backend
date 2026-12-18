@@ -5296,6 +5296,28 @@ def _finalize_dispatched_write(ctx, action, result, *, key, token, connector_id,
     return result
 
 
+def _write_takes_claim(ctx: ToolContext, action: str, *, run_dispatch_required: bool) -> bool:
+    """A run-dispatch write always takes its claim; another write when its context requires one or the flag is on."""
+    return run_dispatch_required or (
+        _is_write_invoke(action) and (
+            getattr(ctx, "write_idempotency_required", False)
+            or bool(getattr(ctx.settings, "write_invoke_idempotency_enabled", False))
+        )
+    )
+
+
+def _log_would_claim(ctx: ToolContext, action: str) -> None:
+    """Measurement only (N4 gap 7, owner decision): a write that would take an idempotency claim
+    if ``write_invoke_idempotency_enabled`` were on. Identifiers only, no payload; no behaviour.
+
+    The count is an upper bound: the log is written before later refusals (approval scope,
+    the queued-write refusal, provider errors), so some logged writes never reach a provider."""
+    logger.info(
+        "write_idempotency_would_claim org_id=%s action=%s run_id=%s",
+        getattr(ctx, "org_id", None), action, getattr(ctx, "run_id", None),
+    )
+
+
 def _resolve_governed_deal_update_connector(ctx: ToolContext) -> str | None:
     """Resolve the executor's implicit connector, without allowing a tenant or environment fallback."""
     from app.connectors.repository import ACTIVE_CONNECTOR_STATUSES, get_connector_by_type
@@ -5650,9 +5672,9 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
     ):
         raise ToolValidationError("Prepared Objective requires observed step lineage", code="prepared_lineage_required")
     run_dispatch_committed = False
-    idempotency_enabled = run_dispatch_required or (
-        _is_write_invoke(action) and (getattr(ctx, "write_idempotency_required", False) or bool(getattr(ctx.settings, "write_invoke_idempotency_enabled", False)))
-    )
+    idempotency_enabled = _write_takes_claim(ctx, action, run_dispatch_required=run_dispatch_required)
+    if not idempotency_enabled and _is_write_invoke(action):
+        _log_would_claim(ctx, action)
     if idempotency_enabled:
         from app.services.write_invoke_idempotency import (
             WriteIdempotencyUnavailable,
