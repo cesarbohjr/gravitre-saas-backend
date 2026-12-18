@@ -295,6 +295,8 @@ def small_lane_block_reason(
         return "agent_fine_tuned"
     if str(config.get("model") or "").strip() and explicit_agent_model({"model": config.get("model")}):
         return "agent_model_pinned"
+    if agent.get("id") and "model" not in agent:
+        return "agent_model_unknown"
     try:
         from app.services.ai_guardrails import AIModelPolicyError
         from app.services.model_policy_service import (

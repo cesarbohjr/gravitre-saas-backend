@@ -184,18 +184,18 @@ BLOCK_SMALL = {"modelPolicy": {"mode": "blocklist", "models": [SMALL_MODEL]}}
     ("agent", "client", "reason"),
     [
         ({"id": "a", "model": "auto"}, _OrgClient(), None),
-        ({"id": "a"}, _OrgClient(), None),
+        ({"id": "a"}, _OrgClient(), "agent_model_unknown"),
         ({"id": "a", "model": "gpt-5.5"}, _OrgClient(), "agent_model_pinned"),
         ({"id": "a", "config": {"model": "claude-sonnet-4-5"}}, _OrgClient(), "agent_model_pinned"),
         ({"id": "a", "trained_model_id": "tm-1"}, _OrgClient(), "agent_fine_tuned"),
         ({"id": "a", "config": {"trained_model_id": "tm-1"}}, _OrgClient(), "agent_fine_tuned"),
-        ({"id": "a"}, _OrgClient(BLOCK_SMALL), "policy_blocked"),
+        ({"id": "a", "model": "auto"}, _OrgClient(BLOCK_SMALL), "policy_blocked"),
         (
-            {"id": "a"},
+            {"id": "a", "model": "auto"},
             _OrgClient({"modelPolicy": {"mode": "allowlist", "models": ["gpt-5.5"]}}),
             "policy_blocked",
         ),
-        ({"id": "a"}, _OrgClient(fail=True), "policy_unreadable"),
+        ({"id": "a", "model": "auto"}, _OrgClient(fail=True), "policy_unreadable"),
     ],
 )
 def test_m2_small_lane_gate(agent, client, reason):

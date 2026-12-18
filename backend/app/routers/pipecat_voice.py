@@ -105,7 +105,7 @@ def _resolve_session_access(
         try:
             rows = (
                 client.table("agents")
-                .select("id,name,voice_profile,department")
+                .select("id,name,voice_profile,department,model,trained_model_id,config")
                 .eq("org_id", resolved_org)
                 .eq("id", agent_id)
                 .limit(1)

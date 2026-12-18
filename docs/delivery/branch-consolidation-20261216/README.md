@@ -1268,3 +1268,7 @@ NOT INTEGRATED: two small fail-closed application changes and four behaviour fix
 NOT REVIEWED: 24 other differing files (scripts, native workers, web, lockfiles), 16 documents, `goal_service.py` beyond function names (CH-70).
 
 Status: TESTED locally. No finding in the 43-finding register is closed by this entry. M1 NOT CERTIFIED.
+
+### PCM agent model selection
+
+Five offline socket session lookup and small-model gate cases passed on `46928e02`: automatic, pinned, trained, config-pinned, and missing agent row. The lookup now selects the model fields and the fallback preserves standard routing. The four changed source/test paths had identical preimages on `6c352423dc1230e160706e3592439be3127f2414` (tree `8edfafccdb84b71bd83e5bf186948f33d1e6a830`). Both audio suites stopped at collection because Pipecat was absent. Next: Core re-review and replay with the Voice dependencies. Low-usage routing stays default off; physical latency, provider acceptance and M1 certification remain open.

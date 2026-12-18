@@ -170,3 +170,7 @@ Voice / Core review: the low-usage fixes are accepted with one change (the pinne
 NEXUS-LEARN-001: newly published registry artifact URLs bind the model, version and SHA-256 of the uploaded bytes. Downloads verify those bytes before returning them. Legacy version-only rows remain readable. [Registry identity evidence](branch-consolidation-20261216/README.md#content-verified-registry-artifact-identity).
 
 NEXUS-LEARN-001: verified local ranker weights can be reused after a fresh consent and deployment lookup. The signed loopback probe observed one artifact transfer per 106 approved requests and zero after revocation. [Engineering evidence](branch-consolidation-20261216/README.md#verified-local-ranker-weight-reuse).
+
+### PCM agent model selection
+
+Five offline socket session lookup and small-model gate cases passed on `46928e02`: automatic, pinned, trained, config-pinned, and missing agent row. The lookup now selects the model fields and the fallback preserves standard routing. The four changed source/test paths had identical preimages on `6c352423dc1230e160706e3592439be3127f2414` (tree `8edfafccdb84b71bd83e5bf186948f33d1e6a830`). Both audio suites stopped at collection because Pipecat was absent. Next: Core re-review and replay with the Voice dependencies. Low-usage routing stays default off; physical latency, provider acceptance and M1 certification remain open.
