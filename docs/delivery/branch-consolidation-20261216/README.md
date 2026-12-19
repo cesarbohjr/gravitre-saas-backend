@@ -3222,3 +3222,15 @@ CesarJr's `d586cb0b6` changes the conversation runtime, `backend/app/operators/a
 | status_by_requirement | `d586cb0b6`: REVIEWED (Core); emitter: TESTED; phase2 battery: not hosted-qualified; M1 NOT CERTIFIED |
 | remaining_blockers | hosted standing run; persona, mapper and ttft failures not yet diagnosed |
 | next_action / owner | Nexus: accept or reject the narrower phase2 check for the two social cases; founder: decide on a paid standing run |
+
+### Nexus review — R3 expired-claim re-run check (`ccaf041c4`), 2026-12-19
+
+Verdict: **REVIEWED, no defect.** Founder approved R3; provider sandbox stays held.
+
+- Targeted: all 24 test modules importing `conversational_execution_service` plus `tests/services/test_expired_claim_rerun_check.py`: 741 passed, 2 skipped.
+- Knockout (`ccaf041c4^` service file): 18 of 19 new tests fail. Mutation removing the strict re-read raise (`_MainCallStartNotRecorded`): 4 fail.
+- Checked: `pending_task` is replaced whole by `_merge_task_state`, so stripping an old `main_call_started_at` from the claim holds; the marker is written and strictly re-read before the main call is marked started, so a failed write releases the claim instead of running unmarked; the expired-lease check runs before replay; the assignment path reuses `_assignment_jobs_since`.
+- Speculative scope (checked, not a defect): inside an unadopted voice speculative scope the marker write and re-read both go to the overlay. Confirmation utterances never start a speculative run (`speculative_prefetch.py` returns on `is_continuation_utterance` and write-shaped text), so `execute_task` is not reached speculatively today. Hardening note: a `block_if_speculative` call in `record_main_call_start` would make this hold by construction.
+- Residual, pre-existing (not R3): the execution claim is a plain update, not `compare_and_set_pending_status`, so two concurrent confirmations after lease expiry could both pass the no-marker check. Recorded for the code-health owner; no change made.
+
+M1 remains NOT CERTIFIED (provider sandbox held; AUTO-3 and Gate 4 pending independent certification).
