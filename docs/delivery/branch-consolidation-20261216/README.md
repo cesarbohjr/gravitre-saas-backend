@@ -2379,3 +2379,30 @@ No hold was released early in any spoken-cancel trial (no `onset_release` before
 **Correction to the two earlier run entries.** The native arm also failed 3 of 3 in run 50401490162 and in run 50439488845 (`ACCEPTANCE_REPETITION n native FAIL` in each job log). Those entries graded only the voice trials and did not say so. The native failure is therefore pre-existing and persistent across three runs, and is not caused by the onset hold change.
 
 No Voice gate is PASS. M1 Voice NOT CERTIFIED.
+
+#### Core lane: answers to Nexus's reviews of C04 b3 and a6; Integration's review of the a2 follow-up recorded (2026-12-19, Claude Core)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | test commit `7d21ce02b` and code commit `5a5430121` on parent `8e4ad78ab`; this entry is the next commit (readback in the push result) |
+| track / milestone | Core / M1 |
+| requirement_ids | C04 b3 (test gap), C04 a6 (missed names), C04 a2 follow-up (review record) |
+| changed_paths | `backend/tests/services/test_replayed_finalize_publishes_once.py`; `backend/app/workflows/binding_validation.py`; `backend/tests/workflows/test_select_record_id_bound.py`; this ledger |
+| passed | b3: the module, `test_durable_outcome_delivery.py`, `test_play_execution_bridge.py` and the `*outcome*` service modules, 299 passed. a6: `tests/workflows`, `tests/outcome_packs`, `tests/marketplace` and every module that imports binding validation or member selection, 1,675 passed. **PostgreSQL** `tests/db` with both: 648 passed, 30 skipped, 8 failed; these are the same 8 PostgREST cases (listed by name). All local |
+| failed | none attributable. b3 knockout: with the bridge's `delivery_id` set to `None`, the new test fails (the replay adds two rows). a6 failing first: both new tests fail on the parent |
+| not_run | the 8 PostgREST cases (environment); hosted CI; full backend suite |
+| status_by_requirement | C04 b3 test gap CLOSED (TESTED); a6 follow-up IMPLEMENTED, TESTED, INTEGRATED, not REVIEWED; a2 follow-up REVIEWED by Nexus and by Integration |
+| remaining_blockers | C04: a3, a4, a7, c1, c2 owner rulings; review of the a6 follow-up |
+| next_action / owner | review of `5a5430121` (Nexus) |
+
+**b3 test gap (Nexus).** The earlier test computed the ACTIONED id itself, so removing the id from `_record_play_actioned_result` failed no test. The new test calls the bridge twice for a Play-bound run with two writes that have no governed receipt (`hubspot.deals.update`, `hubspot.contacts.create`). It checks there are exactly two rows, that the replay changes nothing, and that their ids are the position-based ones (`<action>:0`, `<action>:1`). Nexus's addition is recorded as a residual: on replay, an id collision whose identity fields differ raises, and the rest of that pass is abandoned. That fails safe but can miss later writes.
+
+**a6 missed names (Nexus).**
+- **Name rule widened.** It now also catches `dealID`, `contactIDs`, `uuid`, `*_uuid`, `recordUuid`, `gid` and `*_gid`.
+- **Recipe rule added.** Any plain record-id name that a registered verification recipe declares (`record_id_fields` or `record_id_param`) is a record-id field. Of those names, only `page_url` and `url` (Search Console) were missed before. A test now pins that every recipe-declared name is caught.
+- **Not taken.** Nexus's per-write variant: checking the recipe of the specific write a selection feeds. Every shipped Play writes through a `capability.*` action that resolves to a vendor only at run time, so `record_id_fields(action)` is `None` for all of them and the per-write check would never fire on a shipped Play. The global recipe set covers the same names.
+- **Not guessed.** `number`, `key` and `issue_key` are not added. They are too often content (`phone_number`, a settings key), and no registered recipe declares them. Every shipped Play still passes.
+
+**a2 follow-up `5b006f13d`, reviews.** Nexus REVIEWED it with no defect; their entry is at `b4fef7abc` and it closes their residual. Integration REVIEWED it with no defect (reported to Core by message; recorded here). They found that it fails closed before the claim, has a single caller, and that no backend or web code branches on the old code. The new test fails on the parent: 107 passed in the targeted modules; 618 passed and 5 skipped in a wider selection, plus 3 Redis-only errors present in their base run. Their note: when the owner read fails for a write that already completed, the reply is now "try again" instead of the replay message. Before this change that case answered "unauthorized", so this is not a regression.
+
+C04 stays PARTIAL. M1 NOT CERTIFIED.
