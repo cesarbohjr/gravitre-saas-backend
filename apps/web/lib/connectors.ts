@@ -7,7 +7,13 @@
 import managedConnectors from "./managed-connectors.json"
 
 export const MANAGED_CONNECTOR_VENDOR_KEYS = new Set(managedConnectors.map((entry) => entry.vendorKey))
-export const MANAGED_OAUTH_FALLBACK_VENDOR_KEYS = new Set(["slack", "google_ads", "google_analytics"])
+// Native connectors whose expired sign-in may be renewed through managed OAuth when the
+// backend's managed catalog lists the provider as available (backend NANGO_FALLBACK_REGISTRY).
+export const MANAGED_OAUTH_FALLBACK_VENDOR_KEYS = new Set([
+  "slack", "google_ads", "google_analytics",
+  // CH-65: opt-in managed OAuth for these four native connectors.
+  "ahrefs", "linear", "gitlab", "meta_marketing",
+])
 
 export function isManagedConnectorVendor(vendor: string): boolean {
   return MANAGED_CONNECTOR_VENDOR_KEYS.has(connectorVendorKey(vendor))

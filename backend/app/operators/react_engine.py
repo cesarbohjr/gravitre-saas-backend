@@ -1248,6 +1248,11 @@ class ReActEngine:
                             args=args,
                             user_message=user_message,
                             connected_integrations=connected,
+                            # CH-73: the sealed run scope above already checked these
+                            # arguments. Do not overwrite them from the generated task
+                            # prompt after approval, or the approved write no longer
+                            # matches its own approval and is refused.
+                            args_approved=True,
                         )
                         if not proof.ok:
                             return {

@@ -2198,3 +2198,22 @@ Reviewed on `c737617bd`. Reviewer is not the author. Behind `voice_onset_hold_v1
 **Change.** `hold()` numbers each hold. The hold timeout and the deferred quiet release both carry the number of the hold they were armed for, and `_release_if_same_hold` does nothing once that hold has ended. The quiet release clears `_wordless` only if it is still its own handle, so it cannot orphan a later hold's timer. Tests: `test_a_deferred_release_already_scheduled_cannot_end_the_next_hold` and `test_a_timeout_already_scheduled_cannot_end_the_next_hold` reproduce Core's probe (run the callback, end the hold, start a new one, yield).
 
 **Open (Core point 1, not changed).** The minimum age counts from the start of the hold, so a second pause in the same speech after 0.7 s still releases at once. The failure becomes rarer and later, not impossible.
+#### CH-73: an approved agent write executes; four connector keys on the web reconnect list (2026-12-19, Claude Nexus)
+
+Founder approval 2026-12-19. Built on `d5b6292a2`.
+
+**CH-73.** On development an agent's approved write never executed. Re-enabling the PR's `approved` case of `test_dec012_agent_write_to_durable_outcome` found two blockers in a row:
+- `backend/app/operators/react_engine.py`: after the sealed approval-scope check, the write compile step re-read the generated task prompt and overwrote approved fields (body, text, recipient and so on), so the write no longer matched its approval. It now passes `args_approved=True`, as PR #611 did. The flag skips only that overwrite; every other compile check still runs.
+- `backend/app/workflows/policy.py` (`resolve_policy`): an agent's run has no `workflow_id`, so the workflow-specific lookup filtered a uuid column with an empty string. The database rejects that, so `run_dispatch_authority` could not resolve and every approved agent write was refused (`workflow_approval_invalid`). With no workflow, the lookup now skips straight to the org default, then the safe default. A workflow-specific policy still wins when there is a workflow.
+
+Tests:
+- `tests/operators/test_agent_intelligence.py`: `approved` re-enabled. The fixture now creates `approval_policies`, gives `organizations` its `settings` column, adds the trigger (owner) and an approver (admin) as members, and records the approval in `run_approvals`. These are what `commit_run_write_dispatch` re-checks under the run lock. The approved run writes once, is verified against the independent receiver and completes. The PR expected a replay after completion to return the stored receipt; development refuses it because a finished run never authorizes another write (the terminal-run rule from `66074dc41`). The test asserts that refusal, for unchanged and changed arguments, with still exactly one write.
+- `tests/master_qa/canonical_pg_repository.py`: `approval_policies` added to the allowed tables, and `is_` (IS NULL) supported.
+- New `tests/workflows/test_policy_without_workflow.py` (5 cases).
+- Knockouts: reverting either application change fails the approved case; reverting the policy change fails 4 of the 5 policy cases.
+
+**Web reconnect list.** `apps/web/lib/connectors.ts`: `ahrefs`, `linear`, `gitlab` and `meta_marketing` added to `MANAGED_OAUTH_FALLBACK_VENDOR_KEYS`. An expired sign-in uses managed OAuth only when the backend's managed catalog lists that provider as available; otherwise, and whenever the sign-in has not expired, reconnect stays native. New `apps/web/__tests__/connectors/reconnect-managed-fallback.test.ts` (13): the four are listed and BambooHR, Greenhouse, PayPal and Shopify are not, plus the three reconnect paths for each vendor. Reverting the list fails 5. The web tests ran here against the installed dependencies of the main checkout: full web suite 426 files, 3,135 passed, 5 skipped; `tsc --noEmit` clean.
+
+Results: affected tests on `c737617bd` (agent intelligence, workflows, master QA, dispatch authority, autonomous dispatcher): 970 passed. Full backend suite on `b546ecaea` with this change: 22,011 passed, 49 skipped, 1 failed, 94 errors. The failure is the known speech-timing flake (CH-24) and passes alone. The errors are container-only: 85 from PostgreSQL fixtures that run `initdb` as root and 9 from Redis, all present without this change.
+
+Status: CH-73 INTEGRATED, not certified; CH-65 web reconnect INTEGRATED, not certified. M1 NOT CERTIFIED.

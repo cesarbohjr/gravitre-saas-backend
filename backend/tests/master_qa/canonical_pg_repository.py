@@ -122,12 +122,15 @@ class PgTable:
             "workflows", "workflow_defs", "runs", "run_steps",
             "play_installations", "agent_action_outcomes", "audit_logs", "audit_events",
             "notifications", "intelligence_outcome_events", "agent_execution_interrupts", "agent_jobs",
+            # Read by the run dispatch authority before an approved write is sent (CH-73).
+            "approval_policies",
         }, name
         self.pg = pg
         self.name = name
         self.verb = "select"
         self.columns = "*"
         self.filters = []
+        self.null_filters = []
         self.payload = None
         self.limit_n = None
         self.order_col = None
@@ -154,6 +157,12 @@ class PgTable:
 
     def eq(self, name, value):
         self.filters.append((name, value))
+        return self
+
+    def is_(self, name, value):
+        # Only ``IS NULL`` is used (an org-wide default policy row).
+        assert value is None or str(value).lower() == "null", value
+        self.null_filters.append(name)
         return self
 
     def limit(self, n):
@@ -206,6 +215,9 @@ class PgTable:
                 sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder())
                 for k, _ in self.filters)
             args.extend(_bind(v) for _, v in self.filters)
+        if self.null_filters:
+            stmt += sql.SQL(" AND " if self.filters else " WHERE ") + sql.SQL(" AND ").join(
+                sql.SQL("{} IS NULL").format(sql.Identifier(k)) for k in self.null_filters)
         if self.order_col and self.verb == "select":
             stmt += sql.SQL(" ORDER BY {} {}").format(
                 sql.Identifier(self.order_col),

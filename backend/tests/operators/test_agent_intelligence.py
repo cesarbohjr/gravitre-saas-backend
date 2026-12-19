@@ -1393,14 +1393,12 @@ async def test_dec012_execute_task_real_react_dispatch(
 
 # --- Recovered from historical PR #611 (e2e6c84f), CH-70: agent write to durable outcome ---
 
+DEC012_APPROVER = "66666666-6666-4666-8666-666666666666"
+
+
 @pytest.mark.asyncio
-# The PR also ran this with "approved". That case is left out: on development the
-# write preflight re-reads the generated task prompt after approval and adds
-# `body`/`text` to the arguments, so the sealed scope refuses the write with
-# approval_scope_args_mismatch (the PR passes args_approved=True in
-# react_engine). Recorded for a Core decision; the approved branch below stays
-# so the case can be re-enabled without re-porting.
-@pytest.mark.parametrize("approval_status", ["pending_approval", "revoked"])
+# "approved" proves CH-73: an approved agent write executes and reaches its outcome.
+@pytest.mark.parametrize("approval_status", ["pending_approval", "revoked", "approved"])
 async def test_dec012_agent_write_to_durable_outcome(
     agent_row, intelligence, monkeypatch, tmp_path, request, approval_status,
 ):
@@ -1509,6 +1507,20 @@ async def test_dec012_agent_write_to_durable_outcome(
                 "finished_at timestamptz, updated_at timestamptz, started_at timestamptz, attempts integer DEFAULT 0);")
         pg.psql((MIGRATIONS / "20261125040000_agent_job_run_binding.sql").read_text())
         pg.psql((MIGRATIONS / "20260606200000_agent_execution_interrupts.sql").read_text())
+        # The run dispatch authority reads the current approval policy before an
+        # approved write is sent; no row means the safe default (CH-73).
+        pg.psql("CREATE TABLE IF NOT EXISTS public.approval_policies (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "
+                "org_id uuid NOT NULL, workflow_id uuid, required_approvals integer NOT NULL DEFAULT 1, "
+                "approver_roles text[] NOT NULL DEFAULT '{}', run_types text[] NOT NULL DEFAULT '{}');")
+        # The dispatch commit compares the workspace's saved role settings.
+        pg.psql("ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}'::jsonb;"
+                f"INSERT INTO public.organizations(id) SELECT '{ORG}' "
+                f"WHERE NOT EXISTS (SELECT 1 FROM public.organizations WHERE id='{ORG}');"
+                # The trigger and the approver are current members; the approver's role
+                # holds approve_writes under the default settings.
+                "CREATE TABLE IF NOT EXISTS public.organization_members(org_id uuid, user_id text, role text);"
+                f"INSERT INTO public.organization_members(org_id, user_id, role) VALUES "
+                f"('{ORG}', '{USER}', 'owner'), ('{ORG}', '{DEC012_APPROVER}', 'admin');")
         ledger = PgClient(pg.host, pg.port)
         repository_rpc = client.rpc
 
@@ -1525,6 +1537,11 @@ async def test_dec012_agent_write_to_durable_outcome(
             "parameters": {"approval_scope": seal_approval_scope(definition)},
         }).execute().data[0]
         run_id = run["id"]
+        if approval_status == "approved":
+            # The recorded approval the dispatch commit re-checks under the run lock.
+            client.table("run_approvals").insert({
+                "org_id": ORG, "run_id": run_id, "approver_id": DEC012_APPROVER, "status": "approved",
+            }).execute()
         monkeypatch.setattr(agent_jobs, "get_supabase_client", lambda *_: client)
         monkeypatch.setattr("app.operators.agent_intelligence.get_agent_intelligence", lambda: intelligence)
         monkeypatch.setattr("app.operators.agent_intelligence.resolve_agent_record", lambda *a, **kw: agent_row)
@@ -1637,14 +1654,19 @@ async def test_dec012_agent_write_to_durable_outcome(
         for table in ("notifications", "intelligence_outcome_events"):
             assert pg.value(f"SELECT count(*) FROM public.{table}") == "1"
 
+        # The run is now completed. On development a finished run never authorizes
+        # another write (terminal-status rule in run_allows_catalog_write_execution),
+        # so a replay, or a replay with changed arguments, is refused before any
+        # claim and the receiver still has exactly one write. (PR #611 instead
+        # replayed the stored receipt; development's rule is the stricter one.)
         replay = await execute_agent()
-        assert replay.outcome_verified
-        assert replay.tool_calls[0]["result"]["verification"]["resource_id"] == "1"
+        assert replay.tool_calls[0]["result"]["error_code"] == "canvas_write_authority_blocked"
+        assert not replay.outcome_verified
         assert receiver.writes == 1
         changed = {**args, "email": "different@example.invalid",
                    "properties": {"email": "different@example.invalid"}}
         rejected = await execute_agent(changed)
-        assert rejected.tool_calls[0]["result"]["error_code"] == "approval_scope_args_mismatch"
+        assert rejected.tool_calls[0]["result"]["error_code"] == "canvas_write_authority_blocked"
         assert not rejected.outcome_verified
         assert receiver.writes == 1
         assert pg.value("SELECT count(*) FROM public.write_invoke_idempotency") == "1"

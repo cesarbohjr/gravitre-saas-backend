@@ -64,23 +64,26 @@ def resolve_policy(
     Resolve policy: 1) workflow-specific, 2) org default, 3) safe default.
     Returns (required_approvals, approver_roles).
     """
-    # 1) Workflow-specific
-    r = (
-        client.table("approval_policies")
-        .select("required_approvals, approver_roles, run_types")
-        .eq("org_id", org_id)
-        .eq("workflow_id", workflow_id)
-        .limit(1)
-        .execute()
-    )
-    if r.data and len(r.data) > 0:
-        row = r.data[0]
-        if run_type in (row.get("run_types") or []):
-            return PolicyResolution(
-                int(row.get("required_approvals", 1)),
-                list(row.get("approver_roles") or []),
-                "policy",
-            )
+    # 1) Workflow-specific. A run with no workflow (an agent's task run) has no
+    # workflow policy; an empty id is not a valid uuid filter and would make the
+    # lookup itself fail, refusing every approved agent write (CH-73).
+    if str(workflow_id or "").strip():
+        r = (
+            client.table("approval_policies")
+            .select("required_approvals, approver_roles, run_types")
+            .eq("org_id", org_id)
+            .eq("workflow_id", workflow_id)
+            .limit(1)
+            .execute()
+        )
+        if r.data and len(r.data) > 0:
+            row = r.data[0]
+            if run_type in (row.get("run_types") or []):
+                return PolicyResolution(
+                    int(row.get("required_approvals", 1)),
+                    list(row.get("approver_roles") or []),
+                    "policy",
+                )
     # 2) Org default (workflow_id IS NULL)
     r = (
         client.table("approval_policies")
