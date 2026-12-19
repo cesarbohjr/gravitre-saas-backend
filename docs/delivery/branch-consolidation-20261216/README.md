@@ -1605,3 +1605,10 @@ CH-67 advanced on `708980687f4e27ff498a71c1d1a38cfe645b5bac` (tree `ae1cb47bf2ee
 ## CH-60 audit pagination qualification
 
 Development `565de8a2d75a474fef824a4c6383bcb7f7349d18`, tree `449c90a65d8c3ba5865ca7ad3695e5f0a9611a43`. Disposable PostgreSQL 16.2 and PostgREST 16.6 audit-reader replay passed all 31 cases. The neighboring metrics, weekly throughput and audit filter suites passed all 29 cases in the same invocation (60 passed, zero skipped, two warnings). The metrics fixtures now support ordered, limited reads. The registered audit HTTP filter test uses capped two-row fixture pages with UUIDs and validates the timestamp/ID seek predicate. Four source rows yielded two error matches; limit one, offset one returned the second match with total two and hasMore false. Real transport covered capped scans, tenant scope, legacy timestamps and truncation separately. CH-67 runner/script qualification and M1 certification remain open.
+
+
+## CH-67 disposable runner qualification
+
+Development `ef8b9c997ab03de1baf4e1074994743707789b39`, tree `78c378d4a1a5ded63d45ac00606cd8a70c0f5de1`. All three backend runner entry points completed on a clean tracked checkout with the expected SHA. Their evidence reports recorded DEC-008 audit reader 31/31, DEC-011 department memory 9/9 and ECO-013 plan authority 8/8, each with zero skips. The three script-test modules passed 25 tests and 19 subtests with zero skips, errors or failures. Their workflow assertions use the retained historical job definition (source blob `e74ee621ca298ffb3412ba5a8d21881cd83516d2`).
+
+The disposable runtime used PostgreSQL 16.2 and PostgREST 16.6; the PostgREST archive SHA-256 was `335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1`. DEC-011 validated 48 distinct committed generations across 12 four-writer rounds and 100 authority reads (p50 1.447 ms, p95 2.811 ms, p99 3.272 ms). Hosted execution with the historical PostgreSQL 18.7 pin, live-provider acceptance and M1 certification remain unverified.
