@@ -2455,3 +2455,7 @@ Reviewed on `fe8a164cb`. Ledger only.
 | status_by_requirement | C04 a6 follow-up REVIEWED. CH-73 P1 answered with no change. CH-73 stays INTEGRATED and REVIEWED (Core); not certified |
 | remaining_blockers | none from these two |
 | next_action / owner | none |
+
+#### Voice native approval — independent retained manifest readback
+
+Integration read the three native manifests in [artifact 17294032428](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50445698866/artifacts/17294032428) after verifying archive SHA-256 `6a3ddb64fe001a37374c2ca3a6b0368322982f87019e4d0688a1df1c560f42dd`. Each manifest identifies `5fa16893d90d00ae13dd484dd5ac8a87c7783fa4`. Across Pipecat and LiveKit all 12 trials staged create_assignment awaiting confirmation without a write. All six cancel controls passed with zero effects. All six approval trials returned AssertionError at the first durable creation check: the pending status was executing and the independent job query found zero new jobs at readback. The later provenance, audit and replay assertions were never reached on those trials. This locates the failing boundary; the manifests cannot distinguish delayed completion from a failed write. Voice/Core next: exercise claim-to-creation and finalization through the shared assignment path with disposable storage and deterministic synchronization, including an independent terminal read and replay. No paid rerun or change to Voice thresholds. The paired gate remains open.
