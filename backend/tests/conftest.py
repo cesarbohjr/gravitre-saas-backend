@@ -134,8 +134,6 @@ def _set_required_env_vars():
     os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "service-role-test")
     os.environ.setdefault("SUPABASE_JWT_SECRET", "jwt-secret-test")
     os.environ.setdefault("OPENAI_API_KEY", "sk-test-openai")
-    os.environ.setdefault("ANTHROPIC_API_KEY", "sk-test-anthropic")
-    os.environ.setdefault("GOOGLE_API_KEY", "test-google-key")
     os.environ.setdefault("BLOB_READ_WRITE_TOKEN", "blob_test_token")
     yield
 
