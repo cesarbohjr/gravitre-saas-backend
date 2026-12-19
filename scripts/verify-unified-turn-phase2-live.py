@@ -217,7 +217,7 @@ async def chat_turn(
     }
 
 
-def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso: str, phrase_category: str | None = None) -> dict | None:
+def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso: str, phrase_category: str | None = None, pending_status: bool = False) -> dict | None:
     for _ in range(20):
         rows = (
             sb.table("audit_events")
@@ -227,7 +227,7 @@ def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso:
             .eq("resource_id", conversation_id)
             .in_(
                 "action",
-                [
+                ["action_lifecycle.write_status.answered"] if pending_status else [
                     "unified_turn.shadow.completed",
                     "unified_turn.live.completed",
                     "unified_turn.live.fallthrough",
@@ -552,6 +552,15 @@ def judge_case(case: dict[str, Any], turn: dict[str, Any], shadow: dict | None) 
 
     if shadow is None and not kb_without_audit:
         failures.append("missing_shadow_audit")
+    elif case.get("id") == "status_check_pending":
+        pending = case["seed"]["pending_task"]
+        if (shadow.get("action") != "action_lifecycle.write_status.answered"
+                or meta.get("pending_task_type") != pending["type"]
+                or meta.get("pending_task_status") != pending["status"]
+                or meta.get("pending_invoke_action") != pending["params"]["invoke_action"]):
+            failures.append("pending_status_evidence_mismatch")
+        if not assistant.strip():
+            failures.append("empty_status_answer")
     elif shadow is not None:
         outcome = str(meta.get("outcome_kind") or "")
         allowed = case.get("shadow_outcome_any")
@@ -580,7 +589,8 @@ def judge_case(case: dict[str, Any], turn: dict[str, Any], shadow: dict | None) 
         "model_text_full": model_text,
         "imperfect_input": bool(case.get("imperfect_input")),
         "typo_tokens": list(case.get("typo_tokens") or []),
-        "shadow_outcome": meta.get("outcome_kind"),
+        "evidence_path": "pending_status" if case.get("id") == "status_check_pending" else (shadow or {}).get("action"),
+        "shadow_outcome": None if case.get("id") == "status_check_pending" else meta.get("outcome_kind"),
         "shadow_latency_ms": latency_ms,
         "shadow_first_token_proxy_ms": meta.get("first_token_proxy_ms"),
         "live_served": meta.get("live_served"),
@@ -720,6 +730,7 @@ async def main() -> int:
                 shadow = fetch_shadow_audit(
                     sb, org_id=org_id, conversation_id=conv_id, after_iso=started,
                     phrase_category=case.get("phrase_category"),
+                    pending_status=case["id"] == "status_check_pending",
                 )
                 verdict = judge_case(case, turn, shadow)
                 results.append(

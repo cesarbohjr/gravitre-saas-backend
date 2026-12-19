@@ -229,3 +229,18 @@ def test_standing_persona_requires_complete_text_and_fixed_unified_coverage():
     assert summarize(rows[:-1])["verdict"] == "FAIL"
     for i in range(30):
         assert summarize(replay(bad_text=i))["verdict"] == "FAIL"
+
+
+def test_phase2_pending_status_checks_observed_seed():
+    from app.services.action_lifecycle import recent_write_status_turn
+    case = next(c for c in probe["CASES"] if c["id"] == "status_check_pending")
+    follow = recent_write_status_turn(case["message"], case["seed"])
+    row = {"action": "action_lifecycle.write_status.answered", "metadata": follow["status_evidence"]}
+    turn = {"http": 200, "assistant": "It is waiting for approval."}
+    judge = probe["judge_case"]
+    assert judge(case, turn, row)["ok"]
+    assert judge(case, turn, row)["shadow_outcome"] is None
+    for key in ("pending_task_type", "pending_task_status", "pending_invoke_action"):
+        assert not judge(case, turn, dict(row, metadata={**row["metadata"], key: "different"}))["ok"]
+    assert not judge(case, turn, dict(row, action="unified_turn.live.completed"))["ok"]
+    assert not judge(case, turn, None)["ok"]
