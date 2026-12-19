@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 MSP_STACK_MODULES = frozenset({
     "tests/integration/test_msp_owner_create.py",
     "tests/integration/test_workspace_creation_registered.py",
+    "tests/integration/test_voice_assignment_registered.py",
     "tests/integration/test_msp_database_security.py",
     "tests/integration/test_msp_rest_isolation.py",
     "tests/integration/test_msp_live_acceptance.py",

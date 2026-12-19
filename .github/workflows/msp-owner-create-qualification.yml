@@ -24,6 +24,7 @@ on:
       - 'backend/app/services/msp_org_context.py'
       # Core's workspace transaction: registered route test and PostgreSQL controls.
       - 'backend/tests/integration/test_workspace_creation_registered.py'
+      - 'backend/tests/integration/test_voice_assignment_registered.py'
       - 'backend/tests/db/test_atomic_workspace_creation_pg.py'
       - 'backend/tests/db/pg_harness.py'
       - 'backend/app/routers/org.py'

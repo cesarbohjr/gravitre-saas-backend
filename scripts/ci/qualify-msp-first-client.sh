@@ -480,6 +480,7 @@ seed_rc=0
 qualification_tests=(
   tests/integration/test_msp_owner_create.py
   tests/integration/test_workspace_creation_registered.py
+  tests/integration/test_voice_assignment_registered.py
   tests/db/test_atomic_workspace_creation_pg.py
   tests/integration/test_msp_database_security.py
   tests/integration/test_msp_rest_isolation.py
