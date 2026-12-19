@@ -264,6 +264,10 @@ Core now refuses a voice turn for an unknown or unreadable agent voice with 404/
 
 Also checked against recent Core changes, with no Front change needed: audit seek pagination (`565de8a2d`; the web already shows `truncated`), the PHI untag hold (`5c7d7194d`; no client calls `PUT /connectors/{id}/phi`), and Goal system availability (`f23641189`; the wizard reads the same workspace's connectors, and Core's new fields appear only on its fallback path).
 
+### Freshservice triggers save is signed in and workspace-pinned, 2026-12-19
+
+Found in a sweep for raw response text shown to users. The connector page's Freshservice triggers panel read with the signed-in client but saved with a bare `fetch`. The Next proxy forwards only the request's own `Authorization`, `x-org-id` and `x-environment` headers, so the admin `PUT` went to Core with no bearer token or workspace, and any error body (HTML or JSON) was put into a toast as-is. Now the read and the save both go through `fetcher`, pinned to the panel's workspace (`useActiveWorkspaceScope`), and the cache entry is keyed by it. Failures use fixed words: no answer or a 5xx says the save wasn't confirmed and that saving again is safe (Core's `PUT` replaces the whole list); a 4xx keeps Core's extracted message; a workspace change before sending says nothing was saved. `components/connectors/freshservice-triggers-panel.tsx`. Test: `__tests__/connectors/freshservice-triggers-panel.test.tsx` (5; all 5 fail before the fix). Connector and workspace-isolation suites 38 passed; tsc and eslint clean. Not checked against a live Freshservice account. Local only.
+
 ## Web AI-workspace and Voice audit: dispositions (2026-12-13)
 
 These are the findings of the earlier read-only audit of `/ai` and web Voice, rechecked against `development`.
