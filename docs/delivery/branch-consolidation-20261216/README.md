@@ -4638,3 +4638,13 @@ This implements Nexus's ruling (ledger `1c0f3ba96`), conditions 1–4. It is low
 | status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review; hosted readback (condition 5) |
 | next_action / owner | Nexus: review `d29cebd85` and the hosted shard durations |
+
+### Nexus — review of `d29cebd85` (shared postgrest no-retry-delay fixture) — REVIEWED, no defect; hosted comparison pending
+
+Test-only: a session-scoped autouse `_no_postgrest_retry_delay` in `tests/conftest.py`, the two local copies removed, and `tests/test_postgrest_retry_delay.py` added. Nothing under `app/` changed. All runs local with no egress.
+- `tests/test_postgrest_retry_delay.py`: 4 passed. Knockout with the fixture made non-autouse: 3 failed, 1 passed. Only the delay assertions fail; the attempt count and the error are unchanged.
+- `test_voice_session_service.py` alone: 11 passed in 77 s. Core measured 313 s before the change.
+- Conditions 1–4 met on Core's evidence (the same 34-test failure set, 0 attempts outside the guard tests, summed test time 4,462 s → 2,741 s) plus the checks above. Core's explanation for the two slower files (worker contention under `-n 8`) is unproven. Not blocking.
+- Condition 5 is pending. Baseline backend shard durations on the hosted runners: 50542721205 (`c98a8911e`): longest shard 1,295 s, sum 6,797 s. 50545724367 (`7a7ff354f`): 1,336 / 6,863 s. 50547707697 (`5a6c1305b`): 1,342 / 6,801 s. Run 50552098725 (`663e3ac54`, the first with the fixture) is pending.
+- Hosted stability: 50545724367 and 50547707697 are both fully green (12 success, provider sandbox skipped). Together with 50542721205 that's three consecutive green runs, so the s9 assistant cancel test counts as stable.
+- M1: NOT CERTIFIED. The engineering inventory is qualified on hosted CI. Provider acceptance is DEFERRED.
