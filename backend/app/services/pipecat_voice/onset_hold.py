@@ -119,6 +119,11 @@ class OnsetHoldGate(FrameProcessor):
         self._timeout: asyncio.TimerHandle | None = None
         # A quiet release waiting for the hold to reach its minimum age.
         self._wordless: asyncio.TimerHandle | None = None
+        # Counts holds. A timer's callback only schedules a task, so cancelling
+        # the timer cannot stop a task already scheduled: each deferred release
+        # carries the number of the hold it was armed for and does nothing once
+        # that hold has ended (Core review of 513a138d4, O1).
+        self._hold_seq = 0
         # A turn (Flux start of turn) began since the hold started.
         self._turn_started = False
         # Set while not holding; transport writes wait on it.
@@ -153,12 +158,14 @@ class OnsetHoldGate(FrameProcessor):
         if self.holding:
             return False
         self._held_at = self._clock()
+        self._hold_seq += 1
+        seq = self._hold_seq
         self._turn_started = False
         self._open.clear()
         try:
             loop = asyncio.get_running_loop()
             self._timeout = loop.call_later(
-                self._max_hold_s, lambda: loop.create_task(self.release("timeout"))
+                self._max_hold_s, lambda: loop.create_task(self._release_if_same_hold(seq, "timeout"))
             )
         except RuntimeError:
             self._timeout = None
@@ -244,12 +251,24 @@ class OnsetHoldGate(FrameProcessor):
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        self._wordless = loop.call_later(wait, lambda: loop.create_task(self._deferred_wordless_release()))
+        seq = self._hold_seq
+        handle: asyncio.TimerHandle | None = None
 
-    async def _deferred_wordless_release(self) -> None:
-        self._wordless = None
-        if self.holding and not self._turn_started:
-            await self.release("no_speech")
+        def _fire() -> None:
+            nonlocal handle
+            if self._wordless is handle:
+                self._wordless = None
+            loop.create_task(self._release_if_same_hold(seq, "no_speech", wordless=True))
+
+        handle = loop.call_later(wait, _fire)
+        self._wordless = handle
+
+    async def _release_if_same_hold(self, seq: int, reason: str, *, wordless: bool = False) -> None:
+        if not self.holding or seq != self._hold_seq:
+            return  # the hold this was armed for has ended
+        if wordless and self._turn_started:
+            return
+        await self.release(reason)
 
     def speech_resumed(self) -> None:
         """The detector heard speech start again: a pending quiet release is void."""

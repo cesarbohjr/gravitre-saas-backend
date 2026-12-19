@@ -225,6 +225,44 @@ async def test_a_pending_quiet_release_never_outlives_its_hold(
     await gate.release("test")
 
 
+@pytest.mark.asyncio
+async def test_a_deferred_release_already_scheduled_cannot_end_the_next_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Core review of 513a138d4, O1: the timer's callback runs, hold A ends
+    # before the scheduled task runs, hold B starts; B must stay held.
+    monkeypatch.setattr(onset_hold, "WORDLESS_RELEASE_MIN_HOLD_S", 0.05)
+    gate, _ = await _gate(max_hold_s=5.0)
+    gate.hold()
+    await gate.release_if_wordless()
+    handle = gate._wordless
+    assert handle is not None
+    handle._run()  # the callback runs: the release task is now scheduled
+    gate._stop()  # hold A ends before that task runs
+    gate.hold()  # hold B
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert gate.holding is True, "a release armed for hold A must not end hold B"
+    await gate.release_if_wordless()
+    assert gate._wordless is not None, "hold B keeps its own pending release"
+    await gate.release("test")
+
+
+@pytest.mark.asyncio
+async def test_a_timeout_already_scheduled_cannot_end_the_next_hold() -> None:
+    gate, _ = await _gate(max_hold_s=5.0)
+    gate.hold()
+    handle = gate._timeout
+    assert handle is not None
+    handle._run()
+    gate._stop()
+    gate.hold()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert gate.holding is True, "hold A's timeout must not end hold B"
+    await gate.release("test")
+
+
 def test_the_minimum_hold_before_a_quiet_release_stays_inside_the_hold_limit() -> None:
     assert 0 < WORDLESS_RELEASE_MIN_HOLD_S < ONSET_HOLD_MAX_S
 
