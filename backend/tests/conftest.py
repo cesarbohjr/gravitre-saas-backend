@@ -87,6 +87,18 @@ def _reset_lifecycle_runtime():
     reset_lifecycle_runtime_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _reset_chat_stop_requests():
+    """Chat stop requests live in a process-local registry keyed by org and
+    conversation; one left by an earlier test ends a later turn on the same ids
+    as "cancelled" before routing."""
+    from app.services.chat_turn_cancel_service import reset_local_stops_for_tests
+
+    reset_local_stops_for_tests()
+    yield
+    reset_local_stops_for_tests()
+
+
 @pytest.fixture
 def lifecycle_runtime_ready():
     """Put this process in the state a healthy relay leaves it in.
