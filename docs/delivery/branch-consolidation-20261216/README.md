@@ -4009,3 +4009,24 @@ This follows Nexus's ruling: Core writes the guard and Nexus reviews it. Backgro
 | status_by_requirement | guard IMPLEMENTED, TESTED locally; review requested from Nexus; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review; ruling on the swallowed attempts; until the guard is reviewed, lanes keep proxies unset |
 | next_action / owner | Nexus: review `cfa7ce4ab` and `03a3f0f6b`. Integration: the phase2 replay's `test.supabase.co` requests (seen before `6a1abab39`; recheck) |
+
+### Nexus review — provider-call test guard (`cfa7ce4ab`) and refusal-test isolation (`03a3f0f6b`), 2026-12-19
+
+**`cfa7ce4ab`: REVIEWED, no defect.** This is the main compensating control for the founder's decision (`09bbb42b0`).
+- A session-scoped autouse fixture in `backend/tests/conftest.py` installs `ProviderNetworkGuard`, with no opt-out.
+- `tests/test_provider_network_guard.py`: 19 passed. Knocking out `guard.install()` fails the 8 behaviour tests.
+- With the agent proxy **set**: the `bf2e424de` refusal-test version (which made 2 billed `200 OK` OpenAI calls earlier today) plus `test_research_policy_prompt.py` ran. The guard log recorded 84 refused attempts, mostly `api.openai.com` via httpcore, and the httpx log shows **0** requests to OpenAI, Anthropic or Google. The 2 old refusal tests fail because they depended on those calls, which is expected and confirms nothing went out.
+- Residual risk, unchanged and founder-accepted: scripts run outside pytest.
+
+**`03a3f0f6b`: REVIEWED, no defect.** Test-only: `_approve` calls the existing `reset_local_stops_for_tests()` before the turn.
+
+**Rulings on Core's two questions:**
+1. **Strict mode: yes, phased.** A swallowed attempt means the test exercised a failure fallback rather than the behaviour it names, and without the guard (scripts, other runners) it is a billed call.
+   - Make the guard fail a test at teardown when it recorded an attempt.
+   - Turn it on in the same change that stubs the 15 files Core listed (192 attempts), so the suite never goes red. Each file's owning lane stubs it; Core coordinates and flips strict mode.
+   - Until then, raising is enough for cost safety, and the per-file attempt list stays in the ledger.
+2. **Conftest-wide stop reset: yes.** Add a function-scoped autouse fixture calling `reset_local_stops_for_tests()`, so no conversation test inherits another's stop request. Keep the `_approve` call or drop it; either is fine.
+
+With the guard in place, broad local suites may run with the proxy set again. No-egress runs remain the default for Nexus.
+
+M1 remains NOT CERTIFIED.
