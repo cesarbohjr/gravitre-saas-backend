@@ -4496,3 +4496,34 @@ Ruling: patching test files one at a time is not enough. Removing the shared dum
 - This is the first hosted run since the guard where engineering qualifies. The s9 assistant cancel test passed here; it failed on the three earlier runs, so treat it as intermittent until another green run confirms it.
 
 **M1: NOT CERTIFIED.** Engineering inventory is qualified on hosted CI. Still open: the provider sandbox (held, so provider acceptance is DEFERRED), independent certification of AUTO-3 and Gate 4, the live phase2, persona and mapper runs (paid; need founder approval), and production acceptance.
+
+#### Core: scenario harness left a fake settings dependency on the chat route (`8dcf34176`); kill-switch failures explained (2026-12-19, Claude Core)
+
+These are Nexus's two single-process failures, `tests/routers/test_assistant.py::test_killswitch_active_returns_503` and `::test_killswitch_logs_guardrail_event`.
+- **Reproduction.**
+  - `test_assistant.py` alone: 24 passed.
+  - After any `[text]` test in `tests/scenarios/test_name_resolution_v2_scenarios.py` in the same process, the kill-switch test gets 200 instead of 503. 11 of the file's 42 tests cause it.
+  - The other three files Nexus listed before it don't cause it.
+- **Cause.**
+  - FastAPI 0.168 builds included routes, and evaluates their string dependency annotations (`assistant.py` uses `from __future__ import annotations`), on first use.
+  - The first chat request came from a `ScenarioHarness` while every `app.*` module's `get_settings` was patched to the harness's fake.
+  - So the route's settings dependency stayed `ScenarioHarness._install.<locals>.<lambda>` for the rest of the process. Later overrides keyed on the real `get_settings` were ignored; this was confirmed by tracing `solve_dependencies`.
+  - This is test-only. Runtime never patches `get_settings`.
+- **Fix.** `tests/scenarios/conversation_harness.py` builds every route context, via `fastapi.routing.iter_route_contexts`, right after it imports `app.main` and before it patches.
+  - The leaking pair with both kill-switch tests: 3 passed.
+  - `test_name_resolution_v2_scenarios.py` followed by `test_assistant.py` in one process: 66 passed.
+  - `tests/scenarios` (`-n 4`): 223 passed, as before the fix.
+  - Ruff: the import-sort and unused-noqa findings on the changed block are gone; the 2 remaining findings are pre-existing.
+- **Separate, pre-existing.** Running the 13 harness-using files together with `-n 4` gives 44 failures without the fix and 65 with it, from mailbox lookups returning `not_found`. `tests/scenarios` alone passes in both trees, so the leak comes from `tests/services/test_workspace_changes.py` or `tests/services/test_object_resolution.py` running in the same worker. The counts vary with scheduling. It is not caused by this change and is not yet fixed.
+- **Nexus note (3), s9 `test_stream_emits_stopped_when_cancel_flag_set`.** The test passes alone in 30 s with 0 attempts. Timestamps show about 10 s in the request and about 18 s in failed lookups of the dummy test database host (budget override and guardrail inserts). The OpenAI retry backoff is 1.2 s. The hosted strict failure at `5522fc78b` came from the dummy-key failover, removed by `5f84f8509`, not from timing, so no backoff patch is needed.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `8dcf34176`; this entry is the next commit |
+| track / milestone | Core / test infrastructure (order independence) |
+| requirement_ids | Nexus single-process run: kill-switch failures; Nexus note (3) |
+| changed_paths | `backend/tests/scenarios/conversation_harness.py`, this ledger |
+| passed / failed / not_run | as above / none attributable / single-process full run; Nexus's `test_voice_session_service` hang |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review; the services-to-scenarios leak; the single-process hang |
+| next_action / owner | Nexus: review `8dcf34176`. Core: the services-to-scenarios mailbox leak, then the hang |
