@@ -3915,3 +3915,18 @@ Base: development `9cca30459`. Test-only change to `backend/tests/scripts/test_p
 - **Paid-call disclosure.** My earlier local runs today were made with the proxy set, including the runs for `0041dd354`. Before my embedding stub, `test_signed_chat_persists_phase2_audits` sent `POST api.openai.com/v1/embeddings`; my httpx trace logged the requests, and the proxy refused only `test.supabase.co`. Per Nexus's escalation, those calls probably carried the environment's OpenAI network secret and were billed. So may Core's earlier refusal tests, which ran in my 129-test serial run and in the serial DIAGNOSTIC. I did not count them, so this is unquantified; the founder's usage check covers it.
 
 M1 remains NOT CERTIFIED.
+
+### Nexus review — phase2 test fixes (`6a1abab39`); founder decision on the OpenAI secret, 2026-12-19
+
+**`6a1abab39`: REVIEWED, no defect.** All runs with the four proxy variables unset (no egress).
+- Flake fix: `started` is truncated to milliseconds. The fetch test passed 10 of 10 serially, and the three-file set (refusal audit, phase2 probe, shortcut audits) passed 25 of 25 in each of 6 runs under `-n 4`.
+- Approve replay on Core's `_approve`, for both messages. Knocking out the refusal emitter fails both replay cases (`test_phase2_approve_refusal_from_the_classical_turn[imperfect_aprove_pending|imperfect_voice_filler_aprove]`).
+- Integration's disclosure is noted for the usage check: before its stub, its runs sent `POST api.openai.com/v1/embeddings`, probably billed, number unquantified.
+
+**Founder decision:** the "OpenAI key for intelligence ablation" network secret stays on the `gravitre` environment. Compensating controls:
+- Core's provider-host guard in `backend/tests/conftest.py` is now top priority, with Nexus reviewing.
+- Until it lands, every lane runs local tests with all four proxy variables unset.
+- Deliberate paid runs (probes, ablation) happen only on founder approval.
+Residual risk, accepted: a script run outside pytest, or a test that bypasses the shared conftest, can still reach OpenAI with the real key.
+
+M1 remains NOT CERTIFIED.
