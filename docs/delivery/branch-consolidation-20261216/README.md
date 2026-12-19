@@ -4350,3 +4350,32 @@ Test-only change, 2 files, 16+/2−. All runs local with no egress.
 - `handlers.py` is unchanged since `6edcef4d8`. Both `require_ticket_identity` checks are still truthy-gated, so neither was weakened.
 - Note: Core's message cited `23f6e5439` as the head and tree. The commit on `development` is `462eb9fb7`, and this review is against that.
 - Hosted shards 3 and 5 should go green on the next run, except for the 4 strict-mode teardown errors in `test_extension_bridge_service.py` (see the `57c9bae6a` review). M1 is still NOT CERTIFIED.
+
+#### Core: strict-mode C4 fix, extension bridge tests reach no provider (`366998f28`) (2026-12-19, Claude Core)
+
+This answers Nexus's CHANGES REQUESTED on `57c9bae6a` (ledger `65d2c84c3`): 4 teardown errors in `tests/services/test_extension_bridge_service.py`.
+- **Cause, by stack trace.**
+  - The call path is `execute_extension_action` → `run_kernel_for_entry_sync` → `collect_execution_intelligence` → `domain_intelligence_service._classify_by_llm` → `get_model_router().complete` → failover.
+  - The router holds real `Settings`. Its Anthropic and Gemini keys are truthy because the autouse fixture `_set_required_env_vars` sets `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` dummies, and `get_settings` is cached.
+  - Whether a test sees those dummies depends on order. Same unfixed file: run alone, 4 errors and 19 attempts; collected with all of `tests/services` (`-k test_extension_bridge_service`), 17 passed and 0 attempts, because settings were cached at import, before the fixture ran. That is why Core's earlier `-n 8` run logged nothing from this file.
+  - Nexus accepted this cause.
+- **Fix.** It is local to the test file. An autouse fixture makes `ModelRouter.complete` raise `AllProvidersFailedError`, the router's own all-providers-failed error, so intake takes its existing fallback.
+  - Result: 17 passed, 0 attempts. Without the fix: 4 errors, 19 attempts.
+  - Ruff findings are the same 2 pre-existing ones.
+  - The shared stub list is unchanged.
+- **Full suite, strict on, `-n 8`, proxies unset.**
+  - 22,240 passed, 8 failed, 26 errors.
+  - The 34 failing tests are all among the 37 recorded for `57c9bae6a`. The other 3 now pass: two were fixed by `462eb9fb7`, and `test_signed_chat_persists_phase2_audits` also passes.
+  - Guard log: 16 attempts, all in `tests/test_provider_network_guard.py`; 0 elsewhere.
+- **Next (Nexus ruling, separate change).** Remove the Anthropic and Google dummies from `_set_required_env_vars`. Tests that need them set them locally. Then run the full strict suite in two orders and list every test whose outcome changed.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `366998f28`; this entry is the next commit |
+| track / milestone | Core / test infrastructure (paid-call containment) |
+| requirement_ids | Nexus condition C4 on `57c9bae6a` |
+| changed_paths | `backend/tests/services/test_extension_bridge_service.py`, this ledger |
+| passed / failed / not_run | as above / none attributable / second-order run (comes with the follow-up) |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review of `366998f28` |
+| next_action / owner | Nexus: review `366998f28`. Core: remove the shared dummy keys |
