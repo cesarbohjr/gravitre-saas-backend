@@ -3365,6 +3365,10 @@ async def reject_run(
     run = get_run_with_steps(client, org_id, run_id_str, environment_name)
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    if run.get("trigger_type") == "webhook":
+        from app.services.objective_ticket_trigger import require_ticket_link
+
+        require_ticket_link(client, run)
     if run.get("run_type") != RUN_TYPE_EXECUTE:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

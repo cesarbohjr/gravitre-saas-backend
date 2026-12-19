@@ -19,7 +19,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import jwt
 import psycopg
@@ -66,6 +66,10 @@ pytestmark = requires_pg
 METRIC = "tickets_resolved_within_sla"
 SECOND = str(uuid4())
 SCHEMA = """
+-- Match the Play migration's native array, including the conditional empty-array filter.
+ALTER TABLE play_runs ALTER COLUMN workflow_run_ids TYPE uuid[] USING '{}'::uuid[],
+                     ALTER COLUMN workflow_run_ids SET NOT NULL,
+                     ALTER COLUMN workflow_run_ids SET DEFAULT '{}'::uuid[];
 ALTER TABLE workflow_steps ALTER COLUMN is_retryable SET DEFAULT false;
 CREATE TABLE play_installations(id uuid PRIMARY KEY, org_id uuid, play_key text, environment_name text,
                                operating_mode text, status text);
@@ -99,11 +103,17 @@ SCHEMA += RECEIPT_TABLE + RECEIPTS.split(RECEIPT_TABLE)[1].split(";", 1)[0] + ";
 
 
 class SetupQuery(_PgQuery):
-    def eq(self, col, val):
-        # This transport's play_runs represents the production uuid[] as jsonb.
-        return super().eq(col, "[]" if col == "workflow_run_ids" and val == "{}" else val)
+    """Translate installation, activation, Play and event admission writes to SQL."""
 
-    """Translate the installation, activation and event admission upserts to SQL."""
+    def execute(self):
+        # Query sends lists as jsonb. Bind the native uuid[] input as a validated
+        # array literal instead, leaving the production equality predicate intact.
+        if self.table == sql.Identifier("play_runs") and "workflow_run_ids" in self.data:
+            ids = self.data["workflow_run_ids"]
+            literal = "{" + ",".join(str(UUID(str(v))) for v in ids) + "}"
+            self.data = {**self.data, "workflow_run_ids": literal}
+        return super().execute()
+
     def upsert(self, payload, *, on_conflict, ignore_duplicates=False):
         columns = list(map(sql.Identifier, payload))
         updates = sql.SQL(",").join(sql.SQL("{}=EXCLUDED.{}").format(c, c) for c in columns)
@@ -354,14 +364,16 @@ async def recover_admission(patch, pg, settings, send_again, stage):
     reserved = int(stage != "admission")
     reserve = admission.TicketTrigger.require_reservation if reserved else plays.reserve_objective_play
     failures = []
-    require = admission._require
+    reconnect = admission.TicketTrigger.reconnect
 
-    def checked(valid):
-        if not valid:
-            failures.append(sys._getframe(1).f_lineno)
-        require(valid)
+    def checked(*args, **kwargs):
+        try:
+            return reconnect(*args, **kwargs)
+        except admission.HTTPException as exc:
+            failures.append(exc.status_code)
+            raise
 
-    patch.setattr(admission, "_require", checked)
+    patch.setattr(admission.TicketTrigger, "reconnect", checked)
 
     def pause(*args):
         reached.set()
@@ -426,13 +438,14 @@ async def recover_admission(patch, pg, settings, send_again, stage):
             assert send_again().status_code == 409
             assert fresh.execute("SELECT count(*) FROM play_runs").fetchone() == (reserved,)
             if stage == "link":
+                assert not failures
                 # The row must match the original sealed workspace, even with
                 # the correct workflow, Play, actor and deterministic run ID.
                 fresh.execute("""UPDATE workflow_runs SET parameters=jsonb_set(
                     parameters,'{_core_objective_environment}',to_jsonb(gen_random_uuid()::text))""")
                 proceed.set()
                 await wait_for(lambda: state()[0] != "processing")
-                assert state()[:3] == ("pending", 2, []) and failures
+                assert state()[:3] == ("pending", 2, []) and failures == [409]
                 assert fresh.execute("SELECT workflow_run_ids FROM play_runs").fetchall() == [([],)]
                 assert fresh.execute("SELECT status FROM workflow_runs").fetchall() == [("pending_approval",)]
                 fresh.execute("""UPDATE workflow_runs SET parameters=jsonb_set(
@@ -695,8 +708,11 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                     assert original_run == pinned and APPROVAL_SCOPE_KEY in sealed
                     prefix = db.execute("SELECT id FROM workflow_steps ORDER BY step_index").fetchall()
                     assert len(prefix) == (1 if restart == "steps" else len(original["steps"]))
-                    early = http.post(f"/api/workflows/runs/{pinned}/approve", json={}, headers=auth(REVIEWER))
-                    assert early.status_code == 409 and not calls
+                    for decision in ("approve", "reject"):
+                        early = http.post(f"/api/workflows/runs/{pinned}/{decision}", json={}, headers=auth(REVIEWER))
+                        assert early.status_code == 409 and not calls
+                    assert db.execute("SELECT count(*) FROM run_approvals").fetchone() == (0,)
+                    assert db.execute("SELECT status FROM workflow_runs").fetchall() == [("pending_approval",)]
                 (pending_event,) = db.execute("SELECT payload FROM domain_event_outbox WHERE status='pending'").fetchall()
                 assert set(pending_event[0]) == {"event", "actor", "claim_digest", "config_digest", "play_run_id"}
                 assert key not in json.dumps(pending_event)
@@ -737,7 +753,7 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
         bound_config = snapshot["steps"][0]["config"]
         assert bound_config["connector_id"] == CONNECTOR and bound_config["param_sources"]["ticket_id"] == "42"
         assert "TICKET_ID" not in params
-        assert db.execute("SELECT workflow_run_ids FROM play_runs").fetchall() == [([run_id],)]
+        assert db.execute("SELECT to_jsonb(workflow_run_ids) FROM play_runs").fetchall() == [([run_id],)]
         if interrupt:
             # Historical nullable rows must remain non-retryable when projected.
             assert db.execute("UPDATE workflow_steps SET is_retryable=NULL WHERE run_id=%s AND step_id=%s",
