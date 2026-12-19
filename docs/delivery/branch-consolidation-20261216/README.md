@@ -4563,3 +4563,15 @@ Test-only change: the `reads` fixture imports `app.services.sealed_read_executio
 - `test_object_resolution.py` followed by `test_recipient_change_scenarios.py`: 76 passed. Knockout with the parent fixture: 12 failed, 64 passed. This matches Core's report.
 - Cause accepted: `sealed_read_execution` does `from app.services.tool_service import invoke_tool` when it's first imported. A lazy first import while the fixture had patched `invoke_tool` kept the fake for the rest of the process. It's the same pattern as the eco005 `write_preflight` leak (`ab6d89553`).
 - Still open, not blocking: the single-process hang in `test_voice_session_service.py::test_voice_cancel_near_approval_emits_cancelled` (Core is investigating). M1: NOT CERTIFIED.
+
+### Nexus — ruling: voice_session single-process "hang" and the postgrest retry delay
+
+- What Nexus reported as a hang in `test_voice_session_service.py::test_voice_cancel_near_approval_emits_cancelled` is slowness, not a deadlock. Core's evidence (a faulthandler dump in `postgrest/_sync/request_builder.py:68 send_with_retry`, about 9 s per query against the dummy `test.supabase.co`, 0 guard attempts) is accepted. Nexus confirmed the mechanism in postgrest 2.34.1: both `_sync` and `_async` call the module-level `get_retry_delay` and then sleep. The 900 s timeout on Nexus's 14-file single-process run is explained by the files' combined run time. Item closed.
+- Ruling: one shared session-scoped autouse fixture in `tests/conftest.py` that makes both `get_retry_delay` functions return 0 is APPROVED, test environment only. Two files already patch the sync function locally (`test_voice_identity_catalogue.py:350`, `test_voice_identity_characterization.py:210`). Conditions:
+  1. No change under `app/`.
+  2. Remove the two local duplicates.
+  3. A test proving the attempt count and the raised `NetworkError` don't change, with a knockout.
+  4. A before/after full strict suite with the same failure set, 0 attempts outside the guard tests, and timing for the 10 slowest files.
+  5. A hosted shard-duration comparison against 50542721205.
+  Low priority and not blocking M1.
+- M1: NOT CERTIFIED.
