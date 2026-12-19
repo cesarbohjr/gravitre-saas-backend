@@ -1770,3 +1770,23 @@ Founder authorised one paid run of the existing acceptance workflow. [Run 504014
 - **What the customer hears passed in all six trials:** the reply's audio stopped 251 to 419 ms after the client began speaking, with the onset hold on.
 - **Grader note.** On PCM no inbound delay was credited: the arrival stamp (about 21 ms) came before the clip's first loud sample was due (about 28 ms), because the clip is sent in chunks, so the stricter client-start reference applied. This does not change any PCM grade (PCM 3 would still fail).
 - **Status.** Work-cancel within 500 ms: FAILED live on both transports. Not fixable in the runtime without cancelling before the provider confirms speech, which is ruled out. Next action, owner founder: decide whether the work-cancel requirement stays at 500 ms given the provider's confirmation time, or whether an earlier confirmation source is to be evaluated (further paid runs, not authorised). No further paid run was made.
+
+#### Core lane: re-review of the CH-72 finding 7 correction (2026-12-19, Claude Core)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed code `5419f6c1a` (records `544765a7e`, hosted qualification `b3c7709b6`, `da26488d0`); this entry is the next commit after `64d20a088` (readback in the push result) |
+| track / milestone | Core review of Integration / M1 |
+| requirement_ids | CH-72 finding 7 |
+| changed_paths | this ledger; `docs/delivery/m1-code-health-register.md` (CH-72 row) |
+| evidence_urls | hosted job cited by Integration above (not re-run by Core) |
+| passed | `test_consensus_provider_failure_honesty.py`, `test_council_service.py`, `test_council_workflow_service.py`: 39 passed, local, at `64d20a088`. Direct probe of `_aggregate_votes` (below) |
+| failed | none |
+| not_run | live provider, PostgreSQL suites, full backend suite |
+| status_by_requirement | CH-72 finding 7 REVIEWED (Core), closed. CH-72 not CERTIFIED (live-provider acceptance open) |
+| remaining_blockers | none from Core for finding 7; low note 8 below is non-blocking |
+| next_action / owner | Integration: decide on note 8 (optional). Core: continue C04 a1, a6 |
+
+**Finding 7 closed.** The engine now reports a review only when the council verified it *and* the stance vote's winner is `support`. The council path now counts only when the council chose the original answer (`final_recommendation == options[0]`, with the two options distinct), so a council vote for "revise" no longer produces "A second review was completed.". The router sets `consensus_used` and `high_stakes_debate` from `independent_review_available`, so both now follow endorsement. The new route cases `oppose` and `stance_revise` check `consensus_used`, the stored risk text and the explanation. The refine path (`ConversationalConsensusService.refine`) uses the same council result and gets the same gate.
+
+**Note 8 (LOW, not blocking).** The stance gate takes the plurality winner, and a tie goes to the higher summed confidence. Probe: support 0.9 vs oppose 0.6, one vote each, gives `support`; a three-way 1-1-1 split gives `support` when its confidence is highest. With the default weights (risk 1.1, compliance_reviewer 1.15, devils_advocate 0.9), two of five personas supporting (validator + risk, 2.1) can still win against a split of the other three. Because the council must also choose the original answer by majority, the exposure is limited to cases where the council endorses and the stances only partly do. Suggested tightening, owner Integration: require support weight above half of the total weight, and treat a tie as not endorsed.
