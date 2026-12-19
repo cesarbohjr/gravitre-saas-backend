@@ -108,7 +108,8 @@ def log_failure_codes(text, root=None):
             name = frame.group(1)
             with contextlib.suppress(ValueError, OSError):
                 name = str(Path(name).resolve().relative_to(root))
-            current.append({'file': name if _REPO_FILE.match(name) else None,
+            repo_file = _REPO_FILE.match(name) and '..' not in Path(name).parts
+            current.append({'file': name if repo_file else None,
                 'line': int(frame.group(2)), 'function': frame.group(3)[:80]})
             continue
         found = _EXCEPTION_LINE.match(line.strip())

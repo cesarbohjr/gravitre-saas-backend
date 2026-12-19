@@ -199,6 +199,8 @@ class StandingLogSummaryTests(unittest.TestCase):
                 {'file': None, 'line': 9, 'function': 'send'},
                 {'file': 'backend/app/x.py', 'line': 7, 'function': 'call_api'}])
             self.assertFalse(battery['report_present'])
+            escaped = standing.log_failure_codes('  File "backend/../../x.py", line 3, in run\nValueError: x', root)
+            self.assertEqual(escaped, {'error_type': 'ValueError', 'frames': [{'file': None, 'line': 3, 'function': 'run'}]})
             self.assertEqual(battery['case_count'], 0)
 
     def test_timeout_is_explicit(self):
