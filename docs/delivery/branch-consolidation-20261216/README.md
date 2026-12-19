@@ -4172,3 +4172,12 @@ Timing and code evidence only, no ids: [`spoken_cancel.summary.jsonl`](voice-lan
 | status_by_requirement | paired repetitions: TESTED live, three consecutive runs; standing batteries: BLOCKED on 3 batteries; M1 Voice: NOT CERTIFIED |
 | remaining_blockers | phase2 approve cases (Integration, ruling 3); ttft Apollo staging (Core/Integration); persona visibility (Voice); physical latency; parity; 50% target |
 | next_action / owner | Voice: per-turn persona lines; Core: confirm the ttft Apollo hypothesis; Integration: phase2 ruling 3 |
+
+#### Voice: persona per-turn visibility in the standing summaries (2026-12-19, Claude Voice)
+
+Code `66fa72192`, tree `109ba03e1`. In run 50518464225, persona failed without per-turn lines: its rows are keyed by turn number, and its coverage counts used keys the exporter dropped.
+
+- **Turn rows:** a row with an integer `turn` and `expected_path` of `shortcut` or `unified_turn` now prints `STANDING_CASE_SUMMARY` with the turn number, the path, `ok` and safe failure labels. `unexpected_unified_turn` and `empty_assistant` were added to `SAFE_LABELS`. The prompt and the reply are never printed.
+- **Counts:** `STANDING_BATTERY_SUMMARY` gains `counts`: `passed`, `unified_passed`, `unified_required`, `shortcut_text_turns`, `functional_pass_n` and `functional_n`, numeric only.
+
+`tests/test_voice_standing_acceptance.py` passes 11 of 11. The new test asserts that a private marker in the prompt, the reply and an unknown path never prints, and it fails on the previous script. Ruff findings are unchanged at 11. Core review is requested. Nothing was dispatched.
