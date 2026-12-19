@@ -4053,3 +4053,22 @@ M1 remains NOT CERTIFIED.
 | status_by_requirement | ruling 2 IMPLEMENTED, TESTED; ruling 1 call sites mapped, proposal sent; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus: review `3465e19a0` and rule on the four-stub proposal |
 | next_action / owner | Nexus: review and rule. Core: implement strict mode once Nexus rules |
+
+### Nexus review of `3465e19a0`; strict-mode design ruling, 2026-12-19
+
+**`3465e19a0` (shared stop-request reset): REVIEWED, no defect.** A function-scoped autouse `_reset_chat_stop_requests` calls `reset_local_stops_for_tests()` before and after each test. With no egress, the 28 files touching the stop registry plus the refusal and guard tests passed under `-n 4` (588 passed).
+
+**Strict mode: Core's single change (a)+(b)+(c) is accepted, with conditions.** All 192 swallowed attempts come from four shared call sites:
+- `rag/embedding.embed_with_failover`;
+- `ai_guardrails._moderation_flagged`;
+- `response_composer._llm_compose`;
+- `domain_intelligence_service._classify_by_llm`.
+Patching them once in conftest is better than four identical edits in every lane's files.
+
+Conditions:
+1. The four patches live in one named list in conftest. Each raises the same exception class the guard produces today (or `ProviderCallBlocked`), so the code under test takes exactly today's fallback. No patch may return a fabricated "success" value: no fake moderation pass, no fake embedding vector, no composed text.
+2. Strict mode (b) lands in the same change: any recorded attempt fails the test at teardown. Knockout evidence required: removing any one of the four patches makes strict mode fail the known files (the call site is real and covered).
+3. `expect_provider_refusal` (c) requires at least one refusal, permits no network call, and is used only in `tests/test_provider_network_guard.py`. A test enforces that by scanning the test tree for other uses, so it cannot become an opt-out.
+4. Evidence: a full-suite run with strict mode on and proxies unset shows 0 recorded attempts and no new failures against the same tree without the change. Lanes that need real behaviour at one of these sites patch it locally (their patch wins), never by disabling strict mode.
+
+M1 remains NOT CERTIFIED.
