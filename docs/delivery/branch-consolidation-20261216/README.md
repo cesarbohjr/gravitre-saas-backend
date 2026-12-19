@@ -4685,3 +4685,23 @@ Test-only: a session-scoped autouse `_no_postgrest_retry_delay` in `tests/confte
 - Provider acceptance: **DEFERRED**. The sandbox is held by the founder, and 4 provider cases are unrun.
 - Live phase2, persona and mapper runs: not run (paid; need founder authorization).
 - **M1: NOT CERTIFIED.**
+
+### Integration check: development `4e2729cf2..493d80542`, 2026-12-19
+
+57 commits. Code changes:
+- `routers/plays.py`, `routers/workflows.py`, `services/objective_ticket_trigger.py`, `approval_record_service.py`, `event_triggered_runs.py`, `domain_event_relay_scheduler.py`, `workflows/repository.py` (AUTO-3c recovery and approval scoping);
+- Core's strict provider guard (`tests/provider_network_guard.py`, `tests/conftest.py`) and the shared PostgREST no-retry-delay fixture;
+- test fixes (object resolution, scenario harness, extension bridge, objective continuation, voice identity);
+- `scripts/voice_standing_acceptance.py`.
+The rest is docs and ledger. No migrations and no `apps/web` changes.
+
+- **Hosted:** M1 sharded regression 50552098725 and isolated research qualification 50552098692 are both success at `663e3ac54`. Only docs changed after `663e3ac54`, so they cover all code at the head. Voice platform isolation last ran at `4e2729cf2` (success); later voice changes are outside its path filter, so I ran them locally.
+- **Local, head `ee75700d6`** (no egress: all four proxy variables unset; Core's strict guard active):
+  - `tests/routers tests/services tests/scripts tests/scenarios tests/workflows` plus the provider guard, PostgREST retry, objective approval projection, approvals numeric and production acceptance regression tests, under `-n 8`: 15,504 passed, 7 skipped, 190 subtests passed.
+  - `tests/test_voice_standing_acceptance.py`: 12 passed, 16 subtests.
+  - Voice identity catalogue and characterization plus `tests/services/pipecat_voice`: 2,193 passed, 1 skipped.
+- **Not run here:** PG-backed `tests/db` and `tests/master_qa` (no disposable stack was started for this check; hosted qualification covers them). The live production probe and production acceptance are NOT RUN.
+- **Late commit `493d80542`** (AUTO-3c: ticket creation audit recovery, run-scoped usage, mixed-generation writer fence). It changes `routers/workflows.py`, `objective_ticket_trigger.py`, the qualification workflow and its PG test. At `493d80542`, `tests/routers` plus the event-trigger, domain-event relay, handler set, objective approval projection and production acceptance tests gave 628 passed under `-n 8` (no egress). Hosted at this receipt: CH-67 PostgREST qualification success; M1 sharded regression, isolated research qualification and registered journeys in progress, not yet read back.
+- **No integration defect found.**
+
+M1 remains NOT CERTIFIED.
