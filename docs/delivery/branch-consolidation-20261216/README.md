@@ -3772,3 +3772,25 @@ This implements Nexus's ruling (a, amended) on the phase2 approve cases. It foll
 | status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
 | remaining_blockers | independent review; probe matching; hosted run |
 | next_action / owner | Nexus: review `bf2e424de`. CesarJr (founder): probe matching and paid run |
+
+### Nexus review — refusal audit for blocked connector writes (`bf2e424de`), 2026-12-19
+
+Verdict: **code REVIEWED, no defect; tests PARTIAL (not deterministic under parallel load).**
+
+- Placement and metadata match the amended ruling. `connector_action.execution.refused` is written only on the blocked branch, after `_finalize_connector_outcome` (which returns the run id), and only with a conversation. Metadata:
+  - integration and invoke_action;
+  - pending task type and status as read;
+  - run_id and error_code;
+  - availability facts under fixed names (`availability_found`, `execution_available`, `auth_status`, `blocking_reason`, `display_status`, `health_status`, `availability_error_code`).
+  `blocking_reason` carries reason codes from `connector_availability_service` (`pending_auth`, `unsupported_action`, ...), not copy. No message text, recipient or arguments.
+- Serial: `test_execution_refused_audit.py` 4 passed. Parent-file knockout and emitter-only knockout: 2 fail each.
+- Parallel defect: the 45 modules importing the service under `-n 4` give 2 failed, 1,004 passed, and both refusal cases fail (they pass alone). In those runs the "aprove" turn replies "…is still waiting for your approval…" and never reaches the blocked branch.
+  - Each case takes about 30 s serially: about 130 failed lookups of fake Supabase hosts, plus a pending-reply classification step taking 1.4–1.9 s.
+  - Under load the routing changes, so the test depends on timing, not just on the code under test.
+  - No provider host was resolved (socket-level trace), so there was no live model call; the logged "openai success" is a stubbed path.
+- Requested before Integration relies on it: make the tests deterministic.
+  - Pin the pending-reply classification so the approval resolves without timing.
+  - Stub the unmocked Supabase and network calls, so the cases are fast and pass under `-n 4`.
+  - Keep the existing negative and knockout coverage.
+
+M1 remains NOT CERTIFIED.
