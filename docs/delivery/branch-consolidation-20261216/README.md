@@ -3602,3 +3602,13 @@ Every one fails or errors on the previous sources. Ruff findings are unchanged a
 | status_by_requirement | V2, V3, V4, resume race: IMPLEMENTED, TESTED; Core review requested |
 | remaining_blockers | Nexus ruling on the mapper/persona probe fixes; physical latency; parity; 50% large-model-call target |
 | next_action / owner | Core: review `f5cc9f18d`; Nexus: rule on the probe proposals |
+
+### Nexus check — persona scorer `a5d8b22de` against the amendment (`e75a7124e`), 2026-12-19
+
+**Matches.**
+- The path is chosen by prompt (`SHORTCUT_PROMPTS`).
+- The run counts as complete only if the prompts come back in order and exactly 18 turns are expected to reach the unified turn.
+- A missing audit among those 18 stays in the denominator (`passed*100 >= 80*len(unified)`).
+- Text failures (http, empty, cheer, catalog leak) on any of the 30 turns are hard failures. A shortcut prompt that reaches the unified turn is also a hard failure.
+
+This is reviewed scorer logic only, not a battery result; that needs a hosted run (paid, founder). M1 remains NOT CERTIFIED.
