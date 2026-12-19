@@ -139,6 +139,41 @@ def _outcome_known(error: BaseException) -> bool:
     return isinstance(error, ValueError | ToolValidationError | ConversationWriteBlockedError)
 
 
+# noun, result page, reply when nothing started, reply when the outcome is unknown.
+_RAISED_TASK_COPY: dict[str, tuple[str, str, str, str]] = {
+    "create_agent": (
+        "Agent", "/agents",
+        "I couldn't create the agent, and nothing was saved. Say yes to try again.",
+        "I couldn't confirm whether the agent was created. Check Agents before trying again.",
+    ),
+    "create_workflow": (
+        "Workflow", "/workflows",
+        "I couldn't create the workflow, and nothing was saved. Say yes to try again.",
+        "I couldn't confirm whether the workflow was created. Check Workflows before trying again.",
+    ),
+    "execute_workflow": (
+        "Workflow run", "/workflows",
+        "I couldn't start the workflow, and nothing ran. Say yes to try again.",
+        "I couldn't confirm whether the workflow started. Check its runs before trying again.",
+    ),
+    "run_agent_task": (
+        "Agent task", "/agents",
+        "I couldn't start the agent task, and nothing ran. Say yes to try again.",
+        "I couldn't confirm whether the agent task ran or what it changed. Check the agent's activity before trying again.",
+    ),
+    "default": (
+        "Action", "/ai",
+        "I couldn't start that action, and nothing ran. Say yes to try again.",
+        "I couldn't confirm whether that action ran. Check before trying again.",
+    ),
+}
+
+
+def _mark(progress: dict[str, str] | None, stage: str) -> None:
+    if progress is not None:
+        progress["main_call"] = stage
+
+
 def _lease_expired(claimed_at: Any) -> bool:
     try:
         started = datetime.fromisoformat(str(claimed_at or "").replace("Z", "+00:00"))
@@ -842,6 +877,9 @@ class ConversationalExecutionService:
         # Claim before running so a second "yes" cannot create a second agent,
         # workflow or run while this one is in flight.
         claimed_at = datetime.now(timezone.utc)
+        # "not_started" until the call that creates or starts the entity begins;
+        # "returned" once it came back. Decides whether a raise can release the claim.
+        progress = {"main_call": "not_started"}
         await self._state.update_task_state(
             conversation_id,
             org_id,
@@ -858,13 +896,13 @@ class ConversationalExecutionService:
         )
         try:
             if task_type == "create_agent":
-                result = await self._create_agent(org_id, user_id, clarified, client)
+                result = await self._create_agent(org_id, user_id, clarified, client, progress=progress)
             elif task_type == "create_assignment":
                 result = await self._create_assignment(
                     org_id, user_id, clarified, client, conversation_id=conversation_id,
                 )
             elif task_type == "create_workflow":
-                result = await self._create_workflow(org_id, user_id, clarified, client)
+                result = await self._create_workflow(org_id, user_id, clarified, client, progress=progress)
             elif task_type == "execute_workflow":
                 result = await self._execute_workflow(
                     org_id,
@@ -872,9 +910,10 @@ class ConversationalExecutionService:
                     clarified,
                     client,
                     conversation_id=conversation_id,
+                    progress=progress,
                 )
             elif task_type == "run_agent_task":
-                result = await self._run_agent_task(org_id, user_id, clarified, client)
+                result = await self._run_agent_task(org_id, user_id, clarified, client, progress=progress)
             else:
                 result = ExecutionResult(
                     success=False,
@@ -904,22 +943,11 @@ class ConversationalExecutionService:
                     client, org_id=org_id, user_id=user_id, conversation_id=conversation_id,
                     clarified=pending.get("params") or clarified, claimed_at=claimed_at, error=exc,
                 )
-            result = ExecutionResult(
-                success=False,
-                entity_type=task_type,
-                entity_id="",
-                result_url="/ai",
-                title="Execution failed",
-                body=str(exc),
+            return await self._settle_raised_task(
+                client, org_id=org_id, user_id=user_id, conversation_id=conversation_id,
+                task_type=task_type, clarified=pending.get("params") or clarified,
+                error=exc, main_call=progress["main_call"],
             )
-            self._finalize_task_outcome(
-                client,
-                org_id=org_id,
-                user_id=user_id,
-                conversation_id=conversation_id,
-                result=result,
-            )
-            return result
 
         self._finalize_task_outcome(
             client,
@@ -985,6 +1013,8 @@ class ConversationalExecutionService:
         user_id: str,
         clarified: dict[str, Any],
         client: Any,
+        *,
+        progress: dict[str, str] | None = None,
     ) -> ExecutionResult:
         from app.operators.repository import create_operator
         from app.workflows.audit import write_audit_event
@@ -1001,6 +1031,7 @@ class ConversationalExecutionService:
             resource_id=org_id,
             metadata={"action": invoke_action, "name": name},
         )
+        _mark(progress, "started")
         operator = create_operator(
             client,
             org_id,
@@ -1013,6 +1044,7 @@ class ConversationalExecutionService:
             },
             user_id,
         )
+        _mark(progress, "returned")
         agent_id = str(operator["id"])
         write_audit_event(
             client,
@@ -1101,12 +1133,22 @@ class ConversationalExecutionService:
                 body="I couldn't confirm whether the assignment was saved. Check Assignments before trying again.",
                 error_code="OUTCOME_UNCERTAIN",
             )
-        result = ExecutionResult(
-            success=False, entity_type="create_assignment", entity_id="", result_url="/ai",
-            title="Assignment not created",
-            body="I couldn't create the assignment, and nothing was saved. Say yes to try again.",
-            error_code="ASSIGNMENT_NOT_CREATED",
+        return await self._release_claim(
+            client, org_id=org_id, user_id=user_id, conversation_id=conversation_id,
+            task_type="create_assignment", clarified=clarified,
+            result=ExecutionResult(
+                success=False, entity_type="create_assignment", entity_id="", result_url="/ai",
+                title="Assignment not created",
+                body="I couldn't create the assignment, and nothing was saved. Say yes to try again.",
+                error_code="ASSIGNMENT_NOT_CREATED",
+            ),
         )
+
+    async def _release_claim(
+        self, client: Any, *, org_id: str, user_id: str, conversation_id: str,
+        task_type: str, clarified: dict[str, Any], result: ExecutionResult,
+    ) -> ExecutionResult:
+        """Record the failure and put the task back to awaiting_confirm so "yes" retries."""
         self._finalize_task_outcome(
             client, org_id=org_id, user_id=user_id, conversation_id=conversation_id, result=result,
         )
@@ -1115,7 +1157,7 @@ class ConversationalExecutionService:
             org_id,
             {
                 "pending_task": {
-                    "type": "create_assignment",
+                    "type": task_type,
                     "status": "awaiting_confirm",
                     "params": clarified,
                     "last_error": result.body,
@@ -1124,6 +1166,36 @@ class ConversationalExecutionService:
             },
         )
         return result
+
+    async def _settle_raised_task(
+        self, client: Any, *, org_id: str, user_id: str, conversation_id: str,
+        task_type: str, clarified: dict[str, Any], error: BaseException, main_call: str,
+    ) -> ExecutionResult:
+        """Settle a raised agent, workflow or agent-task execution with fixed text.
+
+        Released only when nothing can have happened: the call that creates or
+        starts the entity never began, or the agent insert (one row) got a
+        definite database answer. Workflow creation, workflow runs and agent
+        tasks make several writes or have side effects once started, so they stay
+        uncertain and keep the claim until the lease expires.
+        """
+        noun, url, not_started, uncertain = _RAISED_TASK_COPY.get(task_type, _RAISED_TASK_COPY["default"])
+        released = main_call == "not_started" or (
+            task_type == "create_agent" and main_call == "started" and _outcome_known(error)
+        )
+        if not released:
+            return ExecutionResult(
+                success=False, entity_type=task_type, entity_id="", result_url=url,
+                title=f"{noun} not confirmed", body=uncertain, error_code="OUTCOME_UNCERTAIN",
+            )
+        return await self._release_claim(
+            client, org_id=org_id, user_id=user_id, conversation_id=conversation_id,
+            task_type=task_type, clarified=clarified,
+            result=ExecutionResult(
+                success=False, entity_type=task_type, entity_id="", result_url="/ai",
+                title=f"{noun} not started", body=not_started, error_code="EXECUTION_NOT_STARTED",
+            ),
+        )
 
     async def _create_assignment(
         self, org_id: str, user_id: str, clarified: dict[str, Any], client: Any,
@@ -1187,13 +1259,17 @@ class ConversationalExecutionService:
         user_id: str,
         clarified: dict[str, Any],
         client: Any,
+        *,
+        progress: dict[str, str] | None = None,
     ) -> ExecutionResult:
         from app.services.assistant_tools import tool_create_workflow
 
         goal = str(clarified.get("workflow_goal") or "Assistant workflow")
         trigger = str(clarified.get("workflow_trigger") or "")
         query = f"{goal}. Trigger: {trigger}" if trigger else goal
+        _mark(progress, "started")
         output = tool_create_workflow(org_id, query, self.settings, user_id=user_id)
+        _mark(progress, "returned")
         if output.get("error"):
             return ExecutionResult(
                 success=False,
@@ -1240,6 +1316,7 @@ class ConversationalExecutionService:
         clarified: dict[str, Any],
         client: Any,
         conversation_id: str | None = None,
+        progress: dict[str, str] | None = None,
     ) -> ExecutionResult:
         from app.services.assistant_tools import tool_execute_workflow
         from app.workflows.audit import write_audit_event
@@ -1269,6 +1346,7 @@ class ConversationalExecutionService:
             or clarified.get("execution_plan_id")
             or ""
         ).strip()
+        _mark(progress, "started")
         output = tool_execute_workflow(
             org_id,
             query,
@@ -1278,6 +1356,7 @@ class ConversationalExecutionService:
             conversation_id=conversation_id or str(clarified.get("conversation_id") or "").strip() or None,
             plan_id=parent_plan or None,
         )
+        _mark(progress, "returned")
         if output.get("error"):
             write_audit_event(
                 client,
@@ -1356,6 +1435,8 @@ class ConversationalExecutionService:
         user_id: str,
         clarified: dict[str, Any],
         client: Any,
+        *,
+        progress: dict[str, str] | None = None,
     ) -> ExecutionResult:
         from app.services.assistant_tools import tool_run_agent_task
         from app.workflows.audit import write_audit_event
@@ -1373,6 +1454,7 @@ class ConversationalExecutionService:
             resource_id=agent_id or org_id,
             metadata={"action": invoke_action, "agent_id": agent_id, "task": task[:200]},
         )
+        _mark(progress, "started")
         output = await tool_run_agent_task(
             org_id,
             task,
@@ -1380,6 +1462,7 @@ class ConversationalExecutionService:
             agent_id=agent_id,
             user_id=user_id,
         )
+        _mark(progress, "returned")
         resolved_id = str(output.get("agentId") or agent_id or "")
         if output.get("error"):
             write_audit_event(
