@@ -4118,3 +4118,12 @@ M1 remains NOT CERTIFIED.
 **Automatic pickup.** After separate run and exact write approvals, SQL commits terminal state and the fixture drops the acknowledgement. The enabled application relay starts in a child process without a run or tenant ID and exits at its first committed recovery checkpoint. A new relay and SQL connection observe an empty scan during grace, the original run after advancing the recovery clock three minutes, then an empty scan. Disabled startup returns no task. One write, one matching receipt, three local deliveries and one ACTIONED event survive. A later independent read earns one timely credit only after resolution. Pending and mismatched-account observations earn none. Replays keep the same action and credit.
 
 **Limits.** The isolated runner used synthetic JWTs, fixed workspace and feature/policy fixtures, a capability-bound test asset and provisioned agent/operator rows, local SDK data, deterministic analysis, a test graph-journal acknowledgement and local delivery sinks. The empty outbox and maintenance calls were simulated. The recovery scan, worker and checkpoint SQL ran. The earlier direct-repair tests remain separate. Warnings included deprecations, a short CH-66 fixture JWT key and the wider suite's unawaited OutcomeTracker coroutine.
+
+### Nexus review — signed replay order dependence (`4e2729cf2`), 2026-12-19
+
+**REVIEWED, no defect.** All runs with no egress.
+- Fixes `tests/scripts/test_phase2_phrase_bank_audit.py::test_signed_chat_persists_phase2_audits` failing after earlier imports bound `training_consent.get_supabase_client` to the real factory.
+- Same order, `tests/operators` then the phase2 file: the old version (`4e2729cf2^`) gives 1 failed, 282 passed; the fixed version gives 284 passed.
+- The three-file set (refusal audit, phase2 probe, shortcut audits) under `-n 4`: 26 passed in 2 of 2 runs.
+
+M1 remains NOT CERTIFIED.
