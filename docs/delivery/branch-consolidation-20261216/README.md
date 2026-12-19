@@ -2346,3 +2346,36 @@ Reviewed on `819d38cad`. The reviewer wrote none of the four changes. This entry
 - Informational, not blocking: when the owner read fails, an already-completed unstamped write now answers "try again" instead of the replay message. It answered "unauthorized" before, so the replay message was unreachable then too.
 
 On `f99f6dbf1b386bf3a6a65e02a94ec16e1babb868` / tree `de9d1ac16da97e846bab7bb7dc5c4e08fada61f6`, both S1 arms (clean and restart/reinstall), all six S2 arms, and the independent comparison job passed in [run 50447707428](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50447707428). The [pair summary](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50447707428/artifacts/17293617698) and [spine summary](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50447707428/artifacts/17292804795) cover disposable registered journeys. AUTO-3 certification remains open. Backend run 50447707450 was cancelled while queued, before any shard ran. [Successor backend run](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50449050291) targets `872e72d7c0ec9d6ceef5229d189c070cd1b37298`, which retains the runner correction and adds two workflow test changes. It cannot establish same-build backend coverage of the earlier pin.
+
+#### Voice lane: live run 50445698866, all 30 voice trials pass; native arm fails 3 of 3 (2026-12-19, Claude Voice)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | run head `5fa16893d` (Voice runtime = `513a138d4`, Core-reviewed; the O1 fix `5d57c5f4c` is not in this run); this entry and its evidence file are one commit (readback in the push result) |
+| track / milestone | Voice (Track A) / M1 |
+| requirement_ids | spoken-cancel work-cancel (confirmation rules); spoken-cancel audio cutoff (rule 1) with `voice_onset_hold_v1`; paired repetitions (voice and native arms) |
+| changed_paths | `voice-lane-20261218/live-run-50445698866/spoken_cancel.summary.jsonl` (timing only); this ledger; `docs/delivery/m1-gap-ledger.md` |
+| run | "Voice gates 2 and 3 execution", run 50445698866, paid, founder-approved single run, `voice_onset_hold=true`; conclusion **failure** (`paired-runtime-readiness`, step 25) |
+| passed | Voice arm: 3 of 3 repetitions, 30 of 30 trials (baseline, backchannel, interrupt, reconnect, spoken cancel; both transports). Spoken cancel 6 of 6: work cancel 4.1–5.2 ms after confirmation (limit 50), all graded from the confirmation; client audio stopped 0.0–302.6 ms after the client's start (limit 500) |
+| failed | Native arm (`voice_native_assignment_live.py`, 4 native-write trials per repetition): FAIL in repetitions 1, 2 and 3. Cause NOT DETERMINED here: the job log prints only PASS/FAIL, and the artifact (`paired-native-assignment/manifest.json`) is on a blob host this session's network does not allow |
+| not_run | no re-run (single authorised run); native diagnosis (needs the artifact); physical devices; parity arms |
+| status_by_requirement | Work-cancel (confirmation rules): TESTED live, 12 of 12 across runs 50439488845 and 50445698866; not CERTIFIED. Audio cutoff on WebRTC with the hold on: 3 of 3 in this run (the trial that failed in 50439488845 had a mid-speech quiet release; this run did not reproduce that pause pattern, so it shows no regression rather than proving the fix). Paired repetitions: **FAIL** (native arm) |
+| remaining_blockers | native arm failure, cause unknown; `voice_onset_hold_v1` default off and undeployed; 0.7 s is fitted (Core point 3) and the second-pause case is open (Core point 1) |
+| next_action / owner | founder or anyone with Actions access: download artifact 17294032428 (run 50445698866) and share the native manifest's trial statuses and error codes (codes only); Voice then diagnoses |
+
+Spoken cancel, ms from the client's start:
+
+| Trial | Speech confirmed | Work cancelled | Cancel after confirmation (limit 50) | Client audio stops (limit 500) | Grade |
+|---|---|---|---|---|---|
+| PCM 1 | 466.7 | 471.4 | 4.7 | 149.5 | PASS |
+| PCM 2 | 495.1 | 499.2 | 4.1 | 302.6 | PASS |
+| PCM 3 | 416.1 | 420.8 | 4.7 | 287.2 | PASS |
+| WebRTC 1 | 551.9 | 557.0 | 5.1 | 275.2 | PASS |
+| WebRTC 2 | 594.9 | 600.1 | 5.2 | 0.0 | PASS |
+| WebRTC 3 | 508.3 | 513.5 | 5.2 | 274.7 | PASS |
+
+No hold was released early in any spoken-cancel trial (no `onset_release` before the interruption).
+
+**Correction to the two earlier run entries.** The native arm also failed 3 of 3 in run 50401490162 and in run 50439488845 (`ACCEPTANCE_REPETITION n native FAIL` in each job log). Those entries graded only the voice trials and did not say so. The native failure is therefore pre-existing and persistent across three runs, and is not caused by the onset hold change.
+
+No Voice gate is PASS. M1 Voice NOT CERTIFIED.
