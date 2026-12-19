@@ -89,3 +89,51 @@ def test_replayed_actioned_bridge_for_a_non_objective_write_keeps_one_row():
     for _ in range(3):
         record_play_business_result(db, result, delivery_id=delivery)
     assert len(db.rows["intelligence_outcome_events"]) == 1
+
+
+def test_replayed_bridge_through_the_real_writer_keeps_one_row_per_receiptless_write():
+    """Drive ``_record_play_actioned_result`` itself (Nexus review of b3): two writes
+    with no governed receipt, replayed, still give exactly two ACTIONED rows."""
+    from app.services.execution_outcome import (
+        ExecutionOutcomeEvent,
+        _record_play_actioned_result,
+    )
+
+    db = Memory()
+    db.rows["workflow_runs"] = {
+        RUN: {
+            "id": RUN,
+            "org_id": ORG,
+            "parameters": {"play": {"key": "sales", "version": "1"}},
+        }
+    }
+    event = ExecutionOutcomeEvent(
+        org_id=ORG,
+        status="completed",
+        source="api",
+        run_id=RUN,
+        metadata={
+            "connector_output_refs": [
+                {
+                    "success": True,
+                    "invoke_action": "hubspot.deals.update",
+                    "entity_id": "deal-1",
+                },
+                {
+                    "success": True,
+                    "invoke_action": "hubspot.contacts.create",
+                    "entity_id": "contact-1",
+                },
+            ]
+        },
+    )
+    ts = "2026-12-19T10:00:00+00:00"
+    assert _record_play_actioned_result(db, event, "completed", ts) is True
+    first = dict(db.rows["intelligence_outcome_events"])
+    assert len(first) == 2
+    assert _record_play_actioned_result(db, event, "completed", ts) is True
+    assert db.rows["intelligence_outcome_events"] == first
+    assert set(first) == {
+        outcome_delivery_id(ORG, RUN, "actioned", "hubspot.deals.update:0"),
+        outcome_delivery_id(ORG, RUN, "actioned", "hubspot.contacts.create:1"),
+    }
