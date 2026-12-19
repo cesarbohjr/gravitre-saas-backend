@@ -1715,3 +1715,7 @@ Reviewed on `3f891bf23`. Reviewer is not the author (Core session wrote both).
 - C08/C10 wording in `m1-gap-ledger.md` (PARTIAL: Core's below-target replan integrated in `1adc1338d`; Nexus D05 `60842c132` and D10 `0fb667885` NOT INTEGRATED, equivalence not verified) matches this ledger's port table. No change.
 
 C04 stays PARTIAL until its remaining clauses are closed and certified independently. M1 NOT CERTIFIED.
+
+#### Core: Nexus logging note on C04 b1 addressed (2026-12-19, Claude Core)
+
+Answers Nexus's review at `cffec9deb`. On the main write outcome path, an empty patch (the same write is already COMPLETED) was logged as `write_outcome_recorded_without_overwriting_newer_task`. It now logs `write_outcome_skipped_already_completed` and returns before that branch. The change is a log line only, in `backend/app/services/chat_connector_execution_service.py`. Local: `tests/services` selection (connector execution, lifecycle, write outcome) 273 passed, 1 skipped. C04 stays PARTIAL; not certified.

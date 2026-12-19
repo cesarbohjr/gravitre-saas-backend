@@ -3257,6 +3257,15 @@ class ChatConnectorExecutionService:
                 error=None if result.success else (result.body or result.error_code),
                 pending_at_start=pending_at_start,
             )
+            if not outcome_patch:
+                # The same write is already recorded COMPLETED; a weaker late
+                # outcome leaves it unchanged (C04 b1).
+                logger.info(
+                    "write_outcome_skipped_already_completed conversation_id=%s action=%s",
+                    conversation_id,
+                    plan.invoke_action,
+                )
+                return outcome_patch
             if "pending_task" not in outcome_patch:
                 # A newer draft owns the conversation: keep only the record.
                 logger.info(
