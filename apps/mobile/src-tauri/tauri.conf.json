@@ -26,7 +26,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["../../desktop/src-tauri/icons/128x128.png"],
+    "icon": ["icons/icon.png"],
     "category": "Productivity",
     "shortDescription": "Gravitre for your phone",
     "iOS": { "minimumSystemVersion": "15.0" },

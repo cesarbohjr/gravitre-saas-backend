@@ -24,7 +24,8 @@ const AGENTS: Agent[] = [
   { id: "ag-3", name: "Odin", role: "Finance", status: "paused", department: "Finance" },
 ]
 const job = (jobId: string, agentId: string, status: string, objective: string, extra: Record<string, unknown> = {}): AgentJob => ({
-  jobId, kind: "agent_task", status, error: null, finishedAt: null, createdAt: `2026-12-10T10:0${jobId.slice(1)}:00Z`,
+  // Recent, relative to the clock the screen reads: a fixed date would fall out of "this week" a week later.
+  jobId, kind: "agent_task", status, error: null, finishedAt: null, createdAt: new Date(Date.now() - 2 * 3_600_000 + Number(jobId.slice(1)) * 60_000).toISOString(),
   result: { agent_id: agentId, agent_name: "x", task: { description: objective }, ...extra },
 })
 const JOBS = [

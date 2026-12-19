@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- The Gravitre app tile, the same artwork as apps/desktop/src-tauri/icons/icon.png: the two-bar mark
+       (apps/desktop/src/ui.tsx MARK_BAR) in mint on brand green, full bleed so each store applies its own mask. -->
+  <rect width="1024" height="1024" fill="#16a374"/>
+  <g transform="translate(194 328) scale(0.99375)" fill="#e0f3ec">
+    <path d="M6 160C1 160-2 156 1 152L59 72C91 27 138 0 186 0H628C636 0 640 6 635 13L576 94C543 137 498 160 450 160Z"/>
+    <path d="M6 160C1 160-2 156 1 152L59 72C91 27 138 0 186 0H628C636 0 640 6 635 13L576 94C543 137 498 160 450 160Z" transform="translate(0 207)"/>
+  </g>
+</svg>
