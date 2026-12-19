@@ -2060,11 +2060,13 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
         # Seal in the same insert so even a crash before the first step
         # leaves an immutable approval surface to compare with current policy.
         parameters[APPROVAL_SCOPE_KEY] = seal_approval_scope(definition)
+        parameters["_core_ticket_creation"] = ticket_trigger.creation_contract(plan, approval_floor_applied)
         prior = ticket_trigger.reconnect(
             client, objective_claim, definition=definition, parameters=parameters, run_hash=run_hash,
             required_approvals=required_approvals, approver_roles=approver_roles, source=resolution_source(resolution),
         )
         if prior is not None:
+            ticket_trigger.record_creation(client, prior["run_id"], plan, approval_floor_applied)
             _project_pending_approval(
                 client, org_id=org_id, run_id=prior["run_id"], workflow_id=workflow_id, definition=definition,
                 requested_by=current_user["user_id"], parameters=parameters,
@@ -2112,8 +2114,8 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
 
         if ticket_trigger is None:
             persist_run_approval_scope(client, run_id, definition)
-        _record_workflow_run_usage(client, org_id, environment_name, plan)
-        if approval_floor_applied:
+            _record_workflow_run_usage(client, org_id, environment_name, plan)
+        if ticket_trigger is None and approval_floor_applied:
             write_audit_event(
                 client,
                 org_id=org_id,
@@ -2159,8 +2161,11 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             except Exception:
                 # The run and step are already durable. Advisory failure cannot suppress approval delivery.
                 logger.warning("pending_goal_recommendation_unavailable")
-        emit_execute_created(client, org_id, current_user["user_id"], run_id, workflow_id)
-        emit_execute_pending_approval(client, org_id, current_user["user_id"], run_id, workflow_id)
+        if ticket_trigger is not None:
+            ticket_trigger.record_creation(client, run_id, plan, approval_floor_applied)
+        else:
+            emit_execute_created(client, org_id, current_user["user_id"], run_id, workflow_id)
+            emit_execute_pending_approval(client, org_id, current_user["user_id"], run_id, workflow_id)
         _project_pending_approval(
             client, org_id=org_id, run_id=run_id, workflow_id=workflow_id, definition=definition,
             requested_by=current_user["user_id"], parameters=parameters,

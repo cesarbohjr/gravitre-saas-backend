@@ -99,6 +99,61 @@ class TicketTrigger:
     def step_id(run_id, step):
         return str(uuid5(UUID(run_id), "pending:" + step["id"]))
 
+    @staticmethod
+    def creation_contract(plan, approval_floor):
+        # A pre-contract creator used a random billing key. Neither generation
+        # may adopt the other's unlinked run and guess whether it was charged.
+        # reconnect compares the full server-generated parameters before repair.
+        return _digest({"version": 1, "floor": bool(approval_floor),
+                        "included": int(plan.get("workflow_runs_included") or 0)})
+
+    def record_creation(self, client, run_id, plan, approval_floor):
+        """Confirm both audit projections and run-meter identity before publishing approval."""
+        from datetime import datetime, timezone
+
+        from app.billing.service import (
+            apply_usage_with_overage, derive_idempotency_key, get_current_period, get_default_usage_quantity,
+        )
+        from app.core.durable_insert import outcome_delivery_id
+        from app.workflows.audit import write_audit_event
+        from app.workflows.constants import (
+            AUDIT_ACTION_EXECUTE_CREATED, AUDIT_ACTION_EXECUTE_PENDING_APPROVAL, RESOURCE_TYPE_WORKFLOW_RUN,
+        )
+
+        rows = (client.table("workflow_runs").select("created_at,parameters")
+                .eq("id", run_id).eq("org_id", self.org).eq("environment_id", str(self.scope.environment_id))
+                .eq("workflow_id", self.event.workflow_id).eq("triggered_by", self.actor)
+                .eq("status", "pending_approval").limit(2).execute().data or [])
+        _require(len(rows) == 1 and rows[0]["parameters"].get("_core_ticket_creation")
+                 == self.creation_contract(plan, approval_floor))
+        created = datetime.fromisoformat(rows[0]["created_at"])
+        _require(created.tzinfo is not None)
+        start, end = get_current_period(created.astimezone(timezone.utc))
+        source = {"source": "workflow_run", "source_id": run_id}
+        metric = "workflow_runs"
+        quantity = get_default_usage_quantity(metric)
+        key = derive_idempotency_key(self.org, metric, start, source)
+        apply_usage_with_overage(client, self.org, self.scope.environment, metric, quantity,
+                                 plan, start, end, metadata=source)
+        # Ignore-duplicates on the non-atomic writer does not verify payload.
+        expected = {**source, "environment": self.scope.environment, "quantity": quantity,
+                    "metric_type": metric, "period_start": start.isoformat(), "period_end": end.isoformat()}
+        usage = (client.table("usage_tracking").select(",".join(expected)).eq("org_id", self.org)
+                 .eq("idempotency_key", key).limit(2).execute().data or [])
+        _require(len(usage) == 1 and all(usage[0].get(k) == v for k, v in expected.items()))
+
+        meta = {"workflow_id": self.event.workflow_id}
+        audits = [(AUDIT_ACTION_EXECUTE_CREATED, meta), (AUDIT_ACTION_EXECUTE_PENDING_APPROVAL, meta)]
+        if approval_floor:
+            audits.insert(0, ("policy.override.approval_floor_applied", {**meta, "forced_required_approvals": 1}))
+        for action, metadata in audits:
+            if not write_audit_event(
+                client, org_id=self.org, actor_id=self.actor, action=action,
+                resource_type=RESOURCE_TYPE_WORKFLOW_RUN, resource_id=run_id, metadata=metadata,
+                delivery_id=outcome_delivery_id(self.org, run_id, "pending_approval", action),
+            ):
+                raise HTTPException(503, "Ticket creation audit unavailable")
+
     def reconnect(self, client, claim, *, definition, parameters, run_hash,
                   required_approvals, approver_roles, source):
         """Only reattach the original, still untouched approval snapshot."""

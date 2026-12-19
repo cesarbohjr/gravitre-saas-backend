@@ -105,13 +105,14 @@ jobs:
           expected = {f"test_signed_sdk_sla_rescue[{d}]" for d in ("approved", "rejected", "tampered", "wrong_record")}
           expected.update({"test_installed_sla_rescue[normal]", "test_installed_sla_rescue[lost_ack]", "test_installed_sla_rescue[signed_trigger]",
                            "test_installed_sla_rescue[admission_restart]"})
-          expected.update(f"test_installed_sla_rescue[{s}_restart]" for s in ("reservation", "steps", "link", "approval"))
+          expected.update(f"test_installed_sla_rescue[{s}_restart]" for s in ("reservation", "steps", "link", "approval", "creation", "usage", "audit"))
+          expected.update({"test_installed_sla_rescue[legacy_first]", "test_installed_sla_rescue[current_first]"})
           expected.update({"test_the_six_sales_and_growth_plays_bind_from_steps", "test_workflow_step_compiles_f1_read",
                            "test_play_installs_and_every_step_reference_names_a_stored_node[sla-rescue]",
                            "test_required_ticket_identity_still_refuses_an_unscoped_read"})
           assert expected <= {c.get("name") for c in cases}
           assert all(c.find(tag) is None for c in cases for tag in ("failure", "error", "skipped"))
-          print(f"{len(cases)} passed including four SDK ticket and eight installed cases, zero skips")
+          print(f"{len(cases)} passed including four SDK ticket and thirteen installed cases, zero skips")
           PY
       - name: Qualify all seven CH-66 receiver journeys in isolation
         shell: bash

@@ -154,6 +154,13 @@ def projection_schema():
                          ("notifications", inbox)):
         begin = source.index(f"CREATE TABLE IF NOT EXISTS public.{name} (")
         yield source[begin:source.index(");", begin)+2]
+    for name, source in (("audit_events", (MIGRATIONS / "20250204000004_create_workflow_tables.sql").read_text()),
+                         ("audit_logs", contract)):
+        begin = source.index(f"public.{name} (")
+        yield "CREATE TABLE " + source[begin:source.index(");", begin)+2]
+    for filename in ("20260531000000_activate_billing_tables.sql", "20260531000100_billing_idempotency.sql",
+                     "20261016032048_atomic_usage_all_sources.sql"):
+        yield (MIGRATIONS / filename).read_text()
     yield (MIGRATIONS / "20260727120000_approvals_numeric_value.sql").read_text()
     yield (MIGRATIONS / "20261116164627_atomic_run_projection_refresh.sql").read_text()
 
@@ -163,7 +170,7 @@ class InstalledClient(_Client):
 
     def table(self, name):
         if name in {"play_installations", "workflow_active_versions", "webhook_event_receipts",
-                    "workflows", "workflow_defs", "domain_event_outbox", "play_runs"}:
+                    "workflows", "workflow_defs", "domain_event_outbox", "play_runs", "usage_tracking", "overage_usage"}:
             return SetupQuery(self.db, name, lambda: None)
         if name == "workflow_runs" and hasattr(self, "scans"):
             query = ScanQuery(self.db, name, lambda: None)
@@ -183,7 +190,7 @@ class InstalledClient(_Client):
                 return SimpleNamespace(data=rows if name == "claim_domain_events" else rows[0])
             return SimpleNamespace(execute=invoke)
         if name not in {"persist_workflow_run_outcome", "checkpoint_workflow_run_outcome",
-                        "refresh_workflow_run_projection"}:
+                        "refresh_workflow_run_projection", "record_usage_with_overage_atomic"}:
             return super().rpc(name, args)
 
         def execute():
@@ -229,7 +236,7 @@ def pack_definition(monkeypatch):
     clear_partner_registry()
 
 
-def local_services(monkeypatch, client):
+def local_services(monkeypatch, client, *, triggered):
     def noop(*args, **kwargs):
         return None
 
@@ -239,8 +246,9 @@ def local_services(monkeypatch, client):
     monkeypatch.setattr(plays, "write_audit_event", noop)
     for module in (plays, workflows):
         monkeypatch.setattr(module, "resolve_policy", lambda *_: (1, ["admin"]))
-    for name in ("_record_workflow_run_usage", "emit_execute_created", "emit_execute_pending_approval"):
-        monkeypatch.setattr(workflows, name, noop)
+    if not triggered:
+        for name in ("_record_workflow_run_usage", "emit_execute_created", "emit_execute_pending_approval"):
+            monkeypatch.setattr(workflows, name, noop)
     monkeypatch.setattr("app.services.approval_record_service.sync_workflow_pending_approval", noop)
     monkeypatch.setattr("app.services.notification_emitter.emit_notification", noop)
     monkeypatch.setattr("app.services.cognitive_metrics.get_org_metric_semantics", lambda *_: {})
@@ -360,6 +368,23 @@ def interrupt_admission(pg, client, deliver, stage):
                 plays.reserve_objective_play = lambda *_: os._exit(74)
             elif stage == "reservation":
                 plays.reserve_objective_play = stop_after(plays.reserve_objective_play)
+            elif stage == "creation":
+                workflows.create_execute_run = stop_after(workflows.create_execute_run)
+            elif stage == "usage":
+                from app.billing import service
+                service.apply_usage_with_overage = stop_after(service.apply_usage_with_overage)
+            elif stage == "audit":
+                from app.core import durable_insert
+                insert_once = durable_insert.insert_once
+
+                def partial(store, table, row, **kwargs):
+                    result = insert_once(store, table, row, **kwargs)
+                    if table == "audit_events" and row["action"] == "workflow.execute.created":
+                        assert result == (True, True)
+                        os._exit(74)
+                    return result
+
+                durable_insert.insert_once = partial
             elif stage == "steps":
                 workflows.create_step = stop_after(workflows.create_step)
             elif stage == "approval":
@@ -486,12 +511,104 @@ async def recover_admission(patch, pg, settings, send_again, stage):
             await relay.stop_domain_event_relay_scheduler(task)
 
 
+def read_creation(db, run_id, workflow_id, *, legacy):
+    """Read back independently of the worker's PostgREST adapter."""
+    from app.core.durable_insert import outcome_delivery_id
+
+    (usage,) = db.execute("""
+        SELECT u.id,u.org_id::text,u.environment,u.metric_type,u.quantity,u.source,u.source_id,
+               u.idempotency_key,u.period_start,u.period_end,r.created_at
+          FROM usage_tracking u CROSS JOIN workflow_runs r WHERE r.id=%s
+    """, (run_id,)).fetchall()
+    assert usage[1:5] == (ORG, ENVIRONMENT, "workflow_runs", 1)
+    assert usage[8:10] == workflows.get_current_period(usage[10].astimezone(UTC))
+    if legacy:
+        assert usage[5:7] == (None, None)
+    else:
+        assert usage[5:8] == ("workflow_run", run_id, f"{ORG}:workflow_run:{run_id}:{usage[8]}")
+    assert db.execute("SELECT count(*) FROM overage_usage").fetchone() == (0,)
+    ids = [usage[0]]
+    for action in ("workflow.execute.created", "workflow.execute.pending_approval"):
+        for table, column in (("audit_events", "metadata"), ("audit_logs", "details")):
+            (row,) = db.execute(sql.SQL("""
+                SELECT id,org_id::text,actor_id::text,resource_type,resource_id::text,{}
+                  FROM {} WHERE action=%s
+            """).format(sql.Identifier(column), sql.Identifier(table)), (action,)).fetchall()
+            assert row[1:5] == (ORG, REQUESTER, "workflow_run", run_id)
+            assert row[5]["workflow_id"] == workflow_id
+            if not legacy:
+                assert str(row[0]) == outcome_delivery_id(ORG, run_id, "pending_approval", action)
+            ids.append(row[0])
+    return ids
+
+
+def race_creation(patch, client, pg, *, legacy_first):
+    """Race the shared INSERT with the pre-contract and current parameters.
+
+    Use the retained unkeyed usage and audit functions for the legacy protocol.
+    Both generations use the same full snapshot comparison on reconnect.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    reconnect = admission.TicketTrigger.reconnect
+    create = workflows.create_execute_run
+    captured = {}
+
+    def capture(trigger, store, claim, **snapshot):
+        assert store is client
+        captured.update(trigger=trigger, claim=claim, snapshot=deepcopy(snapshot))
+        if legacy_first:
+            del snapshot["parameters"]["_core_ticket_creation"]
+        else:
+            del captured["snapshot"]["parameters"]["_core_ticket_creation"]
+        return reconnect(trigger, store, claim, **snapshot)
+
+    def compete(**fields):
+        db = client.db
+        with psycopg.connect(host=pg.host, port=pg.port, user="postgres",
+                             dbname="postgres", autocommit=True) as other, ThreadPoolExecutor(1) as pool:
+            other.execute("SET request.jwt.claim.role='service_role'")
+            other.execute("SET lock_timeout='15s'")
+            rival = InstalledClient(other, pg)
+            shadow = captured["snapshot"]
+            with db.transaction():
+                run = create(**fields)
+                blocked = pool.submit(create, **{**fields, "client": rival, "parameters": shadow["parameters"]})
+                deadline = time.monotonic() + 10
+                while not db.execute("SELECT pg_backend_pid()=ANY(pg_blocking_pids(%s::int))",
+                                     (other.info.backend_pid,)).fetchone()[0]:
+                    assert not blocked.done() and time.monotonic() < deadline
+                    time.sleep(0.01)
+            with pytest.raises(psycopg.errors.UniqueViolation):
+                blocked.result(timeout=10)
+            # A stale worker retry cannot cross the protocol boundary, even
+            # before any steps, audit, usage, approval or notice are written.
+            with pytest.raises(admission.HTTPException) as refusal:
+                reconnect(replace(captured["trigger"], delivery={}), rival, captured["claim"], **shadow)
+            assert refusal.value.status_code == 409
+            assert other.execute("SELECT count(*) FROM workflow_steps").fetchone() == (0,)
+            return run
+
+    patch.setattr(admission.TicketTrigger, "reconnect", capture)
+    patch.setattr(workflows, "create_execute_run", compete)
+    if legacy_first:
+        def unkeyed(trigger, store, run_id, plan, floor):
+            assert not floor
+            workflows._record_workflow_run_usage(store, ORG, ENVIRONMENT, plan)
+            workflows.emit_execute_created(store, ORG, REQUESTER, run_id, trigger.event.workflow_id)
+            workflows.emit_execute_pending_approval(store, ORG, REQUESTER, run_id, trigger.event.workflow_id)
+
+        patch.setattr(admission.TicketTrigger, "record_creation", unkeyed)
+
+
 @pytest.mark.parametrize("interrupt,triggered,restart",
                          [(False, False, False), (True, False, False), (True, True, False), (True, True, "admission"),
                           (True, True, "reservation"), (True, True, "steps"), (True, True, "link"),
-                          (True, True, "approval")],
+                          (True, True, "approval"), (True, True, "creation"), (True, True, "usage"),
+                          (True, True, "audit"), (True, True, "legacy_first"), (True, True, "current_first")],
                          ids=["normal", "lost_ack", "signed_trigger", "admission_restart",
-                              "reservation_restart", "steps_restart", "link_restart", "approval_restart"])
+                              "reservation_restart", "steps_restart", "link_restart", "approval_restart",
+                              "creation_restart", "usage_restart", "audit_restart", "legacy_first", "current_first"])
 def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
     with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
             (MIGRATIONS / filename).read_text() for filename in (
@@ -506,7 +623,7 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
         from app.services import approval_record_service, notification_emitter
         sync_approval = approval_record_service.sync_workflow_pending_approval
         emit = notification_emitter.emit_notification
-        local_services(monkeypatch, client)
+        local_services(monkeypatch, client, triggered=triggered)
         if triggered:
             # Only the approval bell uses the live implementation. The SDK,
             # channel preferences, external sends and activity sinks remain local.
@@ -569,7 +686,14 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
         app.dependency_overrides[hooks.get_execution_service] = lambda: None
         monkeypatch.setattr(hooks, "get_supabase_client", lambda _: client)
         monkeypatch.setattr(hooks, "resolve_entitlements", lambda *_: {"features": {"custom_webhooks": True}})
-        monkeypatch.setattr("app.workflows.audit.write_audit_event", noop)
+        if triggered:
+            monkeypatch.setattr("app.workflows.audit._schedule_siem_dispatch", noop)
+            monkeypatch.setattr("app.billing.service.get_settings", lambda: settings.model_copy(update={
+                "usage_atomic_enabled": restart in {"usage", "audit"},
+                "assistant_billing_recovery_enabled": False,
+            }))
+        else:
+            monkeypatch.setattr("app.workflows.audit.write_audit_event", noop)
         for module in (goals, workflows):
             app.dependency_overrides.update({
                 module.get_org_context: lambda: ORG,
@@ -745,11 +869,17 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
             assert send(key).status_code == 503
             db.execute("ALTER TABLE unavailable_receipts RENAME TO webhook_event_receipts")
             assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
-            if restart:
+            mixed = restart in {"legacy_first", "current_first"}
+            if mixed:
+                with monkeypatch.context() as patch:
+                    race_creation(patch, client, pg, legacy_first=restart == "legacy_first")
+                    response = send(key)
+                assert response.status_code == 200 and response.json()["status"] == "pending_approval", response.text
+            elif restart:
                 interrupt_admission(pg, client, lambda: send(key), restart)
                 assert db.execute("SELECT count(*) FROM webhook_event_receipts").fetchone() == (1,)
                 reserved = restart != "admission"
-                has_run = restart in {"steps", "link", "approval"}
+                has_run = restart in {"creation", "steps", "usage", "audit", "link", "approval"}
                 assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (int(reserved),)
                 assert db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (int(has_run),)
                 if reserved:
@@ -775,7 +905,16 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                     else:
                         assert db.execute("SELECT count(*) FROM approvals").fetchone() == (0,)
                     prefix = db.execute("SELECT id FROM workflow_steps ORDER BY step_index").fetchall()
-                    assert len(prefix) == (1 if restart == "steps" else len(original["steps"]))
+                    assert len(prefix) == {"creation": 0, "steps": 1}.get(restart, len(original["steps"]))
+                    if restart in {"creation", "steps", "usage", "audit"}:
+                        before_usage = db.execute("SELECT id FROM usage_tracking").fetchall()
+                        before_events = db.execute("SELECT id FROM audit_events WHERE resource_id=%s", (pinned,)).fetchall()
+                        assert len(before_usage) == int(restart in {"usage", "audit"})
+                        assert len(before_events) == int(restart == "audit")
+                        assert db.execute("SELECT count(*) FROM audit_logs WHERE resource_id=%s", (pinned,)).fetchone() == (0,)
+                        if restart == "creation":
+                            # A worker may resume in another UTC billing month.
+                            db.execute("UPDATE workflow_runs SET created_at='2025-12-31 23:59:59+00'")
                     for decision in ("approve", "reject"):
                         early = http.post(f"/api/workflows/runs/{pinned}/{decision}", json={}, headers=auth(REVIEWER))
                         assert early.status_code == 409 and not calls
@@ -848,7 +987,12 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                 assert (approval_id, requested_at) == saved_approval
                 if restart == "link":
                     assert notices == [(notice_id, created_at)]
-            if not restart:
+            identities = read_creation(db, run_id, workflow_id, legacy=restart == "legacy_first")
+            if restart in {"usage", "audit"}:
+                assert before_usage == [(identities[0],)]
+                if restart == "audit":
+                    assert before_events == [(identities[1],)]
+            if not restart or mixed:
                 assert response.json()["run_id"] == run_id
             elif reserved:
                 assert run_id == pinned
@@ -1011,6 +1155,7 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
             assert events("ACTIONED") == [action] and credit()[METRIC] == 1.0
             assert calls.count(WRITE) == 1 and len(receipts()) == 1
             if triggered:
+                assert read_creation(fresh, run_id, workflow_id, legacy=restart == "legacy_first") == identities
                 assert fresh.execute("SELECT id,status,reviewed_by FROM approvals").fetchall() == [
                     (approval_id, "approved", REVIEWER)]
                 assert fresh.execute("SELECT id FROM notifications WHERE type='approval_needed'").fetchall() == [
