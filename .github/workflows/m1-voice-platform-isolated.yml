@@ -2,7 +2,7 @@ name: M1 Voice platform readback isolation
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-voice-platform-isolated.yml', 'backend/tests/services/pipecat_voice/test_phase1_perception.py', 'backend/tests/services/test_no_employee_sentiment.py', 'backend/tests/services/pipecat_voice/test_transcript_relay.py', 'backend/tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py', 'backend/tests/services/pipecat_voice/test_cognitive_llm_barge_in_and_seed.py', 'backend/tests/services/pipecat_voice/test_voice_zero_playback_boundary.py']
+    paths: ['backend/tests/scripts/test_phase2_phrase_bank_audit.py', 'scripts/verify-unified-turn-phase2-live.py', '.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-voice-platform-isolated.yml', 'backend/tests/services/pipecat_voice/test_phase1_perception.py', 'backend/tests/services/test_no_employee_sentiment.py', 'backend/tests/services/pipecat_voice/test_transcript_relay.py', 'backend/tests/services/pipecat_voice/test_speculative_bounds_and_revisions.py', 'backend/tests/services/pipecat_voice/test_cognitive_llm_barge_in_and_seed.py', 'backend/tests/services/pipecat_voice/test_voice_zero_playback_boundary.py']
 permissions:
   contents: read
 concurrency:
@@ -43,6 +43,7 @@ jobs:
           sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- "${@:2}"' _ "$USER" env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/voice-venv/bin:/usr/bin:/bin" \
             GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin PYTHONPATH=. \
             "$RUNNER_TEMP/voice-venv/bin/python" -m pytest -q --junitxml="$RUNNER_TEMP/voice-junit.xml" \
+            tests/scripts/test_phase2_phrase_bank_audit.py \
             tests/services/test_text_voice_task_execution_parity.py \
             tests/services/test_live_fallthrough_terminal_contract.py \
             tests/services/test_unified_turn_fallthrough_enum.py \
