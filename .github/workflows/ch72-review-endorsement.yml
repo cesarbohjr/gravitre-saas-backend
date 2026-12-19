@@ -41,7 +41,7 @@ jobs:
           import sys
           from xml.etree import ElementTree
           cases = list(ElementTree.parse(sys.argv[1]).iter("testcase"))
-          expected = {"verified", "revise", "oppose", "stance_revise", "fallback", "missing_name", "duplicate",
+          expected = {"verified", "revise", "oppose", "stance_revise", "split", "tie", "majority", "fallback", "missing_name", "duplicate",
                       "blank_reason", "invalid_name", "empty_final_round", "unknown_option", "invalid_synthesis", "bad_confidence"}
           names = {f"test_high_stakes_intelligence_route[{case}]" for case in expected}
           assert len(cases) == len(names) and {case.get("name") for case in cases} == names

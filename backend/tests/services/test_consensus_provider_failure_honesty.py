@@ -64,7 +64,7 @@ async def test_high_stakes_debate_requires_both_reviews(council, source, verifie
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["verified", "fallback", "missing_name", "duplicate", "blank_reason",
-                                  "invalid_name", "empty_final_round", "revise", "oppose", "stance_revise", "unknown_option", "invalid_synthesis", "bad_confidence"])
+                                  "invalid_name", "empty_final_round", "revise", "oppose", "stance_revise", "split", "tie", "majority", "unknown_option", "invalid_synthesis", "bad_confidence"])
 async def test_high_stakes_intelligence_route(monkeypatch, case):
     from unittest.mock import MagicMock
     from app.services.intelligence_router import IntelligenceRouter
@@ -106,10 +106,23 @@ async def test_high_stakes_intelligence_route(monkeypatch, case):
     monkeypatch.setattr(engine, "_persist_deliberation", AsyncMock())
     from app.services.model_router import get_model_router
     import json
-    vote = {"oppose": "oppose", "stance_revise": "revise"}.get(case, "support")
-    response = SimpleNamespace(content=json.dumps({"vote": vote, "confidence":
-                               "high" if case == "bad_confidence" else 0.8}))
-    monkeypatch.setattr(type(get_model_router()), "complete", AsyncMock(return_value=response))
+    if case == "tie":
+        monkeypatch.setattr("app.services.consensus_personas.HIGH_STAKES_DEBATE_PERSONAS",
+                            ("validator", "planner"))
+
+    async def stance_response(*args, prompt, **kwargs):
+        persona = prompt.split()[1].rstrip(".")
+        vote = {"oppose": "oppose", "stance_revise": "revise"}.get(case, "support")
+        if case in {"split", "majority"}:
+            vote = {"compliance_reviewer": "revise", "devils_advocate": "oppose"}.get(persona, "support")
+            if case == "split" and persona == "planner":
+                vote = "oppose"
+        elif case == "tie" and persona == "planner":
+            vote = "oppose"
+        confidence = "high" if case == "bad_confidence" else (0.9 if vote == "support" else 0.6)
+        return SimpleNamespace(content=json.dumps({"vote": vote, "confidence": confidence}))
+
+    monkeypatch.setattr(type(get_model_router()), "complete", AsyncMock(side_effect=stance_response))
     monkeypatch.setattr("app.operators.consensus_engine.get_consensus_engine", lambda settings: engine)
     monkeypatch.setattr("app.services.intelligence_overview_policy.load_overview_policy",
                         lambda *args: {"adaptive": "balanced"})
@@ -133,7 +146,7 @@ async def test_high_stakes_intelligence_route(monkeypatch, case):
         monkeypatch.setattr(obj, name, AsyncMock(return_value=value))
 
     result = await router.route("org", "user", "Review the supplied evidence")
-    verified = case == "verified"
+    verified = case in {"verified", "majority"}
     assert result["consensus_used"] is verified
     assert result["answer"] == primary
     assert ("vote_breakdown" in result) is verified

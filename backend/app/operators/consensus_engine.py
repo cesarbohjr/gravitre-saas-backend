@@ -187,9 +187,10 @@ class ConsensusEngine:
             context,
             personas,
         )
+        votes = aggregated["vote_breakdown"]
         verified = (
             council.get("independent_review_available") is True
-            and aggregated["consensus_vote"] == "support"
+            and votes["support"] > votes["oppose"] + votes["revise"]
             and all(stance.get("confidence_source") == CONFIDENCE_SOURCE_MODEL for stance in stances)
         )
         consensus_text = str(council.get("consensus_recommendation") or recommendation)
