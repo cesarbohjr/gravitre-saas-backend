@@ -14,6 +14,17 @@ Scope only; not implemented or qualified by this entry. [Core scope in the canon
 | Nexus | Consume Core evidence; keep verified action effect separate from measured business outcome. No learning credit on inconclusive/unattributed outcomes; otherwise use existing eligibility and once-only credit rules. |
 | Integration | Pin one development build and verify equivalent state, receipt identity, authorization and allowed next actions across applicable surfaces. Include ambiguous provider response and restart/replay, checking no duplicate write or credit and no false success. Use synthetic data; preserve existing acceptance sequence. |
 
+
+## Cross-lane handoff: Nexus explainable learning
+
+[Decision Genome scope](../GRAVITRE_MASTER_PLAN.md#explain-and-prove-why-a-later-plan-changed) (`fdd1dc8b`). Scope only; no new UI, execution authority, learning store, or acceptance gate.
+
+- **Nexus:** Own the evidence-linked explanation and the comparison of held-out decisions with learning on/off. Attribute learning only when evidence supports the claim; otherwise state what is known or mark the cause undetermined.
+- **Core:** Supply authorized effect and outcome evidence through existing receipts and verification. Keep all approval and execution authority.
+- **Front:** Show a short “why this plan changed” in the existing saved-plan or outcome view. Link evidence only to authorized readers. Don't present a changed recommendation as proof of a better business outcome.
+- **Voice:** Speak the same approved-for-display reason or uncertainty on request. Keep it brief; don't re-run learning, infer a cause, or make the synchronous voice path wait for it.
+- **Integration:** On one pinned synthetic build, verify the saved revision and reason match across Front and Voice, including unknown/fallback. Check one eligible credit under replay, restricted evidence visibility and tenant boundaries, and revocation without stale use. Keep production learning off and preserve independent review.
+
 ## Immutable starting points
 
 - Authoritative development: `5e3717f6ecc72c065794d2c7661ee7ab434f9d9f` (tree `9061b2e1b7c7860322c1a11aa477c47bd762071f`).
