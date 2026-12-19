@@ -2262,3 +2262,49 @@ Reviewed on `a2ba79165`. Reviewer is not the author of any of the three. Review 
 #### M1 integrated regression — native browser fixture runtime
 
 Integration / M1. The earlier full backend run for the C04 race fix was cancelled. Its focused two-case qualification and Core review stand. Shard 0 subsequently ran all 1,855 assigned cases on `a2ba79165` and failed the native browser fixture DOM polling case, with zero skips ([job](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50446763823/job/155656420814)). On development `f99f6dbf1b386bf3a6a65e02a94ec16e1babb868`, tree `de9d1ac16da97e846bab7bb7dc5c4e08fada61f6`, the backend workflow exposes the hosted Node executable in the isolated runner PATH and verifies it before testing. The production application and test assertions are unchanged. [Backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50447707450) and [registered journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50447707428) are the qualification sources for this revision. Gate status stays open pending their results and the remaining M1 checklist conditions.
+
+#### Nexus reviews: C04 a6, C04 b3/b4, C08/C10 D05/D10 equivalence, and the C04 a2 follow-up (2026-12-19, Claude Nexus, at Core's request)
+
+Reviewed on `819d38cad`. The reviewer wrote none of the four changes. This entry is review only: no application or test change. Knockouts were restored, and the worktree was clean afterwards.
+
+- **C04 a6 `0f23386ec`, selected record id must be bound to a read: REVIEWED, no defect.**
+  - *Tests.* The new module passes 6 of 6. Two knockouts:
+    - Reverting the run-time drop in `handlers.py` fails 1.
+    - Disabling the save-time check fails 3.
+  - *Shipped Plays.* All 31 Plays in every `outcome_packs/manifests` module pass the new check, not only the growth and sales modules the test covers. The four that select a record id bind it.
+  - *Run-time drop (Core's question 2).* The drop happens when the analysis step completes, before the approval gate. `unresolved_writes` then stops the gate through `_gate_not_offered`: the run fails with the exact reason, nothing is sealed, and nothing is written. No one is asked to approve a write that cannot resolve. A run already waiting at the gate before this change keeps its stored selection; the write reads `selection.<field>` from the stored output and is not filtered again. That is a residual, but it does not strand the run.
+  - *Name rule (question 1).*
+    - Misses: all-caps camel case (`dealID`, `contactIDs`); `uuid` and `*_uuid`; Asana `gid`; Jira `key` and `issue_key`; GitHub `number`; URL-keyed records (`url`, `page_url`). The `marketing_seo` recipe already names `page_url` and `url` as record ids.
+    - Catches some content identifiers: `tax_id`, `vat_id`, `session_id`. These fail closed, because the definition is refused, so they are noisy but not unsafe.
+  - *Recipe fields (question 3).* Recommended: also treat the non-dotted `record_id_fields` of the write's recipe, and the write tool's record-id parameter, as record ids. That covers vendor-specific names such as `url` and `page_url` without widening the name pattern.
+- **C04 b3/b4 `73131290b`, test `52219069b`: claim CONFIRMED for the code; the test does not pin the wiring.**
+  - *Code.* The ACTIONED bridge writes each row with `outcome_delivery_id(org, run, "actioned", "<tool>:<receipt|ordinal>")` through `insert_once`. A finalize with a run, through `_emit_notification`, passes `outcome_delivery_id(org, run, status, "notification")`. `emit_notification` returns before `_record_connector_activity` when the row already exists. The only other caller of `_emit_notification` is `outcome_receipt_recovery`, which goes through the same function.
+  - *Question 1, writers without a stable id.* None on the finalize or replay path.
+    - The two finalizes that pass `persist_run=False` (`chat_orchestration_runs` and `chat_orchestration_service`) carry no run id. They fall under Core's "no run" residual.
+    - The notification id is keyed by status. A second finalize with a different terminal status is refused earlier by `_persist_run` (`terminal_conflict`), so it does not reach the notification.
+    - Outside finalize: `plays/verification.py` writes VERIFIED and INCONCLUSIVE rows without a delivery id. Measurement dedupes them separately (`play_outcome_measurement`, "already decided"). The chat pre-action `approval_needed` activity has no id either.
+  - *Question 2, residuals.* Core's three residuals are correct. One addition: on replay, a write whose stable id collides but whose identity fields differ (for example, `entity_id` derived differently because `verified_output` is absent on recovery) raises. The outer handler then abandons the remaining writes of that pass. This fails safe: no duplicate is written, but later writes may be missed.
+  - *Test gap.* The new test builds the delivery id itself and calls `emit_notification` and `record_play_business_result` directly. Knockouts:
+    - Replacing the bridge's `delivery_id=delivery_id` with `None` fails no test. The runs covered `tests/services`, `tests/marketplace`, every module that references the bridge, and the PostgreSQL modules among them: 184 passed.
+    - Replacing the notification delivery id with `None` fails 3 tests in `test_durable_audit_notification_delivery.py`.
+    - Recommended: a test that drives `_record_play_actioned_result` twice for a write without a receipt and counts the rows.
+- **C08/C10 `b6564498d`, a failed progress read continues with `progress=None`: REVIEWED, no defect; one residual.**
+  - *Tests.* The new module plus the dated scheduler and completion modules pass 21, with 20 subtests. Knockout: restoring the uncaught read fails 1, the aged-plan case.
+  - *Mapping (question 1).* Accepted. A missed window records one verdict instead of replanning. Dedupe by evidence fingerprint and identity, without restarting a closed window, is a stricter equivalent of the archived D05/D10 intent.
+  - *Stale state (question 2).* With `None`, `same_progress` is false, so there is no signal, verdict or `unknown_progress`, and `progress.get` is never reached. A closed window still ends in `CLOSED_OR_MET` → continue. Residual: inside the window, "met" (`verified_target_met`) comes only from live progress. During an outage, a dated objective that met its target mid-window reads as `monitoring_evidence_unavailable` and can receive a scheduled or provider-unavailable replan. When reads work, it is left alone. This is not stale state acting; it is missing state. It matches the existing behaviour when `objective_progress` returns `None`. Option: for an in-window dated objective with unknown progress, allow only the provider-blocked replan.
+- **C04 a2 follow-up `5b006f13d`, `WRITE_CLAIM_OWNER_UNAVAILABLE`: REVIEWED, no defect.** This closes the residual from the earlier Nexus review.
+  - A failed `conversations` read raises `_OwnerUnavailable`, which is caught at the only caller. The claim is refused before the compare-and-set. A missing or empty owner stays `WRITE_CLAIM_UNAUTHORIZED`.
+  - Tests: `test_chat_connector_execution.py` passes 51. Knockout: reverting the service file fails 1.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `819d38cad`; this entry is the next commit |
+| track / milestone | Core (Nexus review) / M1 |
+| requirement_ids | C04 a6, b3, b4, a2 follow-up; C08/C10 (D05/D10 equivalence) |
+| changed_paths | this ledger only |
+| passed | a6: 6. b3/b4: 55 in the outcome-delivery modules. C08/C10: 21. a2 follow-up: 51. All local |
+| failed | none attributable. One `test_extension_bridge_service.py` failure in a parallel knockout run; it passes on a clean tree (17 of 17) |
+| not_run | hosted CI; full backend suite (review only) |
+| status_by_requirement | a6, C08/C10 and the a2 follow-up REVIEWED. b3/b4 REVIEWED for the code, with a test gap on the bridge wiring. None certified |
+| remaining_blockers | b3/b4 bridge wiring test (Core); a6 recipe-field enforcement (owner or Core decision); C04 a3, a4, a7, c1, c2 owner rulings |
+| next_action / owner | Core: optional bridge replay test, and decide on recipe `record_id_fields` |
