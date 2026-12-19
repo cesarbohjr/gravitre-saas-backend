@@ -358,6 +358,22 @@ def pending_superseded_by_newer_task(
     return bool(invoke) and invoke != connector_plan.invoke_action
 
 
+def _write_already_completed(state: dict[str, Any], connector_plan: ConnectorActionPlan) -> bool:
+    """The stored task is this action's write, already executed and COMPLETED.
+
+    A newer write of the same action claims the task first (status ``executing``),
+    so a stored ``executed`` + ``COMPLETED`` task means no later claim intervened.
+    """
+    pending = state.get("pending_task") if isinstance(state.get("pending_task"), dict) else {}
+    if str(pending.get("lifecycle") or "") != "COMPLETED":
+        return False
+    if str(pending.get("status") or "").strip().lower() != "executed":
+        return False
+    params = pending.get("params") if isinstance(pending.get("params"), dict) else {}
+    invoke = str(params.get("invoke_action") or pending.get("invoke_action") or "").strip()
+    return bool(invoke) and invoke == connector_plan.invoke_action
+
+
 def _outcome_only_patch(state: dict[str, Any], obs: Any) -> dict[str, Any]:
     prior_obs = [
         row
@@ -460,8 +476,15 @@ def persist_write_outcome_patch(
     )
     if pending_superseded_by_newer_task(state, connector_plan, pending_at_start=pending_at_start):
         return _outcome_only_patch(state, obs)
-    exec_plan = apply_observations_to_plan(exec_plan, [obs])
     from app.services.outcome_verification import evidence_is_verified
+
+    if not (success and evidence_is_verified(verification)) and _write_already_completed(state, connector_plan):
+        # The lifecycle only moves forward (C04 b1). A weaker outcome for a write
+        # already recorded COMPLETED arrived late, for example this handler's own
+        # "awaiting durable completion" patch after the durable worker finished.
+        # Keep the completed record and its evidence as they are.
+        return {}
+    exec_plan = apply_observations_to_plan(exec_plan, [obs])
 
     if awaiting_durable_completion:
         exec_plan.terminal_status = "running"

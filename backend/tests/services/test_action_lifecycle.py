@@ -559,3 +559,78 @@ def test_a_resend_after_a_send_with_no_provider_id_is_not_its_replay() -> None:
 
 def test_missing_actor_cannot_claim_actor_bound_approval():
     assert claim_pending_write({"status": "awaiting_confirm", "actor_id": "owner"})[0] == "unauthorized"
+
+
+# C04 b1: the write lifecycle only moves forward. An outcome that arrives after
+# the same write was already recorded COMPLETED (for example the handler's own
+# "awaiting durable completion" patch landing after the durable worker finished)
+# must not move it back or replace its evidence.
+def _completed_state() -> dict:
+    state = _compose_state()
+    state.update(persist_write_outcome_patch(
+        task_state=state,
+        connector_plan=_plan(),
+        success=True,
+        summary="created",
+        structured={"id": "99"},
+        pending_task=state["pending_task"],
+        verification={"verified": True, "method": "entity_get", "read_action": "hubspot.contacts.get"},
+    ))
+    assert state["pending_task"]["lifecycle"] == "COMPLETED"
+    return state
+
+
+@pytest.mark.parametrize("late", [
+    {"success": True, "awaiting_durable_completion": True,
+     "verification": {"required": True, "verified": False, "detail": "durable_run_confirmation_pending"}},
+    {"success": True, "verification": {"verified": False, "terminal_inconclusive": True}},
+    {"success": True, "verification": None},
+    {"success": False, "verification": None, "error": "provider timeout"},
+])
+def test_late_weaker_outcome_never_moves_completed_back(late: dict) -> None:
+    state = _completed_state()
+    before = deepcopy(state)
+    patch = persist_write_outcome_patch(
+        task_state=state,
+        connector_plan=_plan(),
+        summary="late",
+        structured={"id": "99"},
+        pending_task=state["pending_task"],
+        **late,
+    )
+    merged = {**state, **patch}
+    assert merged["pending_task"] == before["pending_task"]
+    assert merged["execution_plan"]["terminal_status"] == "completed"
+    assert merged["execution_observations"] == before["execution_observations"]
+    assert semantic_stage_from_state(merged) == "COMPLETED"
+
+
+def test_new_claimed_write_of_the_same_action_still_records_its_outcome() -> None:
+    state = _completed_state()
+    state["pending_task"] = {**_compose_state()["pending_task"], "status": "executing",
+                             "execution_claim_id": "claim-2"}
+    patch = persist_write_outcome_patch(
+        task_state=state,
+        connector_plan=_plan(),
+        success=True,
+        summary="second write",
+        structured={"id": "100"},
+        pending_task=state["pending_task"],
+        verification={"verified": False, "terminal_inconclusive": True},
+    )
+    assert patch["pending_task"]["lifecycle"] == "EXECUTED_UNVERIFIED"
+
+
+def test_failed_write_can_still_be_completed_by_reconciliation() -> None:
+    state = _compose_state()
+    state.update(persist_write_outcome_patch(
+        task_state=state, connector_plan=_plan(), success=False, summary="failed",
+        structured={}, pending_task=state["pending_task"], error="timeout",
+    ))
+    assert state["pending_task"]["lifecycle"] == "FAILED"
+    patch = persist_write_outcome_patch(
+        task_state=state, connector_plan=_plan(), success=True, summary="applied",
+        structured={"id": "99"}, pending_task={**state["pending_task"], "status": "executed"},
+        verification={"verified": True, "method": "entity_get", "read_action": "hubspot.contacts.get"},
+    )
+    assert patch["pending_task"]["lifecycle"] == "COMPLETED"
