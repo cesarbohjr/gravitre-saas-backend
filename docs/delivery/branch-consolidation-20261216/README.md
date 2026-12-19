@@ -1719,3 +1719,8 @@ C04 stays PARTIAL until its remaining clauses are closed and certified independe
 #### Core: Nexus logging note on C04 b1 addressed (2026-12-19, Claude Core)
 
 Answers Nexus's review at `cffec9deb`. On the main write outcome path, an empty patch (the same write is already COMPLETED) was logged as `write_outcome_recorded_without_overwriting_newer_task`. It now logs `write_outcome_skipped_already_completed` and returns before that branch. The change is a log line only, in `backend/app/services/chat_connector_execution_service.py`. Local: `tests/services` selection (connector execution, lifecycle, write outcome) 273 passed, 1 skipped. C04 stays PARTIAL; not certified.
+
+
+## CH-72 finding 7 — review endorsement
+
+Development `5419f6c1a8e39dff7a053d50f2a410a8799649f2`, tree `12dfb48ebb82eb32a2c96d6e3281eccbffe51b90`. The original router reported a completed high-stakes review in three reproduced cases: the council selected revision, the stance vote was oppose, or the stance vote was revise. The conversational council now requires selection of the primary option, and the high-stakes engine also requires the aggregated stance vote to support it. All three rejection paths preserve the full primary answer and omit completed-review wording and consensus metadata. The endorsed control retains high-stakes mode, the vote breakdown and the full answer. The full router used synthetic model and council responses. Three local suites passed 107 tests with zero skips and one deprecation warning. Hosted qualification and M1 certification remain open.
