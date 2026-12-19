@@ -2474,3 +2474,26 @@ Integration read the three native manifests in [artifact 17294032428](https://gi
 | next_action / owner | Core: review; the founder can also read the cause now from artifact 17294032428 without a new run |
 
 **Change.** Before each step and assertion the native script sets `row['check']` to a fixed code (`stage_turn`, `staged_awaiting_approval`, `no_write_before_approval`, `decision_turn`, `cancel_cleared_without_write`, `approve_created_one`, `assignment_provenance`, `independent_write_audit`, `approval_replay_turn`, `approval_replay_no_duplicate`; `done` on PASS). A failed trial therefore records which check failed. The log summary (already run after the repetitions, on failure too) now also prints `NATIVE_TRIAL_SUMMARY` per native trial: engine, scenario, status, error class, check, staged and approved pending-task type and status (all code-filtered), and counts of new jobs, write audits and effects; never ids. If a repetition failed before its trials, it prints `NATIVE_STARTUP_FAILURE` with the error class, HTTP status and file/line/function frames. Suggested by Core (peer message, 2026-12-19).
+
+#### Voice lane: native approval failure traced to the assignment write path (2026-12-19, Claude Voice)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | analysis at `e54512dcb`; this entry is one commit (readback in the push result) |
+| track / milestone | Voice (Track A) / M1, crossing into Core (shared assignment path) |
+| requirement_ids | paired repetitions, native-write arm |
+| changed_paths | this ledger only |
+| passed | code reading only |
+| failed | none |
+| not_run | no live run; no production or database read; no disposable PostgreSQL replay (Core holds that environment) |
+| status_by_requirement | native arm: still FAIL; cause HYPOTHESIS, not proven |
+| remaining_blockers | whether the acceptance database has `public.create_assignment_tracking_job` (owner: founder, read-only check); Core ruling on the exception path below |
+| next_action / owner | founder: confirm whether migration `20261125050000_atomic_assignment_tracking_job.sql` (and the PR #611 migrations it depends on) is applied to the acceptance Supabase project; Core: disposable-PostgreSQL replay of `execute_task(create_assignment)` with the RPC present and absent, and a ruling on the exception path |
+
+**What the code does.** Integration's readback of artifact 17294032428 shows all six approval trials with the pending task still `executing` and zero new jobs at the readback. Voice "Yes." reaches `ConversationalExecutionService.execute_task` inline through `process_turn` (not in the background), so the turn has finished before the readback. `execute_task` first claims the task as `executing`. A successful create ends `executed`; a non-success result ends `failed` or `awaiting_confirm`. An exception from `_create_assignment` is caught, the outcome is finalized as failed, and the function returns **without updating the pending task**. The pending task therefore stays `executing` until its lease expires. That is exactly the state Integration read, with no job written.
+
+**Most likely exception.** Since `a281d1995` (2026-12-15, PR #611 integration), `_create_assignment` calls `jobs.create_job(..., create_tracking_run=True)`. That path writes only through the RPC `create_assignment_tracking_job`; the plain `agent_jobs` insert is no longer used. The RPC is defined in `supabase/migrations/20261125050000_atomic_assignment_tracking_job.sql`, recovered into development by `085def1a4` the same day. The integration commit says "No deployment or DB application". It also needs `agent_jobs.bound_run_id` and `public.refresh_workflow_run_projection` from the other recovered migrations. If the acceptance database lacks any of these, every approval raises before any job exists. That matches 6 of 6 approvals failing with zero jobs in all three runs (18–19 December), while all cancel controls, which write nothing, pass. This is a hypothesis: Voice has no read access to that database and did not query it.
+
+**A second issue, independent of the cause.** Leaving the task `executing` after a caught exception makes a later "yes" answer "That is already running" (`WRITE_IN_FLIGHT`) until the lease expires. The exception may occur before or after the write (for example, an audit write that fails after the job exists). So resetting the task to `failed` could invite a duplicate, and keeping the claim may be deliberate. This is Core's ruling; Voice has not changed it.
+
+No Voice gate is PASS. M1 Voice NOT CERTIFIED.
