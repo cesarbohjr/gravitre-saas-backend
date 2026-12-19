@@ -2003,3 +2003,34 @@ Reviewed on `737de809f`. Reviewer is not the author.
 - Knockouts: removing the owner binding fails 5 tests; disabling `confirm_target_refusal` fails 7; removing the reply identity fails 1. Restored: 122 passed across `test_chat_confirm_names_proposal.py`, `test_chat_connector_execution.py`, the two updated fixtures and the joined PostgreSQL test.
 
 C04 stays PARTIAL until it is certified independently. M1 NOT CERTIFIED.
+
+#### Core lane: C04 a6, a selected record id must be bound to a read (2026-12-19, Claude Core)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | code commit `0f23386ec` on parent `b546ecaea`; this entry is the next commit (readback in the push result) |
+| track / milestone | Core / M1 |
+| requirement_ids | C04 a6 |
+| changed_paths | `backend/app/workflows/binding_validation.py`; `backend/app/workflows/handlers.py`; `backend/tests/workflows/test_select_record_id_bound.py` (new); this ledger; `docs/delivery/m1-gap-ledger.md` |
+| passed | New module and `test_play_review_selection.py`: 20 passed. Every test module that touches bindings, selection or handlers, plus `tests/workflows`, `tests/outcome_packs`, `tests/marketplace`, `-n 6`: 2,477 passed, 1 skipped, 0 failed. **PostgreSQL** `tests/db` with this change: 648 passed, 30 skipped, 8 failed; the same 8 fail on the parent without the change (below). All local |
+| failed | none attributable. Failing first: on the parent, the new module fails at import, because `is_record_id_field` does not exist. That is weaker evidence than per-case failures |
+| not_run | the 8 PostgreSQL cases that need a PostgREST binary (`GRAVITRE_POSTGREST_BIN`): `test_nexus_portable_goal.py` (7) and `test_nexus_scoped_llm_state_pg.py::test_reader_end_to_end_through_postgrest`. They fail with `KeyError: 'GRAVITRE_POSTGREST_BIN'` / "Real PostgREST is required", identically on the parent, so they are blocked by the environment, not by code. Also not run: hosted CI, full backend suite, live provider |
+| status_by_requirement | C04 a6 IMPLEMENTED, TESTED, INTEGRATED; not REVIEWED. C04 a2, a1 and the a1 follow-up REVIEWED by Nexus (entry above) |
+| remaining_blockers | C04: a3, a4, a7, c1, c2 owner rulings; b3, b4 review-only migrations; a1 id becomes required after the web client is deployed |
+| next_action / owner | independent review of a6 (Nexus) |
+
+**What changed.** An analysis step's `metadata.select` field that names a record now needs a `select_members` binding to a read of the run. A record field is `id`, `ids`, or a name ending `_id`, `_ids`, `Id` or `Ids`, in any case for the underscore forms; `paid` and `valid` do not count.
+- At save and install, `validate_bindings` reports `binding.select_id_unbound` for such a field when the binding is missing or empty.
+- At run time, `_member_selection` drops an unbound record id. Definitions saved before this check may still carry one, and dropping it means the write's existing unresolved-input refusal stops the run, so nothing is sent.
+
+Content fields (`properties`, `note`) are unaffected. Every shipped Play already binds its selected record ids, and a test pins that. This changes which canvas or custom definitions are accepted: one that lets an analysis name a record without a read is now refused.
+
+**Not covered.** The rule is name-based. A record field whose name does not look like an id (for example `deal` holding an id) is not caught. Writes with a verification recipe also declare `record_id_fields` (`approved_measurement_source.record_id_fields`), and a stricter follow-up could refuse any selected field bound to those parameters.
+
+**Correction to earlier Core entries.** Core's C04 b1, c3, a2 and a1 entries listed the PostgreSQL suites as NOT RUN without trying them. The harness runs here: it starts PostgreSQL as `nobody`. Nexus found that a2 broke two cases in `test_eco001_joined_chat_http_receiver_pg.py` (fixture fixed in `737de809f`). With that fix, the whole `tests/db` suite now passes except the 8 PostgREST cases above, both at `b546ecaea` and with a6. Core will run `tests/db` before publishing from now on.
+
+**Nexus residuals on a1 and a2, recorded.**
+- A transient error reading `conversations` refuses with `WRITE_CLAIM_UNAUTHORIZED`. That fails closed, but a distinct code would be clearer.
+- A malformed `expires_at` is treated as no expiry.
+- Orchestration is bound at the route only.
+- The admin queue's own expiry at approval was not verified.
