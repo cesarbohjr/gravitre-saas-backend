@@ -179,8 +179,8 @@ function PayloadSummary({
 
   return (
     <div className="rounded-md bg-muted/50 p-3">
-      <div className="mb-2 flex items-center justify-between gap-2 text-muted-foreground">
-        <div className="flex items-center gap-1.5">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-1.5">
           <TerminalSquare className="h-3 w-3" />
           <span className="text-xs font-medium">{label}</span>
         </div>
@@ -188,7 +188,7 @@ function PayloadSummary({
           type="button"
           onClick={() => setShowRaw((open) => !open)}
           aria-expanded={showRaw}
-          className="-my-3 inline-flex min-h-11 items-center px-2 text-xs font-medium text-muted-foreground hover:text-foreground md:my-0 md:min-h-0 md:px-0"
+          className="-my-3 -mr-2 inline-flex min-h-11 items-center px-2 text-xs font-medium text-muted-foreground hover:text-foreground md:my-0 md:mr-0 md:min-h-0 md:px-0"
         >
           {showRaw ? "Hide raw data" : "Raw data"}
         </button>
@@ -413,7 +413,8 @@ function ExecutionStepRow({
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="mb-1 flex items-center justify-between gap-2">
+          {/* The time and duration drop below the step name when both don't fit (narrow screens, enlarged text). */}
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <div className="flex min-w-0 items-center gap-2.5">
               {invokeMeta.isInvokeTool && invokeMeta.vendor ? (
                 <ConnectorIcon
@@ -447,7 +448,7 @@ function ExecutionStepRow({
                 ) : null}
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               {executionMode.mode ? (
                 <ExecutionModeBadge source={executionModeSource as Record<string, unknown>} compact />
               ) : null}
