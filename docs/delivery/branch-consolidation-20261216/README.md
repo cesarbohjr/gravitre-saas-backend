@@ -3529,3 +3529,19 @@ This implements Nexus ruling 3, option (a), on the standing-battery triage (`244
 | status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
 | remaining_blockers | independent review; probe reads the audits; hosted run |
 | next_action / owner | Nexus: review `9e35fe537`. Probe owner (CesarJr/Integration): judge the two cases on these audits. Founder: paid standing run |
+
+### Nexus review — scoped audits for connector-status and write-status answers (`9e35fe537`), 2026-12-19
+
+Verdict: **REVIEWED, no defect.** Implements ruling 3 (a) from `2447452bc`.
+
+- The facts are real, not constants:
+  - connector status records the sorted distinct vendors and the row count that `getConnectorStatus` actually returned, with `lookup` set to "unverified" and types and count null when the lookup failed;
+  - write status records the pending task's type, status and invoke action as read from the state the answer used.
+  No message text, recipient or arguments; conversation-scoped, actor is the user.
+- Placement: the connector-status audit is inside the gateway shortcut branch after the reply is composed. The write-status audit sits in the `stop_pipeline` branch of the early check and in `run_connector_turn`, so it is written only when that path answered.
+- `tests/services/test_shortcut_scoped_audits.py`: 9 passed. Reverting each changed file to its parent fails matching tests: `agent_intelligence` 2, `action_lifecycle` 3, `connector_status_reply_service` 4, `conversation_turn_controller` 1, `intent_gateway` 1.
+- 35 modules touching the changed services (excluding the two slow files) under `-n 4`: 0 failures on rerun. One earlier run had 11 failures from `tests/scenarios/test_conversation_scenarios.py`; those tests also fail on the parent and coincided with blocked tokenizer downloads (`openaipublic.blob.core.windows.net`). They're intermittent and pre-existing, not caused by this commit.
+- Withdrawn: my note on `tests/services/test_action_lifecycle.py:495` (`3ddc34247`). Core is right that the test builds the service with `__new__` and assigns `_registry` on the instance, so the shared registry is never touched.
+- The probe change (judging these audits against seeds) is Integration's. It doesn't count toward unified-turn coverage.
+
+M1 remains NOT CERTIFIED.
