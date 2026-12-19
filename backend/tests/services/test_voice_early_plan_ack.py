@@ -179,11 +179,11 @@ def _index(events: list[dict[str, Any]], pred) -> int:
 
 
 def test_router_cached_perceive_draft_stays_retired() -> None:
-    """POST /session/turn plays the cached PERCEIVE draft before any guard runs.
+    """The cached PERCEIVE draft stays retired (empty).
 
-    It is retired (empty), so nothing is said ahead of the safety gate. Any
-    sentence brought back must go through the gate in stream_voice_turn_events
-    instead of the router's pre-guard path.
+    POST /session/turn no longer has a pre-guard path that could play it: the
+    router emits nothing before the organization and seat checks. Any sentence
+    brought back must go through the gate in stream_voice_turn_events.
     """
     from app.services.voice_slo import EARLY_PERCEIVE_DRAFT, standing_spoken_drafts
 

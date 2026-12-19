@@ -944,6 +944,14 @@ class Settings(BaseSettings):
         default="eleven_flash_v2_5",
         validation_alias=AliasChoices("ELEVENLABS_TTS_MODEL", "elevenlabs_tts_model"),
     )
+    # Operator-approved voice catalogue: comma-separated, case-sensitive provider
+    # voice ids. Empty (the default) means no list has been chosen and discovery
+    # is unfiltered. It only ever filters what the library offers for NEW
+    # selections; saved voices and synthesis never consult it.
+    voice_3_approved_voice_ids: str = Field(
+        default="",
+        validation_alias=AliasChoices("VOICE_3_APPROVED_VOICE_IDS", "voice_3_approved_voice_ids"),
+    )
     elevenlabs_default_voice: str = Field(
         default="sarah",
         validation_alias=AliasChoices(

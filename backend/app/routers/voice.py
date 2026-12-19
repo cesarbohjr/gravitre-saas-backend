@@ -176,6 +176,8 @@ class PreviewRequest(BaseModel):
     )
     voice: str = Field(..., min_length=1)
     model: str | None = "eleven_flash_v2_5"
+    # True when ``voice`` is an exact provider voice id, not a preset key.
+    exact_voice_id: bool = False
 
 
 class MeterMinutesRequest(BaseModel):
@@ -345,6 +347,7 @@ def get_voice_library(
     language: str | None = None,
     gender: str | None = None,
     archetype: str | None = None,
+    selected_key: str | None = None,
 ) -> dict[str, Any]:
     from app.services.voice_library_service import list_voice_library
 
@@ -355,6 +358,7 @@ def get_voice_library(
             language=language,
             gender=gender,
             archetype=archetype,
+            selected_key=selected_key,
         )
     except VoiceProviderError as exc:
         raise _http_error(exc) from exc
@@ -493,7 +497,8 @@ def post_voice_preview(
     started = time.perf_counter()
     try:
         audio, content_type, meta = synthesize_speech(
-            settings, text=body.text, voice_key=body.voice, model_id=body.model
+            settings, text=body.text, voice_key=body.voice, model_id=body.model,
+            **({"exact_voice_id": True} if body.exact_voice_id else {}),
         )
     except VoiceProviderError as exc:
         raise _http_error(exc) from exc
@@ -700,10 +705,7 @@ async def post_session_turn(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> StreamingResponse:
     """Streaming voice turn: unified-turn reasoning + progressive TTS (SSE JSON lines)."""
-    from app.services.voice_session_service import (
-        peek_cached_perceive_chunks,
-        stream_voice_turn_events,
-    )
+    from app.services.voice_session_service import stream_voice_turn_events
 
     org_id = str(request.headers.get("x-org-id") or "").strip()
     user_id = str(user.get("id") or user.get("user_id") or "")
@@ -716,7 +718,6 @@ async def post_session_turn(
             return bool(disconnected["v"])
 
         try:
-            skipped_perceive = False
             forced = resolve_qa_force_voice_error(
                 settings, header_value=qa_force_header
             )
@@ -740,69 +741,11 @@ async def post_session_turn(
             ).encode("utf-8")
 
             import asyncio
-            import base64
 
-            from app.services.voice_slo import EARLY_PERCEIVE_DRAFT
-
-            client_task = asyncio.create_task(
-                asyncio.to_thread(get_supabase_client, settings)
-            )
-            voice_key = (body.voice or "sarah").strip() or "sarah"
-            cached_audio = peek_cached_perceive_chunks(voice_key=voice_key)
-            skipped_perceive = False
-            if cached_audio and (EARLY_PERCEIVE_DRAFT or "").strip():
-                perceive_text = EARLY_PERCEIVE_DRAFT
-                yield (
-                    json.dumps(
-                        {
-                            "type": "voice.text.delta",
-                            "delta": perceive_text,
-                            "turn_id": body.turn_id,
-                        }
-                    )
-                    + "\n"
-                ).encode("utf-8")
-                yield (
-                    json.dumps({"type": "voice.ttft", "ms": 0, "turn_id": body.turn_id})
-                    + "\n"
-                ).encode("utf-8")
-                yield (
-                    json.dumps(
-                        {
-                            "type": "voice.ttfa",
-                            "ms": 0,
-                            "metric": "A",
-                            "turn_id": body.turn_id,
-                        }
-                    )
-                    + "\n"
-                ).encode("utf-8")
-                yield (
-                    json.dumps(
-                        {"type": "voice.agent_speech.start", "turn_id": body.turn_id}
-                    )
-                    + "\n"
-                ).encode("utf-8")
-                first = True
-                for piece in cached_audio:
-                    if not piece:
-                        continue
-                    yield (
-                        json.dumps(
-                            {
-                                "type": "voice.audio.delta",
-                                "content_type": "audio/mpeg",
-                                "audio_base64": base64.b64encode(piece).decode("ascii"),
-                                "text_chunk": perceive_text if first else "",
-                                "turn_id": body.turn_id,
-                            }
-                        )
-                        + "\n"
-                    ).encode("utf-8")
-                    first = False
-                skipped_perceive = True
-
-            client = await client_task
+            # Nothing is spoken or shown before the organization and seat checks
+            # below. Any standing sentence goes through the gate in
+            # stream_voice_turn_events, after authorisation.
+            client = await asyncio.to_thread(get_supabase_client, settings)
             if not org_id:
                 yield (
                     json.dumps(
@@ -886,7 +829,7 @@ async def post_session_turn(
                 tts_model=body.model,
                 turn_id=body.turn_id,
                 should_cancel=_should_cancel,
-                skip_early_perceive=skipped_perceive,
+                skip_early_perceive=False,
             ):
                 try:
                     if await request.is_disconnected():

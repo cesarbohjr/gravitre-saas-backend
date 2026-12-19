@@ -308,6 +308,36 @@ def test_spoken_interruption_correction_keeps_everything_it_does_not_name():
 REVENUE = "I want to increase sales by 15% this month. Analyze my business, identify the best opportunities and determine what actions we should take."
 
 
+@pytest.mark.parametrize("message", [
+    REVENUE,
+    "Increase sales by 15% this month.",
+    "Grow revenue by 15 percent this month.",
+    "Increase sales by 15% this month and identify the best opportunities.",
+    "Review the opportunities we created. Increase sales by 15% this month.",
+])
+def test_revenue_objective_never_uses_spoken_lite(message):
+    from app.services.operator_task_intent import (
+        is_operator_task_shaped, looks_like_operator_task, resolve_voice_session_intelligence_mode,
+        use_spoken_lite_path,
+    )
+    assert oc.looks_like_objective(message)
+    parsed = oc.parse_objective(message)
+    assert parsed['candidates'][0]['metricKey'] == 'won_revenue'
+    assert parsed['target'] == 15 and parsed['relative'] and parsed['period'] == 'month'
+    assert looks_like_operator_task(message)
+    assert is_operator_task_shaped(message)
+    assert resolve_voice_session_intelligence_mode(message) == "agent"
+    assert not use_spoken_lite_path(spoken_mode=True, routing_tier="simple", message=message)
+
+
+@pytest.mark.parametrize("message", ["Thanks!", "Good morning.", "How are you today?", ""])
+def test_small_talk_is_not_made_an_operator_task_by_the_objective_rule(message):
+    from app.services.operator_task_intent import looks_like_operator_task
+
+    assert not oc.looks_like_objective(message)
+    assert not looks_like_operator_task(message)
+
+
 def test_opportunities_target_stays_primary_when_sales_are_context():
     parsed = oc.parse_objective(
         "Increase opportunities created by 15% this month and explain the impact on sales."

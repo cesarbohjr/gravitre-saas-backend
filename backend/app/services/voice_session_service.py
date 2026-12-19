@@ -19,7 +19,11 @@ from app.config import Settings
 from app.core.logging import get_logger
 from app.core.safe_dict import safe_normalize_stored_dict
 from app.services.pipecat_voice.spoken_formatting import split_sentence_chunks
-from app.services.tier1_voice_service import VoiceProviderError, synthesize_speech_stream
+from app.services.tier1_voice_service import (
+    VoiceProviderError,
+    resolve_voice_id,
+    synthesize_speech_stream,
+)
 from app.services.voice_agent_profile import normalize_voice_profile, resolve_session_voice
 from app.services.voice_turn_taking import (
     TurnTakingState,
@@ -52,8 +56,11 @@ _STRAY_ASTERISK = re.compile(r"\*+")
 
 # Cached TTS of the standing drafts (the same sentence on every matching turn:
 # the PERCEIVE draft and the plan-hold draft, see voice_slo.standing_spoken_drafts).
-# Keyed by voice/model/format/text so Metric A is not charged a cold ElevenLabs
-# hop on every subsequent turn in this worker.
+# Keyed by exact provider voice id/model/format/text so Metric A is not charged
+# a cold ElevenLabs hop on every subsequent turn in this worker. The voice part
+# is the case-sensitive id the audio was synthesized with, never a preset name
+# or a blank: a name can be re-pointed and a blank means "the default", so
+# neither identifies whose voice the cached audio is.
 _PERCEIVE_TTS_CACHE: dict[tuple[str, str, str, str], list[bytes]] = {}
 
 
@@ -68,12 +75,13 @@ def warm_perceive_tts_cache(settings: Settings, *, voice_key: str | None = None)
     texts = sorted(_standing_draft_texts())
     if not texts:
         return False
-    resolved_voice = voice_key or "sarah"
+    # Same voice as before (the named voice, else Sarah), held as its provider id.
+    _key, resolved_voice = resolve_voice_id(settings, voice_key or "sarah")
     model = "eleven_flash_v2_5"
     fmt = "mp3_44100_128"
     warmed = False
     for spoken in texts:
-        cache_key = (str(resolved_voice), str(model), str(fmt), spoken)
+        cache_key = (resolved_voice, str(model), str(fmt), spoken)
         if cache_key in _PERCEIVE_TTS_CACHE:
             warmed = True
             continue
@@ -83,8 +91,12 @@ def warm_perceive_tts_cache(settings: Settings, *, voice_key: str | None = None)
                     settings,
                     text=spoken,
                     voice_key=resolved_voice,
+                    exact_voice_id=True,
                     model_id=model,
                     output_format=fmt,
+                    # The request a turn would make for this sentence, so the
+                    # cached audio is the audio that turn would have spoken.
+                    expression_tier=expression_tier_for_phrase(spoken),
                 )
             )
         except Exception as exc:  # noqa: BLE001 — best-effort warm, never fail startup
@@ -99,17 +111,25 @@ def warm_perceive_tts_cache(settings: Settings, *, voice_key: str | None = None)
 def peek_cached_perceive_chunks(
     *,
     voice_key: str | None = None,
+    voice_id: str | None = None,
     model: str = "eleven_flash_v2_5",
     output_format: str = "mp3_44100_128",
 ) -> list[bytes]:
-    """In-process PERCEIVE TTS warmup (same worker). Empty on cache miss."""
+    """Read already cached PERCEIVE audio in this worker; never calls the provider.
+
+    Only an exact provider ``voice_id`` can hit: the cache is keyed by the id the
+    audio was synthesized with. ``voice_key`` is accepted for existing callers
+    but a name alone does not identify a voice, so it never returns audio.
+    """
     from app.services.voice_slo import EARLY_PERCEIVE_DRAFT
 
     perceive_text = normalize_spoken_text(EARLY_PERCEIVE_DRAFT)
     if not perceive_text:
         return []
-    resolved = (voice_key or "sarah").strip() or "sarah"
-    key = (str(resolved), str(model), str(output_format), perceive_text)
+    exact = (voice_id or "").strip()
+    if not exact:
+        return []
+    key = (exact, str(model), str(output_format), perceive_text)
     return list(_PERCEIVE_TTS_CACHE.get(key) or [])
 
 
@@ -464,6 +484,9 @@ async def _stream_voice_turn_events(
     profile = normalize_voice_profile((agent or {}).get("voice_profile"))
     # Agent profile wins over the request voice (same precedence as Pipecat WS).
     resolved_voice = resolve_session_voice(agent, voice_id)
+    # The provider voice this turn speaks with: what ``synthesize_speech_stream``
+    # resolves ``resolved_voice`` to. Cache and provider share this one id.
+    _voice_key, provider_voice_id = resolve_voice_id(settings, resolved_voice)
     model = tts_model or profile.get("tts_model") or "eleven_flash_v2_5"
     from app.services.pipecat_voice.voice_latency_tuning import resolve_voice_tts_chunk_tuning
 
@@ -592,7 +615,7 @@ async def _stream_voice_turn_events(
         first_piece = True
         standing = spoken_chunk in _standing_draft_texts()
         cache_key = (
-            str(resolved_voice or ""),
+            provider_voice_id,
             str(model or ""),
             str(tts_output_format),
             spoken_chunk,
@@ -609,7 +632,8 @@ async def _stream_voice_turn_events(
                         synthesize_speech_stream(
                             settings,
                             text=spoken_chunk,
-                            voice_key=resolved_voice,
+                            voice_key=provider_voice_id,
+                            exact_voice_id=True,
                             model_id=model,
                             output_format=tts_output_format,
                             expression_tier=expression_tier_for_phrase(spoken_chunk),

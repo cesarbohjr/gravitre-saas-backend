@@ -66,9 +66,17 @@ def build_write_idempotency_key(
             conversation_id=str(ctx.conversation_id),
             invoke_action=action,
             pending_action_id=pending_id or turn or None,
-            args=params,
+            args=(
+                {k: v for k, v in params.items() if k not in {"turn_id", "_turn_id"}}
+                if pending_id else params
+            ),
         )
-        parts = ["chat", logical_id, turn, connector, nonce]
+        # A pending approval identifies the same logical WRITE across chat,
+        # voice and replayed turns. Including the latest turn ID would mint a
+        # fresh claim after a crash or repeated confirmation, permitting a
+        # second provider side effect. Use turn only when no stable pending
+        # action identity is available.
+        parts = ["chat", logical_id, "" if pending_id else turn, connector, nonce]
         key = hashlib.sha256(":".join(p for p in parts if p).encode()).hexdigest()
         return f"chat:{key}", logical_id
     lineage = {

@@ -240,12 +240,12 @@ def test_standing_plan_hold_draft_audio_is_cached(monkeypatch, mock_settings):
     assert voice_session_service.warm_perceive_tts_cache(_settings_with_voice(mock_settings))
     spoken = voice_session_service.normalize_spoken_text(EARLY_PLAN_HOLD_DRAFT)
     assert calls == [spoken]
-    assert (
-        "sarah",
-        "eleven_flash_v2_5",
-        "mp3_44100_128",
-        spoken,
-    ) in voice_session_service._PERCEIVE_TTS_CACHE
+    # Keyed by the exact provider voice id the audio was made with, not the name.
+    from app.services.tier1_voice_service import DEFAULT_VOICES
+
+    cache = voice_session_service._PERCEIVE_TTS_CACHE
+    assert (DEFAULT_VOICES["sarah"]["id"], "eleven_flash_v2_5", "mp3_44100_128", spoken) in cache
+    assert ("sarah", "eleven_flash_v2_5", "mp3_44100_128", spoken) not in cache
 
 
 @pytest.mark.asyncio

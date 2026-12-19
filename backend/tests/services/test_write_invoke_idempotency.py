@@ -10,7 +10,7 @@ from app.services.write_invoke_idempotency import (
 )
 
 
-def test_build_key_differs_by_turn_id():
+def test_approved_write_key_stable_across_replayed_turns():
     base = dict(
         settings=SimpleNamespace(),
         client=MagicMock(),
@@ -21,9 +21,18 @@ def test_build_key_differs_by_turn_id():
     ctx_a = ToolContext(**base, turn_id="turn-1")
     ctx_b = ToolContext(**{**base, "turn_id": "turn-2"})
     params = {"pending_action_id": "pa-1", "email": "a@example.com"}
-    ka, _ = build_write_idempotency_key(ctx_a, "gmail.messages.send", params)
-    kb, _ = build_write_idempotency_key(ctx_b, "gmail.messages.send", params)
-    assert ka != kb
+    ka, la = build_write_idempotency_key(ctx_a, "gmail.messages.send", params)
+    kb, lb = build_write_idempotency_key(ctx_b, "gmail.messages.send", params)
+    assert ka == kb  # Same approved action must not send twice on a later turn.
+    assert la == lb
+    # A turn id carried in the arguments does not split the approved action either.
+    kc, _ = build_write_idempotency_key(ctx_b, "gmail.messages.send", {**params, "turn_id": "turn-2"})
+    assert kc == ka
+    # A different approval, changed arguments, or an explicit nonce is still a different write.
+    other, _ = build_write_idempotency_key(ctx_b, "gmail.messages.send", {**params, "pending_action_id": "pa-2"})
+    changed, _ = build_write_idempotency_key(ctx_b, "gmail.messages.send", {**params, "email": "b@example.com"})
+    nonce, _ = build_write_idempotency_key(ctx_b, "gmail.messages.send", {**params, "_write_idempotency_nonce": "n1"})
+    assert len({ka, other, changed, nonce}) == 4
 
 
 def test_build_key_nonce_allows_intentional_repeat():
@@ -306,6 +315,100 @@ def test_eco001_provider_returned_failure_is_uncertain_and_claim_fenced():
     assert result.success is False
     assert result.error_code == "outcome_uncertain"
     assert "reconcile" in result.error_message.lower()
+
+
+def _refused_before_provider(*, run_dispatch=False, ownership_error=None, approval_checks=None, finalize_outcome="finalized"):
+    """Drive a ledger-required write whose pre-provider check refuses; returns what happened."""
+    from contextlib import ExitStack
+    from dataclasses import replace
+    from unittest.mock import patch
+    from app.services import tool_service
+    from app.services.write_authority import write_authority
+    from app.services.write_invoke_idempotency import WriteFinalizeResult
+
+    action = "hubspot.contacts.update"
+    provider = MagicMock(return_value=NormalizedResult(success=True, action=action, data={"id": "1"}))
+    ctx = ToolContext(
+        settings=SimpleNamespace(
+            write_authority_mode="enforce",
+            write_invoke_idempotency_enabled=False,
+            private_connector_runtime_enabled=False,
+        ),
+        client=MagicMock(), org_id="org-qa", actor_id="member-qa",
+        conversation_id="conv-qa", turn_id="approved-queue-id",
+        write_idempotency_required=True,
+    )
+    if run_dispatch:
+        ctx = replace(ctx, autonomous_write_guarded=True, run_id="run-qa")
+    claim_target = "claim_approved_autonomous_write" if run_dispatch else "claim_write_invoke"
+    with ExitStack() as stack:
+        stack.enter_context(patch("app.services.capability_availability.is_capability_action", return_value=False))
+        stack.enter_context(patch("app.capability_ontology.resolver.resolve_capability_invoke_action", return_value=None))
+        stack.enter_context(patch("app.services.conversation_write_guard.assert_org_write_allowed"))
+        stack.enter_context(patch("app.services.write_preflight.enforce_invoke_write_preflight", side_effect=lambda c, a, p: p))
+        stack.enter_context(patch.object(tool_service, "_resolve_tool_executor", return_value=provider))
+        stack.enter_context(patch("app.services.hipaa_service.enforce_hipaa_for_tool_invoke"))
+        stack.enter_context(patch("app.services.agent_guardrail_limits.enforce_agent_guardrail_limits"))
+        stack.enter_context(patch.object(tool_service, "assert_agent_tool_permission"))
+        stack.enter_context(patch.object(tool_service, "_write_tool_audit"))
+        stack.enter_context(patch(
+            "app.workers.workflow_queue.assert_current_workflow_claim_live", side_effect=ownership_error,
+        ))
+        if approval_checks is not None:
+            stack.enter_context(patch(
+                "app.services.canvas_write_gate.require_approved_authority_run", side_effect=approval_checks,
+            ))
+        claim = stack.enter_context(patch(
+            f"app.services.write_invoke_idempotency.{claim_target}",
+            return_value=WriteClaimResult(outcome="claimed", claim_token="qa-claim"),
+        ))
+        finalize = stack.enter_context(patch(
+            "app.services.write_invoke_idempotency.finalize_write_invoke",
+            return_value=WriteFinalizeResult(
+                outcome=finalize_outcome, reason=None if finalize_outcome == "finalized" else "ledger_unavailable",
+            ),
+        ))
+        bound = stack.enter_context(patch(
+            "app.services.write_invoke_idempotency.bind_write_recovery_context", return_value=True,
+        ))
+        with write_authority("run", "run-qa") if run_dispatch else write_authority("human", "approval:approved-queue-id"):
+            result = tool_service.invoke_tool(ctx, action, {"id": "isolated-contact", "connector_id": "conn-1"})
+    return SimpleNamespace(result=result, provider=provider, claim=claim, finalize=finalize, bound=bound)
+
+
+@pytest.mark.parametrize("finalize_outcome", ["finalized", "error"])
+@pytest.mark.parametrize("reason", ["workflow lease revoked", "workflow cancelled"])
+def test_eco001_pre_provider_ownership_loss_never_dispatches_and_fences_claim(reason, finalize_outcome):
+    """Lost run ownership (lease revoked or cancelled) after the claim: nothing is sent.
+
+    Development settles a ledger-required write's claim as ``uncertain`` (reconcile before any
+    retry) even though the provider was not reached, whether or not the ledger confirms it.
+    """
+    run = _refused_before_provider(ownership_error=RuntimeError(reason), finalize_outcome=finalize_outcome)
+    run.claim.assert_called_once()
+    run.bound.assert_called_once()
+    run.provider.assert_not_called()
+    run.finalize.assert_called_once()
+    assert run.finalize.call_args.kwargs["claim_token"] == "qa-claim"
+    assert run.finalize.call_args.kwargs["status"] == "uncertain"
+    assert run.result.success is False
+    assert run.result.error_code == "workflow_claim_lost"
+    assert "ownership" in run.result.error_message.lower()
+
+
+def test_eco001_pre_provider_approval_revocation_never_dispatches_and_fences_claim():
+    """An approval revoked between the claim and the dispatch: nothing is sent, the claim is fenced."""
+    run = _refused_before_provider(
+        run_dispatch=True,
+        approval_checks=[{"approved": True}, {"approved": True}, RuntimeError("approval revoked")],
+    )
+    run.claim.assert_called_once()
+    run.bound.assert_called_once()
+    run.provider.assert_not_called()
+    run.finalize.assert_called_once()
+    assert run.finalize.call_args.kwargs["status"] == "uncertain"
+    assert run.result.success is False
+    assert "approval revoked" in run.result.error_message
 
 
 def test_eco001_concurrent_in_progress_claim_blocks_second_provider_dispatch():

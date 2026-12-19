@@ -346,6 +346,23 @@ def resolve_voice_id(settings: Settings, voice_key: str | None) -> tuple[str, st
     return key, voices[key]["id"]
 
 
+def _resolve_synthesis_voice(
+    settings: Settings, voice_key: str | None, exact_voice_id: bool
+) -> tuple[str, str]:
+    """(key, provider voice id) for one synthesis request.
+
+    ``exact_voice_id`` marks ``voice_key`` as an opaque, case-sensitive provider
+    voice id: it is sent verbatim and never read as a preset name or replaced
+    by the default. Without it, resolution is ``resolve_voice_id`` as before.
+    """
+    if not exact_voice_id:
+        return resolve_voice_id(settings, voice_key)
+    exact = (voice_key or "").strip()
+    if not exact:
+        raise VoiceProviderError("voice ID is required", status_code=400, error_class="validation")
+    return exact, exact
+
+
 def synthesize_speech(
     settings: Settings,
     *,
@@ -354,6 +371,7 @@ def synthesize_speech(
     model_id: str | None = None,
     expression_tier: str | None = None,
     http_client: httpx.Client | None = None,
+    exact_voice_id: bool = False,
 ) -> tuple[bytes, str, dict[str, Any]]:
     api_key = (settings.elevenlabs_api_key or "").strip()
     if not api_key:
@@ -368,7 +386,7 @@ def synthesize_speech(
         raise VoiceProviderError("text is required", status_code=400, error_class="validation")
     if len(clean) > 5000:
         clean = clean[:5000]
-    key, voice_id = resolve_voice_id(settings, voice_key)
+    key, voice_id = _resolve_synthesis_voice(settings, voice_key, exact_voice_id)
     model = (model_id or settings.elevenlabs_tts_model or "eleven_flash_v2_5").strip()
     # Prefer Flash v2.5 naming; accept legacy turbo alias.
     if model in {"eleven_turbo_v2_5", "eleven_turbo_v2"}:
@@ -443,6 +461,7 @@ def synthesize_speech_stream(
     model_id: str | None = None,
     output_format: str = "mp3_44100_128",
     expression_tier: str | None = None,
+    exact_voice_id: bool = False,
 ) -> Iterator[bytes]:
     """Stream audio chunks from ElevenLabs as soon as first byte is available.
 
@@ -462,7 +481,7 @@ def synthesize_speech_stream(
         raise VoiceProviderError("text is required", status_code=400, error_class="validation")
     if len(clean) > 5000:
         clean = clean[:5000]
-    _key, voice_id = resolve_voice_id(settings, voice_key)
+    _key, voice_id = _resolve_synthesis_voice(settings, voice_key, exact_voice_id)
     model = (model_id or settings.elevenlabs_tts_model or "eleven_flash_v2_5").strip()
     if model in {"eleven_turbo_v2_5", "eleven_turbo_v2"}:
         model = "eleven_flash_v2_5"

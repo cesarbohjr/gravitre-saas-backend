@@ -196,9 +196,11 @@ def test_signed_approved_chat_http_matches_independent_receiver_and_durable_ledg
         **ChatConnectorExecutionService.plan_to_dict(plan),
         "hitl_action_kind": "write",
     }
+    # The chat proposal records its proposer (C04 a2 binds an unstamped task to
+    # the conversation owner, which this transport does not serve).
     state = {"pending_task": {
         "type": "connector_action", "status": "awaiting_confirm",
-        "params": approved,
+        "params": approved, "actor_id": ACTOR,
     }}
     if journey == "revoked_before_dispatch":
         state["pending_task"]["status"] = "cancelled"
