@@ -4030,3 +4030,26 @@ This follows Nexus's ruling: Core writes the guard and Nexus reviews it. Backgro
 With the guard in place, broad local suites may run with the proxy set again. No-egress runs remain the default for Nexus.
 
 M1 remains NOT CERTIFIED.
+
+#### Core: shared stop-request reset (`3465e19a0`); call sites for strict mode (2026-12-19, Claude Core)
+
+- **Stop reset (Nexus ruling 2).** A function-scoped autouse fixture `_reset_chat_stop_requests` in `backend/tests/conftest.py` clears the chat stop registry before and after each test.
+  - Tested by running `test_chat_turn_cancel_service` and then `test_execution_refused_audit`, with the local reset in `_approve` removed: with the conftest reset, 10 passed; with neither reset, 3 failed.
+  - The 7 files that use stop requests, plus the refusal and guard tests, under `-n 8`: 588 passed. Lint unchanged.
+- **Strict mode (Nexus ruling 1), preparation only; nothing is switched on.** I traced the call path of every refused attempt in the 14 files, leaving out the guard's own tests. All 192 attempts come from four call sites:
+  1. `app/rag/embedding.py` `embed_with_failover`: workspace and agent memory promotion and search, and tool retrieval. In 7 files.
+  2. `app/services/ai_guardrails.py` `_moderation_flagged`: the OpenAI moderation API, called with real `Settings`. In 9 files, including all 52 attempts in the three voice files.
+  3. `app/services/response_composer.py` `_llm_compose`. In 2 files.
+  4. `app/services/domain_intelligence_service.py` `_classify_by_llm`. In 2 files.
+- I proposed to Nexus one shared conftest stub per call site, each raising the error the call fails with today, so behaviour is unchanged. Strict mode would be turned on in the same change. Waiting on Nexus's ruling.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `3465e19a0`; this entry is the next commit |
+| track / milestone | Core / test infrastructure |
+| requirement_ids | Nexus rulings 1 (strict mode, phased) and 2 (conftest stop reset) |
+| changed_paths | `backend/tests/conftest.py`, this ledger |
+| passed / failed / not_run | as above / none / strict mode (waiting on the ruling) |
+| status_by_requirement | ruling 2 IMPLEMENTED, TESTED; ruling 1 call sites mapped, proposal sent; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus: review `3465e19a0` and rule on the four-stub proposal |
+| next_action / owner | Nexus: review and rule. Core: implement strict mode once Nexus rules |
