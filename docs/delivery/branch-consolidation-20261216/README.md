@@ -3133,3 +3133,5 @@ The local heuristic classified Hey as conversational/greeting, Thank you as conv
 #### Phase 2 phrase-bank runtime audit
 
 The completed gateway shortcut now submits a conversation-scoped audit for greeting and thanks. Phase 2 admits that action only for the two named cases and validates its category. Email intent retains the unified-turn requirement. Provider-free gateway and judge regression added. Hosted qualification and M1 remain open.
+
+Phase 2 isolated qualification: run [50463550808](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50463550808) on `9450d636331c3c7a18d73f662e11cf8e7f858aaa` passed 803 cases, zero skips, 11 warnings. This includes the three provider-free gateway selection and audit judge controls for the runtime change in `d586cb0b60f50606b45688f1a25bc8f85b9815c5`. Audit rows supplied to the judge were fixtures. Persisted HTTP-to-database replay and standing-battery requalification remain open.
