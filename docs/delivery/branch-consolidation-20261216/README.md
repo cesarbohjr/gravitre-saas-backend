@@ -3418,3 +3418,19 @@ Local only. No provider, credentials or managed database.
 | status_by_requirement | integration-checked; hygiene finding open |
 | remaining_blockers | none for Integration |
 | next_action / owner | author of `test_phase2_phrase_bank_audit.py`: stub the embedding call and assert no outbound HTTP |
+
+### Nexus review — conditional claim for conversational tasks (`0f058d68f`), 2026-12-19
+
+Verdict: **REVIEWED, no defect.** Closes the plain-update residual from the R3 review.
+
+- Fence checked: the claim patch is built under the conversation lock from the stored state and skipped unless the pending task's (type, status, claimed_at, main_call_started_at) match what the turn read. On a revision conflict `_persist_state_sync` re-runs the same callable against fresh state, which fences other replicas. A strict re-read must show this turn's `claimed_at`. The loser gets the winner's reply (WRITE_IN_FLIGHT); a dropped claim or failed re-read runs nothing (EXECUTION_NOT_STARTED). Turn-cancelled writes are dropped and then fail the re-read, so nothing runs.
+- Not using `compare_and_set_pending_status` is justified: it enforces a bound approval id that conversational pending tasks don't carry.
+- Tests: `test_execute_task_claim_is_conditional.py` with parent knockout: 18 of 27 fail. Mutation that ignores the fence (always returns the claim): 12 fail. The 40 modules touching the execution service, `update_task_state_from` or CAS: all pass serially (1,026 passed).
+- Note (low, pre-existing behaviour): the token leaves out `params`, so a same-type task re-staged with new params between the read and the claim would be overwritten by the claim built from the read. The window is the lock hand-off only. Adding a params digest to the token would close it.
+
+**Pre-existing test-isolation defect found while running this (not caused by `0f058d68f`).** Under `-n 4`, `tests/e2e/test_chat_e2e_scenarios.py::test_chat_e2e_scenario_dry_run[slack_post_summary_for_approval]` (plus the two report tests) fails whenever it lands on a worker after `tests/services/test_chat_connector_execution.py::test_eco005_missing_connected_account_does_not_consume_chat_approval` (`1b28ee281`). That test patches `f1_write_slice.is_f1_write_action` to False. `chat_connector_execution_service` imports `write_preflight` lazily inside `_execute_plan`, and `write_preflight` binds `is_f1_write_action` by name at import, so a first import under the patch keeps the mock for the whole worker. Later confirmed writes then fail with ACTION_UNAVAILABLE.
+- Reproduced deterministically with that exact two-test order on both `0f058d68f` and its parent. Adding the new test file only moved which worker each test landed on.
+- A one-line pre-import (`import app.services.write_preflight`) before the patches fixes both the two-test order and the full 543-test worker order. Verified locally; not pushed. It's the owner's test.
+- Separate latent leak in the same test and in `tests/services/test_action_lifecycle.py:495`: both assign `_registry.execute_invoke_action` directly on the shared `get_tool_registry()` singleton without restoring it. Should be `patch.object`.
+
+M1 remains NOT CERTIFIED.
