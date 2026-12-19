@@ -1659,3 +1659,24 @@ Status: CH-72 findings 5 and 6 REVIEWED and closed; finding 7 OPEN. Not run: hos
 [Hosted isolated job 155605906181](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50431513336/job/155605906181) succeeded on `44d857d55800af60dcb408a43c65ea3aec684acb`, tree `f7e18fd564565e2b359d105a805660d459637727`, with PostgreSQL 18.7 and PostgREST 16.6. All 15 signed draft cases passed with zero skips and one warning. Nine cases rejected the mirror, audit_events or audit_logs insert after the original draft committed, across three tenant/environment combinations. Each 503 returned the draft and request IDs. Identical scoped retry completed only the missing row; SQL counts and xmin verified existing rows survived unchanged. Changed arguments returned 409; repeated recovery returned the identical result without regenerating the draft. Local draft and route tests: 19 passed; neighboring schema-sync and audit tests: 39 passed. [Evidence artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50431513336/artifacts/17287155238), SHA-256 `778999ae1a2b3f0b58999d7ec2640cf6c443293da71597a2573ecc3aa6497bbf`.
 
 Recovery is explicit for new drafts. Supply a UUID requestId before the first POST if the caller must recover after losing that response. No historical backfill or automatic client retry was tested. Broader CH-70 parity, live-provider acceptance and M1 certification remain open.
+
+#### Core: C04 b1 and c3 fixed; gap-ledger Core rows corrected (2026-12-19, Claude Core)
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code commits `f79ffc950` (b1) and `368b1c2db` (c3) on parent `3bfa74267`; this entry is the next commit (readback in the push result) |
+| track / milestone | Core / M1 |
+| requirement_ids | C04 b1, C04 c3 |
+| changed_paths | `backend/app/services/action_lifecycle.py`, `backend/tests/services/test_action_lifecycle.py`, `backend/app/services/notification_emitter.py`, `backend/tests/services/test_notification_emitter.py`, `docs/delivery/m1-gap-ledger.md`, this ledger |
+| passed | `test_action_lifecycle.py` 32; `tests/services` + `tests/routers` selection (lifecycle, connector execution, outcome, write, durable, replay, confirm, pending) 2,704 passed, 3 skipped; notification, activity, execution outcome and lifecycle selection over `tests/services`, `tests/routers`, `tests/workflows` 338 passed, 1 skipped. All local |
+| failed | none after the fixes. Failing first: 4 new b1 cases and 3 new c3 cases failed on the parent |
+| not_run | hosted CI, full backend suite, PostgreSQL suites, live provider |
+| status_by_requirement | C04 b1 IMPLEMENTED, TESTED, INTEGRATED; C04 c3 IMPLEMENTED, TESTED, INTEGRATED; neither REVIEWED |
+| remaining_blockers | C04 a1, a2, a6 open (Core); a3, a4, a7, c1, c2 need owner rulings; b3, b4 need review-only migrations |
+| next_action / owner | independent review of `f79ffc950` and `368b1c2db` (Nexus or Integration); Core continues with C04 a2, then a1 |
+
+**b1, the write lifecycle only moves forward.** `persist_write_outcome_patch` wrote whatever outcome arrived. The chat write handler saves its own "awaiting durable completion" outcome after the provider call. If the durable worker had already recorded the write COMPLETED, that save moved it back to VERIFYING and replaced its verified evidence. Now, when the stored task is the same action's write and is executed and COMPLETED, a weaker outcome (unverified, inconclusive or failed) changes nothing. Two cases still record normally: a newer write of the same action, which claims the task first (status `executing`), and reconciliation that finds a failed write applied.
+
+**c3, Activity shows the run's real outcome.** The Activity projection in `notification_emitter._record_connector_activity` recorded every event other than failed, started and approval-needed as `completed`. `execution_outcome` emits `run_verification_inconclusive`, `run_flagged_for_review` and `run_cancelled` for workflow runs, so those runs appeared completed. They now record `verification_inconclusive`, `flagged_for_review` and `cancelled`. The web Activity page already colours "flag" amber and does not colour the other two green.
+
+**Gap ledger.** Several Core rows in `m1-gap-ledger.md` still read OPEN although the third Core port batch (`1adc1338d`) integrated them. Corrected: approver roles at approval time, D08 and D09 to INTEGRATED, not certified; D11 to TESTED (port-pass test only); C08/C10 to PARTIAL, because Core's below-target replan is integrated and its module passes (18 passed together with the D11 module) while Nexus's D05/D10 work remains NOT INTEGRATED; C04 to PARTIAL with the open clauses listed. Nothing here is certified. M1 NOT CERTIFIED.
