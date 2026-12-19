@@ -109,10 +109,20 @@ def create_contract_approval(
 
         if not run_id or status != "pending" or approval_type != "workflow":
             raise ValueError("Stable approval delivery requires a pending workflow")
+        identity = ("org_id", "run_id", "type", "requested_by", "status", "priority", "context")
+        # Before stable IDs, an interrupted writer could already have inserted
+        # a random-ID row. Only an exact, single pending projection is reusable.
+        existing = (client.table("approvals").select("id," + ",".join(identity))
+                    .eq("org_id", org_id).eq("run_id", run_id).limit(2).execute().data or [])
+        if existing:
+            if (len(existing) != 1 or not existing[0].get("id")
+                    or any(existing[0].get(k) != row[k] for k in identity)):
+                raise RuntimeError("Existing workflow approval conflicts with admission")
+            return existing[0]
         row["id"] = delivery_id
         acknowledged, _ = insert_once(
             client, "approvals", row,
-            identity=("org_id", "run_id", "type", "requested_by", "status", "priority", "context"),
+            identity=identity,
         )
         if not acknowledged:
             raise RuntimeError("Pending workflow approval was not confirmed")

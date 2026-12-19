@@ -148,6 +148,7 @@ def projection_schema():
     yield """
         ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now();
         CREATE TABLE IF NOT EXISTS auth.users(id uuid PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS public.users(id uuid PRIMARY KEY, email text, full_name text);
     """
     for name, source in (("runs", contract), ("run_steps", contract), ("approvals", contract),
                          ("notifications", inbox)):
@@ -561,6 +562,7 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
         app.state.goal_recommendation_reviewer = advisory_only
         app.include_router(goals.router)
         app.include_router(workflows.router)
+        app.include_router(workflows.approvals_router)
         app.include_router(plays.router)
         app.include_router(hooks.router)
         monkeypatch.setattr(workflows, "write_audit_event", noop)
@@ -579,6 +581,17 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
             token = jwt.encode({"sub": actor, "aud": settings.jwt_audience, "iss": settings.jwt_issuer,
                                 "iat": now, "exp": now + 300}, settings.supabase_jwt_secret, algorithm="HS256")
             return {"Authorization": f"Bearer {token}"}
+
+        queue = "/api/workflows/approvals/pending"
+
+        def decision_queue():
+            reply = http.get("/api/approvals?type=workflow", headers=auth(REVIEWER))
+            assert reply.status_code == 200, reply.text
+            return [row["id"] for row in reply.json()["approvals"]]
+
+        def assert_hidden():
+            assert http.get(queue, headers=auth(REVIEWER)).json()["items"] == []
+            assert decision_queue() == []
 
         calls = []
 
@@ -746,7 +759,12 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                 if has_run:
                     (original_run, sealed), = db.execute("SELECT id::text,parameters FROM workflow_runs").fetchall()
                     assert original_run == pinned and APPROVAL_SCOPE_KEY in sealed
+                    assert_hidden()
                     if restart in {"approval", "link"}:
+                        if restart == "link":
+                            # An older writer committed random primary keys.
+                            db.execute("UPDATE approvals SET id=gen_random_uuid()")
+                            db.execute("UPDATE notifications SET id=gen_random_uuid()")
                         (saved_approval,) = db.execute(
                             "SELECT id,requested_at FROM approvals WHERE run_id=%s AND status='pending'",
                             (pinned,)).fetchall()
@@ -792,15 +810,24 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
         if triggered:
             assert run_id == duplicate.json()["run_id"]
             # Reopen the registered queue with the distinct signed reviewer.
-            queue = "/api/workflows/approvals/pending"
             assert http.get(queue).status_code == 401
+            assert decision_queue() == [run_id]
+            if restart == "link":
+                # A replacement workspace can have exactly the old name.
+                replacement = str(uuid4())
+                db.execute("UPDATE environments SET is_active=false WHERE id=%s", (ENV_ID,))
+                db.execute("INSERT INTO environments VALUES (%s,%s,%s,true)", (replacement, ORG, ENVIRONMENT))
+                assert_hidden()
+                db.execute("UPDATE environments SET is_active=false WHERE id=%s", (replacement,))
+                db.execute("UPDATE environments SET is_active=true WHERE id=%s", (ENV_ID,))
+                assert decision_queue() == [run_id]
             inbox = http.get(queue, headers=auth(REVIEWER))
             assert inbox.status_code == 200, inbox.text
             item, = inbox.json()["items"]
             assert (item["run_id"], item["workflow_id"], item["approvals_received"]) == (run_id, workflow_id, 0)
             app.dependency_overrides[workflows.get_environment_context] = lambda: "sibling"
             try:
-                assert http.get(queue, headers=auth(REVIEWER)).json()["items"] == []
+                assert_hidden()
             finally:
                 app.dependency_overrides[workflows.get_environment_context] = lambda: ENVIRONMENT
 

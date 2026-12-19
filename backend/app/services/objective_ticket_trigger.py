@@ -269,26 +269,47 @@ class TicketTrigger:
         return definition
 
 
-def require_ticket_link(client, run):
-    """An unlinked workflow cannot collect approvals during recovery."""
+def _ticket_play(run):
+    params = run.get("parameters")
+    if run.get("trigger_type") == "webhook" and isinstance(params, dict):
+        play = params.get("play")
+        if isinstance(play, dict) and play.get("key") == PLAY:
+            return play
+    return None
+
+
+def visible_approval_runs(client, org_id, environment, runs):
+    """Use the same workspace and durable Play link for reads and decisions."""
     from app.services.objective_execution_scope import active_environment_id
 
-    params = run.get("parameters")
-    if run.get("trigger_type") != "webhook" or not isinstance(params, dict):
-        return
-    play = params.get("play")
-    if not isinstance(play, dict) or play.get("key") != PLAY:
-        return
-    _require(play.get("run_id") and play.get("installation_id") and params.get("_core_objective_environment"))
-    _require(run.get("environment_id") == params["_core_objective_environment"]
-             == active_environment_id(client, run["org_id"], run["environment"]))
-    rows = (client.table("play_runs").select("metadata,workflow_run_ids").eq("org_id", run["org_id"])
-            .eq("id", play["run_id"]).eq("created_by", run["triggered_by"])
-            .eq("installation_id", play["installation_id"]).eq("play_key", PLAY)
-            .eq("trigger_type", "webhook").limit(2).execute().data or [])
-    _require(len(rows) == 1 and rows[0]["workflow_run_ids"] == [run["id"]])
-    # Prior already-linked runs predate the pinned ID.
-    _require((rows[0].get("metadata") or {}).get("ticket_workflow_run_id", run["id"]) == run["id"])
+    tickets = [(r, play) for r in runs if (play := _ticket_play(r)) is not None]
+    if not tickets:
+        return runs
+    active = active_environment_id(client, org_id, environment)
+    ids = sorted({str(p["run_id"]) for _, p in tickets if p.get("run_id")})
+    links = {}
+    # Page the IDs, not the queue. Never expose an unverified row on a short read.
+    for i in range(0, len(ids), 64):
+        rows = (client.table("play_runs").select("id,metadata,workflow_run_ids,created_by,installation_id")
+                .eq("org_id", org_id).eq("play_key", PLAY).eq("trigger_type", "webhook")
+                .in_("id", ids[i:i + 64]).execute().data or [])
+        links.update({row["id"]: row for row in rows})
+    visible = set()
+    for run, play in tickets:
+        link = links.get(play.get("run_id"))
+        if (active and run.get("environment_id") == run["parameters"].get("_core_objective_environment") == active
+                and link and play.get("installation_id") and link.get("installation_id") == play["installation_id"]
+                and run.get("triggered_by") and link.get("created_by") == run["triggered_by"]
+                and link.get("workflow_run_ids") == [run["id"]]
+                and (link.get("metadata") or {}).get("ticket_workflow_run_id", run["id"]) == run["id"]):
+            visible.add(run["id"])
+    return [r for r in runs if _ticket_play(r) is None or r["id"] in visible]
+
+
+def require_ticket_link(client, run):
+    """An unlinked workflow cannot collect approvals during recovery."""
+    if _ticket_play(run) is not None:
+        _require(visible_approval_runs(client, run["org_id"], run["environment"], [run]))
 
 
 async def start_rescue(client, settings, workflow, scope, event_id, payload, reviewer, *, delivery=None):

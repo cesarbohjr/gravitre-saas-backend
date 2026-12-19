@@ -1788,6 +1788,16 @@ def _project_pending_approval(client, *, org_id, run_id, workflow_id, definition
         required_approvals=required_approvals,
         **approval_args,
     )
+    if durable:
+        # Older workers used random inbox IDs. Preserve read and archive state.
+        notices = (client.table("notifications").select("id,url")
+                   .eq("org_id", org_id).eq("user_id", requested_by).eq("type", "approval_needed")
+                   .eq("entity_type", "workflow_run").eq("entity_id", run_id).limit(2).execute().data or [])
+        if notices:
+            if (len(notices) != 1 or not notices[0].get("id")
+                    or notices[0].get("url") != f"/approvals?id={run_id}"):
+                raise HTTPException(409, "Pending approval inbox identity conflict")
+            return
     try:
         from app.services.gravitre_voice import format_operator_message
         from app.services.notification_emitter import emit_notification
@@ -3848,7 +3858,7 @@ async def list_pending_approvals(
     require_feature(get_plan_for_org(client, org_id), "versioning")
     r = (
         client.table("workflow_runs")
-        .select("id, workflow_id, created_at, required_approvals")
+        .select("id, workflow_id, created_at, required_approvals, trigger_type, triggered_by, environment_id, parameters")
         .eq("org_id", org_id)
         .eq("environment", environment_name)
         .eq("run_type", RUN_TYPE_EXECUTE)
@@ -3857,7 +3867,9 @@ async def list_pending_approvals(
         .order("created_at", desc=True)
         .execute()
     )
-    runs = list(r.data or [])
+    from app.services.objective_ticket_trigger import visible_approval_runs
+
+    runs = visible_approval_runs(client, org_id, environment_name, list(r.data or []))
     workflow_ids = [str(run["workflow_id"]) for run in runs if run.get("workflow_id")]
     workflow_names: dict[str, str] = {}
     if workflow_ids:
@@ -3954,7 +3966,7 @@ def list_approvals_alias(
         client.table("workflow_runs")
         .select(
             "id, workflow_id, created_at, required_approvals, approval_status, triggered_by, "
-            "parameters, definition_snapshot"
+            "trigger_type, environment_id, parameters, definition_snapshot"
         )
         .eq("org_id", org_id)
         .eq("environment", environment_name)
@@ -3971,7 +3983,9 @@ def list_approvals_alias(
             q = q.eq("status", RUN_STATUS_PENDING_APPROVAL)
     else:
         q = q.eq("approval_status", RUN_STATUS_PENDING_APPROVAL).eq("status", RUN_STATUS_PENDING_APPROVAL)
-    runs = list(q.limit(100).execute().data or [])
+    from app.services.objective_ticket_trigger import visible_approval_runs
+
+    runs = visible_approval_runs(client, org_id, environment_name, list(q.limit(100).execute().data or []))
     workflow_ids = [str(run["workflow_id"]) for run in runs if run.get("workflow_id")]
     workflow_names: dict[str, str] = {}
     if workflow_ids:
