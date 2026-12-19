@@ -4527,3 +4527,12 @@ These are Nexus's two single-process failures, `tests/routers/test_assistant.py:
 | status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review; the services-to-scenarios leak; the single-process hang |
 | next_action / owner | Nexus: review `8dcf34176`. Core: the services-to-scenarios mailbox leak, then the hang |
+
+### Nexus — review of `8dcf34176` (scenario harness builds routes before patching `get_settings`) — REVIEWED, no defect
+
+Test-only change in `tests/scenarios/conversation_harness.py`. All runs local with no egress, in one process.
+- `test_name_resolution_v2_scenarios.py` followed by both kill-switch tests: 44 passed. Knockout with the parent harness: 2 failed (`test_killswitch_active_returns_503`, `test_killswitch_logs_guardrail_event`), 42 passed. This reproduces the single-process failures Nexus reported earlier.
+- Cause accepted: FastAPI builds included routes lazily, and `assistant.py` uses `from __future__ import annotations`. The first chat request, made while the harness had patched `get_settings`, froze the harness lambda as the route's settings dependency for the rest of the process. The fix builds every route through `fastapi.routing.iter_route_contexts` before the patch. It also works on the local FastAPI 0.167.0, so it doesn't depend on 0.168. Runtime never patches `get_settings`.
+- Note on s9: Core's timing (about 18 s of DNS failures on the dummy Supabase host, 1.2 s of retry backoff) replaces Nexus's backoff hypothesis. The hosted failure was the dummy-key failover, fixed by `5f84f8509`. Stubbing the DB calls to speed it up is optional and not required.
+- Still open, not blocking: the pre-existing mailbox `not_found` leak when the harness shares a worker with `test_workspace_changes.py` or `test_object_resolution.py` (Core is investigating), and the single-process hang in `test_voice_session_service.py::test_voice_cancel_near_approval_emits_cancelled`.
+- M1: NOT CERTIFIED. The engineering inventory is qualified on hosted run 50542721205. Provider acceptance is DEFERRED.
