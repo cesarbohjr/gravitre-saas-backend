@@ -2159,3 +2159,24 @@ No Voice gate is PASS. M1 Voice NOT CERTIFIED.
 **For the owner (not decided here).** "By <date>" and "in Q<n>" are stated deadlines that development does not resolve, so such an objective silently loses its date. Adding them would widen `explicit_calendar_window`, and with it which objectives get dated pace, research and verdicts. Recurring "per week" windows are a further, larger design. Core has not changed either.
 
 C08/C10 stays PARTIAL. M1 NOT CERTIFIED.
+
+#### Review of Voice onset hold quiet release `513a138d4` (2026-12-19, Claude Core, at Voice's request)
+
+Reviewed on `c737617bd`. Reviewer is not the author. Behind `voice_onset_hold_v1`, default off.
+
+- **Verdict: REVIEWED, no blocking defect. One LOW finding (O1).** The deferral is correct in the normal order of events. `release_if_wordless` measures the hold's age with the gate's monotonic clock and schedules the rest with `loop.call_later`, which is also monotonic. The pending release is cancelled by `speech_resumed`, by a turn starting and by `_stop`, so it is cancelled on every way a hold ends (release, drop, timeout, `EndFrame`). At fire time it re-checks that the gate is still holding and no turn has started. `pipecat_voice` tests on this head: 2,090 passed, 1 skipped (local).
+- **O1 LOW — a fired release can end a later hold.** The timer callback does not release; it schedules a task. `_stop` cancels the timer handle, but once the callback has run, cancelling does nothing, and the task still runs. If hold A ends and hold B starts in the event-loop steps between the callback and that task, the task finds `holding` true and no turn, and releases hold B with reason `no_speech`. It also sets `_wordless = None`, which can orphan hold B's own pending timer. Probe (`hold`, deferred release, run the callback, `_stop`, `hold`, yield): hold B is released by hold A's timer. The window is one or two loop steps, so it is rare. The existing `timeout` path in `hold()` has the same pattern. Suggested fix for both: capture `_held_at` when arming, return at fire time unless it is unchanged, and clear `_wordless` only if it is the same handle. The new test "no leak into a later hold" covers a later hold armed after cancellation, not this interleaving.
+- **Voice's point 1 (speech restarts, nothing re-arms until the next VAD stop).** Acceptable: continued speech with no Flux turn is bounded by the 1.5 s limit, and that is the case where releasing early is most harmful. Note: when the hold is older than 0.7 s, a re-arm releases at once, because the age counts from the hold start, not from the last speech. So a second pause inside the same speech, after 0.7 s, can still release just before Flux's turn: the run's failure mode, made later and rarer, not removed.
+- **Point 2 (a cough pauses the reply for at least 0.7 s instead of about 0.45 s).** A product trade-off within the 1.5 s cap; whether the flag is turned on is the owner's decision.
+- **Point 3.** Agreed: 0.7 s was chosen from the same run that motivated it (Flux's start of turn came 131–441 ms after the hold began), so it is a fitted value, not validated. A fresh live grade needs founder approval for spend. Run 50439488845 stays FAIL; no Voice gate closes on this change.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `c737617bd` / `65bf1d571`; this entry is the next commit |
+| track / milestone | Voice (Core review) / M1 |
+| requirement_ids | Voice onset hold (live run 50439488845, WebRTC spoken cancel) |
+| changed_paths | this ledger only |
+| passed / failed / not_run | `pipecat_voice` 2,090 passed, 1 skipped, local / O1 probe reproduces / live grade not run (founder spend approval) |
+| status_by_requirement | `513a138d4` REVIEWED with O1 LOW open; not live-graded; not certified |
+| remaining_blockers | O1 fix (Voice); fresh live grade (founder approval for spend) |
+| next_action / owner | Voice: fix O1 for both timers; Core re-reviews |
