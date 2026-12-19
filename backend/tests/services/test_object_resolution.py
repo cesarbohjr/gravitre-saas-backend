@@ -57,6 +57,11 @@ class FakeReads:
 
 @pytest.fixture
 def reads(monkeypatch: pytest.MonkeyPatch):
+    # object_resolution imports sealed_read_execution lazily, and that module
+    # binds invoke_tool at import. Import it before patching so the fake is
+    # never captured there for the rest of the process.
+    import app.services.sealed_read_execution  # noqa: F401
+
     def install(answers: dict[str, Any]) -> FakeReads:
         fake = FakeReads(answers)
         monkeypatch.setattr("app.services.tool_service.invoke_tool", fake)
