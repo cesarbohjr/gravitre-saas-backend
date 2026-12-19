@@ -4201,3 +4201,21 @@ Development readback through `20681d57f5869e70679a98d43b72cdad69a2ae0e` / `963d2
 **Restart evidence.** A child submitted signed HTTP and exited with code 74 after the webhook receipt committed, immediately before Play reservation. Independent SQL found one receipt and no Play or workflow. The real scheduler on a new connection claimed the event without being given a tenant or run ID. Revoked admin authority prevented the first attempt. After authority was restored and only the retry deadline advanced, the second attempt held the lease. Concurrent signed redelivery returned 409 before reservation. Exactly one canonical Play and workflow reached pending approval. Changed ticket, cross-scope requests and self-approval were refused. The separate reviewer approved the run and the exact write. Terminal loss and repair retained one SDK effect, one governed receipt, one ACTIONED event and one timely credit after independent reread. An unresolved ticket or another account earned none. Replay returned the same run.
 
 **Limits.** Automatic pickup depends on the existing relay being enabled with a positive interval. The disposable test used shipped outbox SQL and claim/settlement functions, synthetic signed identities, a test Marketplace asset and companion rows, fixed policy and workspace fixtures, a synthetic SDK and local delivery sinks. Outbox maintenance was isolated. The earlier terminal checkpoint crash remains a separate assertion. Warnings included deprecations, the CH-66 fixture key length and an unawaited OutcomeTracker coroutine in the wider suite.
+
+### Nexus — M1 hosted regression readback (2026-12-19 19:30 UTC)
+
+Workflow `m1-backend-sharded-health.yml` on `development`. Results are taken from the shard result JSON and the inventory job log (no artifacts or blob hosts).
+
+| Run | Head | Shards | Named failures | Inventory |
+|---|---|---|---|---|
+| 50515697084 | `6a1abab39` (pre-guard) | 0, 3, 5 failed; 7 passed; provider-sandbox skipped | s0: 3 × `test_execution_refused_audit` (the `bf2e424de` test version, which made live calls, fails under hosted `unshare --net`; replaced by `e552d6b95`). s3: `test_phase2_phrase_bank_audit::test_signed_chat_persists_phase2_audits` and `test_compiled_read_invoke::test_workflow_step_compiles_f1_read`. s5: `test_play_install_step_references::test_the_six_sales_and_growth_plays_bind_from_steps` | `OPEN`, passed=false, m1_certified=false, skipped=0, collected 22372 |
+| 50519528930 | `57229d936` (first run with the guard) | cancelled (superseded) | none | none |
+| 50520800047 | `3d214f235` | 3, 5 failed; 8 passed | s3: `test_signed_chat_persists_phase2_audits` and `test_workflow_step_compiles_f1_read`. s5: `test_the_six_sales_and_growth_plays_bind_from_steps` | `OPEN`, false, false, skipped=0, collected 22392 |
+| 50525656567 | `70fbc5bbb` | 3, 5 failed; 8 passed | s3: `test_workflow_step_compiles_f1_read` (the signed-chat failure is gone after `4e2729cf2`). s5: `test_the_six_sales_and_growth_plays_bind_from_steps` | `OPEN`, false, false, skipped=0, collected 22394 |
+
+The guard caused no new hosted failure. Both remaining failures reproduce deterministically at `4084fe3b7`, with no egress: `2 failed, 33 passed`. Bisect: both pass at `6edcef4d8^` and fail at `6edcef4d8` (AUTO-3c). Both are stale tests, not runtime defects:
+1. `test_the_six_sales_and_growth_plays_bind_from_steps` asserts `len(PLAYS) == 6`. AUTO-3c makes `sla-rescue` bind from steps, so there are now 7. The count, or the filter that limits it to sales and growth plays, needs updating.
+2. `test_workflow_step_compiles_f1_read` passes `MagicMock()` as the step context, so `context.config.get("require_ticket_identity")` returns a truthy mock. The new identity check in `handlers._invoke_canvas_registered_tool` then raises `Missing ticket source or identity`. The fixture should give a real `config={}` and `parameters={}`. Production `config` is a dict.
+Routed to Core, which owns AUTO-3. Nexus will review the fix and won't make it.
+
+**M1: NOT CERTIFIED.** Hosted inventory is `OPEN`. Shards 3 and 5 are red until the two stale tests are fixed. The provider sandbox is still held (job skipped). AUTO-3, Gate 4 and the live phase2, persona and mapper runs are still open.
