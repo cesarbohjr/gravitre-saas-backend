@@ -232,6 +232,28 @@ To run once Integration has a clean reviewed pin with the connector fix (`ffbb9b
 5. Sign in as a non-admin member: no Approve or Reject is offered.
 6. Record the build (web and Core SHAs), screenshots, and the first failing step. Keep this signed-in evidence separate from the fixture and device evidence.
 
+### Web and installed Desktop together, signed-in journey (directive 7687077065, user request 2026-12-19)
+
+Baseline in the directive: Web `3a0bb6fd5`, Desktop `29f4d2e32`. Front corrections on `development`: `47ecce6f3`, `84dc5663a`, `d8b12fada`, `2026e69b8`, `c6e064655`, `4b936c8c5`, `804b9dc73`, `6a2e4f84f`. Synthetic accounts only. No S2 wait, no Voice pause/resume change, no package published, no deploy.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Signed-in Web journey on the disposable stack (MSP enrollment → client → gated run → keyboard approve → receipt → outcome; Desktop link for another workspace; workspace switch; rival workspace; cancelled billing) | **PASS** (signed-in, disposable stack; test 2/2, 34.1 s, `2 passed`) | `e2e/msp-local/run-approval-journey.spec.ts`; workflow `msp-browser-journey.yml` run 50439619391 on `4b936c8c5` |
+| Outcome on the stack is a Core projection, never "Independently verified" (Core returns no `durableEvidence` there) | asserted in the same spec | same |
+| Desktop link for another workspace on `/assignments/new` creates nothing | FIXED `d8b12fada` (it mounted the create form before) | `new-assignment-link-lock.test.tsx` |
+| Desktop: switching workspace clears the old view and a half-typed reject reason | FIXED `2026e69b8` (the reason "Wrong queue for Acme" stayed on workspace B's approval) | `approvals-reject-workspace-switch.test.tsx`, failing first |
+| Keyboard-only run page: skip link, focus after each decision on the outcome title, announced receipt | FIXED `47ecce6f3`, fixture-only spec | `run-keyboard-receipt-outcome.spec.ts` |
+| Reflow at 375 px / 200 % text on the run timeline (WCAG 1.4.10) | FIXED `84dc5663a` | front-journey reflow specs |
+| Chat Approve names the proposal it approves (Core C04 a1); stale proposal → "Nothing ran." | DONE `804b9dc73` | `assistant-approve-pending-id.test.ts` |
+| Managed connector catalog correction (Core `464c3ec88`, directive 7688160029): native OAuth vendors kept once each; no managed sign-in for unsupported or non-interactive providers | PASS, regression test `6a2e4f84f`; no product change needed (labels follow Core's live `available`/`setupReason`) | `managed-connector-auth.test.ts` (20) |
+| Phone store icons (1024 px, iOS set, Android adaptive) | DONE `c6e064655` for source/build; listing upload and on-device look NOT RUN | `app-icons.test.ts` |
+
+Local suites on the final head: Web vitest 3075 passed, 5 skipped (plus the 4 new picker checks); Web tsc clean; Desktop 196 passed, tsc clean; Mobile 331 passed, tsc clean. Front-journey Chromium (desktop + phone): 197 passed, 58 skipped; the run-detail reflow failure was fixed and rerun green; the 2 visual-baseline browser-version checks fail here only because this machine has Chromium 158 and the baselines were reviewed on 149.
+
+Package compared: Linux QA `Gravitre QA_0.4.1_amd64.deb`, sha256 `7e59015649efcefc0419ac24a80b339a80e0a2c22efdcd62e75eac5b2fc1db80` (unsigned, not published). The Desktop results matrix in `FRONT_006_DESKTOP_RUNBOOK.md` is unchanged: every Windows/macOS row stays NOT RUN.
+
+**NOT RUN, with the blocker:** Windows Authenticode and macOS Developer ID / notarization (no certificates, not authorized; `desktop-tauri.yml` builds those only on `main` or dispatch); installed-machine rows 3–11; human screen-reader and real-user review; iOS and Android devices and store consoles; CarPlay / Android Auto (conditional). Nothing here is M1, M2, M3 or release certification.
+
 ## Web AI-workspace and Voice audit: dispositions (2026-12-13)
 
 These are the findings of the earlier read-only audit of `/ai` and web Voice, rechecked against `development`.
