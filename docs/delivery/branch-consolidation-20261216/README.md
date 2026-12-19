@@ -3612,3 +3612,28 @@ Every one fails or errors on the previous sources. Ruff findings are unchanged a
 - Text failures (http, empty, cheer, catalog leak) on any of the 30 turns are hard failures. A shortcut prompt that reaches the unified turn is also a hard failure.
 
 This is reviewed scorer logic only, not a battery result; that needs a hosted run (paid, founder). M1 remains NOT CERTIFIED.
+
+#### Core review — Voice `f5cc9f18d` (V2, V3, V4, onset resume race), ledger `47d042a03` (2026-12-19, Claude Core)
+
+**REVIEWED, one low defect (V4).** Everything else closes my notes as described.
+
+- **V3:** closed. The observer dedupes the last 256 frame ids with no total cap, and the capture keeps the newest 240 stages. Only `scripts/voice_paired_live.py` sets `interruption_timing_sink` (no app code does), so the uncapped stamping exists only in the acceptance harness, where the trim bounds it.
+- **V2:** closed. `provider_cancel_received_ns` and the age both use `time.monotonic_ns()`. The age is reported only while `control_timing.turn_index` equals the STT's current dispatch turn. `provider_receipt_ms` reads the same classification entry that `speech_confirmed_ms` selects, and returns None rather than falling through to another entry. It is reported, not graded.
+- **Onset resume race:** closed. Each quiet-release timer captures the epoch it was armed under. `speech_resumed` bumps the epoch, so an already-fired release from before the resume is void. A timer re-armed later captures the new epoch.
+- **V4 (low defect):** `BackchannelDecision.pending_started_at` is read from `self._pending_started_at` when the decision is built (`backchannel_turn_strategy.py:1128`). That is after `_resolve` has set `_pending = False` and awaited `_try_resume` or `trigger_user_turn_started`, whereas `decision_latency_ms` is computed before those awaits (`:924`).
+  - `_resolve` also runs from the timeout task (`:895`). A start-of-turn proposal handled in that window calls `_begin_pending_classification` and overwrites `_pending_started_at`.
+  - Reproduced in a throwaway test: a new proposal during the `trigger_user_turn_started` await. The decision kept the correct `decision_latency_ms` (500 ms) but carried the new proposal's start. `classification_timing` would then measure from the wrong turn and report the confirmation late.
+  - Smallest fix (Voice's lane): read `started = self._pending_started_at` next to `:924` and pass that, with a test that fails on `f5cc9f18d`. The existing fallback to the decided value is unchanged.
+- **Tests:** the four touched test files give 62 passed. The probe test was not committed.
+- **Left as designed** (minimum age counted from the hold start, the fitted 0.7 s, the cough cost): accepted, with the 18 live spoken-cancel trials cited.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed `f5cc9f18d` (ledger `47d042a03`); this entry is the next commit |
+| track / milestone | Voice runtime review / M1 |
+| requirement_ids | Core review notes V2, V3, V4 and the onset resume race (513a138d4) |
+| changed_paths | this ledger |
+| passed / failed / not_run | 62 touched-file tests; race reproduced / V4 start-time capture / live paired run |
+| status_by_requirement | V2, V3 and onset race REVIEWED; V4 PARTIAL (low defect); M1 NOT CERTIFIED |
+| remaining_blockers | V4 start captured after awaits |
+| next_action / owner | Voice: capture the start at `:924` with a failing-first test; Core re-reviews |
