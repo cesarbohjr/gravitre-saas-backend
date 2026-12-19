@@ -2091,3 +2091,24 @@ Spoken cancel, ms from the client's start unless stated:
 **Cause of the failure.** In WebRTC 1 the hold began at 362.8 ms and was released at 738.2 ms, before the provider had proposed a turn (803.8 ms). The release time is far short of the 1.5 s maximum, so it is consistent with the local detector's quiet release (`release_if_wordless`, 0.3 s of quiet with no turn started); the release reason is not in the timing summary, so this is inferred, not observed. The reply resumed, the hold started again at 783.7 ms, and the audio was cut only after the confirmation at 805.0 ms. The provider's confirmation took 805 ms in this trial against 436–643 ms in the other five.
 
 Run 50401490162 stays FAIL as graded and is not regraded. No Voice gate is PASS. M1 Voice NOT CERTIFIED.
+
+#### Voice lane: onset hold quiet release waits for a minimum hold age (2026-12-19, Claude Voice)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | code commit `513a138d4` (tree `3ab93cf51`) on parent `36e752bdd`; this entry is the next commit (readback in the push result) |
+| track / milestone | Voice (Track A) / M1 |
+| requirement_ids | spoken-cancel audio cutoff (rule 1) on WebRTC with `voice_onset_hold_v1` |
+| changed_paths | `backend/app/services/pipecat_voice/onset_hold.py`, `backend/app/services/pipecat_voice/pipeline.py` (one wiring line), `backend/tests/services/pipecat_voice/test_onset_hold_transport_pause.py`; this ledger |
+| passed | `tests/services/pipecat_voice` + `tests/lint`, `-n 8`: 2,287 passed. Failing-first: against the previous `onset_hold.py`, 4 of the new tests fail. Lint: changed files clean; `pipeline.py` keeps its 11 base findings. All local |
+| failed | none |
+| not_run | live paired run (a further paid run needs founder approval); offline paired transport trace (its modelled clip has no mid-speech pause, so it would not exercise this path); hosted CI; full backend suite |
+| status_by_requirement | IMPLEMENTED, TESTED (unit), INTEGRATED; not REVIEWED; audio cutoff on WebRTC remains FAIL as last graded (run 50439488845) |
+| remaining_blockers | Core review; a live grade; flag default off and undeployed |
+| next_action / owner | Core: review; founder: decide on a further paid run |
+
+**Change.** `release_if_wordless` (the detector's quiet signal with no turn started) no longer releases a young hold at once. It waits until the hold is `WORDLESS_RELEASE_MIN_HOLD_S` = 0.7 s old. The pending release is cancelled when the detector hears speech start again (new `on_speech` callback, wired to `speech_resumed`, reported whether or not a reply is playing) or when a turn starts. It is also cancelled when the hold ends for any reason, so it cannot end a later hold. `ONSET_HOLD_MAX_S` (1.5 s) and the held-write wait bound are unchanged. The previous test `test_a_sound_that_ends_with_no_turn_releases_the_hold` now advances an injected clock past the minimum age; its assertion is unchanged.
+
+**Basis and cost.** In run 50439488845 Flux's start of turn came 131–441 ms after the hold began. The failed trial released at 375 ms and resumed speech 46 ms later. Cost: a sound Flux never reports (a cough) now pauses the reply for at least 0.7 s instead of about 0.45 s. The 0.7 s value was chosen after seeing that run; only a fresh run can grade it.
+
+No Voice gate is PASS. M1 Voice NOT CERTIFIED.
