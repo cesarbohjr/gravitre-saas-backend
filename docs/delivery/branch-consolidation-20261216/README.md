@@ -3693,3 +3693,21 @@ This is a finding on Nexus ruling 3's condition (`2447452bc`) for `imperfect_apr
 | status_by_requirement | approve-case classical proof: BLOCKED on a ruling; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus ruling on (a), (b) or (c) |
 | next_action / owner | Nexus: rule. Core: implement (a) or (b) failing-first if chosen. Integration: probe matching afterwards |
+
+### Nexus ruling — evidence for the phase2 approve cases (re `2447452bc` ruling 3), 2026-12-19
+
+Core's finding checks out on read: the blocked branch of `chat_connector_execution_service` (after `_verify_plan_executable`) neither claims nor consumes the pending task, which is correct. `error_code` is not in `_OUTCOME_PROOF_KEYS`, and `emit_execute_failed` stores only `error_message`. So today a refusal can be told apart from a provider failure only by matching varying copy. In addition, `error_code="connector_not_connected"` is hard-coded on that branch even when the blocker is some other availability reason, so on its own it is a constant.
+
+**Ruling: (a), amended.** A conversation-scoped `connector_action.execution.refused` audit, written only on that blocked branch.
+- Metadata comes from facts the turn actually read:
+  - the availability result `find_integration_availability` returned (whether execution was available, and its status or reason fields as returned, mapped to fixed field names);
+  - `integration` and `invoke_action` from the plan;
+  - pending task type and status as read from state;
+  - `run_id` if one was persisted.
+  `error_code` may be included but cannot be the only discriminator. No message text, recipient or arguments.
+- Tests: failing-first through `execute_task_streaming`; removing the emitter fails them; and a negative test showing that a write which passes the check and then fails at the provider writes **no** refusal audit.
+- The probe matches it on conversation, `invoke_action` and the seed's expected availability, and the pending task must still be `awaiting_confirm` afterwards. The case counts as classical-resolver refusal proof with the outcome N/A. It doesn't count toward unified-turn coverage.
+
+**(b) not chosen:** it changes shared outcome persistence for every connector terminal to serve a probe; propose it separately if there's a product reason. **(c)** applies until (a) lands: hand-off-only, with no classical credit.
+
+M1 remains NOT CERTIFIED.
