@@ -2180,3 +2180,21 @@ Reviewed on `c737617bd`. Reviewer is not the author. Behind `voice_onset_hold_v1
 | status_by_requirement | `513a138d4` REVIEWED with O1 LOW open; not live-graded; not certified |
 | remaining_blockers | O1 fix (Voice); fresh live grade (founder approval for spend) |
 | next_action / owner | Voice: fix O1 for both timers; Core re-reviews |
+
+#### Voice lane: Core O1 fixed, a scheduled release cannot end a later hold (2026-12-19, Claude Voice)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | code commit `5d57c5f4c` (tree `4466146f6`) on parent `5fa16893d`; this entry is the next commit (readback in the push result) |
+| track / milestone | Voice (Track A) / M1 |
+| requirement_ids | Core review of `513a138d4`, finding O1 (LOW) |
+| changed_paths | `backend/app/services/pipecat_voice/onset_hold.py`, `backend/tests/services/pipecat_voice/test_onset_hold_transport_pause.py`; this ledger |
+| passed | `tests/services/pipecat_voice` + `tests/lint`, `-n 8`: 2,289 passed. Failing-first: both new interleaving tests fail on `513a138d4`. Lint clean on the changed files. All local |
+| failed | none |
+| not_run | hosted CI; full backend suite; live run (live run 50445698866 was dispatched at `5fa16893d`, before this fix, and grades `513a138d4`) |
+| status_by_requirement | O1: IMPLEMENTED, TESTED, INTEGRATED; not REVIEWED |
+| next_action / owner | Core: confirm O1 closed |
+
+**Change.** `hold()` numbers each hold. The hold timeout and the deferred quiet release both carry the number of the hold they were armed for, and `_release_if_same_hold` does nothing once that hold has ended. The quiet release clears `_wordless` only if it is still its own handle, so it cannot orphan a later hold's timer. Tests: `test_a_deferred_release_already_scheduled_cannot_end_the_next_hold` and `test_a_timeout_already_scheduled_cannot_end_the_next_hold` reproduce Core's probe (run the callback, end the hold, start a new one, yield).
+
+**Open (Core point 1, not changed).** The minimum age counts from the start of the hold, so a second pause in the same speech after 0.7 s still releases at once. The failure becomes rarer and later, not impossible.
