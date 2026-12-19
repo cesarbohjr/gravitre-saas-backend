@@ -2509,7 +2509,14 @@ def replan_due_objectives(
                 stale = planned_at.tzinfo is None or planned_at < now - REPLAN_EVERY
             except (TypeError, ValueError):
                 stale = True
-            progress = objective_progress(client, goal_org, str(goal["id"]), decision_at=now)
+            try:
+                progress = objective_progress(client, goal_org, str(goal["id"]), decision_at=now)
+            except Exception as exc:  # noqa: BLE001
+                # A failed read is unknown progress: no shortfall and no verdict are
+                # claimed, and a closed window stays closed. It must not also stop an
+                # aged or provider-blocked plan from being replanned.
+                logger.warning("objective_replan_progress_unavailable goal_id=%s err=%s", goal.get("id"), exc)
+                progress = None
             # A measurement read for a concurrently changed plan cannot trigger this revision.
             target = contract.get("target") or {}
             same_progress = bool(contract.get("definitionConfirmed") and not contract.get("constraints")
