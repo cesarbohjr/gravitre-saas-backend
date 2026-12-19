@@ -202,3 +202,86 @@ def test_revenue_progress_only_compares_matching_currencies(
     result = composer.objective_progress(object(), "org", GOAL)
     assert (result["remaining"], result["changeFromBaseline"]) == (remaining, change)
     assert (result["currentCurrency"], result["targetCurrency"]) == (current_currency, target_currency)
+
+
+# --- Recovered from historical PR #611 (e2e6c84f), CH-70 ---
+# tests/master_qa/test_objective_execution_truth.py, adapted to development's
+# execute signature: a Play response is a start only with a canonical run receipt.
+
+
+class _GoalWrites:
+    def __init__(self):
+        self.updates, self.filters = [], []
+
+    def table(self, name):
+        assert name == "goals"
+        return self
+
+    def update(self, payload):
+        self.updates.append(payload)
+        return self
+
+    def eq(self, key, value):
+        self.filters.append((key, value))
+        return self
+
+    def execute(self):
+        return SimpleNamespace(data=[{"id": GOAL}])
+
+
+_RECEIPT = {"playRunId": "play-1", "status": "awaiting_approval",
+            "executionAuthority": "canonical_workflow_runtime",
+            "workflowRuns": [{"workflowId": "workflow-1", "runId": "run-1"}]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("behavior,play_result", [
+    ("started", _RECEIPT),
+    ("no_run_receipt", {**_RECEIPT, "workflowRuns": []}),
+    ("blank_run_id", {**_RECEIPT, "workflowRuns": [{"workflowId": "workflow-1", "runId": " "}]}),
+    ("other_authority", {**_RECEIPT, "executionAuthority": "legacy_runner"}),
+    ("unaccepted_status", {**_RECEIPT, "status": "completed"}),
+    ("no_play_run", {**_RECEIPT, "playRunId": ""}),
+    ("denied_dispatch", None),
+    ("blocked_request", _RECEIPT),
+])
+async def test_draft_objective_becomes_active_only_on_a_canonical_run_receipt(monkeypatch, behavior, play_result):
+    from fastapi import HTTPException
+
+    from app.routers import goals, plays
+    from app.services import objective_execution_scope as scope
+
+    writes = _GoalWrites()
+    requests = [{"playKey": "first", "installationId": "first", "capabilityVendors": {},
+                 "state": "blocked" if behavior == "blocked_request" else "runnable"}]
+    calls = []
+    monkeypatch.setattr(goals, "shared_service_client", lambda *_: writes)
+    monkeypatch.setattr(composer, "load_objective", lambda *_: {**_goal(), "status": "draft"})
+    monkeypatch.setattr(scope, "objective_environment_id", lambda *_: "workspace")
+    monkeypatch.setattr(composer, "org_context", lambda *_a, **_k: {"playInstallations": {}})
+    monkeypatch.setattr(composer, "execution_requests", lambda *_: requests)
+    monkeypatch.setattr(scope, "objective_claims", lambda **_: [object()])
+
+    async def run_play(key, *_a, **_k):
+        calls.append(key)
+        if play_result is None:
+            raise HTTPException(status_code=409, detail="Approval or connector readiness missing")
+        return dict(play_result)
+
+    monkeypatch.setattr(plays, "_run_play", run_play)
+    result = await goals._execute_objective(GOAL, ({"user_id": "member"}, "org", "member"), "synthetic",
+                                            None, None, None, goals.ObjectiveExecuteRequest(revisionId=CURRENT))
+    assert calls == ([] if behavior == "blocked_request" else ["first"])
+    if behavior == "started":
+        assert result["started"] == ["first"]
+        assert result["steps"][0]["state"] == "started"
+        assert writes.updates == [{"status": "active"}]
+        assert writes.filters == [("id", GOAL), ("org_id", "org"), ("status", "draft")]
+        return
+    assert result["started"] == []
+    assert all(step["state"] != "started" for step in result["steps"])
+    assert writes.updates == [] and writes.filters == []
+    if behavior == "denied_dispatch":
+        assert result["steps"][0]["reason"] == "Approval or connector readiness missing"
+    elif behavior != "blocked_request":
+        assert result["steps"][0]["reason"] == "No verified canonical workflow run was started"

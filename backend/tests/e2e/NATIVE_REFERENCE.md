@@ -4,7 +4,7 @@ With the isolated reference dependencies installed, run from `backend`:
 
 ```sh
 python -m tests.e2e.run_native_reference_server_checks
-node --test tests/e2e/test_native_reference_screening.mjs
+node --test tests/e2e/test_native_reference_screening.mjs tests/e2e/test_reference_generation_gate.mjs
 ```
 
 The server lane requires Pipecat 1.12.0 with the WebRTC extra, aiortc 1.17.0, and

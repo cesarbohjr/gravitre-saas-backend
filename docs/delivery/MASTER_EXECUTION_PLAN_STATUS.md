@@ -1,3 +1,5 @@
+> **RETIRED — historical record, not an active plan.** The [Gravitre Master Plan](./GRAVITRE_MASTER_PLAN.md) is the only active execution plan. The text below is unchanged and is also preserved verbatim there as historical annex 1 (original blob `5cb0a3b7e0485c2f2538ab20d70f2e7dc1a73d47`). Its statuses and sequencing describe October 2026 and do not govern current work; no status here is a current PASS. Notice recovered from historical PR #611, which replaced this file with a redirect; development keeps the body.
+
 # Master execution plan — cross-reference (2026-10-14, reconciled)
 
 **Authoritative per-item matrix (implementation vs production acceptance):** [`MASTER_PLAN_COMPLETION_MATRIX.md`](./MASTER_PLAN_COMPLETION_MATRIX.md)

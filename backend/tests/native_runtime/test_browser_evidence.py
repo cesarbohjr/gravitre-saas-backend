@@ -393,6 +393,7 @@ async def test_repeated_mid_capture_changes_exhaust_same_six_capture_budget(monk
         'stability_budget_exhausted': True, 'capture_transition': True,
     }
 
+# --- Recovered from historical PR #611 (e2e6c84f), CH-70: unavailable or cancelled capture is never retried ---
 
 @pytest.mark.asyncio
 async def test_unavailable_evidence_is_not_retried_as_a_capture_transition(monkeypatch):

@@ -1,3 +1,5 @@
+> **RETIRED — historical record, not an active plan.** The [Gravitre Master Plan](./GRAVITRE_MASTER_PLAN.md) is the only active execution plan. The text below is unchanged and is also preserved verbatim there as historical annex 5 (original blob `984526ef70de507e0499523756e1e0c02fc4a2d8`). Its statuses and sequencing describe October 2026 and do not govern current work; no status here is a current PASS. Notice recovered from historical PR #611, which replaced this file with a redirect; development keeps the body.
+
 > Production schema update: all six approved migrations were applied on
 > 2026-10-16 UTC. Exact old/new filename mapping and schema/permission verification:
 > [apply receipt](./supabase-migrations-applied-2026-10-16.json). Older unapplied

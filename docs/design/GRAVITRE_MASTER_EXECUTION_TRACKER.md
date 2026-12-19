@@ -1,3 +1,5 @@
+> **RETIRED — historical record, not an active plan.** The [Gravitre Master Plan](../delivery/GRAVITRE_MASTER_PLAN.md) is the only active execution plan. The text below is unchanged and is also preserved verbatim there as historical annex 4 (original blob `652f9ec1a47282e93b54f2f5a6a00b2aef242cd2`). Its statuses and sequencing describe October 2026 and do not govern current work; no status here is a current PASS. Notice recovered from historical PR #611, which replaced this file with a redirect; development keeps the body.
+
 # Gravitre Master Execution Tracker
 
 **Authority:** Cesar master directive 2026-09-20 — UX Reset 2.0 + UX/UI 3.0 Plus + CES 2.0  

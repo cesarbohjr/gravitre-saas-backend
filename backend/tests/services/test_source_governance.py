@@ -164,9 +164,14 @@ def test_run_retention_prune_audits(monkeypatch):
     monkeypatch.setattr(kr, "datetime", RetentionClock)
     audits: list[dict[str, Any]] = []
     monkeypatch.setattr("app.workflows.audit.write_audit_event", lambda c, **kw: audits.append(kw))
-    out = kr.run_retention_prune(_retention_client())
+    client = _retention_client()
+    out = kr.run_retention_prune(client)
     assert out == {ORG: {"hubspot": 1}}
     assert audits[0]["action"] == "knowledge.retention_pruned"
+    # Recovered from historical PR #610 (a2fd2540), CH-52: only the expired document
+    # goes, and the audit records exactly what was removed and under which window.
+    assert sorted(d["id"] for d in client.tables["rag_documents"]) == ["new", "old-notion"]
+    assert audits[0]["metadata"] == {"removed": {"hubspot": 1}, "retentionDays": {"hubspot": 30}}
 
 
 def test_retention_scheduler_off_by_default(monkeypatch):

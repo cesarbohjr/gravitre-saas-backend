@@ -1680,3 +1680,27 @@ Recovery is explicit for new drafts. Supply a UUID requestId before the first PO
 **c3, Activity shows the run's real outcome.** The Activity projection in `notification_emitter._record_connector_activity` recorded every event other than failed, started and approval-needed as `completed`. `execution_outcome` emits `run_verification_inconclusive`, `run_flagged_for_review` and `run_cancelled` for workflow runs, so those runs appeared completed. They now record `verification_inconclusive`, `flagged_for_review` and `cancelled`. The web Activity page already colours "flag" amber and does not colour the other two green.
 
 **Gap ledger.** Several Core rows in `m1-gap-ledger.md` still read OPEN although the third Core port batch (`1adc1338d`) integrated them. Corrected: approver roles at approval time, D08 and D09 to INTEGRATED, not certified; D11 to TESTED (port-pass test only); C08/C10 to PARTIAL, because Core's below-target replan is integrated and its module passes (18 passed together with the D11 module) while Nexus's D05/D10 work remains NOT INTEGRATED; C04 to PARTIAL with the open clauses listed. Nothing here is certified. M1 NOT CERTIFIED.
+
+#### Unread parts of PRs #610 and #611 reviewed; tests and documents ported (2026-12-19, Claude Nexus)
+
+Founder approval 2026-12-18 to bring in the code-health items CH-40 to CH-72 and close open items. This entry covers CH-52 and CH-70 (review of what the first reviews did not read). Built on `ab7f3a3e6`. Tests and documents only; no application, setting, migration or workflow change.
+
+Ported:
+- `backend/tests/services/test_write_invoke_idempotency.py`: an incomplete or unrecognised write claim cannot dispatch; an unverified stored replay is blocked at the claim.
+- `backend/tests/native_runtime/test_browser_evidence.py`: unavailable evidence and a cancelled pre-review capture are not retried (kept alongside the CH-63 capture tests already on development).
+- `backend/tests/operators/test_agent_intelligence.py`: an agent write reaches a durable outcome for `pending_approval` and `revoked`. The PR's `approved` case is omitted with a comment because it fails on development (CH-73).
+- `backend/tests/services/test_objective_revision_contract.py` (8 cases): a draft objective becomes active only on a canonical run receipt. Removing the receipt check fails 5 cases; development had no test catching it.
+- `backend/tests/e2e/voice_scenarios/` (fakes and scenarios): pause containment at 0.4, 0.8 and 1.2 s, duplicate final is one turn, barge-in keeps the real follow-up, reconnect discards the uncommitted candidate.
+- `backend/tests/services/test_autonomous_worker_dispatch_boundary.py` (revocation at the shared invoke boundary blocks retries), `test_source_governance.py` (exact retention counts), `test_speculative_brain_side_effects.py` (speculative brain refuses provider effects and approvals).
+- `backend/tests/e2e/test_reference_generation_gate.mjs` with its run line in `NATIVE_REFERENCE.md`; offline `node --test`, not run by any workflow.
+- Documents: a "RETIRED — historical record" notice on `MASTER_EXECUTION_PLAN_STATUS.md`, `MASTER_PLAN_CLOSEOUT_2026-10-15.md`, `MASTER_PLAN_COMPLETION_MATRIX.md`, `RELEASE_COMPLETION_TRUTH.md` and `docs/design/GRAVITRE_MASTER_EXECUTION_TRACKER.md` (the Master Plan already treats them as retired annexes); recovered proposal section in `docs/roadmaps/voice-one-brain-phases-2-3.md`; guarded-repair checkpoint in `pr605-run-status-v2-consumer-audit-and-reconciliation.md`.
+
+Results: ported sets passed three times each in the review (185, 48 and 18 node). Full backend suite with these ports over `e137707f2`: 21,665 passed, 49 skipped, 0 failed, 9 errors (Redis only). On `ab7f3a3e6` the affected modules passed (353).
+
+PR #610 workflow requirements (read, nothing added): the 27 absent workflows ran only on the retired branch or by dispatch; `ci.yml` in the PR raised the FFmpeg provisioning and billing job timeouts and uploaded Playwright failure artifacts (none on development); `isolated-acceptance.yml` added Voice 3 catalogue steps with live provider secrets (not on development); `voice-duplex-guard.yml` added an exact-SHA evidence manifest, continuity enforcement, a browser test-count check and adaptive-buffer shards (development's guard runs a narrower set; CH-78).
+
+Register: CH-52 and CH-70 REVIEWED; new CH-73 to CH-78. Not integrated: everything in CH-73 to CH-78.
+
+Duplication note: a parallel audit-pagination, gate-test and joined-test build by Nexus (CH-60, CH-66, CH-67) and part of a Core-fix build (CH-63) were discarded unpushed because another lane had already integrated and hosted-qualified those items (`565de8a2d`, `a6e318fed`, `ef8b9c997`, `1ba1f5f95`).
+
+Status: TESTED locally. M1 NOT CERTIFIED.

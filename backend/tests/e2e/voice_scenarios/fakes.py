@@ -180,6 +180,14 @@ class BenchSupabase(FakeSupabase):
         super().__init__()
         self._clock = clock
         self._seq = 0
+        # (virtual time, table, op) for every write, so a scenario can assert
+        # that nothing was stored during a window (recovered from PR #610).
+        self.mutations: list[tuple[float, str, str]] = []
+        self.hooks.append(self._record_mutation)
+
+    def _record_mutation(self, query: FakeQuery) -> None:
+        if query.op in ("insert", "update", "upsert", "delete"):
+            self.mutations.append((self._clock.now, query.table, query.op))
 
     def table(self, name: str) -> BenchQuery:
         return BenchQuery(self, name)
