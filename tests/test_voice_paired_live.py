@@ -47,8 +47,9 @@ class IsolationTests(unittest.TestCase):
         import struct
         loud = struct.pack('<32000h', *([8000] * 32000))
         proposal = lambda ms: {'stage': paired.SPEECH_CONFIRMED_STAGE, 'from_input_start_ms': ms}
-        classified = lambda ms, kind='stop_command': {
-            'stage': paired.CLASSIFICATION_STAGE, 'from_input_start_ms': ms, 'classification': kind}
+        classified = lambda ms, kind='stop_command', latency=1: {
+            'stage': paired.CLASSIFICATION_STAGE, 'from_input_start_ms': ms, 'classification': kind,
+            'decision_latency_ms': latency}
         # The interrupting turn: confirmed, then classified as an interruption 1 ms later.
         confirm = lambda ms: [proposal(ms), classified(ms + 1)]
         onset = lambda ms: {'stage': paired.INPUT_ONSET_STAGE, 'from_input_start_ms': ms}
@@ -100,6 +101,23 @@ class IsolationTests(unittest.TestCase):
             self.assertEqual(result['speech_confirmed_ms'], 582)
             self.assertEqual(result.get('logical_cancel_error'), 'WorkCancelledBeforeSpeechConfirmed')
             self.assertNotEqual(run(10.588, stray + confirm(10582)).get('status'), 'FAIL')
+        # Core V1b: a proposal stamped while the classification is pending does
+        # not move the confirmation. Real proposal 450, classified at 598
+        # (148 ms later), cancel at 600: 150 ms after confirmation, a fail,
+        # with or without a stray proposal at 580.
+        slow = [proposal(10450), classified(10598, latency=148)]
+        for timeline in (slow, [proposal(10450), proposal(10580), classified(10598, latency=148)]):
+            result = run(10.6, timeline)
+            self.assertEqual(result['speech_confirmed_ms'], 450)
+            self.assertEqual(result.get('logical_cancel_error'), 'OriginalWorkCancellationDeadlineExceeded')
+        # A classification with no latency, or whose turn opened before the
+        # client's start, is not used: the 500 ms rule applies.
+        for timeline in ([proposal(10582), classified(10583, latency=None)],
+                         [proposal(10582), classified(10583, latency=700)]):
+            result = run(10.588, timeline)
+            self.assertIsNone(result['speech_confirmed_ms'])
+            self.assertEqual(result['work_cancel_reference'], 'interruption_input_start')
+            self.assertEqual(result.get('status'), 'FAIL')
         # A control-only interruption (no clip) keeps the 500 ms rule even if a
         # start-of-turn stage happens to be present.
         result = run(10.588, confirm(10582), pcm=None)

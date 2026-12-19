@@ -90,26 +90,31 @@ CLASSIFICATION_STAGE = 'classification'
 def speech_confirmed_ms(capture):
     """When the speech provider confirmed the interrupting turn, in ms after the client's start.
 
-    Not every start-of-turn proposal is that confirmation: the runtime also
-    stamps proposals it then treats as echo or as a backchannel. The turn that
-    counts is the one the runtime classified as an interruption (the first
-    classification at or after the client's start that is not a backchannel),
-    and its confirmation is the last start-of-turn proposal at or before that
-    classification. None when no such turn was observed.
+    The turn that counts is the one the runtime classified as an interruption:
+    the first classification at or after the client's start that is not a
+    backchannel. That classification reports how long it took from the turn's
+    opening start-of-turn proposal (``decision_latency_ms``), so the
+    confirmation is the classification's time minus that latency. Other
+    proposals are not consulted: the runtime also stamps ones it treats as
+    echo, as a backchannel, or ignores while a classification is pending, and
+    none of them may move the confirmation. None when no such classification
+    was observed, it carries no latency, or its turn opened before the
+    client's start.
     """
     if capture.interrupt_at is None or capture.started is None:
         return None
     start_ms = (capture.interrupt_at - capture.started) * 1000
-    confirmed = None
     for entry in capture.interruption_timeline:
         delay = entry.get('from_input_start_ms', 0) - start_ms
-        if delay < -0.01:
+        if delay < -0.01 or entry.get('stage') != CLASSIFICATION_STAGE:
             continue
-        stage = entry.get('stage')
-        if stage == SPEECH_CONFIRMED_STAGE:
-            confirmed = round(max(0, delay), 2)
-        elif stage == CLASSIFICATION_STAGE and entry.get('classification') not in (None, 'backchannel'):
-            return confirmed
+        if entry.get('classification') in (None, 'backchannel'):
+            continue
+        latency = entry.get('decision_latency_ms')
+        if not isinstance(latency, (int, float)) or isinstance(latency, bool) or latency < 0:
+            return None
+        confirmed = delay - latency
+        return round(confirmed, 2) if confirmed >= -0.01 else None
     return None
 
 

@@ -50,9 +50,11 @@ cancel-speech start and end; the limit is 500 ms after cancel-speech **start**.
 The original work token must also be independently observed cancelled. From
 2026-12-19 (founder decision) the spoken-cancel work cancel is graded on the
 part the runtime controls: within 50 ms of the speech provider confirming the
-interrupting turn (the last start-of-turn stage before the runtime's first
-non-backchannel classification after cancel-speech start; a proposal the
-runtime treated as echo or as a backchannel is not that confirmation), and never later than 1000 ms after cancel-speech start.
+interrupting turn (the runtime's first non-backchannel classification after
+cancel-speech start, minus that classification's own decision latency, which
+runs from the turn's opening start-of-turn proposal; other proposals, such as
+echo, a backchannel, or one ignored while a classification is pending, are
+not consulted), and never later than 1000 ms after cancel-speech start.
 Work cancelled more than 20 ms before that confirmation fails: spoken work is
 never cancelled on unconfirmed speech. When no confirmation is observed, and
 for the control-only case, the earlier rule applies: 500 ms after the start.
