@@ -2658,6 +2658,19 @@ class AgentIntelligence:
                 _pre_kernel_checkpoints,
                 getattr(packed, "used_model", None),
             )
+            if gateway.candidate_id == "phrase_bank" and conversation_id:
+                category = (gateway.extras or {}).get("category")
+                if category in ("greeting", "thanks"):
+                    submit_audit_off_loop(
+                        write_audit_event,
+                        client,
+                        org_id=org_id,
+                        actor_id=user_id,
+                        action="intent_gateway.phrase_bank.completed",
+                        resource_type="conversation",
+                        resource_id=conversation_id,
+                        metadata={"category": category, "outcome_kind": "conversational_reply"},
+                    )
             yield AssistantStreamComplete(
                 full_content=response_text,
                 tool_results=[],

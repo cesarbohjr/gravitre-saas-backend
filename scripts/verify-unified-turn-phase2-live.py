@@ -217,7 +217,7 @@ async def chat_turn(
     }
 
 
-def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso: str) -> dict | None:
+def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso: str, phrase_category: str | None = None) -> dict | None:
     for _ in range(20):
         rows = (
             sb.table("audit_events")
@@ -231,6 +231,7 @@ def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso:
                     "unified_turn.shadow.completed",
                     "unified_turn.live.completed",
                     "unified_turn.live.fallthrough",
+                    *(["intent_gateway.phrase_bank.completed"] if phrase_category else []),
                 ],
             )
             .gte("created_at", after_iso)
@@ -248,12 +249,14 @@ def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso:
 CASES: list[dict[str, Any]] = [
     {
         "id": "greeting_no_catalog_leak",
+        "phrase_category": "greeting",
         "message": "Hey",
         "must_not_match": [RAW_CATALOG_KEY, MAP_FAIL],
         "shadow_outcome_any": ["conversational_reply", "clarifying_question"],
     },
     {
         "id": "thanks_plain",
+        "phrase_category": "thanks",
         "message": "Thank you",
         "must_not_match": [RAW_CATALOG_KEY],
         "shadow_outcome_any": ["conversational_reply", "clarifying_question"],
@@ -522,6 +525,9 @@ def judge_case(case: dict[str, Any], turn: dict[str, Any], shadow: dict | None) 
         and KNOWLEDGE_BOUNDARY_ASSISTANT.search(assistant)
     )
     meta = _shadow_meta(shadow) if shadow else {}
+    if shadow and shadow.get("action") == "intent_gateway.phrase_bank.completed":
+        if not case.get("phrase_category") or meta.get("category") != case["phrase_category"]:
+            failures.append("unexpected_phrase_bank_category")
     latency_ms = meta.get("latency_ms")
     model_text = str(meta.get("user_message") or "")
     check_texts = [assistant, model_text]
@@ -712,7 +718,8 @@ async def main() -> int:
                 # Query immediately after the completed stream, instead of
                 # spending eight seconds before every first read.
                 shadow = fetch_shadow_audit(
-                    sb, org_id=org_id, conversation_id=conv_id, after_iso=started
+                    sb, org_id=org_id, conversation_id=conv_id, after_iso=started,
+                    phrase_category=case.get("phrase_category"),
                 )
                 verdict = judge_case(case, turn, shadow)
                 results.append(
