@@ -194,6 +194,11 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
         assert verdict["ok"], verdict["failures"]
         if case.get("phrase_category"):
             assert row["action"] == "intent_gateway.phrase_bank.completed"
+        if case["id"] == "email_intent_no_catalog_dump":
+            mapper = runpy.run_path(str(Path(__file__).resolve().parents[3] / "scripts/verify-unified-turn-phase4-live.py"))
+            assert mapper["MAPPER_MESSAGE"] == case["message"]
+            assert mapper["served_by_live_mapper"]({"http": response.status_code, "action": row["action"],
+                                                     "live_served": row["metadata"].get("live_served")})
         with sqlite3.connect(path) as conn:
             assert conn.execute("select actor_id from audit_events where org_id=? and resource_id=? and action=?",
                                 (org, conv, row["action"])).fetchall() == [(actor,)]

@@ -29,6 +29,14 @@ BASE = os.environ.get("LIVE_API_BASE", "https://api.gravitre.app").rstrip("/")
 OUT = ROOT / "docs" / "delivery" / "unified-turn-phase4-live-probe.json"
 
 
+MAPPER_MESSAGE = "Send an email to Stephanie about the proposal"
+
+
+def served_by_live_mapper(probe: dict) -> bool:
+    return (probe.get("http") == 200 and probe.get("action") == "unified_turn.live.completed"
+            and probe.get("live_served") is True)
+
+
 def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -102,7 +110,8 @@ async def main() -> int:
         if health.get("unified_turn_live_enabled") is False:
             print("WARN: /health reports unified_turn_live_enabled=false (process may not have restarted)")
 
-        for msg in ("Hey", "Thank you"):
+        for _trial in range(2):
+            msg = MAPPER_MESSAGE
             r = await client.post(
                 f"{BASE}/api/conversations",
                 headers=headers,
@@ -135,6 +144,7 @@ async def main() -> int:
                     sb.table("audit_events")
                     .select("action,created_at,metadata")
                     .eq("org_id", org_id)
+                    .eq("resource_type", "conversation")
                     .eq("resource_id", cid)
                     .in_(
                         "action",
@@ -171,7 +181,7 @@ async def main() -> int:
     live_n = sum(
         1
         for p in report["probes"]
-        if p.get("action") == "unified_turn.live.completed" and p.get("live_served")
+        if served_by_live_mapper(p)
     )
     report["ok"] = live_n >= 1
     report["finished_at"] = utcnow()
