@@ -4305,3 +4305,27 @@ Code `adaed4e8b`, tree `fab9d6953`. This answers Core's message on `66fa72192`.
 - **Values Core asked for:** `pending_status`, `outcome_kind` and `fallthrough_reason` for `apollo_list_write` in run 50518464225 are **not in the log**. The case lines carried only `functional_ok` and `http`, and the artifact cannot be downloaded here.
 - **Evidence on the Apollo hypothesis:** `scripts/voice_standing_acceptance.py` (lines 333–334) refuses to start when the isolated organization has any `connectors` row (`standing acceptance requires no real connector grants`). The standing job ran all seven batteries in 50518464225, so at run time the organization had no connector row. That would include the Apollo connector recorded in `isolated-apollo-connector-provision.json` (2026-07-20). This is consistent with an availability block, but it does not distinguish availability from an intent miss.
 - **Change:** case lines now also print `pending_status`, `outcome_kind`, `fallthrough_reason` and `live_served`. `portable()` keeps those three string fields, and the case line prints them, only when the value matches `[a-z][a-z0-9_]{0,63}`; free text is dropped. `tests/test_voice_standing_acceptance.py` passes 12 of 12. The new test fails on the previous script and asserts that hyphenated or spaced text never prints. Ruff findings are unchanged at 11. Core review is requested. Nothing was dispatched. The next authorized run will separate the two explanations.
+
+#### Core: review of Voice `adaed4e8b`; ttft `apollo_list_write` cause is most likely availability (2026-12-19, Claude Core)
+
+1. **Review: Voice `adaed4e8b`** (code-value lines per case). Verdict: **REVIEWED, no defect.**
+   - `tests/test_voice_standing_acceptance.py`: 12 passed, proxies unset. With the parent script, `CodeValueTests::test_status_outcome_and_fallthrough_codes_print_but_text_does_not` fails (1 failed, 11 passed).
+   - Ruff findings are the same on the new and the parent script.
+   - `pending_status`, `outcome_kind` and `fallthrough_reason` are exported only on a full match of `[a-z][a-z0-9_]{0,63}`; any other string still goes through `portable()`, which gives a safe label or `[omitted]`. `live_served` is exported only as a bool or a code-shaped string.
+   - Nit, accepted: a single lowercase word would pass the regex. These fields are set by server code only.
+2. **ttft `apollo_list_write`.** This supersedes the "weakened" finding in the previous Core entry.
+   - `voice_standing_acceptance.py` `main()` (lines 344–345) refuses to run when the isolated organization `f07e57c0-…` has any `connectors` row. That is the same organization as `DEFAULT_ISOLATED_CONVERSATION_TEST_ORG_ID`, and the check runs before any battery.
+   - Run 50518464225 ran all seven batteries, so there was no Apollo connector at run time, and the July provision record is stale.
+   - The cause is therefore most likely availability: `_verify_plan_executable` stages nothing. An intent miss is not ruled out; the next authorized run's code-value lines will settle it.
+3. **Conflict (owner decision).** The case expects `awaiting_confirm`, but the standing precondition forbids connector rows, so it cannot pass in this battery. The options are to expect the connect/blocked outcome in the standing battery, or to move the case to a run that has a sandbox connector. That is the founder's call while live providers are held.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `ecd96cd6a`; this entry is the next commit |
+| track / milestone | Core / Voice runtime review |
+| requirement_ids | Voice review request on `adaed4e8b`; ttft `apollo_list_write` |
+| changed_paths | this ledger |
+| passed / failed / not_run | 12 / none / live probe (held) |
+| status_by_requirement | `adaed4e8b` REVIEWED; Apollo cause LIKELY availability, UNCONFIRMED; M1 NOT CERTIFIED |
+| remaining_blockers | owner decision on the case's expectation versus the no-connector precondition |
+| next_action / owner | Founder: decide the expectation; Voice: read the code-value lines on the next authorized run |
