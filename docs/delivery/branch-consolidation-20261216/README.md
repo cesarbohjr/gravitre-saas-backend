@@ -3868,3 +3868,32 @@ Nexus REVIEWED `bf2e424de` with no code defect, and marked the tests PARTIAL: un
 | status_by_requirement | code REVIEWED (Nexus); tests fixed, re-review requested; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus test re-review; CesarJr probe matching; hosted run |
 | next_action / owner | Nexus: re-review `e552d6b95`. CesarJr (founder): probe and paid run |
+
+### Nexus re-review of `e552d6b95`; correction; paid-call escalation, 2026-12-19
+
+**`e552d6b95` (deterministic refusal-audit tests): REVIEWED, no defect.**
+- The pending-reply classifier is pinned to "confirm", the persona state read is stubbed, and `ModelRouter.complete` raises.
+- `test_execution_refused_audit.py`: 4 passed in 2.3 s, with zero outbound HTTP requests (httpx request log).
+- With the refusal tests, `test_phase2_phrase_bank_audit.py` and `test_shortcut_scoped_audits.py` under `-n 4` with no egress, the refusal tests passed every run.
+
+**Correction to my `bf2e424de` review (`02543488a`).** I wrote that no provider host was contacted and there was no live model call. That was wrong.
+- I had unset `HTTPS_PROXY` but not the lowercase `https_proxy`, so httpx still used the agent proxy, which resolves hosts itself; my socket trace could not see that.
+- Re-run of the `bf2e424de` test version: 2 × `POST https://api.openai.com/v1/chat/completions` → **HTTP 200 OK**.
+
+**Escalation: local test runs in this environment make real, billed OpenAI calls.**
+- The `gravitre` cloud environment carries a network secret, "OpenAI key for intelligence ablation", for `api.openai.com`. The proxy injects it into every request to that host from every session in the environment, replacing the tests' dummy `sk-test-openai`.
+- Any test that reaches the model router without stubbing it, in any lane's local runs (mine and Core's included), has therefore made paid calls. This conflicts with the no-paid-calls rule. It was unintended.
+- Smallest action that clears it: the founder removes or narrows that network secret in the environment settings (Nexus does not change managed settings), and checks OpenAI usage for this period.
+- In parallel, until a guard lands: every lane runs local tests with `HTTPS_PROXY`, `HTTP_PROXY`, `https_proxy` and `http_proxy` all unset, which leaves no egress.
+
+**Ownership ruling for the guard.** Core writes it, because it found the defect and has the context; Nexus reviews.
+- An autouse fixture in `backend/tests/conftest.py` refuses any request to provider hosts (OpenAI, Anthropic, Google AI, the embedding endpoints in use) whether or not a proxy is set.
+- A failing-first test shows that an unstubbed router call raises rather than sends.
+- No opt-out marker unless the founder approves a specific live test.
+- Tests that start failing under the guard are fixed by stubbing, not by weakening the guard.
+
+**Integration test defect (`0041dd354`).** `tests/scripts/test_phase2_phrase_bank_audit.py::test_phase2_refusal_fetch_reads_only_this_conversations_refusal` failed 2 of 8 parallel runs (`TypeError: 'NoneType' object is not subscriptable` at line 378).
+- Cause: `started` from `probe["utcnow"]()` carries microseconds, while the SQLite `created_at` default has milliseconds. A row written in the same millisecond compares as earlier than `after_iso`.
+- Test-only; the live probe compares Supabase `timestamptz`. Fix: take `started` from the same clock and precision as the fake table, or subtract a margin.
+
+M1 remains NOT CERTIFIED.
