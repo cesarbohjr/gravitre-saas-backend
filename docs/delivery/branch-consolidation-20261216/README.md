@@ -1810,3 +1810,13 @@ Results: full backend suite on `cffec9deb` with this change: 21,829 passed, 49 s
 Found while running it: `tests/test_audit_trail.py` fails 6 of 12 on development since the audit pagination change (`565de8a2d`); recorded as CH-79.
 
 Status: CH-65 PARTIAL (four connectors and Sentry INTEGRATED, not certified; four held). M1 NOT CERTIFIED.
+
+#### Voice lane: work cancel graded from the provider's confirmation, with a backstop (2026-12-19, Claude Voice)
+
+Code commit `48991afd1a32ae6838e4a8fe2cea5e515157e4a7`, tree `52cd1bd8c9299bcd27217f8b6eae739e7d16efa8`. Track Voice, milestone M1, owner Voice. Founder decision of 2026-12-19, agreeing to the Voice recommendation after live run 50401490162. No gate is closed.
+
+- **Rules now graded by `scripts/voice_paired_live.py` for spoken cancel.** (1) Customer audio stops within 500 ms of the client's start: unchanged. (2) Work is cancelled within 50 ms of the speech provider confirming the interrupting turn. (3) Backstop: work is cancelled within 1,000 ms of the client's start. Also: work cancelled more than 20 ms before the confirmation fails (never cancel on unconfirmed speech; the 20 ms is an observation tolerance chosen by Voice). With no confirmation observed, and for the control-only interruption, the earlier 500 ms rule from the client's start applies. The inbound transport delay is reported and no longer grades; this supersedes the server-arrival reference of 2026-12-18. Protocol text: `docs/delivery/pr587-paired-live-protocol.md`. No runtime change.
+- **Prerequisite.** Rule 1 is met on WebRTC only with `voice_onset_hold_v1` on (offline cutoff about 585 ms with it off). The flag is default off and not deployed; this entry does not change that.
+- **Live run 50401490162 under these rules: NOT REGRADED.** Its recorded timings would pass all six spoken-cancel trials (work cancelled 4.4 to 9.4 ms after confirmation; latest cancel 587.8 ms after the client's start; audio cutoff 251 to 419 ms). The limits were set after seeing that run, so this is not independent evidence. The run stays FAIL as graded. A fresh paid run is required for a grade and is NOT RUN (not authorised).
+- **Tests.** `tests/test_voice_paired_live.py` and `tests/test_voice_acceptance_repetitions.py`: 26 passed, local. Cases: pass at the live timings, fail beyond 50 ms after confirmation, fail beyond the backstop, fail when cancelled before confirmation, missing cancellation fails, fallback with no or stale confirmation, control-only keeps 500 ms, receiver cutoff unchanged.
+- **Status.** IMPLEMENTED, TESTED, INTEGRATED; Core review requested. Work-cancel item: OPEN until a fresh live run grades it. Next action, owner founder: authorise that run.
