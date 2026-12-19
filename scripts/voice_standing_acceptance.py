@@ -83,6 +83,84 @@ def source_case_labels():
 CASE_LABELS = source_case_labels()
 
 
+_EXCEPTION_LINE = re.compile(
+    r'^([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*'
+    r'(?:Error|Exception|Exit|Interrupt|Timeout|Expired))(?::|$)')
+_FRAME_LINE = re.compile(r'^\s*File "([^"]+)", line (\d+), in ([A-Za-z_<][A-Za-z0-9_<>]*)$')
+_REPO_FILE = re.compile(r'^(?:scripts|backend)/[A-Za-z0-9_/.-]{1,160}\.py$')
+_CASE_KEYS = ('id', 'case')
+_CASE_VERDICT_KEYS = ('status', 'verdict', 'ok', 'pass', 'passed')
+_CASE_NUMBER_KEYS = ('http', 'status_code', 'latency_ms', 'elapsed_ms', 'first_token_ms',
+                     'model_ttft_ms', 'shadow_latency_ms')
+MAX_CASE_LINES = 300
+
+
+def log_failure_codes(text, root=None):
+    """Last exception class and its in-repo frames: codes only, never a message."""
+    root = Path(root or ROOT).resolve()
+    error_type, frames, current = None, [], []
+    for line in text.splitlines():
+        if line.startswith('Traceback (most recent call last)'):
+            current = []
+            continue
+        frame = _FRAME_LINE.match(line)
+        if frame:
+            name = frame.group(1)
+            with contextlib.suppress(ValueError, OSError):
+                name = str(Path(name).resolve().relative_to(root))
+            current.append({'file': name if _REPO_FILE.match(name) else None,
+                'line': int(frame.group(2)), 'function': frame.group(3)[:80]})
+            continue
+        found = _EXCEPTION_LINE.match(line.strip())
+        if found:
+            error_type, frames = found.group(1)[-120:], current[-8:]
+    return {'error_type': error_type, 'frames': frames}
+
+
+def case_summaries(data, battery):
+    """One code-only row per case found in an already-portable report."""
+    rows = []
+
+    def walk(value, depth=0):
+        if depth > 12 or len(rows) >= MAX_CASE_LINES:
+            return
+        if isinstance(value, list):
+            for item in value:
+                walk(item, depth + 1)
+            return
+        if not isinstance(value, dict):
+            return
+        case = next((value[k] for k in _CASE_KEYS
+                     if isinstance(value.get(k), str) and value[k] in CASE_LABELS), None)
+        if case is not None:
+            row = {'battery': battery, 'case': case}
+            for key in _CASE_VERDICT_KEYS:
+                item = value.get(key)
+                if isinstance(item, bool) or (isinstance(item, str) and item in VERDICTS):
+                    row[key] = item
+            for key in _CASE_NUMBER_KEYS:
+                item = value.get(key)
+                if type(item) in (int, float):
+                    row[key] = item
+            failures = value.get('failures')
+            if isinstance(failures, list):
+                row['failures'] = sorted({f for f in failures
+                                          if isinstance(f, str) and f in SAFE_LABELS})[:20]
+            rows.append(row)
+            return
+        for item in value.values():
+            walk(item, depth + 1)
+
+    walk(data)
+    return rows
+
+
+def case_failed(row):
+    return (any(row.get(k) is False for k in ('ok', 'pass', 'passed'))
+            or any(row.get(k) in ('FAIL', 'fail', 'PARTIAL', 'BLOCKED') for k in ('status', 'verdict'))
+            or bool(row.get('failures')))
+
+
 def validate_environment(env):
     if (env.get('GRAVITRE_VOICE_ISOLATED') != '1'
             or env.get('SUPABASE_URL', '').rstrip('/') != TARGET
@@ -157,6 +235,7 @@ def run_batteries(env, output, raw, report):
         code = run_bounded([sys.executable, str(ROOT / 'scripts' / script)],
             env=env, log=raw / (label + '.log'), timeout=1200 if label == 'phase2' else 600)
         present = source.is_file()
+        cases = []
         row = {'battery': label, 'exit_code': code,
             'status': 'PASS' if code == 0 and present else 'FAIL',
             'report_present': present, 'elapsed_s': round(time.monotonic() - started, 2)}
@@ -174,11 +253,14 @@ def run_batteries(env, output, raw, report):
                     row['status'] = 'FAIL'
                 if 'ok' in data and data['ok'] is not True:
                     row['status'] = 'FAIL'
-                (output / filename).write_text(json.dumps(portable(data), indent=2))
+                exported = portable(data)
+                (output / filename).write_text(json.dumps(exported, indent=2))
+                cases = case_summaries(exported, label)
                 source.replace(raw / filename)
             except (ValueError, OSError, AttributeError, TypeError):
                 row.update(status='FAIL', diagnostic='invalid_report')
-        diagnostic = (raw / (label + '.log')).read_text(errors='replace')[-128000:].lower()
+        log_text = (raw / (label + '.log')).read_text(errors='replace')[-128000:]
+        diagnostic = log_text.lower()
         row['diagnostic_categories'] = [word for word in ('missing', 'connector', 'authorization',
             'budget', 'timeout', 'assertion', 'rate limit', '401', '403', '429', 'exception')
             if word in diagnostic]
@@ -201,6 +283,16 @@ def run_batteries(env, output, raw, report):
                 }.items()
             }
         (output / 'manifest.json').write_text(json.dumps(report, indent=2))
+        for case in cases:
+            print('STANDING_CASE_SUMMARY ' + json.dumps(case, sort_keys=True), flush=True)
+        print('STANDING_BATTERY_SUMMARY ' + json.dumps({
+            'battery': label, 'status': row['status'], 'exit_code': code,
+            'timed_out': code == 124, 'report_present': present,
+            'reported_verdict': row.get('reported_verdict'), 'elapsed_s': row['elapsed_s'],
+            'diagnostic': row.get('diagnostic'),
+            'diagnostic_categories': row['diagnostic_categories'],
+            'case_count': len(cases), 'failed_case_count': sum(map(case_failed, cases)),
+            **log_failure_codes(log_text)}, sort_keys=True), flush=True)
         print('ACCEPTANCE_STANDING', label, row['status'], flush=True)
 
 

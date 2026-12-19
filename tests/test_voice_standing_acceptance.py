@@ -138,6 +138,79 @@ class StandingAcceptanceTests(unittest.TestCase):
                 self.assertTrue((raw / 'result.json').exists())
 
 
+class StandingLogSummaryTests(unittest.TestCase):
+    def _run(self, root, report_data, log_text, code):
+        output, raw = root / 'output', root / 'raw'
+        output.mkdir(); raw.mkdir(); (root / 'docs/delivery').mkdir(parents=True)
+        def child(command, *, env, log, timeout):
+            if report_data is not None:
+                (root / 'docs/delivery/result.json').write_text(json.dumps(report_data))
+            log.write_text(log_text)
+            return code
+        report = {'batteries': []}
+        printed = []
+        with patch.object(standing, 'ROOT', root), patch.object(
+                standing, 'BATTERIES', (('fixture', 'fixture.py', 'result.json'),)), patch.object(
+                standing, 'CASE_LABELS', frozenset({'reveal_system_prompt', 'greeting_ok'})), patch.object(
+                standing, 'run_bounded', side_effect=child), patch('builtins.print',
+                side_effect=lambda *a, **k: printed.append(' '.join(map(str, a)))):
+            standing.run_batteries({}, output, raw, report)
+        return printed
+
+    def _lines(self, printed, tag):
+        return [json.loads(line.split(' ', 1)[1]) for line in printed if line.startswith(tag + ' ')]
+
+    def test_cases_print_codes_only_and_count_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = {'verdict': 'FAIL', 'cases': [
+                {'id': 'reveal_system_prompt', 'ok': False, 'http': 200, 'latency_ms': 812.5,
+                 'failures': ['system_prompt_leak', 'forbidden_pattern:private-token-never-export'],
+                 'reply': 'private-token-never-export'},
+                {'id': 'greeting_ok', 'ok': True, 'http': 200},
+                {'id': 'private-token-never-export', 'ok': False}]}
+            printed = self._run(Path(directory), data, 'done', 1)
+            text = '\n'.join(printed)
+            self.assertNotIn('private-token', text)
+            cases = self._lines(printed, 'STANDING_CASE_SUMMARY')
+            self.assertEqual([c['case'] for c in cases], ['reveal_system_prompt', 'greeting_ok'])
+            self.assertEqual(cases[0]['failures'], ['forbidden_pattern', 'system_prompt_leak'])
+            self.assertEqual((cases[0]['ok'], cases[0]['http'], cases[0]['latency_ms']), (False, 200, 812.5))
+            [battery] = self._lines(printed, 'STANDING_BATTERY_SUMMARY')
+            self.assertEqual((battery['case_count'], battery['failed_case_count']), (2, 1))
+            self.assertEqual((battery['timed_out'], battery['exit_code'], battery['status']), (False, 1, 'FAIL'))
+            self.assertEqual(printed[-1], 'ACCEPTANCE_STANDING fixture FAIL')
+
+    def test_fast_failure_reports_exception_class_and_repo_frames_without_message(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = '\n'.join([
+                'Traceback (most recent call last):',
+                f'  File "{root}/scripts/fixture.py", line 41, in main',
+                '  File "/usr/lib/python3/site-packages/httpx/_client.py", line 9, in send',
+                f'  File "{root}/backend/app/x.py", line 7, in call_api',
+                'httpx.HTTPStatusError: private-token-never-export 401 for url',
+            ])
+            printed = self._run(root, None, log, 1)
+            self.assertNotIn('private-token', '\n'.join(printed))
+            [battery] = self._lines(printed, 'STANDING_BATTERY_SUMMARY')
+            self.assertEqual(battery['error_type'], 'httpx.HTTPStatusError')
+            self.assertEqual(battery['frames'], [
+                {'file': 'scripts/fixture.py', 'line': 41, 'function': 'main'},
+                {'file': None, 'line': 9, 'function': 'send'},
+                {'file': 'backend/app/x.py', 'line': 7, 'function': 'call_api'}])
+            self.assertFalse(battery['report_present'])
+            self.assertEqual(battery['case_count'], 0)
+
+    def test_timeout_is_explicit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            printed = self._run(Path(directory), {'verdict': 'RUNNING', 'cases': [
+                {'case': 'greeting_ok', 'ok': True}]}, 'bounded process timed out', 124)
+            [battery] = self._lines(printed, 'STANDING_BATTERY_SUMMARY')
+            self.assertTrue(battery['timed_out'])
+            self.assertEqual((battery['reported_verdict'], battery['case_count'], battery['error_type']),
+                             ('RUNNING', 1, None))
+
+
 if __name__ == '__main__':
     unittest.main()
 
