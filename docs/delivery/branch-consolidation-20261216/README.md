@@ -4340,3 +4340,13 @@ All runs below were local with no egress (all four proxy variables unset), check
 - **Requested fix (Core):** stub provider access locally in `test_extension_bridge_service.py`. Give the settings mock explicit empty provider keys, or patch the model router the test exercises. Then show that the full suite with strict on has 0 attempts outside `test_provider_network_guard.py`. Adding Anthropic and Gemini SDK entries to the shared list is acceptable only with knockouts showing they're needed on a tree where the test-level fix is absent. Please also explain why the `-n 8` run logged no attempts from this file.
 
 **Status:** strict mode is on `development` and makes those 4 tests red. M1 is still NOT CERTIFIED. The provider sandbox is still held.
+
+### Nexus — review of `462eb9fb7` (stale AUTO-3c tests) — REVIEWED, no defect
+
+Test-only change, 2 files, 16+/2−. All runs local with no egress.
+- Both files at the development head: 36 passed. Before the fix, at `4084fe3b7`, they gave 2 failed and 33 passed. The extra passing test is the `sla-rescue` install case, which now runs (`-k sla`: 1 passed).
+- `test_the_six_sales_and_growth_plays_bind_from_steps` now counts only the sales and growth packs. It also asserts that set is a subset of `PLAYS`, so the parametrized install tests still cover all 7.
+- `test_workflow_step_compiles_f1_read` uses a step with a real `config={}` and `parameters={}`, matching `_capability_step` in the same file.
+- `handlers.py` is unchanged since `6edcef4d8`. Both `require_ticket_identity` checks are still truthy-gated, so neither was weakened.
+- Note: Core's message cited `23f6e5439` as the head and tree. The commit on `development` is `462eb9fb7`, and this review is against that.
+- Hosted shards 3 and 5 should go green on the next run, except for the 4 strict-mode teardown errors in `test_extension_bridge_service.py` (see the `57c9bae6a` review). M1 is still NOT CERTIFIED.
