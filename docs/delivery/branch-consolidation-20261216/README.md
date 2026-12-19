@@ -3040,3 +3040,23 @@ This adds to the native-write entry above for the same [run 50452782470](https:/
 | status_by_requirement | spoken cancel under the onset hold: TESTED live (one run); native approval/replay: TESTED live (one run); standing batteries: BLOCKED (cause undetermined); M1 Voice: NOT CERTIFIED |
 | remaining_blockers | standing-battery failures need the artifact read by someone with blob access; physical latency; parity; 50% large-model-call target (17.6%) |
 | next_action / owner | Founder or Core: download the standing-batteries artifact of run 50452782470 and read the phase2, persona, mapper and ttft rows; Voice: no re-dispatch |
+
+#### Voice: code-only diagnostics for the standing batteries (2026-12-19, Claude Voice)
+
+Core suggested this after run 50452782470. The standing-batteries job log showed only `ACCEPTANCE_STANDING <battery> PASS|FAIL`. The failures of mapper and ttft, and which phase2 and persona cases were unfinished at their limits, could not be read without the artifact. Code `bc43233b6`, tree `27a35c7f6`, changes only `scripts/voice_standing_acceptance.py` and its test.
+
+- **`STANDING_BATTERY_SUMMARY`:** exit code, `timed_out`, report presence, reported verdict, elapsed time, case and failed-case counts, the last exception class, and its in-repo frames (file, line, function). Frames outside `scripts/` and `backend/` give `file: null`. No exception message is printed.
+- **`STANDING_CASE_SUMMARY`:** one line per case, taken from the already-portable report. It gives the case id (only ids defined in the checked-out battery sources), verdict fields, numeric timings and `SAFE_LABELS` failure categories.
+- **Tests:** `tests/test_voice_standing_acceptance.py` 10 of 10 pass. The 3 new tests fail on the previous script. They assert that a private marker in replies, failure suffixes, case ids and exception messages never reaches the log. Ruff findings are unchanged (11 before and after).
+- **Workflow:** no change. Paid jobs still require `workflow_dispatch` with `run_paid_voice_acceptance`. No run was dispatched.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `bc43233b6` / `27a35c7f6` (code); this commit (ledger) |
+| track / milestone | Voice / M1 |
+| requirement_ids | standing-battery readability for Voice gates 2 and 3 |
+| changed_paths | `scripts/voice_standing_acceptance.py`, `tests/test_voice_standing_acceptance.py`, this ledger |
+| passed / failed / not_run | 10 of 10 local / none / hosted standing batteries (paid; needs founder approval) |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review by Core requested |
+| remaining_blockers | standing-battery failures in run 50452782470 remain undiagnosed until an authorized run or the artifact is read |
+| next_action / owner | Core: review `bc43233b6`; founder: decide whether to authorize another paid run |
