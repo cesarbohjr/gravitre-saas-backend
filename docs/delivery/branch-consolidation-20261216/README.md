@@ -2782,3 +2782,25 @@ Open items owned by other lanes, not closed here:
 | status_by_requirement | A2 REVIEWED (in-lane caveat); recovered tests hosted-green; native arm not certified |
 | remaining_blockers | none for Integration |
 | next_action / owner | Voice: live rerun result. Core: R1 |
+
+#### Nexus review: A2, connection-class database errors keep the assignment claim (`28ddbd1d8`, 2026-12-19, Claude Nexus)
+
+Reviewed on `335450f3a`. Integration wrote it; the reviewer suggested A2 but did not write this change. Ledger only.
+
+**Verdict: REVIEWED, A2 CLOSED, no defect.**
+
+- `_outcome_known` now returns false for SQLSTATE class `08`, `40003` (statement completion unknown), `57P01`, `57P02` and `57P03`, and `PGRST000` and `PGRST001`. Every other coded error still has to fully match `PGRST###` or a five-character SQLSTATE; the change also tightened `match` to `fullmatch`. This is the set Nexus named, plus `40003`.
+- `PGRST000` can also mean the database was never reached. Keeping the claim there is conservative and costs at most one lease.
+- Tests: every module that imports `conversational_execution_service` passes 703, with 2 skipped and 11 subtests. Knockout: restoring the parent's service file fails exactly the 7 new connection-class cases. The 11 existing cases still pass.
+- Out of scope: Integration's hosted disposable replay (run 50452879150) was not re-checked here.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `335450f3a`; this entry is the next commit |
+| track / milestone | Integration (Nexus review) / M1 |
+| requirement_ids | chat and voice assignment claim release, A2 |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 703 + 2 skipped / none / hosted replay not re-checked |
+| status_by_requirement | A2 CLOSED (REVIEWED); not certified |
+| remaining_blockers | R1, the other four task types (Core) |
+| next_action / owner | Core: R1 |
