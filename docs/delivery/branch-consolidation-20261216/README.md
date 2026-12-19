@@ -2258,3 +2258,7 @@ Reviewed on `a2ba79165`. Reviewer is not the author of any of the three. Review 
 | status_by_requirement | O1 CLOSED; CH-72 note 8 CLOSED; C04 a1 proposal identity REVIEWED. None certified |
 | remaining_blockers | Voice: fresh live grade of 0.7 s (founder approval for spend). C04: open clauses unchanged |
 | next_action / owner | none from Core on these three |
+
+#### M1 integrated regression — native browser fixture runtime
+
+Integration / M1. The earlier full backend run for the C04 race fix was cancelled. Its focused two-case qualification and Core review stand. Shard 0 subsequently ran all 1,855 assigned cases on `a2ba79165` and failed the native browser fixture DOM polling case, with zero skips ([job](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50446763823/job/155656420814)). On development `f99f6dbf1b386bf3a6a65e02a94ec16e1babb868`, tree `de9d1ac16da97e846bab7bb7dc5c4e08fada61f6`, the backend workflow exposes the hosted Node executable in the isolated runner PATH and verifies it before testing. The production application and test assertions are unchanged. [Backend regression](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50447707450) and [registered journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50447707428) are the qualification sources for this revision. Gate status stays open pending their results and the remaining M1 checklist conditions.
