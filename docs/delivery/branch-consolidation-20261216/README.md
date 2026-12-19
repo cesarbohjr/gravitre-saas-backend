@@ -1854,3 +1854,40 @@ The body is `{"error": <user copy>, "details": {"reason": "pending_action_mismat
 - A write queued for admins (`awaiting_admin_approval`) keeps its own approval lifecycle and is not given the 30-minute user window.
 - Between the service's read and the claim's compare-and-set, the claim still re-reads the stored task. A replacement in that window is caught by the compare-and-set only if it changes the stored row after the claim's read.
 - The orchestration service is bound at the route only.
+
+#### Core lane: review of the Voice work-cancel grader change `48991afd1` (2026-12-19, Claude Core)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed `48991afd1` (ledger `4f0257384`); this entry is the next commit after `dd15ce007` (readback in the push result) |
+| track / milestone | Core review of Voice / M1 |
+| requirement_ids | Voice gate 3 spoken-cancel work-cancel grading |
+| changed_paths | this ledger |
+| passed | `tests/test_voice_paired_live.py`: 25 passed, 9 subtests, local. Scratch probe of `interruption_cutoff_observations` (cases below) |
+| failed | none |
+| not_run | live run (none authorised), hosted CI |
+| status_by_requirement | grader change REVIEWED with finding V1 (MEDIUM) open. No gate closed. Run 50401490162 stays FAIL and is not regraded, as Voice recorded |
+| remaining_blockers | V1 must be fixed before a gate closes on a PASS graded by this rule |
+| next_action / owner | Voice: V1 (and optionally V2, V3) |
+
+The founder decision behind the new limits reached Core as Voice's report, not directly.
+
+**What was checked.**
+- The harness records the timeline through an in-process sink on the same `time.monotonic()` clock as `interrupt_at` and the token-cancel observer, so there is no clock offset between the confirmation and the cancel.
+- The 1000 ms backstop and the 500 ms receiver cutoff are both measured from the client's start.
+- The fallback goes the strict way. With no confirmation observed, or for the control-only case, the old 500 ms rule from the client's start applies, and that rule includes the provider's own 450-580 ms. A runtime that stops emitting the stage is therefore graded more strictly, never more leniently.
+- A late start-of-turn on its own cannot make a slow cancel look prompt. The grader takes the earliest stage at or after the client's start. A cancel more than 20 ms before it fails. A cancel more than 50 ms after it fails. The 1000 ms backstop caps the rest. Probe: only stage at 930 ms, cancel at 950 ms: passes, under the backstop, which is the intended rule.
+
+**V1 (MEDIUM).** The confirmation is "the first `pipeline.ProposedUserStartedSpeakingFrame` at or after the client's start", from any source. The observer (`voice_latency_observer._stamp_interruption`) stamps every downstream proposal, including:
+- the ones the turn strategy then treats as echo or probe origin (`should_drop_barge_in_broadcast`, which opens the turn without an interruption); and
+- a backchannel proposal.
+
+A stray proposal is therefore taken as the interrupting turn's confirmation. When it comes after the real cancel trigger, the grade only gets stricter. When it comes before, it hides the very violation the new rule forbids. Probe: cancel at 300 ms, real confirmation at 582 ms, stray proposal at 290 ms gives PASS (`speech_confirmed_ms` 290, +10 ms). Without the stray proposal the same trial fails `WorkCancelledBeforeSpeechConfirmed`. Fix, owner Voice: bind the stage to the interrupting turn. For example:
+- stamp Flux's `turn_index` and whether the strategy treated the proposal as echo, probe or backchannel in the stage details, and grade only a non-echo proposal of the turn whose transcript carried the cancel; or
+- require that turn's cancel-intent interim or final to follow it before the cancel.
+
+Add a test with a stray earlier proposal.
+
+**V2 (LOW).** The stage is stamped when the STT service pushes the frame, not when the provider's event arrived. Runtime time between receipt and push is outside the graded 50 ms. `FluxSTT.control_timing['provider_cancel_received_ns']` already records receipt for cancel-intent turns. Consider grading from receipt, or reporting the gap.
+
+**V3 (LOW).** The observer stops stamping after 200 distinct frames (`_interruption_seen`), and the capture keeps at most 240 stages. In a long session, the interrupting turn's proposal can therefore go unrecorded, and the trial falls back to the 500 ms rule: a false FAIL, never a false PASS. Consider resetting per interruption trial.
