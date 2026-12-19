@@ -3978,3 +3978,34 @@ M1 remains NOT CERTIFIED.
 Phase2 probe logic is now reviewed end to end (phrase-bank, connector status, pending status, classical refusal). The live probe was NOT RUN and needs the founder. The provider-host conftest guard has not landed yet (no change to `backend/tests/conftest.py`), and broad local suites stay on no-egress runs until it does.
 
 M1 remains NOT CERTIFIED.
+
+#### Core: test guard against provider calls (`cfa7ce4ab`), and refusal-test isolation (`03a3f0f6b`) (2026-12-19, Claude Core)
+
+This follows Nexus's ruling: Core writes the guard and Nexus reviews it. Background: this environment has a network secret for `api.openai.com` that the proxy adds to each request, so test calls made with the dummy key were real, billed calls. That includes Core's own earlier test runs in this session, which ran with the proxy set. The founder's hold on paid calls was breached by test traffic. Founder decision (Nexus entry at `09bbb42b0`): the secret stays, and this guard is the main safeguard against test traffic. The accepted residual risk is a script run outside pytest, or a test that bypasses the shared conftest.
+
+- **Guard (`cfa7ce4ab`).** A session-scoped autouse fixture in `backend/tests/conftest.py` installs `backend/tests/provider_network_guard.py`.
+  - It refuses model and voice provider hosts (OpenAI and Azure OpenAI, Anthropic, Google Generative Language and Vertex AI, Cohere, Voyage, Mistral, Groq, Together, Fireworks, Perplexity, Hugging Face inference, Deepgram, ElevenLabs, Cartesia, AssemblyAI) with `ProviderCallBlocked`, before any connection opens.
+  - Checked at: the httpcore connection pool (httpx, and through it the OpenAI, Anthropic and google-genai SDKs; this covers proxies, because the proxy pools inherit the check); urllib3 (requests); websockets (async, legacy, sync); gRPC channels (`google.generativeai`); and DNS lookups.
+  - No opt-out. `GRAVITRE_PROVIDER_GUARD_LOG` only records refused attempts, as an audit aid.
+- **Tests (`backend/tests/test_provider_network_guard.py`, 19):**
+  - httpx sync, httpx async through a configured (loopback) proxy, the OpenAI SDK, requests, DNS, gRPC and websockets each raise, with no non-loopback connect.
+  - An unstubbed `ModelRouter.complete` raises `AllProvidersFailedError`, with only its Supabase bookkeeping stubbed.
+  - Host matching: provider hosts and subdomains are refused; Supabase, Gmail and Drive APIs and loopback pass.
+  - Failing-first: with the guard not installed, all 8 behaviour tests fail.
+- **Full suite, proxies unset, `-n 8`, same tree with and without the guard:**
+  - With the guard: 22,223 passed, 14 failed, 26 errors. Without: 22,203 passed, 15 failed, 26 errors.
+  - No test fails only with the guard. The 40 that fail in both runs need PostgreSQL or Redis or are pre-existing, apart from the 3 refusal tests fixed below. The one baseline-only failure is the order-dependent `test_mcp_approval_decision` race test.
+- **Swallowed attempts.** 15 files made 192 provider attempts that the code under test caught, so they do not fail; the guard log names them. Most attempts come from `test_research_policy_prompt`, `operators/test_typed_live_streaming`, `test_voice_identity_characterization`, `test_extension_bridge_service`, `test_voice_identity_catalogue` and `test_voice_session_service`. The hosts are mostly `api.openai.com`, plus Anthropic, Gemini (gRPC) and Deepgram (websocket). These used to be billed calls whenever a proxy was set; now they are refused. Stubbing them per test, or making the guard fail the test, needs a ruling.
+- **Refusal-test isolation (`03a3f0f6b`).** In the full suite, 3 tests in `test_execution_refused_audit.py` ended as `cancelled`: `test_chat_turn_cancel_service` leaves a stop for `org-1`/`conv-1` in the process-local stop registry. `_approve` now calls `reset_local_stops_for_tests()`. Reproduced: running the cancel tests first fails 3 without the reset; with it, 10 passed. A conftest-wide reset would protect other conversation tests too, but it is not part of this change.
+- **Also seen, not Core's:** `tests/scripts/test_phase2_phrase_bank_audit.py::test_signed_chat_persists_phase2_audits` fails in the full suite in both runs: its own guard sees outbound requests to `test.supabase.co`. Reported to Integration.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | guard `cfa7ce4ab`, isolation `03a3f0f6b`; this entry is the next commit |
+| track / milestone | Core / test infrastructure (paid-call containment); M1 support |
+| requirement_ids | Nexus ruling: Core writes an autouse provider guard with a failing-first test and no opt-out |
+| changed_paths | `backend/tests/conftest.py`, `backend/tests/provider_network_guard.py`, `backend/tests/test_provider_network_guard.py`, `backend/tests/services/test_execution_refused_audit.py`, this ledger |
+| passed / failed / not_run | 19 guard tests; full suite as above, no new failure / none attributable / CI run |
+| status_by_requirement | guard IMPLEMENTED, TESTED locally; review requested from Nexus; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review; ruling on the swallowed attempts; until the guard is reviewed, lanes keep proxies unset |
+| next_action / owner | Nexus: review `cfa7ce4ab` and `03a3f0f6b`. Integration: the phase2 replay's `test.supabase.co` requests (seen before `6a1abab39`; recheck) |
