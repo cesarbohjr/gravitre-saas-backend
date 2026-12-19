@@ -32,6 +32,7 @@ from app.services.tool_registry import get_tool_registry
 from app.services.tool_service import list_registered_actions
 from app.services.tool_types import ToolContext
 from app.connectors.connector_availability_service import (
+    error_code_for_unavailable_integration,
     find_integration_availability,
     format_connector_blocking_message,
     get_connector_availability_service,
@@ -297,6 +298,67 @@ def _bind_approved_write_connector(
     if integration in {"hubspot", "gmail", "asana"}:
         return bind_repository_account(replace(ctx, client=client, org_id=org_id, environment_name=environment_name), integration, args)
     return ctx
+
+
+_AVAILABILITY_FACT_KEYS = ("auth_status", "blocking_reason", "display_status", "health_status")
+
+
+def availability_facts(availability: dict[str, Any] | None) -> dict[str, Any]:
+    """What the availability check returned, under fixed names (no copy, no ids)."""
+    row = availability if isinstance(availability, dict) else None
+    facts: dict[str, Any] = {
+        "availability_found": row is not None,
+        "execution_available": bool(row and row.get("execution_available")),
+    }
+    for key in _AVAILABILITY_FACT_KEYS:
+        value = row.get(key) if row else None
+        facts[key] = str(value) if value not in (None, "") else None
+    facts["availability_error_code"] = error_code_for_unavailable_integration(row)
+    return facts
+
+
+def submit_execution_refused_audit(
+    client: Any,
+    *,
+    org_id: str,
+    user_id: str | None,
+    conversation_id: str | None,
+    plan: ConnectorActionPlan,
+    task_state: dict[str, Any] | None,
+    availability: dict[str, Any] | None,
+    run_id: str | None,
+    error_code: str | None,
+) -> None:
+    """Audit a connector write blocked by the availability check before it ran.
+
+    Phase 2 refusal proof (Nexus ruling a, amended): the facts of the check,
+    the action, and the pending task as read. Conversation-scoped; no message
+    text, recipient or arguments. Never written for a provider failure.
+    """
+    if not conversation_id or not org_id:
+        return
+    state = task_state if isinstance(task_state, dict) else {}
+    pending = state.get("pending_task") if isinstance(state.get("pending_task"), dict) else {}
+    from app.workflows import audit
+
+    audit.submit_audit_off_loop(
+        audit.write_audit_event,
+        client,
+        org_id=org_id,
+        actor_id=user_id,
+        action="connector_action.execution.refused",
+        resource_type="conversation",
+        resource_id=conversation_id,
+        metadata={
+            "integration": plan.integration,
+            "invoke_action": plan.invoke_action,
+            "pending_task_type": pending.get("type") or None,
+            "pending_task_status": pending.get("status") or None,
+            "run_id": run_id or None,
+            "error_code": error_code or None,
+            **(availability or {}),
+        },
+    )
 
 
 class ChatConnectorExecutionService:
@@ -685,6 +747,7 @@ class ChatConnectorExecutionService:
         plan: ConnectorActionPlan,
         *,
         environment_name: str = "production",
+        facts: dict[str, Any] | None = None,
     ) -> str | None:
         availability = find_integration_availability(
             client,
@@ -695,6 +758,8 @@ class ChatConnectorExecutionService:
             force_live=True,
             action_key=plan.invoke_action,
         )
+        if facts is not None:
+            facts.update(availability_facts(availability))
         if availability and availability.get("execution_available"):
             return None
         return format_connector_blocking_message(
@@ -1437,11 +1502,13 @@ class ChatConnectorExecutionService:
                 return unresolved
             return None
 
+        availability = {}
         blocked = self._verify_plan_executable(
             client,
             org_id,
             plan,
             environment_name=environment_name,
+            facts=availability,
         )
         if blocked:
             # Module A + D: terminal blocked write still fans out (Runs/Notify/Audit/Learning)
@@ -1475,7 +1542,7 @@ class ChatConnectorExecutionService:
                 task_label=plan.label,
                 error_code="connector_not_connected",
             )
-            self._finalize_connector_outcome(
+            run_id = self._finalize_connector_outcome(
                 client,
                 org_id=org_id,
                 user_id=user_id,
@@ -1483,6 +1550,17 @@ class ChatConnectorExecutionService:
                 plan=plan,
                 result=failed,
                 environment_name=environment_name,
+            )
+            submit_execution_refused_audit(
+                client,
+                org_id=org_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                plan=plan,
+                task_state=task_state,
+                availability=availability,
+                run_id=run_id,
+                error_code=failed.error_code,
             )
             return self._turn_from_execution(failed, task_state, plan)
 

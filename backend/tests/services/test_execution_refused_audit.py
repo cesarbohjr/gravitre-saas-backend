@@ -1,0 +1,173 @@
+"""Scoped refusal audit when a confirmed connector write is blocked before it runs.
+
+Nexus ruling (a, amended) on the phase2 approve cases: the blocked branch of
+the connector turn writes ``connector_action.execution.refused`` with the facts
+of the availability check it used, the integration and action, the pending
+task's type and status as read, and the run id if one was persisted. A write
+that passes the check and then fails at the provider writes no refusal audit.
+No message text, recipient or arguments.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from app.services.conversational_execution_service import ExecutionResult
+from tests.operators.test_agent_intelligence import intelligence  # noqa: F401
+from tests.services.test_shortcut_scoped_audits import _stream
+
+_SECRET = "secret-marker@test.example"
+_ACTION = "connector_action.execution.refused"
+
+
+def _seed(**args):
+    return {
+        "pending_task": {
+            "type": "connector_action",
+            "status": "awaiting_confirm",
+            "params": {
+                "label": "Send Gmail message",
+                "tool_name": "gmail_messages_send",
+                "integration": "gmail",
+                "invoke_action": "gmail.messages.send",
+                "kind": "write",
+                **({"args": args} if args else {}),
+            },
+        }
+    }
+
+
+def _availability(**fields):
+    row = {
+        "vendor": "gmail",
+        "execution_available": False,
+        "auth_status": "pending_auth",
+        "blocking_reason": "pending_auth",
+        "display_status": "disconnected",
+        "health_status": "disconnected",
+        "connected": False,
+    }
+    row.update(fields)
+    return row
+
+
+async def _approve(intelligence, *, availability, state, query="aprove", conversation_id="conv-1", extra=()):  # noqa: F811
+    with patch(
+        "app.services.chat_connector_execution_service.find_integration_availability",
+        return_value=availability,
+    ), patch("app.workflows.repository.create_run", return_value={"id": "run-1"}), patch(
+        "app.workflows.repository.create_step", return_value={"id": "step-1"}
+    ), patch("app.workflows.repository.update_run"), patch(
+        "app.workflows.repository.update_step"
+    ), patch("app.workflows.repository.merge_run_parameters"):
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for p in extra:
+                stack.enter_context(p)
+            return await _stream(
+                intelligence, query=query, conversation_id=conversation_id, state=state
+            )
+
+
+def _refusals(submitted):
+    return [a for a in submitted if a.get("action") == _ACTION]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("availability", "facts"),
+    [
+        (
+            None,
+            {
+                "availability_found": False,
+                "execution_available": False,
+                "auth_status": None,
+                "blocking_reason": None,
+                "display_status": None,
+                "health_status": None,
+                "availability_error_code": "connector_not_connected",
+            },
+        ),
+        (
+            _availability(auth_status="auth_expired", blocking_reason="token_expired", display_status="error"),
+            {
+                "availability_found": True,
+                "execution_available": False,
+                "auth_status": "auth_expired",
+                "blocking_reason": "token_expired",
+                "display_status": "error",
+                "health_status": "disconnected",
+                "availability_error_code": "auth_expired",
+            },
+        ),
+    ],
+)
+async def test_blocked_confirmation_writes_refusal_audit(intelligence, availability, facts):  # noqa: F811
+    done, submitted = await _approve(
+        intelligence, availability=availability, state=_seed(to=_SECRET, subject="Hi", body="Hello")
+    )
+    assert "Settings" in done.full_content or "connect" in done.full_content.lower()
+    audits = _refusals(submitted)
+    assert len(audits) == 1
+    audit = audits[0]
+    assert audit["resource_type"] == "conversation"
+    assert audit["resource_id"] == "conv-1"
+    assert audit["actor_id"] == "user-1"
+    assert audit["org_id"] == "org-1"
+    assert audit["metadata"] == {
+        "integration": "gmail",
+        "invoke_action": "gmail.messages.send",
+        "pending_task_type": "connector_action",
+        "pending_task_status": "awaiting_confirm",
+        "run_id": "run-1",
+        "error_code": "connector_not_connected",
+        **facts,
+    }
+    assert _SECRET not in repr(audit)
+    assert "aprove" not in repr(audit)
+
+
+@pytest.mark.asyncio
+async def test_blocked_confirmation_without_conversation_writes_no_refusal_audit(intelligence):  # noqa: F811
+    _, submitted = await _approve(
+        intelligence, availability=None, state=_seed(), conversation_id=None
+    )
+    assert not _refusals(submitted)
+
+
+@pytest.mark.asyncio
+async def test_provider_failure_after_the_check_writes_no_refusal_audit(intelligence):  # noqa: F811
+    """A write that passes the availability check and fails at the provider is not a refusal."""
+    from app.services.chat_connector_execution_service import (
+        ChatConnectorExecutionService,
+    )
+
+    failed = ExecutionResult(
+        success=False,
+        entity_type="connector",
+        entity_id="",
+        title="Send Gmail message",
+        body="Gmail rejected the message.",
+        integration="gmail",
+        error_code="provider_error",
+    )
+    execute = AsyncMock(return_value=failed)
+    done, submitted = await _approve(
+        intelligence,
+        availability=_availability(
+            execution_available=True, auth_status="connected", blocking_reason=None,
+            display_status="connected", health_status="healthy", connected=True,
+        ),
+        state=_seed(to=_SECRET, subject="Hi", body="Hello"),
+        query="yes, send it",
+        extra=(
+            patch.object(ChatConnectorExecutionService, "_execute_plan", execute),
+            patch.object(ChatConnectorExecutionService, "_user_can_approve_writes", return_value=True),
+        ),
+    )
+    assert execute.await_count >= 1, done.full_content
+    assert not _refusals(submitted)
