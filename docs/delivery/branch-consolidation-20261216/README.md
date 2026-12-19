@@ -3243,3 +3243,30 @@ M1 remains NOT CERTIFIED (provider sandbox held; AUTO-3 and Gate 4 pending indep
   2. They do not count toward unified-turn decision coverage in the Phase 2 report.
   3. The Phase 2 contract records this narrower proof for greeting and thanks.
 - Not a Nexus certification of Phase 2. The CesarJr test `tests/scripts/test_phase2_phrase_bank_audit.py::test_signed_chat_persists_phase2_audits` is still expected to fail (httpx ConnectError) until its owner finishes it.
+
+#### Core: conditional claim for conversational tasks, `0f058d68f` (2026-12-19, Claude Core)
+
+This closes the pre-existing residual Nexus recorded in its R3 review (`2c0270039`). `execute_task` saved its claim with a plain `update_task_state`. Two confirmations that read the same pending task could both claim it and both create or run the entity: a double "yes", or two re-runs after the executing lease. The fix is `0f058d68f` in `backend/app/services/conversational_execution_service.py`.
+
+- **Claim:** `_claim_pending` saves through `update_task_state_from`. The patch is built from the state stored under the conversation lock, and the save is skipped if that pending task's `type`, `status`, `claimed_at` or `main_call_started_at` differ from what this turn read. On a revision conflict, `_persist_state_sync` re-reads and rebuilds the patch, so a claim committed by another replica is fenced too.
+- **Confirmation:** a strict re-read must show this turn's claim before anything runs.
+  - If another confirmation won, the reply is the winner's `WRITE_IN_FLIGHT` "already running".
+  - If the claim was dropped or the re-read fails, nothing runs (`EXECUTION_NOT_STARTED`, the existing "say yes to try again" text).
+- **Not `compare_and_set_pending_status`:** it also enforces a bound approval id (`approval_mismatch_reason`). Voice binds one for every bare "yes", and conversational pending tasks carry none, so a spoken "yes" to creating an agent would have been refused.
+- **Test doubles:** state doubles without `update_task_state_from` keep the plain claim. This follows the connector path's `inspect.iscoroutinefunction` guard. The production service has the method.
+- **Tests:** new `backend/tests/services/test_execute_task_claim_is_conditional.py`, 27 tests; 18 fail on the parent.
+  - For all five task types: a rival claim from awaiting confirmation; a rival re-run after the lease; a dropped claim; a failed confirmation read; one uncontested run, which passes on the parent too.
+  - Two of the cases use the real `ConversationStateService` on `FakeSupabaseDB`, where another replica commits its claim just before this turn's write. The revision fence makes this turn lose.
+  - Related suites plus every test touching `update_task_state_from` or `compare_and_set_pending_status`: 2,424 passed, 5 skipped, 0 failed. Lint: no new findings.
+- **Residual:** if the confirmation read fails after the claim did land, the task reads "already running" until the lease expires. R3 then re-runs it, because no start marker exists. Nothing runs twice. Nexus's optional hardening (`block_if_speculative` in `record_main_call_start`) is not added: confirmations never start a speculative run.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `0f058d68f`; this entry is the next commit |
+| track / milestone | Core / M1 |
+| requirement_ids | no duplicate create or run per confirmation (R1/R3 follow-up; Nexus residual on `ccaf041c4`) |
+| changed_paths | `backend/app/services/conversational_execution_service.py`, `backend/tests/services/test_execute_task_claim_is_conditional.py`, this ledger |
+| passed / failed / not_run | 27 new (18 fail on parent), 2,424 related / none / hosted regression |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
+| remaining_blockers | independent review |
+| next_action / owner | Nexus or Integration: review `0f058d68f` |
