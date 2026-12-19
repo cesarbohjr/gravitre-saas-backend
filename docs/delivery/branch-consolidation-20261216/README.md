@@ -3274,3 +3274,39 @@ This closes the pre-existing residual Nexus recorded in its R3 review (`2c027003
 #### Phase 2 signed HTTP and disposable audit readback
 
 [Isolated Voice run 50468106301](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50468106301) on `44a6aaed0e0770165169aa6f5afd855c769e33d8`, tree `59c98a76a4157f18d27704d8ffac21b29c00f920`: 804 passed, zero skips, 13 warnings. The registered /api/assistant/chat route rejected each unsigned request (401) and streamed an assistant reply for each signed request (200). The original Phase 2 lookup read the persisted matching row on a fresh SQLite connection per query. Hey and Thank you required the matching phrase-bank category and assistant-copy checks; these are shortcut-path evidence only. The email intent required an admitted unified-turn action and allowed outcome. An independent SQL query verified exactly one row for the selected action, org and conversation, attributed to the signed actor in each case. The test uses fixed org/environment context, a narrow SQLite transport, synthetic inference and an isolated network. Initial email replay hit MCP inventory connection refusal, then provider retries inside the isolated runner. The fixture supplies an empty MCP inventory, deterministic model responses and the battery’s standard mode. This closes the three-case engineering replay only. Standing batteries, physical evidence and M1 certification remain open.
+
+#### Voice: run 50463207630 with standing-battery diagnostics (2026-12-19, Claude Voice)
+
+[Run 50463207630](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50463207630) on `d586cb0b6`, with the onset hold on. It is one founder-approved paid run. The head includes the diagnostics `bc43233b6` and `e92a72f35`. It will not be re-dispatched. The workflow conclusion is failure, because of standing batteries.
+
+- **Paired runtime readiness: PASS.** The live `ACCEPTANCE_REPETITION` lines from 08:16 to 08:40 read voice PASS and native PASS in all three repetitions. The 08:11:04 block is the unit fixture.
+  - Voice: 30 of 30 trials passed.
+  - Spoken cancel: work cancel 5.3–8.4 ms after confirmation (limit 50 ms); received audio cutoff 0.0–460.6 ms (limit 500 ms).
+  - Native: 12 of 12 trials passed.
+  - This is the second consecutive pass of the paired job, after 50452782470.
+- **Standing batteries: FAIL.** The new code-only lines after 08:44 are saved in [`standing.summary.txt`](voice-lane-20261218/live-run-50463207630/standing.summary.txt). The 08:43:20 block is the unit fixture.
+
+| Battery | Result | What the log shows |
+|---|---|---|
+| phase2 | FAIL, exit 1, 1033 s, no timeout | 21 cases, 4 failed. `status_check_pending` and `imperfect_connectr` fail with `missing_shadow_audit`. `imperfect_aprove_pending` and `imperfect_voice_filler_aprove` fail with `shadow_outcome`. The other 17 pass. |
+| persona | FAIL, exit 0, 523 s, no timeout | The report verdict is `PARTIAL`. No per-case rows are exposed. |
+| pending | PASS | 5 of 5 cases pass. |
+| mapper | FAIL, exit 1, 50 s | No verdict, no cases and no exception class in the log. The battery fails through its own check. |
+| ttft | FAIL, exit 1, 89 s | 9 rows, all with HTTP 200. `model_ttft_ms` is present for `email_intent` (2714), `hubspot_search` (2228) and `deals_status` (3155). It is absent for `mixed_hey_apollo` and `apollo_list_write`. No verdict field is exposed. |
+| breakdown | PASS | |
+| injection | PASS | 5 of 5 cases pass. |
+
+Last run's phase2 and persona time-outs did not recur. In this run the standing harness sets `UNIFIED_TURN_SHADOW_ENABLED=false`. The 4 phase2 failures are shadow-audit or shadow-outcome checks. This may be a battery-expectation mismatch rather than a product fault, but **that is not established**. Core triages phase2, persona and the text-brain cases. mapper's and ttft's pass conditions need their scripts read to say which check failed.
+
+Timing and code evidence only, no ids: [`spoken_cancel.summary.jsonl`](voice-lane-20261218/live-run-50463207630/spoken_cancel.summary.jsonl), [`native.summary.jsonl`](voice-lane-20261218/live-run-50463207630/native.summary.jsonl).
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | this commit |
+| track / milestone | Voice / M1 |
+| requirement_ids | Voice gates 2 and 3 paired repetitions; standing batteries |
+| changed_paths | `voice-lane-20261218/live-run-50463207630/*`, this ledger, `docs/delivery/m1-gap-ledger.md` |
+| passed / failed / not_run | paired readiness (voice 30/30, native 12/12), pending, breakdown, injection / phase2 (4 of 21), persona (PARTIAL), mapper, ttft / physical intake, physical latency, parity arms |
+| status_by_requirement | paired repetitions: TESTED live, two consecutive runs; standing batteries: BLOCKED (failures located, cause not determined); M1 Voice: NOT CERTIFIED |
+| remaining_blockers | the standing-battery failures above; physical latency; parity; 50% large-model-call target |
+| next_action / owner | Core: triage the phase2 shadow cases and persona PARTIAL. Voice: read the mapper and ttft pass conditions; no re-dispatch. |
