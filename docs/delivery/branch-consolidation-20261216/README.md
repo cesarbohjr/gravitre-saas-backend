@@ -3967,3 +3967,14 @@ Base: development `9bdb7300b`. This changes the founder-approved probe `scripts/
 - **Not run:** the live probe (NOT RUN, no production credentials).
 
 M1 remains NOT CERTIFIED.
+
+### Nexus review — phase2 pending-status stage checks (`00de85aa2`), 2026-12-19
+
+**REVIEWED, no defect.** This closes the last open phase2 probe item from `caa3baeed` (`stage` and `observation_present` were unchecked).
+- `status_check_pending` requires `stage == "AWAITING_APPROVAL"` and `observation_present is False`; anything else fails with `pending_status_stage_mismatch`.
+- My mutation of the expected stage to `EXECUTING` fails 2 tests, which confirms the expectation is tied to the backend's `semantic_stage_from_state`.
+- With no egress, the three-file set passed 25 of 25 in 3 runs under `-n 4`.
+
+Phase2 probe logic is now reviewed end to end (phrase-bank, connector status, pending status, classical refusal). The live probe was NOT RUN and needs the founder. The provider-host conftest guard has not landed yet (no change to `backend/tests/conftest.py`), and broad local suites stay on no-egress runs until it does.
+
+M1 remains NOT CERTIFIED.
