@@ -1958,3 +1958,22 @@ A spoken cancel that the strategy does not classify (nothing playing and nothing
 #### CH-72 note 8 — weighted endorsement
 
 Integration / M1. Development `c8d7257e0ca70c0f36f53887fc2f44606639e1f6`, tree `45b40caf77a5e5eb7ba30c4bc515ef385c3edf44`. The high-stakes router now requires support weight to exceed the combined oppose and revise weight before reporting endorsement. Changed `backend/app/operators/consensus_engine.py`, the full-router cases in `backend/tests/services/test_consensus_provider_failure_honesty.py`, and the exact case inventory in `.github/workflows/ch72-review-endorsement.yml`. [Isolated job 155632175875](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50439525051/job/155632175875) passed all 16 cases with zero skips or failures and one warning. A split plurality and a confidence-favored tie preserved the primary answer without endorsement. A strict majority with dissent retained endorsement. [JUnit and revision artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50439525051/artifacts/17289209051). Synthetic reviewer responses. Next owner is Core for independent re-review of note 8. Live-provider acceptance and M1 certification remain open.
+
+#### Core lane: C04 a1 follow-up, the chat reply carries the proposal id (2026-12-19, Claude Core)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | code commit `3a27b6f4e` on parent `804b9dc73`; this entry is the next commit (readback in the push result) |
+| track / milestone | Core / M1 |
+| requirement_ids | C04 a1 |
+| changed_paths | `backend/app/services/chat_connector_execution_service.py`; `backend/tests/services/test_chat_connector_execution.py` (2 new); this ledger |
+| passed | `test_chat_connector_execution.py`: 50 passed, local |
+| failed | none. Failing first: the 2 new cases failed on the parent |
+| not_run | PostgreSQL suites, hosted CI, full backend suite, Front tests (Front ran its own: 6 vitest, tsc clean, reported) |
+| status_by_requirement | C04 a1 backend + Front client IMPLEMENTED, TESTED, INTEGRATED; not REVIEWED. The id stays optional until clients on `804b9dc73` or later are deployed (deployment is a human action) |
+| remaining_blockers | Nexus review of a1 and of this follow-up; making the id required after deployment |
+| next_action / owner | Nexus review; Core makes `pending_action_id` required once the web client is deployed |
+
+**Why.** Front's `804b9dc73` sends `pending_action_id` from the streamed `pendingTask.id`. The connector service's staging reply built `pending_task` as `{type, status, params}`, without the `id` and `expires_at` that `stamp_pending_write_binding` writes to the stored task. On the main chat path, therefore, the client had no id to send, and the a1 id check did not engage. Expiry and the route-to-service binding were unaffected. The reply now adds the stored proposal's `id` and `expires_at`, only when the stored pending task is the same connector proposal (same type and status). Otherwise it adds nothing.
+
+**Front client reviewed for contract only.** `executeConversationTask(conversationId, pendingActionId)` sends the field only when an id exists. A 409 with `details.reason` in {`pending_action_mismatch`, `pending_expired`} reloads the conversation and does not retry. A 200 with that `error_code` is treated the same way. Any other 409 keeps its earlier meaning. Front's other surfaces (Desktop, phone) do not call this route.
