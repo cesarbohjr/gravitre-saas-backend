@@ -1198,3 +1198,51 @@ async def test_owner_claims_an_unstamped_pending_write_and_the_claim_records_the
     assert call["expected_pending"] == stored["pending_task"]
     claimed = call["updates"]["pending_task"]
     assert claimed["status"] == "executing" and claimed["actor_id"] == "owner-1"
+
+
+@pytest.mark.asyncio
+async def test_staged_write_reply_names_the_stored_proposal(connector_service):
+    """C04 a1: the turn's pending_task carries the stored proposal's id and expiry,
+    so the client can name exactly that proposal when it approves it."""
+    store: dict = {"clarified_params": {}, "pending_task": None, "completed_steps": []}
+
+    async def update(_conversation_id, _org_id, patch_, **_kwargs):
+        store.update(patch_)
+
+    async def read(_conversation_id, _org_id, **_kwargs):
+        return dict(store)
+
+    connector_service._state.update_task_state = AsyncMock(side_effect=update)
+    connector_service._state.get_task_state = AsyncMock(side_effect=read)
+    plan = ConnectorActionPlan(
+        tool_name="slack_send_message", invoke_action="slack.post_message", integration="slack",
+        kind="write", label="Post to Slack #sales", args={"channel": "sales", "message": "Hello"},
+        requires_approval=True,
+    )
+    with patch.object(connector_service, "plan_action", return_value=plan), patch.object(
+        connector_service, "_evaluate_risk",
+        AsyncMock(return_value={"requires_approval": True, "approval_reason": "Write action"}),
+    ), patch.object(connector_service, "_verify_plan_executable", return_value=None), patch.object(
+        connector_service, "_user_can_approve_writes", return_value=True,
+    ):
+        result = await connector_service.process_turn(
+            org_id="org-1", user_id="user-1", conversation_id="conv-1",
+            message='Post "Hello" to #sales in Slack',
+            classification={"intent": "workflow_execution", "risk_level": "medium"},
+            task_state={}, connected_integrations=["slack"], client=MagicMock(),
+        )
+
+    stored = store["pending_task"]
+    assert stored["id"] and stored["expires_at"]
+    assert result["pending_task"]["id"] == stored["id"]
+    assert result["pending_task"]["expires_at"] == stored["expires_at"]
+
+
+def test_reply_identity_is_empty_when_the_stored_task_is_another_proposal():
+    from app.services.chat_connector_execution_service import _stored_proposal_identity
+
+    other = {"pending_task": {"type": "connector_action", "status": "executed", "id": "old"}}
+    assert _stored_proposal_identity(other, "awaiting_confirm") == {}
+    assert _stored_proposal_identity({"pending_task": {"type": "connector_orchestration",
+                                                       "status": "awaiting_confirm", "id": "x"}}, "awaiting_confirm") == {}
+    assert _stored_proposal_identity(None, "awaiting_confirm") == {}

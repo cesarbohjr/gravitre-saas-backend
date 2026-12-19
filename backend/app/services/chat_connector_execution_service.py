@@ -258,6 +258,23 @@ READ_ACTION_HINTS = frozenset(
 )
 
 
+def _stored_proposal_identity(task_state: Any, pending_status: str) -> dict[str, str]:
+    """``id`` and ``expires_at`` of the stored connector proposal, for the turn's reply.
+
+    Empty unless the stored pending task is this connector proposal (same type and
+    status), so a reply never names a proposal other than the one just staged.
+    """
+    stored = task_state.get("pending_task") if isinstance(task_state, dict) else None
+    if not isinstance(stored, dict) or stored.get("type") != "connector_action" or stored.get("status") != pending_status:
+        return {}
+    out: dict[str, str] = {}
+    for key in ("id", "expires_at"):
+        value = str(stored.get(key) or "").strip()
+        if value:
+            out[key] = value
+    return out
+
+
 def _conversation_owner(client: Any, org_id: str, conversation_id: str | None) -> str | None:
     """The member who owns ``conversation_id`` in ``org_id``, or None when it cannot be read."""
     if not conversation_id or not org_id:
@@ -1874,6 +1891,8 @@ class ChatConnectorExecutionService:
                 "type": "connector_action",
                 "status": pending_status,
                 "params": pending_params,
+                # C04 a1: the client names this proposal when it approves it.
+                **_stored_proposal_identity(refreshed, pending_status),
             },
             "approval_id": approval_id,
         }
