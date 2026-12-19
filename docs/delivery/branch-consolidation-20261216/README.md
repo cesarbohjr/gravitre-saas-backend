@@ -2406,3 +2406,26 @@ No Voice gate is PASS. M1 Voice NOT CERTIFIED.
 **a2 follow-up `5b006f13d`, reviews.** Nexus REVIEWED it with no defect; their entry is at `b4fef7abc` and it closes their residual. Integration REVIEWED it with no defect (reported to Core by message; recorded here). They found that it fails closed before the claim, has a single caller, and that no backend or web code branches on the old code. The new test fails on the parent: 107 passed in the targeted modules; 618 passed and 5 skipped in a wider selection, plus 3 Redis-only errors present in their base run. Their note: when the owner read fails for a write that already completed, the reply is now "try again" instead of the replay message. Before this change that case answered "unauthorized", so this is not a regression.
 
 C04 stays PARTIAL. M1 NOT CERTIFIED.
+
+#### Core review of Nexus CH-73 `6f14680eb`: approved agent writes and policy resolution without a workflow (2026-12-19, Claude Core)
+
+Reviewed on `d0326e57c`. Reviewer is not the author. Core reviews this because `workflows/policy.py` and `run_dispatch_authority` are Core's approval governance. The founder approval of the CH-73 fix is reported by Nexus; Core has not verified it.
+
+- **Verdict: REVIEWED, no defect. One LOW residual (P1).**
+- **`args_approved=True` in `react_engine`.** It is passed only after `run_allows_catalog_write_execution` and `block_invoke_by_approval_scope` have checked the same `args` against the sealed run scope. In `write_preflight` the flag skips only `_prefer_ledger_over_model`, which lets the conversation ledger override model-proposed values while a draft is built. It does not skip schema, connector or preflight checks. Correct: after approval, the approved arguments are what is sent.
+- **`resolve_policy` with an empty workflow id.** The workflow-specific lookup is skipped, so resolution goes to the org default (`workflow_id IS NULL`) and then the safe default. A workflow-specific policy still wins when an id is given. `current_required_approvals` still applies `required_approvals_for_definition(..., max(required, 1))`, so a dispatching run keeps a floor of one approval. Callers:
+  - `run_dispatch_authority` passes `run.get("workflow_id") or ""`, so empty for agent runs; this is the intended change.
+  - `event_triggered_runs`, `routers/workflows` (two sites), `routers/plays` and `operator_module/action_plans` pass the id of a workflow they have already loaded.
+- **P1 LOW.** The guard keys on "the id is empty", not on "this is an agent run". A workflow run whose `workflow_id` is missing (a data defect) used to fail resolution and be refused. It now resolves to the org default, which can be weaker than that workflow's own policy. It still needs at least one approval. Option for Nexus: in `run_dispatch_authority`, use the no-workflow path only for runs positively marked as agent task runs, and refuse otherwise.
+- **Tests (local):** `test_policy_without_workflow.py`, `test_agent_intelligence.py`, and every module that touches `resolve_policy`, dispatch authority or current required approvals: 350 passed. Knockout: restoring the unconditional workflow lookup fails 4 of 5 in `test_policy_without_workflow.py`. The re-enabled PostgreSQL case was not re-run here; the full-suite figure is Nexus's.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `d0326e57c` / `0c7d35af1`; this entry is the next commit |
+| track / milestone | Nexus (Core review) / M1 |
+| requirement_ids | CH-73 |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 350 local; knockout fails 4 / none / PostgreSQL case and hosted CI not re-run |
+| status_by_requirement | CH-73 REVIEWED (Core), P1 LOW open; not certified |
+| remaining_blockers | none from Core; P1 optional |
+| next_action / owner | Nexus: decide on P1 |
