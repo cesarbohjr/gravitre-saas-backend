@@ -3819,3 +3819,23 @@ Base: development `d1bb86b47`. The probe's owner is CesarJr; the founder approve
 - **Not run:** the live probe against production (no credentials here; NOT RUN). The scoring is unchanged for every case other than the two approve cases. The stage and observation_present fields of the pending-status audit are still not checked.
 
 M1 remains NOT CERTIFIED.
+
+### Nexus review — phase2 probe reads the refusal audit (`0041dd354`), 2026-12-19
+
+Verdict: **REVIEWED, matches the amended ruling.** This is probe logic only; the live probe was NOT RUN.
+
+- `judge_refusal` requires all of the following:
+  - the refusal action, scoped to the conversation;
+  - `invoke_action` and `integration` equal to the seed's;
+  - pending type and status as read equal to the seed's;
+  - availability facts consistent with `PHASE2_APPROVE_EXPECTED_AVAILABILITY`: `execution_available is False`, a boolean `availability_found` matching the expected code, and a matching `availability_error_code`, so `error_code` is not the discriminator;
+  - the pending task still `awaiting_confirm` with the same action after the turn.
+  A missing pending task fails the check rather than raising. A match is labelled `coverage: classical_refusal` with the outcome N/A.
+- If the refusal is missing, the case falls back to unified-turn judging and fails with `missing_shadow_audit` (pinned at `tests/scripts/test_phase2_phrase_bank_audit.py:327`).
+- `tests/scripts/test_phase2_phrase_bank_audit.py` under `-n 4`: 10 passed, including the signed replay that used to fail with ConnectError. My mutation dropping the `availability_error_code` check: 2 fail.
+- Still open, per Integration:
+  - the replay through `_approve` waits on the deterministic refusal tests requested for `bf2e424de`;
+  - the write-status `stage` and `observation_present` fields are unchecked;
+  - a hosted or live run needs the founder.
+
+M1 remains NOT CERTIFIED.
