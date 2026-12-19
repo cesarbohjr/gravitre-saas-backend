@@ -121,7 +121,7 @@ class TestActualRouter(IsolatedAsyncioTestCase):
         router = IntelligenceRouter.__new__(IntelligenceRouter)
         router.settings = object()
         router._understanding = SimpleNamespace(understand=AsyncMock(return_value={"domain": "sales"}))
-        classification = {"requires_action": action, "intent": "governed", "domain": "sales",
+        classification = {"requires_action": action, "intent": "governed", "domain": {"department_key": "sales", "routing_active": False},
                           "classification_confidence": 0.8}
         router._task_classifier = SimpleNamespace(classify=AsyncMock(return_value=classification))
         router._clarification = SimpleNamespace(should_clarify=AsyncMock(return_value={
