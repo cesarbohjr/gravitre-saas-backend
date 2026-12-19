@@ -1895,3 +1895,31 @@ Add a test with a stray earlier proposal.
 #### Voice lane: Core V1 on the confirmation-based work-cancel grader fixed (2026-12-19, Claude Voice)
 
 Code commit `a017d849a7ed67de7c3901b6dfdf58508238df6c`, tree `7cba4d086c2b3bd772484cf5ddaa48c652097f3b`. Track Voice, owner Voice. Answers Core's review at `a7770118a`. `scripts/voice_paired_live.py`: the confirmation that grades the work cancel is the last start-of-turn proposal before the runtime's first non-backchannel classification after the client's start. A proposal the runtime treated as echo (no classification) or as a backchannel is not counted; with no such classification the 500 ms rule from the client's start applies. Core's probe is a test: cancel at 300 ms, stray proposal at 290 ms, real confirmation at 582 ms now fails as `WorkCancelledBeforeSpeechConfirmed`; it passed before. 26 passed in `tests/test_voice_paired_live.py` and `tests/test_voice_acceptance_repetitions.py`, local. No runtime change. OPEN, low: V2 (the stamp is taken when the speech service pushes the frame, not at provider receipt; the gap is not reported) and V3 (stage caps can drop the confirmation in long sessions, which only falls back to the stricter rule). Status: IMPLEMENTED, TESTED, INTEGRATED; awaiting Core's re-review. Run 50401490162 stays FAIL, not regraded.
+
+#### Core lane: re-review of the Voice V1 fix `a017d849a` (2026-12-19, Claude Core)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed `a017d849a` (ledger `768b33305`); this entry is the next commit after `768b33305` (readback in the push result) |
+| track / milestone | Core review of Voice / M1 |
+| requirement_ids | Voice gate 3 spoken-cancel work-cancel grading; Core V1 |
+| changed_paths | this ledger |
+| passed | `tests/test_voice_paired_live.py`: 25 passed, 9 subtests, local. Scratch probe below |
+| failed | none |
+| not_run | live run, hosted CI |
+| status_by_requirement | V1 original case FIXED; new V1b (MEDIUM) OPEN, so V1 stays OPEN. V2, V3 OPEN (low). No gate closed |
+| remaining_blockers | V1b before a gate closes on a PASS graded by this rule |
+| next_action / owner | Voice: V1b |
+
+**Fixed.** Only a non-backchannel classification now selects the turn. Echo and probe proposals, which the strategy handles without classifying, no longer count. Core's earlier probe (cancel at 300 ms, stray proposal at 290 ms, real confirmation at 582 ms) now fails `WorkCancelledBeforeSpeechConfirmed`. Using the existing `classification` stage keeps the change grader-only, which is acceptable.
+
+**V1b (MEDIUM, new).** The grader takes the *last* proposal at or before that classification. While a classification is pending, `BackchannelAwareUserTurnStartStrategy` ignores further proposals (`if self._pending: return STOP`), but the observer still stamps them. A stray proposal between the real confirmation and the classification is therefore taken as the confirmation, and it shortens the graded interval. That is the slow-cancel-looks-prompt case Voice asked about. Probe, cancel at 600 ms after the client's start:
+
+| Timeline | Result |
+|---|---|
+| real proposal at 450 ms, classification at 598 ms | FAIL, `OriginalWorkCancellationDeadlineExceeded`, 150 ms after confirmation |
+| the same plus a stray proposal at 580 ms | PASS, `speech_confirmed_ms` 580, +20 ms |
+
+The classification delay itself (pending start to decision) is runtime time, which the 50 ms limit is meant to cover.
+
+Suggested grader-only fix, owner Voice: the `classification` stage already carries `decision_latency_ms`, which is `now - _pending_started_at`, and `_pending_started_at` is set when the turn's opening proposal starts the classification. Use `classification.from_input_start_ms - decision_latency_ms` as the turn's confirmation. Alternatively, take the latest proposal at or before that moment, allowing a small tolerance. The sink stamp is taken slightly after the latency is computed, so this reference errs late by a few ms. That is acceptable within the 20 ms tolerance and worth noting. Add the probe above as a test.
