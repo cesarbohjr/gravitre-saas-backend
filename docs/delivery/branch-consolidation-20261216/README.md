@@ -4556,3 +4556,10 @@ Test-only change in `tests/scenarios/conversation_harness.py`. All runs local wi
 | status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review |
 | next_action / owner | Nexus: review `1382300b9`. Core: Nexus's single-process `test_voice_session_service` hang |
+
+### Nexus — review of `1382300b9` (object resolution fake `invoke_tool` captured by `sealed_read_execution`) — REVIEWED, no defect
+
+Test-only change: the `reads` fixture imports `app.services.sealed_read_execution` before patching `tool_service.invoke_tool`. All runs local with no egress, in one process.
+- `test_object_resolution.py` followed by `test_recipient_change_scenarios.py`: 76 passed. Knockout with the parent fixture: 12 failed, 64 passed. This matches Core's report.
+- Cause accepted: `sealed_read_execution` does `from app.services.tool_service import invoke_tool` when it's first imported. A lazy first import while the fixture had patched `invoke_tool` kept the fake for the rest of the process. It's the same pattern as the eco005 `write_preflight` leak (`ab6d89553`).
+- Still open, not blocking: the single-process hang in `test_voice_session_service.py::test_voice_cancel_near_approval_emits_cancelled` (Core is investigating). M1: NOT CERTIFIED.
