@@ -114,6 +114,26 @@ def _serialize_execution_result(result: ExecutionResult) -> dict[str, Any]:
     return serialize_execution_result(result)
 
 
+_DATABASE_ERROR_CODE = re.compile(r"^(?:PGRST\d{3}|[0-9A-Z]{5})$")
+
+
+def _outcome_known(error: BaseException) -> bool:
+    """True when the error proves the database answered or was never reached.
+
+    Local pre-write refusals and PostgREST/PostgreSQL errors that carry a code
+    qualify. A gateway error without a code, a timeout or a dropped connection
+    does not: the insert may have committed.
+    """
+    from postgrest.exceptions import APIError
+
+    from app.services.conversation_write_guard import ConversationWriteBlockedError
+    from app.services.tool_types import ToolValidationError
+
+    if isinstance(error, APIError):
+        return bool(_DATABASE_ERROR_CODE.match(str(error.code or "")))
+    return isinstance(error, ValueError | ToolValidationError | ConversationWriteBlockedError)
+
+
 def _lease_expired(claimed_at: Any) -> bool:
     try:
         started = datetime.fromisoformat(str(claimed_at or "").replace("Z", "+00:00"))
@@ -877,7 +897,7 @@ class ConversationalExecutionService:
             if task_type == "create_assignment":
                 return await self._settle_raised_assignment(
                     client, org_id=org_id, user_id=user_id, conversation_id=conversation_id,
-                    clarified=pending.get("params") or clarified, claimed_at=claimed_at,
+                    clarified=pending.get("params") or clarified, claimed_at=claimed_at, error=exc,
                 )
             result = ExecutionResult(
                 success=False,
@@ -1037,9 +1057,14 @@ class ConversationalExecutionService:
 
     async def _settle_raised_assignment(
         self, client: Any, *, org_id: str, user_id: str, conversation_id: str,
-        clarified: dict[str, Any], claimed_at: datetime,
+        clarified: dict[str, Any], claimed_at: datetime, error: BaseException,
     ) -> ExecutionResult:
         """Release the claim of a raised assignment only when no job exists.
+
+        Only an error with a known outcome qualifies: raised locally before the
+        write, or a definite database answer. A timeout or transport error may
+        follow a commit that is not yet visible, so it stays uncertain without
+        a read.
 
         The failure may come before the job insert (missing RPC, write guard) or
         after it (read-back, audit). An independent read of this actor's jobs in
@@ -1050,7 +1075,7 @@ class ConversationalExecutionService:
         creating a duplicate.
         """
         existing: list[Any] | None = None
-        if conversation_id:
+        if conversation_id and _outcome_known(error):
             floor = claimed_at - timedelta(seconds=_EXECUTING_LEASE_SECONDS)
             try:
                 existing = list(

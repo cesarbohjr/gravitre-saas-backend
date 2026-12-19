@@ -10,13 +10,19 @@ create a duplicate.
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
+from postgrest.exceptions import APIError
 
 from app.services.conversational_execution_service import ConversationalExecutionService
 
 ORG, USER, CID = "org-1", "user-1", "conv-1"
 PARAMS = {"assignment_task": "Draft a two sentence welcome note for Alex."}
 SECRET = "PGRST202 internal detail"
+
+
+def _missing_rpc():
+    return APIError({"message": SECRET, "code": "PGRST202"})
 
 
 class _State:
@@ -94,7 +100,7 @@ def _service():
 @pytest.mark.asyncio
 async def test_failure_before_any_job_releases_the_claim_for_a_retry():
     svc, client = _service(), _client(rows=[])
-    result, _, finalize = await _approve(svc, client, RuntimeError(SECRET))
+    result, _, finalize = await _approve(svc, client, _missing_rpc())
     pending = svc._state.s["pending_task"]
     assert pending["status"] == "awaiting_confirm"
     assert pending["params"] == PARAMS
@@ -102,7 +108,7 @@ async def test_failure_before_any_job_releases_the_claim_for_a_retry():
     assert SECRET not in result.body and SECRET not in str(pending)
     assert [c.kwargs["status"] for c in finalize.call_args_list] == ["failed"]
     # The retry is a real attempt, not "already running".
-    retry, create_again, _ = await _approve(svc, client, RuntimeError(SECRET))
+    retry, create_again, _ = await _approve(svc, client, _missing_rpc())
     assert retry.error_code == "ASSIGNMENT_NOT_CREATED"
     create_again.assert_called_once()
 
@@ -110,12 +116,12 @@ async def test_failure_before_any_job_releases_the_claim_for_a_retry():
 @pytest.mark.asyncio
 async def test_failure_after_a_job_exists_keeps_the_claim_and_reports_uncertain():
     svc, client = _service(), _client(rows=[{"id": "job-1"}])
-    result, _, finalize = await _approve(svc, client, RuntimeError(SECRET))
+    result, _, finalize = await _approve(svc, client, _missing_rpc())
     assert svc._state.s["pending_task"]["status"] == "executing"
     assert result.error_code == "OUTCOME_UNCERTAIN" and not result.success
     assert SECRET not in result.body
     finalize.assert_not_called()
-    replay, create_again, _ = await _approve(svc, client, RuntimeError(SECRET))
+    replay, create_again, _ = await _approve(svc, client, _missing_rpc())
     assert replay.error_code == "WRITE_IN_FLIGHT"
     create_again.assert_not_called()
 
@@ -123,7 +129,7 @@ async def test_failure_after_a_job_exists_keeps_the_claim_and_reports_uncertain(
 @pytest.mark.asyncio
 async def test_unreadable_job_state_keeps_the_claim():
     svc, client = _service(), _client(read_fails=True)
-    result, _, finalize = await _approve(svc, client, RuntimeError(SECRET))
+    result, _, finalize = await _approve(svc, client, _missing_rpc())
     assert svc._state.s["pending_task"]["status"] == "executing"
     assert result.error_code == "OUTCOME_UNCERTAIN"
     finalize.assert_not_called()
@@ -132,7 +138,7 @@ async def test_unreadable_job_state_keeps_the_claim():
 @pytest.mark.asyncio
 async def test_existence_read_is_scoped_to_this_actor_and_conversation_with_a_skew_margin():
     svc, client = _service(), _client(rows=[])
-    await _approve(svc, client, RuntimeError(SECRET))
+    await _approve(svc, client, _missing_rpc())
     calls = dict(client.reads)
     assert ("org_id", ORG) in [args for name, args in client.reads if name == "eq"]
     assert ("created_by", USER) in [args for name, args in client.reads if name == "eq"]
@@ -141,3 +147,45 @@ async def test_existence_read_is_scoped_to_this_actor_and_conversation_with_a_sk
     floor = datetime.fromisoformat(calls["gte"][1])
     # One full lease before the claim: skew or an earlier job can only make it uncertain.
     assert (datetime.now(UTC) - floor).total_seconds() >= 600
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.ReadTimeout(SECRET),
+        httpx.RemoteProtocolError(SECRET),
+        TimeoutError(SECRET),
+        APIError({"message": SECRET}),  # gateway answer without a database code
+        RuntimeError(SECRET),
+    ],
+    ids=["read_timeout", "dropped", "timeout", "gateway", "unclassified"],
+)
+async def test_ambiguous_errors_keep_the_claim_without_trusting_an_empty_read(error):
+    # The insert may have committed and not be visible yet: an empty read proves nothing.
+    svc, client = _service(), _client(rows=[])
+    result, _, finalize = await _approve(svc, client, error)
+    assert svc._state.s["pending_task"]["status"] == "executing"
+    assert result.error_code == "OUTCOME_UNCERTAIN"
+    assert SECRET not in result.body
+    finalize.assert_not_called()
+    assert client.reads == []
+    replay, create_again, _ = await _approve(svc, client, error)
+    assert replay.error_code == "WRITE_IN_FLIGHT"
+    create_again.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("Assignment task is required"),
+        APIError({"message": SECRET, "code": "23514"}),
+    ],
+    ids=["local_refusal", "sqlstate"],
+)
+async def test_definite_errors_release_when_no_job_exists(error):
+    svc, client = _service(), _client(rows=[])
+    result, _, _ = await _approve(svc, client, error)
+    assert svc._state.s["pending_task"]["status"] == "awaiting_confirm"
+    assert result.error_code == "ASSIGNMENT_NOT_CREATED"
