@@ -10,11 +10,12 @@ No message text, recipient or arguments.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from app.services.conversational_execution_service import ExecutionResult
+from app.services.model_router import ModelRouter
 from tests.operators.test_agent_intelligence import intelligence  # noqa: F401
 from tests.services.test_shortcut_scoped_audits import _stream
 
@@ -61,10 +62,36 @@ async def _approve(intelligence, *, availability, state, query="aprove", convers
         "app.workflows.repository.create_step", return_value={"id": "step-1"}
     ), patch("app.workflows.repository.update_run"), patch(
         "app.workflows.repository.update_step"
-    ), patch("app.workflows.repository.merge_run_parameters"):
+    ), patch("app.workflows.repository.merge_run_parameters"), patch(
+        # "aprove" is the probe's misspelt approval; the keyword path misses it and
+        # the model classifier decides. Pin that decision so routing never depends
+        # on timing or load.
+        "app.services.pending_reply_classifier._model_pending_reply_intent",
+        new=AsyncMock(return_value="confirm"),
+    ), patch(
+        # The persona lookup reads conversation state through its own import,
+        # which _stream does not stub; keep it off the network.
+        "app.services.persona_service.get_persona_service",
+        return_value=MagicMock(
+            get_persona_for_request=AsyncMock(
+                return_value={"persona_key": "friendly_assistant", "system_prompt_modifier": ""}
+            )
+        ),
+    ):
         from contextlib import ExitStack
 
         with ExitStack() as stack:
+            # No model or provider call: every ModelRouter.complete raises, and the
+            # callers on this path (parameter extraction, reply composer) fall back.
+            # Without this the composer posts to the live provider with the dummy
+            # key, and policy/budget/cost checks hit the fake Supabase host.
+            stack.enter_context(
+                patch.object(
+                    ModelRouter,
+                    "complete",
+                    new=AsyncMock(side_effect=RuntimeError("no model call in this test")),
+                )
+            )
             for p in extra:
                 stack.enter_context(p)
             return await _stream(
