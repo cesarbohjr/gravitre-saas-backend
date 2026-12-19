@@ -11,6 +11,19 @@ from app.core.safe_dict import safe_normalize_stored_dict
 from app.intelligence_packs.shared.auth_mode import canonical_connector_vendor
 
 
+class ManagedOAuthAccessToken(str):
+    """Ephemeral managed Bearer credential, distinct from a native key or token.
+
+    Adapters use the type only to choose the reviewed managed route (Bearer
+    scheme, fixed vendor host); it is never stored, logged or returned.
+    """
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:  # never render the credential in a repr/traceback
+        return "ManagedOAuthAccessToken(<redacted>)"
+
+
 def _canonical_auth_vendor(value: str) -> str:
     # Retain legacy GA aliases also accepted by the native Google OAuth resolver.
     vendor = canonical_connector_vendor(value)

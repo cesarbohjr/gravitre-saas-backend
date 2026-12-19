@@ -45,9 +45,22 @@ def resolve_ahrefs_connector(
     if not conn:
         raise AhrefsAPIError("No active Ahrefs connector found", status_code=404)
     cid = str(conn["id"])
-    # The current adapter is native/BYO only; a managed marker cannot authorize old secrets.
+    # A managed marker routes only through the managed bridge, which re-reads the
+    # row scoped to this organization, environment and vendor. It can never
+    # authorize, or fall back to, an old BYO secret.
     if is_managed_connector(conn):
-        raise AhrefsAPIError(MANAGED_AUTH_UNAVAILABLE, status_code=401)
+        from app.connectors.managed_oauth import managed_oauth_tokens
+        try:
+            tokens = managed_oauth_tokens(
+                client, org_id, cid, settings,
+                environment_name=environment_name, expected_vendor="ahrefs",
+            )
+        except ValueError as exc:
+            raise AhrefsAPIError(MANAGED_AUTH_UNAVAILABLE, status_code=401) from exc
+        access = str((tokens or {}).get("access_token") or "").strip()
+        if not access:
+            raise AhrefsAPIError(MANAGED_AUTH_UNAVAILABLE, status_code=401)
+        return cid, access
     api_key = get_decrypted_secret(client, cid, "api_token", settings, org_id=org_id) or get_decrypted_secret(
         client, cid, "api_key", settings,
         org_id=org_id,

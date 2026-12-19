@@ -158,6 +158,28 @@ NANGO_FALLBACK_REGISTRY = {
     )
 }
 
+# CH-65 (founder-approved scope): opt-in managed OAuth for four existing native
+# connectors. They stay out of NANGO_CONNECTOR_REGISTRY, so the native picker
+# entry and every existing native account are unchanged; only a signed managed
+# authorization switches one account. HR and payments providers (BambooHR,
+# Greenhouse, PayPal) and Shopify are on hold and must not be registered here.
+NANGO_FALLBACK_REGISTRY.update({
+    spec.vendor: spec for spec in (
+        NangoConnectorSpec("ahrefs", "Ahrefs", "gravitre-ahrefs", "CRM / Marketing",
+                           "Optional managed authorization for reconnecting an account",
+                           provider_key="ahrefs", native_fallback=True),
+        NangoConnectorSpec("linear", "Linear", "gravitre-linear", "Operations / Workflow",
+                           "Optional managed authorization for reconnecting an account",
+                           provider_key="linear", native_fallback=True),
+        NangoConnectorSpec("gitlab", "GitLab", "gravitre-gitlab", "Storage / Dev / Infra",
+                           "Optional managed authorization for reconnecting a GitLab.com account",
+                           provider_key="gitlab", native_fallback=True),
+        NangoConnectorSpec("meta_marketing", "Meta Marketing", "gravitre-meta-marketing", "CRM / Marketing",
+                           "Optional managed authorization for reconnecting an account",
+                           provider_key="facebook", native_fallback=True),
+    )
+})
+
 
 def get_nango_connector_spec(vendor: str, *, integration_id: str | None = None) -> NangoConnectorSpec | None:
     """Resolve the vendor default, or validate an exact persisted integration identity.

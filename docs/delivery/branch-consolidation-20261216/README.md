@@ -1790,3 +1790,23 @@ Founder authorised one paid run of the existing acceptance workflow. [Run 504014
 **Finding 7 closed.** The engine now reports a review only when the council verified it *and* the stance vote's winner is `support`. The council path now counts only when the council chose the original answer (`final_recommendation == options[0]`, with the two options distinct), so a council vote for "revise" no longer produces "A second review was completed.". The router sets `consensus_used` and `high_stakes_debate` from `independent_review_available`, so both now follow endorsement. The new route cases `oppose` and `stance_revise` check `consensus_used`, the stored risk text and the explanation. The refine path (`ConversationalConsensusService.refine`) uses the same council result and gets the same gate.
 
 **Note 8 (LOW, not blocking).** The stance gate takes the plurality winner, and a tie goes to the higher summed confidence. Probe: support 0.9 vs oppose 0.6, one vote each, gives `support`; a three-way 1-1-1 split gives `support` when its confidence is highest. With the default weights (risk 1.1, compliance_reviewer 1.15, devils_advocate 0.9), two of five personas supporting (validator + risk, 2.1) can still win against a split of the other three. Because the council must also choose the original answer by majority, the exposure is limited to cases where the council endorses and the stances only partly do. Suggested tightening, owner Integration: require support weight above half of the total weight, and treat a tie as not endorsed.
+
+#### CH-65 managed OAuth: four connectors and the Sentry host list (2026-12-19, Claude Nexus)
+
+Founder approval 2026-12-19: Ahrefs, Linear, GitLab, Meta and the Sentry allow-list; BambooHR, Greenhouse, PayPal and Shopify stay held. Built on `6859ee9c8`.
+
+- `nango_registry.py`: the four vendors join `NANGO_FALLBACK_REGISTRY` (opt-in, `native_fallback=True`), not the primary registry.
+- `phase2_connector_tools.py`: a managed row is admitted only for a fallback OAuth2 vendor whose row carries its confirmed `managed_connection_id` and the exact `managed_integration_id`; Shopify, PayPal and Brevo managed markers are still refused before any executor. Managed GitLab tokens are sent only to GitLab.com, never to a stored self-hosted origin. Linear sends a managed token with the Bearer scheme; the native route is unchanged.
+- `managed_oauth.py`: `ManagedOAuthAccessToken`, a string type that marks a managed token and redacts itself in `repr`. `generic_oauth.py` returns it from the managed session.
+- `ahrefs_api.py`: a managed Ahrefs row uses the managed bridge (scoped to organization, environment and vendor) and never falls back to a stored key.
+- `managed_setup.py`: the catalogue lists native actions for the four vendors only.
+- `managed_oauth_inputs.json`: Sentry managed setup requires a hostname from `sentry.io`, `us.sentry.io`, `eu.sentry.io`, `de.sentry.io`.
+- Tests: new `test_ch65_managed_oauth_family.py` (32), additions to `test_managed_oauth_inputs.py` and `test_managed_connector_flow.py`.
+
+Not changed: the web reconnect list (`apps/web/lib/connectors.ts` `MANAGED_OAUTH_FALLBACK_VENDOR_KEYS`), so the managed route is API-only until that is decided; no credentials, provider configuration or live call.
+
+Results: full backend suite on `cffec9deb` with this change: 21,829 passed, 49 skipped, 6 failed, 94 errors. All 6 failures (`tests/test_audit_trail.py`, HTTP 500 "Audit retrieval incomplete") and 85 of the errors (PostgreSQL fixtures through `tests/audit_reader_pg_transport.py`, which runs `initdb` directly and is refused as root in this container) reproduce on `cffec9deb` without this change; the other 9 errors are Redis (container-only). On `6859ee9c8`: `tests/connectors` and the managed flow 955 passed; managed-related tests across the suite 551 passed.
+
+Found while running it: `tests/test_audit_trail.py` fails 6 of 12 on development since the audit pagination change (`565de8a2d`); recorded as CH-79.
+
+Status: CH-65 PARTIAL (four connectors and Sentry INTEGRATED, not certified; four held). M1 NOT CERTIFIED.

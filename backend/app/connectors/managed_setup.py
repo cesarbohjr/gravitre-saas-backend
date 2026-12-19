@@ -42,6 +42,10 @@ def integration_inventory(settings: Any, *, force_refresh: bool = False) -> list
 HOSTED_CREDENTIAL_ENTRY = frozenset({"freshservice"})
 
 
+# Opt-in fallback vendors whose native executors have a reviewed managed-token route.
+MANAGED_NATIVE_ACTION_VENDORS = frozenset({"ahrefs", "linear", "gitlab", "meta_marketing"})
+
+
 def provider_readiness(spec: Any, inventory: list[dict[str, Any]]) -> tuple[bool, str | None]:
     if not spec.provider:
         return False, "provider_not_supported"
@@ -77,6 +81,14 @@ def managed_setup_catalog(settings: Any) -> dict[str, Any]:
         except (httpx.HTTPError, ValueError):
             failure = "setup_check_unavailable"
     actions = set(MANAGED_SERVICE_DESK_TOOL_EXECUTORS) | set(MANAGED_SECURITY_TOOL_EXECUTORS) | set(MANAGED_BUSINESS_TOOL_EXECUTORS)
+    # Native executors that accept a managed token for an opt-in fallback vendor.
+    # Listed by reviewed vendor only, so no other phase-2 provider is advertised.
+    from app.connectors.phase2_connector_routes import PHASE2_ROUTES
+    from app.services.ahrefs_tools import AHREFS_TOOL_EXECUTORS
+    actions |= set(AHREFS_TOOL_EXECUTORS) | {
+        action for action in PHASE2_ROUTES
+        if action.split(".", 1)[0] in MANAGED_NATIVE_ACTION_VENDORS
+    }
     connectors = []
     for spec in (*NANGO_CONNECTOR_REGISTRY.values(), *NANGO_FALLBACK_REGISTRY.values()):
         available, reason = (False, failure) if failure else provider_readiness(spec, inventory)

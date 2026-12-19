@@ -328,3 +328,161 @@ async def test_reconnect_start_cannot_overwrite_concurrent_confirmation(flow, mo
     assert store[0]["config"]["managed_auth_pending"] is False
     assert store[0]["config"]["managed_auth_confirmed_attempt_id"] == "prior"
     session.assert_not_called()
+
+
+# --- CH-65: opt-in managed OAuth for Ahrefs, Linear, GitLab and Meta Marketing ---
+CH65_APPROVED = [("ahrefs", "gravitre-ahrefs"), ("linear", "gravitre-linear"),
+                 ("gitlab", "gravitre-gitlab"), ("meta_marketing", "gravitre-meta-marketing")]
+CH65_HELD = ["bamboohr", "greenhouse", "paypal", "shopify"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("vendor,integration", CH65_APPROVED)
+async def test_ch65_native_account_switches_only_on_current_signed_confirmation(flow, vendor, integration):
+    app, store, _, session = flow
+    store[0].update(vendor=vendor, type=vendor, config={"auth_type": "oauth", "instance_url": "https://keep.example"})
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        result = await client.post(f"/api/connectors/managed-auth/{vendor}/session",
+                                   json={"name": "desk", "connectorId": "c1"})
+        assert result.status_code == 200
+        attempt = result.json()["attemptId"]
+        assert result.json()["integrationId"] == integration
+        # The session is bound to the signed-in user, organization, connector and attempt.
+        bound = session.call_args.kwargs
+        assert (bound["end_user_id"], bound["organization_id"], bound["connector_id"]) == ("u1", "o1", "c1")
+        assert bound["integration_ids"] == [integration] and bound["attempt_id"] == attempt
+        assert bound["connection_id"] is None
+        # Starting a session never routes the native account through managed auth.
+        assert store[0]["config"].get("auth_provider") != "managed"
+        assert "managed_connection_id" not in store[0]["config"]
+        payload = {"type": "auth", "success": True, "operation": "creation", "connectionId": "managed-1",
+                   "providerConfigKey": integration,
+                   "tags": {"organization_id": "o1", "connector_id": "c1", "auth_attempt_id": attempt}}
+        before = deepcopy(store)
+
+        def variant(**tags):
+            return {**payload, "tags": {**payload["tags"], **tags}}
+
+        # State mismatch, another organization, another connector, another integration.
+        assert (await post_webhook(client, variant(auth_attempt_id="stale"))).status_code == 409
+        assert (await post_webhook(client, variant(auth_attempt_id=""))).status_code == 409
+        assert (await post_webhook(client, variant(organization_id="o2"))).status_code == 404
+        assert (await post_webhook(client, variant(connector_id="c2"))).status_code == 404
+        assert (await post_webhook(client, {**payload, "providerConfigKey": "gravitre-slack"})).status_code == 400
+        assert (await post_webhook(client, {**payload, "providerConfigKey": "front"})).status_code == 400
+        # An unsigned or wrongly signed delivery is refused.
+        raw = json.dumps(payload).encode()
+        unsigned = await client.post("/api/connectors/managed-auth/webhook/nango", content=raw)
+        forged = await client.post("/api/connectors/managed-auth/webhook/nango", content=raw,
+                                   headers={"X-Nango-Hmac-Sha256": hmac.new(b"wrong", raw, hashlib.sha256).hexdigest()})
+        assert unsigned.status_code == 401 and forged.status_code == 401
+        assert store == before
+
+        assert (await post_webhook(client, payload)).status_code == 200
+        config = store[0]["config"]
+        assert config["auth_provider"] == "managed" and config["managed_integration_id"] == integration
+        assert config["managed_connection_id"] == "managed-1"
+        assert config["instance_url"] == "https://keep.example"
+        status = (await client.get("/api/connectors/managed-auth/c1/status")).json()
+        assert status["connected"] and status["confirmedAttemptId"] == attempt
+        assert set(status) == {"connected", "status", "confirmedAttemptId"}  # no token or connection id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("vendor,integration", CH65_APPROVED)
+@pytest.mark.parametrize("field,value", [("org_id", "o2"), ("environment", "staging"), ("vendor", "okta")])
+async def test_ch65_session_cannot_cross_organization_environment_or_vendor(flow, vendor, integration, field, value):
+    app, store, _, session = flow
+    store[0].update(vendor=vendor, type=vendor, config={"auth_type": "oauth"})
+    store[0][field] = value
+    before = deepcopy(store)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        result = await client.post(f"/api/connectors/managed-auth/{vendor}/session",
+                                   json={"name": "desk", "connectorId": "c1"})
+    assert result.status_code in {400, 404}
+    assert store == before
+    session.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("vendor,integration", CH65_APPROVED)
+async def test_ch65_missing_credentials_present_as_not_configured_and_never_half_connect(
+        flow, monkeypatch, vendor, integration):
+    app, store, settings, session = flow
+    store[0].update(vendor=vendor, type=vendor, config={"auth_type": "oauth"})
+    before = deepcopy(store)
+    from app.connectors import managed_setup
+    full = managed_setup.integration_inventory()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        async def start():
+            return await client.post(f"/api/connectors/managed-auth/{vendor}/session",
+                                     json={"name": "desk", "connectorId": "c1"})
+
+        # Provider client credentials missing or incomplete in the managed-auth project.
+        for inventory in (
+            [r for r in full if r["key"] != integration],
+            [({**r, "missing_fields": ["oauth_client_secret"]} if r["key"] == integration else r) for r in full],
+            [({**r, "provider": "unrelated"} if r["key"] == integration else r) for r in full],
+        ):
+            monkeypatch.setattr(managed_setup, "integration_inventory", lambda *a, _i=inventory, **kw: _i)
+            assert (await start()).status_code == 503
+            catalog = (await client.get("/api/connectors/managed-auth/catalog")).json()
+            entry = next(r for r in catalog["connectors"] if r["vendor"] == vendor)
+            assert entry["available"] is False and entry["setupReason"]
+        # Platform credentials missing altogether.
+        monkeypatch.setattr(managed_setup, "integration_inventory", lambda *a, **kw: full)
+        for attribute in ("nango_secret_key", "nango_webhook_signing_key"):
+            original = getattr(settings, attribute)
+            setattr(settings, attribute, "")
+            response = await start()
+            assert response.status_code == 503
+            assert response.json()["detail"]["code"] == "MANAGED_AUTH_NOT_CONFIGURED"
+            catalog = (await client.get("/api/connectors/managed-auth/catalog")).json()
+            assert catalog["configured"] is False
+            entry = next(r for r in catalog["connectors"] if r["vendor"] == vendor)
+            assert (entry["available"], entry["setupReason"]) == (False, "platform_not_configured")
+            setattr(settings, attribute, original)
+    assert store == before
+    session.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("vendor", CH65_HELD)
+async def test_ch65_held_connectors_cannot_start_managed_authorization(flow, vendor):
+    app, store, _, session = flow
+    store[0].update(vendor=vendor, type=vendor, config={"auth_type": "api_key", "subdomain": "acme"})
+    before = deepcopy(store)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        for body in ({"name": "desk", "connectorId": "c1"}, {"name": "new"},
+                     {"name": "new", "connectionConfig": {"subdomain": "acme"}}):
+            result = await client.post(f"/api/connectors/managed-auth/{vendor}/session", json=body)
+            assert result.status_code == 400 and result.json()["detail"] == "Unsupported connector"
+        catalog = (await client.get("/api/connectors/managed-auth/catalog")).json()
+        assert vendor not in {r["vendor"] for r in catalog["connectors"]}
+        assert not any(a.startswith(vendor + ".") for r in catalog["connectors"] for a in r["actions"])
+        # A signed webhook cannot mark a held connector as managed either.
+        payload = {"type": "auth", "success": True, "operation": "creation", "connectionId": "n9",
+                   "providerConfigKey": f"gravitre-{vendor}",
+                   "tags": {"organization_id": "o1", "connector_id": "c1", "auth_attempt_id": "any"}}
+        assert (await post_webhook(client, payload)).status_code == 400
+    assert store == before
+    session.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_ch65_sentry_hostname_is_an_exact_allow_list_before_any_mutation(flow):
+    app, store, _, session = flow
+    before = deepcopy(store)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        for hostname in (None, "", "https://sentry.io", "http://sentry.io", "sentry.io.attacker.example",
+                         "evil-sentry.io", "attacker.sentry.io", "SENTRY.IO", "sentry.io:443", "127.0.0.1"):
+            body = {"name": "errors"} if hostname is None else {"name": "errors", "connectionConfig": {"hostname": hostname}}
+            result = await client.post("/api/connectors/managed-auth/sentry/session", json=body)
+            assert result.status_code == 400, hostname
+        assert store == before
+        session.assert_not_called()
+        result = await client.post("/api/connectors/managed-auth/sentry/session",
+                                   json={"name": "errors", "connectionConfig": {"hostname": "de.sentry.io"}})
+    assert result.status_code == 200
+    assert result.json()["connectionConfig"] == {"hostname": "de.sentry.io"}
+    assert store[-1]["config"]["managed_auth_pending_connection_config"] == {"hostname": "de.sentry.io"}

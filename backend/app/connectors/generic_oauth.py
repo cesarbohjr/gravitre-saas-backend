@@ -481,7 +481,7 @@ def _managed_generic_session(
     environment_name: str,
 ) -> tuple[str | None, str | None] | None:
     """None means native route only; a managed failure is not native authority."""
-    from app.connectors.managed_oauth import managed_oauth_row, managed_oauth_tokens
+    from app.connectors.managed_oauth import ManagedOAuthAccessToken, managed_oauth_row, managed_oauth_tokens
 
     try:
         # Discover the confirmed route independently of the requested environment.
@@ -496,7 +496,8 @@ def _managed_generic_session(
         if not tokens:
             return None, MANAGED_AUTH_UNAVAILABLE
         access = str(tokens.get("access_token") or "").strip()
-        return (access, None) if access else (None, MANAGED_AUTH_UNAVAILABLE)
+        # Typed so adapters can tell a managed Bearer token from a native credential.
+        return (ManagedOAuthAccessToken(access), None) if access else (None, MANAGED_AUTH_UNAVAILABLE)
     except ValueError:
         return None, MANAGED_AUTH_UNAVAILABLE
 

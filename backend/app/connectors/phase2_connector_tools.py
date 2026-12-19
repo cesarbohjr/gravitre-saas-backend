@@ -42,10 +42,34 @@ def _resolve_connector(ctx: ToolContext, params: dict[str, Any], connector_type:
         )
     if not conn:
         raise ToolConnectorNotConnectedError(f"No active {connector_type} connector")
-    # These phase-2 providers have no reviewed native managed-token bridge in development.
-    if is_managed_connector(conn):
+    if is_managed_connector(conn) and not _reviewed_managed_identity(connector_type, conn):
         raise ToolAuthExpiredError(MANAGED_AUTH_UNAVAILABLE)
     return conn
+
+
+def _reviewed_managed_identity(connector_type: str, conn: dict[str, Any]) -> bool:
+    """Admit a managed row only for a reviewed provider with a confirmed identity.
+
+    Reviewed means an opt-in OAuth2 entry in the managed fallback registry
+    (Linear, GitLab, Meta Marketing). Shopify, PayPal and Brevo have none, so a
+    managed marker on them is denied before any executor runs. The row must be
+    of this vendor and carry the confirmed connection for that exact
+    integration; the token bridge then re-checks organization, environment,
+    vendor and status before any credential is fetched.
+    """
+    from app.connectors.nango_registry import NANGO_FALLBACK_REGISTRY
+
+    spec = NANGO_FALLBACK_REGISTRY.get(connector_type)
+    if spec is None or not spec.native_fallback or spec.auth_mode != "OAUTH2":
+        return False
+    row_vendor = str(conn.get("vendor") or conn.get("type") or "").strip().lower()
+    if row_vendor != connector_type:
+        return False
+    cfg = safe_normalize_stored_dict(conn, key="config")
+    return bool(
+        str(cfg.get("managed_connection_id") or "").strip()
+        and cfg.get("managed_integration_id") == spec.integration_id
+    )
 
 
 def _oauth_token(
@@ -111,7 +135,11 @@ def _format_base_url(vendor: str, conn: dict[str, Any]) -> str:
 
 
 def _linear_graphql(token: str, query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
-    headers = {"Authorization": token, "Content-Type": "application/json"}
+    from app.connectors.managed_oauth import ManagedOAuthAccessToken
+
+    # Managed OAuth tokens use the Bearer scheme; the native route is unchanged.
+    authorization = f"Bearer {token}" if isinstance(token, ManagedOAuthAccessToken) else token
+    headers = {"Authorization": authorization, "Content-Type": "application/json"}
     body: dict[str, Any] = {"query": query}
     if variables:
         body["variables"] = variables
@@ -232,7 +260,14 @@ def _exec_gitlab(ctx: ToolContext, params: dict[str, Any], action: str) -> dict[
     cid = str(conn["id"])
     enforce_rate_limit(ctx.client, ctx.org_id, "gitlab", "gitlab", cid)
     token = _oauth_token(ctx, cid, "gitlab")
-    base = _format_base_url("gitlab", conn)
+    from app.connectors.managed_oauth import ManagedOAuthAccessToken
+
+    # The managed template authorizes GitLab.com only: a managed token is never
+    # sent to a configurable self-hosted origin stored on the connector.
+    base = (
+        PHASE2_BASE_URLS["gitlab"] if isinstance(token, ManagedOAuthAccessToken)
+        else _format_base_url("gitlab", conn)
+    )
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
 
     if action == "gitlab.projects.list":
