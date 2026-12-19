@@ -1820,3 +1820,11 @@ Code commit `48991afd1a32ae6838e4a8fe2cea5e515157e4a7`, tree `52cd1bd8c9299bcd27
 - **Live run 50401490162 under these rules: NOT REGRADED.** Its recorded timings would pass all six spoken-cancel trials (work cancelled 4.4 to 9.4 ms after confirmation; latest cancel 587.8 ms after the client's start; audio cutoff 251 to 419 ms). The limits were set after seeing that run, so this is not independent evidence. The run stays FAIL as graded. A fresh paid run is required for a grade and is NOT RUN (not authorised).
 - **Tests.** `tests/test_voice_paired_live.py` and `tests/test_voice_acceptance_repetitions.py`: 26 passed, local. Cases: pass at the live timings, fail beyond 50 ms after confirmation, fail beyond the backstop, fail when cancelled before confirmation, missing cancellation fails, fallback with no or stale confirmation, control-only keeps 500 ms, receiver cutoff unchanged.
 - **Status.** IMPLEMENTED, TESTED, INTEGRATED; Core review requested. Work-cancel item: OPEN until a fresh live run grades it. Next action, owner founder: authorise that run.
+
+#### CH-79: audit trail tests brought in line with the seek-paginated reader (2026-12-19, Claude Nexus)
+
+`backend/tests/test_audit_trail.py` failed 6 of 12 on development since `565de8a2d`. The router is right to refuse: the reader needs UUID ids and an empty page to establish completion. The test fixtures used `log-1` style ids and a mock that returned the same page forever. Test-only change: UUID ids, a `_paged` helper that serves one page then empty pages with `or_` on the same chain, and the same for `test_audit_fetch_rows_without_response_error_attr`. No application change.
+
+Results: `test_audit_trail.py` 12 passed; every audit test in the suite 360 passed, 4 skipped, 54 errors (all from `tests/audit_reader_pg_transport.py` running `initdb` as root, container-only; they reproduce without this change).
+
+Status: CH-79 INTEGRATED (test only). M1 NOT CERTIFIED.
