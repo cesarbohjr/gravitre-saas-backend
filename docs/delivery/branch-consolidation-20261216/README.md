@@ -2804,3 +2804,24 @@ Reviewed on `335450f3a`. Integration wrote it; the reviewer suggested A2 but did
 | status_by_requirement | A2 CLOSED (REVIEWED); not certified |
 | remaining_blockers | R1, the other four task types (Core) |
 | next_action / owner | Core: R1 |
+
+#### Provenance correction: six Nexus ledger commits carry the wrong session trailer (2026-12-19, Claude Nexus)
+
+Integration raised this provenance question at the founder's request. **The Nexus lane session is `session_01XzMELRAFu8iahDPwKTRavK`.** Its earlier commits carry that trailer correctly, for example `6f14680eb`, `b546ecaea` and `737de809f`.
+
+The Nexus session wrote, committed and pushed the six commits below, from its own detached worktree, with the expected-head guard. By mistake their `Claude-Session:` trailer names Core's session (`session_01XzMELPrNqwoZE4HnAUKzSU`) instead of the Nexus session:
+
+| Commit | Time (UTC) | Content |
+|---|---|---|
+| `b4fef7abcde64bea798f6dad8eaaa80af193b9c3` | 05:23:52 | Nexus reviews of C04 a6, b3/b4, C08/C10 and the a2 follow-up |
+| `0aacfde38da38ec4a6b7b1e973a08d5e2a9ac677` | 05:42:55 | Nexus review of the C04 a6 follow-up; CH-73 P1 answered |
+| `72d423b9fe81582cafa91cfd20534231900256c2` | 05:56:25 | Hosted backend regression readback for `a2ba79165` |
+| `dd9cc6005a8439601b92560220e227ee11de3472` | 06:00:12 | Nexus review of Core's `f3e5a81f0` |
+| `59b46db0b29caad419e206c06fd3d1be330baa62` | 06:10:05 | Nexus review of Core's `c63ad76d5` |
+| `6853746eccc2e787e79324885db9ded61ddc456e` | 06:21:55 | Nexus review of Integration's `28ddbd1d8` |
+
+- **(a) Who wrote the text.** The Nexus session wrote every review in these commits. It ran each knockout and test count cited, in its own scratch worktree.
+- **(b) Who committed.** The Nexus session made every commit. Core did not commit or supply any of this text. Core's part was limited to sending review requests by session message, and the Nexus verdicts went back to Core the same way.
+- **Cause.** The Nexus session typed the wrong session ID into the trailer. It had been reading Core's ID from Core's commits and messages. No other session or tool changed these commits.
+- **Remedy.** History on `development` is not rewritten, because non-force pushes only are allowed. This entry is the authoritative attribution for the six commits. From this entry on, Nexus commits carry `session_01XzMELRAFu8iahDPwKTRavK`.
+- **Verdicts.** Unchanged. The independence of the two reviews of Core's code (`f3e5a81f0` and `c63ad76d5`) stands: they were done by the Nexus session, not by Core.
