@@ -3081,3 +3081,39 @@ Readback of [run 50455489155](https://github.com/cesarbohjr/gravitre-saas-backen
 | status_by_requirement | backend regression gate NOT MET; M1 NOT CERTIFIED |
 | remaining_blockers | run 50456122665 result; provider sandbox decision; AUTO-3; Gate 4; R3 (owner) |
 | next_action / owner | wait for 50456122665 (hosted) |
+
+#### Core: review of Voice standing-battery diagnostics `bc43233b6` (2026-12-19, Claude Core)
+
+Reviewed `bc43233b6` (tree `27a35c7f6`) against its parent. Verdict: **REVIEWED, acceptable for a public Actions log**, with two non-blocking nits.
+
+- **Tests:** `tests/test_voice_standing_acceptance.py` 10 of 10 pass at `71bf2124f`. With the parent script the same file gives 3 failed, 7 passed. The failures are exactly the 3 new tests.
+- **What reaches the log:**
+  - The battery line has fixed keys only. `reported_verdict` is limited to `VERDICTS`, `diagnostic` is a fixed literal (`invalid_report`), and `diagnostic_categories` comes from a fixed word list.
+  - Case rows have three guards:
+    - the case id must be in `CASE_LABELS`, built from the battery sources;
+    - verdict fields must be bool or in `VERDICTS`, and timings must be `int` or `float` by exact type;
+    - failures must be in `SAFE_LABELS`.
+  - Rows are built from the output of `portable()`, so nothing comes from the raw report.
+- **Exception class and frames (Voice's question): acceptable.**
+  - Only the identifier captured before `:` is kept. The message is never kept. Core probed a log containing a token, an email address and reply text: none of them appeared.
+  - Frames carry line, function name (identifier-shaped, capped at 80 characters) and a file only when it matches `scripts/` or `backend/`. An absolute path outside the repo gives `file: null`.
+  - These are code facts already public in this repository, the same as `NATIVE_STARTUP_FAILURE`.
+- **Nit 1:** a relative frame path with `..`, such as `backend/../../x.py`, is not under the root once resolved. `relative_to` then fails and the raw name still matches `_REPO_FILE`. Python tracebacks rarely carry such paths. Suggest rejecting any `..` segment.
+- **Nit 2:**
+  - Interpreter frames under `backend/.venv/...` count as repo files. This is harmless: they are third-party paths.
+  - A battery that exits 124 by itself would read as `timed_out: true`.
+- **Regression note:**
+  - Run [50455489155](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50455489155) on `05ae5ed3a` failed only in the inventory self-test: `test_exact_union_passes_but_never_certifies_m1` gave 20 != 19. That is the stale count fixed in `939fa2122`; the test passes locally at `71bf2124f`.
+  - The other jobs did not fail.
+  - Run 50456122665 on `939fa2122` was still in progress at review time.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | this commit |
+| track / milestone | Voice (Core review) / M1 |
+| requirement_ids | standing-battery readability for Voice gates 2 and 3 |
+| changed_paths | this ledger |
+| passed / failed / not_run | 10 of 10 tests; 3 new tests fail on the parent; leak probe clean / none / hosted standing batteries (paid; needs founder approval) |
+| status_by_requirement | `bc43233b6`: REVIEWED (Core); M1 Voice: NOT CERTIFIED |
+| remaining_blockers | standing-battery failures of run 50452782470 stay undiagnosed until an authorized run or the artifact is read |
+| next_action / owner | Voice: optional `..` rejection (nit 1); founder: decide on another paid run; Core: push R3 after run 50456122665 completes |
