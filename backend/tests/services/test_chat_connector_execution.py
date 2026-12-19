@@ -1036,8 +1036,13 @@ async def test_eco005_missing_connected_account_does_not_consume_chat_approval(c
         integration="hubspot", kind="write", label="Create contact",
         args={"email": "qa@example.invalid"}, requires_approval=True,
     )
-    connector_service._registry.execute_invoke_action = AsyncMock()
+    # Import before patching: write_preflight binds is_f1_write_action by name on
+    # first import, so importing it under the patch would keep the mock for every
+    # later test in this worker.
+    import app.services.write_preflight  # noqa: F401
+
     with (
+        patch.object(connector_service._registry, "execute_invoke_action", AsyncMock()) as invoke,
         patch(
             "app.services.approval_action_binding.assert_plan_matches_binding",
         ),
@@ -1079,7 +1084,7 @@ async def test_eco005_missing_connected_account_does_not_consume_chat_approval(c
         )
     assert result.success is False
     claim.assert_not_awaited()
-    connector_service._registry.execute_invoke_action.assert_not_awaited()
+    invoke.assert_not_awaited()
     connector_service._state.update_task_state.assert_not_awaited()
     connector_service._state.update_task_state_from.assert_not_awaited()
 
