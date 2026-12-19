@@ -2855,3 +2855,33 @@ This closes R1 from the `f3e5a81f0` entry. Code `36794eec2`, plus test `033dd68c
 | status_by_requirement | R1 IMPLEMENTED, TESTED; not REVIEWED |
 | remaining_blockers | none |
 | next_action / owner | Nexus or Integration: review `36794eec2` and `033dd68cd` |
+
+#### Nexus review: R1, the other chat and voice task types settle with fixed text (`36794eec2`, test `033dd68cd`, 2026-12-19, Claude Nexus, at Core's request)
+
+Reviewed on `25f87fcb9`. The reviewer is not the author. Ledger only.
+
+**Verdict: REVIEWED, no defect. One low residual (R1-a); R3 is pre-existing and goes to Core or the owner.**
+
+- **Tests.** Every module that imports `conversational_execution_service`: 720 passed, 2 skipped, 11 subtests. Knockouts:
+  - Restoring the parent's service file fails all 17 tests in `test_task_failure_releases_claim.py`. Core reported 13; the other 4 also depend on the new names.
+  - Widening the coded-error release from `create_agent` to every task type fails 3. So the narrow release for agent creation only is pinned.
+- **Core's question 1, is `create_operator` one row? Yes, for this path.**
+  - With no `payload.id`, it skips the marketplace select and update, and does a single `operators` insert.
+  - `mirror_operator_to_legacy_agents` then writes to `agents`, but swallows every exception, so it cannot raise.
+  - The only raise after the insert is `RuntimeError("operators insert returned no row")`. That is not a known outcome, so the claim is held.
+- **R1-a (low).** `create_agent` releases on a `ValueError` with no existence read. A `json.JSONDecodeError`, which is a `ValueError`, raised while parsing a truncated success response would release the claim after the row has committed. A second "yes" would then create a second agent.
+  - The assignment path is safe in the same case because it reads before releasing.
+  - Option: for `create_agent`, release on `ValueError` only before `started`, or do an existence read as assignments do.
+- **Core's question 2, the requested-audit write fails before the main call.** Releasing is correct. Nothing was created; a retry writes one more `tool.invoke.requested` audit row, which is only audit noise. In `_execute_workflow`, the only code before `started` is the query and plan resolution plus that audit write.
+- **Core's question 3, R3 (pre-existing, unchanged).** After the lease expires, a "yes" re-runs a held workflow or agent task without checking whether it already ran. For `execute_workflow` and `run_agent_task`, that can run the work twice. The writes inside are still governed by their own approval and idempotency fences, but the run and the agent work are not. This is a separate item for Core or the owner, not part of this change.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `25f87fcb9`; this entry is the next commit |
+| track / milestone | Core (Nexus review) / M1 |
+| requirement_ids | R1, chat and voice task claim release for the other four task types |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 720 + 2 skipped / none / hosted CI; live Voice re-run |
+| status_by_requirement | R1 REVIEWED; not certified |
+| remaining_blockers | R1-a optional (Core); R3 (Core or owner) |
+| next_action / owner | Core |
