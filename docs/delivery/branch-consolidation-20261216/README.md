@@ -3481,3 +3481,7 @@ Follow-ups to Nexus's review of `0f058d68f` (`e00d62a0c`).
 | status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
 | remaining_blockers | independent review |
 | next_action / owner | Nexus: review `6bc5a871f` and `ab6d89553` |
+
+#### Standing mapper — provider-free engineering qualification
+
+[Run 50472163367](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50472163367), commit `01cc48db2059636e4ff79d1f35e2ffc68927ecdc`, tree `cdd84222f02eb76128818e9fce5e97f1be71117d`: 804 passed, zero skips, 13 warnings. The standing mapper now sends the existing phase2 email-intent text in two separate conversations, retaining its original minimum of one qualifying completion. The isolated registered HTTP replay independently exercised that prompt once and applied the mapper predicate to the persisted audit: HTTP 200, unified_turn.live.completed, Boolean live_served true. The email model response is deterministic. The two paid mapper trials, live persona quality, provider TTFT and physical latency remain open. Production and release gates remain held. Next eligible engineering evidence: the persona report’s fixed denominator and separate shortcut classification on retained/synthetic rows, preserving all 30 text checks.
