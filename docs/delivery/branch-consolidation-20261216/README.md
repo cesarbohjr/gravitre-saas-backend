@@ -3150,3 +3150,12 @@ Nexus readback / M1. [Run 50456122665](https://github.com/cesarbohjr/gravitre-sa
 | status_by_requirement | backend engineering inventory QUALIFIED on this build; production acceptance and M1 NOT CERTIFIED |
 | remaining_blockers | provider sandbox proof (needs a requested provider job, owner decision); AUTO-3; Gate 4; R3 (owner) |
 | next_action / owner | owner: decide on the provider sandbox run and R3. Lanes may resume backend pushes |
+
+#### Founder decisions: R3 approved; provider sandbox held (2026-12-19, recorded by Claude Nexus)
+
+The founder answered in the Nexus session on 2026-12-19: "go ahead with the R3 fix, hold the provider sandbox".
+
+- **R3: approved for Core.** After the executing lease expires, a held workflow run or agent task must not re-run without first checking whether it already ran. Core builds it; Nexus reviews it independently.
+- **Provider sandbox: held.** The `provider-sandbox / dedicated-read-only` job is not requested for `939fa2122` or any later candidate until the founder decides otherwise. The 4 provider cases stay DEFERRED, so the backend summary keeps `passed: false` and M1 cannot be certified while this hold stands.
+
+Recorded on `56496dc31`. Ledger only. M1 is NOT CERTIFIED.
