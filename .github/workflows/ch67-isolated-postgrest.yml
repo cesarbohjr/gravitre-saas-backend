@@ -1,0 +1,91 @@
+name: CH-67 isolated PostgREST qualification
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/ch67-isolated-postgrest.yml'
+      - 'backend/scripts/run_*_postgrest_gate.py'
+      - 'backend/tests/test_*_postgrest.py'
+      - 'scripts/tests/test_*_postgrest_gate.py'
+      - 'scripts/tests/fixtures/ch67-runtime-source-contract.json'
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: backend
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare pinned disposable binaries and test dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          pg=/usr/lib/postgresql/18/bin
+          if ! "$pg/postgres" --version 2>/dev/null | grep -Eq '^postgres \(PostgreSQL\) 18\.7( |$)'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y bison flex libicu-dev
+            build=$(mktemp -d)
+            (
+              cd "$build"
+              url=https://ftp.postgresql.org/pub/source/v18.7/postgresql-18.7.tar.bz2
+              curl -fsSLO --retry 3 "$url"
+              curl -fsSLO --retry 3 "$url.sha256"
+              sha256sum --check postgresql-18.7.tar.bz2.sha256
+              tar -xf postgresql-18.7.tar.bz2
+              cd postgresql-18.7
+              ./configure --prefix="$RUNNER_TEMP/pg18" --without-readline --without-zlib > ../configure.log
+              make -s -j"$(nproc)" && make -s install
+            )
+            pg="$RUNNER_TEMP/pg18/bin"
+          fi
+          "$pg/postgres" --version | grep -E '^postgres \(PostgreSQL\) 18\.7( |$)'
+          echo "GRAVITRE_PG_BIN=$pg" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/PostgREST/postgrest/releases/download/v16.6/postgrest-v16.6-linux-static-x86-64.tar.xz -o postgrest.tar.xz
+          echo '335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1  postgrest.tar.xz' | sha256sum --check
+          tar -xJf postgrest.tar.xz postgrest
+          test "$(./postgrest --version)" = 'PostgREST 16.6'
+          cd "$GITHUB_WORKSPACE/backend"
+          python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
+          python -m pip check
+      - name: Run script controls and three gates on isolated loopback
+        run: |
+          set -euo pipefail
+          mkdir -p qualification-evidence
+          git rev-parse HEAD^{tree} > qualification-evidence/tree.txt
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" PYTHONPATH=. APP_ENV=test \
+              GRAVITRE_PG_BIN="$4" GRAVITRE_POSTGREST_BIN="$5/postgrest" \
+              DEC008_EXPECTED_SHA="$6" DEC011_EXPECTED_SHA="$6" ECO013_EXPECTED_SHA="$6" \
+              bash -eu -o pipefail -s
+          ' -- "$USER" "$HOME" "$PATH" "$GRAVITRE_PG_BIN" "$RUNNER_TEMP" "$GITHUB_SHA" <<'ISOLATED'
+          python -m pytest -q ../scripts/tests/test_{dec008,dec011,eco013}_postgrest_gate.py --junitxml=qualification-evidence/controls.xml
+          python - <<'PY'
+          from xml.etree import ElementTree
+          cases = list(ElementTree.parse("qualification-evidence/controls.xml").iter("testcase"))
+          assert len(cases) == 25
+          assert all(c.find(tag) is None for c in cases for tag in ("failure","error","skipped"))
+          PY
+          for gate in dec008 dec011 eco013; do
+            python "scripts/run_${gate}_postgrest_gate.py"
+            cp "${gate}-postgrest-evidence.json" qualification-evidence/
+          done
+          ISOLATED
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ch67-postgrest-${{ github.sha }}
+          path: backend/qualification-evidence/
+          if-no-files-found: error
