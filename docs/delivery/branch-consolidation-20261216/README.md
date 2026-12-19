@@ -1745,3 +1745,8 @@ Development `5419f6c1a8e39dff7a053d50f2a410a8799649f2`, tree `12dfb48ebb82eb32a2
 **Paths checked.** The explicit confirm route already requires the caller to own the conversation. The queued-for-admin path runs the write as the original requester (`requested_by`), who owns the conversation, so admin approval still works. If `requested_by` were missing, the reviewer's ID would be used and now refused unless the reviewer owns the conversation; that fails closed. An admin edit of a queued chat write re-plans from a local copy and does not touch the stored actor.
 
 **Observation, not changed.** A turn with no pending task at all reaches `execute_plan` and skips the claim; the existing chat tests rely on this path. This is related to C04 a1 (a confirm that names no proposal) and stays open with it.
+
+
+## CH-72 finding 7 hosted qualification
+
+[Hosted job 155617038503](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50434892887/job/155617038503) succeeded on development `b3c7709b6fba9c3eb2f3719d66a63db620e9da7e`, tree `99d914e318253ea1186b4cd810ae8a1fc302c737`. The network-isolated full router passed all 13 named cases with zero skips, failures or errors and one warning. Council revision, stance revision and stance opposition each preserved the original answer with consensus unused and no completed-review claim. Endorsement retained the high-stakes debate mode, vote breakdown and full answer. Reviewer responses were synthetic. [JUnit and revision artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50434892887/artifacts/17287064779), digest `sha256:236e5afcb391ee17bff10392075098c5a1fef8e43bdc12c6358d48eb20fb557d`. No application correction was needed. Live-provider acceptance and M1 certification remain open.
