@@ -299,6 +299,9 @@ CASES: list[dict[str, Any]] = [
         "id": "status_check_pending",
         "seed": GMAIL_PENDING_SEED,
         "message": "Did you send it yet?",
+        # What the write-status audit must report for the seed: the semantic stage
+        # of a pending task awaiting confirmation, and no write observation yet.
+        "expected_status_evidence": {"stage": "AWAITING_APPROVAL", "observation_present": False},
         "must_not_match": [RAW_CATALOG_KEY],
         "shadow_outcome_any": [
             "clarifying_question",
@@ -632,6 +635,10 @@ def judge_case(
                 or meta.get("pending_task_status") != pending["status"]
                 or meta.get("pending_invoke_action") != pending["params"]["invoke_action"]):
             failures.append("pending_status_evidence_mismatch")
+        expected = case["expected_status_evidence"]
+        if (meta.get("stage") != expected["stage"]
+                or meta.get("observation_present") is not expected["observation_present"]):
+            failures.append("pending_status_stage_mismatch")
         if not assistant.strip():
             failures.append("empty_status_answer")
     elif shadow is not None:

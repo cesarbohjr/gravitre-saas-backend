@@ -3954,3 +3954,16 @@ The canonical terminal SQL transaction commits before the simulated loss of its 
 Synthetic JWTs, fixed workspace context, local SDK source and declared test recipe, deterministic analysis, approval-policy fixture, test graph journal acknowledgement, local audit/notification/learning sinks and an advanced measurement clock limit this evidence. Recovery is invoked directly. No claim of automatic scheduler pickup, deployed installation, real delivery or external SLA performance.
 
 Earlier pins remain distinct. [50512540012](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50512540012) passed both S1 arms, six S2 arms and comparison on 35902517. [50513344015](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50513344015) passed 82 + 7 + 1,791 and Front on `d1bb86b477c8ffbb157172d9982af401d231311f` / tree `4936405786eb6d71259cd56375f26a7f8994db83`, before the receipt correction. [CH-67](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50513343999) passed there. The corrected build's selected suite ran in an isolated network namespace with a cleared environment. Warnings included deprecations, a short CH-66 fixture JWT key and an unawaited OutcomeTracker coroutine in the wider suite. Owner edits after aec6671d through 09bbb42b were confined to the Phase 2 and refusal audit tests and this ledger.
+
+### Integration — phase2 probe checks stage and observation_present on the pending-status case, 2026-12-19
+
+Base: development `9bdb7300b`. This changes the founder-approved probe `scripts/verify-unified-turn-phase2-live.py` (owner CesarJr) and its tests.
+
+- `status_check_pending` now declares `expected_status_evidence: {stage: AWAITING_APPROVAL, observation_present: false}`. A `action_lifecycle.write_status.answered` audit fails with `pending_status_stage_mismatch` if either field differs, is missing, or (for `observation_present`) is not the boolean `false`.
+- The expectation is what the backend computes for the seed: the test asserts it equals `semantic_stage_from_state(GMAIL_PENDING_SEED)`. A change to how stages are computed therefore fails the test, so the probe can't drift silently.
+- **Coverage:** the signed chat replay runs `status_check_pending` through `/api/assistant/chat` and judges the persisted audit, so the real emitted evidence passes the new check.
+- **Knockouts:** removing the stage check, removing the observation check, or loosening `is` to `!=` each fails `test_phase2_pending_status_checks_observed_seed`.
+- **Runs (fixture, no egress):** this file plus `test_execution_refused_audit.py` and `test_shortcut_scoped_audits.py` under `-n 4`, 3 runs of 25 passed each. All four proxy variables were unset.
+- **Not run:** the live probe (NOT RUN, no production credentials).
+
+M1 remains NOT CERTIFIED.

@@ -285,6 +285,20 @@ def test_phase2_pending_status_checks_observed_seed():
     assert judge(case, turn, row)["shadow_outcome"] is None
     for key in ("pending_task_type", "pending_task_status", "pending_invoke_action"):
         assert not judge(case, turn, dict(row, metadata={**row["metadata"], key: "different"}))["ok"]
+    # Stage and observation: the probe's expectation is what the backend derives for
+    # the seed, and any other value, or a missing or non-bool one, fails.
+    from app.services.action_lifecycle import semantic_stage_from_state
+    expected = case["expected_status_evidence"]
+    assert expected["stage"] == semantic_stage_from_state(case["seed"])
+    assert {k: row["metadata"][k] for k in expected} == expected
+    for change in (dict(stage="EXECUTING"), dict(stage="COMPLETED"), dict(stage=None),
+                   dict(observation_present=True), dict(observation_present=0),
+                   dict(observation_present=None)):
+        verdict = judge(case, turn, dict(row, metadata={**row["metadata"], **change}))
+        assert verdict["failures"] == ["pending_status_stage_mismatch"], change
+    for key in expected:
+        trimmed = {k: v for k, v in row["metadata"].items() if k != key}
+        assert judge(case, turn, dict(row, metadata=trimmed))["failures"] == ["pending_status_stage_mismatch"]
     assert not judge(case, turn, dict(row, action="unified_turn.live.completed"))["ok"]
     assert not judge(case, turn, None)["ok"]
 
