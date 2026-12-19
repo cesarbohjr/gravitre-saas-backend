@@ -3643,3 +3643,22 @@ This is reviewed scorer logic only, not a battery result; that needs a hosted ru
 Code `b1e68aa86`, tree `6487c1bd3`. This answers Core's review at `5585f8220`. `_resolve` in `backchannel_turn_strategy.py` now reads `_pending_started_at` once, right after clearing `_pending` and before any await. It uses that value for both `decision_latency_ms` and `BackchannelDecision.pending_started_at`. A proposal handled during `_cancel_grace_task`, `_try_resume` or `trigger_user_turn_started` can therefore no longer move the opening time to a newer turn. The fallback is unchanged.
 
 New test `TestClassificationOpeningTime`: a newer proposal overwrites the start during the `trigger_user_turn_started` await, and the decision keeps its own opening time. It fails on `f5cc9f18d`. `tests/services/pipecat_voice`: 2,068 passed. Ruff findings are unchanged at 4. V2, V3 and the onset resume race were closed by Core at `5585f8220`. V4 now awaits Core's re-review. Nothing was dispatched.
+
+#### Core re-review — Voice `b1e68aa86` (V4 opening time), ledger `f1c68f953` (2026-12-19, Claude Core)
+
+**REVIEWED, no defect. V4 is closed.**
+
+- `_resolve` reads `_pending_started_at` once, right after `_pending = False` and before the first await (`_cancel_grace_task`). It uses that value for both `decision_latency_ms` and `BackchannelDecision.pending_started_at`. No other read of `_pending_started_at` remains inside `_resolve`, so a proposal handled during its awaits can't change the decision's opening time.
+- Tests: `test_backchannel_turn_strategy.py` and `test_classification_timing.py` give 14 passed. With `f5cc9f18d`'s strategy source, the new `TestClassificationOpeningTime` fails (1 failed), so it is the failing-first test for this defect.
+- My notes on `f5cc9f18d` (V2, V3, V4, onset resume race) are now all closed. None of this certifies the voice acceptance path, which still needs a live paired run. M1 is NOT CERTIFIED.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed `b1e68aa86` (ledger `f1c68f953`); this entry is the next commit |
+| track / milestone | Voice runtime review / M1 |
+| requirement_ids | Core review note V4 (re-review of `f5cc9f18d`) |
+| changed_paths | this ledger |
+| passed / failed / not_run | 14 tests; knockout fails on parent / none / live paired run |
+| status_by_requirement | V2, V3, V4 and onset race REVIEWED; M1 NOT CERTIFIED |
+| remaining_blockers | none from this review |
+| next_action / owner | Voice: next item; live paired run when approved |
