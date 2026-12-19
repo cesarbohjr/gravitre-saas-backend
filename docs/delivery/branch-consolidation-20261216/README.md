@@ -3186,3 +3186,39 @@ The owner confirmed in Core's session that Core should add the check Nexus recor
 | status_by_requirement | R3 IMPLEMENTED, TESTED; not REVIEWED |
 | remaining_blockers | none |
 | next_action / owner | Nexus or Integration: review `ccaf041c4` |
+
+#### Core: review of the Phase 2 phrase-bank audit `d586cb0b6`, plus pin test `f3f3eb5c4` (2026-12-19, Claude Core)
+
+CesarJr's `d586cb0b6` changes the conversation runtime, `backend/app/operators/agent_intelligence.py`, so Core reviewed it. Verdict: **REVIEWED, correct**. One test gap is now closed by Core, and one measurement change is recorded for Nexus.
+
+- **Correct:**
+  - The audit is written only for a completed `phrase_bank` shortcut with category `greeting` or `thanks`, and only when there is a conversation. It is scoped to that conversation.
+  - It is written after the composed reply.
+  - Metadata is the category and `outcome_kind` only; no message text.
+  - The probe accepts the action only for the two cases that name a `phrase_category`, and checks that the category matches. The email-intent case still requires a unified-turn audit.
+  - `shadow_latency_ms` aggregation already skips `None`.
+- **Gap (closed by Core):**
+  - `tests/scripts/test_phase2_phrase_bank_audit.py` covers the gateway classification and the probe judge only. Removing the emitter left every test green.
+  - `f3f3eb5c4` adds `test_phrase_bank_shortcut_writes_scoped_audit` to `tests/operators/test_agent_intelligence.py`. It drives `execute_task_streaming` through the shortcut and checks five cases:
+    - greeting and thanks each write exactly one audit, with org, actor, conversation scope and metadata `{category, outcome_kind}`;
+    - the message marker does not appear in the audit;
+    - `how_are_you`, a non-phrase-bank candidate, and a turn without a conversation write none.
+  - With the emitter removed, the greeting and thanks cases fail; the other 3 pass both ways.
+  - Since then, `56496dc31` replays a signed chat through the registered route into disposable audit storage. That covers the positive case end to end. The pin test still adds the negative cases and the check that no message text is stored.
+- **Measurement change (for Nexus):**
+  - `outcome_kind` is the fixed value `conversational_reply`, so `shadow_outcome_any` always passes for these two cases.
+  - For greeting and thanks, Phase 2 now judges only the assistant text (`must_not_match`, catalog leak). It no longer judges a unified-turn decision, because the gateway answers before the unified turn runs.
+  - That matches the earlier diagnosis ("affirmative scoped evidence for any shortcut"), but it is a narrower check than before. Not hosted-qualified.
+- **Note:** every production greeting or thanks in a conversation now writes one `audit_events` row.
+- **Tests (local, on `d586cb0b6` plus R3):** `test_agent_intelligence.py`, `test_phase2_phrase_bank_audit.py` and the three R3/R1 claim files: 113 passed. Lint: no new findings. The existing file was already not ruff-formatted, and that is unchanged.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | test `f3f3eb5c4`; this entry is the next commit |
+| track / milestone | Core review (runtime) / M1 |
+| requirement_ids | Voice standing battery phase2 (`greeting_no_catalog_leak`, `thanks_plain`) |
+| changed_paths | `backend/tests/operators/test_agent_intelligence.py`, this ledger |
+| passed / failed / not_run | 113 local; pin test fails without the emitter / none / hosted standing batteries (paid; founder approval) |
+| status_by_requirement | `d586cb0b6`: REVIEWED (Core); emitter: TESTED; phase2 battery: not hosted-qualified; M1 NOT CERTIFIED |
+| remaining_blockers | hosted standing run; persona, mapper and ttft failures not yet diagnosed |
+| next_action / owner | Nexus: accept or reject the narrower phase2 check for the two social cases; founder: decide on a paid standing run |
