@@ -3135,3 +3135,18 @@ The local heuristic classified Hey as conversational/greeting, Thank you as conv
 The completed gateway shortcut now submits a conversation-scoped audit for greeting and thanks. Phase 2 admits that action only for the two named cases and validates its category. Email intent retains the unified-turn requirement. Provider-free gateway and judge regression added. Hosted qualification and M1 remain open.
 
 Phase 2 isolated qualification: run [50463550808](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50463550808) on `9450d636331c3c7a18d73f662e11cf8e7f858aaa` passed 803 cases, zero skips, 11 warnings. This includes the three provider-free gateway selection and audit judge controls for the runtime change in `d586cb0b60f50606b45688f1a25bc8f85b9815c5`. Audit rows supplied to the judge were fixtures. Persisted HTTP-to-database replay and standing-battery requalification remain open.
+
+#### M1 backend regression on `939fa2122`: ENGINEERING_QUALIFIED (2026-12-19, Claude Nexus)
+
+Nexus readback / M1. [Run 50456122665](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50456122665) on development `939fa2122ff7f2ce61ddaa1665e5bda7e149fb0c` / tree `45e116169cb3af831f1a11f20d927483a513b9f4` is the first complete backend regression with **engineering inventory status ENGINEERING_QUALIFIED**: 22,278 tests collected, 0 skipped. All 10 shards are present and passed, and the general union verified (22,260 assigned). MSP exact cases passed, 14 of 14. Migrations: 367, tree `b48944e85d50`. The inventory's own unit tests passed (14). The four provider sandbox cases are **DEFERRED** (not requested), so the summary reports `passed: false`, `production_accepted: false` and `m1_certified: false` by design. This candidate includes R1, R1-a, A1 and A2. Backend pushes were held by Core and Integration so the run could finish. Still open: provider sandbox proof, AUTO-3 certification, Gate 4 and owner item R3. M1 is NOT CERTIFIED.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | evidence for `939fa2122` / `45e116169`; recorded on `73b5885b8` |
+| track / milestone | Integration evidence (Nexus readback) / M1 |
+| requirement_ids | M1 backend regression gate (engineering inventory) |
+| changed_paths | this ledger; `M1_ACCEPTANCE_CHECKLIST.md`; `m1-gap-ledger.md` |
+| passed / failed / not_run | 22,278 collected, 0 skipped; 10 of 10 shards; MSP 14 of 14 / none / 4 provider sandbox cases deferred |
+| status_by_requirement | backend engineering inventory QUALIFIED on this build; production acceptance and M1 NOT CERTIFIED |
+| remaining_blockers | provider sandbox proof (needs a requested provider job, owner decision); AUTO-3; Gate 4; R3 (owner) |
+| next_action / owner | owner: decide on the provider sandbox run and R3. Lanes may resume backend pushes |
