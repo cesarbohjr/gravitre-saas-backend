@@ -2675,3 +2675,54 @@ Reviewed on `e27a22595`. The reviewer is not the author. Ledger only.
 | status_by_requirement | A1 CLOSED (REVIEWED); not certified |
 | remaining_blockers | A2 optional (Core); R1 next (Core) |
 | next_action / owner | Core |
+
+#### Integration: disposable full-chain replay of native assignment approval with the RPC present, missing or partly applied (2026-12-19, Claude Integration)
+
+DIAGNOSTIC on a local disposable stack. No staging, production or acceptance database, live provider, credentials or spend. This answers Voice's replay request at `b2c916d51`, against real PostgreSQL and PostgREST rather than stubs.
+
+**Stack.** `scripts/ci/qualify-msp-first-client.sh` steps run by hand. The script itself only runs on GitHub-hosted runners. Steps:
+- Pinned Supabase CLI v2.121.0, sha256 checked.
+- The 46-file prefix, the billing prelude, and the five boundary preludes.
+- Ledger check: `PostgreSQL major=17 source=367 installed=367 missing=0 extra=0`.
+
+Migrations are identical from `b662f4e55` to `28ddbd1d8`. The code under test is `28ddbd1d8` (tree `5b4c0265545a62493dd2acfdc000c82452c99394`).
+
+**Method.** The script is `assignment_schema_arms_diagnostic.py` in this folder (sha256 `a2b1173cf55d6a0fbc9c743c86e42757af17c40878b21a81ccc7e912f38948fa`). It sits outside `backend/tests`, so CI never collects it. Every arm runs DDL.
+
+Each arm does the following:
+1. Changes the disposable schema with real DDL.
+2. Sends `NOTIFY pgrst, 'reload schema'`, then polls with a write-free probe until PostgREST reflects the change.
+3. Stages and approves through `process_turn`, with a new signed-up user and conversation each time.
+4. Restores the schema by running the real migration files `20261125040000` and `20261125050000`, or the saved function definition.
+5. Says "yes" again, then replays.
+
+| Arm | Schema state | Raised | First "yes" | After restore |
+|---|---|---|---|---|
+| rpc_dropped | `DROP FUNCTION create_assignment_tracking_job` | `PGRST202` | `ASSIGNMENT_NOT_CREATED`, pending `awaiting_confirm`, 0 jobs, 0 tracking runs | 1 job, `bound_run_id` = run id, audit present, `executed`; replay returns the same id |
+| acceptance_pre_apply | No RPC, no `bound_run_id` column, no binding trigger or index; projection present. This is the acceptance catalog Voice read before `9dbdf4219`. | `PGRST202` | same | same, after applying both migration files (the founder-approved step) |
+| rpc_without_binding | RPC present, `20261125040000` objects absent (partial apply) | `42703` | same | same |
+| projection_refused | `refresh_workflow_run_projection` returns false | `P0001` | same; 0 tracking runs, so the run insert rolled back | same; the definition is restored byte for byte |
+
+**Results.**
+- **At `28ddbd1d8`:** 4 of 4 arms passed. The two existing cases in `tests/integration/test_voice_assignment_registered.py` (registered, renamed RPC) also passed on the same stack: 6 passed. The reply body never contains the database code.
+- **Knockout on `96a6675fa`** (parent of Core's `f3e5a81f0`): 4 of 4 arms fail at the first "yes".
+- **What the old code did:** a probe on `96a6675fa` gave the same result in every arm. The pending task stayed `executing`, with 0 jobs and 0 tracking runs, and the reply contained the raw database code. This confirms, end to end on a real stack, the stuck-`executing` hypothesis from `b2c916d51` and Core's probe.
+- **Recovery:** once the two migrations are applied, the next "yes" creates exactly one bound job, and a further "yes" replays it.
+- **Schema after each arm:** RPC, `bound_run_id` column and binding trigger present.
+
+**Integration check of `28ddbd1d8`** (connection-loss codes keep the claim held, Nexus A2):
+- `tests/services/test_assignment_failure_releases_claim.py`: 18 passed.
+- All 22 test modules that reference `conversational_execution_service`: 703 passed, 2 skipped, 11 subtests, no failures.
+
+**Not covered.** The acceptance project itself. Integration has no access and did not query it. A live Voice rerun is still required, and was not run here.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code under test `28ddbd1d8` / `5b4c0265545a62493dd2acfdc000c82452c99394`; this entry is the next commit |
+| track / milestone | Integration (for Voice and Core) / M1 |
+| requirement_ids | Voice native approval arm; C04 a-series claim hygiene (A1, A2) |
+| changed_paths | `docs/delivery/branch-consolidation-20261216/assignment_schema_arms_diagnostic.py`, this ledger |
+| passed / failed / not_run | 4 arms + 2 registered + 18 + 703 (2 skipped) / none / live Voice rerun on the acceptance project; hosted CI for this docs-only commit |
+| status_by_requirement | claim release on a raised assignment VERIFIED on a disposable full-chain stack (DIAGNOSTIC); native arm not certified |
+| remaining_blockers | live Voice rerun (Voice, after the founder-approved apply in `9dbdf4219`) |
+| next_action / owner | Voice: rerun the native arm. Core: R1 (the other four task types) |
