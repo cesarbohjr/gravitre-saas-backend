@@ -65,6 +65,12 @@ _EVENT_TYPE_ALIASES: dict[str, str] = {
     "agent_task_completed": "task_completed",
 }
 
+_ACTIVITY_STATUS_BY_EVENT: dict[str, str] = {
+    "run_verification_inconclusive": "verification_inconclusive",
+    "run_flagged_for_review": "flagged_for_review",
+    "run_cancelled": "cancelled",
+}
+
 _AGENT_ACTIVITY_ENTITY_TYPES = frozenset(
     {"agent", "agent_job", "workflow_run", "operator"}
 )
@@ -177,6 +183,9 @@ def _record_connector_activity(
 
     if event_type in {"run_failed", "scheduled_run_failed"}:
         status = "failed"
+    elif event_type in _ACTIVITY_STATUS_BY_EVENT:
+        # A run that did not establish success is never shown as completed (C04 c3).
+        status = _ACTIVITY_STATUS_BY_EVENT[event_type]
     elif event_type in {"run_started", "approval_needed"}:
         status = "running" if event_type == "run_started" else "pending"
     else:

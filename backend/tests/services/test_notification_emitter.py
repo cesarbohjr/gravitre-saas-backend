@@ -108,3 +108,27 @@ def test_emit_notification_strips_non_uuid_vendor_entity_id():
     insert_call = client.table.return_value.insert.call_args[0][0]
     assert insert_call["entity_id"] is None
     assert insert_call["url"] == "/runs/22222222-2222-2222-2222-222222222222"
+
+
+# C04 c3: a run that did not establish success is never shown as completed in Activity.
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("event_type,expected", [
+    ("run_verification_inconclusive", "verification_inconclusive"),
+    ("run_flagged_for_review", "flagged_for_review"),
+    ("run_cancelled", "cancelled"),
+    ("run_failed", "failed"),
+    ("run_completed", "completed"),
+    ("task_completed", "completed"),
+])
+def test_activity_status_follows_the_run_outcome(event_type: str, expected: str) -> None:
+    from app.services.notification_emitter import _record_connector_activity
+
+    with patch("app.services.activity_feed_service.record_activity_event") as record:
+        _record_connector_activity(
+            MagicMock(), org_id="org-1", user_id="user-1", event_type=event_type,
+            title="Run", body="Run ended.", entity_ref={"entity_type": "workflow_run", "entity_id": "run-1"},
+            notification_id="notif-1",
+        )
+    assert record.call_args.kwargs["status"] == expected
