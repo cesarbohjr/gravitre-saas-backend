@@ -2825,3 +2825,33 @@ The Nexus session wrote, committed and pushed the six commits below, from its ow
 - **Cause.** The Nexus session typed the wrong session ID into the trailer. It had been reading Core's ID from Core's commits and messages. No other session or tool changed these commits.
 - **Remedy.** History on `development` is not rewritten, because non-force pushes only are allowed. This entry is the authoritative attribution for the six commits. From this entry on, Nexus commits carry `session_01XzMELRAFu8iahDPwKTRavK`.
 - **Verdicts.** Unchanged. The independence of the two reviews of Core's code (`f3e5a81f0` and `c63ad76d5`) stands: they were done by the Nexus session, not by Core.
+
+#### Core R1: raised agent, workflow and agent-task executions use fixed text and hold the claim unless nothing happened (2026-12-19, Claude Core)
+
+This closes R1 from the `f3e5a81f0` entry. Code `36794eec2`, plus test `033dd68cd`, in `backend/app/services/conversational_execution_service.py`. New test file: `backend/tests/services/test_task_failure_releases_claim.py`.
+
+- **Before:** `create_agent`, `create_workflow`, `execute_workflow` and `run_agent_task` stayed `executing` for the full 600 s lease after a raise, and the reply was the raw exception text.
+- **Now:** `execute_task` passes a progress marker to each method. The marker is `not_started` until the call that creates or starts the entity begins, `started` once it begins, and `returned` once it comes back. The calls are `create_operator`, `tool_create_workflow`, `tool_execute_workflow` and `tool_run_agent_task`. The new `_settle_raised_task` then decides:
+  - **Released**, with `EXECUTION_NOT_STARTED`: the pending task goes back to `awaiting_confirm`, the outcome is recorded as failed, and "yes" retries. This happens only when the main call never started (for example, the requested-audit write raised), or when the agent insert, a single row, raised an error for which `_outcome_known` is true.
+  - **Held**, with `OUTCOME_UNCERTAIN` and no failed outcome published: everything else. That covers workflow creation, a workflow run or an agent task once started (they make several writes or have side effects), and any failure after the entity call returned, even with a coded error.
+  - Replies use fixed per-type text (`_RAISED_TASK_COPY`) and never include the exception message. The release path now shares `_release_claim` with the assignment path.
+- **A2:** I wrote the same exclusion in parallel. `28ddbd1d8` (CesarJr) landed first and is a superset, since it also covers `40003`, so I dropped my code copy. `033dd68cd` pins those codes (08006, 40003, 57P01, PGRST001) on the agent-insert path, which now shares the classifier.
+- **Tests (local):**
+  - 17 new tests. All 13 R1 tests fail on the parent and pass with the change.
+  - Related suites (every test module that touches the conversational execution service or the four methods): 2,210 passed, 1 skipped, 1 failed. The failure is `tests/operators/test_typed_live_streaming.py::test_eco001_real_agent_streaming_live_handoff_reaches_governed_registry_once`, under `-n 8` load. It passes 3 of 3 in isolation both with the change and on the clean parent, so it is not caused by R1.
+  - After the A2 rebase: 493 passed on the focused set.
+  - Ruff introduces no new findings.
+- **Residuals:**
+  - R3: after the lease expires, a "yes" re-runs a held workflow or agent task without any existence read. This is the earlier behaviour, unchanged.
+  - R4: non-raised tool errors (`output["error"]`) still pass the tool's own message through. Those messages are written for users, so this is out of scope.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `36794eec2`, test `033dd68cd`; this entry is the next commit |
+| track / milestone | Core / M1 |
+| requirement_ids | R1 (from the `f3e5a81f0` entry); Nexus A2 pin |
+| changed_paths | `backend/app/services/conversational_execution_service.py`, `backend/tests/services/test_task_failure_releases_claim.py`, this ledger |
+| passed / failed / not_run | 2,210 + 17 / 1 unrelated load flake (passes in isolation) / hosted CI |
+| status_by_requirement | R1 IMPLEMENTED, TESTED; not REVIEWED |
+| remaining_blockers | none |
+| next_action / owner | Nexus or Integration: review `36794eec2` and `033dd68cd` |
