@@ -3234,3 +3234,12 @@ Verdict: **REVIEWED, no defect.** Founder approved R3; provider sandbox stays he
 - Residual, pre-existing (not R3): the execution claim is a plain update, not `compare_and_set_pending_status`, so two concurrent confirmations after lease expiry could both pass the no-marker check. Recorded for the code-health owner; no change made.
 
 M1 remains NOT CERTIFIED (provider sandbox held; AUTO-3 and Gate 4 pending independent certification).
+
+### Nexus review — phrase-bank audit pin test (`f3f3eb5c4`) and Phase 2 narrower check, 2026-12-19
+
+- `f3f3eb5c4`: **REVIEWED, no defect.** `tests/operators/test_agent_intelligence.py`: 54 passed. Emitter knockout (the `d586cb0b6` guard forced false): the 2 expected-audit cases fail, the 3 negatives pass. The test asserts conversation scope, category, and that the message text is not in the audit.
+- Phase 2 narrower check for greeting and thanks: **accepted only as a labelled, narrower proof, with conditions.** On the phrase-bank shortcut no unified-turn decision runs, so there is none to check; that part is honest. But the emitter writes the constant `outcome_kind: conversational_reply`, and the probe's `shadow_outcome_any` accepts that constant, so the outcome check is a tautology for these two cases. Conditions before the result counts:
+  1. The probe reports these two cases as proven by the shortcut-path audit (category match plus the assistant-text checks), and marks the outcome check not applicable rather than passed.
+  2. They do not count toward unified-turn decision coverage in the Phase 2 report.
+  3. The Phase 2 contract records this narrower proof for greeting and thanks.
+- Not a Nexus certification of Phase 2. The CesarJr test `tests/scripts/test_phase2_phrase_bank_audit.py::test_signed_chat_persists_phase2_audits` is still expected to fail (httpx ConnectError) until its owner finishes it.
