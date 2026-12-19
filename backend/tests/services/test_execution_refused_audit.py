@@ -80,6 +80,11 @@ async def _approve(intelligence, *, availability, state, query="aprove", convers
     ):
         from contextlib import ExitStack
 
+        from app.services.chat_turn_cancel_service import reset_local_stops_for_tests
+
+        # A stop left for org-1/conv-1 by an earlier test in this worker would end
+        # the turn as "cancelled" before routing (seen in full-suite runs).
+        reset_local_stops_for_tests()
         with ExitStack() as stack:
             # No model or provider call: every ModelRouter.complete raises, and the
             # callers on this path (parameter extraction, reply composer) fall back.
