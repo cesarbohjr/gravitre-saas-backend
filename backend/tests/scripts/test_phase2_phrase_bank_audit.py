@@ -28,3 +28,129 @@ async def test_gateway_and_scoped_probe(case_index, category):
     assert judge(case, turn, row)["ok"] == (category == "greeting")
     row["metadata"]["category"] = "thanks"
     assert judge(case, turn, row)["ok"] == (category == "thanks")
+
+class AuditQuery:
+    """SQLite transport for the audit writer and the probe's PostgREST operations."""
+    def __init__(self, path):
+        self.path = path
+        self.predicates = []
+        self.values = []
+        self.row = None
+
+    def insert(self, row):
+        self.row = row
+        return self
+
+    def select(self, fields):
+        assert fields == "action,created_at,metadata"
+        return self
+
+    def eq(self, key, value):
+        assert key in {"org_id", "resource_type", "resource_id"}
+        self.predicates.append(key + " = ?")
+        self.values.append(value)
+        return self
+
+    def gte(self, key, value):
+        assert key == "created_at"
+        self.predicates.append("julianday(created_at) >= julianday(?)")
+        self.values.append(value)
+        return self
+
+    def in_(self, key, values):
+        assert key == "action"
+        self.predicates.append("action in (" + ",".join("?" for _ in values) + ")")
+        self.values.extend(values)
+        return self
+
+    def order(self, key, desc):
+        assert key == "created_at" and desc
+        return self
+
+    def limit(self, count):
+        assert count == 1
+        return self
+
+    def execute(self):
+        import json
+        import sqlite3
+        from types import SimpleNamespace
+        with sqlite3.connect(self.path) as conn:
+            if self.row is not None:
+                row = dict(self.row, metadata=json.dumps(self.row["metadata"]))
+                conn.execute("insert into audit_events(org_id,actor_id,resource_id,resource_type,action,metadata) "
+                             "values (:org_id,:actor_id,:resource_id,:resource_type,:action,:metadata)", row)
+                return SimpleNamespace(data=[self.row])
+            rows = conn.execute("select action,created_at,metadata from audit_events where "
+                                + " and ".join(self.predicates) + " order by created_at desc limit 1", self.values)
+            return SimpleNamespace(data=[dict(action=a, created_at=t, metadata=json.loads(m)) for a,t,m in rows])
+
+
+@pytest.mark.asyncio
+async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkeypatch):
+    import asyncio
+    import sqlite3
+    import time
+    import uuid
+    import jwt
+    from unittest.mock import AsyncMock, MagicMock
+    from app.auth.dependencies import get_environment_context, get_org_context
+    from app.config import get_settings
+    from app.main import app
+    from app.routers import assistant
+    from app.services import unified_turn_reasoning_service as reasoning
+    from tests.routers.test_assistant import _settings, _mock_prepare_stream_guardrails
+    from tests.operators.test_typed_live_streaming import _make_intelligence
+
+    path = tmp_path / "audit.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute("create table audit_events(org_id text,actor_id text,resource_id text,resource_type text,"
+                     "action text, metadata text,created_at text default (strftime('%Y-%m-%dT%H:%M:%fZ','now')))")
+    actor, org = str(uuid.uuid4()), str(uuid.uuid4())
+    settings = _settings(unified_turn_live_enabled=True, supabase_url="http://127.0.0.1:1")
+    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: settings)
+    monkeypatch.setitem(app.dependency_overrides, get_org_context, lambda: org)
+    monkeypatch.setitem(app.dependency_overrides, get_environment_context, lambda: "synthetic")
+    now = int(time.time())
+    token = jwt.encode(dict(sub=actor, aud=settings.jwt_audience, iss=settings.jwt_issuer,
+                            iat=now, exp=now+300), settings.supabase_jwt_secret, algorithm="HS256")
+    db = MagicMock()
+    other = MagicMock()
+    other.execute.return_value.data = []
+    db.table.side_effect = lambda name: AuditQuery(path) if name == "audit_events" else other
+    monkeypatch.setattr(assistant, "get_supabase_client", lambda *a: db)
+    monkeypatch.setattr("app.workflows.repository.get_supabase_client", lambda *a: db)
+    monkeypatch.setattr(assistant, "get_agent_intelligence", lambda: intel)
+    intel = _make_intelligence()
+    monkeypatch.setattr(assistant, "_build_assistant_system_prompt", lambda *a, **kw: "Test assistant")
+    monkeypatch.setattr(assistant, "_persist_conversation_turn", lambda **kw: None)
+    monkeypatch.setattr(assistant, "load_conversation_summary", lambda *a, **kw: None)
+    monkeypatch.setattr(assistant, "load_interrupted_turn", lambda *a, **kw: None)
+    state = AsyncMock()
+    state.ensure_owned_conversation.side_effect = lambda **kw: kw["conversation_id"]
+    state.get_task_state.return_value = {}
+    monkeypatch.setattr(assistant, "get_conversation_state_service", lambda *a: state)
+    monkeypatch.setattr("app.services.conversation_state_service.get_conversation_state_service", lambda *a: state)
+    _mock_prepare_stream_guardrails(monkeypatch)
+    monkeypatch.setattr(reasoning, "run_unified_turn_shadow", AsyncMock(return_value=reasoning.UnifiedTurnShadowResult(
+        outcome_kind="clarifying_question", user_message="Which address should I use?")))
+    for case in probe["CASES"][:3]:
+        conv = str(uuid.uuid4())
+        body = dict(messages=[dict(role="user", content=case["message"])], conversation_id=conv,
+                    org_id=org, preferred_persona="default", tools=[], mode="fast")
+        assert (await async_client.post("/api/assistant/chat", json=body)).status_code == 401
+        started = probe["utcnow"]()
+        response = await async_client.post("/api/assistant/chat", json=body, headers={"Authorization": "Bearer " + token})
+        assert response.status_code == 200, response.text[:300]
+        parsed = probe["parse_sse"](response.text)
+        assert parsed["assistant"], response.text[-500:]
+        row = await asyncio.to_thread(probe["fetch_shadow_audit"], db, org_id=org, conversation_id=conv,
+                                      after_iso=started, phrase_category=case.get("phrase_category"))
+        assert row, case["id"]
+        verdict = probe["judge_case"](case, {"http": 200, "assistant": parsed["assistant"]}, row)
+        assert verdict["ok"], verdict["failures"]
+        if case.get("phrase_category"):
+            assert row["action"] == "intent_gateway.phrase_bank.completed"
+        with sqlite3.connect(path) as conn:
+            assert conn.execute("select actor_id from audit_events where org_id=? and resource_id=? and action=?",
+                                (org, conv, row["action"])).fetchall() == [(actor,)]
