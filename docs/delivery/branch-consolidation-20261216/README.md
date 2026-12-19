@@ -4465,3 +4465,18 @@ Ruling: patching test files one at a time is not enough. Removing the shared dum
 - The provider-sandbox job is skipped (held).
 
 **M1: NOT CERTIFIED.** Hosted inventory is `OPEN`. Shards 1, 6 and 9 are red.
+
+#### C4 fresh process checks (2026-12-19)
+
+**COMPLETION NOTICE — engineering inventory restored.** The three cases named in [50537610489](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50537610489) pass in their assigned shards and alone. Earlier AUTO-3c and S1/S2 evidence remains pinned to 4ed88524.
+
+| Handoff field | Evidence |
+|---|---|
+| track / milestone / owner | Integration, Core and Nexus / M1 / Integration |
+| requirement_ids | Strict provider guard C4(d), backend inventory, ECO-001 / DEC-001 Agent handoff, advisory and cancellation controls |
+| development_sha / tree_sha / passed / evidence_urls | [Inventory](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50542721205/job/155960535916) on `c98a8911e5fab86fa9dddf1799935b4d72b3e164` / `1b5f6a76de5c5365cc90100d048b278410221548` passed 22,382 general cases and 14 MSP cases, zero skips. Four provider cases remain deferred out of 22,400 collected. [Individual process step](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50543502989/job/155960660049) passed on `cca2c197512a33733b98f2c1b9ddd51ffedbc638` / `c4bd6f87818b537ca28547407bf66076a5cd3c5e`, read back on development. Each case ran alone in a scrubbed network namespace, with exactly one matching XML case, no skip/error/failure and an empty guard log required. |
+| changed_paths | Core removed shared dummy keys in `backend/tests/conftest.py` (5f84f850) and copied shared plan overrides in `backend/tests/services/test_objective_continuation.py` (300e85e0). Integration added the three single-case checks to `.github/workflows/m1-isolated-research-qualification.yml`. No runtime or threshold changes. |
+| failed | The original shard reports retain test names only. Nexus isolated six blocked fallback attempts each for `test_advisory_only_responses_never_auto_execute` and `test_eco001_real_agent_streaming_live_handoff_reaches_governed_registry_once`. The strict teardown failed on nonempty attempts. No advisory write or duplicate dispatch was established. `test_stream_emits_stopped_when_cancel_flag_set` did not reproduce alone. Its original assertion and cause remain unknown. |
+| status_by_requirement | ENGINEERING_QUALIFIED on c98a8911. The C4(d) individual checks passed. Advisory requires no action, the synthetic Agent handoff invokes once with scoped identity, and a stopped stream emits no agent content or agent call. |
+| not_run / remaining_blockers | No live provider or production qualification. Independent C4 review and full M1 certification remain open. |
+| next_action | Integration to verify the interrupted pending approval and durable inbox projection on the installed SLA Rescue path. |
