@@ -3006,3 +3006,37 @@ Queue: pushed while 50455489155 (`05ae5ed3a`) was in progress, with no run waiti
 #### Voice approval and replay on both native transports
 
 Hosted [paired-runtime-readiness job 155675176959](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50452782470/job/155675176959) passed on `59b46db0b29caad419e206c06fd3d1be330baa62`, tree `572cb6e0e46eda999c5b2882429575cf1ca934e9`. All three Pipecat and three LiveKit approval trials executed one assignment and recorded one audit each. Replaying approval added zero assignments or audits. All six cancellation controls had zero effects. Paired artifact 17296218393, SHA-256 `55fe8ef1d232e128655a2322b2a62c00ddef94baf6735b7be01023f166099f6a`. Physical evidence intake was skipped. Standing batteries are a separate job. Physical latency and M1 certification remain open.
+
+#### Voice: spoken-cancel timings and standing batteries in run 50452782470 (2026-12-19, Claude Voice)
+
+This adds to the native-write entry above for the same [run 50452782470](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50452782470) on `59b46db0b`, which used the onset hold. It is one founder-approved paid run against the acceptance database after migrations `20261125040000` and `20261125050000` were applied. It will not be re-dispatched.
+
+- **Paired runtime readiness: PASS.** The live `ACCEPTANCE_REPETITION` lines from 06:21 to 06:46 read voice PASS and native PASS for all three repetitions. The 06:16:12 block is the unit fixture and is not counted.
+- **Voice arm: 30 of 30 trials passed.**
+- **Spoken cancel (six trials, Pipecat and LiveKit × 3):**
+  - Work cancel came 3.8–13.3 ms after the provider's confirmation (limit 50 ms; 1000 ms backstop).
+  - Received reply audio stopped 39.0–330.2 ms from the client's start (limit 500 ms).
+  - In every trial the onset hold engaged before `ProposedUserStartedSpeaking`, and no early release happened (fix `513a138d4` plus `5d57c5f4c`).
+  - Timings only: [`spoken_cancel.summary.jsonl`](voice-lane-20261218/live-run-50452782470/spoken_cancel.summary.jsonl).
+- **Native arm: 12 of 12 trials passed.**
+  - Approve, six trials: one job and one audit each, `executed`, zero duplicates on replay.
+  - Cancel, six trials: zero effects; staged `awaiting_confirm` with no write.
+  - [`native.summary.jsonl`](voice-lane-20261218/live-run-50452782470/native.summary.jsonl) holds codes and counts only, no ids.
+  - This confirms the cause found earlier: the acceptance database lacked the RPC. See Integration's disposable-PG replay at `847161801`.
+- **Standing batteries: FAIL.** [Job 155685016683](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50452782470/job/155685016683) ran for the first time, because earlier runs skipped it after the paired job failed.
+  - pending, breakdown and injection: PASS.
+  - phase2 and persona: FAIL. Each stopped at exactly its 1200 s and 600 s limit in `scripts/voice_standing_acceptance.py`.
+  - mapper and ttft: FAIL. The reasons are only in the artifact, which this environment cannot download (blob host blocked).
+  - These are text-brain batteries, not Voice transport. Cause not determined.
+- **Workflow conclusion: failure,** because of standing batteries. Physical evidence intake was skipped.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | this commit |
+| track / milestone | Voice / M1 |
+| requirement_ids | Voice gates 2 and 3 paired repetitions; WebRTC cancellation gap |
+| changed_paths | `voice-lane-20261218/live-run-50452782470/*`, this ledger, `docs/delivery/m1-gap-ledger.md` |
+| passed / failed / not_run | paired readiness (voice 30/30, native 12/12) / standing batteries (phase2, persona, mapper, ttft) / physical intake, V0/V3/V7 physical, parity arms, blind ratings |
+| status_by_requirement | spoken cancel under the onset hold: TESTED live (one run); native approval/replay: TESTED live (one run); standing batteries: BLOCKED (cause undetermined); M1 Voice: NOT CERTIFIED |
+| remaining_blockers | standing-battery failures need the artifact read by someone with blob access; physical latency; parity; 50% large-model-call target (17.6%) |
+| next_action / owner | Founder or Core: download the standing-batteries artifact of run 50452782470 and read the phase2, persona, mapper and ttft rows; Voice: no re-dispatch |
