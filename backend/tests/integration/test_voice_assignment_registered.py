@@ -26,7 +26,7 @@ def test_voice_assignment_confirmation_persists_one_job_and_audit_on_replay(monk
     base = config["API_URL"]
     assert all(urlsplit(url).hostname == "127.0.0.1" for url in (base, config["DB_URL"]))
     for name, key in (("SUPABASE_URL", "API_URL"), ("SUPABASE_ANON_KEY", "ANON_KEY"),
-                      ("SUPABASE_SERVICE_ROLE_KEY", "SERVICE_ROLE_KEY")):
+                      ("SUPABASE_SERVICE_ROLE_KEY", "SERVICE_ROLE_KEY"), ("SUPABASE_JWT_SECRET", "JWT_SECRET")):
         monkeypatch.setenv(name, config[key])
     settings = Settings(supabase_url=base, supabase_service_role_key=config["SERVICE_ROLE_KEY"],
                         supabase_anon_key=config["ANON_KEY"])
