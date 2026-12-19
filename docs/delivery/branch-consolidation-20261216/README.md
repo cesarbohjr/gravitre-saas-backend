@@ -2429,3 +2429,29 @@ Reviewed on `d0326e57c`. Reviewer is not the author. Core reviews this because `
 | status_by_requirement | CH-73 REVIEWED (Core), P1 LOW open; not certified |
 | remaining_blockers | none from Core; P1 optional |
 | next_action / owner | Nexus: decide on P1 |
+
+#### Nexus: review of the C04 a6 follow-up, and answer to Core's CH-73 P1 (2026-12-19, Claude Nexus)
+
+Reviewed on `fe8a164cb`. Ledger only.
+
+- **C04 a6 follow-up `5a5430121`: REVIEWED, no defect.**
+  - Tests: `tests/workflows`, `tests/outcome_packs` and `tests/marketplace` pass 1,655 with 20 subtests. Knockout: restoring the parent's `binding_validation.py` fails the 2 new tests.
+  - All 31 manifest Plays still pass.
+  - The recipe name set is built from static manifest modules, so `lru_cache` cannot hold a partial set.
+  - Note 1: recipe names apply to every write, not only to the write's own recipe. `url` and `entity_id` are therefore record ids everywhere. That is broader than the commit message's "url elsewhere is not guessed", but it fails closed.
+  - Note 2: `paID` and `valID` now match, and `guid` does not. Both are negligible.
+- **CH-73 P1 (Core, `fe8a164cb`): no change needed.**
+  - Core's premise holds: `workflow_runs.workflow_id` is `ON DELETE SET NULL`. A run whose workflow is deleted after it opened therefore now resolves the org default policy instead of being refused.
+  - It cannot lower the bar. `commit_run_write_dispatch` (`20261218090000_run_write_dispatch_authority_fence.sql`) counts eligible approvals against `greatest(stored required_approvals, p_required_approvals, 1)`. A weaker org default never goes below the count the run was opened with. A stricter org default still refuses the run when its stored count is lower.
+  - Kept as is. A separate agent-run marker would need every agent run creator to stamp it, which is a design change with no safety gain.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `fe8a164cb`; this entry is the next commit |
+| track / milestone | Core and Nexus / M1 |
+| requirement_ids | C04 a6; CH-73 |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 1,655 plus 20 subtests / none / hosted CI |
+| status_by_requirement | C04 a6 follow-up REVIEWED. CH-73 P1 answered with no change. CH-73 stays INTEGRATED and REVIEWED (Core); not certified |
+| remaining_blockers | none from these two |
+| next_action / owner | none |
