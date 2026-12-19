@@ -110,6 +110,65 @@ Nexus recommends and records why; Core remains the sole authority for approval, 
 - **Voice:** Use the same goal, eligibility, approval and result state. Convey concise reasons and uncertainty; do not promise or initiate unapproved writes. Keep expensive research, evaluation and learner updates off the live voice turn.
 - **Integration:** Pin one development commit and tree, fixtures, effective settings and adapter versions. Prove Customer Success and Operations through the same signed-in route and shared runtime; use independently labeled synthetic data. Check eligible and advisory-only plans, approval/rejection, exact authorized action, restart/replay, independent outcome, one credited eligible result, a later saved plan with a documented reason, and tenant/connector isolation. Verify Front and Voice do not conflate recommendations, actions or results. Apply Marketing's spend and attribution negatives when its prerequisites are ready. Capture each invariant, retained receipt, artifact and independent review in existing records. Synthetic proof is not live customer performance; no deployment, live data access or production learning is authorized.
 
+
+##### Nexus internal capability availability map
+
+**Founder-approved engineering scope; availability is not yet certified.** Use the existing [117-entry coverage manifest](../../backend/app/ml/genome_coverage_manifest.json) as the implementation and evidence record. This map gives every internal ML model (26) and learning service (18) a defined Nexus role. It does not replace the manifest, change its audit statuses or claim the remaining architecture and orchestration entries are models. Reconcile those entries to the same capability IDs and their actual consumers, with evidence for duplicates, intentional skips and retirements. Use the seven existing router slots: contextual, sentiment, causal, temporal, relational, adaptive and predictive. Keep sentiment subject to existing customer-audience limits; never infer employee sentiment.
+
+**Availability contract.** Resolve a capability by existing registry ID with a versioned adapter on the canonical decision path. Check relevance, consent, data readiness, current verified artifact where applicable, tenant scope and budget; return typed evidence, version, status and fallback reason. A capability is available for an eligible request only after a real product-path test proves it is invoked when useful, skipped when not allowed, and changes the intended decision for the better or selects a safer fallback. Label deliberate gates, unsupported requests and missing infrastructure explicitly. Do not activate planned or disabled models, turn on production learning or route around Core approval and execution.
+
+| ML catalog ID | Nexus slot and engineering target |
+| --- | --- |
+| `intent_classifier` | Contextual — Route a labeled objective to the relevant capabilities; abstain or fall back to existing rules on weak confidence. |
+| `workflow_anomaly_detector` | Predictive — Flag abnormal observed workflow behavior; compare with a labeled baseline and do not turn advisory output into an alert by default. |
+| `workflow_duration_forecaster` | Predictive, temporal — Compare a forecast interval to the goal deadline using only information available before prediction; fall back to an explicit unknown. |
+| `workflow_success_predictor` | Predictive — Rank feasible workflow options on measured completion history; validate calibration on later runs, not the training sample. |
+| `retrieval_ranker` | Adaptive, contextual — Rerank authorized evidence; prove improvement against fixed ranking and a clean fallback after revocation. |
+| `query_clusterer` | Adaptive — Group related objectives to improve retrieval or select a strategy cohort; prove separation across tenants and a no-cluster fallback. |
+| `memory_promotion_scorer` | Adaptive — Score eligible outcome-backed memory for promotion; never persist prohibited source content or treat frequency as truth. |
+| `retrieval_memory_learner` | Adaptive — Improve evidence retrieval from consented relevance signals; compare against fixed retrieval and honor deletion and revocation. |
+| `revenue_forecaster` | Predictive, temporal — Estimate a dated range from authorized historical revenue; distinguish realized outcomes from projections and pipeline. |
+| `churn_risk_scorer` | Predictive — Prioritize eligible renewal cohorts; test against verified renewals or cancellations, not sent follow-ups. |
+| `cf_matrix_factorizer` | Adaptive — Compare eligible recommendations using permitted interaction data; use a rule-based cold-start path and do not pool private tenant data. |
+| `sla_breach_predictor` | Predictive, temporal — Estimate risk against the original SLA using pre-breach inputs; test alert precision and useful lead time. |
+| `deal_loss_scorer` | Predictive — Prioritize deals for review using pre-outcome CRM signals; score against verified dispositions, not activity volume. |
+| `capacity_forecaster` | Predictive, temporal — Compare demand and available capacity; validate against future actuals and expose uncertainty before suggesting reallocation. |
+| `causal_impact_analyzer` | Causal — Test measured intervention impact only with appropriate comparison design; otherwise label association or insufficient evidence. |
+| `graph_neural_network` | Relational — Evaluate ranking from an authorized entity graph against existing graph traversal; remain gated unless it improves results. |
+| `multimodal_router` | Contextual — Choose an allowed interpretation path for supported input types; preserve the same authorization and Voice latency limits. |
+| `active_learning` | Adaptive — Select useful consented cases for authorized human labeling; evaluation or training queues only, not autonomous policy changes. |
+| `meta_learning` | Adaptive — Test strategy transfer across approved settings against tenant-local baselines; distinguish this catalog adapter from the historical same-named service. |
+| `neuro_symbolic` | Contextual, causal — Combine typed constraints with recommendations; deterministic Core policy still wins and contradictions trigger abstention. |
+| `agentic_planning` | Contextual, temporal — Compare decompositions and dependencies for an objective through the current planner; do not introduce a second controller. |
+| `world_model` | Predictive — Compare hypothetical outcomes in offline simulation; simulated results are never observed evidence or learning credit. |
+| `domain_specific_llm` | Contextual — Select a domain reasoning adapter only when data and policy support it; compare with the shared default under matched budgets. |
+| `federated_learning` | Adaptive — Keep disabled; assess privacy, consent, isolation and measured benefit offline before any separate founder approval. |
+| `diffusion_model` | Contextual — Evaluate only for an eligible creative-output task with policy and rights checks; keep off the normal decision path. |
+| `self_supervised_embeddings` | Adaptive, contextual — Compare approved embedding candidates in offline retrieval with matched corpora and opt-out, deletion and rollback checks. |
+
+| Existing learning service ID | Nexus role |
+| --- | --- |
+| `outcome_learning_service` | Turn attributed, independently verified outcomes into eligible learning inputs once. |
+| `intelligence_evaluation_service` | Compare saved decisions against labeled cases, including negatives and null controls. |
+| `simulation_service` | Stress-test alternatives off-path without promoting hypothetical results to facts. |
+| `training_signal_service` | Collect authorized signals with consent, lineage and explicit promotion gates. |
+| `learning_signal_aggregator` | Join only compatible signals and remove duplicate credit before evaluation. |
+| `strategy_performance_ledger` | Supply scored strategy evidence to the existing ranker; test the learning-off control. |
+| `confidence_calibrator` | Validate stated confidence against actual outcomes; abstain when the calibration cohort is insufficient. |
+| `org_learning_profile_service` | Resolve organization-local permissions, preferences and versioned strategy context. |
+| `intelligence_outcome_coordinator` | Link original decision, approval, receipt and later outcome without another writer. |
+| `correlational_causal_context` | Provide qualified associations and explicitly withhold causal claims without design evidence. |
+| `source_reliability_resolver` | Rank authorized evidence by declared reliability, identity and freshness. |
+| `predictive_operations_engine` | Coordinate eligible forecasts through the existing predictive slot, keeping results advisory unless separately qualified. |
+| `research_monitor_scheduler` | Refresh authorized evidence on approved schedules, off the Voice turn path. |
+| `external_knowledge_service` | Retrieve permitted external context with provenance and no unapproved durable copies. |
+| `platform_intelligence_dedup` | Suppress repeated signals and proposals without silently losing genuine new evidence. |
+| `rl_policy_gate` | Enforce the existing policy gate on learned strategies; no learned policy can grant authority. |
+| `long_horizon_policy_service` | Evaluate multi-step strategies under deadlines, current Core scope and action budgets. |
+| `agent_memory_conflict_detection` | Flag conflicting evidence or memories and prevent a false confident conclusion. |
+
+**Integration order and lane responsibilities.** Preserve internal M1 blockers first. Reuse exact evidence for intent routing, retrieval ranking and consent revocation. Next, trace the existing duration forecaster into a signed-in deadline decision with a matched on/off case, missing-data fallback and a later verified duration; if the pre-run data is absent, record the precise dependency and keep the output advisory. Then advance success, anomaly, SLA and capacity, followed by the remaining trained entries in domain slices. Evaluate planned entries offline against a baseline before requesting promotion; federated learning stays disabled. Nexus owns adapters, influence evidence and fallback. Core owns consent, registry/version integrity, rights and all effects. Front and Voice use the existing plan and explain the same reason or unavailability without a new dashboard or synchronous learning. Integration pins one development build per batch, verifies selective invocation, source and artifact binding, tenant negatives, replay, consent/revocation and matched ablation, and updates the existing manifest and ledger. This adds no new M1 gate and does not authorize live providers or production changes.
+
 #### Canonical runtime path and continuous engineering code health
 
 Apply this discipline across Core, Voice, Nexus and Front through their existing owners. Trace representative startup and request paths, including dynamic registration, flags and fallback, before labeling code dead. Eliminate proven redundant controllers, duplicate retrieval and routing, obsolete imports, unnecessary initialization and synchronous work. Route callers directly to a single supported, readable path. Remove obsolete paths only after dependency and caller reconciliation, characterization/contract tests, parity and rollback evidence, and owner-reviewed disposition for historical capabilities. Keep intentional compatibility off the normal path with a named owner and sunset criteria. Reformat or refactor unreadable code where it helps maintainability, without claiming a runtime gain unless profiling shows one. Track baseline and paired after measurements of cold start, p50/p95/p99, CPU/memory, queries/model calls and quality/governance as applicable. Extend existing CI guards against retired imports, duplicate authority, missing adapter coverage, orphaned learning signals and accidental heavyweight initialization. Confirmed critical duplication or bypass blocks affected integrated acceptance. Cosmetic cleanup does not.
