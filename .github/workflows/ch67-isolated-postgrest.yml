@@ -4,6 +4,10 @@ on:
     branches: [development]
     paths:
       - '.github/workflows/ch67-isolated-postgrest.yml'
+      - 'backend/tests/db/test_goal_draft_signed_inventory_pg.py'
+      - 'backend/app/services/goal_service.py'
+      - 'backend/app/routers/goals.py'
+      - 'backend/app/routers/workflows.py'
       - 'backend/scripts/run_*_postgrest_gate.py'
       - 'backend/tests/test_*_postgrest.py'
       - 'scripts/tests/test_*_postgrest_gate.py'
@@ -82,6 +86,14 @@ jobs:
             python "scripts/run_${gate}_postgrest_gate.py"
             cp "${gate}-postgrest-evidence.json" qualification-evidence/
           done
+          python -m pytest -q tests/db/test_goal_draft_signed_inventory_pg.py --junitxml=qualification-evidence/ch70.xml
+          python - <<'PY'
+          from xml.etree import ElementTree
+          cases = list(ElementTree.parse("qualification-evidence/ch70.xml").iter("testcase"))
+          assert len(cases) == 6 and len({case.get("name") for case in cases}) == 6
+          assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
+          print("CH-70: six signed Goal draft journeys passed with zero skips")
+          PY
           ISOLATED
       - uses: actions/upload-artifact@v4
         if: always()
