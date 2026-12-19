@@ -1020,6 +1020,12 @@ def _member_selection(step_def: dict[str, Any], output: Any, step_outputs: dict[
     for field, read_step in members.items():
         if field in selection and str(selection[field]) not in _listed_record_ids((step_outputs or {}).get(read_step)):
             selection.pop(field)
+    from app.workflows.binding_validation import is_record_id_field
+
+    # C04 a6: a record id no read vouches for is never selected (definitions saved before the
+    # save-time check may still carry one); the write's unresolved-input refusal stops the run.
+    for field in [f for f in selection if is_record_id_field(f) and f not in members]:
+        selection.pop(field)
     return selection
 
 

@@ -5,6 +5,7 @@ Broken or ambiguous bindings fail with named error codes — never silently.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -418,6 +419,18 @@ def missing_external_tool_inputs(
     return sorted(missing)
 
 
+_RECORD_ID_FIELD = re.compile(r"(?:(?i:^ids?)|_(?i:ids?)|[a-z0-9]Ids?)$")
+
+
+def is_record_id_field(name: Any) -> bool:
+    """Whether a selected field names a record (``id``, ``deal_id``, ``contact_ids``, ``dealId``).
+
+    An analysis that selects such a field chooses which record a later write targets, so the
+    field must be bound to a read of this run (``select_members``); see C04 a6.
+    """
+    return isinstance(name, str) and bool(_RECORD_ID_FIELD.search(name.strip()))
+
+
 def validate_bindings(
     definition: dict[str, Any],
     *,
@@ -514,6 +527,22 @@ def validate_bindings(
         # later read would select nothing at run time, so it is refused at save and install.
         metadata = step.get("metadata") if isinstance(step.get("metadata"), dict) else {}
         members = metadata.get("select_members")
+        # C04 a6: a selected record-id field with no member read would let the analysis name any
+        # record for a later write. It must be bound to a read, or the definition is refused.
+        bound = {str(k) for k, v in members.items() if str(v or "").strip()} if isinstance(members, dict) else set()
+        for selected_field in metadata.get("select") or []:
+            if is_record_id_field(selected_field) and str(selected_field) not in bound:
+                errors.append(
+                    BindingError(
+                        code="binding.select_id_unbound",
+                        message=(
+                            f"step {step_id!r} selects record id {selected_field!r} without select_members; "
+                            "bind it to a read of this run"
+                        ),
+                        step_id=step_id,
+                        param=str(selected_field),
+                    )
+                )
         if isinstance(members, dict):
             for selected_field, read_step in members.items():
                 read_id = str(read_step or "").strip()
