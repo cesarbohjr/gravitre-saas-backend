@@ -21,7 +21,10 @@ The words still decide what happens next:
   - when the first words already read as a backchannel the hold ends there
     (the classification itself stays open);
   - when the detector hears the sound end and no turn has started since the
-    hold (noise, a cough Flux never reports), the frames are released;
+    hold (noise, a cough Flux never reports), the frames are released, but
+    never before the hold is ``WORDLESS_RELEASE_MIN_HOLD_S`` old, and not if
+    the caller starts speaking again in the meantime (a pause between words
+    is not the end of a sound Flux will never report);
   - if nothing is decided within ``ONSET_HOLD_MAX_S``, they are released anyway.
 
 Held frames were never sent, so heard-text accounting needs no change. The
@@ -68,6 +71,14 @@ HELD_WRITE_WAIT_MARGIN_S = 0.5
 # reacting sooner is worth an occasional release.
 ONSET_START_SECS = 0.15
 ONSET_CONFIDENCE = 0.7
+# A quiet stretch with no turn yet releases the hold only once the hold is this
+# old. Live run 50439488845 (WebRTC spoken cancel, repetition 1): the detector
+# heard 0.3 s of quiet inside the caller's speech and released 375 ms into the
+# hold; Flux proposed the turn 66 ms later, so the reply played again and the
+# audio cutoff missed its 500 ms limit. In that run Flux's start of turn came
+# 131-441 ms after the hold began. A sound Flux never reports now pauses the
+# reply for at least this long, still well inside ``ONSET_HOLD_MAX_S``.
+WORDLESS_RELEASE_MIN_HOLD_S = 0.7
 
 
 def onset_hold_enabled(settings: Any) -> bool:
@@ -106,6 +117,8 @@ class OnsetHoldGate(FrameProcessor):
         self._held: list[tuple[Frame, FrameDirection]] = []
         self._held_at: float | None = None
         self._timeout: asyncio.TimerHandle | None = None
+        # A quiet release waiting for the hold to reach its minimum age.
+        self._wordless: asyncio.TimerHandle | None = None
         # A turn (Flux start of turn) began since the hold started.
         self._turn_started = False
         # Set while not holding; transport writes wait on it.
@@ -153,10 +166,16 @@ class OnsetHoldGate(FrameProcessor):
         logger.info("voice_onset_hold_started")
         return True
 
+    def _cancel_wordless(self) -> None:
+        if self._wordless is not None:
+            self._wordless.cancel()
+            self._wordless = None
+
     def _stop(self) -> float | None:
         if self._timeout is not None:
             self._timeout.cancel()
             self._timeout = None
+        self._cancel_wordless()
         started, self._held_at = self._held_at, None
         self._open.set()
         return None if started is None else round((self._clock() - started) * 1000, 1)
@@ -206,9 +225,35 @@ class OnsetHoldGate(FrameProcessor):
             await self.push_frame(frame, direction)
 
     async def release_if_wordless(self) -> None:
-        """The detector heard the sound end. With no turn started, it was not speech."""
+        """The detector heard the sound end. With no turn started, it was not speech.
+
+        A young hold is not released at once: the quiet may be a pause between
+        words that Flux has not reported yet. The release is deferred until the
+        hold is ``WORDLESS_RELEASE_MIN_HOLD_S`` old and is dropped if the caller
+        speaks again (``speech_resumed``) or a turn starts before then.
+        """
+        held_at = self._held_at
+        if held_at is None or self._turn_started:
+            return
+        self._cancel_wordless()
+        wait = WORDLESS_RELEASE_MIN_HOLD_S - (self._clock() - held_at)
+        if wait <= 0:
+            await self.release("no_speech")
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._wordless = loop.call_later(wait, lambda: loop.create_task(self._deferred_wordless_release()))
+
+    async def _deferred_wordless_release(self) -> None:
+        self._wordless = None
         if self.holding and not self._turn_started:
             await self.release("no_speech")
+
+    def speech_resumed(self) -> None:
+        """The detector heard speech start again: a pending quiet release is void."""
+        self._cancel_wordless()
 
     def _drop(self) -> None:
         self._dropped += 1
@@ -223,6 +268,7 @@ class OnsetHoldGate(FrameProcessor):
         if isinstance(frame, (ProposedUserStartedSpeakingFrame, UserStartedSpeakingFrame)) and self.holding:
             # Words are on their way; the strategy decides, not the detector.
             self._turn_started = True
+            self._cancel_wordless()
         if isinstance(frame, InterruptionFrame) and self.holding:
             # A real interruption: what was held is cut with the rest.
             self._drop()
@@ -248,6 +294,7 @@ class SpeechOnsetDetector(FrameProcessor):
         reply_playing: Callable[[], bool],
         on_onset: Callable[[], Awaitable[None]],
         on_quiet: Callable[[], Awaitable[None]] | None = None,
+        on_speech: Callable[[], None] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -255,6 +302,8 @@ class SpeechOnsetDetector(FrameProcessor):
         self._reply_playing = reply_playing
         self._on_onset = on_onset
         self._on_quiet = on_quiet
+        # Every speech start, whether or not a reply is playing.
+        self._on_speech = on_speech
         self._speaking = False
         self._disabled = analyzer is None
 
@@ -279,6 +328,8 @@ class SpeechOnsetDetector(FrameProcessor):
         started = speaking and not self._speaking
         stopped = self._speaking and not speaking
         self._speaking = speaking
+        if started and self._on_speech is not None:
+            self._on_speech()
         if started and self._reply_playing():
             await self._on_onset()
         elif stopped and self._on_quiet is not None:

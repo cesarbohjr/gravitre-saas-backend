@@ -35,7 +35,13 @@ from pipecat.processors.frame_processor import FrameDirection
 from pipecat.utils.asyncio.task_manager import TaskManager
 from pipecat.utils.base_object import BaseObject
 
-from app.services.pipecat_voice.onset_hold import OnsetHoldGate, SpeechOnsetDetector
+from app.services.pipecat_voice import onset_hold
+from app.services.pipecat_voice.onset_hold import (
+    ONSET_HOLD_MAX_S,
+    WORDLESS_RELEASE_MIN_HOLD_S,
+    OnsetHoldGate,
+    SpeechOnsetDetector,
+)
 from app.services.pipecat_voice.voice_audio_origin import VoicePipelineSession
 from tests.services.pipecat_voice.test_onset_hold import _held_session, _strategy
 
@@ -134,15 +140,93 @@ async def test_interim_request_words_keep_the_hold() -> None:
     await strategy.cleanup()
 
 
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
 @pytest.mark.asyncio
 async def test_a_sound_that_ends_with_no_turn_releases_the_hold() -> None:
     session = VoicePipelineSession()
-    gate, output = await _gate(voice_session=session)
+    clock = _Clock()
+    gate, output = await _gate(voice_session=session, clock=clock)
     gate.hold()
     writing = asyncio.ensure_future(output.write_audio_frame("a"))
+    clock.now += WORDLESS_RELEASE_MIN_HOLD_S
     await gate.release_if_wordless()
     assert gate.holding is False
     assert await writing is True
+
+
+@pytest.mark.asyncio
+async def test_quiet_early_in_a_hold_releases_only_once_the_hold_is_old_enough(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Live run 50439488845, WebRTC spoken cancel 1: 0.3 s of quiet inside the
+    # caller's speech released the hold 375 ms in, 66 ms before Flux proposed
+    # the turn, and the reply played on. A young hold now waits.
+    monkeypatch.setattr(onset_hold, "WORDLESS_RELEASE_MIN_HOLD_S", 0.12)
+    gate, _ = await _gate()
+    gate.hold()
+    await gate.release_if_wordless()
+    assert gate.holding is True, "quiet 0 ms into the hold does not release it"
+    await asyncio.sleep(0.05)
+    assert gate.holding is True
+    await asyncio.sleep(0.15)
+    assert gate.holding is False, "a sound Flux never reports still releases"
+
+
+@pytest.mark.asyncio
+async def test_speech_starting_again_cancels_a_pending_quiet_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(onset_hold, "WORDLESS_RELEASE_MIN_HOLD_S", 0.08)
+    gate, _ = await _gate(max_hold_s=0.5)
+    gate.hold()
+    await gate.release_if_wordless()
+    gate.speech_resumed()
+    await asyncio.sleep(0.15)
+    assert gate.holding is True, "a pause between words is not the end of the sound"
+    # The next quiet stretch, now past the minimum age, releases.
+    await gate.release_if_wordless()
+    assert gate.holding is False
+
+
+@pytest.mark.asyncio
+async def test_a_turn_starting_cancels_a_pending_quiet_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(onset_hold, "WORDLESS_RELEASE_MIN_HOLD_S", 0.08)
+    gate, _ = await _gate(max_hold_s=0.5)
+    gate.hold()
+    await gate.release_if_wordless()
+    await gate.process_frame(ProposedUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+    await asyncio.sleep(0.15)
+    assert gate.holding is True, "the strategy decides once words are on their way"
+    await gate.release("test")
+
+
+@pytest.mark.asyncio
+async def test_a_pending_quiet_release_never_outlives_its_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(onset_hold, "WORDLESS_RELEASE_MIN_HOLD_S", 0.08)
+    gate, _ = await _gate(max_hold_s=0.5)
+    gate.hold()
+    await gate.release_if_wordless()
+    await gate.process_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+    assert gate.holding is False
+    gate.hold()  # a later hold must not be ended by the earlier quiet
+    await asyncio.sleep(0.15)
+    assert gate.holding is True
+    await gate.release("test")
+
+
+def test_the_minimum_hold_before_a_quiet_release_stays_inside_the_hold_limit() -> None:
+    assert 0 < WORDLESS_RELEASE_MIN_HOLD_S < ONSET_HOLD_MAX_S
 
 
 @pytest.mark.asyncio
@@ -193,6 +277,35 @@ async def test_the_detector_reports_when_the_sound_ends() -> None:
     assert events == ["onset", "quiet"]
 
 
+@pytest.mark.asyncio
+async def test_the_detector_reports_every_speech_start_even_during_a_hold() -> None:
+    events: list[str] = []
+    playing = [True]
+
+    async def _onset() -> None:
+        events.append("onset")
+        playing[0] = False  # e.g. the turn state moved on while the reply is held
+
+    async def _quiet() -> None:
+        events.append("quiet")
+
+    detector = SpeechOnsetDetector(
+        analyzer=_Analyzer([VADState.SPEAKING, VADState.QUIET, VADState.SPEAKING, VADState.QUIET]),
+        reply_playing=lambda: playing[0], on_onset=_onset, on_quiet=_quiet,
+        on_speech=lambda: events.append("speech"),
+    )
+    await BaseObject.setup(detector, TaskManager())
+
+    async def _push(frame: Any, direction: FrameDirection = FrameDirection.DOWNSTREAM) -> None:
+        return None
+
+    detector.push_frame = _push  # type: ignore[method-assign]
+    for _ in range(4):
+        await detector.process_frame(
+            InputAudioRawFrame(audio=b"\x00" * 640, sample_rate=RATE, num_channels=1), FrameDirection.DOWNSTREAM)
+    assert events == ["speech", "onset", "quiet", "speech", "quiet"]
+
+
 def test_the_pipeline_pauses_the_output_transport_and_wires_the_quiet_release() -> None:
     import inspect
 
@@ -201,6 +314,7 @@ def test_the_pipeline_pauses_the_output_transport_and_wires_the_quiet_release() 
     source = inspect.getsource(pipeline.build_pipecat_voice_task)
     assert "onset_gate.pause_transport_output(transport.output())" in source
     assert "on_quiet=onset_gate.release_if_wordless" in source
+    assert "on_speech=onset_gate.speech_resumed" in source
 
 
 def test_longest_hold_wait_stays_inside_the_transport_write_timeout() -> None:
