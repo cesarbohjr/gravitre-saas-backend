@@ -117,6 +117,8 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
     db = MagicMock()
     other = MagicMock()
     other.execute.return_value.data = []
+    for method in ("select", "eq", "order", "limit", "insert", "update", "upsert", "in_", "gte", "is_"):
+        getattr(other, method).return_value = other
     db.table.side_effect = lambda name: AuditQuery(path) if name == "audit_events" else other
     monkeypatch.setattr(assistant, "get_supabase_client", lambda *a: db)
     monkeypatch.setattr("app.workflows.repository.get_supabase_client", lambda *a: db)
@@ -141,12 +143,16 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
     mcp = MagicMock()
     mcp.get_enabled_tools_for_org = AsyncMock(return_value=[])
     monkeypatch.setattr("app.services.mcp_client_service.get_mcp_client_service", lambda *a: mcp)
+    from tests.conftest import patch_agent_streaming_dialogue_pipeline
+    from app.workflows.audit import submit_audit_off_loop
+    from unittest.mock import patch
     original = intel.execute_task_streaming
     errors = []
     async def capture_errors(**kwargs):
         try:
-            async for event in original(**kwargs):
-                yield event
+            with patch_agent_streaming_dialogue_pipeline(), patch.object(operator, "submit_audit_off_loop", submit_audit_off_loop):
+                async for event in original(**kwargs):
+                    yield event
         except Exception as exc:
             errors.append(exc)
             raise
@@ -169,7 +175,7 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
                     org_id=org, preferred_persona="default", tools=[], mode="fast")
         assert (await async_client.post("/api/assistant/chat", json=body)).status_code == 401
         started = probe["utcnow"]()
-        response = await async_client.post("/api/assistant/chat", json=body, headers={"Authorization": "Bearer " + token})
+        response = await asyncio.wait_for(async_client.post("/api/assistant/chat", json=body, headers={"Authorization": "Bearer " + token}), timeout=45)
         assert response.status_code == 200, response.text[:300]
         if errors:
             raise errors[0]
