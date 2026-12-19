@@ -3310,3 +3310,12 @@ Timing and code evidence only, no ids: [`spoken_cancel.summary.jsonl`](voice-lan
 | status_by_requirement | paired repetitions: TESTED live, two consecutive runs; standing batteries: BLOCKED (failures located, cause not determined); M1 Voice: NOT CERTIFIED |
 | remaining_blockers | the standing-battery failures above; physical latency; parity; 50% large-model-call target |
 | next_action / owner | Core: triage the phase2 shadow cases and persona PARTIAL. Voice: read the mapper and ttft pass conditions; no re-dispatch. |
+
+#### Voice: mapper and ttft pass conditions for run 50463207630 (2026-12-19, Claude Voice)
+
+This comes from reading the scripts only. No run was made.
+
+- **mapper** (`scripts/verify-unified-turn-phase4-live.py`) exits 1 only when no probe found a `unified_turn.live.completed` audit with `live_served` within its 20-second poll. In 50463207630, then, no live-served audit row was read back for any mapper probe. That is the same audit read-back family as phase2's `missing_shadow_audit` cases. It is also the subject of the founder's trace entry `15d54a196`.
+- **ttft** (`scripts/verify-unified-turn-task-ttft-live.py`) exits 1 when `functional_pass_n < functional_n`. At least one case failed its functional check: HTTP 200 with a non-empty reply, plus, per case, `awaiting_confirm`, a non-social reply, or no catalog identifier. The case rows don't expose the per-probe functional flag, so which case failed is not visible. `mixed_hey_apollo` and `apollo_list_write` lack `model_ttft_ms`.
+
+Cause is not established for either. Text-brain triage belongs to Core.
