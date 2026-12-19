@@ -188,3 +188,5 @@ CH-63: source-only Canvas dispatch after resolved-argument approval verified, in
 CH-63 native capture retry and diagnostic regression verified locally on development. Parallel model-selection performance and M1 certification remain open. [Test evidence](branch-consolidation-20261216/README.md#ch-63-native-runtime-capture-transition).
 
 CH-63 clarification is independent of overview sensitivity. Continuing routes load it serially before model selection. Representative latency and M1 certification remain open. [Scheduling decision and tests](branch-consolidation-20261216/README.md#ch-63-overview-policy-and-clarification).
+
+CH-66 joined Chat and Agent worker fixtures now exercise the current approval, ledger and delivery contracts on disposable PostgreSQL. M1 certification remains open. [Evidence](branch-consolidation-20261216/README.md#ch-66-joined-chat-and-agent-write-fixtures).
