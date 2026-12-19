@@ -3125,3 +3125,7 @@ Code `e92a72f35`, tree `fa645b4da`. A frame path with a `..` segment, such as `b
 #### Voice standing batteries — first retained failure
 
 Run 50452782470 on `59b46db0b29caad419e206c06fd3d1be330baa62` failed. Artifact 17297997447 (SHA-256 `76f5ebc75e86f119fd24f845ce5acec539cec53bcda04a947ea9f973cf4fd009`), `unified-turn-phase2-battery-live.json`: round 1 `greeting_no_catalog_leak` and `thanks_plain` returned HTTP 200 but failed `missing_shadow_audit`; the next email-intent case passed. Voice/Core: trace short-turn audit emission and probe correlation before changing dispatch. Physical intake skipped; M1 open.
+
+#### Phase 2 provider-free routing diagnosis
+
+The local heuristic classified Hey as conversational/greeting, Thank you as conversational/thanks, and the Stephanie email request as task_shaped/other. Development agent_intelligence completes gateway shortcuts with model intent_gateway:<candidate> and returns before downstream reasoning. The phase 2 probe polls audit_events twenty times by org, conversation, start time and three unified-turn actions. A gateway completion alone cannot satisfy that lookup. Full gateway replay stopped at a missing local supabase Python dependency. The retained report does not prove the gateway winner. Integrated emitter/readback and isolated CI remain open; preserve the email control and require affirmative scoped evidence for any shortcut.
