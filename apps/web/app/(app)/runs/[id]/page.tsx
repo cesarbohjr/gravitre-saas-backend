@@ -633,6 +633,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     } catch (err) {
       if (!canActInCurrentScope()) return
       if (unconfirmedDecisions.hold(id, err)) return
+      // Core refused: no decision was made here. (A held, unconfirmed decision keeps the mark.)
+      decidedHereRef.current = false
       toast.error("Could not resolve approval", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -670,6 +672,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     } catch (err) {
       if (!canActInCurrentScope()) return
       if (unconfirmedDecisions.hold(id, err)) return
+      // Core refused: no decision was made here. (A held, unconfirmed decision keeps the mark.)
+      decidedHereRef.current = false
       toast.error("Could not submit batch approval", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
@@ -699,6 +703,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     } catch (err) {
       if (!canActInCurrentScope()) return
       if (unconfirmedDecisions.hold(id, err)) return
+      // Core refused: no decision was made here. (A held, unconfirmed decision keeps the mark.)
+      decidedHereRef.current = false
       toast.error("Approval action failed", {
         description: err instanceof Error ? err.message : "Please try again.",
       })
