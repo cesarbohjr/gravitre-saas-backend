@@ -76,6 +76,7 @@ def create_contract_approval(
     context: dict[str, Any] | None = None,
     parameters: dict[str, Any] | None = None,
     payload: dict[str, Any] | None = None,
+    delivery_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Insert a row into public.approvals; numeric_value is set only when extractable."""
     numeric_value, currency, label = extract_numeric_value(
@@ -101,6 +102,21 @@ def create_contract_approval(
         "numeric_value_currency": currency if numeric_value is not None else None,
         "numeric_value_label": label if numeric_value is not None else None,
     }
+    if delivery_id is not None:
+        # The admission relay can race an original delivery. Never refresh a
+        # decision back to pending, even if the earlier response was lost.
+        from app.core.durable_insert import insert_once
+
+        if not run_id or status != "pending" or approval_type != "workflow":
+            raise ValueError("Stable approval delivery requires a pending workflow")
+        row["id"] = delivery_id
+        acknowledged, _ = insert_once(
+            client, "approvals", row,
+            identity=("org_id", "run_id", "type", "requested_by", "status", "priority", "context"),
+        )
+        if not acknowledged:
+            raise RuntimeError("Pending workflow approval was not confirmed")
+        return row
     try:
         if run_id:
             existing = (
@@ -182,6 +198,7 @@ def sync_workflow_pending_approval(
     requested_by: str | None,
     parameters: dict[str, Any] | None,
     required_approvals: int,
+    delivery_id: str | None = None,
 ) -> None:
     priority = "high" if int(required_approvals or 0) >= 2 else "medium"
     create_contract_approval(
@@ -196,6 +213,7 @@ def sync_workflow_pending_approval(
         requested_by=requested_by,
         context={"workflow_id": workflow_id, "gate_type": "execute"},
         parameters=parameters,
+        **({"delivery_id": delivery_id} if delivery_id is not None else {}),
     )
 
 

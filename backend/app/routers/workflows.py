@@ -1758,6 +1758,73 @@ def _require_objective_workflow_inputs(definition: dict[str, Any], parameters: d
         )
 
 
+def _project_pending_approval(client, *, org_id, run_id, workflow_id, definition,
+                              requested_by, parameters, required_approvals, ticket_trigger):
+    """Finish the pending read models before a ticket workflow becomes actionable."""
+    from app.core.durable_insert import outcome_delivery_id
+    from app.workflows.schema_sync import mirror_legacy_run_to_contract
+
+    durable = ticket_trigger is not None
+    approval_args, notification_args = {}, {}
+    if durable:
+        # approvals.run_id references the projected runs row. Refresh from
+        # locked canonical rows, including any steps just repaired by the relay.
+        if not mirror_legacy_run_to_contract(client, run_id):
+            raise HTTPException(503, "Pending workflow projection unavailable")
+        approval_args["delivery_id"] = outcome_delivery_id(org_id, run_id, "pending_approval", "approval")
+        notification_args["delivery_id"] = outcome_delivery_id(org_id, run_id, "pending_approval", "inbox")
+
+    from app.services.approval_record_service import sync_workflow_pending_approval
+
+    wf_name = definition.get("name") if isinstance(definition, dict) else None
+    sync_workflow_pending_approval(
+        client,
+        org_id=org_id,
+        run_id=run_id,
+        workflow_id=workflow_id,
+        workflow_name=str(wf_name or workflow_id),
+        requested_by=requested_by,
+        parameters=parameters if isinstance(parameters, dict) else None,
+        required_approvals=required_approvals,
+        **approval_args,
+    )
+    try:
+        from app.services.gravitre_voice import format_operator_message
+        from app.services.notification_emitter import emit_notification
+
+        acknowledged = emit_notification(
+            client,
+            org_id=org_id,
+            user_id=requested_by,
+            event_type="approval_needed",
+            title=format_operator_message(
+                "approval_needed_requester_title",
+                confidence_register="certain",
+                allow_humor=False,
+            ),
+            body=format_operator_message(
+                "approval_needed_requester",
+                label=str(wf_name or workflow_id),
+                confidence_register="certain",
+                allow_humor=False,
+            ),
+            entity_ref={
+                "entity_type": "workflow_run",
+                "entity_id": run_id,
+                "result_url": f"/approvals?id={run_id}",
+            },
+            channel_hints={"bell": True, "email": False,
+                           **({"slack": False} if durable and ticket_trigger.delivery is not None else {})},
+            **notification_args,
+        )
+        if durable and not acknowledged:
+            raise RuntimeError("Pending approval inbox delivery was not confirmed")
+    except Exception as exc:  # noqa: BLE001
+        if durable:
+            raise HTTPException(503, "Pending approval inbox delivery unavailable") from exc
+        logger.warning("approval_needed notification skipped run_id=%s error=%s", run_id, exc)
+
+
 async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: str | None,
                             environment_name: str, settings: Settings, *,
                             objective_environment_id: str | None = None, objective_claim=None, reviewer=None,
@@ -1988,6 +2055,11 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             required_approvals=required_approvals, approver_roles=approver_roles, source=resolution_source(resolution),
         )
         if prior is not None:
+            _project_pending_approval(
+                client, org_id=org_id, run_id=prior["run_id"], workflow_id=workflow_id, definition=definition,
+                requested_by=current_user["user_id"], parameters=parameters,
+                required_approvals=required_approvals, ticket_trigger=ticket_trigger,
+            )
             return prior
     if approval_required:
         try:
@@ -2079,48 +2151,11 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 logger.warning("pending_goal_recommendation_unavailable")
         emit_execute_created(client, org_id, current_user["user_id"], run_id, workflow_id)
         emit_execute_pending_approval(client, org_id, current_user["user_id"], run_id, workflow_id)
-        from app.services.approval_record_service import sync_workflow_pending_approval
-
-        wf_name = definition.get("name") if isinstance(definition, dict) else None
-        sync_workflow_pending_approval(
-            client,
-            org_id=org_id,
-            run_id=run_id,
-            workflow_id=workflow_id,
-            workflow_name=str(wf_name or workflow_id),
-            requested_by=current_user["user_id"],
-            parameters=parameters if isinstance(parameters, dict) else None,
-            required_approvals=required_approvals,
+        _project_pending_approval(
+            client, org_id=org_id, run_id=run_id, workflow_id=workflow_id, definition=definition,
+            requested_by=current_user["user_id"], parameters=parameters,
+            required_approvals=required_approvals, ticket_trigger=ticket_trigger,
         )
-        try:
-            from app.services.gravitre_voice import format_operator_message
-            from app.services.notification_emitter import emit_notification
-
-            emit_notification(
-                client,
-                org_id=org_id,
-                user_id=current_user["user_id"],
-                event_type="approval_needed",
-                title=format_operator_message(
-                    "approval_needed_requester_title",
-                    confidence_register="certain",
-                    allow_humor=False,
-                ),
-                body=format_operator_message(
-                    "approval_needed_requester",
-                    label=str(wf_name or workflow_id),
-                    confidence_register="certain",
-                    allow_humor=False,
-                ),
-                entity_ref={
-                    "entity_type": "workflow_run",
-                    "entity_id": run_id,
-                    "result_url": f"/approvals?id={run_id}",
-                },
-                channel_hints={"bell": True, "email": False},
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("approval_needed notification skipped run_id=%s error=%s", run_id, exc)
         latency_ms = int((time.perf_counter() - start) * 1000)
         logger.info(
             "workflow_execute_created request_id=%s org_id=%s workflow_id=%s run_id=%s latency_ms=%s status=pending_approval",

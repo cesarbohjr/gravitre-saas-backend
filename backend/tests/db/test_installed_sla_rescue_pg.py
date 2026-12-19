@@ -141,6 +141,22 @@ class ScanQuery(_PgQuery):
         return result
 
 
+def projection_schema():
+    """Use the actual run, approval and inbox columns, including the run FK."""
+    contract = (MIGRATIONS / "20260424_gravitre_frontend_contract_schema.sql").read_text()
+    inbox = (MIGRATIONS / "20260708150000_notifications.sql").read_text()
+    yield """
+        ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now();
+        CREATE TABLE IF NOT EXISTS auth.users(id uuid PRIMARY KEY);
+    """
+    for name, source in (("runs", contract), ("run_steps", contract), ("approvals", contract),
+                         ("notifications", inbox)):
+        begin = source.index(f"CREATE TABLE IF NOT EXISTS public.{name} (")
+        yield source[begin:source.index(");", begin)+2]
+    yield (MIGRATIONS / "20260727120000_approvals_numeric_value.sql").read_text()
+    yield (MIGRATIONS / "20261116164627_atomic_run_projection_refresh.sql").read_text()
+
+
 class InstalledClient(_Client):
     interrupt = False
 
@@ -165,7 +181,8 @@ class InstalledClient(_Client):
                 rows = [r[0] for r in self.db.execute(query, list(args.values()))]
                 return SimpleNamespace(data=rows if name == "claim_domain_events" else rows[0])
             return SimpleNamespace(execute=invoke)
-        if name not in {"persist_workflow_run_outcome", "checkpoint_workflow_run_outcome"}:
+        if name not in {"persist_workflow_run_outcome", "checkpoint_workflow_run_outcome",
+                        "refresh_workflow_run_projection"}:
             return super().rpc(name, args)
 
         def execute():
@@ -344,6 +361,10 @@ def interrupt_admission(pg, client, deliver, stage):
                 plays.reserve_objective_play = stop_after(plays.reserve_objective_play)
             elif stage == "steps":
                 workflows.create_step = stop_after(workflows.create_step)
+            elif stage == "approval":
+                from app.services import approval_record_service
+                approval_record_service.sync_workflow_pending_approval = stop_after(
+                    approval_record_service.sync_workflow_pending_approval)
             else:
                 assert stage == "link"
                 admission.TicketTrigger.link = lambda *_: os._exit(74)
@@ -466,9 +487,10 @@ async def recover_admission(patch, pg, settings, send_again, stage):
 
 @pytest.mark.parametrize("interrupt,triggered,restart",
                          [(False, False, False), (True, False, False), (True, True, False), (True, True, "admission"),
-                          (True, True, "reservation"), (True, True, "steps"), (True, True, "link")],
+                          (True, True, "reservation"), (True, True, "steps"), (True, True, "link"),
+                          (True, True, "approval")],
                          ids=["normal", "lost_ack", "signed_trigger", "admission_restart",
-                              "reservation_restart", "steps_restart", "link_restart"])
+                              "reservation_restart", "steps_restart", "link_restart", "approval_restart"])
 def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
     with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
             (MIGRATIONS / filename).read_text() for filename in (
@@ -477,10 +499,27 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                 "20261206202000_bind_workflow_run_environment_at_insert.sql",
                 "20261012024141_domain_event_outbox.sql",
                 "20261013020000_domain_event_claim_handled_types.sql",
-            ))) as pg, psycopg.connect(
+            )), *(projection_schema() if triggered else ())) as pg, psycopg.connect(
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
         client = InstalledClient(db, pg)
+        from app.services import approval_record_service, notification_emitter
+        sync_approval = approval_record_service.sync_workflow_pending_approval
+        emit = notification_emitter.emit_notification
         local_services(monkeypatch, client)
+        if triggered:
+            # Only the approval bell uses the live implementation. The SDK,
+            # channel preferences, external sends and activity sinks remain local.
+            monkeypatch.setattr(approval_record_service, "sync_workflow_pending_approval", sync_approval)
+
+            def approval_bell(*args, **kwargs):
+                if kwargs.get("event_type") == "approval_needed":
+                    return emit(*args, **kwargs)
+
+            monkeypatch.setattr(notification_emitter, "emit_notification", approval_bell)
+            monkeypatch.setattr("app.services.notification_preference_service.channel_enabled",
+                                lambda *a, **kw: False)
+            monkeypatch.setattr(notification_emitter, "_record_connector_activity", lambda *a, **kw: None)
+            db.execute("INSERT INTO auth.users(id) VALUES (%s),(%s)", (REQUESTER, REVIEWER))
         db.execute("INSERT INTO organizations VALUES (%s, NULL)", (ORG,))
         db.execute("INSERT INTO environments VALUES (%s,%s,%s,true)", (ENV_ID, ORG, ENVIRONMENT))
         for user in (REQUESTER, REVIEWER):
@@ -505,8 +544,9 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
         for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started",
                      "emit_execute_rejected", "require_feature"):
             monkeypatch.setattr(workflows, name, noop)
-        monkeypatch.setattr(repository, "mirror_legacy_run_to_contract", noop)
-        monkeypatch.setattr("app.services.approval_record_service.finalize_contract_approval", noop)
+        if not triggered:
+            monkeypatch.setattr(repository, "mirror_legacy_run_to_contract", noop)
+            monkeypatch.setattr("app.services.approval_record_service.finalize_contract_approval", noop)
         monkeypatch.setattr("app.services.transparency_service.record_human_override", noop)
         monkeypatch.setattr("app.connectors.rate_limit.enforce_rate_limit", noop)
 
@@ -696,7 +736,7 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                 interrupt_admission(pg, client, lambda: send(key), restart)
                 assert db.execute("SELECT count(*) FROM webhook_event_receipts").fetchone() == (1,)
                 reserved = restart != "admission"
-                has_run = restart in {"steps", "link"}
+                has_run = restart in {"steps", "link", "approval"}
                 assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (int(reserved),)
                 assert db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (int(has_run),)
                 if reserved:
@@ -706,6 +746,16 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                 if has_run:
                     (original_run, sealed), = db.execute("SELECT id::text,parameters FROM workflow_runs").fetchall()
                     assert original_run == pinned and APPROVAL_SCOPE_KEY in sealed
+                    if restart in {"approval", "link"}:
+                        (saved_approval,) = db.execute(
+                            "SELECT id,requested_at FROM approvals WHERE run_id=%s AND status='pending'",
+                            (pinned,)).fetchall()
+                        notices = db.execute("SELECT id,created_at FROM notifications").fetchall()
+                        assert len(notices) == int(restart == "link")
+                        if notices:
+                            db.execute("UPDATE notifications SET is_read=true")
+                    else:
+                        assert db.execute("SELECT count(*) FROM approvals").fetchone() == (0,)
                     prefix = db.execute("SELECT id FROM workflow_steps ORDER BY step_index").fetchall()
                     assert len(prefix) == (1 if restart == "steps" else len(original["steps"]))
                     for decision in ("approve", "reject"):
@@ -741,6 +791,36 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
         assert (installed, state) == (version, "pending_approval")
         if triggered:
             assert run_id == duplicate.json()["run_id"]
+            # Reopen the registered queue with the distinct signed reviewer.
+            queue = "/api/workflows/approvals/pending"
+            assert http.get(queue).status_code == 401
+            inbox = http.get(queue, headers=auth(REVIEWER))
+            assert inbox.status_code == 200, inbox.text
+            item, = inbox.json()["items"]
+            assert (item["run_id"], item["workflow_id"], item["approvals_received"]) == (run_id, workflow_id, 0)
+            app.dependency_overrides[workflows.get_environment_context] = lambda: "sibling"
+            try:
+                assert http.get(queue, headers=auth(REVIEWER)).json()["items"] == []
+            finally:
+                app.dependency_overrides[workflows.get_environment_context] = lambda: ENVIRONMENT
+
+            assert db.execute("SELECT id::text,org_id::text,approval_status FROM runs").fetchall() == [
+                (run_id, ORG, "pending")]
+            assert db.execute("SELECT count(*) FROM run_steps WHERE run_id=%s", (run_id,)).fetchone() == (
+                len(snapshot["steps"]),)
+            (approval_id, requested_at, request_by, context), = db.execute(
+                "SELECT id,requested_at,requested_by,context FROM approvals "
+                "WHERE org_id=%s AND run_id=%s AND status='pending'", (ORG, run_id)).fetchall()
+            assert request_by == REQUESTER and context["workflow_id"] == workflow_id
+            assert context["parameters"][APPROVAL_SCOPE_KEY] == params[APPROVAL_SCOPE_KEY]
+            (notice_id, created_at, recipient, url, read), = db.execute(
+                "SELECT id,created_at,user_id::text,url,is_read FROM notifications "
+                "WHERE type='approval_needed' AND org_id=%s AND entity_id=%s", (ORG, run_id)).fetchall()
+            assert (recipient, url, read) == (REQUESTER, f"/approvals?id={run_id}", restart == "link")
+            if restart in {"approval", "link"}:
+                assert (approval_id, requested_at) == saved_approval
+                if restart == "link":
+                    assert notices == [(notice_id, created_at)]
             if not restart:
                 assert response.json()["run_id"] == run_id
             elif reserved:
@@ -770,6 +850,10 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
         assert not calls
         started = http.post(approve, json={}, headers=auth(REVIEWER))
         assert started.status_code == 200, started.text
+        if triggered:
+            assert db.execute("SELECT id,status,reviewed_by FROM approvals").fetchall() == [
+                (approval_id, "approved", REVIEWER)]
+            assert http.get(queue, headers=auth(REVIEWER)).json()["items"] == []
         pending, = [s for s in started.json()["steps"] if s["step_id"] == "sla-approved-status-update"]
         assert pending["status"] == "pending" and pending["is_retryable"] is False
 
@@ -899,6 +983,11 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
             assert measure().verified == 0 and events("VERIFIED SUCCESS") == [verified]
             assert events("ACTIONED") == [action] and credit()[METRIC] == 1.0
             assert calls.count(WRITE) == 1 and len(receipts()) == 1
+            if triggered:
+                assert fresh.execute("SELECT id,status,reviewed_by FROM approvals").fetchall() == [
+                    (approval_id, "approved", REVIEWER)]
+                assert fresh.execute("SELECT id FROM notifications WHERE type='approval_needed'").fetchall() == [
+                    (notice_id,)]
             assert fresh.execute("SELECT connector::text,ticket,state,writes FROM fixture_source WHERE writes<>0 "
                                  "OR state<>'open'").fetchall() == [(CONNECTOR, "42", "resolved", 1)]
             assert fresh.execute("SELECT count(*) FROM intelligence_outcome_events WHERE org_id<>%s", (ORG,)).fetchone() == (0,)
