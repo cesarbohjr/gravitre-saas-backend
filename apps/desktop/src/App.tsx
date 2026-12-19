@@ -15,6 +15,7 @@ import { Assignments } from "./views/Assignments"
 import { Approvals } from "./views/Approvals"
 import { Activity } from "./views/Activity"
 import { Settings, useAppVersion } from "./views/Settings"
+import { viewKey } from "./lib/view-key"
 
 const NAV: [View, string, IconName][] = [
   ["home", "Home", "home"],
@@ -274,7 +275,7 @@ function Shell({ welcome, onWelcomeDone }: { welcome: boolean; onWelcomeDone: ()
         <Rail />
         <main className="main">
           {update.kind === "available" ? <UpdateBanner latest={update.version} notes={update.notesUrl} /> : null}
-          <div className="view" key={`${view}`}>
+          <div className="view" key={viewKey(view, session)}>
             {view === "home" ? <Home /> : null}
             {view === "ask" ? <Ask /> : null}
             {view === "voice" ? <Voice /> : null}

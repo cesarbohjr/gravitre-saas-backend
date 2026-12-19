@@ -38,6 +38,9 @@ export function Approvals() {
     setSelected(nav.select)
     // A link or notification target must not be hidden by a priority filter.
     setPriority("all")
+    // A rejection being written was for the approval that was open, not the one the link points at.
+    setRejecting(false)
+    setReason("")
   }, [nav.select])
 
   const all = useMemo(() => [...approvals.data].sort(oldestFirst), [approvals.data])
