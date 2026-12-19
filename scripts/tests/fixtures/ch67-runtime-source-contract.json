@@ -1,0 +1,126 @@
+{
+  "source_blob": "e74ee621ca298ffb3412ba5a8d21881cd83516d2",
+  "master-qa-p0-synthetic": {
+    "jobs": {
+      "actual-runtime-and-postgres": {
+        "name": "Master QA actual guards and disposable PostgreSQL",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 28,
+        "defaults": {
+          "run": {
+            "working-directory": "backend"
+          }
+        },
+        "env": {
+          "APP_ENV": "dev",
+          "SUPABASE_URL": "https://test.supabase.co",
+          "SUPABASE_ANON_KEY": "anon-test",
+          "SUPABASE_SERVICE_ROLE_KEY": "service-role-test",
+          "SUPABASE_JWT_SECRET": "jwt-secret-test",
+          "OPENAI_API_KEY": "sk-test-openai",
+          "GRAVITRE_REQUIRE_PG": "1"
+        },
+        "steps": [
+          {
+            "uses": "actions/checkout@v4",
+            "with": {
+              "persist-credentials": false,
+              "ref": "${{ github.event.pull_request.head.sha || github.sha }}"
+            }
+          },
+          {
+            "uses": "actions/setup-python@v5",
+            "with": {
+              "python-version": "3.12"
+            }
+          },
+          {
+            "name": "Reclaim unrelated runner SDK caches",
+            "run": "set -euo pipefail\nfor dir in /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/powershell; do\n  if [ -d \"$dir\" ]; then sudo rm -rf -- \"$dir\"; fi\ndone\n"
+          },
+          {
+            "name": "Install disposable local PostgreSQL",
+            "run": "set -euo pipefail\nsudo env DEBIAN_FRONTEND=noninteractive timeout 120s apt-get -o Acquire::Retries=1 update -qq\nsudo env DEBIAN_FRONTEND=noninteractive timeout 120s apt-get -o Acquire::Retries=1 install -y -qq postgresql postgresql-client\ntest -n \"$(find /usr/lib/postgresql -name initdb -type f -print -quit)\"\n"
+          },
+          {
+            "name": "Install existing backend development dependencies",
+            "run": "python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt\npython -m pip check\n"
+          },
+          {
+            "name": "Exercise actual Gravitre execution safety guards",
+            "run": "python -m pytest -q -rs tests/master_qa/test_sandbox_provider_readback_contract.py tests/master_qa/test_hubspot_sandbox_readback_contract.py tests/master_qa/test_p27_hubspot_tool_dispatch.py tests/master_qa/test_connector_connected_filter.py tests/master_qa/test_sales_growth_goal_compiler.py tests/master_qa/test_authenticated_sales_run_diagnosis.py tests/master_qa/test_analytics_metric_evidence.py tests/master_qa/test_cross_source_opportunities.py tests/master_qa/test_opportunity_acceptance.py tests/master_qa/test_sales_growth_from_goal_route.py tests/master_qa/test_business_goal_intelligence.py tests/master_qa/test_objective_execution_truth.py tests/master_qa/test_handoff_state_ownership.py tests/services/test_unified_turn_classical_fallback.py tests/services/test_unified_turn_fallthrough_enum.py tests/services/test_convergence_p0_p6.py tests/services/test_text_voice_task_execution_parity.py tests/master_qa/test_worker_orphan_tick.py tests/master_qa/test_isolated_workflow_supervisor.py tests/master_qa/test_actual_agent_selection.py tests/master_qa/test_runtime_guard_integration.py tests/services/test_gate26_cancellation_and_outbox_contract.py"
+          },
+          {
+            "name": "ECO-002 and ECO-003 routing, context and tenant-scope regression contracts",
+            "run": "python -m pytest -q -rs tests/master_qa/test_eco002_route_stage_metrics.py tests/master_qa/test_eco003_context_stage_metrics.py tests/master_qa/test_eco003_context_scope_parity.py tests/master_qa/test_eco003_context_stage_latency_report.py tests/master_qa/test_eco002_route_stage_latency_report.py\n"
+          },
+          {
+            "name": "Joined Agent Play PostgreSQL acceptance (14 named cases, zero skips)",
+            "run": "set -euo pipefail\npython -m pytest -vv -rs tests/master_qa/test_joined_agent_play_approval_step_pg.py --junitxml=joined-agent-play.xml\npython - <<'PY'\nimport xml.etree.ElementTree as ET\nroot=ET.parse(\"joined-agent-play.xml\").getroot()\ncases=list(root.iter(\"testcase\"))\nexpected={f\"test_agent_play_approval_real_step_to_durable_consumer[{decision}-{flag}]\" for flag, decisions in (\n    (\"False\", (\"approve\",\"approve_write\",\"reject\",\"forbidden_approver\",\"foreign_tenant\",\"cancel_before_dispatch\",\"cancel_write_before_dispatch\",\"revoke_before_dispatch\",\"cancel_during_finalize\",\"terminal_persistence_failure\")),\n    (\"True\", (\"approve_write\",\"cancel_write_before_dispatch\",\"revoke_before_dispatch\",\"foreign_tenant\"))) for decision in decisions}\nassert len(cases)==14 and {c.get(\"name\") for c in cases}==expected\nassert not any(c.find(k) is not None for c in cases for k in (\"failure\",\"error\",\"skipped\"))\nprint(\"Joined Agent Play: 14 named cases passed; zero failures, errors or skips\")\nPY"
+          },
+          {
+            "name": "Certify disposable PostgreSQL trigger, relay and idempotency",
+            "run": "python - <<'PY'\nfrom tests.db.pg_harness import PG_BIN\nif PG_BIN is None:\n    raise SystemExit(\"PostgreSQL unavailable: not certifying skipped tests\")\nPY\npython -m pytest -q -rs tests/db/test_domain_event_outbox_pg.py tests/master_qa/test_real_guard_postgres_consumer_pg.py tests/master_qa/test_canonical_play_outbox_pg.py tests/master_qa/test_actual_workflow_step_pg.py tests/master_qa/test_actual_approval_resume_pg.py tests/master_qa/test_joined_agent_play_approval_step_pg.py tests/master_qa/test_canonical_repository_persistence_pg.py tests/master_qa/test_authenticated_sales_run_diagnosis_pg.py tests/master_qa/test_opportunity_acceptance_pg.py tests/master_qa/test_graph_checkpoint_process_recovery_pg.py tests/master_qa/test_ambiguous_provider_commit_recovery_pg.py tests/master_qa/test_orphan_graph_claim_pg.py tests/master_qa/test_graph_pre_dispatch_journal_pg.py tests/master_qa/test_auto_orphan_reconciliation_pg.py tests/master_qa/test_worker_process_crash_restart_pg.py\n"
+          },
+          {
+            "name": "Install pinned real PostgREST for DEC-008",
+            "run": "set -euo pipefail\nmkdir -p \"$RUNNER_TEMP/dec008-postgrest\"\ncurl --fail --location --silent --show-error --retry 3 --max-time 90 https://github.com/PostgREST/postgrest/releases/download/v16.6/postgrest-v16.6-linux-static-x86-64.tar.xz -o \"$RUNNER_TEMP/dec008-postgrest/postgrest.tar.xz\"\necho \"335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1  $RUNNER_TEMP/dec008-postgrest/postgrest.tar.xz\" | sha256sum --check\ntar -xJf \"$RUNNER_TEMP/dec008-postgrest/postgrest.tar.xz\" -C \"$RUNNER_TEMP/dec008-postgrest\"\necho \"GRAVITRE_POSTGREST_BIN=$RUNNER_TEMP/dec008-postgrest/postgrest\" >> \"$GITHUB_ENV\"\n\"$RUNNER_TEMP/dec008-postgrest/postgrest\" --version\n"
+          },
+          {
+            "name": "DEC-008 real PostgREST reader and consumer gate (zero skips)",
+            "env": {
+              "DEC008_EXPECTED_SHA": "${{ github.event.pull_request.head.sha || github.sha }}"
+            },
+            "run": "PYTHONPATH=. python scripts/run_dec008_postgrest_gate.py"
+          },
+          {
+            "name": "Retain sanitized DEC-008 PostgREST evidence",
+            "if": "${{ always() }}",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "dec008-real-postgrest-${{ github.event.pull_request.head.sha || github.sha }}",
+              "path": "backend/dec008-postgrest-evidence.json",
+              "if-no-files-found": "error"
+            }
+          },
+          {
+            "name": "DEC-011 real PostgREST department reader and consumer gate (zero skips)",
+            "env": {
+              "DEC011_EXPECTED_SHA": "${{ github.event.pull_request.head.sha || github.sha }}",
+              "DEC011_EXPECTED_PG_VERSION": "18.7"
+            },
+            "run": "python -m unittest discover -s ../scripts/tests -p 'test_dec*_postgrest_gate.py'\nPYTHONPATH=. python scripts/run_dec011_postgrest_gate.py\n"
+          },
+          {
+            "name": "Retain sanitized DEC-011 PostgREST evidence",
+            "if": "${{ always() }}",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "dec011-real-postgrest-${{ github.event.pull_request.head.sha || github.sha }}",
+              "path": "backend/dec011-postgrest-evidence.json",
+              "if-no-files-found": "error"
+            }
+          },
+          {
+            "name": "ECO-013 real PostgREST terminal authority gate (zero skips)",
+            "env": {
+              "ECO013_EXPECTED_SHA": "${{ github.event.pull_request.head.sha || github.sha }}",
+              "ECO013_EXPECTED_PG_VERSION": "18.7"
+            },
+            "run": "python -m unittest discover -s ../scripts/tests -p 'test_eco013_postgrest_gate.py'\nPYTHONPATH=. python scripts/run_eco013_postgrest_gate.py\n"
+          },
+          {
+            "name": "Retain sanitized ECO-013 PostgREST evidence",
+            "if": "${{ always() }}",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+              "name": "eco013-real-postgrest-${{ github.event.pull_request.head.sha || github.sha }}",
+              "path": "backend/eco013-postgrest-evidence.json",
+              "if-no-files-found": "error"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
