@@ -380,6 +380,25 @@ export type StreamVoiceSessionTurnOptions = {
   onEvent?: (event: VoiceSessionEvent) => void
 }
 
+export const VOICE_AGENT_UNAVAILABLE =
+  "This agent's voice isn't available. Choose another agent or check its voice settings."
+
+/**
+ * Customer-safe text for a refused or failed voice turn. Core answers with JSON (for example
+ * 404/503 "Agent voice unavailable", `66074dc41`), which must never reach a toast raw.
+ */
+export async function voiceTurnFailureText(res: Response): Promise<string> {
+  if (!res.ok && res.status === 404) return VOICE_AGENT_UNAVAILABLE
+  const raw = await res.text().catch(() => "")
+  let body: unknown = raw
+  try {
+    body = raw ? JSON.parse(raw) : {}
+  } catch {
+    // Plain text: the parser below still returns fixed copy for anything technical.
+  }
+  return parseTtsErrorBody(body, res.status).detail
+}
+
 export async function streamVoiceSessionTurn(
   options: StreamVoiceSessionTurnOptions,
 ): Promise<{ ok: boolean; events: VoiceSessionEvent[]; error?: string; truncated?: boolean }> {
@@ -413,8 +432,7 @@ export async function streamVoiceSessionTurn(
     }
   }
   if (!res.ok || !res.body) {
-    const detail = await res.text().catch(() => "")
-    return { ok: false, events: [], error: detail.slice(0, 400) || `HTTP ${res.status}` }
+    return { ok: false, events: [], error: await voiceTurnFailureText(res) }
   }
   const reader = res.body.getReader()
   const decoder = new TextDecoder()

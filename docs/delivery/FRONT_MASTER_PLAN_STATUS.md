@@ -258,6 +258,12 @@ Package compared: Linux QA `Gravitre QA_0.4.1_amd64.deb`, sha256 `7e59015649efce
 
 Found from `development` (CH-70 committed Goal draft recovery). Before this, if "Open workflow builder" lost Core's answer or Core answered 503 `goal_draft_completion_pending`, a second click generated a second workflow draft, because the web client sent no `requestId`. Now the wizard sends one id per proposal body and pins the workspace (`writeScope()`, the same scope as its other writes), and a manual retry finishes the saved draft. `lib/goal-draft-request.ts`, `components/gravitre/goal-workflow-wizard.tsx`, `lib/api.ts`. Tests: `goal-draft-request.test.ts` (7) and the wizard journey retry case (three attempts, one request id). Web vitest 3122 passed at `5fa16893d` before this change, plus the new cases; tsc clean. Local only.
 
+### Voice turn refusals show customer copy (Core `66074dc41`), 2026-12-19
+
+Core now refuses a voice turn for an unknown or unreadable agent voice with 404/503 "Agent voice unavailable" instead of falling back to a default voice. The web client put the raw response body (up to 400 characters of JSON) into the turn error, which `ai-workspace` shows as a toast. `streamVoiceSessionTurn` now uses `voiceTurnFailureText`: 404 → "This agent's voice isn't available. Choose another agent or check its voice settings."; anything else goes through the existing `parseTtsErrorBody` fixed copy (billing kept). Test: `voice-session-turn-refusal.test.ts` (4; all 4 fail before the fix). Desktop and phone don't call `/api/voice/session/turn`. Local only.
+
+Also checked against recent Core changes, with no Front change needed: audit seek pagination (`565de8a2d`; the web already shows `truncated`), the PHI untag hold (`5c7d7194d`; no client calls `PUT /connectors/{id}/phi`), and Goal system availability (`f23641189`; the wizard reads the same workspace's connectors, and Core's new fields appear only on its fallback path).
+
 ## Web AI-workspace and Voice audit: dispositions (2026-12-13)
 
 These are the findings of the earlier read-only audit of `/ai` and web Voice, rechecked against `development`.
