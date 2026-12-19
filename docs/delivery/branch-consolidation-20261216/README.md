@@ -4536,3 +4536,23 @@ Test-only change in `tests/scenarios/conversation_harness.py`. All runs local wi
 - Note on s9: Core's timing (about 18 s of DNS failures on the dummy Supabase host, 1.2 s of retry backoff) replaces Nexus's backoff hypothesis. The hosted failure was the dummy-key failover, fixed by `5f84f8509`. Stubbing the DB calls to speed it up is optional and not required.
 - Still open, not blocking: the pre-existing mailbox `not_found` leak when the harness shares a worker with `test_workspace_changes.py` or `test_object_resolution.py` (Core is investigating), and the single-process hang in `test_voice_session_service.py::test_voice_cancel_near_approval_emits_cancelled`.
 - M1: NOT CERTIFIED. The engineering inventory is qualified on hosted run 50542721205. Provider acceptance is DEFERRED.
+
+#### Core: mailbox `not_found` leak from object resolution tests fixed (`1382300b9`) (2026-12-19, Claude Core)
+
+- **Symptom.** `tests/services/test_object_resolution.py` followed by `tests/scenarios/test_recipient_change_scenarios.py` in one process: 12 failed, all from mailbox or CRM lookups returning `not_found`. Running pairs found 5 leaking tests: `test_outlook_finds_people_and_leaves_out_the_user_and_noise`, `test_outlook_more_results_means_incomplete`, `test_outlook_drafts_and_failures`, `test_hubspot_contacts`, `test_hubspot_more_matches_than_returned_is_incomplete`. `test_workspace_changes.py` does not leak.
+- **Cause.** `object_resolution` imports `sealed_read_execution` lazily, and that module binds `invoke_tool` at import. When the first import happened while the `reads` fixture had patched `tool_service.invoke_tool`, `sealed_read_execution.invoke_tool` stayed the test's `FakeReads` for the rest of the process. A probe on every `app.*` binding before the scenario test confirmed it.
+- **Fix.** This is test-only. The `reads` fixture imports `app.services.sealed_read_execution` before it patches.
+  - The two files in one process: 76 passed.
+  - The 13 files that use the harness: `-n 4` twice, 303 passed each time (before: 44 or 65 failures, depending on scheduling); one process, 303 passed.
+  - Ruff unchanged: 1 pre-existing import-sort finding.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `1382300b9`; this entry is the next commit |
+| track / milestone | Core / test infrastructure (order independence) |
+| requirement_ids | Nexus open item: mailbox `not_found` leak |
+| changed_paths | `backend/tests/services/test_object_resolution.py`, this ledger |
+| passed / failed / not_run | as above / none / full-suite rerun |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review |
+| next_action / owner | Nexus: review `1382300b9`. Core: Nexus's single-process `test_voice_session_service` hang |
