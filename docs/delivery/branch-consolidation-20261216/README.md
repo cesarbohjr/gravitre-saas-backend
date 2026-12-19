@@ -3319,3 +3319,46 @@ This comes from reading the scripts only. No run was made.
 - **ttft** (`scripts/verify-unified-turn-task-ttft-live.py`) exits 1 when `functional_pass_n < functional_n`. At least one case failed its functional check: HTTP 200 with a non-empty reply, plus, per case, `awaiting_confirm`, a non-social reply, or no catalog identifier. The case rows don't expose the per-probe functional flag, so which case failed is not visible. `mixed_hey_apollo` and `apollo_list_write` lack `model_ttft_ms`.
 
 Cause is not established for either. Text-brain triage belongs to Core.
+
+#### Core: text-brain triage of the standing-battery failures in run 50463207630 (2026-12-19, Claude Core)
+
+Voice handed this to Core (`13c8e88ee`, `980aeb0d6`). Evidence: `voice-lane-20261218/live-run-50463207630/standing.summary.txt`, the battery sources at `5c835a684`, the gateway run locally with no provider, and the signed chat replay from `tests/scripts/test_phase2_phrase_bank_audit.py` (scratch copy, not committed) for the four phase2 cases.
+
+**Finding:** one family explains phase2, mapper and persona. These probes require a unified-turn audit for turns that the product now answers earlier, by design. No Core defect was found, and the replies themselves are correct. ttft is not determined.
+
+- **`UNIFIED_TURN_SHADOW_ENABLED=false` is not the cause.** The harness runs with LIVE on. `emit_unified_turn_shadow_audit` writes `unified_turn.live.*` whatever the shadow flag says, which is why 17 of 21 phase2 cases had an audit.
+- **mapper:** fails by construction.
+  - `verify-unified-turn-phase4-live.py` sends only "Hey" and "Thank you". It passes only if one of them gets a live-served `unified_turn.live.completed`.
+  - Both are `phrase_bank` shortcuts in the gateway (the gateway test added in `d586cb0b6` asserts this), so the unified turn never runs.
+- **persona:** PARTIAL by construction.
+  - 4 of its 10 prompts are `phrase_bank` shortcuts: "hey" (greeting), "how's it going" (how_are_you), "what can you help with" (meta_capability) and "thanks". The other 6 fall through to the unified turn.
+  - So at most 18 of 30 turns (60%) can have the `unified_turn` audit it requires, below its 80% PASS bar. No hard failure was reported (no cheer, no catalog leak).
+- **phase2, 4 of 21:**
+  - `imperfect_connectr`: answered by the gateway `connector_status` shortcut (reproduced locally with Slack connected), which writes no audit. In July it reached the unified turn.
+  - `status_check_pending` ("Did you send it yet?" with the Gmail pending seed): the replay answers "Not yet. I still need your approval.". The only audit written is `cognitive.loop.completed`, with no unified-turn audit.
+  - `imperfect_aprove_pending` and `imperfect_voice_filler_aprove`: since 2026-11-03 (`ceb5f9bc3`), the unified turn deliberately hands a confirmation against a pending write to the classical resolver. It records `unified_turn.live.fallthrough` with `fallthrough_reason=pending_family_classical_resume` and `outcome_kind=skipped`, with no model call; the code comment cites a corrupted live Gmail send. `skipped` is not in `TASKISH_OUTCOMES`, which matches the reported `shadow_outcome` with latency 0. The passing run of 2026-07-27 (`4f451b800`) predates this hand-off.
+- **ttft:** not determined.
+  - `functional_pass_n < functional_n`, but the case rows do not carry `functional_ok`.
+  - The two probes without `model_ttft_ms` are both Apollo list writes. `apollo_list_write` requires `awaiting_confirm`; `mixed_hey_apollo` requires Apollo, list, approval, yes or connect in the reply.
+  - Hypothesis only: with no Apollo connection in the isolated environment and live providers held, no write is staged.
+  - Smallest next step: Voice adds `functional_ok` (bool) to `_CASE_VERDICT_KEYS` in `scripts/voice_standing_acceptance.py`.
+
+**Proposed fixes (probe and contract; owners named; nothing changed here):**
+1. **mapper (Voice/Integration):** send a task-shaped message that reaches the unified turn, such as phase2's email intent. Accepting the phrase-bank audit would empty the probe of its meaning (a live-served unified turn).
+2. **persona (Voice/Integration):**
+   - Judge phrase-bank turns on text only, with the outcome marked not applicable, as Nexus ruled for greeting and thanks.
+   - Compute the 80% bar over turns that reach the unified turn, or replace the four shortcut prompts.
+3. **phase2 (Integration, Nexus to rule):**
+   - For confirmations against a pending write, accept `unified_turn.live.fallthrough` with `pending_family_classical_resume` as labelled classical-resolver proof (outcome not applicable; text checks still apply).
+   - For `status_check_pending` and `imperfect_connectr`, either Core emits scoped audits for the connector-status shortcut and the pending-status answer (same shape as `d586cb0b6`), or the probe judges them on text and the SSE `answer_explanation`. Core can implement the audit emitters once Nexus picks one.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | this commit |
+| track / milestone | Core triage (text brain) for Voice gates 2 and 3 / M1 |
+| requirement_ids | standing batteries phase2, persona, mapper, ttft |
+| changed_paths | this ledger only |
+| passed / failed / not_run | local gateway classification and signed replay reproduce phase2 `status_check_pending` and `imperfect_connectr`; code path identified for the two approve cases / none / hosted re-run (paid; founder) |
+| status_by_requirement | mapper and persona: cause identified (probe vs. gateway); phase2: cause identified for 4 of 4; ttft: not determined; M1 NOT CERTIFIED |
+| remaining_blockers | probe or contract changes (Voice/Integration) and Nexus's ruling; ttft per-probe flag |
+| next_action / owner | Nexus: rule on options 1–3; Voice: expose `functional_ok`; Core: audit emitters if Nexus chooses them |
