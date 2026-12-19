@@ -82,8 +82,8 @@ class FullInventoryTests(unittest.TestCase):
     def test_exact_union_passes_but_never_certifies_m1(self):
         rc, result = self.verify()
         self.assertEqual(rc, 0)
-        self.assertEqual(result["tests"], 19)
-        self.assertEqual(result["msp_assigned"], 5)
+        self.assertEqual(result["tests"], 20)
+        self.assertEqual(result["msp_assigned"], 6)
         self.assertTrue(result["passed"])
         self.assertFalse(result["m1_certified"])
 

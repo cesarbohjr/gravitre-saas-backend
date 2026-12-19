@@ -2982,3 +2982,23 @@ Readback of [run 50451279956](https://github.com/cesarbohjr/gravitre-saas-backen
 | status_by_requirement | backend regression gate NOT MET; M1 NOT CERTIFIED |
 | remaining_blockers | stale inventory expectation (Integration); one clean run on a candidate with the fix |
 | next_action / owner | Integration: two-number fix after run 50455489155 finishes |
+#### Integration: stale inventory unit test after the sixth MSP module (2026-12-19, Claude Integration)
+
+Reported by Nexus (`dbab5de06`). Run 50451279956 on `524baf3c2` passed all 10 shards, but its inventory job failed at `scripts/ci/test_m1_backend_regression.py::test_exact_union_passes_but_never_certifies_m1`.
+
+`524baf3c2` added `tests/integration/test_voice_assignment_registered.py` to `MSP_STACK_MODULES` in `m1-backend-regression-shard.py`, making six modules. The test still pinned `tests == 19` and `msp_assigned == 5`.
+
+Fix: pin 20 and 6. The literals stay deliberate, so the next change to the MSP list must update them on purpose. Results: before the fix 1 of 14 fails (`20 != 19`); after it, 14 of 14 pass (`python -m unittest discover -s scripts/ci -p test_m1_backend_regression.py`). No other file changed.
+
+Queue: pushed while 50455489155 (`05ae5ed3a`) was in progress, with no run waiting. The group has `cancel-in-progress: false`, so this push queues the next held run and does not cancel 50455489155. The inventory job of 50455489155 runs that candidate's copy, so it is expected to fail the same way.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | this commit |
+| track / milestone | Integration / M1 |
+| requirement_ids | full M1 backend inventory verification |
+| changed_paths | `scripts/ci/test_m1_backend_regression.py`, this ledger |
+| passed / failed / not_run | 14 of 14 / none / the hosted inventory job on this commit |
+| status_by_requirement | IMPLEMENTED, TESTED locally; hosted result pending |
+| remaining_blockers | none |
+| next_action / owner | Nexus: read the held run on this commit |
