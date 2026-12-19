@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.config import Settings, get_settings
@@ -816,6 +816,7 @@ class ConversationalExecutionService:
                 return replay
         # Claim before running so a second "yes" cannot create a second agent,
         # workflow or run while this one is in flight.
+        claimed_at = datetime.now(timezone.utc)
         await self._state.update_task_state(
             conversation_id,
             org_id,
@@ -826,7 +827,7 @@ class ConversationalExecutionService:
                     "params": pending.get("params") or clarified,
                     "status": "executing",
                     "lifecycle": "EXECUTING",
-                    "claimed_at": datetime.now(timezone.utc).isoformat(),
+                    "claimed_at": claimed_at.isoformat(),
                 }
             },
         )
@@ -873,6 +874,11 @@ class ConversationalExecutionService:
                 task_type,
                 exc,
             )
+            if task_type == "create_assignment":
+                return await self._settle_raised_assignment(
+                    client, org_id=org_id, user_id=user_id, conversation_id=conversation_id,
+                    clarified=pending.get("params") or clarified, claimed_at=claimed_at,
+                )
             result = ExecutionResult(
                 success=False,
                 entity_type=task_type,
@@ -1028,6 +1034,66 @@ class ConversationalExecutionService:
             structured={"verification": evidence},
             outcome_verified=verified,
         )
+
+    async def _settle_raised_assignment(
+        self, client: Any, *, org_id: str, user_id: str, conversation_id: str,
+        clarified: dict[str, Any], claimed_at: datetime,
+    ) -> ExecutionResult:
+        """Release the claim of a raised assignment only when no job exists.
+
+        The failure may come before the job insert (missing RPC, write guard) or
+        after it (read-back, audit). An independent read of this actor's jobs in
+        this conversation decides. The lower bound reaches one lease back from the
+        claim, so database clock skew or an earlier assignment can only make the
+        answer "uncertain". Uncertain keeps the claim held until the lease
+        expires; a second "yes" then replays "already running" instead of
+        creating a duplicate.
+        """
+        existing: list[Any] | None = None
+        if conversation_id:
+            floor = claimed_at - timedelta(seconds=_EXECUTING_LEASE_SECONDS)
+            try:
+                existing = list(
+                    client.table("agent_jobs").select("id").eq("org_id", org_id)
+                    .eq("created_by", user_id)
+                    .contains("payload", {"context": {"conversation_id": conversation_id}})
+                    .gte("created_at", floor.isoformat()).limit(2).execute().data or []
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "chat_assignment_existence_unreadable org_id=%s error=%s", org_id, type(exc).__name__,
+                )
+                existing = None
+        if existing is None or existing:
+            return ExecutionResult(
+                success=False, entity_type="agent_job", entity_id="", result_url="/assignments",
+                title="Assignment not confirmed",
+                body="I couldn't confirm whether the assignment was saved. Check Assignments before trying again.",
+                error_code="OUTCOME_UNCERTAIN",
+            )
+        result = ExecutionResult(
+            success=False, entity_type="create_assignment", entity_id="", result_url="/ai",
+            title="Assignment not created",
+            body="I couldn't create the assignment, and nothing was saved. Say yes to try again.",
+            error_code="ASSIGNMENT_NOT_CREATED",
+        )
+        self._finalize_task_outcome(
+            client, org_id=org_id, user_id=user_id, conversation_id=conversation_id, result=result,
+        )
+        await self._state.update_task_state(
+            conversation_id,
+            org_id,
+            {
+                "pending_task": {
+                    "type": "create_assignment",
+                    "status": "awaiting_confirm",
+                    "params": clarified,
+                    "last_error": result.body,
+                    "error_code": result.error_code,
+                }
+            },
+        )
+        return result
 
     async def _create_assignment(
         self, org_id: str, user_id: str, clarified: dict[str, Any], client: Any,
