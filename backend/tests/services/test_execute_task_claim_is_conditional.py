@@ -220,3 +220,15 @@ async def test_real_state_service_fences_a_claim_committed_by_another_replica(ta
     assert calls == []
     assert not result.success and result.error_code == "WRITE_IN_FLIGHT"
     assert db.tables["conversations"][0]["task_state"]["pending_task"]["claimed_at"] == rival["claimed_at"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("task_type", ALL)
+async def test_task_restaged_with_new_params_is_not_claimed(task_type):
+    # Same type and status, new parameters, saved between this turn's read and its claim.
+    restaged = {**_awaiting(task_type), "params": {**PARAMS[task_type], "revised": "yes"}}
+    svc = _service(_awaiting(task_type), rival=restaged)
+    result, calls = await _yes(svc, task_type)
+    assert calls == []
+    assert not result.success and result.error_code == "EXECUTION_NOT_STARTED"
+    assert svc._state.s["pending_task"] == restaged  # the newer draft is kept

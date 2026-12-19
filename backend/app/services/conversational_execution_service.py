@@ -1,6 +1,7 @@
 """Post-dialogue task execution for universal and per-agent chat surfaces."""
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
@@ -1174,7 +1175,10 @@ class ConversationalExecutionService:
 
         def _token(row: Any) -> tuple[Any, ...]:
             row = row if isinstance(row, dict) else {}
-            return tuple(row.get(k) for k in ("type", "status", "claimed_at", "main_call_started_at"))
+            # Params too: a task re-staged with new details must not be claimed
+            # (and run) on a confirmation of the old ones.
+            params = json.dumps(row.get("params"), sort_keys=True, default=str)
+            return (*(row.get(k) for k in ("type", "status", "claimed_at", "main_call_started_at")), params)
 
         def build_claim(stored: dict[str, Any]) -> dict[str, Any] | None:
             if _token(stored.get("pending_task")) != _token(read):
