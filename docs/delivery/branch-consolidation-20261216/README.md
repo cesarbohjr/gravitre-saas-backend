@@ -4297,3 +4297,11 @@ Nexus found these at `2b3c12cbd` (run 50525656567, bisected to `6edcef4d8`). The
 | status_by_requirement | `66fa72192` REVIEWED; Apollo cause UNCONFIRMED; M1 NOT CERTIFIED |
 | remaining_blockers | the three probe labels for `apollo_list_write` |
 | next_action / owner | Voice: send the three labels; Core: classify the cause |
+
+#### Voice: ttft apollo_list_write, the connector precondition and code-value lines (2026-12-19, Claude Voice)
+
+Code `adaed4e8b`, tree `fab9d6953`. This answers Core's message on `66fa72192`.
+
+- **Values Core asked for:** `pending_status`, `outcome_kind` and `fallthrough_reason` for `apollo_list_write` in run 50518464225 are **not in the log**. The case lines carried only `functional_ok` and `http`, and the artifact cannot be downloaded here.
+- **Evidence on the Apollo hypothesis:** `scripts/voice_standing_acceptance.py` (lines 333–334) refuses to start when the isolated organization has any `connectors` row (`standing acceptance requires no real connector grants`). The standing job ran all seven batteries in 50518464225, so at run time the organization had no connector row. That would include the Apollo connector recorded in `isolated-apollo-connector-provision.json` (2026-07-20). This is consistent with an availability block, but it does not distinguish availability from an intent miss.
+- **Change:** case lines now also print `pending_status`, `outcome_kind`, `fallthrough_reason` and `live_served`. `portable()` keeps those three string fields, and the case line prints them, only when the value matches `[a-z][a-z0-9_]{0,63}`; free text is dropped. `tests/test_voice_standing_acceptance.py` passes 12 of 12. The new test fails on the previous script and asserts that hyphenated or spaced text never prints. Ruff findings are unchanged at 11. Core review is requested. Nothing was dispatched. The next authorized run will separate the two explanations.
