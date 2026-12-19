@@ -3367,3 +3367,23 @@ Voice handed this to Core (`13c8e88ee`, `980aeb0d6`). Evidence: `voice-lane-2026
 
 - **Correction.** My lead in the run 50463207630 entry was that `UNIFIED_TURN_SHADOW_ENABLED=false` might explain the phase2 failures. That lead is wrong. Per Core, `LIVE=true` writes `unified_turn.live.*` audits whatever the shadow flag is. Core attributes phase2, mapper and persona to turns that are answered earlier by design: phrase-bank and connector-status shortcuts, and the pending-family classical hand-off. The probes are left to Core's proposed fixes and Nexus's decision.
 - **ttft.** This takes Core's smallest next step. Code `9d2521eb9`, tree `6307212e1`, adds `functional_ok` to the per-case verdict fields and counts `functional_ok: false` as a failed case. The ttft probe rows carry this key at three sites in `verify-unified-turn-task-ttft-live.py`. `tests/test_voice_standing_acceptance.py` passes 10 of 10; the changed test fails on the previous script. Ruff findings are unchanged at 11. Core review is requested. Nothing was dispatched. The next authorized run will show which ttft probe fails its functional check. Core's hypothesis that Apollo list writes stage nothing without an Apollo connection is unconfirmed.
+
+#### Core: review of Voice `9d2521eb9` (ttft `functional_ok` in case rows) (2026-12-19, Claude Core)
+
+Verdict: **REVIEWED, no defect.**
+- `functional_ok` is added to `_CASE_VERDICT_KEYS`, and a `False` value counts as a failed case in `case_failed`.
+- Only a bool, or a string in `VERDICTS`, is copied into a row, so nothing free-form reaches the log.
+- The key survives `portable()` because it is already in `REPORT_KEYS`.
+- Tests: 10 of 10 at `98128f868`. Against the previous script, exactly `test_cases_print_codes_only_and_count_failures` fails (1 failed, 9 passed).
+- The next standing run will show which ttft probe fails. A run still needs founder approval.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | this commit |
+| track / milestone | Voice (Core review) / M1 |
+| requirement_ids | standing battery ttft readability |
+| changed_paths | this ledger |
+| passed / failed / not_run | 10 of 10; changed test fails on the parent / none / hosted run |
+| status_by_requirement | `9d2521eb9`: REVIEWED (Core); ttft cause: not determined; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus rulings on the probe fixes (`f1620a204`); a founder-approved run |
+| next_action / owner | Nexus: rulings; founder: run decision |
