@@ -2269,7 +2269,8 @@ export const assistantApi = {
         entity_id?: string
       } | null
     }>(apiUrl(`/api/assistant/conversation/${conversationId}/state`)),
-  executeConversationTask: (conversationId: string) =>
+  /** Approve the proposal `pendingActionId` (`task_state.pending_task.id`). Core refuses (409) a confirm for any other proposal. */
+  executeConversationTask: (conversationId: string, pendingActionId?: string | null) =>
     postJson<{
       success: boolean
       message: string
@@ -2288,7 +2289,10 @@ export const assistantApi = {
         task_label?: string
       }
       task_state?: Record<string, unknown>
-    }>(apiUrl(`/api/assistant/conversation/${conversationId}/execute`), { confirm: true }),
+    }>(apiUrl(`/api/assistant/conversation/${conversationId}/execute`), {
+      confirm: true,
+      ...(pendingActionId ? { pending_action_id: pendingActionId } : {}),
+    }),
   submitFeedback: (data: {
     message_id: string
     helpful: boolean

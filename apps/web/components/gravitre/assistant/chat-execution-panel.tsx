@@ -195,6 +195,9 @@ export type OrchestrationStepPreview = {
 }
 
 export type ChatPendingTask = {
+  /** Core's id for this proposal; an Approve names it so it can't act on a newer one (C04 a1). */
+  id?: string
+  expires_at?: string
   type?: string
   status?: string
   params?: {

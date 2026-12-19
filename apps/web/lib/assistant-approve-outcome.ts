@@ -29,6 +29,37 @@ export type ApproveOutcome = {
   toastText: string
   /** Reply text to use only when Core sent none. */
   fallbackReply: string
+  /** The proposal changed or expired before it ran: reload the conversation to show the current one. */
+  reloadState?: boolean
+}
+
+/** Core's reasons for refusing an Approve of a proposal that is no longer the one pending (C04 a1). */
+const STALE_PROPOSAL = new Set(["pending_action_mismatch", "pending_expired"])
+export const APPROVE_STALE_TEXT = "Nothing ran. This approval was for an earlier or expired version of the action; review the current one."
+
+const trimStop = (text: string) => text.trim().replace(/[.\s]+$/, "")
+
+/** Core's own sentence for that refusal (`error`, or `detail.message`), never its reason code. */
+function staleProposalText(error: unknown): string {
+  const payload = (error as { payload?: unknown }).payload as
+    | { error?: unknown; message?: unknown; detail?: { message?: unknown } }
+    | null
+    | undefined
+  for (const text of [payload?.error, payload?.message, payload?.detail?.message]) {
+    if (typeof text === "string" && /\s/.test(text.trim())) return trimStop(text)
+  }
+  return ""
+}
+
+/** Core's reason when it refused an Approve because the proposal changed or expired, else null. */
+export function staleProposalReason(error: unknown): string | null {
+  if (!(error instanceof Error) || (error as { status?: unknown }).status !== 409) return null
+  const payload = (error as { payload?: unknown }).payload as
+    | { details?: { reason?: unknown }; detail?: { reason?: unknown } }
+    | null
+    | undefined
+  const reason = payload?.details?.reason ?? payload?.detail?.reason
+  return typeof reason === "string" && STALE_PROPOSAL.has(reason) ? reason : null
 }
 
 export const APPROVE_UNCONFIRMED_TEXT =
@@ -51,6 +82,12 @@ export function approveResultWithLifecycle(answer: ApproveAnswer): ChatExecution
 }
 
 export function describeApproveAnswer(answer: ApproveAnswer): ApproveOutcome {
+  // The proposal changed between Core's check and the run: Core ran nothing (C04 a1).
+  const code = (answer.execution_result as { error_code?: unknown } | null | undefined)?.error_code
+  if (answer.success === false && typeof code === "string" && STALE_PROPOSAL.has(code)) {
+    const text = answer.message ? `Nothing ran. ${trimStop(answer.message)}.` : APPROVE_STALE_TEXT
+    return { state: "idle", confirmedComplete: false, toastTone: "info", toastText: text, fallbackReply: text, reloadState: true }
+  }
   const result = approveResultWithLifecycle(answer)
   const state = result ? deriveAiRuntimeState({ status: "ready", executionResult: result }) : "idle"
   const confirmedComplete = state === "completed" && answer.success === true
@@ -78,9 +115,16 @@ export type ApproveFailure = {
   message: string
   /** Offer Approve again only when Core refused or nothing was sent. */
   offerApproveAgain: boolean
+  /** Drop this Approve and reload the conversation: Core holds a different proposal, or none. */
+  reloadState?: boolean
 }
 
 export function describeApproveFailure(error: unknown, refusedText: (detail?: string) => string): ApproveFailure {
+  // A 409 for a changed or expired proposal is a refusal before anything ran, not an existing request.
+  if (staleProposalReason(error)) {
+    const said = staleProposalText(error)
+    return { message: said ? `Nothing ran. ${said}.` : APPROVE_STALE_TEXT, offerApproveAgain: false, reloadState: true }
+  }
   const failure = classifyWriteFailure(error)
   switch (failure.kind) {
     case "not_sent":

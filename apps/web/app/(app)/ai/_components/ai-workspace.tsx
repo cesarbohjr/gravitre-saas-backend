@@ -867,7 +867,7 @@ export function AiWorkspace({
     if (!conversationId || confirmExecuting) return
     setConfirmExecuting(true)
     try {
-      const result = await assistantApi.executeConversationTask(conversationId)
+      const result = await assistantApi.executeConversationTask(conversationId, pendingTask?.id ?? null)
       // Core answered, but the person has moved to another conversation: don't write this
       // answer into the thread they are looking at. The history reload shows it where it belongs.
       const stillActive = activeConversationIdRef.current === conversationId
@@ -919,6 +919,10 @@ export function AiWorkspace({
           })
         }
       }
+      if (outcome.reloadState && stillActive) {
+        setPendingTask(null)
+        void mutateSwrKey(`ai-conversation-state-${conversationId}`)
+      }
       if (outcome.toastTone === "success") {
         toast.success(outcome.toastText)
       } else if (outcome.toastTone === "error") {
@@ -936,11 +940,16 @@ export function AiWorkspace({
         setPendingTask(null)
         setDialogueMode("answer")
       }
-      toast.error(failure.message)
+      // Nothing ran and Core now holds a different proposal (or none): show what is current, never retry.
+      if (failure.reloadState && activeConversationIdRef.current === conversationId) {
+        void mutateSwrKey(`ai-conversation-state-${conversationId}`)
+      }
+      if (failure.reloadState) toast.info(failure.message)
+      else toast.error(failure.message)
     } finally {
       setConfirmExecuting(false)
     }
-  }, [confirmExecuting, mutateConversations, notifications, setMessages])
+  }, [confirmExecuting, mutateConversations, mutateSwrKey, notifications, pendingTask?.id, setMessages])
 
   const notifyInlineTaskComplete = useCallback(
     (title: string, message: string) => {
