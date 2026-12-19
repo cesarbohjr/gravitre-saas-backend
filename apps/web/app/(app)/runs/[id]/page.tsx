@@ -620,6 +620,8 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     if (mutationLock.current) return
     mutationLock.current = true
     setIsResolvingApproval(true)
+    // Before the request: the page's own refresh can show the run past approval before Core's answer arrives.
+    decidedHereRef.current = true
     try {
       const result = await workflowsApi.resumeRun(id, {
         decision,
@@ -627,7 +629,6 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       }, scope)
       if (!canActInCurrentScope()) return
       showApprovalReceipt(result)
-      decidedHereRef.current = true
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
       if (!canActInCurrentScope()) return
@@ -650,6 +651,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     if (mutationLock.current) return
     mutationLock.current = true
     setIsResolvingApproval(true)
+    decidedHereRef.current = true
     try {
       const result = await workflowsApi.decideApprovalBatch(id, {
         batchId: approvalBatch.batchId,
@@ -664,7 +666,6 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       }, scope)
       if (!canActInCurrentScope()) return
       showApprovalReceipt(result)
-      decidedHereRef.current = true
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
       if (!canActInCurrentScope()) return
@@ -687,13 +688,13 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
     if (mutationLock.current) return
     mutationLock.current = true
     setIsResolvingApproval(true)
+    decidedHereRef.current = true
     try {
       const result = decision === "approved"
         ? await approvalsApi.approve(id, undefined, scope)
         : await approvalsApi.reject(id, undefined, scope)
       if (!canActInCurrentScope()) return
       showApprovalReceipt(result)
-      decidedHereRef.current = true
       await Promise.allSettled([mutate()])
     } catch (err) {
       if (!canActInCurrentScope()) return

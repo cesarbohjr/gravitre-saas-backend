@@ -46,6 +46,8 @@ async function focused(page: Page): Promise<Stop> {
   return page.evaluate(() => {
     const el = document.activeElement as HTMLElement | null
     if (!el || el === document.body) return { name: "(body)", tag: "body", visible: false, inMain: false }
+    // Tab past the last control moves focus to the browser itself; the page keeps its last activeElement.
+    if (!document.hasFocus()) return { name: "(outside the page)", tag: "outside", visible: false, inMain: false }
     const shows = (x: Element) => {
       const cs = getComputedStyle(x)
       return (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || (cs.boxShadow !== "none" && !/^(rgba\(0, 0, 0, 0\)[^,]*,?\s*)+$/.test(cs.boxShadow))
@@ -114,9 +116,41 @@ test.describe("Keyboard only: approve, then the receipt and the outcome (fixture
     const rest: Stop[] = []
     for (let i = 0; i < 40; i++) { await page.keyboard.press("Tab"); rest.push(await focused(page)) }
     expect(new Set(rest.map((s) => `${s.tag}:${s.name}`)).size, "Tab is stuck on one control").toBeGreaterThan(3)
-    expect(rest.filter((s) => s.tag !== "body" && !s.visible).map((s) => s.name), "stops without a visible focus indicator").toEqual([])
+    expect(rest.filter((s) => s.tag !== "body" && s.tag !== "outside" && !s.visible).map((s) => s.name), "stops without a visible focus indicator").toEqual([])
     expect(await calls(page, APPROVE)).toBe(1)
     expect(errors).toEqual([])
+  })
+})
+
+test.describe("Keyboard only: the run finishes before Core's approval answer arrives (fixture-only states)", () => {
+  test.skip(({ isMobile }) => isMobile, "hardware-keyboard pass")
+
+  test("focus moves to the run title, not the page body, when the page's own refresh shows the finished run first", async ({ page }) => {
+    // Seen in CI run 50451279933 on 524baf3c2: the run page polls while a run waits for approval, so the
+    // refreshed run can arrive before the approval POST answers. The card then unmounted with focus in it.
+    await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
+    await installOverrides(page, {
+      ...persona.smbOwner,
+      [`GET /api/runs/${RUN}`]: { status: 200, body: pending },
+      [`GET /api/business-outcomes/${RUN}`]: { status: 200, body: {} },
+      [APPROVE]: { status: 200, body: { success: true, status: "completed" }, delayMs: 6_000 },
+    })
+    await page.goto("/e2e/shots/run-detail")
+    await expect(page.getByRole("region", { name: "Your approval is needed" })).toBeVisible()
+    await tabTo(page, /^Approve and continue$/)
+    await setReplies(page, {
+      [`GET /api/runs/${RUN}`]: { status: 200, body: committed },
+      [`GET /api/business-outcomes/${RUN}`]: { status: 200, body: outcome },
+    })
+    await page.keyboard.press("Enter")
+    // The poll shows the finished run while the approval answer is still on its way.
+    await expect(page.getByRole("button", { name: /^(Approve and continue|Reject)$/ })).toHaveCount(0, { timeout: 5_000 })
+    expect(await calls(page, APPROVE)).toBe(1)
+    await expect(page.locator("h1#run-outcome-title")).toBeFocused()
+    // The late answer does not move focus again or offer a second decision.
+    await page.waitForTimeout(6_500)
+    await expect(page.locator("h1#run-outcome-title")).toBeFocused()
+    expect(await calls(page, APPROVE)).toBe(1)
   })
 })
 
