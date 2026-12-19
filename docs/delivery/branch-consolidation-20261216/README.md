@@ -2034,3 +2034,29 @@ Content fields (`properties`, `note`) are unaffected. Every shipped Play already
 - A malformed `expires_at` is treated as no expiry.
 - Orchestration is bound at the route only.
 - The admin queue's own expiry at approval was not verified.
+
+#### Core lane: C04 b3 and b4, replay-safe ACTIONED and activity rows, met without a migration (2026-12-19, Claude Core)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | test commit `52219069b` on parent `26a3b431d`; this entry is the next commit (readback in the push result) |
+| track / milestone | Core / M1 |
+| requirement_ids | C04 b3, C04 b4 |
+| changed_paths | `backend/tests/services/test_replayed_finalize_publishes_once.py` (new, test only); this ledger; `docs/delivery/m1-gap-ledger.md` |
+| passed | New module: 2 passed. With `test_durable_outcome_delivery.py`, the notification modules and every `*outcome*` test module, `-n 8`: 478 passed. **PostgreSQL** `tests/db`: 648 passed, 30 skipped, 8 failed; these are the same 8 PostgREST cases as in the a6 entry. Covered there: `test_step_claim_restart_pg.py::test_settled_restart_readback_status_and_operations` asserts one ACTIONED row and one notification after redelivery. All local |
+| failed | none. Negative check: with no `delivery_id`, the activity test fails (the replay makes a second notification). This shows the test depends on the stable id. It is not failing-first evidence, because the code was already correct |
+| not_run | the 8 PostgREST cases (environment); hosted CI; full backend suite; live provider |
+| status_by_requirement | C04 b3 and b4: IMPLEMENTED and INTEGRATED by `e47ef19be` (PR #611 recovery); TESTED; not REVIEWED |
+| remaining_blockers | C04: a3, a4, a7, c1, c2 owner rulings; a6 and b3/b4 review; the a1 id becomes required after the web client is deployed |
+| next_action / owner | independent review of this finding (Nexus or Integration) |
+
+**Finding.** Core's C04 scoping listed b3 (a replayed finalize can add a second ACTIONED row for a write that is not an Objective write) and b4 (activity events have no dedupe key). Both said a review-only migration was needed. Neither needs one any more. The restart-safe delivery work in `e47ef19be` gives both projections a stable id, enforced by the primary key:
+- **b3.** Every ACTIONED row's id is `outcome_delivery_id(org, run, "actioned", "<action_tool>:<receipt id or position>")` and is written with `insert_once`. A replay hits 23505 and reads the row back. This holds with or without a governed receipt.
+- **b4.** On the run finalize path, the inbox notification's id is `outcome_delivery_id(org, run, status, "notification")`. `emit_notification` returns before Slack, email, live and `_record_connector_activity` when the row already exists. The activity row is written only for a newly created notification.
+
+**Residuals (not duplicates).**
+- **Position-based id.** A write with no receipt is identified by its position in the write list. If a reconciled event rebuilt that list in a different order, the ids would shift, and a replay could then add a row.
+- **Crash window.** If the process stops after the notification is created and before the activity insert, the replay skips the activity, so the row is missing. This under-reports; it does not duplicate.
+- **No-run paths.** Chat orchestration without a run (`chat_orchestration_runs.py`, `chat_orchestration_service.py`, `persist_run=False`) has no delivery id, so a retry can repeat a notification. These paths use `entity_type="conversation"`, so they write no activity or ACTIONED row and fall outside b3/b4.
+
+C04 stays PARTIAL. M1 NOT CERTIFIED.
