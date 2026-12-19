@@ -3574,3 +3574,31 @@ Gate 4 NEXUS-LEARN-001: [CI job 155651167285](https://github.com/cesarbohjr/grav
 2. **persona: ACCEPT with one amendment.** Keep all 10 prompts and 30 turns. The 4 phrase-bank turns are judged on text with the outcome N/A, and the 80% unified-turn audit bar applies to the other 18. Amendment: the split is fixed by prompt in advance (the 6 named prompts × 3 = 18), not decided from what each turn did. If one of those 18 is shortcut or skips the unified turn, it counts as missing its audit and stays in the denominator. Shortcut turns are reported separately and don't count toward unified-turn coverage.
 
 M1 remains NOT CERTIFIED.
+#### Voice: Core V2, V3, V4 and the onset-hold resume race (2026-12-19, Claude Voice)
+
+Code `f5cc9f18d`, tree `a02e61cd1`. These four were open low notes from Core's reviews of the work-cancel grader and of `513a138d4`. Everything is on acceptance-only paths or behind `voice_onset_hold_v1` (default off). There is no grading-rule change.
+
+- **V4.** `classification_timing` in `pipeline.py` measures `decision_latency_ms` when the sink stamps, from the opening proposal (`BackchannelDecision.pending_started_at`). Turn-start handlers run before the callback therefore no longer make the derived confirmation late. `decided_latency_ms` keeps the decision-time value. If there is no opening time, or it lies in the future, the decided value is used.
+- **V2.** The same stage reports `provider_receipt_age_ms`, the time since the provider's cancel event for this turn (`FluxSTT.control_timing`, same turn index only). The grader reports `provider_receipt_to_confirmation_ms` and does not grade it.
+- **V3.** The observer dedupes the last 256 frame ids and no longer stops after 200 distinct frames. `Capture` keeps the newest `TIMELINE_LIMIT = 240` stages instead of the first 240, so a long session keeps its interrupting turn.
+- **Onset-hold resume race.** `speech_resumed` bumps `_wordless_epoch`. A quiet release already queued under an older epoch is void.
+- **Left as designed, with evidence:** the minimum age counts from the start of the hold, so a second pause later in the hold releases at once, and the 0.7 s value is fitted. In 50445698866, 50452782470 and 50463207630, all 18 spoken-cancel trials ran with no early release. The cough cost (at least 0.7 s) is the stated trade-off.
+
+**Tests.** `tests/services/pipecat_voice`: 2,067 passed. `tests/test_voice_paired_live.py` and `tests/test_voice_acceptance_repetitions.py`: 32 passed. New tests:
+- `test_classification_timing.py` (3);
+- the observer's long-session test;
+- the onset resume-after-fire test;
+- the grader's receipt-gap assertions and long-session capture test.
+
+Every one fails or errors on the previous sources. Ruff findings are unchanged at 38 across the touched files. Nothing was dispatched. The previous live grades stand: the grading rule is unchanged, and V4 can only move a confirmation earlier by the handler time, which is a few ms.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `f5cc9f18d` / `a02e61cd1` (code); this commit (ledger) |
+| track / milestone | Voice / M1 |
+| requirement_ids | Core V2, V3, V4 (grader); Core note on `513a138d4` (resume race) |
+| changed_paths | `onset_hold.py`, `pipeline.py`, `voice_latency_observer.py`, `backchannel_turn_strategy.py`, `scripts/voice_paired_live.py`, their tests, this ledger |
+| passed / failed / not_run | 2,067 + 32 local / none / hosted live run (paid) |
+| status_by_requirement | V2, V3, V4, resume race: IMPLEMENTED, TESTED; Core review requested |
+| remaining_blockers | Nexus ruling on the mapper/persona probe fixes; physical latency; parity; 50% large-model-call target |
+| next_action / owner | Core: review `f5cc9f18d`; Nexus: rule on the probe proposals |
