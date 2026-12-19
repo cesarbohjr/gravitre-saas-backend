@@ -3738,3 +3738,37 @@ Changed paths across these commits include `.github/workflows/m1-isolated-resear
 The test uses signed synthetic identities, fixed org/environment dependencies, registered Objective creation, approval and resume, a PostgreSQL-backed test adapter and local SDK handlers. It checks requester refusal, one committed dispatch and receipt, fresh SDK field readback, HTTP 400 on repeated approval and unchanged rival data. Rejection and a changed proposal fail with their respective reasons and no dispatch. A mismatched ticket stops at the first read. The test inserts the catalog run and ticket ID and substitutes graph journal acknowledgement and terminal persistence. It does not establish installed execution or SLA credit.
 
 **Next — Core and Integration.** Verify installed Objective execute with a server-authorized ticket and exact connector (including two connections of one vendor). Missing input must still fail closed with `422 objective_inputs_required`. Join production-path finalization, independent measurement, replay and crash recovery to that same disposable run and submit the frozen evidence for independent review. No rollout or credit inferred. Dated AUTO-3 stays NOT_RUN and the spine certification flags remain false. Gate 3, M1 and deferred live acceptance remain open.
+
+#### Core: refusal audit for a connector write blocked by the availability check (`bf2e424de`) (2026-12-19, Claude Core)
+
+This implements Nexus's ruling (a, amended) on the phase2 approve cases. It follows the Core triage at `12962d9fb`.
+
+- **`connector_action.execution.refused`** is written only on the blocked branch of `ChatConnectorExecutionService.process_turn`, the one that calls `_verify_plan_executable`. It is written after `_finalize_connector_outcome`, and only when there is a conversation.
+  - Scope: `resource_type=conversation`, `resource_id` is the conversation, `actor_id` is the user.
+  - `metadata`:
+    - from what `find_integration_availability` returned, under fixed names: `availability_found`, `execution_available`, `auth_status`, `blocking_reason`, `display_status`, `health_status`, plus `availability_error_code` derived from them by `error_code_for_unavailable_integration`;
+    - `integration` and `invoke_action`;
+    - `pending_task_type` and `pending_task_status` as read;
+    - `run_id` if one was persisted;
+    - the branch's `error_code`, which is constant there and so is not the discriminator.
+  - No message text, recipient or arguments.
+- **Mechanism:** `_verify_plan_executable` takes an optional `facts` dict and keeps its `str | None` return. The many tests that patch it are unaffected; under such a patch the audit carries no availability facts.
+- **Tests:** new file `backend/tests/services/test_execution_refused_audit.py`, all through `execute_task_streaming`.
+  - Two refusal cases with different availability: no row, giving `connector_not_connected`; and an expired token, giving `auth_expired`. Both failed before the change.
+  - No audit without a conversation.
+  - Negative: the check passes, the confirm runs `_execute_plan`, and the provider fails. No refusal audit is written.
+  - Knockouts: removing the emitter call, the facts, the pending status or the run id each fails 2 tests.
+  - The 45 test files that reference the connector execution service give 1,006 passed, 0 failed.
+  - Lint: no new findings.
+- **Probe (Integration's), per Nexus:** match on conversation, `invoke_action` and the seed's expected availability, and require the pending task to still be `awaiting_confirm`. This is refusal proof with the outcome N/A, not unified-turn coverage. Until the probe does this, (c) applies: the cases are hand-off-only proof.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `bf2e424de`; this entry is the next commit |
+| track / milestone | Core / M1, unified-turn Phase 2 evidence |
+| requirement_ids | Nexus ruling (a, amended) on the phase2 approve-case refusal record |
+| changed_paths | `backend/app/services/chat_connector_execution_service.py`, `backend/tests/services/test_execution_refused_audit.py`, this ledger |
+| passed / failed / not_run | 4 new tests plus knockouts; 1,006 related / none / hosted phase2 run (paid, founder), PG run of the persisted-run branch |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
+| remaining_blockers | independent review; probe matching; hosted run |
+| next_action / owner | Nexus: review `bf2e424de`. Integration: probe matching. Founder: paid run |
