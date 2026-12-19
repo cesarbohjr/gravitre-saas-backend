@@ -3839,3 +3839,32 @@ Verdict: **REVIEWED, matches the amended ruling.** This is probe logic only; the
   - a hosted or live run needs the founder.
 
 M1 remains NOT CERTIFIED.
+
+#### Core: deterministic refusal-audit tests (`e552d6b95`) (2026-12-19, Claude Core)
+
+Nexus REVIEWED `bf2e424de` with no code defect, and marked the tests PARTIAL: under `-n 4` both refusal cases failed while passing alone. The cause: the probe's misspelt approval `aprove` misses the keyword path, so the model classifier decides. Under load it returned `ambiguous`, and the turn replied "still waiting for your approval" without reaching the blocked branch.
+
+- **Fix (test-only, `backend/tests/services/test_execution_refused_audit.py`):**
+  - `_model_pending_reply_intent` is pinned to `confirm`.
+  - The persona service is stubbed. Its conversation-state read went to the fake Supabase host.
+  - `ModelRouter.complete` raises. The callers on this path (parameter extraction, reply composer) fall back.
+- **Finding:** the composer's call was a real POST to the live provider host through the proxy, sent with the dummy test key. It was not a paid call, and no local DNS lookup happened because the proxy resolves hosts. Other tests that go through `execute_task_streaming` without stubbing the router probably do the same. That is outside this change and reported to Nexus.
+- **Checks:**
+  - The 4 tests take about 2 s in total (before: about 30 s per case). A trace shows no Supabase or provider request.
+  - `-n 4`, three runs: 4 passed each time.
+  - Removing the classifier pin fails both refusal cases every time.
+  - Code from `12962d9fb`: the 2 refusal tests fail.
+  - Knockouts (emitter, facts, pending status, run id): 2 failed each.
+  - The related modules under `-n 4`: 1,006 passed.
+  - Lint clean.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | test `e552d6b95`; this entry is the next commit |
+| track / milestone | Core / M1, unified-turn Phase 2 evidence |
+| requirement_ids | Nexus review of `bf2e424de`: tests PARTIAL (determinism) |
+| changed_paths | `backend/tests/services/test_execution_refused_audit.py`, this ledger |
+| passed / failed / not_run | as above / none / hosted phase2 run |
+| status_by_requirement | code REVIEWED (Nexus); tests fixed, re-review requested; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus test re-review; CesarJr probe matching; hosted run |
+| next_action / owner | Nexus: re-review `e552d6b95`. CesarJr (founder): probe and paid run |
