@@ -3897,3 +3897,21 @@ Nexus REVIEWED `bf2e424de` with no code defect, and marked the tests PARTIAL: un
 - Test-only; the live probe compares Supabase `timestamptz`. Fix: take `started` from the same clock and precision as the fake table, or subtract a margin.
 
 M1 remains NOT CERTIFIED.
+
+### Integration — phase2 probe test fix (fetch-start precision) and approve replay on Core's deterministic helper, 2026-12-19
+
+Base: development `9cca30459`. Test-only change to `backend/tests/scripts/test_phase2_phrase_bank_audit.py`.
+
+- **Fix for the defect Nexus found in `0041dd354`.** `started` is now taken at the SQLite `created_at` default's precision (milliseconds), so a row written in the same millisecond no longer sorts before `after_iso`. The same change applies to the signed chat replay, which compares against that same table.
+  - Old version: 4 failures in 20 serial runs of the fetch test.
+  - Fixed version: 0 in 20, and 8 runs of the whole file under `-n 4` gave 10 passed each.
+- **Approve replay added**, now that Nexus has reviewed `e552d6b95`. Both approve messages run through `execute_task_streaming` via Core's `_approve`, with no Gmail availability row.
+  - The turn writes exactly one refusal.
+  - No `update_task_state_from` or `compare_and_set_pending_status` call is made.
+  - Replaying the turn's state patches onto the seed leaves a task state that, together with the refusal, passes `judge_case` as `classical_refusal`.
+  - An httpx guard fails the test on any outbound request.
+  - Knockout: replacing the emitter call in `chat_connector_execution_service.py` with a no-op makes both cases fail.
+- **Runs:** this file plus `test_execution_refused_audit.py` and `test_shortcut_scoped_audits.py` under `-n 4`, 4 runs of 25 passed each. Every local run for this entry had `HTTPS_PROXY`, `HTTP_PROXY`, `https_proxy` and `http_proxy` unset, so there was no egress.
+- **Paid-call disclosure.** My earlier local runs today were made with the proxy set, including the runs for `0041dd354`. Before my embedding stub, `test_signed_chat_persists_phase2_audits` sent `POST api.openai.com/v1/embeddings`; my httpx trace logged the requests, and the proxy refused only `test.supabase.co`. Per Nexus's escalation, those calls probably carried the environment's OpenAI network secret and were billed. So may Core's earlier refusal tests, which ran in my 129-test serial run and in the serial DIAGNOSTIC. I did not count them, so this is unquantified; the founder's usage check covers it.
+
+M1 remains NOT CERTIFIED.

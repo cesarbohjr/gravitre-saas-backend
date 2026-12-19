@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from app.services.intent_gateway import GatewayContext, evaluate_intent_gateway
+from tests.operators.test_agent_intelligence import intelligence  # noqa: F401
 
 probe = runpy.run_path(str(Path(__file__).resolve().parents[3] / "scripts/verify-unified-turn-phase2-live.py"))
 
@@ -28,6 +29,13 @@ async def test_gateway_and_scoped_probe(case_index, category):
     assert judge(case, turn, row)["ok"] == (category == "greeting")
     row["metadata"]["category"] = "thanks"
     assert judge(case, turn, row)["ok"] == (category == "thanks")
+
+def _started_ms():
+    """The probe's start time at the SQLite created_at default's precision (milliseconds):
+    a row written in the same millisecond must not sort before it."""
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
 
 class AuditQuery:
     """SQLite transport for the audit writer and the probe's PostgREST operations."""
@@ -206,7 +214,7 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
         body = dict(messages=[dict(role="user", content=case["message"])], conversation_id=conv,
                     org_id=org, preferred_persona="default", mode=case.get("mode", "standard"))
         assert (await async_client.post("/api/assistant/chat", json=body)).status_code == 401
-        started = probe["utcnow"]()
+        started = _started_ms()
         response = await asyncio.wait_for(async_client.post("/api/assistant/chat", json=body, headers={"Authorization": "Bearer " + token}), timeout=45)
         assert response.status_code == 200, response.text[:300]
         if errors:
@@ -359,6 +367,52 @@ def test_phase2_approve_refusal_matches_seed_availability(case_id):
     finally:
         globs["APPROVE_EXPECTED_AVAILABILITY"] = saved
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case_id", ["imperfect_aprove_pending", "imperfect_voice_filler_aprove"])
+async def test_phase2_approve_refusal_from_the_classical_turn(intelligence, monkeypatch, case_id):  # noqa: F811
+    """Fixture replay: the probe's approve case through execute_task_streaming with no
+    Gmail availability row (Core's deterministic helper, e552d6b95). The refusal the
+    turn writes, and the task state its patches leave, satisfy the probe's matching."""
+    import copy
+    import httpx
+    from unittest.mock import MagicMock
+    import tests.services.test_shortcut_scoped_audits as scoped
+    from tests.services.test_execution_refused_audit import _approve
+    outbound = []
+    def guard(send):
+        def wrapped(self, request, *a, **kw):
+            outbound.append(request.url.host)
+            raise httpx.ConnectError("outbound host refused in this test", request=request)
+        return wrapped
+    monkeypatch.setattr(httpx.Client, "send", guard(httpx.Client.send))
+    monkeypatch.setattr(httpx.AsyncClient, "send", guard(httpx.AsyncClient.send))
+    services = []
+    class Recorded(MagicMock):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            services.append(self)
+    # _stream builds the conversation-state service from this name; record it so
+    # the patches the turn saved can be replayed onto the seed.
+    monkeypatch.setattr(scoped, "MagicMock", Recorded)
+    case = next(c for c in probe["CASES"] if c["id"] == case_id)
+    done, submitted = await _approve(intelligence, availability=None, state=copy.deepcopy(case["seed"]),
+                                     query=case["message"])
+    refusals = [a for a in submitted if a.get("action") == probe["REFUSED_ACTION"]]
+    assert len(refusals) == 1 and refusals[0]["resource_type"] == "conversation", done.full_content
+    state_service = services[0]
+    assert state_service.update_task_state_from.call_count == 0
+    assert state_service.compare_and_set_pending_status.call_count == 0
+    after = copy.deepcopy(case["seed"])
+    for call in state_service.update_task_state.await_args_list:
+        after.update(call.args[2] if len(call.args) > 2 else call.kwargs["updates"])
+    verdict = probe["judge_case"](case, {"http": 200, "assistant": done.full_content}, None,
+                                  refusal={"action": refusals[0]["action"], "metadata": refusals[0]["metadata"]},
+                                  task_state_after=after)
+    assert verdict["ok"], verdict["failures"]
+    assert verdict["coverage"] == "classical_refusal"
+    assert outbound == [], sorted(set(outbound))
+
 def test_phase2_refusal_fetch_reads_only_this_conversations_refusal(tmp_path, monkeypatch):
     import sqlite3
     monkeypatch.setattr("time.sleep", lambda _s: None)
@@ -367,7 +421,7 @@ def test_phase2_refusal_fetch_reads_only_this_conversations_refusal(tmp_path, mo
         conn.execute("create table audit_events(org_id text,actor_id text,resource_id text,resource_type text,"
                      "action text, metadata text,created_at text default (strftime('%Y-%m-%dT%H:%M:%fZ','now')))")
     db = type("Db", (), {"table": lambda self, name: AuditQuery(path)})()
-    started = probe["utcnow"]()
+    started = _started_ms()
     def write(conv, action, **meta):
         db.table("audit_events").insert(dict(org_id="org", actor_id="u", resource_id=conv,
                                              resource_type="conversation", action=action, metadata=meta)).execute()
