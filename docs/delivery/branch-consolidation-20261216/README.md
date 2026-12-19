@@ -4705,3 +4705,32 @@ The rest is docs and ledger. No migrations and no `apps/web` changes.
 - **No integration defect found.**
 
 M1 remains NOT CERTIFIED.
+
+#### Core — review of `493d80542` (AUTO-3c ticket creation audit and usage recovery, mixed-generation fence) — REVIEWED, one billing finding (2026-12-20, Claude Core)
+
+This review covers Core's next durability check from the AUTO-3c entry above. CesarJr wrote the commit, so this is not a self-review. All runs were local with no egress (the four proxy variables unset).
+
+- **Local PG run.** `tests/db/test_installed_sla_rescue_pg.py -k test_installed_sla_rescue` on a private PostgreSQL 16 cluster: 13 passed in 200 s. That covers the five new cases (`creation_restart`, `usage_restart`, `audit_restart`, `legacy_first`, `current_first`) and the eight existing ones.
+- **Checked, no defect:**
+  - `record_creation` runs before `_project_pending_approval` on both the new-run and the reconnect path, so no approval is published before audit and usage are confirmed.
+  - The billing period comes from the run's `created_at`, not from the clock at replay. A month rollover (the test moves `created_at` to 2025-12-31) charges the original period once.
+  - The usage key is `org:workflow_run:<run_id>:<period>`. Readback checks for exactly one row, with all seven fields.
+  - Audit rows use `outcome_delivery_id(org, run, "pending_approval", action)` through `insert_once`. A duplicate counts as acknowledged only when it has the same identity, and `write_audit_event` returns false while either projection is missing, which gives a 503 and a retry with the same IDs.
+  - Generation fence: `_core_ticket_creation` sits in the server-generated `parameters`, and `reconnect` digests the whole snapshot. A legacy run with a random billing key and a current run cannot adopt each other: 409, with no steps, audit, usage or approval written.
+  - Non-ticket executions keep the existing unkeyed usage, floor audit and emit path.
+- **Finding (medium; billing; not a double charge).** With `USAGE_ATOMIC_ENABLED` off, which is the code default, `apply_usage_with_overage` inserts usage first and overage second. If the worker dies between the two writes for a run at or over `workflow_runs_included`, the replay's `record_usage` reports a duplicate and returns early. The overage row is then never written. `record_creation` reads back only `usage_tracking`, so it confirms the run anyway. A scratch probe of exactly that sequence ended with 1 usage row and 0 overage rows. `usage_restart` and `audit_restart` run with the atomic writer on, and `creation_restart` stops before any usage is written, so the PG test does not reach this case. The atomic RPC commits both rows together and is not affected. The fix needs an owner decision, because each option changes behavior or a managed flag:
+  - (a) Refuse ticket creation when the atomic writer is off and the plan has an allowance. The run stays recoverable but held.
+  - (b) Add a keyed overage repair that recomputes the overage from durable usage ordered before this run's row.
+  - (c) Accept under-billing until `USAGE_ATOMIC_ENABLED` is on (it is a managed flag, so it is not changed here).
+- **Note (liveness only).** `creation_contract` binds `workflow_runs_included`. If the plan changes between the interrupted attempt and the replay, the run gets a permanent 409: it stays `pending_approval` with no visible approval. This matches the existing rule that only an untouched snapshot is reattached. It fails closed and grants no authority.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed `493d80542`; this entry is the next commit |
+| track / milestone | Core review / M1 (AUTO-3c) |
+| requirement_ids | AUTO-3c, Gate 3, DEC-012, ECO-014 |
+| changed_paths | this ledger |
+| passed / failed / not_run | 13 PG cases plus the overage probe / none / hosted readback of the PG job at `493d80542`, production paths |
+| status_by_requirement | AUTO-3c durability check REVIEWED. The audit and usage identity is confirmed. Overage under-billing remains with the non-atomic writer. AUTO-3 PARTIAL; M1 NOT CERTIFIED |
+| remaining_blockers | Owner choice among (a), (b) and (c); independent AUTO-3 attestation |
+| next_action / owner | Owner/CesarJr: choose an overage option. Core: implement (a) or (b) failing-first once chosen. Integration: read back the hosted PG job at `493d80542` |
