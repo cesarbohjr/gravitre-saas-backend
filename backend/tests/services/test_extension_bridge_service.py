@@ -19,6 +19,23 @@ from app.services.extension_bridge_service import (
     format_extension_page_context_block,
     should_handoff_extension_chat,
 )
+from app.services.model_router import ModelRouter
+from app.services.providers.base import AllProvidersFailedError
+
+
+@pytest.fixture(autouse=True)
+def _no_model_provider_calls(monkeypatch):
+    """Extension writes run kernel intake, whose domain classifier asks the shared
+    ModelRouter. The test environment holds dummy keys for every provider, so the
+    router would fail over from OpenAI to Anthropic and Gemini. Fail it the way an
+    outage does, before any provider is contacted."""
+
+    async def _all_providers_failed(self, *args, **kwargs):
+        raise AllProvidersFailedError(
+            [(name, "stubbed in tests") for name in ("openai", "anthropic", "gemini")]
+        )
+
+    monkeypatch.setattr(ModelRouter, "complete", _all_providers_failed)
 
 
 def test_detect_surface_linkedin_gmail_outlook_company():
