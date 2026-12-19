@@ -795,6 +795,36 @@ def _not_yet_line(state: dict[str, Any]) -> str:
     return "Not yet. I still need a few details before I can do that."
 
 
+def submit_write_status_audit(
+    client: Any,
+    *,
+    org_id: str,
+    user_id: str | None,
+    conversation_id: str | None,
+    follow: dict[str, Any] | None,
+) -> None:
+    """Audit a write-status answer with the pending state it was based on.
+
+    Phase 2 probe evidence (Nexus ruling 3, 2447452bc): the probe checks the
+    pending task's type and status against its seed. Conversation-scoped only.
+    """
+    evidence = follow.get("status_evidence") if isinstance(follow, dict) else None
+    if not conversation_id or not org_id or not isinstance(evidence, dict):
+        return
+    from app.workflows import audit
+
+    audit.submit_audit_off_loop(
+        audit.write_audit_event,
+        client,
+        org_id=org_id,
+        actor_id=user_id,
+        action="action_lifecycle.write_status.answered",
+        resource_type="conversation",
+        resource_id=conversation_id,
+        metadata=dict(evidence),
+    )
+
+
 def recent_write_status_turn(
     message: str,
     task_state: dict[str, Any] | None,
@@ -851,6 +881,16 @@ def recent_write_status_turn(
             if not email and "@" in recipient:
                 email = recipient
 
+    # What this answer was based on, as read from state, for the scoped audit
+    # (submit_write_status_audit). No arguments, recipient or message text.
+    status_evidence = {
+        "stage": stage,
+        "pending_task_type": pending.get("type") or None,
+        "pending_task_status": pending.get("status") or None,
+        "pending_invoke_action": pending_params.get("invoke_action") or None,
+        "observation_present": obs is not None,
+    }
+
     def _reply(text: str) -> dict[str, Any]:
         return {
             "stop_pipeline": True,
@@ -859,6 +899,7 @@ def recent_write_status_turn(
             "task_state": state,
             "provider_write": False,
             "execution_path": "recent_write_observation",
+            "status_evidence": status_evidence,
         }
 
     if done_retry:

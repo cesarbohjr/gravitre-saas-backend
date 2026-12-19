@@ -6,7 +6,7 @@ not LLM inference from an illustrative slug list.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any
 
@@ -72,6 +72,10 @@ class ConnectorStatusAnswer:
     vendor_slug: str | None = None
     state: ConnectorConnectionState | None = None
     source: str = "connector_availability_service"
+    # What getConnectorStatus returned (None when it failed): the scoped audit
+    # records these so a probe can check the answer against its seed.
+    returned_connector_types: tuple[str, ...] | None = None
+    returned_connector_count: int | None = None
 
 
 def _allowed_vendors() -> frozenset[str]:
@@ -380,6 +384,24 @@ def answer_connector_status_question(
         settings=settings,
         environment_name=environment_name,
     )
+    answer = _answer_from_rows(parsed, message, connectors, service_error)
+    if answer is None or connectors is None:
+        return answer
+    return replace(
+        answer,
+        returned_connector_types=tuple(
+            sorted({str(row.get("vendor") or "").strip().lower() for row in connectors if isinstance(row, dict)} - {""})
+        ),
+        returned_connector_count=len(connectors),
+    )
+
+
+def _answer_from_rows(
+    parsed: ConnectorStatusQuestion,
+    message: str,
+    connectors: list[dict[str, Any]] | None,
+    service_error: bool,
+) -> ConnectorStatusAnswer | None:
 
     if parsed.kind == ConnectorStatusQuestionKind.LIST:
         if service_error:

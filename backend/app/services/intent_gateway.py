@@ -388,6 +388,12 @@ async def _propose_connector_status(ctx: GatewayContext) -> CandidateVerdict | N
             "question_kind": result.kind.value,
             "status_tool_invoked": True,
             "verified_tool": result.source if result.source == "getConnectorStatus" else None,
+            "returned_connector_types": (
+                list(result.returned_connector_types)
+                if result.returned_connector_types is not None
+                else None
+            ),
+            "returned_connector_count": result.returned_connector_count,
         },
     )
 

@@ -336,6 +336,7 @@ async def run_connector_turn(
     from app.services.action_lifecycle import (
         recent_write_status_turn,
         reconcile_stale_pending_to_observation,
+        submit_write_status_audit,
     )
     from app.services.chat_connector_execution_service import get_chat_connector_execution_service
     from app.services.conversation_state_service import get_conversation_state_service
@@ -343,6 +344,13 @@ async def run_connector_turn(
 
     follow = recent_write_status_turn(message, task_state)
     if follow is not None:
+        submit_write_status_audit(
+            client,
+            org_id=org_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            follow=follow,
+        )
         recon = reconcile_stale_pending_to_observation(task_state)
         if recon and conversation_id and org_id:
             try:

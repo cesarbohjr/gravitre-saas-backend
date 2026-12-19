@@ -2671,6 +2671,27 @@ class AgentIntelligence:
                         resource_id=conversation_id,
                         metadata={"category": category, "outcome_kind": "conversational_reply"},
                     )
+            if gateway.candidate_id == "connector_status" and conversation_id:
+                # Phase 2 probe evidence (Nexus ruling 3, 2447452bc): what the
+                # status lookup returned, so the answer can be checked against
+                # the seeded connections. No message text.
+                extras = gateway.extras or {}
+                submit_audit_off_loop(
+                    write_audit_event,
+                    client,
+                    org_id=org_id,
+                    actor_id=user_id,
+                    action="intent_gateway.connector_status.completed",
+                    resource_type="conversation",
+                    resource_id=conversation_id,
+                    metadata={
+                        "question_kind": extras.get("question_kind"),
+                        "lookup": extras.get("verified_tool") or "unverified",
+                        "connector_types": extras.get("returned_connector_types"),
+                        "connector_count": extras.get("returned_connector_count"),
+                        "state": extras.get("state"),
+                    },
+                )
             yield AssistantStreamComplete(
                 full_content=response_text,
                 tool_results=[],
@@ -4139,6 +4160,15 @@ class AgentIntelligence:
             _live_state if isinstance(_live_state, dict) else {},
         )
         if _write_follow and _write_follow.get("stop_pipeline"):
+            from app.services.action_lifecycle import submit_write_status_audit
+
+            submit_write_status_audit(
+                client,
+                org_id=org_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                follow=_write_follow,
+            )
             _recon = reconcile_stale_pending_to_observation(
                 _live_state if isinstance(_live_state, dict) else {}
             )
