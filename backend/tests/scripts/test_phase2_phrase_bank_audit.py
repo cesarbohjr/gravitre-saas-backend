@@ -146,6 +146,12 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
     from tests.conftest import patch_agent_streaming_dialogue_pipeline
     from app.workflows.audit import submit_audit_off_loop
     from unittest.mock import patch
+    from app.services.model_router import ModelRouter, ModelResponse
+    reply = ModelResponse(provider="fixture", model="fixture", content="{}", parsed={},
+                          input_tokens=0, output_tokens=0, latency_ms=0, cost_usd=0)
+    monkeypatch.setattr(ModelRouter, "complete", AsyncMock(return_value=reply))
+    monkeypatch.setattr("app.services.canonical_cognitive_resolution.apply_canonical_cognitive_resolution",
+                        AsyncMock(side_effect=lambda **kw: (None, kw["task_state"] or {})))
     original = intel.execute_task_streaming
     errors = []
     async def capture_errors(**kwargs):
@@ -172,7 +178,7 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
     for case in probe["CASES"][:3]:
         conv = str(uuid.uuid4())
         body = dict(messages=[dict(role="user", content=case["message"])], conversation_id=conv,
-                    org_id=org, preferred_persona="default", tools=[], mode="fast")
+                    org_id=org, preferred_persona="default", mode=case.get("mode", "standard"))
         assert (await async_client.post("/api/assistant/chat", json=body)).status_code == 401
         started = probe["utcnow"]()
         response = await asyncio.wait_for(async_client.post("/api/assistant/chat", json=body, headers={"Authorization": "Bearer " + token}), timeout=45)
