@@ -14,5 +14,5 @@ def build() -> dict[str, Any]:
             "department_label": "MSP Service Desk",
             "managed_by": "app.marketplace.marketplace3.msp_service_desk",
         },
-        "config": build_msp_service_desk_outcome_pack_config(),
+        "config": build_msp_service_desk_outcome_pack_config(capability_bound=True),
     }

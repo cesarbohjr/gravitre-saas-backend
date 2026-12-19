@@ -212,7 +212,38 @@ _MSP_RECIPES: list[dict[str, Any]] = [
 ]
 
 
-def build_msp_service_desk_outcome_pack_config() -> dict[str, Any]:
+def _bind_ticket_capabilities(play: dict[str, Any]) -> list[str]:
+    """Materialize the catalog Play using shared tools. Keep the published v1 graph frozen."""
+    from app.outcome_packs.builders import agent_step, approval_step, selected, tool_step
+
+    read, history, analysis, update = play["workflow_steps"]
+    metadata = analysis["metadata"]
+    actions = ["support.ticket.read", "support.ticket.activities", "support.ticket.update"]
+    context = tool_step(read["id"], read["name"], "capability." + actions[0],
+                        param_sources=read["config"]["param_sources"])
+    context["config"]["require_ticket_identity"] = True
+    source = {key: {"from_step": read["id"], "path": ["record_read_source", key]}
+              for key in ("ticket_id", "connector_id")}
+    play.update(
+        # The composer intersects the three bindings on one connected provider.
+        required_connector_groups=[],
+        capability_groups=[[key] for key in actions],
+        runtime_inputs=["TICKET_ID"],
+        approvals=[{**play["approvals"][0], "when": "capability." + actions[2]}],
+        workflow_steps=[
+            context,
+            tool_step(history["id"], history["name"], "capability." + actions[1], param_sources=source),
+            agent_step(analysis["id"], analysis["name"], metadata["agent_seed"],
+                       metadata["task"] + " Propose the ticket status for review.", select=["status"]),
+            approval_step("sla-approve-status", "Approve ticket status", "Review the ticket, connection and proposed status."),
+            tool_step(update["id"], "Apply approved ticket status", "capability." + actions[2],
+                      param_sources={**source, "status": selected(analysis["id"], "status")}),
+        ],
+    )
+    return ["capability." + key for key in actions]
+
+
+def build_msp_service_desk_outcome_pack_config(*, capability_bound: bool = False) -> dict[str, Any]:
     kpis = [
         {
             "key": "mtta",
@@ -540,6 +571,12 @@ def build_msp_service_desk_outcome_pack_config() -> dict[str, Any]:
         ),
     ]
 
+    profiles = []
+    if capability_bound:
+        rescue = next(play for play in plays if play["key"] == "sla-rescue")
+        profiles.append({"provider": "capability", "status": "implementation",
+                         "actions": _bind_ticket_capabilities(rescue)})
+
     return {
         "marketplace_version": "3.0",
         "pack_id": "msp-service-desk",
@@ -748,7 +785,8 @@ def build_msp_service_desk_outcome_pack_config() -> dict[str, Any]:
                     "freshservice.tickets.activities",
                     "freshservice.tickets.update_status",
                 ],
-            }
+            },
+            *profiles,
         ],
         "connector_alternatives": [
             ["freshservice"],

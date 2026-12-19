@@ -57,7 +57,8 @@ jobs:
               SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
               "$4" -m pytest -q -rs --junitxml=qualification-evidence/sdk-ticket.xml \
               tests/db/test_sdk_sla_rescue_pg.py tests/db/test_sdk_definition_plan_and_gate_pg.py \
-              tests/marketplace/test_marketplace3_msp_service_desk.py tests/services/test_objective_governed_write_binding.py
+              tests/marketplace/test_marketplace3_msp_service_desk.py tests/services/test_objective_governed_write_binding.py \
+              tests/outcome_packs/test_outcome_pack_certification.py
           ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
           python - <<'PY'
           from xml.etree import ElementTree

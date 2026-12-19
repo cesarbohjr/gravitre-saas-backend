@@ -514,6 +514,17 @@ CAPABILITY_REGISTRY: dict[str, CapabilityDefinition] = {
             VendorCapabilityBinding("freshdesk", "freshdesk.tickets.list", "Freshdesk tickets", kind="read"),
         ),
     ),
+    "support.ticket.activities": CapabilityDefinition(
+        capability_id="support.ticket.activities",
+        label="Read service ticket activity",
+        description="Read the activity history of one ticket on its source connection.",
+        domain="support",
+        kind="read",
+        chat_tool=False,
+        bindings=(
+            VendorCapabilityBinding("freshservice", "freshservice.tickets.activities", "Freshservice activity", kind="read"),
+        ),
+    ),
     "support.ticket.update": CapabilityDefinition(
         capability_id="support.ticket.update",
         label="Update service ticket",

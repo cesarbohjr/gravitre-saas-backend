@@ -179,6 +179,12 @@ def _invoke_canvas_registered_tool(
         params = context.parameters if isinstance(context.parameters, dict) else {}
         plan = params.get("play") if isinstance(params.get("play"), dict) else {}
         vendors = plan.get("capability_vendors") if isinstance(plan.get("capability_vendors"), dict) else {}
+        if (context.config or {}).get("require_ticket_identity"):
+            # A record identifier is meaningful only on the planned source.
+            if not vendors.get(cap_id) or not invoke_params.get("ticket_id"):
+                raise ToolStepFailedError("Missing ticket source or identity", action=str(action),
+                                          reason_code=EVIDENCE_READ_EMPTY)
+            invoke_params["_capability_required_vendor"] = vendors[cap_id]
         if vendors.get(cap_id) and not invoke_params.get("preferred_vendor"):
             invoke_params["preferred_vendor"] = vendors[cap_id]
     tool_ctx, bound = bind_f1_write_hmac_context(
@@ -642,6 +648,20 @@ class InvokeToolHandler(StepHandler):
             success=True,
             params=invoke_params,
         )
+        if cfg.get("require_ticket_identity"):
+            from app.capability_ontology.registry import get_capability
+
+            ticket = data.get("ticket")
+            actual = ticket.get("id") if isinstance(ticket, dict) else None
+            expected = invoke_params.get("ticket_id")
+            connector = getattr(result, "connector_id", None)
+            definition = get_capability("support.ticket.read")
+            if (not connector or not definition or not any(b.action_key == concrete_action for b in definition.bindings)
+                    or type(actual) not in (str, int) or not str(actual).strip()
+                    or type(expected) not in (str, int) or str(actual) != str(expected)):
+                raise ToolStepFailedError("Source did not return the requested ticket", action=str(resolved_action),
+                                          reason_code=EVIDENCE_READ_EMPTY)
+            snapshot["record_read_source"] = {"connector_id": str(connector), "ticket_id": str(actual)}
         if cfg.get("require_records"):
             from app.services.objective_baseline import run_read_evidence
 

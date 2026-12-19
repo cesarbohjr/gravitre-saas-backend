@@ -3,7 +3,6 @@
 The disposable harness inserts the run from the plan like the CRM test. Membership
 and environment dependencies are fixed, JWT verification and approval policy run.
 """
-import json
 import time
 from dataclasses import replace
 from uuid import uuid4
@@ -152,8 +151,6 @@ def test_signed_sdk_sla_rescue(monkeypatch, decision):
             measurement_identity=lambda _client, org, row: ACCOUNT if (
                 org == ORG and str(row["id"]) == CONNECTOR and row["environment"] == ENVIRONMENT) else None)
         for key, action in ACTIONS.items():
-            if key not in CAPABILITY_REGISTRY:
-                continue
             capability = CAPABILITY_REGISTRY[key]
             binding = VendorCapabilityBinding(VENDOR, action, "SDK ticket", kind=capability.kind)
             monkeypatch.setitem(CAPABILITY_REGISTRY, key, replace(capability, bindings=(*capability.bindings, binding)))
@@ -164,7 +161,9 @@ def test_signed_sdk_sla_rescue(monkeypatch, decision):
         assert created.status_code == 200, created.text
         objective = composer.load_objective(client, ORG, created.json()["objectiveId"])
         revision = objective["plan"]
-        step = next(s for s in revision["proposed_steps"] if s["playKey"] == PLAY)
+        planned = {s["playKey"]: s for s in revision["proposed_steps"]}
+        assert PLAY in planned, revision["proposed_steps"]
+        step = planned[PLAY]
         assert step["status"] == "ready", step
         assert step["capabilityActions"] == ACTIONS
         assert {"approval": "always", "capability": "support.ticket.update"} in step["approvals"]
@@ -215,7 +214,7 @@ def test_signed_sdk_sla_rescue(monkeypatch, decision):
             assert calls == [READ]
             assert started.json()["status"] == "failed"
             return
-        assert calls == [READ, ACTIVITY], started.text
+        assert calls == [READ, ACTIVITY], (calls, started.text)
         assert started.json()["status"] == "awaiting_approval", started.text
         graph = parameters_now()["_graph_execution"]
         shown, = graph["approval_context"]["proposed_writes"]
@@ -229,14 +228,19 @@ def test_signed_sdk_sla_rescue(monkeypatch, decision):
         result = http.post(resume, json={"decision": choice}, headers=auth(REVIEWER))
         assert tickets[OTHER_CONNECTOR] == {"42": "open"} and tickets[CONNECTOR]["43"] == "open"
         if decision != "approved":
+            assert result.status_code == 200 and result.json()["status"] == "failed", result.text
             assert WRITE not in calls and not receipts() and not client.rpc_trace
             assert not parameters_now()[APPROVAL_SCOPE_KEY].get(GATE_SEALS_KEY)
             return
         assert result.status_code == 200, result.text
-        assert calls == [READ, ACTIVITY, WRITE, READ], result.text
+        assert calls == [READ, ACTIVITY, WRITE, READ], (calls, result.text)
         assert tickets[CONNECTOR]["42"] == "resolved"
+        assert result.json()["status"] == "completed", result.text
+        assert client.rpc_trace == [
+            ("claim_approved_autonomous_write", "claimed"), ("bind_write_recovery_context", "bound"),
+            ("commit_run_write_dispatch", "committed"), ("finalize_write_invoke_idempotency", "finalized")]
         assert receipts() == [("completed", CONNECTOR, WRITE, True)]
         assert parameters_now()[APPROVAL_SCOPE_KEY][GATE_SEALS_KEY][0]["arguments"] == shown["arguments"]
-        assert http.post(resume, json={"decision": "approved"}, headers=auth(REVIEWER)).status_code != 200
+        assert http.post(resume, json={"decision": "approved"}, headers=auth(REVIEWER)).status_code == 400
         assert calls.count(WRITE) == 1 and len(receipts()) == 1
 
