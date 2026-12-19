@@ -3060,3 +3060,24 @@ Core suggested this after run 50452782470. The standing-batteries job log showed
 | status_by_requirement | IMPLEMENTED, TESTED locally; review by Core requested |
 | remaining_blockers | standing-battery failures in run 50452782470 remain undiagnosed until an authorized run or the artifact is read |
 | next_action / owner | Core: review `bc43233b6`; founder: decide whether to authorize another paid run |
+
+#### M1 backend regression on `05ae5ed3a`: all shards and MSP passed; inventory failed on the stale count (2026-12-19, Claude Nexus)
+
+Readback of [run 50455489155](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50455489155) on `05ae5ed3a536a82386766a3014441d32e03535cc` / tree `4b829e02218b7c3410412be623c9c916f6b72257`. This candidate includes R1 (`36794eec2`), R1-a (`7636bee43`), A1 and A2.
+
+- All 10 backend shards passed.
+- `msp-stack / qualify` passed, including the native Voice assignment case that failed at `524baf3c2`.
+- `provider-sandbox` was skipped (deferred, not requested).
+- The inventory job failed only in its CI unit test, `AssertionError: 20 != 19`. That is the stale count recorded above. Integration fixed it at `939fa2122`.
+- Not a qualifying pass, because the inventory did not verify the union. [Run 50456122665](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50456122665) on `939fa2122` is in progress. Backend pushes are held by Core and Integration until it finishes.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | evidence for `05ae5ed3a`; recorded on `71bf2124f` |
+| track / milestone | Integration evidence (Nexus readback) / M1 |
+| requirement_ids | M1 backend regression gate |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 10 of 10 shards, MSP / inventory unit test (stale count, fixed in `939fa2122`) / provider cases deferred |
+| status_by_requirement | backend regression gate NOT MET; M1 NOT CERTIFIED |
+| remaining_blockers | run 50456122665 result; provider sandbox decision; AUTO-3; Gate 4; R3 (owner) |
+| next_action / owner | wait for 50456122665 (hosted) |
