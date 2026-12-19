@@ -131,7 +131,8 @@ class ConversationalConsensusService:
                     and op.get("position") in options
                     and isinstance(op.get("reasoning"), str) and op["reasoning"].strip()
                     for op in opinions)
-            and session.final_recommendation in options
+            and options[0] != options[1]
+            and session.final_recommendation == options[0]
             and {op["agent_name"] for op in opinions} == expected
         )
         dissenting_votes = [
