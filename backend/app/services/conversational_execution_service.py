@@ -928,7 +928,11 @@ class ConversationalExecutionService:
             "lifecycle": "EXECUTING",
             "claimed_at": claimed_at.isoformat(),
         }
-        await self._state.update_task_state(conversation_id, org_id, {"pending_task": claim})
+        lost = await self._claim_pending(
+            conversation_id, org_id, client, read=pending, claim=claim, task_type=task_type,
+        )
+        if lost is not None:
+            return lost
 
         async def record_main_call_start() -> None:
             # Durable before the call, confirmed by a strict re-read: after the
@@ -1140,6 +1144,68 @@ class ConversationalExecutionService:
             structured={"verification": evidence},
             outcome_verified=verified,
         )
+
+    async def _claim_pending(
+        self,
+        conversation_id: str,
+        org_id: str,
+        client: Any,
+        *,
+        read: dict[str, Any],
+        claim: dict[str, Any],
+        task_type: str,
+    ) -> ExecutionResult | None:
+        """Claim only if the stored pending task is still the one this turn read.
+
+        Two confirmations (a double "yes", or two re-runs after the lease) both
+        read the same pending task. The claim is built from the state stored
+        under the conversation lock and skipped if that task changed, then
+        confirmed by a strict re-read. None: claimed. Otherwise the reply: the
+        winner's "already running", or "not started" when the claim cannot be
+        confirmed. Nothing has run in either case.
+        """
+        import inspect
+
+        build = getattr(type(self._state), "update_task_state_from", None)
+        if not inspect.iscoroutinefunction(build):
+            # State doubles without the conditional save keep the plain claim.
+            await self._state.update_task_state(conversation_id, org_id, {"pending_task": claim})
+            return None
+
+        def _token(row: Any) -> tuple[Any, ...]:
+            row = row if isinstance(row, dict) else {}
+            return tuple(row.get(k) for k in ("type", "status", "claimed_at", "main_call_started_at"))
+
+        def build_claim(stored: dict[str, Any]) -> dict[str, Any] | None:
+            if _token(stored.get("pending_task")) != _token(read):
+                return None  # another confirmation claimed it first
+            return {"pending_task": claim}
+
+        await self._state.update_task_state_from(
+            conversation_id, org_id, build_claim, client=client,
+        )
+        noun, url, not_started, _ = _RAISED_TASK_COPY.get(task_type, _RAISED_TASK_COPY["default"])
+        not_claimed = ExecutionResult(
+            success=False, entity_type=task_type, entity_id="", result_url=url,
+            title=f"{noun} not started", body=not_started, error_code="EXECUTION_NOT_STARTED",
+        )
+        try:
+            stored = await self._state.get_task_state(conversation_id, org_id, client=client, strict=True)
+        except Exception as exc:  # noqa: BLE001 - an unconfirmed claim runs nothing
+            logger.warning(
+                "conversational claim not confirmed org_id=%s task_type=%s error_type=%s",
+                org_id, task_type, type(exc).__name__,
+            )
+            return not_claimed
+        stored_pending = (stored or {}).get("pending_task") if isinstance(stored, dict) else None
+        if _token(stored_pending) == _token(claim):
+            return None
+        logger.info("conversational claim lost org_id=%s task_type=%s", org_id, task_type)
+        if isinstance(stored_pending, dict):
+            winner = self._replay_if_already_run(stored_pending, conversation_id=conversation_id)
+            if winner is not None:
+                return winner
+        return not_claimed
 
     async def _expired_claim_unresolved(
         self, client: Any, pending: dict[str, Any], *, task_type: str, org_id: str,
