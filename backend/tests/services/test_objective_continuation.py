@@ -1,5 +1,6 @@
 """Consent to unattended continuation: who may give it, what is stored, and what a forged record gets."""
 import asyncio
+import copy
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -233,7 +234,8 @@ def _brief(**over):
         *parents, leaf = path.split(".")
         for part in parents:
             node = node[part]
-        node[leaf] = value
+        # Copy: shared fixtures such as _MIXED are mutated by the code under test.
+        node[leaf] = copy.deepcopy(value)
     return brief
 
 
