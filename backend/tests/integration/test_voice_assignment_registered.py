@@ -80,6 +80,7 @@ def test_voice_assignment_confirmation_persists_one_job_and_audit_on_replay(monk
                 select j.id::text, j.bound_run_id::text, a.id::text
                 from agent_jobs j left join audit_events a on a.org_id=j.org_id
                   and a.resource_id::text=j.id::text and a.action='assignment.created'
+                  and a.actor_id=j.created_by and a.resource_type='agent_job'
                 where j.org_id=%s and j.created_by=%s
                   and j.payload->'context'->>'conversation_id'=%s
             """, (org, actor, conversation)).fetchall()
@@ -104,5 +105,6 @@ def test_voice_assignment_confirmation_persists_one_job_and_audit_on_replay(monk
         record_property("assignment_stage", "replay")
         replay = asyncio.run(turn("Yes."))
         assert replay["execution_result"]["entity_id"] == first[0][0]
+        assert replay["execution_result"]["structured"]["replayed"] is True
         assert rows() == first
         enqueue.assert_awaited_once_with(first[0][0])

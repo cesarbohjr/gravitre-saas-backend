@@ -25,6 +25,8 @@ on:
       # Core's workspace transaction: registered route test and PostgreSQL controls.
       - 'backend/tests/integration/test_workspace_creation_registered.py'
       - 'backend/tests/integration/test_voice_assignment_registered.py'
+      - 'backend/app/services/conversational_execution_service.py'
+      - 'backend/app/operators/agent_jobs.py'
       - 'backend/tests/db/test_atomic_workspace_creation_pg.py'
       - 'backend/tests/db/pg_harness.py'
       - 'backend/app/routers/org.py'
