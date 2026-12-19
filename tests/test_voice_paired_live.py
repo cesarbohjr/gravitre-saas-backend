@@ -46,7 +46,11 @@ class IsolationTests(unittest.TestCase):
         # the interrupting turn, and never later than 1000 ms after the client's start.
         import struct
         loud = struct.pack('<32000h', *([8000] * 32000))
-        confirm = lambda ms: {'stage': paired.SPEECH_CONFIRMED_STAGE, 'from_input_start_ms': ms}
+        proposal = lambda ms: {'stage': paired.SPEECH_CONFIRMED_STAGE, 'from_input_start_ms': ms}
+        classified = lambda ms, kind='stop_command': {
+            'stage': paired.CLASSIFICATION_STAGE, 'from_input_start_ms': ms, 'classification': kind}
+        # The interrupting turn: confirmed, then classified as an interruption 1 ms later.
+        confirm = lambda ms: [proposal(ms), classified(ms + 1)]
         onset = lambda ms: {'stage': paired.INPUT_ONSET_STAGE, 'from_input_start_ms': ms}
 
         def run(cancelled_at, timeline, pcm=loud):
@@ -58,7 +62,7 @@ class IsolationTests(unittest.TestCase):
             return paired.interruption_cutoff_observations(capture, pcm)
 
         # The live trial that failed the old rule: confirmed at 582 ms, cancelled 6 ms later.
-        result = run(10.588, [onset(10068), confirm(10582)])
+        result = run(10.588, [onset(10068), *confirm(10582)])
         self.assertNotEqual(result.get('status'), 'FAIL')
         self.assertEqual(result['work_cancel_reference'], 'speech_confirmed')
         self.assertEqual(result['speech_confirmed_ms'], 582)
@@ -67,31 +71,38 @@ class IsolationTests(unittest.TestCase):
         self.assertAlmostEqual(result['original_token_cancel_observed_ms'], 588, places=3)
         self.assertEqual(result['interruption_ingress_ms'], 68)  # reported, not graded
         # Exactly at the limit passes; a slow runtime after confirmation fails.
-        self.assertNotEqual(run(10.632, [confirm(10582)]).get('status'), 'FAIL')
-        result = run(10.633, [confirm(10582)])
+        self.assertNotEqual(run(10.632, confirm(10582)).get('status'), 'FAIL')
+        result = run(10.633, confirm(10582))
         self.assertEqual(result.get('logical_cancel_error'), 'OriginalWorkCancellationDeadlineExceeded')
         # A badly slow confirmation fails the backstop even with a prompt cancel.
-        self.assertNotEqual(run(11.0, [confirm(10995)]).get('status'), 'FAIL')
-        self.assertEqual(run(11.001, [confirm(10995)]).get('status'), 'FAIL')
+        self.assertNotEqual(run(11.0, confirm(10995)).get('status'), 'FAIL')
+        self.assertEqual(run(11.001, confirm(10995)).get('status'), 'FAIL')
         # Work cancelled before the provider confirmed speech fails.
-        result = run(10.3, [confirm(10582)])
+        result = run(10.3, confirm(10582))
         self.assertEqual(result.get('logical_cancel_error'), 'WorkCancelledBeforeSpeechConfirmed')
-        self.assertNotEqual(run(10.57, [confirm(10582)]).get('status'), 'FAIL')
+        self.assertNotEqual(run(10.57, confirm(10582)).get('status'), 'FAIL')
         # A missing cancellation fails.
-        self.assertEqual(run(None, [confirm(10582)]).get('status'), 'FAIL')
+        self.assertEqual(run(None, confirm(10582)).get('status'), 'FAIL')
         # No confirmation observed, or one from before the interruption: the
         # earlier 500 ms rule from the client's start applies.
-        for timeline in ([], [confirm(9000)], [onset(10068)]):
+        for timeline in ([], confirm(9000), [onset(10068)], [proposal(10582)], [proposal(10582), classified(10583, 'backchannel')]):
             result = run(10.588, timeline)
             self.assertEqual(result.get('status'), 'FAIL')
             self.assertEqual(result['work_cancel_reference'], 'interruption_input_start')
             self.assertEqual(result['work_cancel_limit_ms'], 500)
             self.assertNotEqual(run(10.49, timeline).get('status'), 'FAIL')
         # A confirmation from an earlier turn does not hide the one that counts.
-        self.assertEqual(run(10.588, [confirm(9000), confirm(10582)])['speech_confirmed_ms'], 582)
+        self.assertEqual(run(10.588, confirm(9000) + confirm(10582))['speech_confirmed_ms'], 582)
+        # Core V1: a stray proposal (echo, or a backchannel) just before an early
+        # cancel is not the confirmation and cannot hide it.
+        for stray in ([proposal(10290)], [proposal(10290), classified(10291, 'backchannel')]):
+            result = run(10.3, stray + confirm(10582))
+            self.assertEqual(result['speech_confirmed_ms'], 582)
+            self.assertEqual(result.get('logical_cancel_error'), 'WorkCancelledBeforeSpeechConfirmed')
+            self.assertNotEqual(run(10.588, stray + confirm(10582)).get('status'), 'FAIL')
         # A control-only interruption (no clip) keeps the 500 ms rule even if a
         # start-of-turn stage happens to be present.
-        result = run(10.588, [confirm(10582)], pcm=None)
+        result = run(10.588, confirm(10582), pcm=None)
         self.assertEqual(result.get('status'), 'FAIL')
         self.assertEqual(result['work_cancel_reference'], 'interruption_input_start')
 

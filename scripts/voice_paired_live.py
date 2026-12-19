@@ -84,21 +84,32 @@ WORK_CANCEL_BACKSTOP_MS = 1000
 WORK_CANCEL_BEFORE_CONFIRM_TOLERANCE_MS = 20
 
 
+CLASSIFICATION_STAGE = 'classification'
+
+
 def speech_confirmed_ms(capture):
     """When the speech provider confirmed the interrupting turn, in ms after the client's start.
 
-    The first start-of-turn stage the runtime stamped at or after the client
-    began sending the interruption. None when none was observed.
+    Not every start-of-turn proposal is that confirmation: the runtime also
+    stamps proposals it then treats as echo or as a backchannel. The turn that
+    counts is the one the runtime classified as an interruption (the first
+    classification at or after the client's start that is not a backchannel),
+    and its confirmation is the last start-of-turn proposal at or before that
+    classification. None when no such turn was observed.
     """
     if capture.interrupt_at is None or capture.started is None:
         return None
     start_ms = (capture.interrupt_at - capture.started) * 1000
+    confirmed = None
     for entry in capture.interruption_timeline:
-        if entry.get('stage') != SPEECH_CONFIRMED_STAGE:
-            continue
         delay = entry.get('from_input_start_ms', 0) - start_ms
-        if delay >= -0.01:
-            return round(max(0, delay), 2)
+        if delay < -0.01:
+            continue
+        stage = entry.get('stage')
+        if stage == SPEECH_CONFIRMED_STAGE:
+            confirmed = round(max(0, delay), 2)
+        elif stage == CLASSIFICATION_STAGE and entry.get('classification') not in (None, 'backchannel'):
+            return confirmed
     return None
 
 
