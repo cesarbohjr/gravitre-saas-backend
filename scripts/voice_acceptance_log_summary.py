@@ -25,6 +25,8 @@ _CANCEL_NUMBERS = (
     "interruption_ingress_ms",
     "work_cancel_from_reference_ms",
     "work_cancel_limit_ms",
+    "work_cancel_backstop_ms",
+    "speech_confirmed_ms",
 )
 # Whether the spoken answer points at text the listener cannot see. Only the
 # yes/no result is printed, never the words.

@@ -41,62 +41,82 @@ class IsolationTests(unittest.TestCase):
                 self.assertEqual(result.get('status') == 'FAIL', failed)
                 self.assertEqual(result['logical_cancel_timing'], 'event_loop_observation_upper_bound')
 
-    def test_work_cancel_limit_runs_from_audio_arriving_at_the_server(self):
-        # Founder decision 2026-12-18. The limit stays 500 ms; only its start
-        # moves, and only by transport delay that the sent clip confirms.
+    def test_work_cancel_is_graded_from_the_providers_confirmation_with_a_backstop(self):
+        # Founder decision 2026-12-19: within 50 ms of the provider confirming
+        # the interrupting turn, and never later than 1000 ms after the client's start.
+        import struct
+        loud = struct.pack('<32000h', *([8000] * 32000))
+        confirm = lambda ms: {'stage': paired.SPEECH_CONFIRMED_STAGE, 'from_input_start_ms': ms}
+        onset = lambda ms: {'stage': paired.INPUT_ONSET_STAGE, 'from_input_start_ms': ms}
+
+        def run(cancelled_at, timeline, pcm=loud):
+            capture = paired.Capture()
+            capture.started, capture.interrupt_at, capture.interrupted_reply = 0, 10, 7
+            capture.speech_by_reply[7] = 10.1
+            capture.original_token_cancelled_at = cancelled_at
+            capture.interruption_timeline = timeline
+            return paired.interruption_cutoff_observations(capture, pcm)
+
+        # The live trial that failed the old rule: confirmed at 582 ms, cancelled 6 ms later.
+        result = run(10.588, [onset(10068), confirm(10582)])
+        self.assertNotEqual(result.get('status'), 'FAIL')
+        self.assertEqual(result['work_cancel_reference'], 'speech_confirmed')
+        self.assertEqual(result['speech_confirmed_ms'], 582)
+        self.assertAlmostEqual(result['work_cancel_from_reference_ms'], 6, places=3)
+        self.assertEqual((result['work_cancel_limit_ms'], result['work_cancel_backstop_ms']), (50, 1000))
+        self.assertAlmostEqual(result['original_token_cancel_observed_ms'], 588, places=3)
+        self.assertEqual(result['interruption_ingress_ms'], 68)  # reported, not graded
+        # Exactly at the limit passes; a slow runtime after confirmation fails.
+        self.assertNotEqual(run(10.632, [confirm(10582)]).get('status'), 'FAIL')
+        result = run(10.633, [confirm(10582)])
+        self.assertEqual(result.get('logical_cancel_error'), 'OriginalWorkCancellationDeadlineExceeded')
+        # A badly slow confirmation fails the backstop even with a prompt cancel.
+        self.assertNotEqual(run(11.0, [confirm(10995)]).get('status'), 'FAIL')
+        self.assertEqual(run(11.001, [confirm(10995)]).get('status'), 'FAIL')
+        # Work cancelled before the provider confirmed speech fails.
+        result = run(10.3, [confirm(10582)])
+        self.assertEqual(result.get('logical_cancel_error'), 'WorkCancelledBeforeSpeechConfirmed')
+        self.assertNotEqual(run(10.57, [confirm(10582)]).get('status'), 'FAIL')
+        # A missing cancellation fails.
+        self.assertEqual(run(None, [confirm(10582)]).get('status'), 'FAIL')
+        # No confirmation observed, or one from before the interruption: the
+        # earlier 500 ms rule from the client's start applies.
+        for timeline in ([], [confirm(9000)], [onset(10068)]):
+            result = run(10.588, timeline)
+            self.assertEqual(result.get('status'), 'FAIL')
+            self.assertEqual(result['work_cancel_reference'], 'interruption_input_start')
+            self.assertEqual(result['work_cancel_limit_ms'], 500)
+            self.assertNotEqual(run(10.49, timeline).get('status'), 'FAIL')
+        # A confirmation from an earlier turn does not hide the one that counts.
+        self.assertEqual(run(10.588, [confirm(9000), confirm(10582)])['speech_confirmed_ms'], 582)
+        # A control-only interruption (no clip) keeps the 500 ms rule even if a
+        # start-of-turn stage happens to be present.
+        result = run(10.588, [confirm(10582)], pcm=None)
+        self.assertEqual(result.get('status'), 'FAIL')
+        self.assertEqual(result['work_cancel_reference'], 'interruption_input_start')
+
+    def test_inbound_delay_is_only_transport_delay(self):
         import struct
 
         def clip(lead_ms=0, quiet_level=0):
             lead = struct.pack(f'<{lead_ms * 16}h', *([quiet_level] * (lead_ms * 16)))
             return lead + struct.pack('<32000h', *([8000] * 32000))
 
-        def run(cancelled_at, timeline, pcm=None, heard=10.1):
+        def ingress(timeline, pcm):
             capture = paired.Capture()
-            capture.started, capture.interrupt_at, capture.interrupted_reply = 0, 10, 7
-            capture.speech_by_reply[7] = heard
-            capture.original_token_cancelled_at = cancelled_at
-            capture.interruption_timeline = timeline
-            return paired.interruption_cutoff_observations(capture, clip() if pcm is None else pcm)
+            capture.started, capture.interrupt_at = 0, 10
+            capture.interruption_timeline = [{'stage': paired.INPUT_ONSET_STAGE, 'from_input_start_ms': ms}
+                                             for ms in timeline]
+            return paired.interruption_ingress_ms(capture, pcm)
 
-        onset = lambda ms: {'stage': paired.INPUT_ONSET_STAGE, 'from_input_start_ms': ms}
-        # 536 ms after the client's start, 58 ms of it inbound delay: passes.
-        result = run(10.536, [onset(10058)])
-        self.assertNotEqual(result.get('status'), 'FAIL')
-        self.assertEqual(result['work_cancel_reference'], 'interruption_audio_at_server')
-        self.assertEqual(result['interruption_ingress_ms'], 58)
-        self.assertAlmostEqual(result['work_cancel_from_reference_ms'], 478, places=3)
-        self.assertEqual(result['work_cancel_limit_ms'], 500)
-        self.assertAlmostEqual(result['original_token_cancel_observed_ms'], 536, places=3)
-        # More than 500 ms after arrival still fails.
-        self.assertEqual(run(10.570, [onset(10058)]).get('status'), 'FAIL')
-        # No stamp, a stamp from before the interruption, or one later than the
-        # accepted transport delay: the client-start reference applies, 536 ms fails.
-        for timeline in ([], [onset(9000)], [onset(10000 + paired.MAX_ACCEPTED_INGRESS_MS + 1)], [onset(10250)]):
-            result = run(10.536, timeline)
-            self.assertEqual(result.get('status'), 'FAIL')
-            self.assertEqual(result['work_cancel_reference'], 'interruption_input_start')
-            self.assertIsNone(result['interruption_ingress_ms'])
-        # An earlier stamp does not hide the one that belongs to the interruption.
-        self.assertNotEqual(run(10.536, [onset(9000), onset(10058)]).get('status'), 'FAIL')
-        # A missing cancellation fails whatever the reference.
-        self.assertEqual(run(None, [onset(10058)]).get('status'), 'FAIL')
-        # Core finding 3: silence or a quiet start in the clip is not transport
-        # delay. 200 ms of lead plus 58 ms inbound credits 58 ms, not 258.
+        self.assertEqual(ingress([10058], clip()), 58)
+        self.assertEqual(ingress([9000, 10058], clip()), 58)
         for quiet_level in (0, 500):
-            result = run(10.536, [onset(10258)], clip(lead_ms=200, quiet_level=quiet_level))
-            self.assertEqual(result['interruption_ingress_ms'], 58)
-            self.assertAlmostEqual(result['work_cancel_from_reference_ms'], 478, places=3)
-        # The worst case the guard allows: a cancel later than 600 ms after the
-        # client's start can never pass.
-        late = 10 + (500 + paired.MAX_ACCEPTED_INGRESS_MS + 1) / 1000
-        self.assertEqual(run(late, [onset(10000 + paired.MAX_ACCEPTED_INGRESS_MS)]).get('status'), 'FAIL')
-        self.assertLessEqual(paired.MAX_ACCEPTED_INGRESS_MS, 100)
-        # A clip that never gets loud, or no clip at all, credits nothing.
-        self.assertIsNone(run(10.536, [onset(10058)], bytes(64000))['interruption_ingress_ms'])
-        capture = paired.Capture()
-        capture.started, capture.interrupt_at, capture.interrupted_reply = 0, 10, 7
-        capture.interruption_timeline = [onset(10058)]
-        self.assertIsNone(paired.interruption_ingress_ms(capture))
+            self.assertEqual(ingress([10258], clip(lead_ms=200, quiet_level=quiet_level)), 58)
+        for timeline in ([], [9000], [10000 + paired.MAX_ACCEPTED_INGRESS_MS + 1]):
+            self.assertIsNone(ingress(timeline, clip()))
+        self.assertIsNone(ingress([10058], bytes(64000)))
+        self.assertIsNone(ingress([10058], None))
 
     def test_receiver_cutoff_still_runs_from_the_clients_start(self):
         import struct

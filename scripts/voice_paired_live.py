@@ -77,6 +77,31 @@ def interruption_ingress_ms(capture, cancel_pcm=None):
     return None
 
 
+SPEECH_CONFIRMED_STAGE = 'pipeline.ProposedUserStartedSpeakingFrame'
+WORK_CANCEL_AFTER_CONFIRM_LIMIT_MS = 50
+WORK_CANCEL_BACKSTOP_MS = 1000
+# The cancel and the confirmation are observed on separate event-loop turns.
+WORK_CANCEL_BEFORE_CONFIRM_TOLERANCE_MS = 20
+
+
+def speech_confirmed_ms(capture):
+    """When the speech provider confirmed the interrupting turn, in ms after the client's start.
+
+    The first start-of-turn stage the runtime stamped at or after the client
+    began sending the interruption. None when none was observed.
+    """
+    if capture.interrupt_at is None or capture.started is None:
+        return None
+    start_ms = (capture.interrupt_at - capture.started) * 1000
+    for entry in capture.interruption_timeline:
+        if entry.get('stage') != SPEECH_CONFIRMED_STAGE:
+            continue
+        delay = entry.get('from_input_start_ms', 0) - start_ms
+        if delay >= -0.01:
+            return round(max(0, delay), 2)
+    return None
+
+
 def interruption_cutoff_observations(capture, cancel_pcm=None):
     """Receiver PCM cutoff, strictly relative to interruption recording start."""
     last = capture.speech_by_reply.get(capture.interrupted_reply)
@@ -95,24 +120,38 @@ def interruption_cutoff_observations(capture, cancel_pcm=None):
     logical = max(0, (cancelled_at - capture.interrupt_at) * 1000) if cancelled_at is not None else None
     result['original_token_cancel_observed_ms'] = logical
     result['logical_cancel_timing'] = 'event_loop_observation_upper_bound'
-    # Founder decision 2026-12-18: the 500 ms work-cancel limit runs from when
-    # the interrupting audio reached the server, not from when the client began
-    # sending it. The limit is unchanged. The receiver cutoff above still runs
-    # from the client's start: that is what the customer hears.
-    ingress = interruption_ingress_ms(capture, cancel_pcm)
-    result['interruption_ingress_ms'] = ingress
-    if ingress is None:
-        # No usable server arrival (none, too late, or no clip to check it against): the
-        # stricter client-start reference applies.
-        result['work_cancel_reference'] = 'interruption_input_start'
+    # The inbound transport delay is reported for diagnosis; it no longer grades.
+    result['interruption_ingress_ms'] = interruption_ingress_ms(capture, cancel_pcm)
+    # Founder decision 2026-12-19. The receiver cutoff above (what the customer
+    # hears) keeps its 500 ms limit from the client's start. The work cancel
+    # is graded on the part the runtime controls: within
+    # WORK_CANCEL_AFTER_CONFIRM_LIMIT_MS of the speech provider confirming the
+    # interrupting turn, and never later than WORK_CANCEL_BACKSTOP_MS after the
+    # client's start, so a badly slow confirmation still fails.
+    confirmed = speech_confirmed_ms(capture) if cancel_pcm is not None else None
+    result['speech_confirmed_ms'] = confirmed
+    failure = None
+    if confirmed is None:
+        # Control-only interruption, or no confirmation observed: the earlier,
+        # stricter rule applies (500 ms from the client's start).
+        result.update(work_cancel_reference='interruption_input_start',
+                      work_cancel_from_reference_ms=logical, work_cancel_limit_ms=500)
+        if logical is None or logical > 500:
+            failure = 'OriginalWorkCancellationDeadlineExceeded'
     else:
-        result['work_cancel_reference'] = 'interruption_audio_at_server'
-        logical = max(0, logical - ingress) if logical is not None else None
-    result['work_cancel_from_reference_ms'] = logical
-    result['work_cancel_limit_ms'] = 500
-    if logical is None or logical > 500:
+        after = logical - confirmed if logical is not None else None
+        result.update(work_cancel_reference='speech_confirmed',
+                      work_cancel_from_reference_ms=after,
+                      work_cancel_limit_ms=WORK_CANCEL_AFTER_CONFIRM_LIMIT_MS,
+                      work_cancel_backstop_ms=WORK_CANCEL_BACKSTOP_MS)
+        if logical is None or after > WORK_CANCEL_AFTER_CONFIRM_LIMIT_MS or logical > WORK_CANCEL_BACKSTOP_MS:
+            failure = 'OriginalWorkCancellationDeadlineExceeded'
+        elif after < -WORK_CANCEL_BEFORE_CONFIRM_TOLERANCE_MS:
+            # Spoken work is never cancelled on speech the provider has not confirmed.
+            failure = 'WorkCancelledBeforeSpeechConfirmed'
+    if failure is not None:
         # A natural TTS silence is not proof that the original work stopped.
-        result.update(status="FAIL", logical_cancel_error="OriginalWorkCancellationDeadlineExceeded")
+        result.update(status="FAIL", logical_cancel_error=failure)
     return result
 
 

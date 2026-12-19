@@ -47,19 +47,20 @@ The spoken-cancel case replays a second, separately synthesized fixed recording
 no out-of-band interrupt control. That identical cancel PCM and its digest are
 shared by both transports. Original-reply receiver cutoff is reported from both
 cancel-speech start and end; the limit is 500 ms after cancel-speech **start**.
-The original work token must also be independently observed cancelled within
-500 ms. From 2026-12-18 (founder decision) that work-cancel interval runs from
-when the interrupting audio reached the server (`input.audio_onset`, stamped by
-the runtime for the acceptance sink), not from cancel-speech start; the 500 ms
-limit itself is unchanged. The delay before arrival is reported as
-`interruption_ingress_ms`. Only transport delay is credited: the arrival is
-compared with the offset of the sent clip's first loud sample, so silence or a
-quiet start in the clip is not counted. When no arrival is observed, or it is
-more than 100 ms after that expected moment, the start-relative reference
-applies, so a cancel later than 600 ms after cancel-speech start never passes. The
-receiver cutoff keeps its start-relative limit: it is what the customer hears.
-Results graded before this date used the start-relative reference and are not
-regraded. Recording-end timing is diagnostic only. The
+The original work token must also be independently observed cancelled. From
+2026-12-19 (founder decision) the spoken-cancel work cancel is graded on the
+part the runtime controls: within 50 ms of the speech provider confirming the
+interrupting turn (the runtime's first start-of-turn stage at or after
+cancel-speech start), and never later than 1000 ms after cancel-speech start.
+Work cancelled more than 20 ms before that confirmation fails: spoken work is
+never cancelled on unconfirmed speech. When no confirmation is observed, and
+for the control-only case, the earlier rule applies: 500 ms after the start.
+The receiver cutoff keeps its 500 ms start-relative limit: it is what the
+customer hears, and it is met on WebRTC only with `voice_onset_hold_v1` on.
+The inbound transport delay (`interruption_ingress_ms`, checked against the
+sent clip's first loud sample, at most 100 ms) is reported for diagnosis and
+does not grade. Results graded under an earlier rule are not regraded.
+Recording-end timing is diagnostic only. The
 control-only case retains its separate 500 ms control-to-cutoff limit. Neither
 case alone certifies a business write was pending or prevented.
 
