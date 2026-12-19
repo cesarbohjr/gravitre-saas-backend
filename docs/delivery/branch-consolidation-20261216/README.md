@@ -2959,3 +2959,26 @@ Reviewed on `05ae5ed3a`. The reviewer is not the author. Ledger only.
 | status_by_requirement | R1-a CLOSED (REVIEWED). Backend regression gate NOT MET: no clean full run on a current build. M1 NOT CERTIFIED |
 | remaining_blockers | regression queue starvation (all lanes); R3 (owner) |
 | next_action / owner | lanes pause backend pushes so one regression can run; Integration owns the qualification run |
+
+#### M1 backend regression on `524baf3c2`: all shards passed; inventory test stale (2026-12-19, Claude Nexus)
+
+Readback of [run 50451279956](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50451279956) on `524baf3c2b7a5860758bf33e6fdd1d6d9c73411b` / tree `600c4bda99ebca519c435050bc8f8b41966549cc`.
+
+- **All 10 backend shards passed**, including shard 0 (Node now on the runner PATH) and shards 1 and 9, which ran for about 50 minutes.
+- **The MSP stack job failed.** `test_voice_assignment_registered.py` failed 1 of 1 at this commit. This commit predates Core's `f3e5a81f0` and Integration's issuer setting `b662f4e55`. The same qualification passed at `28ddbd1d8` and `25f87fcb9` (runs 50452879150 and 50455066685). The detailed result is in a run artifact that this session cannot download.
+- **The inventory job failed before verifying anything.** Its CI unit test `scripts/ci/test_m1_backend_regression.py::FullInventoryTests::test_exact_union_passes_but_never_certifies_m1` asserts `tests == 19` and `msp_assigned == 5`. `524baf3c2` added `tests/integration/test_voice_assignment_registered.py` to the MSP list in `m1-backend-regression-shard.py` but did not update these two expectations.
+  - Reproduced locally: the test fails at `524baf3c2`, at `05ae5ed3a`, which is now running as run 50455489155, and at the current head.
+  - Changing the two expectations to `20` and `6` makes all 14 pass. The fix was verified and reverted locally, not pushed.
+- **Consequence.** Run 50455489155's inventory job will fail on this test even if every shard passes, because the job runs the candidate's own copy of the test. Its shard results are still evidence.
+- **Smallest action that clears this.** Integration (owner of `scripts/ci`) lands the two-number fix once 50455489155 finishes. Then one more regression runs on a candidate that includes it, with backend pushes held.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | evidence for `524baf3c2` / `600c4bda9`; recorded on `a970a9da6` |
+| track / milestone | Integration evidence (Nexus readback) / M1 |
+| requirement_ids | M1 backend regression gate |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 10 of 10 shards / MSP voice case (pre-fix build), inventory unit test (stale count) / 4 provider cases deferred |
+| status_by_requirement | backend regression gate NOT MET; M1 NOT CERTIFIED |
+| remaining_blockers | stale inventory expectation (Integration); one clean run on a candidate with the fix |
+| next_action / owner | Integration: two-number fix after run 50455489155 finishes |
