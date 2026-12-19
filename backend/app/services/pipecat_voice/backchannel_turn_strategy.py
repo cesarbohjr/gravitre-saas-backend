@@ -919,9 +919,12 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
         if not self._pending:
             return
         self._pending = False
+        # Read this turn's opening time before any await: a proposal handled
+        # in between starts a new pending turn and overwrites it (Core V4 re-review).
+        pending_started_at = self._pending_started_at
         await self._cancel_grace_task()
 
-        decision_latency_ms = (time.monotonic() - self._pending_started_at) * 1000.0
+        decision_latency_ms = (time.monotonic() - pending_started_at) * 1000.0
         if self._intents_enabled() and self._buffer_text:
             if await self._try_resume(self._buffer_text):
                 # "Go on" after "hold on": the reply resumes; the words are no turn.
@@ -1125,7 +1128,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
                 bot_was_speaking=True,
                 decision_latency_ms=decision_latency_ms,
                 resolved_by_timeout=resolved_by_timeout,
-                pending_started_at=self._pending_started_at,
+                pending_started_at=pending_started_at,
             )
             result = self._on_classification(decision)
             if result is not None:

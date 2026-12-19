@@ -259,3 +259,26 @@ class TestOwnVoiceEcho:
         # Still nothing heard: the safe default (interrupt) applies.
         assert recorder.turn_started_calls[0].enable_interruptions is True
         await strategy.cleanup()
+
+
+class TestClassificationOpeningTime:
+    @pytest.mark.asyncio
+    async def test_the_decision_carries_its_own_turns_opening_time(self):
+        """Core V4 re-review: a proposal handled while the decision awaits
+        overwrites ``_pending_started_at``; the decision must keep its own."""
+        strategy, _recorder = await _make_strategy()
+        await strategy.process_frame(BotStartedSpeakingFrame())
+        await strategy.process_frame(ProposedUserStartedSpeakingFrame())
+        opened = strategy._pending_started_at
+        original = strategy.trigger_user_turn_started
+
+        async def _overwritten(*args, **kwargs):
+            strategy._pending_started_at = opened + 0.5  # a newer proposal's start
+            return await original(*args, **kwargs)
+
+        strategy.trigger_user_turn_started = _overwritten  # type: ignore[method-assign]
+        await strategy.process_frame(_transcription("No, stop, that's the wrong account."))
+        decisions = [d for d in strategy.decisions if d.classification is not BackchannelClassification.BACKCHANNEL]
+        assert decisions, "the interruption was classified"
+        assert decisions[-1].pending_started_at == opened
+        await strategy.cleanup()
