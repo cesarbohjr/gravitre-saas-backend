@@ -211,3 +211,88 @@ class ProviderNetworkGuard:
         if self._stack is not None:
             self._stack.close()
             self._stack = None
+
+
+def _sdk_connection_error(kind: str, host: str, path: str, site: str) -> BaseException:
+    """The error the SDK raises today when the guard refuses its request.
+
+    The OpenAI and Anthropic SDKs wrap a transport failure as their
+    APIConnectionError; gRPC-based Gemini sees ProviderCallBlocked itself. The
+    cause is always ProviderCallBlocked, so nothing here pretends to succeed.
+    """
+    blocked = ProviderCallBlocked(host, f"stub:{site}")
+    if kind in {"openai", "anthropic"}:
+        import httpx
+
+        sdk = __import__(kind)
+        err = sdk.APIConnectionError(request=httpx.Request("POST", f"https://{host}{path}"))
+        err.__cause__ = blocked
+        return err
+    return blocked
+
+
+class ProviderCallSiteStubs:
+    """Replaces provider SDK entry points so they fail the way a refused request fails.
+
+    Each entry is ``(site, "module:Class", attributes, kind, host, path)``. The
+    stub raises before any request is built, so the guard records nothing and the
+    code under test takes the fallback it takes today. ``suspend()`` restores the
+    real entry points; only the guard's own tests use it, to show the guard
+    refuses the real SDK call.
+    """
+
+    def __init__(self, entries: list[tuple[str, str, tuple[str, ...], str, str, str]]) -> None:
+        self.entries = entries
+        self._stack: ExitStack | None = None
+
+    def _build(self) -> ExitStack:
+        import importlib
+        import inspect
+
+        stack = ExitStack()
+        for site, target, attributes, kind, host, path in self.entries:
+            module_name, _, class_name = target.partition(":")
+            try:
+                owner = getattr(importlib.import_module(module_name), class_name)
+            except (ImportError, AttributeError):  # pragma: no cover - optional SDK
+                continue
+            for attribute in attributes:
+                is_async_entry = inspect.iscoroutinefunction(getattr(owner, attribute))
+
+                def make(site=site, kind=kind, host=host, path=path, is_async=is_async_entry):
+                    if is_async:
+
+                        async def stub(*_args: Any, **_kwargs: Any) -> Any:
+                            raise _sdk_connection_error(kind, host, path, site)
+
+                    else:
+
+                        def stub(*_args: Any, **_kwargs: Any) -> Any:
+                            raise _sdk_connection_error(kind, host, path, site)
+
+                    return stub
+
+                stack.enter_context(patch.object(owner, attribute, make()))
+        return stack
+
+    def install(self) -> None:
+        if self._stack is None:
+            self._stack = self._build()
+
+    def uninstall(self) -> None:
+        if self._stack is not None:
+            self._stack.close()
+            self._stack = None
+
+    def suspend(self):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _suspended():
+            self.uninstall()
+            try:
+                yield
+            finally:
+                self.install()
+
+        return _suspended()

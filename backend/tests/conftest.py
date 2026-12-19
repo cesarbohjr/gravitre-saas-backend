@@ -16,7 +16,28 @@ from httpx import ASGITransport, AsyncClient
 os.environ.setdefault("GRAVITRE_DROP_BACKGROUND_TASKS", "1")
 
 from app.config import Settings
-from tests.provider_network_guard import ProviderNetworkGuard
+from tests.provider_network_guard import ProviderCallSiteStubs, ProviderNetworkGuard
+
+# Provider entry points that tests reach without stubbing them themselves (found
+# by the guard log; each entry's knockout fails known tests under strict mode).
+# Each stub fails the way a refused request fails today (the SDK's connection
+# error, caused by ProviderCallBlocked), so the code under test takes its existing
+# fallback and no request is built. Nothing here returns a fabricated result.
+# A test that needs real behaviour at one of these points patches it locally.
+#   (site, "module:Class", attributes, kind, host, path)
+PROVIDER_CALL_SITE_STUBS: list[tuple[str, str, tuple[str, ...], str, str, str]] = [
+    # app/rag/embedding.py embed_with_failover: memory promotion and search,
+    # tool retrieval.
+    ("openai_embeddings", "openai.resources.embeddings:Embeddings", ("create",),
+     "openai", "api.openai.com", "/v1/embeddings"),
+    # app/services/ai_guardrails.py _moderation_flagged: input moderation.
+    ("openai_moderation", "openai.resources.moderations:AsyncModerations", ("create",),
+     "openai", "api.openai.com", "/v1/moderations"),
+    # ModelRouter's OpenAI adapter: response_composer._llm_compose,
+    # domain_intelligence_service._classify_by_llm and other routed calls.
+    ("openai_chat", "openai.resources.chat.completions:AsyncCompletions", ("create",),
+     "openai", "api.openai.com", "/v1/chat/completions"),
+]
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -30,6 +51,58 @@ def _refuse_provider_network():
     guard.install()
     yield guard
     guard.uninstall()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _provider_call_site_stubs(_refuse_provider_network):
+    stubs = ProviderCallSiteStubs(PROVIDER_CALL_SITE_STUBS)
+    stubs.install()
+    yield stubs
+    stubs.uninstall()
+
+
+@pytest.fixture(autouse=True)
+def _strict_provider_guard(_refuse_provider_network, _provider_call_site_stubs):
+    """Strict mode: a test fails if anything in it tried to reach a provider,
+    even when the code under test swallowed the refusal."""
+    before = len(_refuse_provider_network.blocked)
+    yield
+    attempts = _refuse_provider_network.blocked[before:]
+    if attempts:
+        del _refuse_provider_network.blocked[before:]
+        pytest.fail(
+            "This test tried to reach a model or voice provider "
+            f"({sorted(set(attempts))}); the guard refused it. Stub the provider call.",
+            pytrace=False,
+        )
+
+
+@pytest.fixture
+def expect_provider_refusal(_refuse_provider_network, monkeypatch):
+    """For tests/test_provider_network_guard.py only (enforced by a scan test).
+
+    Requires at least one refused attempt and no non-loopback connect, then
+    clears those records so strict mode does not count the refusals the test
+    exists to produce. It allows no network call.
+    """
+    import socket
+
+    before = len(_refuse_provider_network.blocked)
+    connects: list[object] = []
+    original_connect = socket.socket.connect
+
+    def connect(sock, address):
+        host = address[0] if isinstance(address, tuple) else address
+        if str(host) not in {"127.0.0.1", "::1", "localhost"}:
+            connects.append(address)
+        return original_connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    yield
+    refused = _refuse_provider_network.blocked[before:]
+    del _refuse_provider_network.blocked[before:]
+    assert refused, "expect_provider_refusal: the guard refused nothing in this test"
+    assert connects == [], f"expect_provider_refusal: outbound connect attempted: {connects}"
 
 
 @pytest.fixture(scope="session")
