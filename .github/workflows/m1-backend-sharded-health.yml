@@ -57,6 +57,9 @@ jobs:
           tar -xJf "$RUNNER_TEMP/m1-postgrest/postgrest.tar.xz" -C "$RUNNER_TEMP/m1-postgrest"
           "$RUNNER_TEMP/m1-postgrest/postgrest" --version
           python -m venv "$RUNNER_TEMP/m1-backend"
+          # The DOM polling regression runs Node in the shard's scrubbed environment.
+          ln -s "$(command -v node)" "$RUNNER_TEMP/m1-backend/bin/node"
+          env -i PATH="$RUNNER_TEMP/m1-backend/bin:/usr/bin:/bin" node --version
           "$RUNNER_TEMP/m1-backend/bin/pip" install --no-cache-dir --no-compile -r candidate/backend/requirements-dev.txt -r candidate/backend/federated-runtime/requirements.txt 'livekit==1.2.0'
           FLWR_TELEMETRY_ENABLED=0 "$RUNNER_TEMP/m1-backend/bin/python" -c 'import flwr, pydp; assert flwr.__version__ == "1.41.0"'
           "$RUNNER_TEMP/m1-backend/bin/pip" check
