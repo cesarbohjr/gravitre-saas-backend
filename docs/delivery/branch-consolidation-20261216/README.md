@@ -2221,3 +2221,21 @@ Status: CH-73 INTEGRATED, not certified; CH-65 web reconnect INTEGRATED, not cer
 #### C04 connector approval after proposal replacement
 
 C04 a1, Core / Integration. Development `3a7fa3122bcbb0c50dbbd908ba65763e08aca84b`, tree `f0dce75175b1543bcd517baf68b745910f951041`. The connector reply now carries the ID and expiry of its own staged proposal. [Hosted CI](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50446312184/job/155654102040) passed both named controls with zero skips or failures and one warning. The replacement fixture stores B between staging A and reading the conversation. Calling the approval route handler with the displayed A ID returns 409 `pending_action_mismatch`; B remains pending. The current-proposal control returns the matching ID and expiry. The tests use in-memory state and a synthetic owner lookup. [JUnit and revision](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50446312184/artifacts/17293100701). The full backend run is separate. C04 and M1 remain open.
+#### Core lane: C04 a2 follow-up, an unreadable conversation owner refuses with its own code (2026-12-19, Claude Core)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | code commit `5b006f13d` on parent `07e00cf94`; this entry is the next commit (readback in the push result) |
+| track / milestone | Core / M1 |
+| requirement_ids | C04 a2 (Nexus review note on `378430452`) |
+| changed_paths | `backend/app/services/chat_connector_execution_service.py`; `backend/tests/services/test_chat_connector_execution.py`; this ledger |
+| passed | Every test module that imports the connector execution service or its claim path, plus `tests/db/test_eco001_joined_chat_http_receiver_pg.py`, `-n 8`, after rebasing onto Integration's `3a7fa3122`: 1,002 passed. **PostgreSQL** `tests/db` before the rebase: 648 passed, 30 skipped, 8 failed; these are the same 8 PostgREST cases (listed by name). All local |
+| failed | none attributable. Failing first: the new test fails on the parent with `WRITE_CLAIM_UNAUTHORIZED`. Before the rebase, one parallel run had 2 failures in `test_connector_output_contract.py::test_verified_slack_post_message_summary_is_non_empty`. They fail the same way on a clean worktree of the parent, pass alone, and are already listed as pre-existing in `m1-gap-ledger.md`. Not attributable to this change |
+| not_run | the 8 PostgREST cases (environment); hosted CI; full backend suite |
+| status_by_requirement | C04 a2 follow-up IMPLEMENTED, TESTED, INTEGRATED; not REVIEWED |
+| remaining_blockers | C04: a3, a4, a7, c1, c2 owner rulings; reviews of a6, b3/b4 and this follow-up |
+| next_action / owner | review (Nexus) |
+
+**What changed.** When a pending write has no actor, the claim binds it to the conversation's owner. If reading `conversations` failed, the claim was refused with `WRITE_CLAIM_UNAUTHORIZED` ("You can't approve this action for another person"), so the owner was told they were unauthorized when the read had actually failed. The read failure is now a distinct refusal: `WRITE_CLAIM_OWNER_UNAVAILABLE` with "I couldn't confirm who can approve this action right now. Please try again." It still fails closed: nothing is claimed and the compare-and-set is not attempted. A missing row or an empty owner stays `WRITE_CLAIM_UNAUTHORIZED`. No web client reads either code today.
+
+**Rebase note.** Integration's `3a7fa3122` replaced Core's `_stored_proposal_identity` (from `3a27b6f4e`): the staging reply now takes `id` and `expires_at` from the proposal it stamps. The conflict was resolved by keeping that replacement.
