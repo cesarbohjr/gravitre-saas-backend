@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from app.config import Settings, get_settings
@@ -169,7 +169,42 @@ _RAISED_TASK_COPY: dict[str, tuple[str, str, str, str]] = {
 }
 
 
-def _mark(progress: dict[str, str] | None, stage: str) -> None:
+class _MainCallStartNotRecorded(RuntimeError):
+    """The start marker could not be confirmed, so the main call did not run."""
+
+
+async def _begin_main_call(progress: dict[str, Any] | None) -> None:
+    on_start = (progress or {}).get("on_start")
+    if on_start is not None:
+        await on_start()  # raises before "started": a failure here releases the claim
+    _mark(progress, "started")
+
+
+def _parse_claimed_at(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value or ""))
+    except ValueError:
+        return None
+
+
+def _assignment_jobs_since(
+    client: Any, org_id: str, user_id: str, conversation_id: str, claimed_at: datetime,
+) -> list[Any] | None:
+    """This actor's assignment jobs in this conversation from one lease before the claim; None if unreadable."""
+    floor = claimed_at - timedelta(seconds=_EXECUTING_LEASE_SECONDS)
+    try:
+        return list(
+            client.table("agent_jobs").select("id").eq("org_id", org_id)
+            .eq("created_by", user_id)
+            .contains("payload", {"context": {"conversation_id": conversation_id}})
+            .gte("created_at", floor.isoformat()).limit(2).execute().data or []
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("chat_assignment_existence_unreadable org_id=%s error=%s", org_id, type(exc).__name__)
+        return None
+
+
+def _mark(progress: dict[str, Any] | None, stage: str) -> None:
     if progress is not None:
         progress["main_call"] = stage
 
@@ -871,6 +906,12 @@ class ConversationalExecutionService:
         pending = task_state.get("pending_task") if isinstance(task_state, dict) else None
         pending = pending if isinstance(pending, dict) else {}
         if str(pending.get("type") or task_type) == task_type:
+            unresolved = await self._expired_claim_unresolved(
+                client, pending, task_type=task_type, org_id=org_id, user_id=user_id,
+                conversation_id=conversation_id,
+            )
+            if unresolved is not None:
+                return unresolved
             replay = self._replay_if_already_run(pending, conversation_id=conversation_id)
             if replay is not None:
                 return replay
@@ -879,21 +920,29 @@ class ConversationalExecutionService:
         claimed_at = datetime.now(timezone.utc)
         # "not_started" until the call that creates or starts the entity begins;
         # "returned" once it came back. Decides whether a raise can release the claim.
-        progress = {"main_call": "not_started"}
-        await self._state.update_task_state(
-            conversation_id,
-            org_id,
-            {
-                "pending_task": {
-                    **pending,
-                    "type": task_type,
-                    "params": pending.get("params") or clarified,
-                    "status": "executing",
-                    "lifecycle": "EXECUTING",
-                    "claimed_at": claimed_at.isoformat(),
-                }
-            },
-        )
+        claim = {
+            **{k: v for k, v in pending.items() if k != "main_call_started_at"},
+            "type": task_type,
+            "params": pending.get("params") or clarified,
+            "status": "executing",
+            "lifecycle": "EXECUTING",
+            "claimed_at": claimed_at.isoformat(),
+        }
+        await self._state.update_task_state(conversation_id, org_id, {"pending_task": claim})
+
+        async def record_main_call_start() -> None:
+            # Durable before the call, confirmed by a strict re-read: after the
+            # lease, a marker means "may have run" and blocks a blind re-run.
+            marker = datetime.now(UTC).isoformat()
+            await self._state.update_task_state(
+                conversation_id, org_id, {"pending_task": {**claim, "main_call_started_at": marker}},
+            )
+            stored = await self._state.get_task_state(conversation_id, org_id, client=client, strict=True)
+            stored_pending = (stored or {}).get("pending_task") if isinstance(stored, dict) else None
+            if not isinstance(stored_pending, dict) or stored_pending.get("main_call_started_at") != marker:
+                raise _MainCallStartNotRecorded("main call start marker was not stored")
+
+        progress: dict[str, Any] = {"main_call": "not_started", "on_start": record_main_call_start}
         try:
             if task_type == "create_agent":
                 result = await self._create_agent(org_id, user_id, clarified, client, progress=progress)
@@ -1014,7 +1063,7 @@ class ConversationalExecutionService:
         clarified: dict[str, Any],
         client: Any,
         *,
-        progress: dict[str, str] | None = None,
+        progress: dict[str, Any] | None = None,
     ) -> ExecutionResult:
         from app.operators.repository import create_operator
         from app.workflows.audit import write_audit_event
@@ -1031,7 +1080,7 @@ class ConversationalExecutionService:
             resource_id=org_id,
             metadata={"action": invoke_action, "name": name},
         )
-        _mark(progress, "started")
+        await _begin_main_call(progress)
         operator = create_operator(
             client,
             org_id,
@@ -1092,6 +1141,42 @@ class ConversationalExecutionService:
             outcome_verified=verified,
         )
 
+    async def _expired_claim_unresolved(
+        self, client: Any, pending: dict[str, Any], *, task_type: str, org_id: str,
+        user_id: str, conversation_id: str,
+    ) -> ExecutionResult | None:
+        """After the lease, block a re-run unless the first attempt provably did not run.
+
+        Agent, workflow and agent-task claims carry ``main_call_started_at`` once
+        the call that creates or starts the entity was about to run; assignments
+        read their own jobs. Returns the uncertain reply that holds the claim, or
+        None when a re-run is safe (or the claim has not expired).
+        """
+        status = str(pending.get("status") or "").strip().lower()
+        if status != "executing" or not _lease_expired(pending.get("claimed_at")):
+            return None
+        if task_type == "create_assignment":
+            claimed = _parse_claimed_at(pending.get("claimed_at"))
+            existing = (
+                _assignment_jobs_since(client, org_id, user_id, conversation_id, claimed)
+                if conversation_id and claimed is not None else None
+            )
+            if existing == []:
+                return None
+            return ExecutionResult(
+                success=False, entity_type="agent_job", entity_id="", result_url="/assignments",
+                title="Assignment not confirmed",
+                body="I couldn't confirm whether the assignment was saved. Check Assignments before trying again.",
+                error_code="OUTCOME_UNCERTAIN",
+            )
+        if not pending.get("main_call_started_at"):
+            return None
+        noun, url, _, uncertain = _RAISED_TASK_COPY.get(task_type, _RAISED_TASK_COPY["default"])
+        return ExecutionResult(
+            success=False, entity_type=task_type, entity_id="", result_url=url,
+            title=f"{noun} not confirmed", body=uncertain, error_code="OUTCOME_UNCERTAIN",
+        )
+
     async def _settle_raised_assignment(
         self, client: Any, *, org_id: str, user_id: str, conversation_id: str,
         clarified: dict[str, Any], claimed_at: datetime, error: BaseException,
@@ -1113,19 +1198,7 @@ class ConversationalExecutionService:
         """
         existing: list[Any] | None = None
         if conversation_id and _outcome_known(error):
-            floor = claimed_at - timedelta(seconds=_EXECUTING_LEASE_SECONDS)
-            try:
-                existing = list(
-                    client.table("agent_jobs").select("id").eq("org_id", org_id)
-                    .eq("created_by", user_id)
-                    .contains("payload", {"context": {"conversation_id": conversation_id}})
-                    .gte("created_at", floor.isoformat()).limit(2).execute().data or []
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "chat_assignment_existence_unreadable org_id=%s error=%s", org_id, type(exc).__name__,
-                )
-                existing = None
+            existing = _assignment_jobs_since(client, org_id, user_id, conversation_id, claimed_at)
         if existing is None or existing:
             return ExecutionResult(
                 success=False, entity_type="agent_job", entity_id="", result_url="/assignments",
@@ -1265,14 +1338,14 @@ class ConversationalExecutionService:
         clarified: dict[str, Any],
         client: Any,
         *,
-        progress: dict[str, str] | None = None,
+        progress: dict[str, Any] | None = None,
     ) -> ExecutionResult:
         from app.services.assistant_tools import tool_create_workflow
 
         goal = str(clarified.get("workflow_goal") or "Assistant workflow")
         trigger = str(clarified.get("workflow_trigger") or "")
         query = f"{goal}. Trigger: {trigger}" if trigger else goal
-        _mark(progress, "started")
+        await _begin_main_call(progress)
         output = tool_create_workflow(org_id, query, self.settings, user_id=user_id)
         _mark(progress, "returned")
         if output.get("error"):
@@ -1321,7 +1394,7 @@ class ConversationalExecutionService:
         clarified: dict[str, Any],
         client: Any,
         conversation_id: str | None = None,
-        progress: dict[str, str] | None = None,
+        progress: dict[str, Any] | None = None,
     ) -> ExecutionResult:
         from app.services.assistant_tools import tool_execute_workflow
         from app.workflows.audit import write_audit_event
@@ -1351,7 +1424,7 @@ class ConversationalExecutionService:
             or clarified.get("execution_plan_id")
             or ""
         ).strip()
-        _mark(progress, "started")
+        await _begin_main_call(progress)
         output = tool_execute_workflow(
             org_id,
             query,
@@ -1441,7 +1514,7 @@ class ConversationalExecutionService:
         clarified: dict[str, Any],
         client: Any,
         *,
-        progress: dict[str, str] | None = None,
+        progress: dict[str, Any] | None = None,
     ) -> ExecutionResult:
         from app.services.assistant_tools import tool_run_agent_task
         from app.workflows.audit import write_audit_event
@@ -1459,7 +1532,7 @@ class ConversationalExecutionService:
             resource_id=agent_id or org_id,
             metadata={"action": invoke_action, "agent_id": agent_id, "task": task[:200]},
         )
-        _mark(progress, "started")
+        await _begin_main_call(progress)
         output = await tool_run_agent_task(
             org_id,
             task,
