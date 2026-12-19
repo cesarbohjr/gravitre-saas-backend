@@ -4587,3 +4587,43 @@ Test-only change: the `reads` fixture imports `app.services.sealed_read_executio
   5. A hosted shard-duration comparison against 50542721205.
   Low priority and not blocking M1.
 - M1: NOT CERTIFIED.
+
+#### Core: shared postgrest no-retry-delay fixture (`d29cebd85`) (2026-12-19, Claude Core)
+
+This implements Nexus's ruling (ledger `1c0f3ba96`), conditions 1–4. It is low priority and not an M1 blocker.
+1. **Fixture.** `tests/conftest.py:_no_postgrest_retry_delay` (session scope, autouse) patches `postgrest._sync.request_builder.get_retry_delay` and `postgrest._async.request_builder.get_retry_delay` to return 0. Nothing under `app/` changes.
+2. **Duplicates removed.** The local copies in `test_voice_identity_catalogue.py` and `test_voice_identity_characterization.py` are gone. Their `supabase_url = "http://127.0.0.1:9"` lines stay, because they serve a separate purpose.
+3. **Proof tests.** `tests/test_postgrest_retry_delay.py` (4 tests) uses an httpx `MockTransport` that refuses every request, so no socket is opened.
+   - Sync and async: a failing GET makes `MAX_RETRIES + 1` = 4 attempts (`X-Retry-Count` 0–3), raises `httpx.ConnectError`, and records sleeps of `[0, 0, 0]`.
+   - The in-file knockout restores the library delay: same 4 attempts and same error, with recorded sleeps of `[1, 2, 4]`.
+   - With the conftest fixture made non-autouse: 3 failed, 1 passed. The failures are only on the delay values (`[1, 2, 4]` instead of `[0, 0, 0]`); the attempt-count assertions still pass.
+   - Ruff clean.
+4. **Full suite before and after** (`-n 8`, strict on, proxies unset, guard log on; "before" is `1c0f3ba96`).
+   - Before: 22,241 passed, 8 failed, 26 errors in 18:27.
+   - After: 22,245 passed (+4 new tests), 8 failed, 26 errors in 8:17.
+   - The failure set is identical (34 tests). Guard log: 16 attempts, all in `test_provider_network_guard.py`, in both runs.
+   - Summed test time: 4,462 s to 2,741 s.
+   - The 10 slowest files before, with before → after (s):
+     - `test_intelligence_engine.py` 721 → 181
+     - `operators/test_agent_intelligence.py` 377 → 146
+     - `services/test_voice_session_service.py` 314 → 133
+     - `db/test_installed_sla_rescue_pg.py` 229 → 118
+     - `services/test_voice_identity_characterization.py` 218 → 276
+     - `test_assistant_unified_pipeline.py` 146 → 79
+     - `services/test_spoken_context_tiering.py` 109 → 39
+     - `services/test_voice_early_plan_ack.py` 106 → 44
+     - `master_qa/test_canonical_repository_persistence_pg.py` 104 → 119
+     - `routers/test_assistant.py` 97 → 39
+   - The two files that got slower already avoided the sleeps (one through its local copy, the other through PostgreSQL tests that fail fast). Their change is most likely worker contention under `-n 8`; it is not explained further here.
+5. **Hosted readback** comparing shard durations with run 50542721205: pending (Nexus or Integration, after this lands).
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `d29cebd85`; this entry is the next commit |
+| track / milestone | Core / test infrastructure (speed; not M1-blocking) |
+| requirement_ids | Nexus ruling on the postgrest retry delay, conditions 1–5 |
+| changed_paths | `backend/tests/conftest.py`, `backend/tests/test_postgrest_retry_delay.py`, the two voice identity test files, this ledger |
+| passed / failed / not_run | as above / none attributable / hosted readback |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review; hosted readback (condition 5) |
+| next_action / owner | Nexus: review `d29cebd85` and the hosted shard durations |
