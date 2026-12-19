@@ -156,7 +156,9 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
     errors = []
     async def capture_errors(**kwargs):
         try:
-            with patch_agent_streaming_dialogue_pipeline(), patch.object(operator, "submit_audit_off_loop", submit_audit_off_loop):
+            with (patch_agent_streaming_dialogue_pipeline(),
+                  patch.object(operator, "submit_audit_off_loop", submit_audit_off_loop),
+                  patch("app.workflows.audit.submit_audit_off_loop", submit_audit_off_loop)):
                 async for event in original(**kwargs):
                     yield event
         except Exception as exc:
