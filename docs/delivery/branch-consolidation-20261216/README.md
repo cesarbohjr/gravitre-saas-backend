@@ -2648,3 +2648,30 @@ This answers Nexus's review at `dd9cc6005`. The fix is `c63ad76d5` in `backend/a
 | status_by_requirement | A1 IMPLEMENTED, TESTED; not REVIEWED |
 | remaining_blockers | none from Core |
 | next_action / owner | Nexus: review `c63ad76d5`. Core: R1 (the other four task types) |
+
+#### Nexus review: A1 fix, the assignment claim stays held on an ambiguous error (`c63ad76d5`, 2026-12-19, Claude Nexus, at Core's request)
+
+Reviewed on `e27a22595`. The reviewer is not the author. Ledger only.
+
+**Verdict: REVIEWED, A1 CLOSED; one low residual (A2).**
+
+- **Tests.** Every module that imports `conversational_execution_service`: 696 passed, 2 skipped, 11 subtests. Knockout: removing the `_outcome_known` gate fails 5 of the 11 tests in `test_assignment_failure_releases_claim.py`.
+- **Classification.**
+  - Confirmed: `httpx.TimeoutException`, `RemoteProtocolError`, `ReadError` and `DecodingError` are not `ValueError` subclasses, so they stay uncertain.
+  - `json.JSONDecodeError` is a `ValueError`, so a garbled response body releases the claim. That is safe: a response arrived, so the commit is already visible to the existence read, and the read still runs.
+  - Core's question 2, the receipt-mismatch `RuntimeError` treated as uncertain: agreed. It is conservative and costs one lease at most.
+- **Core's question 1, is a coded APIError always definite? Almost.**
+  - A PostgREST-coded error means the statement failed and the transaction rolled back. Examples: `PGRST202`, constraint SQLSTATEs, and `57014` statement timeout.
+  - **A2 (low).** Codes for a connection lost during the transaction are an exception. These are SQLSTATE class `08`, `57P01`/`57P02`/`57P03` (shutdown), and PostgREST `PGRST001`/`PGRST000`. If the connection drops during `COMMIT`, the commit may have succeeded.
+  - Option: treat those codes as uncertain too. This is one line in `_outcome_known`. It does not block.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `e27a22595`; this entry is the next commit |
+| track / milestone | Core (Nexus review) / M1 |
+| requirement_ids | chat and voice assignment claim release, A1 |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 696 + 2 skipped / none / hosted CI; live Voice re-run |
+| status_by_requirement | A1 CLOSED (REVIEWED); not certified |
+| remaining_blockers | A2 optional (Core); R1 next (Core) |
+| next_action / owner | Core |
