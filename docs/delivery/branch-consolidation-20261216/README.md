@@ -2308,3 +2308,39 @@ Reviewed on `819d38cad`. The reviewer wrote none of the four changes. This entry
 | status_by_requirement | a6, C08/C10 and the a2 follow-up REVIEWED. b3/b4 REVIEWED for the code, with a test gap on the bridge wiring. None certified |
 | remaining_blockers | b3/b4 bridge wiring test (Core); a6 recipe-field enforcement (owner or Core decision); C04 a3, a4, a7, c1, c2 owner rulings |
 | next_action / owner | Core: optional bridge replay test, and decide on recipe `record_id_fields` |
+
+#### Integration: lane regression tests recovered, and independent review of C04 a2 follow-up (2026-12-19, Claude Integration)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | parent `b4fef7abc`; this entry and the two test files are one commit (readback in the push result) |
+| track / milestone | Integration / M1 |
+| requirement_ids | S2 G3-5 recovery continuation; Meeting to Opportunity stage guard (owner decisions 7686472659, 7686605693); C04 a2 follow-up |
+| changed_paths | `backend/tests/workflows/test_recovery_continuation_conditions.py` (new), `backend/tests/workflows/test_play_stage_guard.py` (new); this ledger |
+| passed | the two files: 51 passed (17 recovery, 34 stage guard). `tests/workflows`: 522 passed. Local, in this container. ruff clean on both files |
+| failed | none |
+| not_run | hosted CI, PostgreSQL suites, full backend suite on this commit, live provider |
+| status_by_requirement | regression coverage INTEGRATED (tests only; no application change); C04 a2 follow-up REVIEWED (Integration) |
+| remaining_blockers | none from this entry |
+| next_action / owner | Integration: watch the next hosted backend run for these two files |
+
+**Why.** The archived lane `claude/sleepy-euler-bwxrqq` published its runtime commits through "ours" merges, so the archive tree compared above never contained them. Development ported that runtime in `d9da4f722`, including the two later Core-review fixes (the created-at floor for creates only, and the stage guard's write resolution). Two of its test files never came across: 16 recovery-continuation cases and 10 stage-guard cases. Their behaviour is on development with no tests pinning it. The stage-guard runtime cases and four catalog cases already exist in `test_meeting_opportunity_review_runtime.py` and `test_pipeline_stage_evidence.py`, so they are not duplicated.
+
+**Adapted to development's contracts, with no assertion changed:**
+- The finalizer stub acknowledges the terminal it persisted (`terminal_outcome_fixture`).
+- The graph dispatch journal and claim check are stubbed for these engine-level cases.
+- Recorded reads list the selected deal and the connection they read (C04 a6, and the one-connector write binding).
+- Only the sweep's continuation job reuses completed steps, as development's engine does. The (a) cases and the first delivery in (c) run as that continuation.
+- The meeting read carries a qualifying `opportunity_candidate`, and the Play's `select_stage` now names `evidence`.
+
+**Mutation checks** (each reverted after the run):
+- Removing the hold for a continuation that cannot read its completed steps fails both (h) cases.
+- No longer reusing completed steps on continuation fails both (a) cases and (c).
+- Skipping the write-vendor check fails 3 stage-guard cases. Skipping the write-connection check fails 2.
+
+**C04 a2 follow-up `5b006f13d` (independent review, at `da49cd2f4`): no defect.**
+- `_OwnerUnavailable` is raised only when the conversation read throws, including the `.data` access. It returns before `claim_pending_write`, and the compare-and-set is never awaited, so a retry can still claim the pending write. A missing, empty or malformed row stays `WRITE_CLAIM_UNAUTHORIZED`.
+- `_conversation_owner` has a single caller. No backend or web code branches on either claim code. The web shows the new body as a failed approval.
+- The new test fails on the parent service file. Connector execution, ownership reconcile and Voice approval contract suites: 107 passed.
+- ruff findings unchanged.
+- Informational, not blocking: when the owner read fails, an already-completed unstamped write now answers "try again" instead of the replay message. It answered "unauthorized" before, so the replay message was unreachable then too.
