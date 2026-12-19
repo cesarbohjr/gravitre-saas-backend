@@ -4127,3 +4127,48 @@ M1 remains NOT CERTIFIED.
 - The three-file set (refusal audit, phase2 probe, shortcut audits) under `-n 4`: 26 passed in 2 of 2 runs.
 
 M1 remains NOT CERTIFIED.
+#### Voice: run 50518464225 after the probe and timing fixes (2026-12-19, Claude Voice)
+
+[Run 50518464225](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50518464225) on `9bdb7300b`, with the onset hold on. It is one founder-approved paid run. The head includes:
+- Voice timing fixes `f5cc9f18d` and `b1e68aa86`;
+- per-case diagnostics, including `functional_ok` (`9d2521eb9`);
+- the mapper probe fix `01cc48db2`;
+- the persona probe fix `a5d8b22de`.
+
+It will not be re-dispatched. The workflow conclusion is failure, because of standing batteries.
+
+- **Paired runtime readiness: PASS**, the third consecutive pass. The live repetition lines from 17:50 to 18:15 read voice PASS and native PASS in all three repetitions. The 17:45:26 block is the unit fixture.
+  - Voice: 30 of 30 trials passed.
+  - Spoken cancel: work cancel 6.1–7.5 ms after confirmation (limit 50 ms); received audio cutoff 137.5–464.4 ms (limit 500 ms).
+  - Native: 12 of 12 trials passed.
+  - `provider_receipt_to_confirmation_ms` was null in all six trials. The receipt time is recorded only for Flux cancel-intent partial control, so this run did not exercise it.
+
+**Standing batteries** (code lines after 18:18 in [`standing.summary.txt`](voice-lane-20261218/live-run-50518464225/standing.summary.txt)):
+
+| Battery | 50463207630 | 50518464225 |
+|---|---|---|
+| phase2 | 4 of 21 failed | 2 of 21 failed: `imperfect_aprove_pending` and `imperfect_voice_filler_aprove`, both `ok:false` with no listed failure label and latency 0 |
+| persona | PARTIAL | FAIL, exit 1. The report rows carry a turn number rather than a case id, so no per-turn lines were printed; whether it failed the 80% bar or a text check is not visible |
+| pending | PASS | PASS (5 of 5) |
+| mapper | FAIL | **PASS**, after `01cc48db2` |
+| ttft | FAIL | 1 of 9 failed: `apollo_list_write` has `functional_ok:false` with HTTP 200 |
+| breakdown | PASS | PASS |
+| injection | PASS | PASS (5 of 5) |
+
+**Readings, not causes:**
+- **ttft:** `apollo_list_write` requires `awaiting_confirm`. This matches Core's unconfirmed hypothesis that no Apollo list write is staged without an Apollo connection in the isolated organization.
+- **phase2:** the two failing cases are the pending-write confirmations covered by Nexus ruling 3 in `2447452bc`, which Integration owns.
+- **persona:** needs per-turn visibility. Voice is adding it next, with no run.
+
+Timing and code evidence only, no ids: [`spoken_cancel.summary.jsonl`](voice-lane-20261218/live-run-50518464225/spoken_cancel.summary.jsonl), [`native.summary.jsonl`](voice-lane-20261218/live-run-50518464225/native.summary.jsonl).
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | this commit |
+| track / milestone | Voice / M1 |
+| requirement_ids | Voice gates 2 and 3 paired repetitions; standing batteries |
+| changed_paths | `voice-lane-20261218/live-run-50518464225/*`, this ledger |
+| passed / failed / not_run | paired readiness (voice 30/30, native 12/12), mapper, pending, breakdown, injection / phase2 (2 of 21), persona, ttft (`apollo_list_write`) / physical intake, physical latency, parity |
+| status_by_requirement | paired repetitions: TESTED live, three consecutive runs; standing batteries: BLOCKED on 3 batteries; M1 Voice: NOT CERTIFIED |
+| remaining_blockers | phase2 approve cases (Integration, ruling 3); ttft Apollo staging (Core/Integration); persona visibility (Voice); physical latency; parity; 50% target |
+| next_action / owner | Voice: per-turn persona lines; Core: confirm the ttft Apollo hypothesis; Integration: phase2 ruling 3 |
