@@ -169,3 +169,45 @@ describe("Freshservice: hosted credential entry (Core's HOSTED_CREDENTIAL_ENTRY)
     expect(connectorsApi.startManagedAuth).not.toHaveBeenCalled()
   })
 })
+
+describe("picker discovery after the managed catalog correction (Core 464c3ec88)", () => {
+  const NATIVE_OAUTH = ["linear", "gitlab", "shopify", "paypal", "meta_marketing"]
+
+  it("keeps every supported native connector and shows each vendor once", () => {
+    const keys = CONNECTOR_CATALOG.map((c) => c.vendorKey)
+    for (const vendor of NATIVE_OAUTH) {
+      const rows = CONNECTOR_CATALOG.filter((c) => c.vendorKey === vendor)
+      expect(rows, vendor).toHaveLength(1)
+      expect(isManagedConnectorVendor(vendor), vendor).toBe(false)
+    }
+    expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  it("labels providers Core does not support as unavailable, not as a sign-in", () => {
+    for (const row of managedConnectorRegistry.filter((r) => !r.providerSupported)) {
+      const card = CONNECTOR_CATALOG.find((c) => c.vendorKey === row.vendorKey)
+      expect(card?.description, row.vendorKey).toContain("Managed authorization is not available yet.")
+    }
+  })
+
+  it("never starts managed sign-in for a non-interactive provider, even if a catalog row says available", async () => {
+    const nonInteractive = managedConnectorRegistry.filter(
+      (r) => !["OAUTH1", "OAUTH2", "API_KEY"].includes(r.authMode) && !HOSTED_CREDENTIAL_ENTRY.has(r.vendorKey),
+    )
+    expect(nonInteractive.length).toBeGreaterThan(0)
+    for (const row of nonInteractive) {
+      vi.mocked(connectorsApi.managedCatalog).mockResolvedValue({configured:true,connectors:[{vendor:row.vendorKey,authMode:row.authMode,available:true,actions:[],support:"authorization_only"}]})
+      await expect(openManagedConnector(row.vendorKey, {name:"x"}), row.vendorKey).rejects.toThrow("Sign-in authorization is not available")
+    }
+    expect(ui.show).not.toHaveBeenCalled()
+    expect(connectorsApi.startManagedAuth).not.toHaveBeenCalled()
+  })
+
+  it("never starts managed sign-in for a provider Core reports unavailable", async () => {
+    for (const row of managedConnectorRegistry.filter((r) => !r.providerSupported)) {
+      vi.mocked(connectorsApi.managedCatalog).mockResolvedValue({configured:true,connectors:[{vendor:row.vendorKey,authMode:row.authMode,available:false,setupReason:"provider_not_supported",actions:[],support:"authorization_only"}]})
+      await expect(openManagedConnector(row.vendorKey, {name:"x"}), row.vendorKey).rejects.toThrow()
+    }
+    expect(connectorsApi.startManagedAuth).not.toHaveBeenCalled()
+  })
+})
