@@ -1,0 +1,411 @@
+"""AUTO-3c / DEC-012: installed catalog version to recovered Objective credit.
+
+Disposable SQL, synthetic signed identities and SDK source. The fixture owns the
+installed versions and local delivery sinks. No run, approval, receipt, business
+event, terminal status or credit is inserted by the test.
+"""
+import time
+from copy import deepcopy
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import jwt
+import psycopg
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from psycopg import sql
+from psycopg.types.json import Jsonb
+
+from app.outcome_packs import registry
+from app.outcome_packs.manifests import msp_service_desk
+from app.services import execution_outcome as terminal
+from app.services import play_outcome_measurement as measurement
+from app.services.outcome_receipt_recovery import recover_outcome_receipt
+from tests.db.test_objective_receipt_outcome_pg import Client as EventClient
+from tests.db.test_sdk_sla_rescue_pg import ACTIONS, ACTIVITY, PLAY, READ, WRITE, manifest
+
+from app.capability_ontology.registry import CAPABILITY_REGISTRY, VendorCapabilityBinding
+from app.config import Settings
+from app.connectors.sdk import clear_partner_registry
+from app.connectors.sdk.registry import register_partner_connector
+from app.marketplace.pack_prewiring import definition_with_sequential_graph
+from app.outcome_packs.registry import get_pack
+from app.routers import goals, plays, workflows
+from app.services import objective_capability_composer as composer
+from app.services.gate_write_seal import GATE_SEALS_KEY
+from app.services.tool_types import NormalizedResult
+from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
+from app.workflows import handlers, repository
+from tests.db import test_objective_freshservice_receipt_pg as s1
+from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
+from tests.db.test_sdk_definition_plan_and_gate_pg import (
+    ACCOUNT, CONNECTOR, ENV_ID, ENVIRONMENT, ORG, OTHER_CONNECTOR, OTHER_ORG,
+    REQUESTER, REVIEWER, SCHEMA_ADDITIONS, VENDOR, WF, _Client,
+)
+
+
+pytestmark = requires_pg
+METRIC = "tickets_resolved_within_sla"
+SECOND = str(uuid4())
+SCHEMA = """
+CREATE TABLE play_installations(id uuid PRIMARY KEY, org_id uuid, play_key text, environment_name text,
+                               operating_mode text, status text);
+CREATE TABLE workflow_defs(id uuid PRIMARY KEY, org_id uuid, name text, config jsonb, updated_at timestamptz);
+CREATE TABLE workflow_active_versions(org_id uuid, workflow_id uuid, environment text, active_version_id uuid);
+CREATE TABLE workflow_versions(id uuid PRIMARY KEY, org_id uuid, workflow_id uuid, environment text, definition jsonb);
+CREATE TABLE fixture_source(connector uuid, account text, ticket text, state text, due_by timestamptz,
+                            resolved_at timestamptz, writes int DEFAULT 0, PRIMARY KEY(connector, ticket));
+CREATE TABLE fixture_delivery(run_id uuid, channel text, PRIMARY KEY(run_id, channel));
+"""
+
+
+class InstalledClient(_Client):
+    interrupt = False
+
+    def table(self, name):
+        if name == "intelligence_outcome_events":
+            return EventClient(self.db).table(name)
+        return super().table(name)
+
+    def rpc(self, name, args):
+        if name not in {"persist_workflow_run_outcome", "checkpoint_workflow_run_outcome"}:
+            return super().rpc(name, args)
+
+        def execute():
+            stmt = sql.SQL("SELECT public.{}({})").format(
+                sql.Identifier(name), sql.SQL(", ").join(
+                    sql.SQL("{} => %s").format(sql.Identifier(k)) for k in args))
+            result, = self.db.execute(stmt, [Jsonb(v) if isinstance(v, dict) else v for v in args.values()]).fetchone()
+            if name == "persist_workflow_run_outcome" and self.interrupt and result["accepted"]:
+                # Simulate loss of the worker's acknowledgement after PostgreSQL commits.
+                self.interrupt = False
+                raise ConnectionError("fixture lost terminal acknowledgement")
+            return result
+
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=execute()))
+
+
+@pytest.fixture(autouse=True)
+def pack_definition(monkeypatch):
+    # Supply declarative partner data at manifest load, preserving the original
+    # Freshservice recipe. No replacement of lookup, measurement or scoring.
+    original = msp_service_desk.build
+
+    def build():
+        pack = original()
+        pack["config"]["verification_recipes"] = [*pack["config"]["verification_recipes"], {
+            "key": "sdk-ticket-sla", "source_system": VENDOR, "record_type": "ticket",
+            "match_actions": [WRITE], "read_action": READ, "record_id_param": "ticket_id",
+            "record_id_fields": ["ticket_id"], "verification_method": "service_desk_ticket_reread",
+            "measure_after_hours": 1, "measure_window_days": 14,
+            "contributions": [{"metric_key": METRIC, "when": {"all": [
+                {"field": "current.ticket.stats.resolved_at", "op": "exists"},
+                {"field": "current.ticket.stats.resolved_at", "op": "lte", "value_field": "current.ticket.due_by"}]},
+                "fail_when": {"field": "current.ticket.stats.resolved_at", "op": "gt",
+                              "value_field": "current.ticket.due_by"}}],
+        }]
+        return pack
+
+    monkeypatch.setattr(msp_service_desk, "build", build)
+    clear_partner_registry()
+    registry.clear_cache()
+    yield
+    registry.clear_cache()
+    clear_partner_registry()
+
+
+def local_services(monkeypatch, client):
+    def noop(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("app.auth.dependencies._get_cached_service_client", lambda _: client)
+    monkeypatch.setattr("app.auth.dependencies.is_platform_admin", lambda *_: False)
+    monkeypatch.setattr(plays, "get_supabase_client", lambda _: client)
+    monkeypatch.setattr(plays, "write_audit_event", noop)
+    for module in (plays, workflows):
+        monkeypatch.setattr(module, "resolve_policy", lambda *_: (1, ["admin"]))
+    for name in ("_record_workflow_run_usage", "emit_execute_created", "emit_execute_pending_approval"):
+        monkeypatch.setattr(workflows, name, noop)
+    monkeypatch.setattr("app.services.approval_record_service.sync_workflow_pending_approval", noop)
+    monkeypatch.setattr("app.services.notification_emitter.emit_notification", noop)
+    monkeypatch.setattr("app.services.cognitive_metrics.get_org_metric_semantics", lambda *_: {})
+    monkeypatch.setattr("app.services.business_metrics_service.compute_business_metrics", lambda *a, **kw: {"metrics": []})
+
+    def sink(channel):
+        def record(store, event, *_):
+            store.db.execute("INSERT INTO fixture_delivery VALUES (%s,%s)", (event.run_id, channel))
+            return channel
+        return record
+
+    for channel in ("_write_audit", "_emit_notification", "_record_learning"):
+        monkeypatch.setattr(terminal, channel, sink(channel))
+
+
+def activate(db, *, bound):
+    # Immutable installed version. Only the evidence read gets a tenant-owned
+    # input. No caller parameter, write target, status or gate output is injected.
+    play = next(p for p in get_pack("msp-service-desk").raw_config["plays"] if p["key"] == PLAY)
+    steps = deepcopy(play["workflow_steps"])
+    if bound:
+        ticket, connector = db.execute("""
+            SELECT s.ticket,c.id::text FROM fixture_source s JOIN connectors c ON c.id=s.connector
+            WHERE c.org_id=%s AND c.environment=%s AND c.vendor=%s AND c.status='active'
+              AND c.deleted_at IS NULL AND s.account=%s AND s.ticket=%s""",
+            (ORG, ENVIRONMENT, VENDOR, ACCOUNT, "42")).fetchone()
+        config = steps[0]["config"]
+        assert config["param_sources"]["ticket_id"] == "$TICKET_ID"
+        config["param_sources"]["ticket_id"] = ticket
+        config["connector_id"] = connector
+    version = str(uuid4())
+    db.execute("INSERT INTO workflow_versions VALUES (%s,%s,%s,%s,%s)",
+               (version, ORG, WF, ENVIRONMENT, Jsonb(definition_with_sequential_graph(steps))))
+    db.execute("UPDATE workflow_active_versions SET active_version_id=%s WHERE org_id=%s AND workflow_id=%s",
+               (version, ORG, WF))
+    return version
+
+
+@pytest.mark.parametrize("interrupt", [False, True], ids=["normal", "lost_ack"])
+def test_installed_sla_rescue(monkeypatch, interrupt):
+    with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
+            (MIGRATIONS / filename).read_text() for filename in (
+                "20261116160849_atomic_workflow_run_parameters.sql",
+                "20261116161807_atomic_outcome_and_monotonic_receipts.sql",
+                "20261206202000_bind_workflow_run_environment_at_insert.sql",
+            ))) as pg, psycopg.connect(
+            host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
+        client = InstalledClient(db, pg)
+        local_services(monkeypatch, client)
+        db.execute("INSERT INTO organizations VALUES (%s, NULL)", (ORG,))
+        db.execute("INSERT INTO environments VALUES (%s,%s,%s,true)", (ENV_ID, ORG, ENVIRONMENT))
+        for user in (REQUESTER, REVIEWER):
+            db.execute("INSERT INTO organization_members VALUES (%s,%s,'admin')", (ORG, user))
+        # The definition's connector rows: this workspace's, and another tenant's with the same vendor.
+        for connector, org in ((SECOND, ORG), (CONNECTOR, ORG), (OTHER_CONNECTOR, OTHER_ORG)):
+            db.execute("INSERT INTO connectors(id,org_id,environment,vendor,type,status) "
+                       "VALUES (%s,%s,%s,%s,%s,'active')", (connector, org, ENVIRONMENT, VENDOR, VENDOR))
+        db.execute("SET request.jwt.claim.role='service_role'")
+
+        settings = Settings(app_env="dev", supabase_url="http://127.0.0.1:1",
+                            supabase_anon_key="fixture", supabase_service_role_key="fixture",
+                            supabase_jwt_secret="disposable-ticket-key-only-not-a-real-secret",
+                            disable_execute=False, disable_connectors=False)
+
+        def noop(*_a, **_k):
+            return None
+        monkeypatch.setattr(goals, "shared_service_client", lambda *_a, **_k: client)
+        monkeypatch.setattr(workflows, "get_supabase_client", lambda _: client)
+        monkeypatch.setattr(workflows, "get_plan_for_org", lambda *_: {})
+        for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started",
+                     "emit_execute_rejected", "require_feature"):
+            monkeypatch.setattr(workflows, name, noop)
+        monkeypatch.setattr(repository, "mirror_legacy_run_to_contract", noop)
+        monkeypatch.setattr("app.services.approval_record_service.finalize_contract_approval", noop)
+        monkeypatch.setattr("app.services.transparency_service.record_human_override", noop)
+        monkeypatch.setattr("app.connectors.rate_limit.enforce_rate_limit", noop)
+
+        async def advisory_only(_target):
+            return None
+
+        for cid, account, ticket in ((SECOND, "second", "42"), (OTHER_CONNECTOR, "foreign", "42"),
+                                     (CONNECTOR, ACCOUNT, "42"), (CONNECTOR, ACCOUNT, "43")):
+            db.execute("INSERT INTO fixture_source VALUES (%s,%s,%s,'open',now()+interval '2 hours',NULL,0)",
+                       (cid, account, ticket))
+        app = FastAPI()
+        app.state.goal_recommendation_reviewer = advisory_only
+        app.include_router(goals.router)
+        app.include_router(workflows.router)
+        for module in (goals, workflows):
+            app.dependency_overrides.update({
+                module.get_org_context: lambda: ORG,
+                module.get_environment_context: lambda: ENVIRONMENT, module.get_settings: lambda: settings})
+        http = TestClient(app)
+
+        def auth(actor):
+            now = int(time.time())
+            token = jwt.encode({"sub": actor, "aud": settings.jwt_audience, "iss": settings.jwt_issuer,
+                                "iat": now, "exp": now + 300}, settings.supabase_jwt_secret, algorithm="HS256")
+            return {"Authorization": f"Bearer {token}"}
+
+        calls = []
+
+        def observe(ctx, params, action):
+            assert ctx.org_id == ORG and str(ctx.connector_id) == CONNECTOR
+            assert params["ticket_id"] == "42"
+            calls.append(action)
+
+        def read(ctx, params):
+            observe(ctx, params, READ)
+            account, ticket, state, due, resolved = ctx.client.db.execute(
+                "SELECT account,ticket,state,due_by,resolved_at FROM fixture_source WHERE connector=%s AND ticket=%s",
+                (ctx.connector_id, params["ticket_id"])).fetchone()
+            source = {"account": account, "connector_id": str(ctx.connector_id),
+                      "environment": ctx.environment_name, "record_id": ticket}
+            return NormalizedResult(True, READ, {"ticket": {
+                "id": ticket, "status": state, "due_by": due.isoformat(),
+                "stats": {"resolved_at": resolved.isoformat() if resolved else None}}},
+                connector_id=ctx.connector_id, measurement_source=source)
+
+        def activities(ctx, params):
+            observe(ctx, params, ACTIVITY)
+            return NormalizedResult(True, ACTIVITY, {"activities": []}, connector_id=ctx.connector_id)
+
+        def update(ctx, params):
+            observe(ctx, params, WRITE)
+            assert ctx.run_id == run_id
+            db.execute("UPDATE fixture_source SET state=%s, writes=writes+1 WHERE connector=%s AND ticket=%s",
+                       (params["status"], ctx.connector_id, params["ticket_id"]))
+            return NormalizedResult(True, WRITE, {"id": "42"}, connector_id=ctx.connector_id)
+
+        register_partner_connector(
+            manifest(), {"tickets.get": read, "tickets.activities": activities, "tickets.update": update},
+            readiness=lambda _client, org, row, *_a, **_k: org == ORG and str(row["id"]) in {CONNECTOR, SECOND},
+            measurement_identity=lambda _client, org, row: ACCOUNT if (
+                org == ORG and str(row["id"]) == CONNECTOR and row["environment"] == ENVIRONMENT) else None)
+        for key, action in ACTIONS.items():
+            capability = CAPABILITY_REGISTRY[key]
+            binding = VendorCapabilityBinding(VENDOR, action, "SDK ticket", kind=capability.kind)
+            monkeypatch.setitem(CAPABILITY_REGISTRY, key, replace(capability, bindings=(*capability.bindings, binding)))
+
+        body = {"statement": "Improve SLA compliance", "definitionConfirmed": True}
+        assert http.post("/api/goals/objectives", json=body).status_code == 401
+        created = http.post("/api/goals/objectives", json=body, headers=auth(REQUESTER))
+        assert created.status_code == 200, created.text
+        objective = composer.load_objective(client, ORG, created.json()["objectiveId"])
+        revision = objective["plan"]
+        planned = {s["playKey"]: s for s in revision["proposed_steps"]}
+        assert PLAY in planned, revision["proposed_steps"]
+        step = planned[PLAY]
+        assert step["status"] == "ready", step
+        assert step["capabilityActions"] == ACTIONS
+        assert {"approval": "always", "capability": "support.ticket.update"} in step["approvals"]
+        assert composer.org_context(client, OTHER_ORG, environment_name=ENVIRONMENT, settings=settings)["connected"] == []
+        client.table("play_installations").insert({
+            "id": str(uuid4()), "org_id": ORG, "environment_name": ENVIRONMENT, "play_key": PLAY,
+            "operating_mode": "ACT WITH APPROVAL", "status": "active"}).execute()
+        installs = composer.org_context(client, ORG, environment_name=ENVIRONMENT)["playInstallations"]
+        request, = [r for r in composer.execution_requests(revision["proposed_steps"], installs, objective["id"])
+                    if r["state"] == "runnable"]
+        assert request["playKey"] == PLAY and not calls
+
+        db.execute("INSERT INTO workflow_defs VALUES (%s,%s,'SLA Rescue',%s,now())",
+                   (WF, ORG, Jsonb({"play": {"key": PLAY, "version": "1"}})))
+        db.execute("INSERT INTO workflow_active_versions VALUES (%s,%s,%s,NULL)", (ORG, WF, ENVIRONMENT))
+        execute = f"/api/goals/objectives/{objective['id']}/execute"
+        activate(db, bound=False)
+        missing = http.post(execute, json={}, headers=auth(REQUESTER))
+        assert missing.status_code == 200 and not missing.json()["started"], missing.text
+        blocked, = [r for r in missing.json()["steps"] if r["playKey"] == PLAY]
+        assert blocked["state"] == "needs_member_input" and "TICKET_ID" in blocked["reason"]["missingInputs"], blocked
+        assert not calls and db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (0,)
+
+        version = activate(db, bound=True)
+        assert http.post(execute, json={}, headers=auth(str(uuid4()))).status_code == 403
+        response = http.post(execute, json={}, headers=auth(REQUESTER))
+        assert response.status_code == 200 and response.json()["started"] == [PLAY], response.text
+        (run_id, params, snapshot, installed, state), = db.execute(
+            "SELECT id::text,parameters,definition_snapshot,workflow_version_id::text,status FROM workflow_runs"
+        ).fetchall()
+        assert (installed, state) == (version, "pending_approval")
+        assert params["_core_objective_environment"] == ENV_ID and params["play"]["objective_id"] == objective["id"]
+        assert snapshot["steps"][0]["config"]["connector_id"] == CONNECTOR
+        assert db.execute("SELECT workflow_run_ids FROM play_runs").fetchall() == [([run_id],)]
+        async def analysis(*args, **kwargs):
+            return {"source_output": {"answer": '{"status":"resolved"}', "summary": "analysis", "tool_calls": []},
+                    "summary": "analysis"}
+
+        monkeypatch.setattr(handlers, "execute_agent_step_with_handoff", analysis)
+        approve = f"/api/workflows/runs/{run_id}/approve"
+        resume = f"/api/workflows/runs/{run_id}/resume"
+        assert http.post(approve, json={}, headers=auth(REQUESTER)).status_code == 403
+        assert not calls
+        started = http.post(approve, json={}, headers=auth(REVIEWER))
+        assert started.status_code == 200, started.text
+
+        def parameters_now():
+            return db.execute("SELECT parameters FROM workflow_runs WHERE id=%s", (run_id,)).fetchone()[0]
+
+        def receipts():
+            return db.execute("SELECT status, connector_id::text, invoke_action, dispatch_committed_at IS NOT NULL "
+                              "FROM write_invoke_idempotency WHERE org_id=%s AND authority_run_id=%s",
+                              (ORG, run_id)).fetchall()
+
+        assert not receipts() and WRITE not in calls
+        assert calls == [READ, ACTIVITY], (calls, started.text)
+        assert started.json()["status"] == "awaiting_approval", started.text
+        graph = parameters_now()["_graph_execution"]
+        shown, = graph["approval_context"]["proposed_writes"]
+        assert shown["arguments"] == {"ticket_id": "42", "status": "resolved", "connector_id": CONNECTOR}
+        assert http.post(resume, json={"decision": "approved"}, headers=auth(REQUESTER)).status_code == 403
+        client.interrupt = interrupt
+        if interrupt:
+            with pytest.raises(RuntimeError, match="Canonical workflow terminal persistence failed"):
+                http.post(resume, json={"decision": "approved"}, headers=auth(REVIEWER))
+            assert not client.interrupt
+        else:
+            result = http.post(resume, json={"decision": "approved"}, headers=auth(REVIEWER))
+            assert result.status_code == 200 and result.json()["status"] == "completed", result.text
+        assert calls == [READ, ACTIVITY, WRITE, READ], calls
+        assert receipts() == [("completed", CONNECTOR, WRITE, True)]
+        assert parameters_now()[APPROVAL_SCOPE_KEY][GATE_SEALS_KEY][0]["arguments"] == shown["arguments"]
+        assert http.post(resume, json={"decision": "approved"}, headers=auth(REVIEWER)).status_code == 400
+        assert db.execute("SELECT status FROM workflow_runs").fetchall() == [("completed",)]
+        assert parameters_now()["terminal_outcome_version"] == 2
+        assert parameters_now()["outcome_finalized"] is (not interrupt), parameters_now()["outcome_fanout"]
+        if interrupt:
+            assert db.execute("SELECT count(*) FROM intelligence_outcome_events").fetchone() == (0,)
+
+        with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as fresh:
+            fresh.execute("SET request.jwt.claim.role='service_role'")
+            restored = InstalledClient(fresh, pg)
+            assert recover_outcome_receipt(restored, org_id=OTHER_ORG, run_id=run_id) == "skipped"
+            for _ in range(2):
+                assert recover_outcome_receipt(restored, org_id=ORG, run_id=run_id) == "complete", parameters_now()["outcome_fanout"]
+            assert parameters_now()["outcome_finalized"] is True
+            assert fresh.execute("SELECT count(*) FROM fixture_delivery WHERE run_id=%s", (run_id,)).fetchone() == (3,)
+            (receipt_id, source), = fresh.execute("""
+                SELECT id::text, original_args->'_approved_measurement_source' FROM write_invoke_idempotency
+                WHERE authority_run_id=%s AND dispatch_claim_generation=claim_generation""", (run_id,)).fetchall()
+            assert source == {"connector_id": CONNECTOR, "environment": ENVIRONMENT,
+                              "account": ACCOUNT, "record_id": "42"}
+
+            def events(state):
+                return [r[0] for r in fresh.execute("SELECT to_jsonb(e.*) FROM intelligence_outcome_events e "
+                                                   "WHERE metadata->>'verification_state'=%s", (state,)).fetchall()]
+
+            action, = events("ACTIONED")
+            assert action["workflow_run_id"] == run_id
+            assert action["metadata"]["objective_credit_basis"] == "durable_receipt"
+            receipt = action["metadata"]["governed_receipt"]
+            assert receipt["receiptId"] == receipt_id and receipt["source"] == source, receipt
+
+            def credit():
+                return composer.objective_progress(restored, ORG, objective["id"])["attributedToObjective"]
+
+            assert not credit() and not events("VERIFIED SUCCESS")
+            now = datetime.now(UTC) + timedelta(hours=3)
+            reader = measurement.tool_reader(restored, ORG, settings=settings, environment_name=ENVIRONMENT,
+                                             connector_id=CONNECTOR)
+
+            def measure():
+                return measurement.measure_actioned_row(restored, ORG, action, reader=reader, now=now)
+
+            # A status write alone is not proof of timely resolution.
+            before = len(calls)
+            pending = measure()
+            assert pending.verified == 0 and calls[before:] == [READ] and not credit(), pending.as_dict()
+            fresh.execute("UPDATE fixture_source SET resolved_at=due_by-interval '1 minute' "
+                          "WHERE connector=%s AND ticket='42'", (CONNECTOR,))
+            before = len(calls)
+            measured = measure()
+            assert measured.verified == 1 and calls[before:] == [READ], measured.as_dict()
+            assert credit().get(METRIC) == 1.0, credit()
+            verified, = events("VERIFIED SUCCESS")
+            assert measure().verified == 0 and events("VERIFIED SUCCESS") == [verified]
+            assert events("ACTIONED") == [action] and credit()[METRIC] == 1.0
+            assert calls.count(WRITE) == 1 and len(receipts()) == 1
+            assert fresh.execute("SELECT connector::text,ticket,state,writes FROM fixture_source WHERE writes<>0 "
+                                 "OR state<>'open'").fetchall() == [(CONNECTOR, "42", "resolved", 1)]
+            assert fresh.execute("SELECT count(*) FROM intelligence_outcome_events WHERE org_id<>%s", (ORG,)).fetchone() == (0,)

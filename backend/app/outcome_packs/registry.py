@@ -292,7 +292,17 @@ def play_definitions() -> tuple[Any, ...]:
             write_groups.append(expand_group(group))
         connector_groups = [tuple(g) for g in item.required_connector_groups]
         if not connector_groups and pack.config.connector_alternatives:
-            connector_groups = [tuple(pack.config.connector_alternatives[0])]
+            # A single-source graph must have one provider for the entire chain.
+            # A pack's default installation vendor would exclude later bindings.
+            anchored = any((step.get("config") or {}).get("require_ticket_identity")
+                           for step in item.workflow_steps)
+            if anchored and read_groups and write_groups:
+                vendors = [{cap.vendor for action in group if (cap := get_action(action)) and cap.implemented}
+                           for group in (*read_groups, *write_groups)]
+                # An empty intersection is an unsatisfied group, never an opt-out.
+                connector_groups = [tuple(sorted(set.intersection(*vendors)))]
+            else:
+                connector_groups = [tuple(pack.config.connector_alternatives[0])]
         verification = tuple(
             VerificationRequirement(action_tool=tool, minimum_mode="source_of_record")
             for tool in play_write_actions(item)
