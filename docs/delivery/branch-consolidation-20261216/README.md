@@ -2060,3 +2060,34 @@ Content fields (`properties`, `note`) are unaffected. Every shipped Play already
 - **No-run paths.** Chat orchestration without a run (`chat_orchestration_runs.py`, `chat_orchestration_service.py`, `persist_run=False`) has no delivery id, so a retry can repeat a notification. These paths use `entity_type="conversation"`, so they write no activity or ACTIONED row and fall outside b3/b4.
 
 C04 stays PARTIAL. M1 NOT CERTIFIED.
+
+#### Voice lane: live run 50439488845 graded under the reviewed confirmation rules (2026-12-19, Claude Voice)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | run head `783423da4`; this entry and its evidence file are one commit on parent `73131290b` (readback in the push result) |
+| track / milestone | Voice (Track A) / M1 |
+| requirement_ids | spoken-cancel work-cancel (confirmation rules, 2026-12-19); spoken-cancel audio cutoff (rule 1) |
+| changed_paths | `voice-lane-20261218/live-run-50439488845/spoken_cancel.summary.jsonl` (timing only); this ledger; `docs/delivery/m1-gap-ledger.md` |
+| run | "Voice gates 2 and 3 execution", run 50439488845, paid, founder-approved single run, `voice_onset_hold=true`; conclusion **failure** (`paired-runtime-readiness`) |
+| passed | Baseline, backchannel, interrupt, reconnect: 24 of 24 on both transports. Spoken cancel: PCM 3 of 3, WebRTC 2 of 3. Work-cancel rule: 6 of 6, all graded from the provider's confirmation (no trial fell back to the 500 ms rule) |
+| failed | WebRTC spoken cancel repetition 1: `OriginalReplyCutoffExceeded`, client audio stopped 870.6 ms after the client's start (limit 500 ms) |
+| not_run | no re-run (one run authorised); physical devices; parity arms |
+| status_by_requirement | Work-cancel under the confirmation rules: TESTED live, 6 of 6 in one run of three repetitions; not CERTIFIED. Audio cutoff on WebRTC with the hold on: **FAIL** in this run (2 of 3) |
+| remaining_blockers | the early hold release described below; `voice_onset_hold_v1` stays default off and undeployed |
+| next_action / owner | Voice: change the wordless release so a pause inside speech does not resume the reply while the provider is still deciding; Core review; a further paid run needs new founder approval |
+
+Spoken cancel, ms from the client's start unless stated:
+
+| Trial | Speech confirmed | Work cancelled | Cancel after confirmation (limit 50) | Client audio stops (limit 500) | Grade |
+|---|---|---|---|---|---|
+| PCM 1 | 435.6 | 440.7 | 5.1 | 297.2 | PASS |
+| PCM 2 | 449.9 | 454.7 | 4.8 | 296.5 | PASS |
+| PCM 3 | 470.3 | 475.4 | 5.1 | 296.5 | PASS |
+| WebRTC 1 | 805.0 | 811.4 | 6.4 | 870.6 | FAIL |
+| WebRTC 2 | 440.6 | 446.3 | 5.7 | 471.2 | PASS |
+| WebRTC 3 | 642.7 | 661.9 | 19.1 | 311.9 | PASS |
+
+**Cause of the failure.** In WebRTC 1 the hold began at 362.8 ms and was released at 738.2 ms, before the provider had proposed a turn (803.8 ms). The release time is far short of the 1.5 s maximum, so it is consistent with the local detector's quiet release (`release_if_wordless`, 0.3 s of quiet with no turn started); the release reason is not in the timing summary, so this is inferred, not observed. The reply resumed, the hold started again at 783.7 ms, and the audio was cut only after the confirmation at 805.0 ms. The provider's confirmation took 805 ms in this trial against 436–643 ms in the other five.
+
+Run 50401490162 stays FAIL as graded and is not regraded. No Voice gate is PASS. M1 Voice NOT CERTIFIED.
