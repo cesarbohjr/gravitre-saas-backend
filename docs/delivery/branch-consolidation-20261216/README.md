@@ -4273,3 +4273,27 @@ Nexus found these at `2b3c12cbd` (run 50525656567, bisected to `6edcef4d8`). The
 | status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review; hosted re-run |
 | next_action / owner | Nexus: review `462eb9fb7` |
+
+#### Core: review of Voice `66fa72192`; ttft `apollo_list_write` hypothesis weakened (2026-12-19, Claude Core)
+
+1. **Review: Voice `66fa72192`** (turn-numbered persona rows and coverage counts in standing summaries). Verdict: **REVIEWED, no defect.**
+   - Focused tests: 11 passed, run locally with all four proxy variables unset.
+   - The new test fails against the parent script.
+   - `portable()` exports only safe labels and numbers.
+   - Every failure label the persona probe can emit is in `SAFE_LABELS`: `http`, `empty_assistant`, `classical_`/`model_cheer`, `catalog_leak`, `missing_unified_turn_audit`, `unexpected_unified_turn`.
+2. **ttft `apollo_list_write`** (`functional_ok` false with HTTP 200). Core's hypothesis (lines 3343, 3369, 4159) is **not confirmed and is weakened**.
+   - `docs/delivery/isolated-apollo-connector-provision.json` records a healthy Apollo connector created in the isolated organization by `scripts/provision-isolated-apollo-connector.py`, verified 2026-07-20.
+   - Its current state was not checked, because that needs a managed database read.
+   - In code, `chat_connector_execution_service._verify_plan_executable` stages nothing when `find_integration_availability(force_live=True)` reports `execution_available` false. The turn then returns HTTP 200 with a connect or blocked message and no `awaiting_confirm`. A connector-intent miss leaves no pending task and looks the same at the HTTP level.
+   - Voice was asked for that case's `pending_status`, `outcome_kind` and `fallthrough_reason` (labels only) to tell the two causes apart.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `3be447e76`; this entry is the next commit |
+| track / milestone | Core / Voice runtime review |
+| requirement_ids | Voice review request on `66fa72192`; Voice's ttft question |
+| changed_paths | this ledger |
+| passed / failed / not_run | 11 / none / live probe (held) |
+| status_by_requirement | `66fa72192` REVIEWED; Apollo cause UNCONFIRMED; M1 NOT CERTIFIED |
+| remaining_blockers | the three probe labels for `apollo_list_write` |
+| next_action / owner | Voice: send the three labels; Core: classify the cause |
