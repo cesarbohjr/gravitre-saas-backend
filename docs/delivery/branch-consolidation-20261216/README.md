@@ -1828,3 +1828,29 @@ Code commit `48991afd1a32ae6838e4a8fe2cea5e515157e4a7`, tree `52cd1bd8c9299bcd27
 Results: `test_audit_trail.py` 12 passed; every audit test in the suite 360 passed, 4 skipped, 54 errors (all from `tests/audit_reader_pg_transport.py` running `initdb` as root, container-only; they reproduce without this change).
 
 Status: CH-79 INTEGRATED (test only). M1 NOT CERTIFIED.
+
+#### Core lane: C04 a1, a chat confirm acts only on the proposal it names (2026-12-19, Claude Core)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | code commit `28e626e20` on parent `9508a817a`; this entry is the next commit (readback in the push result) |
+| track / milestone | Core / M1 |
+| requirement_ids | C04 a1 |
+| changed_paths | `backend/app/routers/assistant.py`; `backend/app/services/spoken_write_approval.py`; `backend/app/services/chat_connector_execution_service.py`; tests `backend/tests/routers/test_chat_confirm_names_proposal.py` (new), `backend/tests/routers/test_eco001_chat_execute_ingress.py` (asserts the new service argument); this ledger; `docs/delivery/m1-gap-ledger.md` |
+| passed | 159 test modules that touch the confirm path, pending tasks or expiry (no PG), `-n 8`: 4,499 passed, 31 skipped, 0 failed, before rebase. After rebase: the two route modules and `test_chat_connector_execution.py`, 67 passed. All local |
+| failed | none. Failing first: the 10 new cases failed on the parent |
+| not_run | PostgreSQL suites, hosted CI, full backend suite, live provider, Front |
+| status_by_requirement | C04 a1 backend IMPLEMENTED, TESTED, INTEGRATED; not REVIEWED. Front does not send the proposal id yet, so the id check is enforced only for clients that send it (expiry and the route-to-service binding apply to every confirm) |
+| remaining_blockers | Front: send `pending_action_id` (= `task_state.pending_task.id`) on Approve; then Core makes it required. C04 a6 (Core); a3, a4, a7, c1, c2 owner rulings; b3, b4 review-only migrations |
+| next_action / owner | independent review (Nexus); Front notified of the request field and the 409 shape |
+
+**What changed.** `POST /api/assistant/conversation/{id}/execute` used to act on whatever was pending when the request arrived. A late or replayed Approve could therefore run a newer or revised proposal, and `expires_at` was checked only on the spoken classifier path. `ConversationExecuteRequest` now takes an optional `pending_action_id`. The route refuses with 409 before the approval-role check and before any adapter when:
+- the named id is not the current proposal's `id` / `pending_action_id`, including when nothing is pending or the pending task has no id; or
+- a proposal waiting for the user's own yes (`awaiting_confirm`, `awaiting_plan_confirm`, `awaiting_step_confirm`) is past `expires_at`. A timestamp without a zone is read as UTC.
+
+The body is `{"error": <user copy>, "details": {"reason": "pending_action_mismatch" | "pending_expired"}}`. The shared error handler replaces `code` by status, so the reason travels in `details`. The route then passes the id of the proposal it authorized (`expected_pending_id`) to `ChatConnectorExecutionService.execute_confirmed_task`. The service re-checks it after its own read and returns `error_code` with the same reason, invoking nothing. This binds the approval-role decision to one proposal even when the client sends no id.
+
+**Not covered here.**
+- A write queued for admins (`awaiting_admin_approval`) keeps its own approval lifecycle and is not given the 30-minute user window.
+- Between the service's read and the claim's compare-and-set, the claim still re-reads the stored task. A replacement in that window is caught by the compare-and-set only if it changes the stored row after the claim's read.
+- The orchestration service is bound at the route only.
