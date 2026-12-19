@@ -16,6 +16,20 @@ from httpx import ASGITransport, AsyncClient
 os.environ.setdefault("GRAVITRE_DROP_BACKGROUND_TASKS", "1")
 
 from app.config import Settings
+from tests.provider_network_guard import ProviderNetworkGuard
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _refuse_provider_network():
+    """No test reaches a model or voice provider (tests/provider_network_guard.py).
+
+    The cloud proxy can add a real provider key in flight, so an unstubbed call is
+    a billed call. No opt-out: stub the provider instead.
+    """
+    guard = ProviderNetworkGuard()
+    guard.install()
+    yield guard
+    guard.uninstall()
 
 
 @pytest.fixture(scope="session")
