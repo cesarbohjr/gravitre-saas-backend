@@ -38,6 +38,13 @@ CREATE TABLE goal_plans(id uuid DEFAULT gen_random_uuid(), org_id uuid, goal_id 
  required_connectors jsonb, required_agents jsonb, approval_gates jsonb, estimated_impact jsonb);
 CREATE TABLE workflow_defs(id uuid DEFAULT gen_random_uuid(), org_id uuid, name text, goal text,
  description text, definition jsonb, schema_version text, status text, stage text, version text, created_by uuid);
+CREATE TABLE workflows(id uuid PRIMARY KEY, org_id uuid, name text, description text, status text,
+ environment text, nodes jsonb, edges jsonb, config jsonb, created_by uuid);
+CREATE TABLE organizations(id uuid PRIMARY KEY, settings jsonb DEFAULT '{}');
+CREATE TABLE audit_events(org_id uuid, actor_id uuid, resource_id uuid, action text, resource_type text, metadata jsonb);
+CREATE TABLE audit_logs(org_id uuid, actor_id uuid, resource_id uuid, action text, resource_type text, details jsonb);
+GRANT INSERT, UPDATE ON workflows TO draft_reader;
+GRANT INSERT ON audit_events, audit_logs TO draft_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO draft_reader;
 GRANT INSERT ON goal_plans, workflow_defs TO draft_reader;
 """
@@ -54,6 +61,7 @@ def database():
         tenants = [(str(uuid4()), str(uuid4()), str(uuid4())) for _ in range(2)]
         for actor, org, goal in tenants:
             sql.execute("INSERT INTO organization_members(user_id,org_id,role) VALUES (%s,%s,'owner')", (actor,org))
+            sql.execute("INSERT INTO organizations(id) VALUES (%s)", (org,))
             sql.execute("INSERT INTO goals VALUES (%s,%s)", (goal,org))
         for index, environment, vendor in [(0,"staging","nvd"), (0,"production","world_bank"), (1,"staging","cisa_kev")]:
             sql.execute("INSERT INTO connectors(org_id,environment,vendor,type,name,status) VALUES (%s,%s,%s,%s,%s,'active')",
@@ -106,8 +114,6 @@ def test_signed_draft_inventory(database, monkeypatch, route, index, environment
     monkeypatch.setattr(dependencies, "_get_cached_service_client", lambda _: client)
     monkeypatch.setattr(goals, "shared_service_client", lambda *_: client)
     monkeypatch.setattr(workflows, "get_supabase_client", lambda _: client)
-    monkeypatch.setattr(workflows, "mirror_legacy_workflow_row_to_contract", lambda *a, **kw: None)
-    monkeypatch.setattr(workflows, "write_audit_event", lambda *a, **kw: None)
     now = int(time.time())
     token = jwt.encode({"sub":actor,"aud":settings.jwt_audience,"iss":settings.jwt_issuer,
                         "iat":now,"exp":now+300}, settings.supabase_jwt_secret, algorithm="HS256")
@@ -115,7 +121,11 @@ def test_signed_draft_inventory(database, monkeypatch, route, index, environment
     path = f"/api/goals/{goal}/generate-plan" if route=="goal" else "/api/workflows/from-goal"
     body = {"objective":"Review NVD records"} if route=="goal" else {"goal":"Review NVD records","connectors":["nvd"]}
     def counts():
-        return sql.execute("SELECT (SELECT count(*) FROM goal_plans),(SELECT count(*) FROM workflow_defs)").fetchone()
+        return sql.execute("""
+            SELECT (SELECT count(*) FROM goal_plans), (SELECT count(*) FROM workflow_defs),
+                   (SELECT count(*) FROM workflows), (SELECT count(*) FROM audit_events),
+                   (SELECT count(*) FROM audit_logs)
+        """).fetchone()
     with TestClient(app) as http:
         before = counts()
         assert http.post(path, json=body).status_code == 401
@@ -135,6 +145,19 @@ def test_signed_draft_inventory(database, monkeypatch, route, index, environment
         required, available, missing = draft["required_connectors"], draft["available_connectors"], draft["missing_connectors"]
         assert sql.execute("SELECT org_id::text,created_by::text,status FROM workflow_defs WHERE id=%s",
                            (data["id"],)).fetchone() == (org,actor,"draft")
+        mirror = sql.execute("SELECT org_id::text, created_by::text, status, environment, nodes FROM workflows WHERE id=%s",
+                             (data["id"],)).fetchone()
+        assert mirror[:4] == (org, actor, "draft", environment)
+        assert {node["id"] for node in mirror[4]} == {node["id"] for node in draft["nodes"]}
+        audit_rows = sql.execute("""
+            SELECT org_id::text, actor_id::text, resource_type, action, metadata->>'environment'
+              FROM audit_events WHERE resource_id=%s
+            UNION ALL
+            SELECT org_id::text, actor_id::text, resource_type, action, details->>'environment'
+              FROM audit_logs WHERE resource_id=%s
+        """, (data["id"], data["id"])).fetchall()
+        assert audit_rows == [(org, actor, "workflow", "workflow.created.from_goal", environment)] * 2
+        assert counts() == tuple(n + delta for n, delta in zip(before, (0, 1, 1, 1, 1)))
     assert required == ["nvd"]
     assert available == [expected]
     assert missing == ([] if expected=="nvd" else ["nvd"])
