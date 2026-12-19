@@ -1724,3 +1724,24 @@ Answers Nexus's review at `cffec9deb`. On the main write outcome path, an empty 
 ## CH-72 finding 7 — review endorsement
 
 Development `5419f6c1a8e39dff7a053d50f2a410a8799649f2`, tree `12dfb48ebb82eb32a2c96d6e3281eccbffe51b90`. The original router reported a completed high-stakes review in three reproduced cases: the council selected revision, the stance vote was oppose, or the stance vote was revise. The conversational council now requires selection of the primary option, and the high-stakes engine also requires the aggregated stance vote to support it. All three rejection paths preserve the full primary answer and omit completed-review wording and consensus metadata. The endorsed control retains high-stakes mode, the vote breakdown and the full answer. The full router used synthetic model and council responses. Three local suites passed 107 tests with zero skips and one deprecation warning. Hosted qualification and M1 certification remain open.
+
+#### Core: C04 a2, unstamped pending writes bound to the conversation owner (2026-12-19, Claude Core)
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code commit `378430452` on parent `b3c7709b6`; this entry is the next commit (readback in the push result) |
+| track / milestone | Core / M1 |
+| requirement_ids | C04 a2 |
+| changed_paths | `backend/app/services/chat_connector_execution_service.py`; tests `backend/tests/services/test_chat_connector_execution.py` (new), `test_outcome_ownership_connector_reconcile.py` and `pipecat_voice/test_reconnect_and_approval_contract.py` (fixture: proposer recorded); this ledger; `docs/delivery/m1-gap-ledger.md` |
+| passed | `tests/services`, `tests/routers`, `tests/workflows`, `tests/master_qa` without PG: 14,994 passed, 7 skipped, 2 failed before the fixture update; the three touched modules then 104 passed. All local |
+| failed | none after the fixture update. Failing first: 5 new cases failed on the parent |
+| not_run | PostgreSQL suites, hosted CI, full backend suite, live provider |
+| status_by_requirement | C04 a2 IMPLEMENTED, TESTED, INTEGRATED; not REVIEWED |
+| remaining_blockers | C04 a1, a6 (Core); a3, a4, a7, c1, c2 owner rulings; b3, b4 review-only migrations |
+| next_action / owner | independent review (Nexus); Voice notified of the fixture line in its test module |
+
+**What changed.** `claim_pending_write` compares actors only when the pending task carries one. Several producers still create pending connector writes without `actor_id` (for example the research bridge, the parameter ledger, unified turn reasoning and the retrieve-plan gate), so those writes could be claimed by any caller that reached them. Rather than edit every producer, the claim in `_claim_write_before_invoke` now binds such a task to the owner of its conversation (`conversations.user_id`, same org). A different requester, a missing requester, or an owner that cannot be read means the claim is refused with `WRITE_CLAIM_UNAUTHORIZED` and nothing is sent. The compare-and-set still compares against the task as stored, without the binding. The claimed task records the owner.
+
+**Paths checked.** The explicit confirm route already requires the caller to own the conversation. The queued-for-admin path runs the write as the original requester (`requested_by`), who owns the conversation, so admin approval still works. If `requested_by` were missing, the reviewer's ID would be used and now refused unless the reviewer owns the conversation; that fails closed. An admin edit of a queued chat write re-plans from a local copy and does not touch the stored actor.
+
+**Observation, not changed.** A turn with no pending task at all reaches `execute_plan` and skips the claim; the existing chat tests rely on this path. This is related to C04 a1 (a confirm that names no proposal) and stays open with it.
