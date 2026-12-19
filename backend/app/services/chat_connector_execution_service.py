@@ -1887,9 +1887,28 @@ class ChatConnectorExecutionService:
         client: Any,
         classification: dict[str, Any] | None = None,
         environment_name: str = "production",
+        expected_pending_id: str | None = None,
     ) -> ExecutionResult:
         task_state = await self._state.get_task_state(conversation_id, org_id, client=client)
         pending = task_state.get("pending_task") or {}
+        from app.services.spoken_write_approval import (
+            CONFIRM_TARGET_REFUSAL_MESSAGES,
+            confirm_target_refusal,
+        )
+
+        # C04 a1: the route authorized one proposal; if another replaced it (or
+        # it expired) since, nothing runs.
+        refusal = confirm_target_refusal(pending, expected_pending_id)
+        if refusal:
+            return ExecutionResult(
+                success=False,
+                entity_type="conversation",
+                entity_id=conversation_id,
+                result_url="/ai",
+                title="Approval out of date",
+                body=CONFIRM_TARGET_REFUSAL_MESSAGES[refusal],
+                error_code=refusal,
+            )
         if str(pending.get("type") or "") != "connector_action":
             return ExecutionResult(
                 success=False,

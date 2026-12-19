@@ -2039,6 +2039,10 @@ async def get_conversation_task_state(
 
 class ConversationExecuteRequest(BaseModel):
     confirm: bool = True
+    # The proposal being approved (``task_state.pending_task.id``). Optional
+    # until every client sends it; when present, a confirm for any other
+    # proposal is refused (C04 a1).
+    pending_action_id: str | None = Field(default=None, max_length=200)
 
 
 @router.post("/conversation/{conversation_id}/execute")
@@ -2079,6 +2083,20 @@ async def execute_conversation_task(
     pending = task_state.get("pending_task") if isinstance(task_state.get("pending_task"), dict) else {}
     pending_type = str(pending.get("type") or "")
     pending_status = str(pending.get("status") or "")
+    from app.services.spoken_write_approval import (
+        CONFIRM_TARGET_REFUSAL_MESSAGES,
+        confirm_target_refusal,
+    )
+
+    # C04 a1: a confirm acts only on the proposal it names, and never after the
+    # proposal expired. Refused before any approval check or invoke.
+    refusal = confirm_target_refusal(pending, body.pending_action_id)
+    if refusal:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": CONFIRM_TARGET_REFUSAL_MESSAGES[refusal], "reason": refusal},
+        )
+    authorized_pending_id = str(pending.get("id") or pending.get("pending_action_id") or "").strip() or None
     # Connector writes: only configured HITL approvers (default admin/owner) may confirm.
     if pending_type in {"connector_action", "connector_orchestration"} and pending_status in {
         "awaiting_confirm",
@@ -2135,6 +2153,7 @@ async def execute_conversation_task(
             conversation_id=conversation_id,
             client=client,
             environment_name=environment_name,
+            expected_pending_id=authorized_pending_id,
         )
     else:
         execution = await get_conversational_execution_service(settings).execute_confirmed_task(

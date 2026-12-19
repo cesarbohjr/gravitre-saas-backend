@@ -226,6 +226,39 @@ def _parse_expiry(raw: str | None) -> datetime | None:
         return None
 
 
+# Statuses in which the pending write waits for the user's own yes. A write
+# queued for an admin has its own approval lifecycle and is not covered here.
+_USER_CONFIRM_STATUSES = frozenset({"awaiting_confirm", "awaiting_plan_confirm", "awaiting_step_confirm"})
+
+
+def confirm_target_refusal(pending: dict[str, Any] | None, expected_pending_id: str | None) -> str | None:
+    """Why an explicit confirm may not act on ``pending`` (C04 a1), or None.
+
+    ``pending_action_mismatch``: the confirm names a proposal other than the one
+    pending now (a newer or revised proposal, or a pending task without an id).
+    ``pending_expired``: the proposal waits for the user's yes past ``expires_at``.
+    """
+    row = pending if isinstance(pending, dict) else {}
+    expected = str(expected_pending_id or "").strip()
+    if expected:
+        current = str(row.get("id") or row.get("pending_action_id") or "").strip()
+        if current != expected:
+            return "pending_action_mismatch"
+    if str(row.get("status") or "") in _USER_CONFIRM_STATUSES:
+        expiry = _parse_expiry(str(row.get("expires_at") or "") or None)
+        if expiry is not None and expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry is not None and expiry <= datetime.now(timezone.utc):
+            return "pending_expired"
+    return None
+
+
+CONFIRM_TARGET_REFUSAL_MESSAGES = {
+    "pending_action_mismatch": "That approval is for an earlier version of this action. Review the current one and approve it again.",
+    "pending_expired": "That approval has expired. Ask me to prepare the action again.",
+}
+
+
 def _pending_invoke_action(row: dict[str, Any]) -> str | None:
     params = row.get("params") if isinstance(row.get("params"), dict) else {}
     for key in ("invoke_action", "action", "action_key"):

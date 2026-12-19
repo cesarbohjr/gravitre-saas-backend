@@ -239,6 +239,8 @@ def test_authenticated_approved_chat_routes_to_correct_execution_owner(pending_t
             org_id="tenant-a", user_id="actor-a",
             conversation_id="conversation-a", client=db,
             environment_name="synthetic",
+            # The connector service re-checks the proposal the route authorized (C04 a1).
+            **({"expected_pending_id": None} if pending_type == "connector_action" else {}),
         )
         other.execute_confirmed_task.assert_not_awaited()
         hitl.can_approve.assert_called_once_with(role="admin", user_id="actor-a")
