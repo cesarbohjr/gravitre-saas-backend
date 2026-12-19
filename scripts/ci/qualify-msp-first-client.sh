@@ -493,7 +493,7 @@ sudo -u mspfixture "${offline_env[@]}" "$d/venv/bin/python" \
   tests/integration/seed_msp_test_organizations.py >"$d/seed.log" 2>&1 || seed_rc=$?
 if (( seed_rc == 0 )); then
   sudo -u mspfixture "${offline_env[@]}" "$d/venv/bin/python" \
-    -m pytest --noconftest -p no:cacheprovider -p tests.integration.msp_qualification_nodeids --tb=no -q -rfEs \
+    -m pytest --noconftest -p no:cacheprovider -p tests.integration.msp_qualification_nodeids --tb=short -q -rfEs \
     --junitxml="$d/config/junit.xml" "${qualification_tests[@]}" >"$d/test.log" 2>&1 || rc=$?
 else
   echo "Disposable organization seeding failed (exit $seed_rc); no acceptance result"
@@ -527,6 +527,17 @@ if result.returncode == 0:
             unrecognized = True
             continue
         state = next((t for t in ("failure", "error", "skipped") if case.find(t) is not None), "passed")
+        if f == "tests/integration/test_voice_assignment_registered.py" and state != "passed":
+            for prop in case.findall("properties/property"):
+                value = prop.get("value", "")
+                if prop.get("name") == "assignment_stage" and value in {"setup","stage","approve","create","verify","replay"}:
+                    print(f"Assignment checkpoint: {value}")
+                if prop.get("name") == "assignment_db_code" and re.fullmatch(r"(?:PGRST[0-9]{3}|[0-9][0-9A-Z]{4})", value):
+                    print(f"Assignment database code: {value}")
+            issue = case.find(state)
+            frames = re.findall(r"test_voice_assignment_registered\.py:([0-9]{1,4}):", issue.text or "") if issue is not None else []
+            if frames:
+                print(f"Assignment fixture line: {frames[-1]}")
         ids = [p.get("value", "") for p in case.findall("properties/property[@name='m1_nodeid_sha256']")]
         if len(ids) != 1 or not re.fullmatch(r"[0-9a-f]{64}", ids[0]) or ids[0] in seen_ids:
             unrecognized = True
