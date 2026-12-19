@@ -1,0 +1,133 @@
+"""Signed threshold input for exactly one installed SLA Rescue Objective step.
+
+The admin pins the scope, the signer supplies only the ticket and signal.
+Neither can supply a write argument, an approval or a measurement.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from copy import deepcopy
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from app.services.objective_continuation import current_execution_role
+
+PLAY = "sla-rescue"
+
+
+class RescueScope(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    objective_id: UUID
+    revision_id: UUID
+    installation_id: UUID
+    version_id: UUID
+    connector_id: UUID
+    environment_id: UUID
+    environment: str = Field(min_length=1, max_length=128)
+
+
+class ThresholdEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    workflow_id: str
+    event_id: str = Field(min_length=1, max_length=200)
+    ticket_id: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+    sla_minutes_remaining: int = Field(ge=0, le=60)
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _require(valid: Any) -> None:
+    if not valid:
+        raise HTTPException(409, "SLA Rescue trigger scope changed or unavailable")
+
+
+@dataclass(frozen=True)
+class TicketTrigger:
+    scope: RescueScope
+    event: ThresholdEvent
+    actor: str
+    org: str
+    config_digest: str
+
+    def role(self, client):
+        role = current_execution_role(client, self.org, self.actor)
+        if role not in {"admin", "owner"}:
+            raise HTTPException(403, "SLA Rescue trigger administrator required")
+        return role
+
+    def check_plan(self, runnable, environment_id, revision):
+        _require(str(self.scope.environment_id) == environment_id and str(self.scope.revision_id) == revision
+                 and len(runnable) == 1 and runnable[0]["playKey"] == PLAY
+                 and str(runnable[0]["installationId"]) == str(self.scope.installation_id))
+
+    def bind(self, client, org, workflow_id, environment, active, vendors):
+        """Recheck before reservation and again on the actual approved snapshot."""
+        from app.marketplace.pack_prewiring import definition_with_sequential_graph
+        from app.outcome_packs.registry import get_pack
+
+        scope = self.scope
+        _require(org == self.org and environment == scope.environment and workflow_id == self.event.workflow_id
+                 and str(active["id"]) == str(scope.version_id))
+        self.role(client)
+        rows = (client.table("workflow_defs").select("status,webhook_config").eq("org_id", org)
+                .eq("id", workflow_id).eq("status", "active").limit(2).execute().data or [])
+        _require(len(rows) == 1 and _digest(rows[0]["webhook_config"]) == self.config_digest)
+        connectors = (client.table("connectors").select("vendor").eq("org_id", org)
+                      .eq("id", str(scope.connector_id)).eq("environment", environment)
+                      .eq("status", "active").is_("deleted_at", "null").limit(2).execute().data or [])
+        _require(len(connectors) == 1 and connectors[0].get("vendor") and all(
+            vendors.get("support.ticket." + op) == connectors[0]["vendor"]
+            for op in ("read", "activities", "update")))
+        pack = get_pack("msp-service-desk")
+        recipes = [p for p in pack.raw_config["plays"] if p["key"] == PLAY]
+        _require(len(recipes) == 1)
+        expected = definition_with_sequential_graph(deepcopy(recipes[0]["workflow_steps"]))
+        _require(_digest(active["definition"]) == _digest(expected))
+        # Bind before the resolver projects the first read onto the graph.
+        definition = deepcopy(active["definition"])
+        config = definition["steps"][0]["config"]
+        _require(config.get("require_ticket_identity") is True and
+                 config["param_sources"].get("ticket_id") == "$TICKET_ID")
+        config["param_sources"]["ticket_id"] = self.event.ticket_id
+        config["connector_id"] = str(scope.connector_id)
+        return definition
+
+
+async def start_rescue(client, settings, workflow, scope, event_id, payload, reviewer):
+    from app.routers.goals import ObjectiveExecuteRequest, _execute_objective
+
+    if settings.disable_execute or settings.disable_connectors:
+        raise HTTPException(403, "SLA Rescue execution is disabled")
+    try:
+        event = ThresholdEvent.model_validate(payload)
+    except ValidationError:
+        raise HTTPException(400, "Expected a signed SLA threshold event") from None
+    if event.event_id != event_id or event.workflow_id != str(workflow["id"]):
+        raise HTTPException(400, "Signed event identity mismatch")
+    config = workflow["webhook_config"]
+    actor = config.get("configured_by")
+    if not actor or not config.get("secret_encrypted"):
+        raise HTTPException(403, "SLA Rescue trigger administrator required")
+    org = str(workflow["org_id"])
+    trigger = TicketTrigger(scope, event, actor, org, _digest(config))
+    # Keep the canonical single execution slot per actor/revision/step.
+    # Reusing the event ID with different content cannot alias that slot.
+    key = "sla:" + _digest([scope.model_dump(mode="json"), event.model_dump()])
+    result = await _execute_objective(
+        str(scope.objective_id), ({"user_id": actor}, org, trigger.role(client)), scope.environment,
+        settings, key, reviewer, ObjectiveExecuteRequest(revisionId=str(scope.revision_id)),
+        ticket_trigger=trigger,
+    )
+    steps = [s for s in result["steps"] if s.get("playKey") == PLAY]
+    _require(len(steps) == 1 and steps[0].get("state") in {"started", "existing_execution"})
+    rows = (client.table("play_runs").select("workflow_run_ids").eq("org_id", org)
+            .eq("id", steps[0]["playRunId"]).eq("created_by", actor).limit(2).execute().data or [])
+    _require(len(rows) == 1 and len(rows[0].get("workflow_run_ids") or []) == 1)
+    return str(rows[0]["workflow_run_ids"][0]), steps[0]["state"] == "existing_execution"

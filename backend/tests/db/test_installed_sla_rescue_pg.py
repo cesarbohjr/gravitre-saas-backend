@@ -4,6 +4,10 @@ Disposable SQL, synthetic signed identities and SDK source. The fixture owns the
 installed versions and local delivery sinks. No run, approval, receipt, business
 event, terminal status or credit is inserted by the test.
 """
+import asyncio
+import hashlib
+import hmac
+import json
 import os
 import subprocess
 import sys
@@ -31,7 +35,10 @@ from app.outcome_packs import registry
 from app.outcome_packs.manifests import msp_service_desk
 from app.outcome_packs.registry import get_pack
 from app.routers import goals, plays, workflows
+from app.routers.webhooks import workflow_triggers as hooks
+from app.schedulers import domain_event_relay_scheduler as relay
 from app.services import execution_outcome as terminal
+from app.services import outcome_receipt_recovery as recovery
 from app.services import objective_capability_composer as composer
 from app.services import play_outcome_measurement as measurement
 from app.services.gate_write_seal import GATE_SEALS_KEY
@@ -45,7 +52,7 @@ from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_objective_receipt_outcome_pg import Client as EventClient
 from tests.db.test_sdk_definition_plan_and_gate_pg import (
     ACCOUNT, CONNECTOR, ENV_ID, ENVIRONMENT, ORG, OTHER_CONNECTOR, OTHER_ORG,
-    REQUESTER, REVIEWER, SCHEMA_ADDITIONS, VENDOR, WF, _Client,
+    REQUESTER, REVIEWER, SCHEMA_ADDITIONS, VENDOR, WF, _Client, _PgQuery,
 )
 from tests.db.test_sdk_sla_rescue_pg import ACTIONS, ACTIVITY, PLAY, READ, WRITE, manifest
 
@@ -57,6 +64,8 @@ ALTER TABLE workflow_steps ALTER COLUMN is_retryable SET DEFAULT false;
 CREATE TABLE play_installations(id uuid PRIMARY KEY, org_id uuid, play_key text, environment_name text,
                                operating_mode text, status text);
 CREATE TABLE workflow_defs(id uuid PRIMARY KEY, org_id uuid, name text, config jsonb, updated_at timestamptz);
+ALTER TABLE workflow_defs ADD COLUMN webhook_config jsonb, ADD COLUMN status text DEFAULT 'active',
+                          ADD COLUMN definition jsonb, ADD COLUMN created_by uuid;
 CREATE TABLE workflow_active_versions(org_id uuid, workflow_id uuid, environment text, active_version_id uuid);
 CREATE TABLE workflow_versions(id uuid PRIMARY KEY, org_id uuid, workflow_id uuid, environment text, definition jsonb);
 CREATE TABLE fixture_source(connector uuid, account text, ticket text, state text, due_by timestamptz,
@@ -65,10 +74,30 @@ CREATE TABLE fixture_delivery(run_id uuid, channel text, PRIMARY KEY(run_id, cha
 """
 
 
+class ScanQuery(_PgQuery):
+    scanning = False
+
+    def contains(self, column, value):
+        assert column == "parameters"
+        self.scanning = True
+        self.scan_filters.append((sql.SQL("parameters @> %s::jsonb"), Jsonb(value)))
+        return self
+
+    def execute(self):
+        result = super().execute()
+        if self.scanning:
+            self.scans.append([r["id"] for r in result.data])
+        return result
+
+
 class InstalledClient(_Client):
     interrupt = False
 
     def table(self, name):
+        if name == "workflow_runs" and hasattr(self, "scans"):
+            query = ScanQuery(self.db, name, lambda: None)
+            query.scans = self.scans
+            return query
         if name == "intelligence_outcome_events":
             return EventClient(self.db).table(name)
         return super().table(name)
@@ -147,7 +176,46 @@ def local_services(monkeypatch, client):
         monkeypatch.setattr(terminal, channel, sink(channel))
 
 
-def crash_on_repair(host, port, org, run_id):
+async def scheduled_pickup(monkeypatch, client):
+    """Exercise the application scheduler, including its own loop and scan.
+
+    The empty outbox and unrelated maintenance are isolated. No tenant or
+    run identifier is supplied to the relay or the recovery worker.
+    """
+    client.scans = []
+    config = SimpleNamespace(domain_event_relay_enabled=False, domain_event_relay_interval_seconds=1,
+                             domain_event_relay_batch_size=5, domain_event_relay_lease_seconds=120,
+                             domain_event_retention_days=14, outcome_learning_handler_enabled=False)
+    monkeypatch.setattr(relay, "get_settings", lambda: config)
+    monkeypatch.setattr(relay, "shared_service_client", lambda *_: client)
+    monkeypatch.setattr(relay.DomainEventRelay, "run_once", lambda _: SimpleNamespace(claimed=0))
+    monkeypatch.setattr(relay, "domain_event_outbox_stats", lambda _: {})
+    monkeypatch.setattr(relay, "prune_domain_events", lambda *a, **kw: 0)
+    monkeypatch.setattr(relay.lifecycle_runtime, "probe_lifecycle_database", lambda _: {"ok": True})
+    assert relay.start_domain_event_relay_scheduler() is None
+
+    class AfterGrace(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(minutes=3)
+
+    config.domain_event_relay_enabled = True
+    task = relay.start_domain_event_relay_scheduler()
+    assert task is not None
+    try:
+        async with asyncio.timeout(20):
+            while not client.scans:
+                await asyncio.sleep(0.05)
+            assert client.scans == [[]]
+            monkeypatch.setattr(recovery, "datetime", AfterGrace)
+            while len(client.scans) < 3:
+                await asyncio.sleep(0.05)
+    finally:
+        await relay.stop_domain_event_relay_scheduler(task)
+    return client.scans
+
+
+def crash_on_repair(host, port, org=None, run_id=None):
     """Child interpreter only. Lose the process immediately after its first SQL checkpoint."""
     class RepairClient(InstalledClient):
         def rpc(self, name, args):
@@ -162,7 +230,12 @@ def crash_on_repair(host, port, org, run_id):
 
     with psycopg.connect(host=host, port=int(port), user="postgres", dbname="postgres", autocommit=True) as db:
         db.execute("SET request.jwt.claim.role='service_role'")
-        recover_outcome_receipt(RepairClient(db, None), org_id=org, run_id=run_id)
+        if org is None:
+            assert run_id is None
+            with pytest.MonkeyPatch.context() as patch:
+                asyncio.run(scheduled_pickup(patch, RepairClient(db, None)))
+        else:
+            recover_outcome_receipt(RepairClient(db, None), org_id=org, run_id=run_id)
     raise AssertionError("repair did not reach the committed checkpoint")
 
 
@@ -189,8 +262,9 @@ def activate(db, *, bound):
     return version
 
 
-@pytest.mark.parametrize("interrupt", [False, True], ids=["normal", "lost_ack"])
-def test_installed_sla_rescue(monkeypatch, interrupt):
+@pytest.mark.parametrize("interrupt,triggered", [(False, False), (True, False), (True, True)],
+                         ids=["normal", "lost_ack", "signed_trigger"])
+def test_installed_sla_rescue(monkeypatch, interrupt, triggered):
     with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
             (MIGRATIONS / filename).read_text() for filename in (
                 "20261116160849_atomic_workflow_run_parameters.sql",
@@ -213,6 +287,7 @@ def test_installed_sla_rescue(monkeypatch, interrupt):
         settings = Settings(app_env="dev", supabase_url="http://127.0.0.1:1",
                             supabase_anon_key="fixture", supabase_service_role_key="fixture",
                             supabase_jwt_secret="disposable-ticket-key-only-not-a-real-secret",
+                            connector_secrets_encryption_key="a" * 64,
                             disable_execute=False, disable_connectors=False)
 
         def noop(*_a, **_k):
@@ -239,6 +314,11 @@ def test_installed_sla_rescue(monkeypatch, interrupt):
         app.state.goal_recommendation_reviewer = advisory_only
         app.include_router(goals.router)
         app.include_router(workflows.router)
+        app.include_router(hooks.router)
+        app.dependency_overrides[hooks.get_execution_service] = lambda: None
+        monkeypatch.setattr(hooks, "get_supabase_client", lambda _: client)
+        monkeypatch.setattr(hooks, "resolve_entitlements", lambda *_: {"features": {"custom_webhooks": True}})
+        monkeypatch.setattr("app.workflows.audit.write_audit_event", noop)
         for module in (goals, workflows):
             app.dependency_overrides.update({
                 module.get_org_context: lambda: ORG,
@@ -316,21 +396,73 @@ def test_installed_sla_rescue(monkeypatch, interrupt):
                    (WF, ORG, Jsonb({"play": {"key": PLAY, "version": "1"}})))
         db.execute("INSERT INTO workflow_active_versions VALUES (%s,%s,%s,NULL)", (ORG, WF, ENVIRONMENT))
         execute = f"/api/goals/objectives/{objective['id']}/execute"
-        activate(db, bound=False)
+        version = activate(db, bound=False)
         missing = http.post(execute, json={}, headers=auth(REQUESTER))
         assert missing.status_code == 200 and not missing.json()["started"], missing.text
         blocked, = [r for r in missing.json()["steps"] if r["playKey"] == PLAY]
         assert blocked["state"] == "needs_member_input" and "TICKET_ID" in blocked["reason"]["missingInputs"], blocked
         assert not calls and db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (0,)
 
-        version = activate(db, bound=True)
         assert http.post(execute, json={}, headers=auth(str(uuid4()))).status_code == 403
-        response = http.post(execute, json={}, headers=auth(REQUESTER))
-        assert response.status_code == 200 and response.json()["started"] == [PLAY], response.text
+        if triggered:
+            original, = db.execute("SELECT definition FROM workflow_versions WHERE id=%s", (version,)).fetchone()
+            assert original["steps"][0]["config"]["param_sources"]["ticket_id"] == "$TICKET_ID"
+            assert not original["steps"][0]["config"].get("connector_id")
+            path = f"/api/webhooks/triggers/{WF}"
+            scope = dict(objective_id=objective["id"], revision_id=revision["id"], installation_id=request["installationId"],
+                         environment=ENVIRONMENT, environment_id=ENV_ID, version_id=version, connector_id=CONNECTOR)
+
+            def configure(actor=REQUESTER, **changes):
+                return http.put(path + "/config", headers=auth(actor), json={
+                    "enabled": True, "sla_rescue": {**scope, **changes}})
+
+            def send(key, *, header="threshold-1", **changes):
+                event = dict(workflow_id=WF, event_id="threshold-1", ticket_id="42", sla_minutes_remaining=60)
+                raw = json.dumps({**event, **changes}).encode()
+                timestamp = str(int(time.time()))
+                signature = hmac.new(key.encode(), timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+                return http.post(path, content=raw, headers={"X-Gravitre-Signature": signature,
+                    "X-Gravitre-Timestamp": timestamp, "X-Gravitre-Event-Id": header, "Content-Type": "application/json"})
+
+            assert configure(actor=str(uuid4())).status_code == 403
+            for drift in (dict(connector_id=OTHER_CONNECTOR), dict(version_id=str(uuid4())),
+                          dict(environment_id=str(uuid4())), dict(revision_id=str(uuid4())),
+                          dict(installation_id=str(uuid4()))):
+                stale = configure(**drift).json()["secret"]
+                rejected = send(stale)
+                assert rejected.status_code == 409, rejected.text
+            key = configure().json()["secret"]
+            assert send(stale).status_code == 401
+            assert send(key, header="another").status_code == 400
+            assert send(key, workflow_id=str(uuid4())).status_code == 400
+            assert send(key, ticket_id=True).status_code == 400
+            assert send(key, sla_minutes_remaining=61).status_code == 400
+            assert send(key, connector_id=SECOND).status_code == 400
+            assert send(key, status="resolved").status_code == 400
+            db.execute("UPDATE organization_members SET role='viewer' WHERE user_id=%s", (REQUESTER,))
+            assert send(key).status_code == 403
+            db.execute("UPDATE organization_members SET role='admin' WHERE user_id=%s", (REQUESTER,))
+            assert not calls and db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+            response = send(key)
+            assert response.status_code == 200 and response.json()["status"] == "pending_approval", response.text
+            duplicate = send(key)
+            assert duplicate.status_code == 200 and duplicate.json()["status"] == "duplicate", duplicate.text
+            assert send(key, ticket_id="43").status_code == 409
+            assert not calls
+            assert db.execute("SELECT definition FROM workflow_versions").fetchall() == [(original,)]
+            assert db.execute("SELECT trigger_type FROM play_runs").fetchall() == [("webhook",)]
+            assert db.execute("SELECT trigger_type,triggered_by::text FROM workflow_runs").fetchall() == [
+                ("webhook", REQUESTER)]
+        else:
+            version = activate(db, bound=True)
+            response = http.post(execute, json={}, headers=auth(REQUESTER))
+            assert response.status_code == 200 and response.json()["started"] == [PLAY], response.text
         (run_id, params, snapshot, installed, state), = db.execute(
             "SELECT id::text,parameters,definition_snapshot,workflow_version_id::text,status FROM workflow_runs"
         ).fetchall()
         assert (installed, state) == (version, "pending_approval")
+        if triggered:
+            assert response.json()["run_id"] == run_id == duplicate.json()["run_id"]
         assert params["_core_objective_environment"] == ENV_ID and params["play"]["objective_id"] == objective["id"]
         bound_config = snapshot["steps"][0]["config"]
         assert bound_config["connector_id"] == CONNECTOR and bound_config["param_sources"]["ticket_id"] == "42"
@@ -391,7 +523,7 @@ def test_installed_sla_rescue(monkeypatch, interrupt):
             child = subprocess.run([
                 sys.executable, "-c",
                 "import sys; from tests.db.test_installed_sla_rescue_pg import crash_on_repair; "
-                "crash_on_repair(*sys.argv[1:])", str(pg.host), str(pg.port), ORG, run_id,
+                "crash_on_repair(*sys.argv[1:])", str(pg.host), str(pg.port), *([] if triggered else [ORG, run_id]),
             ], timeout=90, check=False)
             assert child.returncode == 73
             after_crash = parameters_now()["outcome_fanout"]
@@ -400,9 +532,15 @@ def test_installed_sla_rescue(monkeypatch, interrupt):
         with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as fresh:
             fresh.execute("SET request.jwt.claim.role='service_role'")
             restored = InstalledClient(fresh, pg)
-            assert recover_outcome_receipt(restored, org_id=OTHER_ORG, run_id=run_id) == "skipped"
-            for _ in range(2):
-                assert recover_outcome_receipt(restored, org_id=ORG, run_id=run_id) == "complete", parameters_now()["outcome_fanout"]
+            if triggered:
+                with monkeypatch.context() as patch:
+                    scans = asyncio.run(scheduled_pickup(patch, restored))
+                assert scans == [[], [run_id], []], (scans, parameters_now()["outcome_fanout"])
+                assert send(key).json()["status"] == "duplicate"
+            else:
+                assert recover_outcome_receipt(restored, org_id=OTHER_ORG, run_id=run_id) == "skipped"
+                for _ in range(2):
+                    assert recover_outcome_receipt(restored, org_id=ORG, run_id=run_id) == "complete", parameters_now()["outcome_fanout"]
             assert parameters_now()["outcome_finalized"] is True
             assert fresh.execute("SELECT count(*) FROM fixture_delivery WHERE run_id=%s", (run_id,)).fetchone() == (3,)
             (receipt_id, source), = fresh.execute("""

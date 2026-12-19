@@ -546,7 +546,7 @@ def _run_lineage(body: RunPlayRequest, objective_claim: ObjectivePlayClaim | Non
 
 
 def objective_workflow_definition(client: Any, *, org_id: str, workflow_id: str, workflow: dict[str, Any],
-                                  environment_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+                                  environment_name: str, ticket_trigger=None, vendors=None) -> tuple[dict[str, Any], dict[str, Any]]:
     """The active definition an Objective run executes, and the parameters it starts with.
 
     An Objective run starts with no caller parameters, so every runtime input the
@@ -559,7 +559,9 @@ def objective_workflow_definition(client: Any, *, org_id: str, workflow_id: str,
     active = get_active_workflow_version(client, org_id, workflow_id, environment_name)
     if not active or not active.get("definition"):
         raise HTTPException(status_code=409, detail="Linked workflow has no active definition")
-    definition = resolve_executable_definition(client, org_id, workflow_id, active["definition"], environment_name)
+    raw = active["definition"] if ticket_trigger is None else ticket_trigger.bind(
+        client, org_id, workflow_id, environment_name, active, vendors)
+    definition = resolve_executable_definition(client, org_id, workflow_id, raw, environment_name)
     parameters = enrich_vertical_workflow_parameters(
         org_id, workflow_id, {}, workflow, client=client, environment_name=environment_name
     )
@@ -662,7 +664,7 @@ def play_start_preflight(client: Any, settings: Settings, *, org_id: str, enviro
 async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     environment_name: str, settings: Settings, *,
                     objective_claim: ObjectivePlayClaim | None = None, reviewer=None,
-                    prepared_revision: str | None = None, continuation: bool = False,
+                    prepared_revision: str | None = None, continuation: bool = False, ticket_trigger=None,
                     agent_job_id: str | None = None,
                     expected_workflow_id: str | None = None) -> dict[str, Any]:
     """Start a Play by delegating each bound workflow to canonical execution.
@@ -787,6 +789,11 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         }
 
     prepared_kwargs = {}
+    if ticket_trigger is not None:
+        if (objective_claim is None or prepared_revision is not None or mode != "ACT WITH APPROVAL"
+                or play.key != "sla-rescue" or len(bindings) != 1):
+            raise HTTPException(409, "SLA Rescue requires one approval-bound workflow")
+        prepared_kwargs = {"ticket_trigger": ticket_trigger}
     if prepared_revision is not None and (objective_claim is None or len(bindings) != 1
                                           or objective_claim.revision != prepared_revision):
         raise HTTPException(status_code=409, detail="Prepared Objective workflow binding changed")
@@ -800,7 +807,8 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Linked workflow {workflow_id} no longer exists")
         from app.routers.workflows import _require_objective_workflow_inputs
         definition, parameters = objective_workflow_definition(
-            client, org_id=org_id, workflow_id=workflow_id, workflow=workflow, environment_name=environment_name
+            client, org_id=org_id, workflow_id=workflow_id, workflow=workflow, environment_name=environment_name,
+            **({"ticket_trigger": ticket_trigger, "vendors": body.capability_vendors} if ticket_trigger is not None else {}),
         )
         if prepared_revision is not None:
             from app.services.objective_capability_binding import (
@@ -832,7 +840,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         "play_key": play.key,
         "play_version": play.version,
         "operating_mode": mode,
-        "trigger_type": "manual",
+        "trigger_type": "webhook" if ticket_trigger is not None else "manual",
         "status": "running",
         "workflow_run_ids": [],
         "created_by": user.get("user_id"),

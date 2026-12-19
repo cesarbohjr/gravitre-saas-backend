@@ -15,6 +15,7 @@ from app.auth.dependencies import require_admin
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.middleware.entitlements import resolve_entitlements
+from app.services.objective_ticket_trigger import RescueScope, start_rescue
 from app.services.execution_service import ExecutionService, get_execution_service
 from app.workflows.repository import get_supabase_client
 
@@ -39,6 +40,7 @@ class WebhookConfig(BaseModel):
     rate_limit_per_minute: int = 60
     # Admin who last configured the trigger; runs are attributed to them.
     configured_by: str | None = None
+    sla_rescue: RescueScope | None = None
 
 
 EVENT_ID_HEADER = "X-Gravitre-Event-Id"
@@ -197,6 +199,18 @@ async def trigger_workflow(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload") from exc
 
     org_id = str(workflow["org_id"])
+    if webhook_config.sla_rescue is not None:
+        from app.services.pending_goal_recommendation import goal_recommendation_reviewer
+
+        run_id, duplicate = await start_rescue(
+            get_supabase_client(settings), settings, workflow, webhook_config.sla_rescue,
+            event_id, payload, goal_recommendation_reviewer(request),
+        )
+        return WebhookTriggerResponse(
+            run_id=run_id, workflow_id=workflow_id,
+            status="duplicate" if duplicate else "pending_approval",
+            message="Event already received" if duplicate else "SLA Rescue is waiting for approval",
+        )
     triggered_by = _resolve_triggered_by(settings, org_id, workflow, webhook_config)
     definition = workflow.get("definition") or {"schema_version": "v1", "steps": []}
     parameters = payload if isinstance(payload, dict) else {"payload": payload}
@@ -272,6 +286,7 @@ def _config_view(workflow_id: str, config: WebhookConfig) -> dict[str, Any]:
     return {
         "enabled": config.enabled,
         "has_secret": bool(config.secret_encrypted or config.secret),
+        **({"sla_rescue": config.sla_rescue.model_dump(mode="json")} if config.sla_rescue else {}),
         "secret_rotated_at": config.secret_rotated_at,
         "allowed_ips": config.allowed_ips,
         "rate_limit_per_minute": config.rate_limit_per_minute,
@@ -304,6 +319,7 @@ class WebhookConfigUpdate(BaseModel):
     allowed_ips: list[str] | None = None
     rate_limit_per_minute: int | None = None
     rotate_secret: bool = False
+    sla_rescue: RescueScope | None = None
 
 
 @router.put("/{workflow_id}/config")
@@ -325,7 +341,17 @@ def update_webhook_config(
     workflow = _load_workflow_row(workflow_id, settings)
     _require_workflow_admin(workflow, admin)
     config = WebhookConfig.model_validate(workflow.get("webhook_config") or {})
-    data = config.model_dump()
+    data = config.model_dump(mode="json", exclude={"sla_rescue"} if config.sla_rescue is None else set())
+    # Never let an earlier generic signer inherit Objective authority or vice versa.
+    # Only an explicit rebind can transfer a pinned scope to another administrator.
+    switching = "sla_rescue" in body.model_fields_set
+    if switching:
+        data["sla_rescue"] = body.sla_rescue.model_dump(mode="json") if body.sla_rescue else None
+    elif config.sla_rescue and config.configured_by != str(admin[0].get("user_id")):
+        if body.enabled is not False or body.rotate_secret:
+            raise HTTPException(409, "Explicit SLA Rescue reconfiguration required")
+        switching = True
+        data["sla_rescue"] = None
     if body.enabled is not None:
         data["enabled"] = bool(body.enabled)
     if body.allowed_ips is not None:
@@ -335,7 +361,7 @@ def update_webhook_config(
 
     new_secret: str | None = None
     needs_secret = data["enabled"] and not (data.get("secret_encrypted") or data.get("secret"))
-    if body.rotate_secret or needs_secret:
+    if body.rotate_secret or needs_secret or switching:
         key = str(getattr(settings, "connector_secrets_encryption_key", "") or "")
         if not key:
             raise HTTPException(status_code=400, detail="CONNECTOR_SECRETS_ENCRYPTION_KEY required to store a signing secret")
@@ -360,6 +386,7 @@ def update_webhook_config(
         metadata={
             "enabled": data["enabled"],
             "secret_rotated": bool(new_secret),
+            "sla_rescue": data.get("sla_rescue"),
             "allowed_ips": data.get("allowed_ips"),
         },
     )

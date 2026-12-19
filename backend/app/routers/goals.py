@@ -1304,7 +1304,7 @@ async def execute_objective(
 async def _execute_objective(
     objective_id: str, member: tuple[dict, str, str], environment_name: str, settings: Settings,
     idempotency_key: str | None, reviewer: Any, body: ObjectiveExecuteRequest | None,
-    *, initial_continuation_revision: str | None = None,
+    *, initial_continuation_revision: str | None = None, ticket_trigger=None,
 ) -> dict[str, Any]:
     from app.routers.plays import RunPlayRequest, _run_play
     from app.services.objective_execution_scope import (
@@ -1407,6 +1407,11 @@ async def _execute_objective(
         if refusals:
             return {"objectiveId": objective_id, "started": [], "steps": requests,
                     "continuationRefusals": refusals}
+    elif ticket_trigger is not None:
+        # Only the exact pinned step may defer input validation to its Play.
+        if prepared:
+            raise HTTPException(409, "SLA Rescue cannot replace prepared inputs")
+        ticket_trigger.check_plan([r for r in requests if r["state"] == "runnable"], environment_id, expected_revision)
     elif not prepared:
         # A step whose Play needs a caller-supplied record id is not started here (Objective
         # runs supply none); the steps that can start still run. A prepared revision supplies
@@ -1482,6 +1487,7 @@ async def _execute_objective(
                 settings=settings,
                 objective_claim=claim,
                 **({"prepared_revision": selected} if prepared else {}),
+                **({"ticket_trigger": ticket_trigger} if ticket_trigger is not None else {}),
                 **({"continuation": True} if initial_continuation_revision is not None else {}),
                 reviewer=reviewer,
             )

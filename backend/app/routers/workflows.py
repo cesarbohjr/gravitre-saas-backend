@@ -1761,7 +1761,7 @@ def _require_objective_workflow_inputs(definition: dict[str, Any], parameters: d
 async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: str | None,
                             environment_name: str, settings: Settings, *,
                             objective_environment_id: str | None = None, objective_claim=None, reviewer=None,
-                            prepared_objective_scope=None, prepared_objective_digest: str | None = None,
+                            prepared_objective_scope=None, prepared_objective_digest: str | None = None, ticket_trigger=None,
                             opportunity_environment_id: str | None = None) -> dict:
     """Create execute run. Approval required if policy requires it; else run immediately."""
     if org_id is None:
@@ -1809,6 +1809,12 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             detail="Active workflow definition missing",
         )
     workflow_version_id = str(active["id"])
+    if ticket_trigger is not None:
+        if (objective_claim is None or objective_environment_id != str(ticket_trigger.scope.environment_id)
+                or current_user.get("user_id") != ticket_trigger.actor or body.play_key != "sla-rescue"):
+            raise HTTPException(409, "SLA Rescue requires the authorized Objective claim")
+        definition = ticket_trigger.bind(client, org_id, workflow_id, environment_name, active,
+                                         body.parameters["play"]["capability_vendors"])
     try:
         from app.workflows.definition_resolver import resolve_executable_definition
 
@@ -1986,6 +1992,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 approver_roles=approver_roles,
                 approver_roles_source=resolution_source(resolution),
                 environment_name=environment_name,
+                **({"trigger_type": "webhook"} if ticket_trigger is not None else {}),
                 **({"objective_environment_id": objective_environment_id} if objective_environment_id is not None else {}),
                 **({"opportunity_environment_id": opportunity_environment_id}
                    if opportunity_environment_id is not None else {}),
