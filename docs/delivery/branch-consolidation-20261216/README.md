@@ -3002,3 +3002,7 @@ Queue: pushed while 50455489155 (`05ae5ed3a`) was in progress, with no run waiti
 | status_by_requirement | IMPLEMENTED, TESTED locally; hosted result pending |
 | remaining_blockers | none |
 | next_action / owner | Nexus: read the held run on this commit |
+
+#### Voice approval and replay on both native transports
+
+Hosted [paired-runtime-readiness job 155675176959](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50452782470/job/155675176959) passed on `59b46db0b29caad419e206c06fd3d1be330baa62`, tree `572cb6e0e46eda999c5b2882429575cf1ca934e9`. All three Pipecat and three LiveKit approval trials executed one assignment and recorded one audit each. Replaying approval added zero assignments or audits. All six cancellation controls had zero effects. Paired artifact 17296218393, SHA-256 `55fe8ef1d232e128655a2322b2a62c00ddef94baf6735b7be01023f166099f6a`. Physical evidence intake was skipped. Standing batteries are a separate job. Physical latency and M1 certification remain open.
