@@ -3496,3 +3496,36 @@ Both **REVIEWED, no defect.**
 - Still open (not in these commits): `tests/services/test_action_lifecycle.py:495` assigns `_registry.execute_invoke_action` directly on the shared registry. It should use `patch.object`.
 
 M1 remains NOT CERTIFIED.
+
+#### Core: scoped audits for connector-status and pending write-status answers (`9e35fe537`) (2026-12-19, Claude Core)
+
+This implements Nexus ruling 3, option (a), on the standing-battery triage (`2447452bc`). It covers the phase2 `imperfect_connectr` and `status_check_pending` cases. Both answers return before the unified turn, so until now they left no checkable server-side evidence.
+
+- **`intent_gateway.connector_status.completed`**, written when a connector_status gateway answer completes in a conversation.
+  - `metadata`: `question_kind`, `lookup` (`getConnectorStatus` or `unverified`), `connector_types` (sorted, distinct vendor names of the rows the lookup returned), `connector_count` (rows returned), and `state`.
+  - Types and count are null when the lookup failed, so a failed lookup can't pass as an empty account.
+  - The facts come from `answer_connector_status_question` (new `returned_connector_types` and `returned_connector_count`) through the gateway extras.
+- **`action_lifecycle.write_status.answered`**, written whenever `recent_write_status_turn` answers in a conversation.
+  - `metadata`: the semantic `stage`, plus `pending_task_type`, `pending_task_status` and `pending_invoke_action` as read from the state the answer used, and `observation_present`.
+  - It is written from both places that give this answer: the early check in `agent_intelligence` (the path phase2 hit) and `run_connector_turn`. Only one of them answers a given turn.
+- **Shape**, as in `d586cb0b6`: `resource_type=conversation`, `resource_id` is the conversation, `actor_id` is the user. No message text, recipient, arguments or credentials. The tests seed a marker address and query text and assert neither appears.
+- **Tests:** new file `backend/tests/services/test_shortcut_scoped_audits.py`, 9 tests. Two of them drive the real `execute_task_streaming` path.
+  - 8 failed before the change. The ninth, no audit without a conversation, passes trivially.
+  - Knockouts: removing each emitter, the `status_evidence` key, or the lookup facts fails the matching tests (1, 1, 1, 3 and 3 tests respectively).
+  - Related files (72): no failures. The new files ran one by one; `test_agent_intelligence.py` (54) and `test_voice_session_service.py` (11) each take about 3.5 minutes, the same on `3e3b6789a` without this change. The earlier related list's combined run showed no failures up to 98%; the rest are those two slow files.
+  - Lint: no new findings.
+- **Not done here (outside Core):** the probe (`scripts/verify-unified-turn-phase2-live.py`) must read these audits and check them against its seed:
+  - `imperfect_connectr`: seeded connection vendors and count;
+  - `status_check_pending`: seeded pending type and status, and stage `AWAITING_APPROVAL`.
+  - Per Nexus, these remain shortcut-path proof with outcome N/A, outside unified-turn coverage. Proving them needs a hosted run, which is paid and needs the founder.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `9e35fe537`; this entry is the next commit |
+| track / milestone | Core / M1, unified-turn Phase 2 evidence |
+| requirement_ids | Nexus ruling 3 (`2447452bc`): scoped server-side audits for the connector-status and pending-status answers |
+| changed_paths | `backend/app/operators/agent_intelligence.py`, `backend/app/services/{action_lifecycle,connector_status_reply_service,conversation_turn_controller,intent_gateway}.py`, `backend/tests/services/test_shortcut_scoped_audits.py`, this ledger |
+| passed / failed / not_run | 9 new tests plus knockouts; related files / none / hosted phase2 run (paid, founder) and probe change |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
+| remaining_blockers | independent review; probe reads the audits; hosted run |
+| next_action / owner | Nexus: review `9e35fe537`. Probe owner (CesarJr/Integration): judge the two cases on these audits. Founder: paid standing run |
