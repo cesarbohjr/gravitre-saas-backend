@@ -138,6 +138,9 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
     org_service.get_context_bundle.return_value = ({}, "")
     monkeypatch.setattr(operator, "get_org_context_service", lambda *a: org_service)
     monkeypatch.setattr(operator, "build_entity_context_section", AsyncMock(return_value=""))
+    mcp = MagicMock()
+    mcp.get_enabled_tools_for_org = AsyncMock(return_value=[])
+    monkeypatch.setattr("app.services.mcp_client_service.get_mcp_client_service", lambda *a: mcp)
     original = intel.execute_task_streaming
     errors = []
     async def capture_errors(**kwargs):
