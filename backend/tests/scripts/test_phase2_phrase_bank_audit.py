@@ -122,8 +122,34 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
     monkeypatch.setattr("app.workflows.repository.get_supabase_client", lambda *a: db)
     monkeypatch.setattr(assistant, "get_agent_intelligence", lambda: intel)
     intel = _make_intelligence()
+    from app.services.intelligence_orchestrator import AssistantTurnContext
+    from app.services.unified_retrieval_service import UnifiedRetrievalBundle
+    from app.operators import agent_intelligence as operator
+    orchestrator = MagicMock()
+    orchestrator.prepare_assistant_turn = AsyncMock(return_value=AssistantTurnContext(
+        retrieval=UnifiedRetrievalBundle(org_context={}), agent={"id": "assistant", "name": "Assistant"},
+        connected_integrations=[], context_explanation="fixture"))
+    orchestrator.finalize_confidence.return_value = {"score": 0.8, "band": "high", "needs_clarification": False}
+    monkeypatch.setattr("app.services.intelligence_orchestrator.get_intelligence_orchestrator", lambda *a: orchestrator)
+    company = MagicMock()
+    company.get_context_for_prompt = AsyncMock(return_value="")
+    monkeypatch.setattr(operator, "get_company_intelligence_orchestrator", lambda *a: company)
+    org_service = MagicMock()
+    org_service.get_context_bundle.return_value = ({}, "")
+    monkeypatch.setattr(operator, "get_org_context_service", lambda *a: org_service)
+    monkeypatch.setattr(operator, "build_entity_context_section", AsyncMock(return_value=""))
+    original = intel.execute_task_streaming
+    errors = []
+    async def capture_errors(**kwargs):
+        try:
+            async for event in original(**kwargs):
+                yield event
+        except Exception as exc:
+            errors.append(exc)
+            raise
+    monkeypatch.setattr(intel, "execute_task_streaming", capture_errors)
     monkeypatch.setattr(assistant, "_build_assistant_system_prompt", lambda *a, **kw: "Test assistant")
-    monkeypatch.setattr(assistant, "_persist_conversation_turn", lambda **kw: None)
+    monkeypatch.setattr(assistant, "_persist_conversation_turn", lambda *a, **kw: None)
     monkeypatch.setattr(assistant, "load_conversation_summary", lambda *a, **kw: None)
     monkeypatch.setattr(assistant, "load_interrupted_turn", lambda *a, **kw: None)
     state = AsyncMock()
@@ -142,6 +168,8 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
         started = probe["utcnow"]()
         response = await async_client.post("/api/assistant/chat", json=body, headers={"Authorization": "Bearer " + token})
         assert response.status_code == 200, response.text[:300]
+        if errors:
+            raise errors[0]
         parsed = probe["parse_sse"](response.text)
         assert parsed["assistant"], response.text[-500:]
         row = await asyncio.to_thread(probe["fetch_shadow_audit"], db, org_id=org, conversation_id=conv,
