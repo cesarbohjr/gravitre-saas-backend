@@ -871,7 +871,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                     return replay(prior)
                 raise ObjectiveClaimConflict(blocker)
         if ticket_trigger is not None:
-            ticket_trigger.claim_event(client)
+            ticket_trigger.claim_event(client, objective_claim)
         prior = reserve_objective_play(client, play_row, objective_claim)
         if prior is not None:
             return replay(prior)

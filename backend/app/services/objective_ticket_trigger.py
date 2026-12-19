@@ -5,6 +5,7 @@ Neither can supply a write argument, an approval or a measurement.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from copy import deepcopy
@@ -18,6 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.services.objective_continuation import current_execution_role
 
 PLAY = "sla-rescue"
+ADMISSION = "objective.sla_rescue_requested"
+CONSUMER = "sla_rescue.reserve_v1"
 
 
 class RescueScope(BaseModel):
@@ -55,6 +58,7 @@ class TicketTrigger:
     actor: str
     org: str
     config_digest: str
+    delivery: dict | None = None
 
     def role(self, client):
         role = current_execution_role(client, self.org, self.actor)
@@ -67,16 +71,71 @@ class TicketTrigger:
                  and len(runnable) == 1 and runnable[0]["playKey"] == PLAY
                  and str(runnable[0]["installationId"]) == str(self.scope.installation_id))
 
-    def claim_event(self, client):
-        # The Objective claim protects a revision step. The shared webhook
-        # receipt also fences this event across admin changes and replans.
-        from app.services.event_triggered_runs import CLAIMED, UNAVAILABLE, claim_webhook_event
+    def admission(self, claim):
+        return {
+            "org_id": self.org, "event_type": ADMISSION, "aggregate_type": "workflow",
+            "aggregate_id": self.event.workflow_id,
+            "idempotency_key": _digest([self.org, self.event.workflow_id, self.event.event_id]),
+            "payload": {
+                "event": self.event.model_dump(), "actor": self.actor,
+                "config_digest": self.config_digest, "play_run_id": claim.run_id,
+                "claim_digest": _digest(claim.marker()),
+            },
+            "criticality": "critical",
+        }
 
-        claim = claim_webhook_event(client, org_id=self.org, provider="webhook",
-                                    event_id=f"{self.event.event_id}:{self.event.workflow_id}")
-        if claim == UNAVAILABLE:
-            raise HTTPException(503, "Event receipt unavailable")
-        _require(claim == CLAIMED)
+    def claim_event(self, client, claim):
+        """Persist the authorized request before taking the provider-wide fence.
+
+        Only the relay may resume an interrupted owner. Never reconstruct an
+        admission from a bare receipt, or release a possibly committed claim.
+        """
+        from app.services.domain_events import OUTBOX_TABLE
+        from app.services.event_triggered_runs import (
+            CLAIMED, DUPLICATE, UNAVAILABLE, WEBHOOK_EVENT_RECEIPTS_TABLE, claim_webhook_event,
+        )
+
+        expected = self.admission(claim)
+        key = f"{self.event.event_id}:{self.event.workflow_id}"
+
+        def receipts():
+            return (client.table(WEBHOOK_EVENT_RECEIPTS_TABLE).select("received_at")
+                    .eq("org_id", self.org).eq("provider", "webhook").eq("event_id", key)
+                    .limit(2).execute().data or [])
+
+        try:
+            if self.delivery is None:
+                # A historical/generic receipt cannot authorize a new outbox row.
+                _require(not receipts())
+                (client.table(OUTBOX_TABLE).upsert(
+                    expected, on_conflict="event_type,idempotency_key", ignore_duplicates=True,
+                ).execute())
+            rows = (client.table(OUTBOX_TABLE).select("*").eq("event_type", ADMISSION)
+                    .eq("org_id", self.org).eq("idempotency_key", expected["idempotency_key"])
+                    .limit(2).execute().data or [])
+            _require(len(rows) == 1)
+            row = rows[0]
+            _require(row["schema_version"] == 1 and row["status"] in {"pending", "processing"}
+                     and all(row.get(k) == v for k, v in expected.items()))
+            if self.delivery is not None:
+                _require(row["status"] == "processing" and row["event_id"] == self.delivery["event_id"]
+                         and row["lease_owner"] == self.delivery["lease_owner"])
+            # Both records preserve the original database admission time. A
+            # racing generic receipt must never be adopted by this consumer.
+            admitted = row["created_at"]
+            state = claim_webhook_event(client, org_id=self.org, provider="webhook",
+                                        event_id=key, received_at=admitted)
+            if state == UNAVAILABLE:
+                raise HTTPException(503, "Event receipt unavailable")
+            if state == DUPLICATE and self.delivery is not None:
+                saved = receipts()
+                _require(len(saved) == 1 and saved[0]["received_at"] == admitted)
+            else:
+                _require(state == CLAIMED)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(503, "SLA Rescue admission unavailable") from None
 
     def bind(self, client, org, workflow_id, environment, active, vendors):
         """Recheck before reservation and again on the actual approved snapshot."""
@@ -141,7 +200,7 @@ class TicketTrigger:
         return definition
 
 
-async def start_rescue(client, settings, workflow, scope, event_id, payload, reviewer):
+async def start_rescue(client, settings, workflow, scope, event_id, payload, reviewer, *, delivery=None):
     from app.routers.goals import ObjectiveExecuteRequest, _execute_objective
 
     if settings.disable_execute or settings.disable_connectors:
@@ -157,7 +216,7 @@ async def start_rescue(client, settings, workflow, scope, event_id, payload, rev
     if not actor or not config.get("secret_encrypted"):
         raise HTTPException(403, "SLA Rescue trigger administrator required")
     org = str(workflow["org_id"])
-    trigger = TicketTrigger(scope, event, actor, org, _digest(config))
+    trigger = TicketTrigger(scope, event, actor, org, _digest(config), delivery)
     # Keep the canonical single execution slot per actor/revision/step.
     # Reusing the event ID with different content cannot alias that slot.
     key = "sla:" + _digest([scope.model_dump(mode="json"), event.model_dump()])
@@ -172,3 +231,34 @@ async def start_rescue(client, settings, workflow, scope, event_id, payload, rev
             .eq("id", steps[0]["playRunId"]).eq("created_by", actor).limit(2).execute().data or [])
     _require(len(rows) == 1 and len(rows[0].get("workflow_run_ids") or []) == 1)
     return str(rows[0]["workflow_run_ids"][0]), steps[0]["state"] == "existing_execution"
+
+
+def _resume(client, row):
+    """Relay worker thread. Re-enter only the approval-bound Objective path."""
+    from app.config import get_settings
+    from app.routers.webhooks.workflow_triggers import _get_workflow_webhook_config
+    from app.services.pending_goal_recommendation import process_reviewer
+
+    try:
+        settings = get_settings()
+        payload = row["payload"]
+        event = ThresholdEvent.model_validate(payload["event"])
+        _require(row["event_type"] == ADMISSION and row["schema_version"] == 1
+                 and row["aggregate_type"] == "workflow" and row["aggregate_id"] == event.workflow_id
+                 and row["idempotency_key"] == _digest([row["org_id"], event.workflow_id, event.event_id]))
+        workflow, config = _get_workflow_webhook_config(event.workflow_id, settings)
+        _require(str(workflow["org_id"]) == row["org_id"] and config.sla_rescue is not None
+                 and config.configured_by == payload["actor"]
+                 and _digest(workflow["webhook_config"]) == payload["config_digest"])
+        asyncio.run(start_rescue(client, settings, workflow, config.sla_rescue, event.event_id,
+                                 payload["event"], process_reviewer(), delivery=row))
+    except Exception:
+        # The relay persists last_error. Keep payloads and framework details out.
+        raise RuntimeError("SLA Rescue admission not confirmed") from None
+
+
+def register_ticket_admission_handler():
+    from app.services.domain_events import handlers_for, register_domain_event_handler
+
+    if not any(reg.name == CONSUMER for reg in handlers_for(ADMISSION)):
+        register_domain_event_handler(ADMISSION, CONSUMER, _resume)

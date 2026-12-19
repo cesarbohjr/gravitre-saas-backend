@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from app.services import domain_events
 
 EXPECTED_HANDLERS = {
+    ("objective.sla_rescue_requested", "sla_rescue.reserve_v1"),
     ("source.disconnected", "source_lifecycle.purge_derived_data"),
     ("customer.message_received", "entity_observations.observe_customer_message"),
     ("execution.chat_notification_elected", "chat_completion_inbox_v1"),
@@ -23,6 +24,7 @@ EXPECTED_HANDLERS = {
 }
 
 HANDLER_MODULES = (
+    "app.services.objective_ticket_trigger",
     "app.services.source_lifecycle",
     "app.services.customer_observation_feed",
     "app.services.elected_chat_delivery",
@@ -48,11 +50,13 @@ def _register_all(monkeypatch):
     from app.services.elected_chat_delivery import register_elected_chat_delivery
     from app.services.outcome_learning_handler import register_outcome_learning_handlers
     from app.services.source_lifecycle import register_source_lifecycle_handlers
+    from app.services.objective_ticket_trigger import register_ticket_admission_handler
 
     monkeypatch.setattr(domain_events, "_handlers", {})
     # The relay's own registration order (domain_event_relay_scheduler.start_domain_event_relay_scheduler),
     # with the outcome learning handler switched on so every handler that can register does.
     register_source_lifecycle_handlers()
+    register_ticket_admission_handler()
     register_customer_observation_handlers()
     register_elected_chat_delivery()
     register_outcome_learning_handlers(SimpleNamespace(outcome_learning_handler_enabled=True))
@@ -70,7 +74,7 @@ def test_the_relay_scheduler_registers_only_these_modules():
     registered = {node.func.id for node in ast.walk(ast.parse(source.lstrip()))
                   if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                   and node.func.id.startswith("register_")}
-    assert registered == {"register_source_lifecycle_handlers", "register_customer_observation_handlers",
+    assert registered == {"register_ticket_admission_handler", "register_source_lifecycle_handlers", "register_customer_observation_handlers",
                           "register_elected_chat_delivery", "register_outcome_learning_handlers"}
 
 

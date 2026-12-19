@@ -9,7 +9,9 @@ import asyncio
 import hashlib
 import hmac
 import json
+import multiprocessing
 import os
+import threading
 import subprocess
 import sys
 import time
@@ -41,6 +43,7 @@ from app.routers import goals, plays, workflows
 from app.routers.webhooks import workflow_triggers as hooks
 from app.schedulers import domain_event_relay_scheduler as relay
 from app.services import execution_outcome as terminal
+from app.services import objective_ticket_trigger as admission
 from app.services import outcome_receipt_recovery as recovery
 from app.services import objective_capability_composer as composer
 from app.services import play_outcome_measurement as measurement
@@ -129,7 +132,7 @@ class InstalledClient(_Client):
 
     def table(self, name):
         if name in {"play_installations", "workflow_active_versions", "webhook_event_receipts",
-                    "workflows", "workflow_defs"}:
+                    "workflows", "workflow_defs", "domain_event_outbox"}:
             return SetupQuery(self.db, name, lambda: None)
         if name == "workflow_runs" and hasattr(self, "scans"):
             query = ScanQuery(self.db, name, lambda: None)
@@ -140,6 +143,14 @@ class InstalledClient(_Client):
         return super().table(name)
 
     def rpc(self, name, args):
+        if name in {"claim_domain_events", "complete_domain_event", "fail_domain_event"}:
+            def invoke():
+                query = sql.SQL("SELECT to_jsonb(e) FROM public.{}({}) e").format(
+                    sql.Identifier(name), sql.SQL(", ").join(
+                        sql.SQL("{} => %s").format(sql.Identifier(k)) for k in args))
+                rows = [r[0] for r in self.db.execute(query, list(args.values()))]
+                return SimpleNamespace(data=rows if name == "claim_domain_events" else rows[0])
+            return SimpleNamespace(execute=invoke)
         if name not in {"persist_workflow_run_outcome", "checkpoint_workflow_run_outcome"}:
             return super().rpc(name, args)
 
@@ -299,14 +310,104 @@ def activate(db, *, bound):
     return version
 
 
-@pytest.mark.parametrize("interrupt,triggered", [(False, False), (True, False), (True, True)],
-                         ids=["normal", "lost_ack", "signed_trigger"])
-def test_installed_sla_rescue(monkeypatch, interrupt, triggered):
+def interrupt_admission(pg, client, deliver):
+    # The child inherits synthetic SDK registrations, never a connection for
+    # use. Simulate process loss after the provider receipt, before INSERT.
+    def submit():
+        with psycopg.connect(host=pg.host, port=pg.port, user="postgres",
+                             dbname="postgres", autocommit=True) as isolated:
+            client.db = isolated
+            isolated.execute("SET request.jwt.claim.role='service_role'")
+            plays.reserve_objective_play = lambda *_: os._exit(74)
+            deliver()
+
+    child = multiprocessing.get_context("fork").Process(target=submit)
+    child.start()
+    child.join(45)
+    if child.is_alive():
+        child.terminate()
+        child.join(5)
+    assert child.exitcode == 74
+
+
+async def recover_admission(patch, pg, settings, send_again):
+    """Start the real registered relay and race redelivery against its reservation."""
+    reached, proceed = threading.Event(), threading.Event()
+    reserve = plays.reserve_objective_play
+
+    def pause(*args):
+        reached.set()
+        assert proceed.wait(20)
+        return reserve(*args)
+
+    with psycopg.connect(host=pg.host, port=pg.port, user="postgres",
+                         dbname="postgres", autocommit=True) as fresh:
+        fresh.execute("SET request.jwt.claim.role='service_role'")
+        store = InstalledClient(fresh, pg)
+        store.scans = []
+        patch.setattr(plays, "reserve_objective_play", pause)
+        # Separate the service connection on the relay thread from HTTP.
+        patch.setattr(relay, "shared_service_client", lambda *_: store)
+        for module in (plays, workflows, hooks):
+            previous = module.get_supabase_client
+            patch.setattr(module, "get_supabase_client",
+                          lambda s, prev=previous: store if s is worker_settings else prev(s))
+        previous_goals = goals.shared_service_client
+        patch.setattr(goals, "shared_service_client",
+                      lambda s, *a: store if s is worker_settings else previous_goals(s, *a))
+        worker_settings = settings.model_copy(update={
+            "domain_event_relay_enabled": True, "domain_event_relay_interval_seconds": 1})
+        patch.setattr(relay, "get_settings", lambda: worker_settings)
+        patch.setattr("app.config.get_settings", lambda: worker_settings)
+        patch.setattr(relay, "domain_event_outbox_stats", lambda _: {})
+        patch.setattr(relay, "prune_domain_events", lambda *a, **kw: 0)
+        patch.setattr(relay.lifecycle_runtime, "probe_lifecycle_database", lambda _: {"ok": True})
+
+        def state():
+            return fresh.execute("SELECT status, attempts, delivered_handlers, last_error "
+                                 "FROM domain_event_outbox WHERE event_type=%s", (admission.ADMISSION,)).fetchone()
+
+        async def wait_for(predicate):
+            async with asyncio.timeout(35):
+                while not predicate():
+                    await asyncio.sleep(0.05)
+
+        # The signer was eligible on receipt but cannot act after revocation.
+        fresh.execute("UPDATE organization_members SET role='viewer' WHERE user_id=%s", (REQUESTER,))
+        task = relay.start_domain_event_relay_scheduler()
+        assert task is not None
+        try:
+            await wait_for(lambda: state()[:2] == ("pending", 1))
+            assert not reached.is_set()
+            assert state()[2] == [] and state()[3].endswith("SLA Rescue admission not confirmed")
+            assert fresh.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+            fresh.execute("UPDATE organization_members SET role='admin' WHERE user_id=%s", (REQUESTER,))
+            # Advance only the retry deadline, leaving delivery and leases to SQL.
+            fresh.execute("UPDATE domain_event_outbox SET available_at=now() WHERE event_type=%s",
+                          (admission.ADMISSION,))
+            await wait_for(reached.is_set)
+            assert state()[:2] == ("processing", 2)
+            assert send_again().status_code == 409
+            assert fresh.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+            proceed.set()
+            await wait_for(lambda: state()[0] != "processing")
+            assert state()[:3] == ("delivered", 2, [admission.CONSUMER]), state()
+        finally:
+            proceed.set()
+            await relay.stop_domain_event_relay_scheduler(task)
+
+
+@pytest.mark.parametrize("interrupt,triggered,restart",
+                         [(False, False, False), (True, False, False), (True, True, False), (True, True, True)],
+                         ids=["normal", "lost_ack", "signed_trigger", "admission_restart"])
+def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
     with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
             (MIGRATIONS / filename).read_text() for filename in (
                 "20261116160849_atomic_workflow_run_parameters.sql",
                 "20261116161807_atomic_outcome_and_monotonic_receipts.sql",
                 "20261206202000_bind_workflow_run_environment_at_insert.sql",
+                "20261012024141_domain_event_outbox.sql",
+                "20261013020000_domain_event_claim_handled_types.sql",
             ))) as pg, psycopg.connect(
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
         client = InstalledClient(db, pg)
@@ -522,8 +623,21 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered):
             assert send(key).status_code == 503
             db.execute("ALTER TABLE unavailable_receipts RENAME TO webhook_event_receipts")
             assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
-            response = send(key)
-            assert response.status_code == 200 and response.json()["status"] == "pending_approval", response.text
+            if restart:
+                interrupt_admission(pg, client, lambda: send(key))
+                assert db.execute("SELECT count(*) FROM webhook_event_receipts").fetchone() == (1,)
+                assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+                assert db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (0,)
+                (pending_event,) = db.execute("SELECT payload FROM domain_event_outbox WHERE status='pending'").fetchall()
+                assert set(pending_event[0]) == {"event", "actor", "claim_digest", "config_digest", "play_run_id"}
+                assert key not in json.dumps(pending_event)
+                assert send(key, ticket_id="43").status_code == 409
+                with monkeypatch.context() as patch:
+                    asyncio.run(recover_admission(patch, pg, settings, lambda: send(key)))
+                assert db.execute("SELECT id::text FROM play_runs").fetchall() == [(pending_event[0]["play_run_id"],)]
+            else:
+                response = send(key)
+                assert response.status_code == 200 and response.json()["status"] == "pending_approval", response.text
             duplicate = send(key)
             assert duplicate.status_code == 200 and duplicate.json()["status"] == "duplicate", duplicate.text
             assert send(key, ticket_id="43").status_code == 409
@@ -541,7 +655,9 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered):
         ).fetchall()
         assert (installed, state) == (version, "pending_approval")
         if triggered:
-            assert response.json()["run_id"] == run_id == duplicate.json()["run_id"]
+            assert run_id == duplicate.json()["run_id"]
+            if not restart:
+                assert response.json()["run_id"] == run_id
         assert params["_core_objective_environment"] == ENV_ID and params["play"]["objective_id"] == objective["id"]
         bound_config = snapshot["steps"][0]["config"]
         assert bound_config["connector_id"] == CONNECTOR and bound_config["param_sources"]["ticket_id"] == "42"

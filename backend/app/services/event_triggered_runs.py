@@ -40,7 +40,8 @@ DUPLICATE = "duplicate"
 UNAVAILABLE = "unavailable"
 
 
-def claim_webhook_event(client: Any, *, org_id: str, provider: str, event_id: str) -> str:
+def claim_webhook_event(client: Any, *, org_id: str, provider: str, event_id: str,
+                        received_at: str | None = None) -> str:
     """Record a provider event once.
 
     Insert-on-conflict-do-nothing on (org_id, provider, event_id). Returns CLAIMED
@@ -53,7 +54,8 @@ def claim_webhook_event(client: Any, *, org_id: str, provider: str, event_id: st
         resp = (
             client.table(WEBHOOK_EVENT_RECEIPTS_TABLE)
             .upsert(
-                {"org_id": org_id, "provider": provider, "event_id": event_id},
+                {"org_id": org_id, "provider": provider, "event_id": event_id,
+                 **({"received_at": received_at} if received_at is not None else {})},
                 on_conflict="org_id,provider,event_id",
                 ignore_duplicates=True,
             )

@@ -109,8 +109,10 @@ def start_domain_event_relay_scheduler() -> asyncio.Task | None:
     from app.services.elected_chat_delivery import register_elected_chat_delivery
     from app.services.outcome_learning_handler import register_outcome_learning_handlers
     from app.services.source_lifecycle import register_source_lifecycle_handlers
+    from app.services.objective_ticket_trigger import register_ticket_admission_handler
 
     register_source_lifecycle_handlers()
+    register_ticket_admission_handler()
     register_customer_observation_handlers()
     register_elected_chat_delivery()
     # No-op unless OUTCOME_LEARNING_HANDLER_ENABLED is true.
