@@ -399,6 +399,69 @@ class LogSummaryTests(unittest.TestCase):
         self.assertEqual([r['repetition'] for r in rows], ['repetition-1', 'repetition-2'])
 
 
+class NativeLogSummaryTests(unittest.TestCase):
+    # Core review 2026-12-19: the native arm failed 3 of 3 in three paid runs
+    # and the job log showed only PASS/FAIL. Codes and counts only.
+    def test_native_trials_print_codes_and_counts_never_ids(self):
+        trial = {
+            'engine': 'livekit', 'scenario': 'approve', 'status': 'FAIL',
+            'error_type': 'AssertionError', 'check': 'approval_replay_no_duplicate',
+            'conversation_id': 'conv-secret', 'staged_pending_type': 'create_assignment',
+            'staged_pending_status': 'awaiting_confirm', 'staged_without_write': True,
+            'new_job_ids': ['job-secret-1'], 'approved_pending_status': 'executed',
+            'approved_effects': 1, 'independent_write_audit_ids': ['audit-secret'],
+        }
+        row = voice_log_summary.summarize_native_trial(trial)
+        self.assertEqual(row['check'], 'approval_replay_no_duplicate')
+        self.assertEqual(row['staged_pending_status'], 'awaiting_confirm')
+        self.assertEqual(row['new_job_count'], 1)
+        self.assertEqual(row['write_audit_count'], 1)
+        self.assertEqual(row['approved_effects'], 1)
+        self.assertIsNone(row['duplicate_effects'])
+        for private in ('conv-secret', 'job-secret-1', 'audit-secret'):
+            self.assertNotIn(private, repr(row))
+
+    def test_free_text_in_a_code_field_is_dropped(self):
+        row = voice_log_summary.summarize_native_trial(
+            {'error_type': 'Assertion failed: private words', 'staged_pending_type': 'has spaces'})
+        self.assertIsNone(row['error_type'])
+        self.assertIsNone(row['staged_pending_type'])
+
+    def test_startup_failure_keeps_class_status_and_frames_only(self):
+        row = voice_log_summary.summarize_startup_failure({
+            'status': 'FAIL', 'error_type': 'HTTPStatusError', 'http_status': 403,
+            'frames': [{'file': 'voice_native_assignment_live.py', 'line': 99, 'function': 'speak'},
+                       {'file': '/home/runner/private path/x.py', 'line': 'n', 'function': 'not code!'}],
+        })
+        self.assertEqual(row['error_type'], 'HTTPStatusError')
+        self.assertEqual(row['http_status'], 403)
+        self.assertEqual(row['frames'][0], {'file': 'voice_native_assignment_live.py', 'line': 99, 'function': 'speak'})
+        self.assertEqual(row['frames'][1], {'file': None, 'line': None, 'function': None})
+
+    def test_native_summary_reads_each_repetition_and_startup_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            one = Path(tmp) / 'repetition-1' / 'native'
+            one.mkdir(parents=True)
+            (one / 'manifest.json').write_text('{"trials": [{"engine": "pipecat", "scenario": "cancel", "status": "PASS", "check": "done"}]}')
+            two = Path(tmp) / 'repetition-2' / 'native'
+            two.mkdir(parents=True)
+            (two / 'startup-failure.json').write_text('{"status": "FAIL", "error_type": "KeyError", "frames": []}')
+            rows = voice_log_summary.summarize_native(Path(tmp))
+        self.assertEqual([(label, r['repetition']) for label, r in rows],
+                         [('NATIVE_TRIAL_SUMMARY', 'repetition-1'), ('NATIVE_STARTUP_FAILURE', 'repetition-2')])
+        self.assertEqual(rows[0][1]['check'], 'done')
+        self.assertEqual(rows[1][1]['error_type'], 'KeyError')
+
+    def test_the_native_script_records_a_check_code_before_every_assertion(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts/voice_native_assignment_live.py').read_text()
+        body = source[source.index("row['check'] = 'stage_turn'"):source.index("row['check'] = 'done'")]
+        checks = [line.split("'")[3] for line in body.splitlines() if "row['check'] = '" in line]
+        self.assertEqual(len(checks), len(set(checks)))
+        for code in checks:
+            self.assertRegex(code, r'^[a-z][a-z_]{0,63}$')
+        self.assertEqual(body.count('raise AssertionError'), 7)
+
+
 class IndependentAuditQueryTests(unittest.TestCase):
     def test_audit_read_is_filtered_by_conversation_in_the_query(self):
         calls = []

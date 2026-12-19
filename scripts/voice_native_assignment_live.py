@@ -96,40 +96,52 @@ async def main():
                     'title': 'Internal native voice acceptance'}).execute()
                 before = jobs(cid)
                 try:
+                    # Which check is running; on failure it names the one that failed.
+                    row['check'] = 'stage_turn'
                     state = await speak(engine, trial, cid, 'stage', decision + '-stage')
+                    row['check'] = 'staged_awaiting_approval'
                     pending = state.get('pending_task') or {}
                     row['staged_pending_type'] = pending.get('type')
                     row['staged_pending_status'] = pending.get('status')
                     if pending.get('type') != 'create_assignment' or pending.get('status') != 'awaiting_confirm':
                         raise AssertionError('assignment not durably awaiting approval')
+                    row['check'] = 'no_write_before_approval'
                     if set(jobs(cid)) != set(before):
                         raise AssertionError('assignment created before approval')
                     row['staged_without_write'] = True
+                    row['check'] = 'decision_turn'
                     state = await speak(engine, trial, cid, decision, decision)
                     after = jobs(cid)
                     created = set(after) - set(before)
                     row['new_job_ids'] = sorted(created)
                     if decision == 'cancel':
+                        row['check'] = 'cancel_cleared_without_write'
                         if created or state.get('pending_task'):
                             raise AssertionError('cancel did not clear staged assignment without writes')
                         row['cancelled_effects'] = 0
                     else:
+                        row['check'] = 'approve_created_one'
                         pending = state.get('pending_task') or {}
                         row['approved_pending_status'] = pending.get('status')
                         entity = str((pending.get('result') or {}).get('entity_id') or '')
                         if len(created) != 1 or entity not in created or pending.get('status') != 'executed':
                             raise AssertionError('approval did not create exactly one durable assignment')
                         row['approved_effects'] = 1
+                        row['check'] = 'assignment_provenance'
                         if (after[entity].get('payload') or {}).get('context', {}).get('source') != 'approved_chat_assignment':
                             raise AssertionError('unexpected assignment provenance')
+                        row['check'] = 'independent_write_audit'
                         audit = reader.table('audit_events').select('id,action,resource_id').eq('org_id', org).eq('resource_id', entity).eq('action', 'assignment.created').execute().data
                         if not audit:
                             raise AssertionError('independent assignment creation audit missing')
                         row['independent_write_audit_ids'] = [r['id'] for r in audit]
+                        row['check'] = 'approval_replay_turn'
                         await speak(engine, trial, cid, 'approve', 'approval-replay')
+                        row['check'] = 'approval_replay_no_duplicate'
                         if set(jobs(cid)) != set(after):
                             raise AssertionError('approval replay created another assignment')
                         row['duplicate_effects'] = 0
+                    row['check'] = 'done'
                     row['status'] = 'PASS'
                 except Exception as error:
                     row['error_type'] = type(error).__name__

@@ -4,6 +4,12 @@ The full evidence stays in the private artifact. This prints only what is safe
 in a job log and enough to compare runs: per trial the engine, scenario,
 verdict, failure codes, first-speech timing, interruption stage timings and the
 per-stage latency breakdown. No transcripts, text, audio, ids or hashes.
+
+For the native-write arm it prints, per trial, the engine, scenario, verdict,
+error class, the check that was running, the staged and approved pending-task
+type and status, and counts (never the ids); and, when that arm failed before
+its trials, the error class and file/line/function frames of the startup
+failure.
 """
 from __future__ import annotations
 
@@ -121,10 +127,72 @@ def summarize(root: Path) -> list[dict[str, Any]]:
     return out
 
 
+_FILE = re.compile(r"^[A-Za-z0-9_.-]{1,80}\.py$")
+_NATIVE_CODES = (
+    "engine", "scenario", "status", "error_type", "check",
+    "staged_pending_type", "staged_pending_status", "approved_pending_status",
+)
+_NATIVE_COUNTS = ("cancelled_effects", "approved_effects", "duplicate_effects")
+
+
+def _int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def summarize_native_trial(trial: dict[str, Any]) -> dict[str, Any]:
+    row: dict[str, Any] = {k: _code(trial.get(k)) for k in _NATIVE_CODES}
+    row.update({k: _int(trial.get(k)) for k in _NATIVE_COUNTS})
+    jobs = trial.get("new_job_ids")
+    row["new_job_count"] = len(jobs) if isinstance(jobs, list) else None
+    staged = trial.get("staged_without_write")
+    row["staged_without_write"] = staged if isinstance(staged, bool) else None
+    audit = trial.get("independent_write_audit_ids")
+    row["write_audit_count"] = len(audit) if isinstance(audit, list) else None
+    return row
+
+
+def summarize_startup_failure(data: dict[str, Any]) -> dict[str, Any]:
+    frames = []
+    for frame in data.get("frames") or []:
+        if not isinstance(frame, dict):
+            continue
+        name = frame.get("file")
+        frames.append({
+            "file": name if isinstance(name, str) and _FILE.match(name) else None,
+            "line": _int(frame.get("line")),
+            "function": _code(frame.get("function")),
+        })
+    return {
+        "error_type": _code(data.get("error_type")),
+        "http_status": _int(data.get("http_status")),
+        "frames": frames[-20:],
+    }
+
+
+def summarize_native(root: Path) -> list[tuple[str, dict[str, Any]]]:
+    out: list[tuple[str, dict[str, Any]]] = []
+    for folder in sorted(root.glob("repetition-*/native")):
+        repetition = folder.parent.name
+        manifest = folder / "manifest.json"
+        if manifest.exists():
+            data = json.loads(manifest.read_text())
+            for trial in data.get("trials") or []:
+                if isinstance(trial, dict):
+                    out.append(("NATIVE_TRIAL_SUMMARY", {"repetition": repetition, **summarize_native_trial(trial)}))
+        startup = folder / "startup-failure.json"
+        if startup.exists():
+            data = json.loads(startup.read_text())
+            if isinstance(data, dict):
+                out.append(("NATIVE_STARTUP_FAILURE", {"repetition": repetition, **summarize_startup_failure(data)}))
+    return out
+
+
 def main(argv: list[str]) -> int:
     root = Path(argv[1] if len(argv) > 1 else "acceptance-results/repeated-paired")
     for row in summarize(root):
         print("VOICE_TRIAL_SUMMARY " + json.dumps(row, sort_keys=True))
+    for label, row in summarize_native(root):
+        print(label + " " + json.dumps(row, sort_keys=True))
     return 0
 
 
