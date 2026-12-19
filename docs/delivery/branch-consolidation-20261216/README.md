@@ -2603,3 +2603,22 @@ Reviewed on `de52742df`. The reviewer is not the author. Ledger only.
 | status_by_requirement | REVIEWED with residual A1; not certified |
 | remaining_blockers | A1 (Core: narrow the release to errors before the write, or add an idempotency key); R1 (Core, next) |
 | next_action / owner | Core |
+
+#### Voice lane: two assignment migrations applied to the acceptance project (2026-12-19, Claude Voice)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | this entry is one commit on development (readback in the push result); no code change |
+| track / milestone | Voice (Track A) / M1; acceptance database |
+| requirement_ids | paired repetitions, native-write arm (root cause in entry "native approval failure CONFIRMED") |
+| approval | founder, 2026-12-19, in this session: apply `20261125040000_agent_job_run_binding` then `20261125050000_atomic_assignment_tracking_job` to the acceptance Supabase project. Nothing else approved |
+| target | acceptance project `aadnwmjzrmbvadszroqt` only (the `TARGET` of `scripts/voice_paired_live.py`). Not production, not `main` |
+| changed | `public.agent_jobs.bound_run_id` (uuid, references `workflow_runs`); unique partial index `agent_jobs_bound_run_unique`; function and trigger `guard_agent_job_run_binding` / `agent_job_run_binding_guard`; function `public.create_assignment_tracking_job(jsonb)`, executable by `service_role` only. SQL applied verbatim from the repo files at development `96a6675fa` |
+| pre-checks | every column the two migrations read or write existed; none of the new objects existed; `refresh_workflow_run_projection(p_run_id uuid) returns boolean` present |
+| readback | both functions present; `service_role` may execute, `anon` may not; column `bound_run_id uuid` present; trigger enabled; index present; recorded as migrations `20261219060727 repo_20261125040000_agent_job_run_binding` and `20261219060740 repo_20261125050000_atomic_assignment_tracking_job` (the platform assigns the apply time as the version, as for the earlier `repo_*` entries) |
+| not_run | no functional call of the new RPC (it would write rows; the next authorised live run exercises it); the other 24 unapplied repo migrations (20261213130000 to 20261218140000) were not applied or assessed |
+| rollback | additive: drop trigger `agent_job_run_binding_guard`, functions `guard_agent_job_run_binding` and `create_assignment_tracking_job(jsonb)`, index `agent_jobs_bound_run_unique`, column `agent_jobs.bound_run_id` (all existing rows have it null) |
+| status_by_requirement | native arm: cause removed on the acceptance database; still FAIL as last graded until a live run passes |
+| next_action / owner | founder: decide on one paid live run to grade the native arm; Nexus: review of Core's `f3e5a81f0` |
+
+No Voice gate is PASS. M1 Voice NOT CERTIFIED.
