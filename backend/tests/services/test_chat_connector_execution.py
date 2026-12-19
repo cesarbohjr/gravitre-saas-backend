@@ -1201,13 +1201,25 @@ async def test_owner_claims_an_unstamped_pending_write_and_the_claim_records_the
 
 
 @pytest.mark.asyncio
-async def test_staged_write_reply_names_the_stored_proposal(connector_service):
+@pytest.mark.parametrize("replaced", [False, True], ids=["current", "replaced"])
+async def test_staged_write_reply_names_the_stored_proposal(connector_service, replaced):
     """C04 a1: the turn's pending_task carries the stored proposal's id and expiry,
     so the client can name exactly that proposal when it approves it."""
     store: dict = {"clarified_params": {}, "pending_task": None, "completed_steps": []}
 
+    staged = None
+
     async def update(_conversation_id, _org_id, patch_, **_kwargs):
+        nonlocal staged
         store.update(patch_)
+        if "pending_task" in patch_:
+            staged = patch_["pending_task"]
+            if replaced:
+                # Turn B commits after A is stored and before A rereads conversation state.
+                store["pending_task"] = {
+                    **staged, "id": "proposal-b",
+                    "params": {**staged["params"], "label": "A different Slack message"},
+                }
 
     async def read(_conversation_id, _org_id, **_kwargs):
         return dict(store)
@@ -1232,17 +1244,28 @@ async def test_staged_write_reply_names_the_stored_proposal(connector_service):
             task_state={}, connected_integrations=["slack"], client=MagicMock(),
         )
 
-    stored = store["pending_task"]
-    assert stored["id"] and stored["expires_at"]
-    assert result["pending_task"]["id"] == stored["id"]
-    assert result["pending_task"]["expires_at"] == stored["expires_at"]
+    displayed = result["pending_task"]
+    assert displayed["id"] == staged["id"]
+    assert displayed["expires_at"] == staged["expires_at"]
+    assert displayed["params"] == staged["params"]
+    if replaced:
+        from fastapi import HTTPException
+        from app.routers import assistant
 
-
-def test_reply_identity_is_empty_when_the_stored_task_is_another_proposal():
-    from app.services.chat_connector_execution_service import _stored_proposal_identity
-
-    other = {"pending_task": {"type": "connector_action", "status": "executed", "id": "old"}}
-    assert _stored_proposal_identity(other, "awaiting_confirm") == {}
-    assert _stored_proposal_identity({"pending_task": {"type": "connector_orchestration",
-                                                       "status": "awaiting_confirm", "id": "x"}}, "awaiting_confirm") == {}
-    assert _stored_proposal_identity(None, "awaiting_confirm") == {}
+        replacement = dict(store["pending_task"])
+        assert replacement["id"] != displayed["id"]
+        assert result["task_state"]["pending_task"] == replacement
+        with patch.object(assistant, "get_supabase_client", return_value=MagicMock()), patch(
+            "app.services.conversation_state_service.get_conversation_state_service",
+            return_value=connector_service._state,
+        ), pytest.raises(HTTPException) as refused:
+            await assistant.execute_conversation_task(
+                conversation_id="conv-1",
+                body=assistant.ConversationExecuteRequest(confirm=True, pending_action_id=displayed["id"]),
+                current_user={"user_id": "user-1"}, org_id="org-1",
+                environment_name="development", settings=connector_service.settings,
+            )
+        assert refused.value.status_code == 409
+        assert refused.value.detail["reason"] == "pending_action_mismatch"
+        assert store["pending_task"] == replacement
+        assert replacement["status"] == "awaiting_confirm"

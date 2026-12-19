@@ -2044,8 +2044,8 @@ Content fields (`properties`, `note`) are unaffected. Every shipped Play already
 | requirement_ids | C04 b3, C04 b4 |
 | changed_paths | `backend/tests/services/test_replayed_finalize_publishes_once.py` (new, test only); this ledger; `docs/delivery/m1-gap-ledger.md` |
 | passed | New module: 2 passed. With `test_durable_outcome_delivery.py`, the notification modules and every `*outcome*` test module, `-n 8`: 478 passed. **PostgreSQL** `tests/db`: 648 passed, 30 skipped, 8 failed; these are the same 8 PostgREST cases as in the a6 entry. Covered there: `test_step_claim_restart_pg.py::test_settled_restart_readback_status_and_operations` asserts one ACTIONED row and one notification after redelivery. All local |
-| failed | none. Negative check: with no `delivery_id`, the activity test fails (the replay makes a second notification). This shows the test depends on the stable id. It is not failing-first evidence, because the code was already correct |
-| not_run | the 8 PostgREST cases (environment); hosted CI; full backend suite; live provider |
+| failed | Eight local PostgREST-dependent cases failed in the database run, as recorded under a6. Negative check: with no `delivery_id`, the activity test fails (the replay makes a second notification). This shows the test depends on the stable id. It is not failing-first evidence, because the code was already correct |
+| not_run | hosted CI; full backend suite; live provider |
 | status_by_requirement | C04 b3 and b4: IMPLEMENTED and INTEGRATED by `e47ef19be` (PR #611 recovery); TESTED; not REVIEWED |
 | remaining_blockers | C04: a3, a4, a7, c1, c2 owner rulings; a6 and b3/b4 review; the a1 id becomes required after the web client is deployed |
 | next_action / owner | independent review of this finding (Nexus or Integration) |

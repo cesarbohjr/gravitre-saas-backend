@@ -258,23 +258,6 @@ READ_ACTION_HINTS = frozenset(
 )
 
 
-def _stored_proposal_identity(task_state: Any, pending_status: str) -> dict[str, str]:
-    """``id`` and ``expires_at`` of the stored connector proposal, for the turn's reply.
-
-    Empty unless the stored pending task is this connector proposal (same type and
-    status), so a reply never names a proposal other than the one just staged.
-    """
-    stored = task_state.get("pending_task") if isinstance(task_state, dict) else None
-    if not isinstance(stored, dict) or stored.get("type") != "connector_action" or stored.get("status") != pending_status:
-        return {}
-    out: dict[str, str] = {}
-    for key in ("id", "expires_at"):
-        value = str(stored.get(key) or "").strip()
-        if value:
-            out[key] = value
-    return out
-
-
 def _conversation_owner(client: Any, org_id: str, conversation_id: str | None) -> str | None:
     """The member who owns ``conversation_id`` in ``org_id``, or None when it cannot be read."""
     if not conversation_id or not org_id:
@@ -1822,23 +1805,24 @@ class ChatConnectorExecutionService:
             )
             if approval_id:
                 pending_params = {**pending_params, "approval_id": approval_id}
+        proposal = stamp_pending_write_binding(
+            {
+                "type": "connector_action",
+                "status": pending_status,
+                "actor_id": user_id,
+                "params": pending_params,
+            },
+            org_id=org_id,
+            actor_id=user_id,
+            conversation_id=conversation_id,
+            invoke_action=plan.invoke_action,
+        )
         await self._state.update_task_state(
             conversation_id,
             org_id,
             {
                 "clarified_params": pending_params,
-                "pending_task": stamp_pending_write_binding(
-                    {
-                        "type": "connector_action",
-                        "status": pending_status,
-                        "actor_id": user_id,
-                        "params": pending_params,
-                    },
-                    org_id=org_id,
-                    actor_id=user_id,
-                    conversation_id=conversation_id,
-                    invoke_action=plan.invoke_action,
-                ),
+                "pending_task": proposal,
                 "recent_user_messages": [message],
                 **self._session_updates_for_pending(task_state, plan),
             },
@@ -1892,7 +1876,8 @@ class ChatConnectorExecutionService:
                 "status": pending_status,
                 "params": pending_params,
                 # C04 a1: the client names this proposal when it approves it.
-                **_stored_proposal_identity(refreshed, pending_status),
+                "id": proposal["id"],
+                "expires_at": proposal["expires_at"],
             },
             "approval_id": approval_id,
         }

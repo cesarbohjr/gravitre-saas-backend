@@ -1,0 +1,54 @@
+name: C04 isolated proposal identity
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/c04-proposal-identity.yml'
+      - 'backend/app/services/chat_connector_execution_service.py'
+      - 'backend/app/services/spoken_write_approval.py'
+      - 'backend/app/routers/assistant.py'
+      - 'backend/tests/services/test_chat_connector_execution.py'
+permissions:
+  contents: read
+jobs:
+  proposal-identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Pin checkout and install test dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p "$RUNNER_TEMP/c04"
+          git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/c04/revision.txt"
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --no-cache-dir -q -r requirements-dev.txt
+      - name: Exercise proposal staging and approval refusal offline
+        run: |
+          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$RUNNER_TEMP" PATH="$RUNNER_TEMP/venv/bin:/usr/bin:/bin" \
+            PYTHONPATH=. APP_ENV=dev python -m pytest -v \
+            tests/services/test_chat_connector_execution.py::test_staged_write_reply_names_the_stored_proposal \
+            --junitxml="$RUNNER_TEMP/c04/router.xml"
+          python - "$RUNNER_TEMP/c04/router.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases = list(ElementTree.parse(sys.argv[1]).iter("testcase"))
+          expected = {"current", "replaced"}
+          names = {f"test_staged_write_reply_names_the_stored_proposal[{case}]" for case in expected}
+          assert len(cases) == len(names) and {case.get("name") for case in cases} == names
+          assert all(case.find(tag) is None for case in cases for tag in ("skipped", "failure", "error"))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: c04-proposal-identity-${{ github.sha }}
+          path: ${{ runner.temp }}/c04/
+          if-no-files-found: error
