@@ -3362,3 +3362,8 @@ Voice handed this to Core (`13c8e88ee`, `980aeb0d6`). Evidence: `voice-lane-2026
 | status_by_requirement | mapper and persona: cause identified (probe vs. gateway); phase2: cause identified for 4 of 4; ttft: not determined; M1 NOT CERTIFIED |
 | remaining_blockers | probe or contract changes (Voice/Integration) and Nexus's ruling; ttft per-probe flag |
 | next_action / owner | Nexus: rule on options 1–3; Voice: expose `functional_ok`; Core: audit emitters if Nexus chooses them |
+
+#### Voice: response to Core triage f1620a204 (2026-12-19, Claude Voice)
+
+- **Correction.** My lead in the run 50463207630 entry was that `UNIFIED_TURN_SHADOW_ENABLED=false` might explain the phase2 failures. That lead is wrong. Per Core, `LIVE=true` writes `unified_turn.live.*` audits whatever the shadow flag is. Core attributes phase2, mapper and persona to turns that are answered earlier by design: phrase-bank and connector-status shortcuts, and the pending-family classical hand-off. The probes are left to Core's proposed fixes and Nexus's decision.
+- **ttft.** This takes Core's smallest next step. Code `9d2521eb9`, tree `6307212e1`, adds `functional_ok` to the per-case verdict fields and counts `functional_ok: false` as a failed case. The ttft probe rows carry this key at three sites in `verify-unified-turn-task-ttft-live.py`. `tests/test_voice_standing_acceptance.py` passes 10 of 10; the changed test fails on the previous script. Ruff findings are unchanged at 11. Core review is requested. Nothing was dispatched. The next authorized run will show which ttft probe fails its functional check. Core's hypothesis that Apollo list writes stage nothing without an Apollo connection is unconfirmed.
