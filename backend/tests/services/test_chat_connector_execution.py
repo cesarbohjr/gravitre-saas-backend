@@ -1173,6 +1173,25 @@ async def test_unstamped_pending_write_is_claimed_only_by_the_conversation_owner
 
 
 @pytest.mark.asyncio
+async def test_unreadable_conversation_owner_refuses_with_a_distinct_retryable_code(connector_service):
+    """A failed read of the conversation still refuses the claim, but does not tell
+    the owner they are unauthorized: it says the owner could not be checked."""
+    client = MagicMock()
+    query = client.table.return_value.select.return_value
+    query.eq.return_value = query
+    query.limit.return_value = query
+    query.execute.side_effect = RuntimeError("conversations read failed")
+    connector_service._state.compare_and_set_pending_status = AsyncMock(return_value=True)
+    gate = await connector_service._claim_write_before_invoke(
+        "conv-1", "org-1", _unstamped_state(), client=client,
+        plan=_write_plan(), actor_id="owner-1",
+    )
+    assert gate is not None and gate.error_code == "WRITE_CLAIM_OWNER_UNAVAILABLE"
+    assert "another person" not in gate.body
+    connector_service._state.compare_and_set_pending_status.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_owner_claims_an_unstamped_pending_write_and_the_claim_records_them(connector_service):
     class _State:
         def __init__(self):

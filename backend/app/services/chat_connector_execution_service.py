@@ -258,8 +258,16 @@ READ_ACTION_HINTS = frozenset(
 )
 
 
+class _OwnerUnavailable(Exception):
+    """The conversation could not be read, so its owner is unknown for now."""
+
+
 def _conversation_owner(client: Any, org_id: str, conversation_id: str | None) -> str | None:
-    """The member who owns ``conversation_id`` in ``org_id``, or None when it cannot be read."""
+    """The member who owns ``conversation_id`` in ``org_id``, or None when it has none.
+
+    Raises ``_OwnerUnavailable`` when the read itself fails, so the caller can
+    refuse without telling the owner they are not authorized.
+    """
     if not conversation_id or not org_id:
         return None
     try:
@@ -267,9 +275,9 @@ def _conversation_owner(client: Any, org_id: str, conversation_id: str | None) -
             client.table("conversations").select("user_id")
             .eq("id", conversation_id).eq("org_id", org_id).limit(1).execute()
         ).data
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("conversation_owner_unavailable conversation_id=%s error=%s", conversation_id, exc)
-        return None
+        raise _OwnerUnavailable from exc
     if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
         return None
     return str(rows[0].get("user_id") or "").strip() or None
@@ -2961,7 +2969,22 @@ class ChatConnectorExecutionService:
             # C04 a2: a pending write that carries no actor belongs to the person
             # whose conversation it is. Bind it to them before the claim, so the
             # claim refuses anyone else, and refuse when the owner is unknown.
-            owner = _conversation_owner(client, org_id, conversation_id)
+            try:
+                owner = _conversation_owner(client, org_id, conversation_id)
+            except _OwnerUnavailable:
+                # Still refused (fails closed), but the member is not told they are
+                # unauthorized because a read failed; they can try again.
+                return ExecutionResult(
+                    success=False,
+                    entity_type="connector",
+                    entity_id="",
+                    result_url=f"/ai?c={conversation_id}" if conversation_id else "/ai",
+                    title=plan.label,
+                    body="I couldn't confirm who can approve this action right now. Please try again.",
+                    integration=plan.integration,
+                    task_label=plan.label,
+                    error_code="WRITE_CLAIM_OWNER_UNAVAILABLE",
+                )
             pending = {**pending, "actor_id": owner} if owner else pending
         else:
             owner = None
