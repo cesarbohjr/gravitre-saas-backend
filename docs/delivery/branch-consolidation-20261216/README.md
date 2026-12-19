@@ -2112,3 +2112,50 @@ Run 50401490162 stays FAIL as graded and is not regraded. No Voice gate is PASS.
 **Basis and cost.** In run 50439488845 Flux's start of turn came 131–441 ms after the hold began. The failed trial released at 375 ms and resumed speech 46 ms later. Cost: a sound Flux never reports (a cough) now pauses the reply for at least 0.7 s instead of about 0.45 s. The 0.7 s value was chosen after seeing that run; only a fresh run can grade it.
 
 No Voice gate is PASS. M1 Voice NOT CERTIFIED.
+
+#### Core lane: C08/C10 — D05 and D10 equivalence mapped case by case; one gap fixed (2026-12-19, Claude Core)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | code commit `b6564498d` on parent `dd1b5c97b`; this entry is the next commit (readback in the push result) |
+| track / milestone | Core / M1 |
+| requirement_ids | C08/C10; Nexus D05 (`60842c132`), D10 (`0fb667885`) equivalence |
+| changed_paths | `backend/app/services/objective_capability_composer.py` (`replan_due_objectives`); `backend/tests/workflows/test_replan_survives_progress_read_failure.py` (new); `backend/tests/services/test_objective_window_d05_equivalence.py` (new); this ledger; `docs/delivery/m1-gap-ledger.md` |
+| passed | New modules: 9 passed. `tests/workflows` plus every test module that imports the composer, the scheduler or `objective_progress`, `-n 8` (also every module importing `objective_target_window`): 1,231 passed on the final code commit. `tests/db` ran on the same application code before the last test-only pin was added **PostgreSQL** `tests/db`: 648 passed, 30 skipped, 8 failed; the failures are the same 8 PostgREST cases (listed by name in this run) as in the a6 entry. All local |
+| failed | none attributable. Failing first: on the parent, `test_aged_plan_is_replanned_when_the_progress_read_fails` fails, because the sweep logs `objective_replan_failed … metrics read failed` and skips the goal. Its two control cases pass on the parent and with the fix |
+| not_run | the 8 PostgREST cases (environment); the archive's own two test modules (their API does not exist on development, see the mapping); hosted CI; full backend suite |
+| status_by_requirement | C08/C10 equivalence: each archive case is now MATCHED (with the test that pins it), FIXED, or DIVERGENT with a named reason; IMPLEMENTED, TESTED, INTEGRATED; not REVIEWED. The four D05 divergences need an owner ruling |
+| remaining_blockers | owner ruling on the D05 divergences below; independent review (Nexus) |
+| next_action / owner | review of the mapping and the fix (Nexus); ruling on the divergences (owner) |
+
+**Method.** The port table recorded that the archive's own suites fail on development (D05 20 of 20, D10 11 of 12) because the composer API differs. I read each archived case, found the development behaviour it corresponds to, and ran it or found the development test that pins it. Development's dated design is stricter than the archive's: windows come only from a stated calendar horizon; pace comes only from receipted objective contributions (`scoped_target_pace`) for totals (count or sum) whose direction is increase; a missed window records a verdict instead of replanning.
+
+**D05 (`test_objective_dated_target.py`).**
+| Archived case | Development | Pinned by |
+|---|---|---|
+| "next month", "next quarter", "this quarter" (starts today), "next week" from a Sunday, "next year" | MATCHED, same dates | `test_m1_calendar_monetary_reconciliation.py` (month); new `test_objective_window_d05_equivalence.py` (all five) |
+| "Hit 50k by March 31", "Increase pipeline in Q1" | **DIVERGENT**: no window, so the objective is measured on the rolling path and the stated deadline is not carried | none; owner ruling |
+| "per week" as a recurring window advancing each week (also D10 `current_window`) | **DIVERGENT**: no window; rolling 7-day metric | none; owner ruling |
+| No stated time → rolling 30-day window marked `default` | DIVERGENT by design: `objective_target_window` refuses to invent an unstated window | — |
+| Agreed window kept, and passed back on replan | MATCHED: `target_window` on `build_objective_contract`; replan passes `existing_contract` | `test_m1_calendar_monetary_reconciliation.py::test_audience_edit_does_not_move_the_calendar` |
+| Contract carries the measurement method in a `target.measurement` block | MATCHED in substance: `verificationRecipe` and `sourceSystem` sit on the contract itself; "How it counts" is in the summary | new `test_objective_window_d05_equivalence.py` (not pinned before) |
+| Pace behind / on pace / met / missed / not started; unknown with no number | MATCHED for totals whose direction is increase | `test_objective_verified_pace.py`, `test_m1_dated_receipt_pace.py`, `tests/workflows/test_dated_objective_*` |
+| Pace for an average whose direction is decrease (resolution time), compared without proration | DIVERGENT by design: unsupported, so progress is unknown, not estimated | — |
+| Only results inside the window count | MATCHED, stricter: business-effective date of a receipted contribution | `test_m1_dated_receipt_pace.py` |
+| Summary states when | MATCHED: "from <start> through <end> (UTC)" | new `test_objective_window_d05_equivalence.py` (not pinned before) |
+
+**D10 (`test_objective_replan_from_results.py`).**
+| Archived case | Development | Pinned by |
+|---|---|---|
+| Behind → new revision that records measured vs expected vs target | MATCHED: `below_target` replan with `verifiedProgress.datedOutcome` and signal `dated:behind:<evidence fingerprint>` | `test_dated_objective_scheduler.py::test_open_window_shortfall_saves_once_then_replay_does_not_replan` |
+| Missed → new revision | DIVERGENT by design: a closed window records an `inconclusive` verdict, never another plan | `test_closed_shortfall_records_inconclusive_verdict_not_replan` |
+| Same off-pace state adds no revision on each sweep | MATCHED, keyed differently: the dedupe key is the evidence fingerprint, not the trigger name, so new evidence while still behind can add one revision | same scheduler test (replay is a no-op) |
+| On pace, met, not started, unknown keep the plan | MATCHED | `test_objective_scheduled_replan_reconciliation.py::test_unknown_or_nonshortfall_never_creates_fresh_revision` |
+| A progress failure never blocks a replan | **FIXED here** (below) | new `test_replan_survives_progress_read_failure.py` |
+| Sweep replans a fresh plan that fell behind; leaves an already recorded or on-pace state | MATCHED | `test_dated_objective_scheduler.py`, `test_objective_scheduled_replan_reconciliation.py` |
+
+**The fix.** `replan_due_objectives` already treats unavailable progress (`None`) as unknown: no shortfall, no verdict, and a closed window is never restarted (`test_closed_target_does_not_restart_when_progress_temporarily_unavailable`). But a progress read that *raised* went to the per-goal `except`, which skipped the objective, so an aged or provider-blocked plan was not replanned during a metrics outage. The fix catches the raised read, logs `objective_replan_progress_unavailable`, and continues with `progress = None`. The new tests check three things: an aged open-window plan is replanned with reason `scheduled`, no verified progress, no shortfall signal and no verdict; a closed window is still not restarted; a fresh plan is left alone. Nothing else in the sweep changed.
+
+**For the owner (not decided here).** "By <date>" and "in Q<n>" are stated deadlines that development does not resolve, so such an objective silently loses its date. Adding them would widen `explicit_calendar_window`, and with it which objectives get dated pace, research and verdicts. Recurring "per week" windows are a further, larger design. Core has not changed either.
+
+C08/C10 stays PARTIAL. M1 NOT CERTIFIED.
