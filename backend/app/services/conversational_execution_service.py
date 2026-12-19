@@ -1175,13 +1175,18 @@ class ConversationalExecutionService:
 
         Released only when nothing can have happened: the call that creates or
         starts the entity never began, or the agent insert (one row) got a
-        definite database answer. Workflow creation, workflow runs and agent
+        coded database answer that proves rollback. Workflow creation, workflow runs and agent
         tasks make several writes or have side effects once started, so they stay
         uncertain and keep the claim until the lease expires.
         """
         noun, url, not_started, uncertain = _RAISED_TASK_COPY.get(task_type, _RAISED_TASK_COPY["default"])
+        from postgrest.exceptions import APIError
+
+        # Once the agent insert started, only a coded database answer proves it did
+        # not happen: a local ValueError can be a truncated success response.
         released = main_call == "not_started" or (
-            task_type == "create_agent" and main_call == "started" and _outcome_known(error)
+            task_type == "create_agent" and main_call == "started"
+            and isinstance(error, APIError) and _outcome_known(error)
         )
         if not released:
             return ExecutionResult(

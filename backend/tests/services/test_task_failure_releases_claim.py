@@ -7,6 +7,7 @@ have side effects, so any failure once they start stays uncertain and holds the
 claim. Replies never contain the exception text.
 """
 
+import json
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -177,4 +178,18 @@ async def test_coded_connection_loss_on_the_agent_insert_holds_the_claim(code):
     result, _, finalize = await _run(
         svc, "create_agent", main=APIError({"message": SECRET, "code": code})
     )
+    _assert_held(svc, result, finalize)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [json.JSONDecodeError("truncated", "{", 1), ValueError(SECRET)],
+    ids=["truncated_success", "value_error"],
+)
+async def test_local_errors_after_the_agent_insert_starts_hold_the_claim(error):
+    # A truncated success response can follow a commit (Nexus R1-a): only a coded
+    # database answer proves the insert did not happen.
+    svc = _service("create_agent")
+    result, _, finalize = await _run(svc, "create_agent", main=error)
     _assert_held(svc, result, finalize)
