@@ -3549,3 +3549,7 @@ M1 remains NOT CERTIFIED.
 #### Standing persona scorer — isolated qualification
 
 [Run 50477671750](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50477671750), `a5d8b22dedd2943e3c5014bef6c813a4160f0b2d`, tree `efc41b23da91e78796e0698cdd9820bd5fbf3c8c`: 805 passed, zero skips, 13 warnings. All ten original prompts repeat three times in order. Synthetic replay individually rejected a text violation at every position, rejected a truncated sequence, accepted 15/18 unified audit successes and rejected 14/18. Twelve expected shortcut turns have a separate text count and null outcome; prompt classification alone does not establish actual routing. Provider-generated persona quality and the full standing run remain unqualified. Prior signed HTTP and mapper evidence retains its original build scope.
+
+#### Phase 2 pending-status evidence
+
+[Isolated run 50483135347](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50483135347) on `3f71d7b924731207e0a9ea1cc98b48c4c92d5ac4`, tree `335daf9c3934daa6579ba46dc9bdd7618bbab323`: 806 passed, zero skips, 13 warnings. The pending-status probe selects the scoped write-status action and compares its readback with the seeded type, status and invoke action. Provider-free coverage joins the real resolver evidence to the scorer, refusing each mismatched field, an unrelated action and an absent row. This is scorer qualification; persisted signed HTTP readback for this fourth case, connector-status probe qualification, live standing results and physical latency remain open.
