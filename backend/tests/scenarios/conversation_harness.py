@@ -855,8 +855,15 @@ class ScenarioHarness:
         import sys
 
         import supabase
+        from fastapi.routing import iter_route_contexts
 
-        import app.main  # noqa: F401 - import the app graph so every binding exists
+        import app.main  # import the app graph so every binding exists
+
+        # FastAPI builds included routes, and evaluates their dependency
+        # annotations, on first use. Build them now, before get_settings is
+        # patched below, so no route keeps the fake beyond this harness.
+        for _route in iter_route_contexts(app.main.app.router.routes):
+            pass
         from app.core.db import clear_shared_service_clients
 
         clear_shared_service_clients()
