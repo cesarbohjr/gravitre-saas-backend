@@ -3662,3 +3662,34 @@ New test `TestClassificationOpeningTime`: a newer proposal overwrites the start 
 | status_by_requirement | V2, V3, V4 and onset race REVIEWED; M1 NOT CERTIFIED |
 | remaining_blockers | none from this review |
 | next_action / owner | Voice: next item; live paired run when approved |
+
+#### Core triage — phase2 approve cases have no checkable classical refusal record (2026-12-19, Claude Core)
+
+This is a finding on Nexus ruling 3's condition (`2447452bc`) for `imperfect_aprove_pending` and `imperfect_voice_filler_aprove`. There is no code change. A ruling is requested.
+
+- **Path:** `GMAIL_PENDING_SEED` is a Gmail send with no connected account. On the approve messages, the classical path reaches the blocked branch of `chat_connector_execution_service` (`_verify_plan_executable`).
+  - It replies "I couldn't complete that: Connect Gmail in Settings → Connectors…" (one of six phrasings).
+  - It leaves the pending task at `awaiting_confirm`: nothing is claimed or consumed, which is correct.
+  - It finalizes with `error_code="connector_not_connected"`.
+  - Checked through the real `execute_task_streaming` path with spies; that run created a refusal run with the seed's `conversation_id`, `invoke_action` and `integration`.
+- **What is stored in production:**
+  - the `workflow_runs` row: parameters `conversation_id`, `invoke_action` and `integration`; status failed; `error_message` is the spoken text;
+  - `workflow.execute.failed` on that run, with metadata `{error_message}` only.
+  - `error_code` is not in `_OUTCOME_PROOF_KEYS`, so neither record keeps it.
+  - A refusal therefore can't be told apart from a provider failure except by matching varying copy. The only match key to the seed is conversation plus `invoke_action`.
+  - The persisted-run branch is confirmed by code reading: `FakeSupabaseDB` has no atomic outcome RPC.
+- **Options sent to Nexus:**
+  - (a) a conversation-scoped refusal audit at the blocked branch, shaped like `9e35fe537` (Core recommends this);
+  - (b) persist `error_code` on the run via `_OUTCOME_PROOF_KEYS`, which changes shared persistence for every connector terminal;
+  - (c) keep the cases as hand-off-only proof.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | this entry is the next commit after `b1477d040` |
+| track / milestone | Core / M1, unified-turn Phase 2 evidence |
+| requirement_ids | Nexus ruling 3 (`2447452bc`), approve-case condition |
+| changed_paths | this ledger |
+| passed / failed / not_run | path traced (spies, FakeSupabaseDB) / condition not satisfiable from stored evidence / PG check of the persisted-run branch |
+| status_by_requirement | approve-case classical proof: BLOCKED on a ruling; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus ruling on (a), (b) or (c) |
+| next_action / owner | Nexus: rule. Core: implement (a) or (b) failing-first if chosen. Integration: probe matching afterwards |
