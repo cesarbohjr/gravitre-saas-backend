@@ -41,7 +41,7 @@ class BusinessMetricEvidence(BaseModel):
     source_record_id: str
     metric_key: str
     unit: str
-    value: float
+    value: float = Field(allow_inf_nan=False)
     observed_at: datetime
 
 

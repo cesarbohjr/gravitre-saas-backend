@@ -186,6 +186,21 @@ def test_authenticated_goal_api_returns_persisted_diagnosis(monkeypatch):
     assert response.json()["diagnosis"]["business_outcome"] == "NOT_MEASURED"
 
 
+@pytest.mark.parametrize(("returned", "size"), [(True, 1), (False, 0), (2.0, 2)])
+def test_goal_api_refuses_noninteger_census_count(monkeypatch, returned, size):
+    rows = _rows()
+    data = rows["workflow_steps"][0]["output_snapshot"]["data"]
+    data["results"] = data["results"][:size]
+    data["coverage"].update(returned=returned, total_reported=size)
+    with _api(monkeypatch, FakeClient(rows)) as http:
+        response = http.get(f"/api/goals/diagnostics/sales/runs/{RUN_ID}")
+    assert response.status_code == 200
+    diagnosis = response.json()["diagnosis"]
+    assert diagnosis["observations"] == []
+    assert diagnosis["findings"][0]["status"] == "INVALID_PROVIDER_COVERAGE"
+    assert diagnosis["business_outcome"] == "NOT_MEASURED"
+
+
 def test_goal_api_requires_auth_and_org_and_prevents_tenant_leak(monkeypatch):
     for authenticated, org, expected in [
         (False, "tenant-A", 401),

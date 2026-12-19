@@ -309,7 +309,8 @@ def diagnose_persisted_sales_reads(
         if not isinstance(rows, list) or not isinstance(coverage, dict) or coverage.get("complete") is not True:
             facts.append({"step_id": step_id, "status": "PARTIAL_READ_NO_TOTAL"})
             continue
-        if coverage.get("returned") != len(rows) or any(not isinstance(row, dict) for row in rows):
+        returned = coverage.get("returned")
+        if type(returned) is not int or returned != len(rows) or any(not isinstance(row, dict) for row in rows):
             facts.append({"step_id": step_id, "status": "INVALID_PROVIDER_COVERAGE"})
             continue
         reported_total = coverage.get("total_reported")

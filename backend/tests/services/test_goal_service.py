@@ -1,7 +1,10 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from app.services.goal_service import GoalAnalysis, GoalService
+import pytest
+from pydantic import ValidationError
+
+from app.services.goal_service import BusinessMetricEvidence, GoalAnalysis, GoalService
 
 
 class _DummyRouter:
@@ -69,3 +72,13 @@ def test_validate_definition_rejects_invalid_edges():
         assert False, "Expected ValueError for invalid edge target"
     except ValueError:
         assert True
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_business_metric_evidence_requires_finite_value(value):
+    with pytest.raises(ValidationError, match="finite"):
+        BusinessMetricEvidence(
+            org_id="tenant-A", system="hubspot", source_record_id="run:step",
+            metric_key="deals_record_count", unit="records", value=value,
+            observed_at="2026-11-08T20:00:00Z",
+        )
