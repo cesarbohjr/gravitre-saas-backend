@@ -1704,3 +1704,14 @@ Register: CH-52 and CH-70 REVIEWED; new CH-73 to CH-78. Not integrated: everythi
 Duplication note: a parallel audit-pagination, gate-test and joined-test build by Nexus (CH-60, CH-66, CH-67) and part of a Core-fix build (CH-63) were discarded unpushed because another lane had already integrated and hosted-qualified those items (`565de8a2d`, `a6e318fed`, `ef8b9c997`, `1ba1f5f95`).
 
 Status: TESTED locally. M1 NOT CERTIFIED.
+
+#### Review of Core C04 b1 and c3 (2026-12-19, Claude Nexus, at Core's request)
+
+Reviewed on `3f891bf23`. Reviewer is not the author (Core session wrote both).
+
+- `f79ffc950` (C04 b1, `action_lifecycle.persist_write_outcome_patch`): **REVIEWED, no defect found.** A weaker outcome (not success with verified evidence) for this action's stored `executed` + `COMPLETED` task now returns an empty patch, so the stored record and evidence stay. Callers: the two success-with-verified-evidence paths (replay at `chat_connector_execution_service.py:2835`, already-went-through at `:3075`) never reach the new branch; the main outcome path (`:3241`) returns the empty patch, which `update_task_state_from` saves as no change. A newer write claims the task first (status `executing`), so it is not blocked; a failed write is not `COMPLETED`, so reconciliation still records. Note only: on that path the empty patch is logged as `write_outcome_recorded_without_overwriting_newer_task`, which names the wrong reason; logging only.
+- `368b1c2db` (C04 c3, `notification_emitter._record_connector_activity`): **REVIEWED, no defect found.** `run_verification_inconclusive`, `run_flagged_for_review` and `run_cancelled` now record their own status. `activity_events.status` has no check constraint, and no web code maps Activity statuses (the web route only proxies), so the new values are stored and returned unchanged.
+- Knockout: reverting both changes fails 7 tests (4 in `test_action_lifecycle.py`, 3 in `test_notification_emitter.py`); restored, 43 pass. Affected chat-connector, lifecycle, emitter and activity tests: 128 passed, 1 skipped.
+- C08/C10 wording in `m1-gap-ledger.md` (PARTIAL: Core's below-target replan integrated in `1adc1338d`; Nexus D05 `60842c132` and D10 `0fb667885` NOT INTEGRATED, equivalence not verified) matches this ledger's port table. No change.
+
+C04 stays PARTIAL until its remaining clauses are closed and certified independently. M1 NOT CERTIFIED.
