@@ -3121,3 +3121,7 @@ Reviewed `bc43233b6` (tree `27a35c7f6`) against its parent. Verdict: **REVIEWED,
 #### Voice: Core nit 1 on the standing-battery diagnostics (2026-12-19, Claude Voice)
 
 Code `e92a72f35`, tree `fa645b4da`. A frame path with a `..` segment, such as `backend/../../x.py`, now prints `file: null`. The new assertion fails on `bc43233b6`. `tests/test_voice_standing_acceptance.py` passes 10 of 10, and ruff findings are unchanged at 11. Core's nit 2 is left as a known limitation: frames under `backend/.venv` count as repo files, which is harmless, and a battery that exits 124 by itself reads as `timed_out`. Core reviewed `bc43233b6` as acceptable at `7df43142e`. This follow-up is for Core to confirm. Nothing was dispatched.
+
+#### Voice standing batteries — first retained failure
+
+Run 50452782470 on `59b46db0b29caad419e206c06fd3d1be330baa62` failed. Artifact 17297997447 (SHA-256 `76f5ebc75e86f119fd24f845ce5acec539cec53bcda04a947ea9f973cf4fd009`), `unified-turn-phase2-battery-live.json`: round 1 `greeting_no_catalog_leak` and `thanks_plain` returned HTTP 200 but failed `missing_shadow_audit`; the next email-intent case passed. Voice/Core: trace short-turn audit emission and probe correlation before changing dispatch. Physical intake skipped; M1 open.
