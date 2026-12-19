@@ -3545,3 +3545,7 @@ Verdict: **REVIEWED, no defect.** Implements ruling 3 (a) from `2447452bc`.
 - The probe change (judging these audits against seeds) is Integration's. It doesn't count toward unified-turn coverage.
 
 M1 remains NOT CERTIFIED.
+
+#### Standing persona scorer — isolated qualification
+
+[Run 50477671750](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50477671750), `a5d8b22dedd2943e3c5014bef6c813a4160f0b2d`, tree `efc41b23da91e78796e0698cdd9820bd5fbf3c8c`: 805 passed, zero skips, 13 warnings. All ten original prompts repeat three times in order. Synthetic replay individually rejected a text violation at every position, rejected a truncated sequence, accepted 15/18 unified audit successes and rejected 14/18. Twelve expected shortcut turns have a separate text count and null outcome; prompt classification alone does not establish actual routing. Provider-generated persona quality and the full standing run remain unqualified. Prior signed HTTP and mapper evidence retains its original build scope.
