@@ -3159,3 +3159,30 @@ The founder answered in the Nexus session on 2026-12-19: "go ahead with the R3 f
 - **Provider sandbox: held.** The `provider-sandbox / dedicated-read-only` job is not requested for `939fa2122` or any later candidate until the founder decides otherwise. The 4 provider cases stay DEFERRED, so the backend summary keeps `passed: false` and M1 cannot be certified while this hold stands.
 
 Recorded on `56496dc31`. Ledger only. M1 is NOT CERTIFIED.
+
+#### Core R3: no blind re-run after the executing lease expires (2026-12-19, Claude Core)
+
+The owner confirmed in Core's session that Core should add the check Nexus recorded as R3 at `686d3adbf`. The fix is `ccaf041c4` in `backend/app/services/conversational_execution_service.py`. New test file: `backend/tests/services/test_expired_claim_rerun_check.py`.
+
+- **Before:** after the 600 s `executing` lease, a "yes" re-ran a held execution with no check. A workflow run, an agent task, an agent or a workflow that may already have happened could run twice. The held assignment path had the same gap.
+- **Durable start marker** (`create_agent`, `create_workflow`, `execute_workflow`, `run_agent_task`): before the call that creates or starts the entity, `execute_task` writes `main_call_started_at` into the pending task and confirms it with `get_task_state(strict=True)`.
+  - A confirmation is needed because both `write_audit_event` and the task-state save can drop a write without raising: they swallow errors, fence cancelled turns, and skip on a revision conflict.
+  - If the marker is not confirmed, the call does not run, and the task is released as `EXECUTION_NOT_STARTED`.
+- **Lease expiry:** the new `_expired_claim_unresolved` runs before the replay check.
+  - For the four types, a marker means the attempt may have run: the reply is `OUTCOME_UNCERTAIN` and nothing re-runs. No marker means it never started, so it re-runs as before.
+  - For assignments, the jobs read (now shared as `_assignment_jobs_since`) decides: no job means re-run; a job, or an unreadable read, means `OUTCOME_UNCERTAIN`. A read at lease expiry is reliable, because any commit has long been visible by then.
+- **Cost:** one extra state write and one strict read per execution of the four types.
+- **Residual R5:** a pending task stuck in uncertain stays `executing`. Each "yes" replies uncertain; a fresh explicit request works as before.
+- **Tests (local):** 19 new tests, 18 of which fail on the parent; the one that passes is the "no job, re-run" case, which is today's behaviour. Related suites plus the new file, re-run after rebasing onto `7df43142e` (later commits touch only `scripts/` and this ledger): 2,224 passed, 1 skipped, 0 failed. Ruff introduces no new findings.
+- **Push timing:** held locally at Nexus's request until regression runs 50455489155 and 50456122665 finish, so the M1 regression is not replaced.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `ccaf041c4`; this entry is the next commit |
+| track / milestone | Core / M1 |
+| requirement_ids | R3 (Nexus `686d3adbf`) |
+| changed_paths | `backend/app/services/conversational_execution_service.py`, `backend/tests/services/test_expired_claim_rerun_check.py`, this ledger |
+| passed / failed / not_run | 2,224 (includes the 19 new) / none / hosted CI |
+| status_by_requirement | R3 IMPLEMENTED, TESTED; not REVIEWED |
+| remaining_blockers | none |
+| next_action / owner | Nexus or Integration: review `ccaf041c4` |
