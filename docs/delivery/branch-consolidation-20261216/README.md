@@ -4072,3 +4072,27 @@ Conditions:
 4. Evidence: a full-suite run with strict mode on and proxies unset shows 0 recorded attempts and no new failures against the same tree without the change. Lanes that need real behaviour at one of these sites patch it locally (their patch wins), never by disabling strict mode.
 
 M1 remains NOT CERTIFIED.
+
+### Integration — signed chat replay no longer depends on test order (Core's full-suite failure), 2026-12-19
+
+Core reported that in a full-suite `-n 8` run with no egress, `test_signed_chat_persists_phase2_audits` failed: its outbound guard saw `test.supabase.co`. The test passed when run alone.
+
+- **Reproduced:**
+  - Old version: failed in a broad `-n 8` run (`tests/routers tests/operators tests/scripts`, 858 passed, 2 failed). It also failed deterministically when run serially after `tests/operators`.
+- **Cause:** found with a temporary stack capture in the guard. All requests were `GET organizations` from `app/ml/training_consent.load_training_consents`.
+  - That module binds `get_supabase_client` with `from app.workflows.repository import …` when it is first imported.
+  - The test patched only the source and `assistant`. That covers the module only when the test is the first to import it.
+  - After an earlier test had imported it (tests/operators does), it held the real factory. The provider guard does not cover Supabase.
+- **Fix (test-only):**
+  - The test imports `training_consent` first.
+  - It then replaces `get_supabase_client` in every loaded `app.*` module that is bound to one of the three real factories (`workflows.repository`, `core.db`, `billing.service`). The 117 modules that copy it at import time can no longer make the result depend on order.
+  - The two local httpx guards (kept, at Core's request) are now scoped with a ContextVar to the calling test's own context and the tasks and threads it starts. A request still in flight from an earlier test in the worker passes through, and the suite-wide provider guard still applies to it. A new test pins the scoping: a request from a fresh context passes, while the test's own requests and its `to_thread` requests are refused. Removing the scoping fails that test.
+- **Checks (no egress):**
+  - `training_consent` pre-imported before the test: old version fails, fixed version passes.
+  - Serial `tests/operators` then the test: fixed version 272 passed (old failed).
+  - Removing the module patch loop fails the test even when run alone.
+  - The embedding-stub knockout still reports `['api.openai.com']`.
+  - The three-file set under `-n 4`: 26 passed.
+- **Separate, Core's area:** `tests/operators/test_agent_intelligence.py::test_shared_kernel_typed_and_spoken_plan_hold_both_complete` failed once in the old-version broad `-n 8` run. It passes alone, and it did not fail in two later broad runs. It is an ordering flake, unrelated to this file, and was reported to Core.
+
+M1 remains NOT CERTIFIED.

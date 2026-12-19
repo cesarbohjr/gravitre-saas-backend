@@ -30,6 +30,33 @@ async def test_gateway_and_scoped_probe(case_index, category):
     row["metadata"]["category"] = "thanks"
     assert judge(case, turn, row)["ok"] == (category == "thanks")
 
+_GUARDED = __import__("contextvars").ContextVar("phase2_outbound_guarded", default=False)
+_LOOPBACK = {"test", "testserver", "127.0.0.1", "localhost"}
+
+
+def _guard_outbound(monkeypatch):
+    """Refuse and record non-loopback httpx requests made by this test.
+
+    Scoped to the calling test's context (and the tasks and threads it starts):
+    a request still in flight from an earlier test in the same worker is not
+    this test's and passes through (the suite-wide provider guard in
+    tests/conftest.py still applies to it).
+    """
+    import httpx
+    outbound = []
+    def guard(send):
+        def wrapped(self, request, *a, **kw):
+            if _GUARDED.get() and request.url.host not in _LOOPBACK:
+                outbound.append(request.url.host)
+                raise httpx.ConnectError("outbound host refused in this test", request=request)
+            return send(self, request, *a, **kw)
+        return wrapped
+    monkeypatch.setattr(httpx.Client, "send", guard(httpx.Client.send))
+    monkeypatch.setattr(httpx.AsyncClient, "send", guard(httpx.AsyncClient.send))
+    _GUARDED.set(True)
+    return outbound
+
+
 def _started_ms():
     """The probe's start time at the SQLite created_at default's precision (milliseconds):
     a row written in the same millisecond must not sort before it."""
@@ -129,24 +156,25 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
         getattr(other, method).return_value = other
     db.table.side_effect = lambda name: AuditQuery(path) if name == "audit_events" else other
     monkeypatch.setattr(assistant, "get_supabase_client", lambda *a: db)
-    monkeypatch.setattr("app.workflows.repository.get_supabase_client", lambda *a: db)
+    # Modules bind get_supabase_client when first imported (`from ... import`), so
+    # patching the source alone only covers modules this test imports first. Patch
+    # every loaded app module bound to a real client factory: the result must not
+    # depend on which tests ran earlier in the worker.
+    import importlib
+    import sys
+    importlib.import_module("app.ml.training_consent")
+    factories = {importlib.import_module(name).get_supabase_client
+                 for name in ("app.workflows.repository", "app.core.db", "app.billing.service")}
+    for module in [m for name, m in list(sys.modules.items()) if name == "app" or name.startswith("app.")]:
+        if getattr(module, "get_supabase_client", None) in factories:
+            monkeypatch.setattr(module, "get_supabase_client", lambda *a, **kw: db)
     # Provider-free: turn memory embeds through OpenAI, and with an embedding RAG
     # retrieval queries its own client built from the process settings
     # (test.supabase.co). Any non-loopback HTTP request fails the test below.
     def no_embedding_provider(*a, **kw):
         raise RuntimeError("embedding provider disabled in this test")
     monkeypatch.setattr("app.rag.embedding._get_sync_openai_client", no_embedding_provider)
-    import httpx
-    outbound = []
-    def guard(send):
-        def wrapped(self, request, *a, **kw):
-            if request.url.host not in {"test", "testserver", "127.0.0.1", "localhost"}:
-                outbound.append(request.url.host)
-                raise httpx.ConnectError("outbound host refused in this test", request=request)
-            return send(self, request, *a, **kw)
-        return wrapped
-    monkeypatch.setattr(httpx.Client, "send", guard(httpx.Client.send))
-    monkeypatch.setattr(httpx.AsyncClient, "send", guard(httpx.AsyncClient.send))
+    outbound = _guard_outbound(monkeypatch)
     monkeypatch.setattr(assistant, "get_agent_intelligence", lambda: intel)
     intel = _make_intelligence()
     from app.services.intelligence_orchestrator import AssistantTurnContext
@@ -389,18 +417,10 @@ async def test_phase2_approve_refusal_from_the_classical_turn(intelligence, monk
     Gmail availability row (Core's deterministic helper, e552d6b95). The refusal the
     turn writes, and the task state its patches leave, satisfy the probe's matching."""
     import copy
-    import httpx
     from unittest.mock import MagicMock
     import tests.services.test_shortcut_scoped_audits as scoped
     from tests.services.test_execution_refused_audit import _approve
-    outbound = []
-    def guard(send):
-        def wrapped(self, request, *a, **kw):
-            outbound.append(request.url.host)
-            raise httpx.ConnectError("outbound host refused in this test", request=request)
-        return wrapped
-    monkeypatch.setattr(httpx.Client, "send", guard(httpx.Client.send))
-    monkeypatch.setattr(httpx.AsyncClient, "send", guard(httpx.AsyncClient.send))
+    outbound = _guard_outbound(monkeypatch)
     services = []
     class Recorded(MagicMock):
         def __init__(self, *a, **kw):
@@ -449,3 +469,25 @@ def test_phase2_refusal_fetch_reads_only_this_conversations_refusal(tmp_path, mo
     assert row["action"] == "connector_action.execution.refused"
     assert row["metadata"] == {"invoke_action": "gmail.messages.send"}
     assert fetch(db, org_id="org", conversation_id="conv", after_iso=started)["action"] == "unified_turn.live.completed"
+
+
+@pytest.mark.asyncio
+async def test_outbound_guard_is_scoped_to_the_calling_test(monkeypatch):
+    import asyncio
+    import contextvars
+    import httpx
+    transport = httpx.MockTransport(lambda request: httpx.Response(200))
+    def fetch():
+        with httpx.Client(transport=transport) as client:
+            return client.get("https://test.supabase.co/rest/v1/x").status_code
+    outbound = _guard_outbound(monkeypatch)
+    # A request from a context the test did not start (an earlier test's leftover
+    # task or thread) is not this test's: it passes through.
+    assert contextvars.Context().run(fetch) == 200
+    assert outbound == []
+    # The test's own requests, and those of the threads it starts, are refused.
+    with pytest.raises(httpx.ConnectError):
+        fetch()
+    with pytest.raises(httpx.ConnectError):
+        await asyncio.to_thread(fetch)
+    assert outbound == ["test.supabase.co", "test.supabase.co"]
