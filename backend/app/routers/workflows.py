@@ -5387,17 +5387,20 @@ async def create_workflow_from_goal(
     settings: Annotated[Settings, Depends(get_settings)],
     goal_service: GoalService = Depends(get_goal_service),
 ) -> dict:
+    from app.capabilities.registry import connected_vendors
+
     _user, org_id = _admin
+    client = get_supabase_client(settings)
     generated = await goal_service.generate_workflow(
         goal=request.goal,
         department=request.department,
         connectors=request.connectors,
+        available_connectors=connected_vendors(client, org_id, environment_name, settings),
         success_metric=request.success_metric,
         approval_required=request.approval_required,
         org_context=request.org_context,
         org_id=org_id,
     )
-    client = get_supabase_client(settings)
     definition = {
         "schema_version": SCHEMA_VERSION,
         "steps": [

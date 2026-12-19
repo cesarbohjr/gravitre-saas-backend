@@ -308,9 +308,12 @@ async def generate_plan(
     if objective_plan is not None:
         return _save_goal_plan(client, org_id, goal_id, objective_plan)
 
+    from app.capabilities.registry import connected_vendors
+
     goal_service = get_goal_service()
     generated = await goal_service.generate_workflow(
         goal=goal_text,
+        available_connectors=connected_vendors(client, org_id, environment_name, settings),
         org_context=body.context,
         org_id=org_id,
     )
@@ -335,6 +338,8 @@ async def generate_plan(
         **label_confidence(impact_confidence, source=CONFIDENCE_SOURCE_HEURISTIC, is_estimate=True),
         "expectedLift": generated.success_criteria[0] if generated.success_criteria else "TBD",
         "contextSummary": body.context or "Generated via governed goal planner.",
+        "availableConnectors": generated.available_connectors,
+        "missingConnectors": generated.missing_connectors,
         "constraints": body.constraints,
     }
 

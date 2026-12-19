@@ -70,6 +70,8 @@ class WorkflowDefinition(BaseModel):
     nodes: list[WorkflowNode]
     edges: list[WorkflowEdge]
     required_connectors: list[str]
+    available_connectors: list[str] | None = None
+    missing_connectors: list[str] | None = None
     estimated_duration_minutes: int
     risk_level: str
     requires_approval: bool
@@ -89,9 +91,17 @@ class GoalService:
         approval_required: bool = True,
         org_context: str | None = None,
         org_id: str | None = None,
+        available_connectors: set[str] | None = None,
     ) -> WorkflowDefinition:
-        analysis = await self._analyze_goal(goal, department, connectors, success_metric, org_context, org_id)
+        requested = [name.strip().lower() for name in connectors or [] if name.strip()]
+        analysis = await self._analyze_goal(goal, department, requested, success_metric, org_context, org_id, available_connectors)
+        analysis.required_systems = list(dict.fromkeys([
+            *requested, *(name.strip().lower() for name in analysis.required_systems if name.strip()),
+        ]))
         definition = self._build_definition(goal, analysis, approval_required)
+        if available_connectors is not None:
+            definition.available_connectors = sorted(available_connectors)
+            definition.missing_connectors = [name for name in analysis.required_systems if name not in available_connectors]
         self._validate_definition(definition)
         return definition
 
@@ -103,19 +113,21 @@ class GoalService:
         success_metric: str | None,
         org_context: str | None,
         org_id: str | None,
+        available_connectors: set[str] | None = None,
     ) -> GoalAnalysis:
         from app.capability_ontology.meson_recipe_hints import format_recipe_prompt_section
 
         recipe_section = format_recipe_prompt_section(
             department=department,
-            connected_integrations=connectors,
+            connected_integrations=sorted(available_connectors or ()),
             query=goal,
         )
         prompt = (
             "Analyze this business goal for workflow generation.\n"
             f"Goal: {goal}\n"
             f"Department hint: {department or 'none'}\n"
-            f"Available connectors: {connectors or []}\n"
+            f"Requested systems: {connectors or []}\n"
+            f"Verified available connectors: {sorted(available_connectors) if available_connectors is not None else 'unknown'}\n"
             f"Success metric: {success_metric or 'none'}\n"
             f"Context: {org_context or 'none'}\n"
         )
@@ -126,7 +138,7 @@ class GoalService:
             '{"intent": "<concise restatement of the goal>", '
             '"department": "<owning department, e.g. sales, marketing, operations, finance, support>", '
             '"key_entities": ["..."], '
-            '"required_systems": ["<connector names needed, drawn from Available connectors>"], '
+            '"required_systems": ["<systems needed for this goal, including unavailable systems>"], '
             '"complexity": "<one of: simple, moderate, complex>", '
             '"risk_factors": ["..."], '
             '"success_metrics": ["..."]}'

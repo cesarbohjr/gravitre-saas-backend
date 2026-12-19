@@ -82,3 +82,13 @@ def test_business_metric_evidence_requires_finite_value(value):
             metric_key="deals_record_count", unit="records", value=value,
             observed_at="2026-11-08T20:00:00Z",
         )
+
+
+def test_requested_connector_survives_offline_draft_without_becoming_available():
+    service = GoalService(model_router=_DummyRouter())
+    draft = asyncio.run(service.generate_workflow(
+        goal="Organize tickets", connectors=["Zendesk"], available_connectors={"slack"},
+    ))
+    assert draft.required_connectors == ["zendesk"]
+    assert draft.available_connectors == ["slack"]
+    assert draft.missing_connectors == ["zendesk"]

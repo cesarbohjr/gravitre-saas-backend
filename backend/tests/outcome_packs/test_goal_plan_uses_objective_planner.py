@@ -49,3 +49,85 @@ async def test_measurable_goal_is_planned_by_the_objective_planner():
     assert impact["targetIsNotAPromise"] is True and impact["expectedLift"] is None
     assert impact["objectiveContract"]["target"]["value"] == 150
     assert store.rows("goal_plans")[0]["goal_id"] == "goal-1"
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_draft_http_preserves_required_system_across_tenant_availability(available):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.routers import goals
+    from app.services.goal_service import GoalService
+
+    org = ORG if available else "other-tenant"
+    store = MemoryStore()
+    store.table("goals").insert({"id": "goal-1", "org_id": org}).execute()
+    settings = SimpleNamespace(supabase_url="fixture", supabase_service_role_key="fixture")
+    model = AsyncMock()
+    model.complete.return_value = SimpleNamespace(parsed={
+        "intent": "Organize tickets", "department": "support", "key_entities": ["ticket"],
+        "required_systems": ["ZENDESK"], "complexity": "simple", "risk_factors": [],
+        "success_metrics": [],
+    })
+    app = FastAPI()
+    app.include_router(goals.router)
+    app.dependency_overrides.update({
+        goals.get_settings: lambda: settings, goals.get_org_context: lambda: org,
+        goals.get_current_user: lambda: {"user_id": "reader"},
+        goals.get_environment_context: lambda: "test",
+    })
+    inventory = {"slack", "zendesk"} if available else {"slack"}
+    with (
+        patch.object(goals, "shared_service_client", return_value=store),
+        patch.object(goals, "get_goal_service", return_value=GoalService(model_router=model)),
+        patch("app.capabilities.registry.connected_vendors", return_value=inventory) as lookup,
+        TestClient(app) as http,
+    ):
+        response = http.post("/api/goals/goal-1/generate-plan", json={"objective": "Organize Zendesk tickets"})
+    assert response.status_code == 200, response.text
+    lookup.assert_called_once_with(store, org, "test", settings)
+    result = response.json()
+    assert result["requiredConnectors"] == ["zendesk"]
+    impact = result["estimatedImpact"]
+    assert impact["availableConnectors"] == sorted(inventory)
+    assert impact["missingConnectors"] == ([] if available else ["zendesk"])
+    assert store.rows("goal_plans")[0]["estimated_impact"] == impact
+
+
+def test_workflow_from_goal_request_is_not_connector_inventory():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.routers import workflows
+    from app.services.goal_service import GoalService
+
+    app = FastAPI()
+    app.include_router(workflows.router)
+    model = AsyncMock()
+    model.complete.side_effect = RuntimeError("offline")
+    settings = SimpleNamespace()
+    store = MemoryStore()
+    app.dependency_overrides.update({
+        workflows.require_capability("create_agents_workflows"): lambda: ({"user_id": "owner"}, ORG),
+        workflows.get_environment_context: lambda: "staging",
+        workflows.get_settings: lambda: settings,
+        workflows.get_goal_service: lambda: GoalService(model_router=model),
+    })
+    with (
+        patch.object(workflows, "get_supabase_client", return_value=store),
+        patch.object(workflows, "mirror_legacy_workflow_row_to_contract"),
+        patch.object(workflows, "write_audit_event"),
+        patch("app.capabilities.registry.connected_vendors", return_value={"slack"}) as lookup,
+        TestClient(app) as http,
+    ):
+        response = http.post("/api/workflows/from-goal", json={
+            "goal": "Organize tickets", "connectors": ["Zendesk"],
+        })
+    assert response.status_code == 201, response.text
+    lookup.assert_called_once_with(store, ORG, "staging", settings)
+    draft = response.json()["workflow"]
+    assert draft["required_connectors"] == ["zendesk"]
+    assert draft["missing_connectors"] == ["zendesk"]
+    assert draft["available_connectors"] == ["slack"]
+    assert store.rows("workflow_defs")[0]["status"] == "draft"
+    prompt = model.complete.await_args.kwargs["prompt"]
+    assert "Requested systems: ['zendesk']" in prompt
+    assert "Verified available connectors: ['slack']" in prompt
