@@ -254,6 +254,10 @@ Package compared: Linux QA `Gravitre QA_0.4.1_amd64.deb`, sha256 `7e59015649efce
 
 **NOT RUN, with the blocker:** Windows Authenticode and macOS Developer ID / notarization (no certificates, not authorized; `desktop-tauri.yml` builds those only on `main` or dispatch); installed-machine rows 3–11; human screen-reader and real-user review; iOS and Android devices and store consoles; CarPlay / Android Auto (conditional). Nothing here is M1, M2, M3 or release certification.
 
+### Goal → workflow draft retry makes one draft (Core CH-70 `44d857d55`), 2026-12-19
+
+Found from `development` (CH-70 committed Goal draft recovery). Before this, if "Open workflow builder" lost Core's answer or Core answered 503 `goal_draft_completion_pending`, a second click generated a second workflow draft, because the web client sent no `requestId`. Now the wizard sends one id per proposal body and pins the workspace (`writeScope()`, the same scope as its other writes), and a manual retry finishes the saved draft. `lib/goal-draft-request.ts`, `components/gravitre/goal-workflow-wizard.tsx`, `lib/api.ts`. Tests: `goal-draft-request.test.ts` (7) and the wizard journey retry case (three attempts, one request id). Web vitest 3122 passed at `5fa16893d` before this change, plus the new cases; tsc clean. Local only.
+
 ## Web AI-workspace and Voice audit: dispositions (2026-12-13)
 
 These are the findings of the earlier read-only audit of `/ai` and web Voice, rechecked against `development`.

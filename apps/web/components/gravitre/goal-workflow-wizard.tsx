@@ -9,6 +9,7 @@ import { ArrowLeft, ArrowRight, Loader2, Lock, RefreshCw, Sparkles, X } from "lu
 import { apiFetch } from "@/lib/fetcher"
 import { agentsApi, connectorsApi, workflowsApi } from "@/lib/api"
 import { CONNECTOR_CATALOG } from "@/lib/connectors"
+import { describeGoalDraftFailure, goalDraftAttempt, type GoalDraftAttempt } from "@/lib/goal-draft-request"
 import { useAuth } from "@/lib/auth-context"
 import { useActiveWorkspaceScope, useApprovalWorkspace } from "@/lib/use-approval-workspace"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
@@ -159,6 +160,8 @@ export function GoalWorkflowWizard({
   const [goalId, setGoalId] = useState<string | null>(null)
   const persistedId = useRef<string | null>(null)
   const lock = useRef(false)
+  // One request id per proposal body, so a retry finishes the saved draft (Core CH-70).
+  const draftAttempt = useRef<GoalDraftAttempt | null>(null)
   const wasOpen = useRef(false)
   const {
     data,
@@ -429,7 +432,7 @@ export function GoalWorkflowWizard({
     setBusy("build")
     setError(null)
     try {
-      const result = await workflowsApi.fromGoal({
+      const body = {
         goal: objective.trim(),
         department: deptLabel || undefined,
         connectors: systems.length ? systems : undefined,
@@ -444,21 +447,23 @@ export function GoalWorkflowWizard({
           .filter(Boolean)
           .join("\n"),
         goalId,
-      })
+      }
+      const attempt = goalDraftAttempt(draftAttempt.current, body)
+      draftAttempt.current = attempt
+      const result = await workflowsApi.fromGoal({ ...body, requestId: attempt.requestId }, writeScope())
       if (!result.id) {
         throw new Error(
           "The goal and proposal are saved, but the server did not return a workflow. Try opening the builder again.",
         )
       }
+      draftAttempt.current = null
       onBuildWorkflow?.(plan)
       close(false)
       router.push(`/workflows/${result.id}/builder`)
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "Could not create a workflow from this proposal. The saved goal and plan remain.",
-      )
+      const failure = describeGoalDraftFailure(e)
+      if (!failure.keepAttempt) draftAttempt.current = null
+      setError(failure.message)
     } finally {
       lock.current = false
       setBusy(null)

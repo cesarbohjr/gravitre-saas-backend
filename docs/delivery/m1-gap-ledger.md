@@ -246,6 +246,8 @@ Development `b86c5fbcdc55160af46b924a5484f5badbc4d3ee`, tree `41c6ccd1315d9cabf7
 
 Recovery is explicit for new drafts. Supply a UUID requestId before the first POST if the caller must recover after losing that response. No historical backfill or automatic client retry was tested. Broader CH-70 parity, live-provider acceptance and M1 certification remain open.
 
+Web client (Front, 2026-12-19): the Goal wizard's "Open workflow builder" now sends a `requestId` (one per proposal body) and pins the workspace. After no answer (network error or client timeout), a 5xx, or Core's 503 `goal_draft_completion_pending`, selecting the button again resends the same id and body, so Core finishes the saved draft instead of creating a second one. A changed body gets a new id, and a 409 drops the id. Retry stays manual. Tests: `apps/web/__tests__/lib/goal-draft-request.test.ts` and the wizard journey in `goals-marketplace-journeys.test.tsx`; before the fix the retry case fails because no id was sent. Desktop and phone don't call this route. This is local evidence only: no hosted or signed-in run.
+
 
 ## CH-72 finding 7 — review endorsement
 

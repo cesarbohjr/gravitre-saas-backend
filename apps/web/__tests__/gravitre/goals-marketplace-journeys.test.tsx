@@ -409,7 +409,9 @@ it("creates a persisted workflow from the saved proposal before opening builder"
     expect.objectContaining({
       goal: "Reduce overdue balances",
       goalId: "goal-real",
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
     }),
+    expect.objectContaining({ orgId: "org-1", environment: "production" }),
   )
   expect(push).toHaveBeenCalledWith("/workflows/wf-real/builder")
 })
@@ -431,6 +433,37 @@ it("keeps the saved proposal when workflow creation is refused", async () => {
   await click("Open workflow builder")
   expect(host.textContent).toContain("Admin access required")
   expect(host.textContent).toContain("Review")
+})
+it("a lost or unfinished workflow-draft answer is retried with the same request id, so Core finishes one draft (CH-70)", async () => {
+  const pending = Object.assign(new Error("Service unavailable"), {
+    status: 503,
+    payload: { detail: { code: "goal_draft_completion_pending", id: "wf-real", requestId: "x" } },
+  })
+  fromGoal
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockRejectedValueOnce(pending)
+    .mockResolvedValueOnce({ id: "wf-real" })
+  state.entries["goals/create/connectors"] = { data: { connectors: [] } }
+  state.fetch
+    .mockResolvedValueOnce(response({ goal: { id: "goal-real" } }))
+    .mockResolvedValueOnce(response({ planId: "plan-real", goalPlan: { id: "plan-real", proposedSteps: [] } }))
+  render(<GoalWorkflowWizard open onOpenChange={vi.fn()} />)
+  change("textarea", "Reduce overdue balances")
+  await click("Continue")
+  await click("Generate plan")
+  await click("Open workflow builder")
+  expect(host.textContent).toContain("No answer from the server")
+  expect(host.textContent).toContain("rather than creating another")
+  expect(push).not.toHaveBeenCalled()
+  await click("Open workflow builder")
+  expect(host.textContent).toContain("saved but isn't finished yet")
+  expect(push).not.toHaveBeenCalled()
+  await click("Open workflow builder")
+  expect(fromGoal).toHaveBeenCalledTimes(3)
+  const ids = fromGoal.mock.calls.map((call) => call[0].requestId)
+  expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/)
+  expect(new Set(ids).size).toBe(1)
+  expect(push).toHaveBeenCalledWith("/workflows/wf-real/builder")
 })
 it("retries failed plan generation on the saved draft without creating another goal", async () => {
   state.fetch

@@ -821,10 +821,13 @@ export const workflowsApi = {
     approvalRequired?: boolean
     orgContext?: string
     goalId?: string
-  }) =>
+    /** Core CH-70: the same id and body finish the draft already saved instead of creating another. */
+    requestId?: string
+  }, workspaceScope?: RequestWorkspaceScope) =>
     postJson<{ id: string; workflow?: Record<string, unknown> }>(
       apiUrl("/api/workflows/from-goal"),
       data,
+      workspaceScope,
     ),
   update: (id: string, data: UpdateWorkflowRequest) =>
     patchJson<Workflow>(apiUrl(`/api/workflows/${id}`), data),
