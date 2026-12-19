@@ -157,6 +157,9 @@ class BackchannelDecision:
     bot_was_speaking: bool
     decision_latency_ms: float
     resolved_by_timeout: bool
+    # Monotonic time of the opening start-of-turn proposal, so a timing sink
+    # can measure the latency at the moment it stamps (Core V4).
+    pending_started_at: float | None = None
 
 
 ClassificationCallback = Callable[[BackchannelDecision], Awaitable[None] | None]
@@ -1122,6 +1125,7 @@ class BackchannelAwareUserTurnStartStrategy(ExternalUserTurnStartStrategy):
                 bot_was_speaking=True,
                 decision_latency_ms=decision_latency_ms,
                 resolved_by_timeout=resolved_by_timeout,
+                pending_started_at=self._pending_started_at,
             )
             result = self._on_classification(decision)
             if result is not None:

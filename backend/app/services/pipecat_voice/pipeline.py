@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -122,6 +123,39 @@ def resolve_voice_and_tts_model(
     if "eleven_v3" in model_l or model_l in DISALLOWED_LIVE_CONVERSATIONAL_TTS_MODELS:
         model = SAFE_LIVE_CONVERSATIONAL_TTS_MODEL
     return voice_id, str(model)
+
+
+def classification_timing(decision: Any, stt: Any) -> dict[str, Any]:
+    """Timing-only payload for the acceptance sink's classification stage.
+
+    ``decision_latency_ms`` is measured now, when the sink stamps, from the
+    turn's opening proposal, so turn-start handlers run before the callback do
+    not make the derived confirmation late (Core V4). ``decided_latency_ms`` is
+    the latency at the decision. ``provider_receipt_age_ms`` is how long ago the
+    speech provider's cancel event for this turn arrived, so the time between
+    receipt and the graded stamp is reported (Core V2).
+    """
+    now = time.monotonic()
+    started = getattr(decision, 'pending_started_at', None)
+    decided = float(decision.decision_latency_ms)
+    if isinstance(started, (int, float)) and not isinstance(started, bool) and started <= now:
+        latency = (now - started) * 1000.0
+    else:
+        latency = decided
+    payload: dict[str, Any] = {
+        'classification': decision.classification.value,
+        'resolved_by_timeout': decision.resolved_by_timeout,
+        'decision_latency_ms': round(latency, 2),
+        'decided_latency_ms': round(decided, 2),
+    }
+    timing = getattr(stt, 'control_timing', None)
+    if isinstance(timing, dict) and timing.get('turn_index') == getattr(stt, '_dispatch_turn_index', None):
+        received = timing.get('provider_cancel_received_ns')
+        if type(received) is int:
+            age = (time.monotonic_ns() - received) / 1e6
+            if age >= 0:
+                payload['provider_receipt_age_ms'] = round(age, 2)
+    return payload
 
 
 def _optional_silero_vad():
@@ -372,11 +406,7 @@ def build_pipecat_voice_task(
         async def note_classification(decision):
             sink = getattr(voice_session, 'interruption_timing_sink', None)
             if callable(sink):
-                sink('classification', {
-                    'classification': decision.classification.value,
-                    'resolved_by_timeout': decision.resolved_by_timeout,
-                    'decision_latency_ms': round(decision.decision_latency_ms, 2),
-                })
+                sink('classification', classification_timing(decision, stt))
 
         # Conversational-realism Phase 1 (backchannel vs. interruption):
         # Flux's own turn detection drives this via Proposed*SpeakingFrame,

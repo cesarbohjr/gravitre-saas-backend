@@ -118,12 +118,31 @@ class IsolationTests(unittest.TestCase):
             self.assertIsNone(result['speech_confirmed_ms'])
             self.assertEqual(result['work_cancel_reference'], 'interruption_input_start')
             self.assertEqual(result.get('status'), 'FAIL')
+        # Core V2: receipt-to-confirmation is reported from the same
+        # classification, and never changes the grade.
+        received = [proposal(10582), dict(classified(10583), provider_receipt_age_ms=9)]
+        result = run(10.588, received)
+        self.assertEqual(result['speech_confirmed_ms'], 582)
+        self.assertAlmostEqual(result['provider_receipt_to_confirmation_ms'], 8, places=3)
+        self.assertNotEqual(result.get('status'), 'FAIL')
+        self.assertIsNone(run(10.588, confirm(10582))['provider_receipt_to_confirmation_ms'])
+
         # A control-only interruption (no clip) keeps the 500 ms rule even if a
         # start-of-turn stage happens to be present.
         result = run(10.588, confirm(10582), pcm=None)
         self.assertEqual(result.get('status'), 'FAIL')
         self.assertEqual(result['work_cancel_reference'], 'interruption_input_start')
 
+
+    def test_a_long_session_keeps_the_interrupting_turns_stages(self):
+        # Core V3: the capture kept the first 240 stages and dropped later ones.
+        capture = paired.Capture()
+        capture.started = paired.time.monotonic() - 1
+        for _ in range(300):
+            capture.note_interruption_stage('pipeline.InterimTranscriptionFrame', {})
+        capture.note_interruption_stage(paired.CLASSIFICATION_STAGE, {'classification': 'stop_command'})
+        self.assertEqual(len(capture.interruption_timeline), paired.TIMELINE_LIMIT)
+        self.assertEqual(capture.interruption_timeline[-1]['stage'], paired.CLASSIFICATION_STAGE)
     def test_inbound_delay_is_only_transport_delay(self):
         import struct
 

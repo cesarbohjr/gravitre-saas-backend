@@ -366,3 +366,25 @@ def test_longest_hold_wait_stays_inside_the_transport_write_timeout() -> None:
     write_timeout = TransportParams().audio_out_write_timeout_secs
     longest_wait = onset_hold.ONSET_HOLD_MAX_S + onset_hold.HELD_WRITE_WAIT_MARGIN_S
     assert 0 < longest_wait < write_timeout
+
+
+@pytest.mark.asyncio
+async def test_speech_resuming_after_the_quiet_timer_fired_still_keeps_the_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Core note on 513a138d4: the timer's callback has run and the release task
+    # is queued when speech resumes; cancelling the handle is then too late.
+    monkeypatch.setattr(onset_hold, "WORDLESS_RELEASE_MIN_HOLD_S", 0.05)
+    gate, _ = await _gate(max_hold_s=5.0)
+    gate.hold()
+    await gate.release_if_wordless()
+    handle = gate._wordless
+    assert handle is not None
+    handle._run()  # the callback runs: the release task is now scheduled
+    gate.speech_resumed()  # the caller speaks again before that task runs
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert gate.holding is True, "speech that resumed voids the queued quiet release"
+    await asyncio.sleep(0.08)
+    await gate.release_if_wordless()  # the next quiet stretch, now old enough
+    assert gate.holding is False

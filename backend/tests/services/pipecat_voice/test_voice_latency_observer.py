@@ -173,3 +173,19 @@ def test_pipeline_task_accepts_the_subclass_as_an_observer():
     obs = GravitreVoiceLatencyObserver()
     task = PipelineTask(Pipeline([]), observers=[obs])
     assert obs in task._observer._observers  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_a_long_session_still_stamps_its_latest_interruption():
+    # Core V3: the observer stopped stamping after 200 distinct frames.
+    from pipecat.frames.frames import ProposedUserStartedSpeakingFrame
+
+    records = []
+    session = SimpleNamespace(interruption_timing_sink=lambda stage, details: records.append(stage))
+    observer = GravitreVoiceLatencyObserver(voice_session=session)
+    for _ in range(300):
+        await observer.on_push_frame(_pushed(ProposedUserStartedSpeakingFrame()))
+    latest = ProposedUserStartedSpeakingFrame()
+    await observer.on_push_frame(_pushed(latest))
+    await observer.on_push_frame(_pushed(latest))  # the same frame at a later hop
+    assert len(records) == 301

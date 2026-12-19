@@ -85,6 +85,7 @@ WORK_CANCEL_BEFORE_CONFIRM_TOLERANCE_MS = 20
 
 
 CLASSIFICATION_STAGE = 'classification'
+TIMELINE_LIMIT = 240
 
 
 def speech_confirmed_ms(capture):
@@ -118,6 +119,28 @@ def speech_confirmed_ms(capture):
     return None
 
 
+def provider_receipt_ms(capture):
+    """When the provider's cancel event arrived, in ms after the client's start (reported, not graded).
+
+    Taken from the same classification ``speech_confirmed_ms`` uses, via its
+    ``provider_receipt_age_ms``. None when that stage carries no receipt.
+    """
+    if capture.interrupt_at is None or capture.started is None:
+        return None
+    start_ms = (capture.interrupt_at - capture.started) * 1000
+    for entry in capture.interruption_timeline:
+        delay = entry.get('from_input_start_ms', 0) - start_ms
+        if delay < -0.01 or entry.get('stage') != CLASSIFICATION_STAGE:
+            continue
+        if entry.get('classification') in (None, 'backchannel'):
+            continue
+        age = entry.get('provider_receipt_age_ms')
+        if not isinstance(age, (int, float)) or isinstance(age, bool) or age < 0:
+            return None
+        return round(delay - age, 2)
+    return None
+
+
 def interruption_cutoff_observations(capture, cancel_pcm=None):
     """Receiver PCM cutoff, strictly relative to interruption recording start."""
     last = capture.speech_by_reply.get(capture.interrupted_reply)
@@ -146,6 +169,10 @@ def interruption_cutoff_observations(capture, cancel_pcm=None):
     # client's start, so a badly slow confirmation still fails.
     confirmed = speech_confirmed_ms(capture) if cancel_pcm is not None else None
     result['speech_confirmed_ms'] = confirmed
+    received = provider_receipt_ms(capture) if cancel_pcm is not None else None
+    # Core V2: runtime time between the provider's event and the graded stamp.
+    result['provider_receipt_to_confirmation_ms'] = (
+        round(confirmed - received, 2) if confirmed is not None and received is not None else None)
     failure = None
     if confirmed is None:
         # Control-only interruption, or no confirmation observed: the earlier,
@@ -335,10 +362,15 @@ class Capture:
         session.interruption_timing_sink = self.note_interruption_stage
 
     def note_interruption_stage(self, stage, details):
-        if self.started is not None and len(self.interruption_timeline) < 240:
-            self.interruption_timeline.append({'stage': stage,
-                'from_input_start_ms': round((time.monotonic() - self.started) * 1000, 2),
-                **details})
+        if self.started is None:
+            return
+        self.interruption_timeline.append({'stage': stage,
+            'from_input_start_ms': round((time.monotonic() - self.started) * 1000, 2),
+            **details})
+        # Keep the newest stages: the interrupting turn is the latest, and a
+        # long session must not lose it to earlier ones (Core V3).
+        if len(self.interruption_timeline) > TIMELINE_LIMIT:
+            del self.interruption_timeline[:len(self.interruption_timeline) - TIMELINE_LIMIT]
 
     def audio(self, pcm, reply_id=None):
         import numpy as np

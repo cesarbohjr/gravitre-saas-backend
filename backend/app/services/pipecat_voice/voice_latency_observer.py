@@ -60,7 +60,10 @@ class GravitreVoiceLatencyObserver(UserBotLatencyObserver):
         super().__init__(*args, **kwargs)
         self._turn_trace = turn_trace
         self._voice_session = voice_session
-        self._interruption_seen: set[int] = set()
+        # Recent frame ids only (an observer sees a frame once per hop). No
+        # total cap: a long session must still stamp its latest interruption
+        # (Core V3); the acceptance capture bounds what it keeps.
+        self._interruption_seen: deque[int] = deque(maxlen=256)
         # Audio frames already counted (an observer sees a frame once per hop).
         self._audio_seen: set[int] = set()
         self._audio_order: deque[int] = deque()
@@ -135,9 +138,9 @@ class GravitreVoiceLatencyObserver(UserBotLatencyObserver):
             TranscriptionFrame, InterruptionFrame, BotStoppedSpeakingFrame)):
             return
         key = frame.id
-        if key in self._interruption_seen or len(self._interruption_seen) >= 200:
+        if key in self._interruption_seen:
             return
-        self._interruption_seen.add(key)
+        self._interruption_seen.append(key)
         text = getattr(frame, 'text', None)
         sink('pipeline.' + type(frame).__name__,
             {'characters': len(text) if isinstance(text, str) else None})

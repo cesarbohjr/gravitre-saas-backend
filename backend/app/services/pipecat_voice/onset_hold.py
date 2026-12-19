@@ -124,6 +124,9 @@ class OnsetHoldGate(FrameProcessor):
         # carries the number of the hold it was armed for and does nothing once
         # that hold has ended (Core review of 513a138d4, O1).
         self._hold_seq = 0
+        # Bumped whenever speech resumes; a deferred quiet release armed under an
+        # older value is void even if its timer already fired.
+        self._wordless_epoch = 0
         # A turn (Flux start of turn) began since the hold started.
         self._turn_started = False
         # Set while not holding; transport writes wait on it.
@@ -252,26 +255,30 @@ class OnsetHoldGate(FrameProcessor):
         except RuntimeError:
             return
         seq = self._hold_seq
+        epoch = self._wordless_epoch
         handle: asyncio.TimerHandle | None = None
 
         def _fire() -> None:
             nonlocal handle
             if self._wordless is handle:
                 self._wordless = None
-            loop.create_task(self._release_if_same_hold(seq, "no_speech", wordless=True))
+            loop.create_task(self._release_if_same_hold(seq, "no_speech", wordless=True, epoch=epoch))
 
         handle = loop.call_later(wait, _fire)
         self._wordless = handle
 
-    async def _release_if_same_hold(self, seq: int, reason: str, *, wordless: bool = False) -> None:
+    async def _release_if_same_hold(
+        self, seq: int, reason: str, *, wordless: bool = False, epoch: int | None = None
+    ) -> None:
         if not self.holding or seq != self._hold_seq:
             return  # the hold this was armed for has ended
-        if wordless and self._turn_started:
-            return
+        if wordless and (self._turn_started or epoch != self._wordless_epoch):
+            return  # a turn started, or speech resumed after the timer fired
         await self.release(reason)
 
     def speech_resumed(self) -> None:
         """The detector heard speech start again: a pending quiet release is void."""
+        self._wordless_epoch += 1
         self._cancel_wordless()
 
     def _drop(self) -> None:
