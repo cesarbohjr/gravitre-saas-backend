@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
 from app.workflows.schema import WorkflowValidationError
@@ -419,16 +420,39 @@ def missing_external_tool_inputs(
     return sorted(missing)
 
 
-_RECORD_ID_FIELD = re.compile(r"(?:(?i:^ids?)|_(?i:ids?)|[a-z0-9]Ids?)$")
+_RECORD_ID_FIELD = re.compile(
+    r"(?:(?i:^ids?)|_(?i:ids?)|[a-z0-9](?:Ids?|IDs?)"  # id, deal_id, dealId, dealID, contactIDs
+    r"|(?i:^uuid)|_(?i:uuid)|[a-z0-9]Uuid"  # uuid, record_uuid, recordUuid
+    r"|(?i:^gid)|_(?i:gid))$"  # gid, task_gid
+)
+
+
+@lru_cache(maxsize=1)
+def _recipe_record_id_names() -> frozenset[str]:
+    """Every plain record-id name a registered verification recipe declares (e.g. ``page_url``)."""
+    from app.outcome_packs.registry import verification_recipes
+
+    return frozenset(
+        name
+        for _pack, recipe in verification_recipes()
+        for name in (*recipe.record_id_fields, recipe.record_id_param or "")
+        if name and "." not in name
+    )
 
 
 def is_record_id_field(name: Any) -> bool:
     """Whether a selected field names a record (``id``, ``deal_id``, ``contact_ids``, ``dealId``).
 
     An analysis that selects such a field chooses which record a later write targets, so the
-    field must be bound to a read of this run (``select_members``); see C04 a6.
+    field must be bound to a read of this run (``select_members``); see C04 a6. Besides the
+    name rule, any plain name a verification recipe declares as its record id counts, so a
+    recipe whose record is a page (``page_url``) is covered without guessing at ``url``
+    elsewhere.
     """
-    return isinstance(name, str) and bool(_RECORD_ID_FIELD.search(name.strip()))
+    if not isinstance(name, str):
+        return False
+    text = name.strip()
+    return bool(_RECORD_ID_FIELD.search(text)) or text in _recipe_record_id_names()
 
 
 def validate_bindings(

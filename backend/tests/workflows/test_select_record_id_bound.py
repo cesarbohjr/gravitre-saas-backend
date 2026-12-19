@@ -56,3 +56,24 @@ def test_unbound_record_id_is_never_selected_at_run_time():
 def test_record_id_field_names():
     assert all(is_record_id_field(n) for n in ("id", "ID", "deal_id", "contact_ids", "dealId", "recordIds"))
     assert not any(is_record_id_field(n) for n in ("paid", "valid", "note", "properties", "video", "", None))
+
+
+def test_record_id_names_nexus_found_missing_are_caught():
+    """Nexus review of a6: unambiguous id spellings, and every plain record-id name a
+    registered verification recipe declares (``page_url``/``url`` for Search Console)."""
+    caught = ("dealID", "contactIDs", "uuid", "record_uuid", "recordUuid", "gid", "task_gid", "page_url", "url")
+    assert all(is_record_id_field(n) for n in caught)
+    # Still content, not record ids: ambiguous words stay out of the name rule.
+    assert not any(is_record_id_field(n) for n in ("rigid", "fluid", "squid", "phone_number", "link", "urls_note"))
+
+
+def test_every_recipe_declared_record_id_name_is_a_record_id_field():
+    from app.outcome_packs.registry import verification_recipes
+
+    declared = {
+        name
+        for _pack, recipe in verification_recipes()
+        for name in (*recipe.record_id_fields, recipe.record_id_param or "")
+        if name and "." not in name
+    }
+    assert declared and all(is_record_id_field(name) for name in declared)
