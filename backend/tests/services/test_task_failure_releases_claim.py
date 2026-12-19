@@ -168,3 +168,13 @@ async def test_failure_inside_a_multi_write_call_holds_the_claim(task_type, erro
     result, main, finalize = await _run(svc, task_type, main=error)
     main.assert_called_once()
     _assert_held(svc, result, finalize)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["08006", "40003", "57P01", "PGRST001"])
+async def test_coded_connection_loss_on_the_agent_insert_holds_the_claim(code):
+    svc = _service("create_agent")
+    result, _, finalize = await _run(
+        svc, "create_agent", main=APIError({"message": SECRET, "code": code})
+    )
+    _assert_held(svc, result, finalize)
