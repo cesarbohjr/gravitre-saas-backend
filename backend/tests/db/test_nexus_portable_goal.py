@@ -4,6 +4,7 @@ from uuid import uuid4
 from unittest.mock import patch, AsyncMock
 import httpx
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletion
 from app.services import model_router as mr, decision_intelligence_service as di
 
 
@@ -131,7 +132,12 @@ async def trial(target, dec, logger, producer, mode):
     model=dec.requested_model
     org=target.org_id
     selected,other=[di.ScopedRecommendationOption(org,k,target.action_key,"synthetic") for k in ("one","two")]
+    requests = []
     def transport(request):
+        assert request.method == "POST" and str(request.url) == "https://offline.invalid/v1/chat/completions"
+        body = json.loads(request.content)
+        assert body["messages"] and body["model"] == model
+        requests.append(body["model"])
         content=json.dumps({"recommendation_id":"two" if mode=="sibling" else "one"})
         return httpx.Response(200,json={"id":"fixture","model":model,"object":"chat.completion","created":0,"choices":[{"index":0,"message":{"role":"assistant","content":content},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":3,"total_tokens":7}})
     async def moderate(*args): order.append("moderated")
@@ -140,11 +146,21 @@ async def trial(target, dec, logger, producer, mode):
     router._adapters={"openai":router._adapters["openai"]}
     with patch.object(router,"_assert_model_policy"),patch.object(router,"_enforce_rate_and_budget"),patch.object(router,"_log_guardrail_event",AsyncMock()),patch.object(mr,"get_supabase_client",return_value=logger),patch.object(mr,"get_model_router",return_value=router),patch.object(mr,"moderate_input",AsyncMock()),patch.object(mr,"moderate_output",side_effect=moderate):
         async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http, AsyncOpenAI(api_key="offline",http_client=http,base_url="https://offline.invalid/v1") as sdk:
+            # The session stub refuses AsyncCompletions.create before it can
+            # reach our MockTransport. Adapt only this offline client. Keep
+            # the router, SDK HTTP/response handling and network guard active.
+            async def fixture_completion(**kwargs):
+                return await sdk.post("/chat/completions", body=kwargs, cast_to=ChatCompletion)
+
             router._openai=sdk
-            bound=bind_pending_review(target,dec,selected,(selected,other),reviewer=di.DecisionIntelligenceService(settings),router=router,attestor_client=producer)
-            assert await bound(replace(target,step_row_id=str(uuid4()))) is None
-            reviewed=await bound(target)
-            assert await bound(target) is None
+            with patch.object(sdk.chat.completions, "create", new=fixture_completion):
+                bound=bind_pending_review(target,dec,selected,(selected,other),reviewer=di.DecisionIntelligenceService(settings),router=router,attestor_client=producer)
+                assert await bound(replace(target,step_row_id=str(uuid4()))) is None
+                assert requests == []
+                reviewed=await bound(target)
+                assert requests == [model]
+                assert await bound(target) is None
+    assert requests == [model]
     assert order==["moderated"]
     return reviewed
 
