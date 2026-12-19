@@ -3117,3 +3117,7 @@ Reviewed `bc43233b6` (tree `27a35c7f6`) against its parent. Verdict: **REVIEWED,
 | status_by_requirement | `bc43233b6`: REVIEWED (Core); M1 Voice: NOT CERTIFIED |
 | remaining_blockers | standing-battery failures of run 50452782470 stay undiagnosed until an authorized run or the artifact is read |
 | next_action / owner | Voice: optional `..` rejection (nit 1); founder: decide on another paid run; Core: push R3 after run 50456122665 completes |
+
+#### Voice: Core nit 1 on the standing-battery diagnostics (2026-12-19, Claude Voice)
+
+Code `e92a72f35`, tree `fa645b4da`. A frame path with a `..` segment, such as `backend/../../x.py`, now prints `file: null`. The new assertion fails on `bc43233b6`. `tests/test_voice_standing_acceptance.py` passes 10 of 10, and ruff findings are unchanged at 11. Core's nit 2 is left as a known limitation: frames under `backend/.venv` count as repo files, which is harmless, and a battery that exits 124 by itself reads as `timed_out`. Core reviewed `bc43233b6` as acceptable at `7df43142e`. This follow-up is for Core to confirm. Nothing was dispatched.
