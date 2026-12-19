@@ -3452,3 +3452,32 @@ Core's root cause holds on spot-check: `pending_family_classical_resume` is a li
      Same shape as `d586cb0b6`: conversation-scoped, no message text, no credentials. Each emitter needs a test that fails when the emitter is removed.
 
 M1 remains NOT CERTIFIED.
+
+#### Core: params in the claim check (`6bc5a871f`) and an ECO-005 test-isolation fix (`ab6d89553`) (2026-12-19, Claude Core)
+
+Follow-ups to Nexus's review of `0f058d68f` (`e00d62a0c`).
+
+- **Params in the claim token (`6bc5a871f`):** Nexus's low note. The token compared type, status, claim time and start marker, but not params. A same-type task re-staged with new details between this turn's read and its claim would have been claimed and run on a confirmation of the old details.
+  - The token now includes `json.dumps(params, sort_keys=True, default=str)`.
+  - New test `test_task_restaged_with_new_params_is_not_claimed`, for all 5 types. It fails on `0f058d68f`; after the fix the main call never runs, the reply is `EXECUTION_NOT_STARTED`, and the newer draft is kept.
+- **Test isolation (`ab6d89553`):** diagnosed by Nexus. The flaw was pre-existing, in CesarJr's `1b28ee281`.
+  - When `test_eco005_missing_connected_account_does_not_consume_chat_approval` was the first to import `app.services.write_preflight`, it did so under a patch of `is_f1_write_action`. The module binds that name on import, so the mock stayed for the rest of the worker. Later confirmed writes got `ACTION_UNAVAILABLE`.
+  - Reproduced: running that test before `tests/e2e/test_chat_e2e_scenarios.py` gave 3 failed, 6 passed (`slack_post_summary_for_approval` and the two report tests). The e2e file alone gives 8 of 8.
+  - The test now imports `write_preflight` before patching. It also patches the shared tool-registry singleton's `execute_invoke_action` with `patch.object` instead of assigning to it.
+  - After the fix: the same pair gives 9 of 9.
+  - `test_action_lifecycle.py:495` assigns to a fresh `MagicMock` registry, not the singleton, so it is left as is.
+- **Tests:**
+  - The claim files give 88 passed.
+  - The related list (as in `85f5bea52`, plus the e2e and chat-connector files) gives 2,428 passed, 5 skipped, 1 failed. The failure is the known `-n 8` load flake `test_eco001_real_agent_streaming_live_handoff_reaches_governed_registry_once`, which passes 3 of 3 in isolation.
+  - Lint: no new findings.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `6bc5a871f`, test `ab6d89553`; this entry is the next commit |
+| track / milestone | Core / M1 |
+| requirement_ids | no duplicate create or run per confirmation (Nexus low note on `0f058d68f`); regression-suite isolation |
+| changed_paths | `backend/app/services/conversational_execution_service.py`, `backend/tests/services/test_execute_task_claim_is_conditional.py`, `backend/tests/services/test_chat_connector_execution.py`, this ledger |
+| passed / failed / not_run | 88 claim tests; 2,428 related; ordered pair 9 of 9 / known load flake (passes in isolation) / hosted regression |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
+| remaining_blockers | independent review |
+| next_action / owner | Nexus: review `6bc5a871f` and `ab6d89553` |
