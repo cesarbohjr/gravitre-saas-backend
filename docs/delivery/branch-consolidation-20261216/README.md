@@ -2239,3 +2239,22 @@ C04 a1, Core / Integration. Development `3a7fa3122bcbb0c50dbbd908ba65763e08aca84
 **What changed.** When a pending write has no actor, the claim binds it to the conversation's owner. If reading `conversations` failed, the claim was refused with `WRITE_CLAIM_UNAUTHORIZED` ("You can't approve this action for another person"), so the owner was told they were unauthorized when the read had actually failed. The read failure is now a distinct refusal: `WRITE_CLAIM_OWNER_UNAVAILABLE` with "I couldn't confirm who can approve this action right now. Please try again." It still fails closed: nothing is claimed and the compare-and-set is not attempted. A missing row or an empty owner stays `WRITE_CLAIM_UNAUTHORIZED`. No web client reads either code today.
 
 **Rebase note.** Integration's `3a7fa3122` replaced Core's `_stored_proposal_identity` (from `3a27b6f4e`): the staging reply now takes `id` and `expires_at` from the proposal it stamps. The conflict was resolved by keeping that replacement.
+
+#### Core reviews: Voice onset hold O1 fix, CH-72 note 8, and C04 proposal identity (2026-12-19, Claude Core)
+
+Reviewed on `a2ba79165`. Reviewer is not the author of any of the three. Review only; no application or test change.
+
+- **Voice `5d57c5f4c`, onset hold O1 fix: REVIEWED, O1 CLOSED.** Every hold gets a sequence number. The quiet release and the 1.5 s timeout each capture the number of the hold they were armed for, and `_release_if_same_hold` does nothing once that hold has ended. The quiet release clears `_wordless` only if it is still its own handle. Core's two probes, re-run on this head, now both pass: the quiet-release probe from the O1 finding, and the same interleaving for the timeout (run only on the fixed head). Hold B is not released. `tests/services/pipecat_voice`: 2,059 passed, 1 skipped. Observation, not a defect: within one hold, if speech resumes between the timer firing and its task running, the release still goes ahead. That behaves as if the timer had fired a moment earlier, and a turn start is still re-checked. 0.7 s still needs a fresh live grade (founder approval for spend).
+- **Integration `c8d7257e0`, CH-72 note 8: REVIEWED, note 8 CLOSED.** Endorsement now requires support weight greater than oppose plus revise weight, a strict weighted majority, instead of the plurality winner. Votes are limited to support, oppose or revise; anything else falls back to `revise` and also fails the model-confidence check. Weights are fixed positive constants (`REVIEWER_PERSONAS`), so there are no negative or unknown weights to exploit. A 1-1 split and 2 of 5 support are no longer endorsed. All test modules that touch the consensus engine or personas: 87 passed. Knockout: restoring `consensus_vote == "support"` fails 2 (`split`, `tie`). Hosted run cited by Integration not re-checked here.
+- **Integration `3a7fa3122`, C04 a1 proposal identity: REVIEWED, no defect; it fixes a defect in Core's `3a27b6f4e`.** Core's follow-up took the reply's `id` and `expires_at` from the stored state re-read after saving. If another turn replaced the proposal in between, the reply showed proposal A's details with B's id. Approving it then passed the id check and confirmed B. Core's type-and-status check did not prevent this. Integration's change takes `id` and `expires_at` from the proposal this turn stamped. `stamp_pending_write_binding` always sets both on a fresh dict, so there is no missing-key path. The new `replaced` case drives the approval route with the displayed id and gets 409 `pending_action_mismatch`, with B left pending. Local: included in the 1,002-test run in the entry above. Core's earlier a1 follow-up entry is corrected by this one.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `a2ba79165` / `095d5f15c`; this entry is the next commit |
+| track / milestone | Voice, Integration (Core review) / M1 |
+| requirement_ids | Voice onset hold O1; CH-72 note 8; C04 a1 |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 2,059 + 1 skipped (Voice); 87 (consensus); 1,002 (connector execution, earlier entry); knockout fails 2 / none / hosted runs not re-checked, live Voice grade not run |
+| status_by_requirement | O1 CLOSED; CH-72 note 8 CLOSED; C04 a1 proposal identity REVIEWED. None certified |
+| remaining_blockers | Voice: fresh live grade of 0.7 s (founder approval for spend). C04: open clauses unchanged |
+| next_action / owner | none from Core on these three |
