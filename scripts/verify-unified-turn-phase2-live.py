@@ -217,7 +217,7 @@ async def chat_turn(
     }
 
 
-def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso: str, phrase_category: str | None = None, pending_status: bool = False) -> dict | None:
+def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso: str, phrase_category: str | None = None, pending_status: bool = False, connector_status: bool = False) -> dict | None:
     for _ in range(20):
         rows = (
             sb.table("audit_events")
@@ -227,6 +227,7 @@ def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso:
             .eq("resource_id", conversation_id)
             .in_(
                 "action",
+                ["intent_gateway.connector_status.completed"] if connector_status else\
                 ["action_lifecycle.write_status.answered"] if pending_status else [
                     "unified_turn.shadow.completed",
                     "unified_turn.live.completed",
@@ -552,6 +553,15 @@ def judge_case(case: dict[str, Any], turn: dict[str, Any], shadow: dict | None) 
 
     if shadow is None and not kb_without_audit:
         failures.append("missing_shadow_audit")
+    elif case.get("id") == "imperfect_connectr":
+        types = meta.get("connector_types")
+        count = meta.get("connector_count")
+        if (shadow.get("action") != "intent_gateway.connector_status.completed"
+                or meta.get("lookup") != "getConnectorStatus"
+                or not isinstance(types, list) or not all(isinstance(t, str) and t for t in types)
+                or types != sorted(set(types)) or type(count) is not int or count < len(types)
+                or bool(count) != bool(types) or not assistant.strip()):
+            failures.append("connector_status_evidence_mismatch")
     elif case.get("id") == "status_check_pending":
         pending = case["seed"]["pending_task"]
         if (shadow.get("action") != "action_lifecycle.write_status.answered"
@@ -731,6 +741,7 @@ async def main() -> int:
                     sb, org_id=org_id, conversation_id=conv_id, after_iso=started,
                     phrase_category=case.get("phrase_category"),
                     pending_status=case["id"] == "status_check_pending",
+                    connector_status=case["id"] == "imperfect_connectr",
                 )
                 verdict = judge_case(case, turn, shadow)
                 results.append(

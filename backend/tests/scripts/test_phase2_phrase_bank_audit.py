@@ -175,7 +175,14 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
     _mock_prepare_stream_guardrails(monkeypatch)
     monkeypatch.setattr(reasoning, "run_unified_turn_shadow", AsyncMock(return_value=reasoning.UnifiedTurnShadowResult(
         outcome_kind="clarifying_question", user_message="Which address should I use?")))
-    for case in probe["CASES"][:3]:
+    from tests.services.test_shortcut_scoped_audits import _row
+    from app.services.connector_status_reply_service import answer_connector_status_question
+    inventory = [_row("gmail"), _row("slack", executable=False), _row("gmail")]
+    monkeypatch.setattr("app.services.assistant_tools.tool_connector_status",
+                        lambda *a, **kw: {"connectors": inventory})
+    connector_case = next(c for c in probe["CASES"] if c["id"] == "imperfect_connectr")
+    for case in [*probe["CASES"][:4], connector_case]:
+        state.get_task_state.return_value = case.get("seed", {})
         conv = str(uuid.uuid4())
         body = dict(messages=[dict(role="user", content=case["message"])], conversation_id=conv,
                     org_id=org, preferred_persona="default", mode=case.get("mode", "standard"))
@@ -188,8 +195,16 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
         parsed = probe["parse_sse"](response.text)
         assert parsed["assistant"], response.text[-500:]
         row = await asyncio.to_thread(probe["fetch_shadow_audit"], db, org_id=org, conversation_id=conv,
-                                      after_iso=started, phrase_category=case.get("phrase_category"))
+                                      after_iso=started, phrase_category=case.get("phrase_category"),
+                                      pending_status=case["id"] == "status_check_pending",
+                                      connector_status=case is connector_case)
         assert row, case["id"]
+        if case is connector_case:
+            expected = answer_connector_status_question(case["message"], client=db, org_id=org, settings=settings)
+            assert parsed["assistant"].strip() == expected.text
+            assert row["metadata"]["connector_types"] == ["gmail", "slack"]
+            assert row["metadata"]["connector_count"] == len(inventory)
+            assert row["metadata"]["state"] == expected.state.value
         verdict = probe["judge_case"](case, {"http": 200, "assistant": parsed["assistant"]}, row)
         assert verdict["ok"], verdict["failures"]
         if case.get("phrase_category"):
