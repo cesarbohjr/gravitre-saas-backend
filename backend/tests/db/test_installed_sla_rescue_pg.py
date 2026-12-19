@@ -99,6 +99,10 @@ SCHEMA += RECEIPT_TABLE + RECEIPTS.split(RECEIPT_TABLE)[1].split(";", 1)[0] + ";
 
 
 class SetupQuery(_PgQuery):
+    def eq(self, col, val):
+        # This transport's play_runs represents the production uuid[] as jsonb.
+        return super().eq(col, "[]" if col == "workflow_run_ids" and val == "{}" else val)
+
     """Translate the installation, activation and event admission upserts to SQL."""
     def upsert(self, payload, *, on_conflict, ignore_duplicates=False):
         columns = list(map(sql.Identifier, payload))
@@ -132,7 +136,7 @@ class InstalledClient(_Client):
 
     def table(self, name):
         if name in {"play_installations", "workflow_active_versions", "webhook_event_receipts",
-                    "workflows", "workflow_defs", "domain_event_outbox"}:
+                    "workflows", "workflow_defs", "domain_event_outbox", "play_runs"}:
             return SetupQuery(self.db, name, lambda: None)
         if name == "workflow_runs" and hasattr(self, "scans"):
             query = ScanQuery(self.db, name, lambda: None)
@@ -310,15 +314,29 @@ def activate(db, *, bound):
     return version
 
 
-def interrupt_admission(pg, client, deliver):
+def interrupt_admission(pg, client, deliver, stage):
     # The child inherits synthetic SDK registrations, never a connection for
-    # use. Simulate process loss after the provider receipt, before INSERT.
+    # use. Stop on a committed boundary, before the workflow link.
     def submit():
         with psycopg.connect(host=pg.host, port=pg.port, user="postgres",
                              dbname="postgres", autocommit=True) as isolated:
             client.db = isolated
             isolated.execute("SET request.jwt.claim.role='service_role'")
-            plays.reserve_objective_play = lambda *_: os._exit(74)
+            def stop_after(fn):
+                def wrapped(*args, **kwargs):
+                    fn(*args, **kwargs)
+                    os._exit(74)
+                return wrapped
+
+            if stage == "admission":
+                plays.reserve_objective_play = lambda *_: os._exit(74)
+            elif stage == "reservation":
+                plays.reserve_objective_play = stop_after(plays.reserve_objective_play)
+            elif stage == "steps":
+                workflows.create_step = stop_after(workflows.create_step)
+            else:
+                assert stage == "link"
+                admission.TicketTrigger.link = lambda *_: os._exit(74)
             deliver()
 
     child = multiprocessing.get_context("fork").Process(target=submit)
@@ -330,10 +348,20 @@ def interrupt_admission(pg, client, deliver):
     assert child.exitcode == 74
 
 
-async def recover_admission(patch, pg, settings, send_again):
+async def recover_admission(patch, pg, settings, send_again, stage):
     """Start the real registered relay and race redelivery against its reservation."""
     reached, proceed = threading.Event(), threading.Event()
-    reserve = plays.reserve_objective_play
+    reserved = int(stage != "admission")
+    reserve = admission.TicketTrigger.require_reservation if reserved else plays.reserve_objective_play
+    failures = []
+    require = admission._require
+
+    def checked(valid):
+        if not valid:
+            failures.append(sys._getframe(1).f_lineno)
+        require(valid)
+
+    patch.setattr(admission, "_require", checked)
 
     def pause(*args):
         reached.set()
@@ -345,7 +373,11 @@ async def recover_admission(patch, pg, settings, send_again):
         fresh.execute("SET request.jwt.claim.role='service_role'")
         store = InstalledClient(fresh, pg)
         store.scans = []
-        patch.setattr(plays, "reserve_objective_play", pause)
+        if reserved:
+            patch.setattr(admission.TicketTrigger, "require_reservation", pause)
+            patch.setattr(plays, "reserve_objective_play", lambda *_: pytest.fail("second reservation"))
+        else:
+            patch.setattr(plays, "reserve_objective_play", pause)
         # Separate the service connection on the relay thread from HTTP.
         patch.setattr(relay, "shared_service_client", lambda *_: store)
         for module in (plays, workflows, hooks):
@@ -380,26 +412,50 @@ async def recover_admission(patch, pg, settings, send_again):
             await wait_for(lambda: state()[:2] == ("pending", 1))
             assert not reached.is_set()
             assert state()[2] == [] and state()[3].endswith("SLA Rescue admission not confirmed")
-            assert fresh.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+            assert fresh.execute("SELECT count(*) FROM play_runs").fetchone() == (reserved,)
             fresh.execute("UPDATE organization_members SET role='admin' WHERE user_id=%s", (REQUESTER,))
-            # Advance only the retry deadline, leaving delivery and leases to SQL.
-            fresh.execute("UPDATE domain_event_outbox SET available_at=now() WHERE event_type=%s",
-                          (admission.ADMISSION,))
+
+            def ready():
+                # Advance only the deadline. SQL owns delivery and leases.
+                fresh.execute("UPDATE domain_event_outbox SET available_at=now() WHERE event_type=%s",
+                              (admission.ADMISSION,))
+
+            ready()
             await wait_for(reached.is_set)
             assert state()[:2] == ("processing", 2)
             assert send_again().status_code == 409
-            assert fresh.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+            assert fresh.execute("SELECT count(*) FROM play_runs").fetchone() == (reserved,)
+            if stage == "link":
+                # The row must match the original sealed workspace, even with
+                # the correct workflow, Play, actor and deterministic run ID.
+                fresh.execute("""UPDATE workflow_runs SET parameters=jsonb_set(
+                    parameters,'{_core_objective_environment}',to_jsonb(gen_random_uuid()::text))""")
+                proceed.set()
+                await wait_for(lambda: state()[0] != "processing")
+                assert state()[:3] == ("pending", 2, []) and failures
+                assert fresh.execute("SELECT workflow_run_ids FROM play_runs").fetchall() == [([],)]
+                assert fresh.execute("SELECT status FROM workflow_runs").fetchall() == [("pending_approval",)]
+                fresh.execute("""UPDATE workflow_runs SET parameters=jsonb_set(
+                    parameters,'{_core_objective_environment}',to_jsonb(environment_id::text))""")
+                reached.clear()
+                proceed.clear()
+                failures.clear()
+                ready()
+                await wait_for(reached.is_set)
+                assert state()[:2] == ("processing", 3)
             proceed.set()
             await wait_for(lambda: state()[0] != "processing")
-            assert state()[:3] == ("delivered", 2, [admission.CONSUMER]), state()
+            assert state()[:3] == ("delivered", 3 if stage == "link" else 2, [admission.CONSUMER]), (state(), failures)
         finally:
             proceed.set()
             await relay.stop_domain_event_relay_scheduler(task)
 
 
 @pytest.mark.parametrize("interrupt,triggered,restart",
-                         [(False, False, False), (True, False, False), (True, True, False), (True, True, True)],
-                         ids=["normal", "lost_ack", "signed_trigger", "admission_restart"])
+                         [(False, False, False), (True, False, False), (True, True, False), (True, True, "admission"),
+                          (True, True, "reservation"), (True, True, "steps"), (True, True, "link")],
+                         ids=["normal", "lost_ack", "signed_trigger", "admission_restart",
+                              "reservation_restart", "steps_restart", "link_restart"])
 def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
     with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
             (MIGRATIONS / filename).read_text() for filename in (
@@ -624,16 +680,29 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
             db.execute("ALTER TABLE unavailable_receipts RENAME TO webhook_event_receipts")
             assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
             if restart:
-                interrupt_admission(pg, client, lambda: send(key))
+                interrupt_admission(pg, client, lambda: send(key), restart)
                 assert db.execute("SELECT count(*) FROM webhook_event_receipts").fetchone() == (1,)
-                assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
-                assert db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (0,)
+                reserved = restart != "admission"
+                has_run = restart in {"steps", "link"}
+                assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (int(reserved),)
+                assert db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (int(has_run),)
+                if reserved:
+                    (pinned, ids, status), = db.execute(
+                        "SELECT metadata->>'ticket_workflow_run_id',workflow_run_ids,status FROM play_runs").fetchall()
+                    assert pinned and ids == [] and status == "running"
+                if has_run:
+                    (original_run, sealed), = db.execute("SELECT id::text,parameters FROM workflow_runs").fetchall()
+                    assert original_run == pinned and APPROVAL_SCOPE_KEY in sealed
+                    prefix = db.execute("SELECT id FROM workflow_steps ORDER BY step_index").fetchall()
+                    assert len(prefix) == (1 if restart == "steps" else len(original["steps"]))
+                    early = http.post(f"/api/workflows/runs/{pinned}/approve", json={}, headers=auth(REVIEWER))
+                    assert early.status_code == 409 and not calls
                 (pending_event,) = db.execute("SELECT payload FROM domain_event_outbox WHERE status='pending'").fetchall()
                 assert set(pending_event[0]) == {"event", "actor", "claim_digest", "config_digest", "play_run_id"}
                 assert key not in json.dumps(pending_event)
                 assert send(key, ticket_id="43").status_code == 409
                 with monkeypatch.context() as patch:
-                    asyncio.run(recover_admission(patch, pg, settings, lambda: send(key)))
+                    asyncio.run(recover_admission(patch, pg, settings, lambda: send(key), restart))
                 assert db.execute("SELECT id::text FROM play_runs").fetchall() == [(pending_event[0]["play_run_id"],)]
             else:
                 response = send(key)
@@ -658,6 +727,12 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
             assert run_id == duplicate.json()["run_id"]
             if not restart:
                 assert response.json()["run_id"] == run_id
+            elif reserved:
+                assert run_id == pinned
+                steps = db.execute("SELECT id FROM workflow_steps ORDER BY step_index").fetchall()
+                assert len(steps) == len(snapshot["steps"])
+                if has_run:
+                    assert steps[:len(prefix)] == prefix and params == sealed
         assert params["_core_objective_environment"] == ENV_ID and params["play"]["objective_id"] == objective["id"]
         bound_config = snapshot["steps"][0]["config"]
         assert bound_config["connector_id"] == CONNECTOR and bound_config["param_sources"]["ticket_id"] == "42"

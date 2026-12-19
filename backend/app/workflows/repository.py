@@ -507,6 +507,7 @@ def create_execute_run(
     *, objective_environment_id: str | None = None,
     opportunity_environment_id: str | None = None,
     approver_roles_source: str | None = None,
+    ticket_run_id: str | None = None,
 ) -> dict:
     """Create execute run with approval snapshot. workflow_id required.
 
@@ -556,6 +557,10 @@ def create_execute_run(
                 or (parameters or {}).get("_core_opportunity_environment") != opportunity_environment_id):
             raise ValueError("Opportunity environment requires pending approval")
         row["environment_id"] = opportunity_environment_id
+    if ticket_run_id is not None:
+        if trigger_type != "webhook" or not objective_environment_id or schedule_id or rollback_of_run_id:
+            raise ValueError("Ticket admission requires a governed Objective webhook")
+        row["id"] = ticket_run_id
     if schedule_id:
         row["schedule_id"] = schedule_id
     if trigger_type == "schedule":
@@ -574,6 +579,8 @@ def create_execute_run(
     if not r.data or len(r.data) == 0:
         raise RuntimeError("workflow_runs insert returned no row")
     created = dict(r.data[0])
+    if ticket_run_id is not None and str(created.get("id")) != ticket_run_id:
+        raise RuntimeError("Ticket workflow identity was not acknowledged")
     if trigger_type == "schedule" and any(str(created.get(k)) != str(row[k]) for k in
         ("id", "org_id", "workflow_id", "environment", "schedule_id", "trigger_type")):
         raise RuntimeError("Schedule run identity was not acknowledged")
@@ -653,8 +660,11 @@ def create_step(
     step_index: int,
     step_name: str,
     step_type: str,
+    *,
+    ticket_step_id: str | None = None,
 ) -> dict:
     row = {
+        **({"id": ticket_step_id} if ticket_step_id else {}),
         "run_id": run_id,
         "org_id": org_id,
         "step_id": step_id,

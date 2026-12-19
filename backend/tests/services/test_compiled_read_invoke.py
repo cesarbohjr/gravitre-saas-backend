@@ -134,6 +134,16 @@ def test_workflow_step_compiles_f1_read(monkeypatch):
     assert action == "hubspot.contacts.search"
     assert isinstance(ctx.preflight_result, PreflightResult) and ctx.preflight_result.ok
     assert params["query"] == "Ada"
+    assert "_capability_fallback" not in params
+
+
+def test_required_ticket_identity_still_refuses_an_unscoped_read(monkeypatch):
+    from app.workflows import handlers
+
+    monkeypatch.setattr(handlers, "invoke_tool", lambda *_: pytest.fail("unexpected provider invocation"))
+    context = SimpleNamespace(config={"require_ticket_identity": True}, parameters={}, run_id="ticket-run")
+    with pytest.raises(handlers.ToolStepFailedError, match="Missing ticket source or identity"):
+        handlers._invoke_canvas_registered_tool(context, "capability.support.ticket.read", {"ticket_id": "42"})
 
 
 def _capability_step(monkeypatch, alternatives, invoke, params=None):

@@ -11,7 +11,7 @@ import json
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -83,6 +83,75 @@ class TicketTrigger:
             },
             "criticality": "critical",
         }
+
+    def workflow_run_id(self, claim):
+        # The existing Play slot owns exactly one immutable workflow identity.
+        return str(uuid5(UUID(claim.run_id), "sla-rescue:" + self.event.workflow_id))
+
+    def require_reservation(self, client, claim, expected):
+        _require(self.delivery is not None)
+        rows = (client.table("play_runs").select("*").eq("org_id", self.org)
+                .eq("id", claim.run_id).limit(2).execute().data or [])
+        _require(len(rows) == 1 and all(rows[0].get(k) == v for k, v in expected.items()
+                                        if k != "started_at"))
+
+    @staticmethod
+    def step_id(run_id, step):
+        return str(uuid5(UUID(run_id), "pending:" + step["id"]))
+
+    def reconnect(self, client, claim, *, definition, parameters, run_hash,
+                  required_approvals, approver_roles, source):
+        """Only reattach the original, still untouched approval snapshot."""
+        from app.services.run_approver_rules import SOURCE_KEY, SOURCES
+        from app.workflows.repository import create_step, get_run_with_steps
+
+        run_id = self.workflow_run_id(claim)
+        owners = (client.table("workflow_runs").select("id").eq("org_id", self.org)
+                  .eq("parameters->play->>run_id", claim.run_id).limit(2).execute().data or [])
+        if not owners:
+            return None
+        _require(self.delivery is not None and len(owners) == 1 and owners[0]["id"] == run_id)
+        run = get_run_with_steps(client, self.org, run_id, self.scope.environment)
+        expected = {
+            "org_id": self.org, "id": run_id, "workflow_id": self.event.workflow_id,
+            "workflow_version_id": str(self.scope.version_id), "trigger_type": "webhook",
+            "triggered_by": self.actor, "run_type": "execute", "status": "pending_approval",
+            "approval_status": "pending_approval", "environment": self.scope.environment,
+            "environment_id": claim.environment_id, "definition_snapshot": definition,
+            "run_hash": run_hash, "required_approvals": required_approvals,
+            "approver_roles": list(approver_roles),
+            "parameters": {**parameters, **({SOURCE_KEY: source} if source in SOURCES else {})},
+        }
+        _require(run and _digest({k: run.get(k) for k in expected}) == _digest(expected))
+        _require(not client.table("run_approvals").select("run_id").eq("org_id", self.org)
+                 .eq("run_id", run_id).limit(1).execute().data)
+        # A stopped worker can leave only a prefix of the pending steps.
+        # Stable primary keys also fence an overlapping original worker.
+        steps = run["steps"]
+        planned = definition["steps"]
+        _require(len(steps) <= len(planned))
+        for i, step in enumerate(planned):
+            fields = dict(run_id=run_id, org_id=self.org, step_id=step["id"], step_index=i,
+                          step_name=step["name"], step_type=step["type"])
+            uid = self.step_id(run_id, step)
+            if i < len(steps):
+                _require(steps[i]["id"] == uid and steps[i]["status"] == "pending"
+                         and all(steps[i].get(k) == v for k, v in fields.items()))
+            else:
+                inserted = create_step(client, ticket_step_id=uid, **fields)
+                _require(inserted["id"] == uid and inserted["status"] == "pending")
+        return {"run_id": run_id, "status": "pending_approval", "approval_required": True}
+
+    def link(self, client, claim, ids, status):
+        run_id = self.workflow_run_id(claim)
+        _require(ids == [run_id] and status == "awaiting_approval")
+        # Never replace a link committed by a concurrent delivery.
+        saved = (client.table("play_runs").update({"workflow_run_ids": ids, "status": status})
+                 .eq("org_id", self.org).eq("id", claim.run_id).eq("status", "running")
+                 .eq("created_by", self.actor).eq("installation_id", str(self.scope.installation_id))
+                 .eq("metadata->>ticket_workflow_run_id", run_id)
+                 .eq("workflow_run_ids", "{}").execute().data or [])
+        _require(len(saved) == 1 and saved[0].get("workflow_run_ids") == ids)
 
     def claim_event(self, client, claim):
         """Persist the authorized request before taking the provider-wide fence.
@@ -200,6 +269,28 @@ class TicketTrigger:
         return definition
 
 
+def require_ticket_link(client, run):
+    """An unlinked workflow cannot collect approvals during recovery."""
+    from app.services.objective_execution_scope import active_environment_id
+
+    params = run.get("parameters")
+    if run.get("trigger_type") != "webhook" or not isinstance(params, dict):
+        return
+    play = params.get("play")
+    if not isinstance(play, dict) or play.get("key") != PLAY:
+        return
+    _require(play.get("run_id") and play.get("installation_id") and params.get("_core_objective_environment"))
+    _require(run.get("environment_id") == params["_core_objective_environment"]
+             == active_environment_id(client, run["org_id"], run["environment"]))
+    rows = (client.table("play_runs").select("metadata,workflow_run_ids").eq("org_id", run["org_id"])
+            .eq("id", play["run_id"]).eq("created_by", run["triggered_by"])
+            .eq("installation_id", play["installation_id"]).eq("play_key", PLAY)
+            .eq("trigger_type", "webhook").limit(2).execute().data or [])
+    _require(len(rows) == 1 and rows[0]["workflow_run_ids"] == [run["id"]])
+    # Prior already-linked runs predate the pinned ID.
+    _require((rows[0].get("metadata") or {}).get("ticket_workflow_run_id", run["id"]) == run["id"])
+
+
 async def start_rescue(client, settings, workflow, scope, event_id, payload, reviewer, *, delivery=None):
     from app.routers.goals import ObjectiveExecuteRequest, _execute_objective
 
@@ -227,10 +318,12 @@ async def start_rescue(client, settings, workflow, scope, event_id, payload, rev
     )
     steps = [s for s in result["steps"] if s.get("playKey") == PLAY]
     _require(len(steps) == 1 and steps[0].get("state") in {"started", "existing_execution"})
-    rows = (client.table("play_runs").select("workflow_run_ids").eq("org_id", org)
+    rows = (client.table("play_runs").select("workflow_run_ids,metadata").eq("org_id", org)
             .eq("id", steps[0]["playRunId"]).eq("created_by", actor).limit(2).execute().data or [])
     _require(len(rows) == 1 and len(rows[0].get("workflow_run_ids") or []) == 1)
-    return str(rows[0]["workflow_run_ids"][0]), steps[0]["state"] == "existing_execution"
+    linked = str(rows[0]["workflow_run_ids"][0])
+    _require((rows[0].get("metadata") or {}).get("ticket_workflow_run_id", linked) == linked)
+    return linked, steps[0]["state"] == "existing_execution"
 
 
 def _resume(client, row):

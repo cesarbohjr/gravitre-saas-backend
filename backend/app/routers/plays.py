@@ -681,6 +681,7 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
         return {"playRunId": row["id"], "status": row.get("status"),
                 "objectiveReplay": True, "executionAuthority": "canonical_workflow_runtime"}
 
+    resume_ticket = False
     run_lineage = _run_lineage(body, objective_claim, play_key)
     if objective_claim is not None:
         if (objective_claim.org_id != org_id or objective_claim.actor_id != user.get("user_id")
@@ -695,7 +696,10 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
 
             prior = revision_step_run(client, objective_claim, play_key=play.key)
         if prior is not None:
-            return replay(prior)
+            resume_ticket = (ticket_trigger is not None and ticket_trigger.delivery is not None
+                             and prior.get("status") == "running" and prior.get("workflow_run_ids") == [])
+            if not resume_ticket:
+                return replay(prior)
 
     researched = None
     if body.objective_id:
@@ -872,9 +876,13 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                 raise ObjectiveClaimConflict(blocker)
         if ticket_trigger is not None:
             ticket_trigger.claim_event(client, objective_claim)
-        prior = reserve_objective_play(client, play_row, objective_claim)
-        if prior is not None:
-            return replay(prior)
+            play_row["metadata"]["ticket_workflow_run_id"] = ticket_trigger.workflow_run_id(objective_claim)
+        if resume_ticket:
+            ticket_trigger.require_reservation(client, objective_claim, play_row)
+        else:
+            prior = reserve_objective_play(client, play_row, objective_claim)
+            if prior is not None:
+                return replay(prior)
     else:
         client.table("play_runs").insert(play_row).execute()
 
@@ -926,11 +934,18 @@ async def _run_play(play_key: str, body: RunPlayRequest, member: tuple,
                 "approvalRequired": bool(result.get("approval_required")),
             })
         aggregate_status = "awaiting_approval" if any(row["approvalRequired"] for row in workflow_runs) else "running"
-        client.table("play_runs").update({
-            "workflow_run_ids": run_ids,
-            "status": aggregate_status,
-        }).eq("id", play_run_id).eq("org_id", org_id).execute()
+        if ticket_trigger is not None:
+            ticket_trigger.link(client, objective_claim, run_ids, aggregate_status)
+        else:
+            client.table("play_runs").update({
+                "workflow_run_ids": run_ids,
+                "status": aggregate_status,
+            }).eq("id", play_run_id).eq("org_id", org_id).execute()
     except Exception:
+        if ticket_trigger is not None:
+            # An insert or link may have committed. Only the authorized relay
+            # may reconcile it. A failed contender must never erase the winner.
+            raise
         client.table("play_runs").update({
             "workflow_run_ids": run_ids,
             "status": "partial_success" if run_ids else "failed",

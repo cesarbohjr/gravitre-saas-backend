@@ -1925,9 +1925,10 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             detail="Role validation failed",
         ) from e
 
-    # Concurrency check
+    # A relay may inspect its own pending admission, never a different active run.
+    ticket_run_id = ticket_trigger.workflow_run_id(objective_claim) if ticket_trigger is not None else None
     active_run_id = check_concurrency(client, org_id, workflow_id, environment_name=environment_name)
-    if active_run_id:
+    if active_run_id and active_run_id != ticket_run_id:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=active_run_conflict_detail(active_run_id),
@@ -1976,6 +1977,18 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
             raise HTTPException(status_code=409, detail="Opportunity Play requires current workspace and approval policy")
         parameters["_core_opportunity_environment"] = opportunity_environment_id
         run_hash = compute_run_hash(definition, parameters, schema_version)
+    if ticket_trigger is not None:
+        from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY, seal_approval_scope
+
+        # Seal in the same insert so even a crash before the first step
+        # leaves an immutable approval surface to compare with current policy.
+        parameters[APPROVAL_SCOPE_KEY] = seal_approval_scope(definition)
+        prior = ticket_trigger.reconnect(
+            client, objective_claim, definition=definition, parameters=parameters, run_hash=run_hash,
+            required_approvals=required_approvals, approver_roles=approver_roles, source=resolution_source(resolution),
+        )
+        if prior is not None:
+            return prior
     if approval_required:
         try:
             run = create_execute_run(
@@ -1992,7 +2005,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 approver_roles=approver_roles,
                 approver_roles_source=resolution_source(resolution),
                 environment_name=environment_name,
-                **({"trigger_type": "webhook"} if ticket_trigger is not None else {}),
+                **({"trigger_type": "webhook", "ticket_run_id": ticket_run_id} if ticket_trigger is not None else {}),
                 **({"objective_environment_id": objective_environment_id} if objective_environment_id is not None else {}),
                 **({"opportunity_environment_id": opportunity_environment_id}
                    if opportunity_environment_id is not None else {}),
@@ -2015,7 +2028,8 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
         run_id = str(run["id"])
         from app.services.workflow_approval_scope import persist_run_approval_scope
 
-        persist_run_approval_scope(client, run_id, definition)
+        if ticket_trigger is None:
+            persist_run_approval_scope(client, run_id, definition)
         _record_workflow_run_usage(client, org_id, environment_name, plan)
         if approval_floor_applied:
             write_audit_event(
@@ -2038,6 +2052,7 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 step_index=idx,
                 step_name=sdef["name"],
                 step_type=sdef["type"],
+                **({"ticket_step_id": ticket_trigger.step_id(run_id, sdef)} if ticket_trigger is not None else {}),
             )
             if reviewer is not None and objective_claim is not None and sdef["type"] == "invoke_tool":
                 action = (sdef.get("config") or {}).get("action")
@@ -3064,6 +3079,10 @@ async def approve_run(
     run = get_run_with_steps(client, org_id, run_id_str, environment_name)
     if not run:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    if run.get("trigger_type") == "webhook":
+        from app.services.objective_ticket_trigger import require_ticket_link
+
+        require_ticket_link(client, run)
     opportunity_params = run.get("parameters")
     opportunity_scope = opportunity_params.get("_core_opportunity_environment") if isinstance(opportunity_params, dict) else None
     if opportunity_scope:
