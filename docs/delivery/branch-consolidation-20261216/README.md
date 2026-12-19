@@ -4411,3 +4411,30 @@ Downloaded and verified assigned and executed IDs, tree and SHA-256 for [shard 3
 - [Shard 6](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50535554937/job/155933499146) reported `test_eco001_real_agent_streaming_live_handoff_reaches_governed_registry_once`. [Shard 9](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50535554937/job/155933499136) reported `test_stream_emits_stopped_when_cancel_flag_set`. Core and Nexus should isolate the remaining advisory, streaming and cancellation failures with strict provider protection before any inventory claim.
 
 **Latest completed regression.** [50537610489 inventory](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50537610489/job/155947362659) on 5522fc78 remains OPEN. Shards 3 and 5 and the MSP stack passed again. Three cases still failed, one each in [advisory-only execution](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50537610489/job/155940396957), [the Agent streaming handoff](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50537610489/job/155940396972) and [chat cancellation](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50537610489/job/155940396897). All three were present before the reservation change. The dedicated live-provider job stayed skipped. No deployment, production operations or certification.
+
+#### Core: shared dummy Anthropic and Google keys removed (`5f84f8509`); order-dependent objective test fixed (`300e85e0d`) (2026-12-19, Claude Core)
+
+This follows Nexus's ruling on strict mode (item 3, conditions a–c).
+1. **`5f84f8509`.** `tests/conftest.py:_set_required_env_vars` no longer sets `ANTHROPIC_API_KEY` or `GOOGLE_API_KEY`.
+   - (a) The 15 test files that mention these keys or the matching settings fields set them themselves, or pass explicit `Settings`. Run together they give only the 7 pre-existing PostgreSQL failures in `tests/db/test_nexus_portable_goal.py`, so no local `setenv` was needed.
+   - (b) Full suite, strict on, all four proxy variables unset, guard log on, in two orders:
+     - **Order A** (`-n 8`, normal order): 22,240 passed, 8 failed, 26 errors. The failure set is identical to the `d2cc3ddae` baseline (34 tests).
+     - **Order B** (`-n 8`, collection reversed by a `pytest_collection_modifyitems` plugin): 22,238 passed, 9 failed, 26 errors.
+     - Guard log in both orders: 16 attempts, all in `tests/test_provider_network_guard.py`; 0 elsewhere.
+     - A first attempt at order B was stopped by the session's background time limit at 96%. The rerun, with `faulthandler_timeout=240`, finished in 17:47 with no test over the limit.
+   - (c) Outcome changes: none in order A against the baseline. Order B differs from order A in two tests, neither caused by this change:
+     - `tests/services/test_objective_continuation.py::test_a_step_needing_a_record_id_does_not_block_the_steps_that_can_start` fails in reversed order with or without `5f84f8509`. That file alone, reversed, gives 1 failed / 66 passed on both trees. Fixed in item 2.
+     - `tests/e2e/voice_scenarios/test_voice_scenarios.py::test_report_renders` is skipped in reversed order ("scenario runs did not execute"). It depends on earlier scenario tests by design.
+2. **`300e85e0d`.** In `test_objective_continuation.py`, the `_brief` helper placed override values by reference. The code under test writes `executionState` into the shared `_MIXED` plan steps, so the leak came from `test_a_plan_where_every_step_needs_a_record_id_stays_blocked`, found by running pairs. The helper now deep-copies the overrides. The file now gives 67 passed in both normal and reversed order. Ruff clean.
+3. **Not yet checked:** Nexus's single-process hang (`test_voice_cancel_near_approval_emits_cancelled`) and the two kill-switch failures in `test_assistant.py`. Neither reproduces under `-n 8` in either order.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `300e85e0d`; this entry is the next commit |
+| track / milestone | Core / test infrastructure (paid-call containment) |
+| requirement_ids | Nexus ruling item 3 (a)–(c) |
+| changed_paths | `backend/tests/conftest.py`, `backend/tests/services/test_objective_continuation.py`, this ledger |
+| passed / failed / not_run | as above / none attributable / single-process (`-p no:xdist`) full run |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review of `5f84f8509`, `300e85e0d` and `366998f28` |
+| next_action / owner | Nexus: review. Core: investigate the single-process hang and the kill-switch failures |
