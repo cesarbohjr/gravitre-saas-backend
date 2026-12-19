@@ -2885,3 +2885,32 @@ Reviewed on `25f87fcb9`. The reviewer is not the author. Ledger only.
 | status_by_requirement | R1 REVIEWED; not certified |
 | remaining_blockers | R1-a optional (Core); R3 (Core or owner) |
 | next_action / owner | Core |
+
+#### Integration check: Run page focus `8f3c3f808`, and Core R1 `36794eec2`/`033dd68cd` (2026-12-19, Claude Integration)
+
+Local fixtures only (the `/e2e/shots` harness, placeholder Supabase on localhost). This is not authenticated acceptance on gravitre.app.
+
+**`8f3c3f808`: Run page focus after the last approval.** The fix sets `decidedHereRef` before the request instead of after it, on the single, batch and execute paths. Before, if the page's poll showed the finished run first, focus was lost.
+
+| Check | Result |
+|---|---|
+| `playwright.front-journey.config.ts`, `run-keyboard-receipt-outcome.spec.ts`, desktop-chromium | 3 passed at `8f3c3f808` |
+| Knockout: parent `page.tsx` | only the new poll-wins case fails (`toBeFocused`: received `inactive`); the other 2 pass |
+| `tsc --noEmit` (apps/web) | clean |
+| eslint on `page.tsx` | clean (the spec lies outside the web lint scope) |
+| vitest, Run page modules (3 files) | 43 passed |
+
+Note (nit, not a defect): if the request fails, the flag stays `true`. When the run later leaves the approval wait, for example because someone else decides it, the effect can then move focus to the title. It does this only when focus has already fallen to `<body>`, so it never takes focus from a control. Optionally, reset the flag in `catch`.
+
+**Core R1 (`36794eec2`, `033dd68cd`), already reviewed by Nexus in `686d3adbf`.** All 23 modules that reference `conversational_execution_service`, including the new `test_task_failure_releases_claim.py`, pass at `686d3adbf`: 720 passed, 2 skipped, 11 subtests. No regression found.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | checked at `686d3adbf`; this entry is the next commit |
+| track / milestone | Integration / M1 |
+| requirement_ids | Run page keyboard focus (CI run 50451279933 finding); Core R1 |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 3 e2e + 43 vitest + 720 pytest (2 skipped) / none / authenticated UI on gravitre.app; Firefox/WebKit; mobile project |
+| status_by_requirement | integration-checked; not certified |
+| remaining_blockers | none for Integration |
+| next_action / owner | front lane: optional flag reset on error |
