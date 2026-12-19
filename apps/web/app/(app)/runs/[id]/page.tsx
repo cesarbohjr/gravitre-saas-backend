@@ -296,6 +296,10 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const unconfirmedDecisions = useUnconfirmedDecisions()
   const decisionUnconfirmed = unconfirmedDecisions.has(id)
   const unconfirmedNoticeRef = useRef<HTMLParagraphElement | null>(null)
+  // After a decision made here, the approval card goes away and takes keyboard focus with it. Put focus on
+  // the page title then, so a keyboard or screen-reader user keeps their place and hears the new state.
+  const titleRef = useRef<HTMLHeadingElement | null>(null)
+  const decidedHereRef = useRef(false)
   useEffect(() => {
     if (decisionUnconfirmed) unconfirmedNoticeRef.current?.focus()
   }, [decisionUnconfirmed])
@@ -623,6 +627,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       }, scope)
       if (!canActInCurrentScope()) return
       showApprovalReceipt(result)
+      decidedHereRef.current = true
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
       if (!canActInCurrentScope()) return
@@ -659,6 +664,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
       }, scope)
       if (!canActInCurrentScope()) return
       showApprovalReceipt(result)
+      decidedHereRef.current = true
       await Promise.allSettled([mutate(), mutateApprovalBatch()])
     } catch (err) {
       if (!canActInCurrentScope()) return
@@ -687,6 +693,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
         : await approvalsApi.reject(id, undefined, scope)
       if (!canActInCurrentScope()) return
       showApprovalReceipt(result)
+      decidedHereRef.current = true
       await Promise.allSettled([mutate()])
     } catch (err) {
       if (!canActInCurrentScope()) return
@@ -729,6 +736,13 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const artKind = runArtKind(run.status)
   const awaitingStep = steps.find((step) => step.status === "awaiting_approval")
   const approvalWaiting = isApprovalWait(run.status)
+  useEffect(() => {
+    if (approvalWaiting || !decidedHereRef.current) return
+    decidedHereRef.current = false
+    // Only when focus was dropped (the focused button is gone); never take it from somewhere the person moved to.
+    const active = document.activeElement
+    if (!active || active === document.body) titleRef.current?.focus()
+  }, [approvalWaiting])
   // Display counts only steps that actually ran; skipped steps are called out on their own.
   const stepsDone = steps.filter((step) => step.status === "completed").length
   const stepsSkipped = steps.filter((step) => step.status === "skipped").length
@@ -862,7 +876,7 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
                   onRefresh={() => void refreshRunEvidence(mutate, refreshOutcome)}
                 />
               </div>
-              <h1 id="run-outcome-title">{headline}</h1>
+              <h1 id="run-outcome-title" ref={titleRef} tabIndex={-1}>{headline}</h1>
               <div className="ro-meta">
                 <span className={cn("ov-pill", statusTone)}>
                   <span className="ro-dot" aria-hidden />

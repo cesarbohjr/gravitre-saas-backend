@@ -456,6 +456,17 @@ function AppShellFrame({ children, title, fillViewport, persistent = false }: Ap
       className="flex h-screen supports-[height:100dvh]:h-dvh overflow-hidden bg-[color:var(--g-frame)] text-foreground"
       data-page-family={pageFamily}
     >
+        {/* First tab stop: lets a keyboard user pass the sidebar and top bar (WCAG 2.4.1). Hidden until focused. */}
+        <a
+          href="#main-content"
+          onClick={(event) => {
+            event.preventDefault()
+            mainRef.current?.focus()
+          }}
+          className="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:left-3 focus-visible:top-3 focus-visible:z-[1000] focus-visible:rounded-md focus-visible:bg-background focus-visible:px-3 focus-visible:py-2 focus-visible:text-sm focus-visible:font-medium focus-visible:text-foreground focus-visible:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Skip to main content
+        </a>
         <Sidebar
           isOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
@@ -559,7 +570,11 @@ function AppShellFrame({ children, title, fillViewport, persistent = false }: Ap
 
           <main
             ref={mainRef}
+            id="main-content"
+            tabIndex={-1}
             className={cn(
+              // Focused only by the skip link; the container itself shows no ring.
+              "outline-none",
               // min-w-0 + overflow-x-hidden stop any wide inner child (tables,
               // flex rows, charts) from forcing the whole viewport wider than
               // the screen on mobile. Wide data views own their own x-scroll.
