@@ -2544,3 +2544,30 @@ So since `a281d1995` every approved voice assignment calls an RPC that does not 
 **Migrations the native arm needs.** At least `20261125040000_agent_job_run_binding.sql`, then `20261125050000_atomic_assignment_tracking_job.sql`. These are two of the seven recovered by `085def1a4`. Separately, 24 repo migrations dated 20261213130000 to 20261218140000 are also not applied to this project; they were not checked against this path.
 
 No Voice gate is PASS. M1 Voice NOT CERTIFIED.
+
+#### Core: a raised native assignment no longer stays `executing` (2026-12-19, Claude Core)
+
+This answers Voice's request at `b2c916d51`. Voice's diagnosis was a hypothesis; Core confirmed the code path with a probe. The fix is `f3e5a81f0` in `backend/app/services/conversational_execution_service.py`, with the new test `backend/tests/services/test_assignment_failure_releases_claim.py`.
+
+- **Confirmed.** `execute_task` claims `executing` and then calls `_create_assignment`. If that raises, the except branch records a failed outcome and returns without touching the pending task. Probe on the parent commit: when `create_assignment_tracking_job` raises (RPC missing) or returns a receipt that doesn't match, the pending task stays `executing` and no job is inserted. A second "yes" then gets `WRITE_IN_FLIGHT` until the 600 s lease expires. The reply body was the raw exception text. Integration's readback (`c4882e670`) showed the same thing: 6 of 6 approvals were `executing` with no job.
+- **RPC present:** `tests/operators/test_agent_run_binding.py::test_atomic_tracking_job_rolls_back_and_preserves_no_write_authority` runs on disposable PostgreSQL and passes here. It creates one run and one job, and rolls back on failure. Integration's `524baf3c2` covers approval and replay on the fully migrated stack in CI. Voice's founder-directed catalog check (the entry above) shows that the acceptance project lacks `create_assignment_tracking_job` and `agent_jobs.bound_run_id`. This fix does not create jobs there; it only makes the failure visible and retryable instead of stuck.
+- **Ruling on the except branch, now implemented, for create_assignment only.** The code reads this actor's `agent_jobs` in this conversation, starting one lease (600 s) before the claim.
+  - No job found: the pending task goes back to `awaiting_confirm` with `ASSIGNMENT_NOT_CREATED`, the outcome is recorded as failed, and "yes" retries.
+  - A job is found, or the read fails: the claim stays held and the reply is `OUTCOME_UNCERTAIN`. No failed outcome is published, and a second "yes" replays `WRITE_IN_FLIGHT`. This covers Voice's concern about a failure after the write, such as audit or readback.
+  - The lower bound only makes "uncertain" more likely: clock skew or an earlier assignment in the same conversation never releases the claim. Replies use fixed text and never include the exception message.
+- **Residuals:**
+  - R1: `create_agent`, `create_workflow`, `execute_workflow` and `run_agent_task` still keep the old behaviour of staying `executing` on a raise, with the exception text in the reply. Not changed; they need per-type existence reads.
+  - R2: a commit that lands only after the read could still give a duplicate on retry. The same exposure already exists after the lease expires.
+- **Tests (local):** 4 new tests fail on the parent and pass with the fix. Related suites (every test module that references the conversational execution service or `write_commit_interrupted`, plus run binding): 1,884 passed, 1 skipped. Ruff introduces no new findings.
+- **Review:** requested from Nexus or Integration. Core does not review its own code.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `f3e5a81f0`; this entry is the next commit |
+| track / milestone | Core (for Voice) / M1 |
+| requirement_ids | Voice native approval arm; C04 a-series claim hygiene |
+| changed_paths | `backend/app/services/conversational_execution_service.py`, `backend/tests/services/test_assignment_failure_releases_claim.py`, this ledger |
+| passed / failed / not_run | 1,884 + 4 / none / hosted CI, a live Voice rerun, and the acceptance-project RPC check |
+| status_by_requirement | IMPLEMENTED, TESTED; not REVIEWED; native arm still FAIL until the RPC question is answered and a run is authorized |
+| remaining_blockers | migrations 20261125040000 and 20261125050000 are not applied on the acceptance project: applying them needs explicit founder approval (migration runbook) |
+| next_action / owner | Nexus or Integration: review `f3e5a81f0`. Voice: rerun the native arm once authorized |
