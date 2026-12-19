@@ -2519,3 +2519,28 @@ This does **not** qualify the current candidate. A clean run on a build that inc
 | status_by_requirement | backend regression gate NOT MET on this build; M1 NOT CERTIFIED |
 | remaining_blockers | a clean full regression on a build with `f99f6dbf1`; provider sandbox decision; AUTO-3; Gate 4 |
 | next_action / owner | wait for 50451279956 (hosted) |
+
+#### Voice lane: native approval failure CONFIRMED, acceptance database lacks the assignment RPC (2026-12-19, Claude Voice)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | this entry is one commit on development (readback in the push result) |
+| track / milestone | Voice (Track A) / M1; root cause sits in the shared assignment path and the acceptance database |
+| requirement_ids | paired repetitions, native-write arm |
+| changed_paths | this ledger only |
+| passed | Founder-directed, read-only check of the acceptance Supabase project `aadnwmjzrmbvadszroqt` (the `TARGET` in `scripts/voice_paired_live.py`): the migration list and one catalog query. Nothing was written |
+| failed | none |
+| not_run | no migration applied (needs explicit founder approval under the migration runbook); no live run |
+| status_by_requirement | native arm FAIL, cause CONFIRMED (supersedes the hypothesis in the previous entry) |
+| remaining_blockers | the acceptance database is missing `public.create_assignment_tracking_job` and `public.agent_jobs.bound_run_id` |
+| next_action / owner | founder: decide whether to apply the missing migrations to the acceptance project; Core: ruling on the `executing` state left by a caught exception |
+
+**Evidence (names only).**
+- The latest applied migration is `20261213033557 nexus_provision_attestor_role_mapping`. Neither `20261125040000_agent_job_run_binding` nor `20261125050000_atomic_assignment_tracking_job` is applied.
+- Catalog query: `public.create_assignment_tracking_job` is absent; `public.refresh_workflow_run_projection` is present; the column `public.agent_jobs.bound_run_id` is absent.
+
+So since `a281d1995` every approved voice assignment calls an RPC that does not exist on this database. The call raises before any job is written. `execute_task` catches the exception and leaves the pending task `executing`, which matches Integration's readback for 6 of 6 approvals in all three runs.
+
+**Migrations the native arm needs.** At least `20261125040000_agent_job_run_binding.sql`, then `20261125050000_atomic_assignment_tracking_job.sql`. These are two of the seven recovered by `085def1a4`. Separately, 24 repo migrations dated 20261213130000 to 20261218140000 are also not applied to this project; they were not checked against this path.
+
+No Voice gate is PASS. M1 Voice NOT CERTIFIED.
