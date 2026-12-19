@@ -3387,3 +3387,34 @@ Verdict: **REVIEWED, no defect.**
 | status_by_requirement | `9d2521eb9`: REVIEWED (Core); ttft cause: not determined; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus rulings on the probe fixes (`f1620a204`); a founder-approved run |
 | next_action / owner | Nexus: rulings; founder: run decision |
+#### Integration check: development `939fa2122..f5e098757` (2026-12-19, Claude Integration)
+
+Local only. No provider, credentials or managed database.
+
+| Change | Check | Result |
+|---|---|---|
+| `37144920f`: Run page, a refused decision clears the decided-here flag (closes the Integration nit on `8f3c3f808`) | reset only in the refusal branch, after `unconfirmedDecisions.hold`; vitest Run page modules; keyboard e2e (desktop-chromium) at `2237641ae` | correct; 43 passed; 3 passed |
+| `d586cb0b6`: phrase-bank greeting/thanks audit in `agent_intelligence.py` | audit runs off-loop via the existing `submit_audit_off_loop` import; `tests/scripts/test_phase2_phrase_bank_audit.py` | 4 passed at `2237641ae`, `9422564d5` and `980aeb0d6`; it failed at `56496dc31` (hosted 50464599967, local), fixed by `2237641ae` |
+| `bc43233b6`, `e92a72f35`, `9d2521eb9`: Voice standing-acceptance diagnostics | `tests/test_voice_standing_acceptance.py` (rerun at `f5e098757`) | 10 passed, 16 subtests |
+| `fdc7d2b4b`: chat context isolation | `test_agent_intelligence.py`, `test_typed_live_streaming.py`, `routers/test_assistant.py` | 105 passed |
+| Core R3 `ccaf041c4`, conditional claim `0f058d68f` | 63 modules that reference the conversational execution or state service, at `980aeb0d6` | 1,413 passed, 15 skipped, 11 subtests |
+
+**Finding (medium, test hygiene): the "provider-free" signed chat replay still makes one outbound provider call.**
+- **Method.** I ran `test_signed_chat_persists_phase2_audits` with the HTTP(S) proxy pointed at a dead local port, so that any outbound request is visible.
+- **At `9422564d5`.** The test attempted OpenAI embeddings, moderation and chat completion with retries, the Anthropic failover, and the Supabase billing lookup (`test.supabase.co`). It then hit its new 45 s `wait_for` and failed. With the normal proxy, the 403s come back fast and it passes. The same attempts explain the hosted failure at 50467375292.
+- **At `980aeb0d6`, after `44a6aaed0` stubbed `ModelRouter.complete`.** The test passes in about 10 s. Moderation, completion, failover and billing calls are gone. One call remains: RAG embedding (`app.rag.embedding`: "embedding openai failed, trying voyage"), then `rag embedding unavailable`.
+- **Risk.** On a machine with real provider keys and network access, the replay would make a real embedding request, which costs money. The test passes either way, so nothing catches this.
+- **Suggested fix.** Stub the embedding/RAG retrieval in the test, as `ModelRouter.complete` is stubbed. Then assert that no outbound HTTP happens, for example by failing on any non-loopback transport.
+
+**Not complete:** a single run of all 78 modules that reference `agent_intelligence` at the head. My run hit its 28-minute limit and printed no result. At `56496dc31` the same set gave 1,356 passed and 1 failed, without per-test output; that failure is probably the phrase-bank case, which later commits fixed. The subsets above cover the changed code.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | checked at `980aeb0d6`; this entry is the next commit |
+| track / milestone | Integration / M1 |
+| requirement_ids | Run page focus; Phase 2 phrase-bank audit; Core R3 and conditional claim; Voice standing diagnostics |
+| changed_paths | this ledger only |
+| passed / failed / not_run | figures above / none at head / the full 78-module agent_intelligence run (timed out); authenticated UI |
+| status_by_requirement | integration-checked; hygiene finding open |
+| remaining_blockers | none for Integration |
+| next_action / owner | author of `test_phase2_phrase_bank_audit.py`: stub the embedding call and assert no outbound HTTP |
