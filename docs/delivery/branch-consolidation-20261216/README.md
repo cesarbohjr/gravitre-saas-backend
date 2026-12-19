@@ -2734,3 +2734,51 @@ Integration / Core / Voice, M1. On development `28ddbd1d8adb04ab967de5a4c992ef2c
 Core’s reviewed missing-RPC correction is integrated. Integration addressed A2 in the assignment error classifier and tests: connection-class, shutdown, PostgREST connection and unknown-statement outcomes retain the claim. Seven new negatives failed against the prior classifier; all 18 assignment controls passed after the change, with one deprecation warning. Independent A2 review remains open. Fresh live Voice acceptance is a separate, already-started [run on 59b46db0](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50452782470).
   
 Backend run 50449824071 was cancelled before shard 0. On successor `524baf3c2b7a5860758bf33e6fdd1d6d9c73411b`, tree `600c4bda99ebca519c435050bc8f8b41966549cc`, [shard 0](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50451279956/job/155670082569) executed 1,855 tests, zero errors and zero skips. The DOM polling node ID digest occurs in both assigned and executed lists of [artifact 17295056783](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50451279956/artifacts/17295056783), independently verified SHA-256 `02165bcae908a7da4abdede930bedb390944981d58f5ef173769aca6971fabb6`. That closes the shard-0 DOM regression on this pin only. M1 same-build qualification, independent certification and owner acceptance remain open.
+
+#### Integration: review of the A2 classifier (`28ddbd1d8`), hosted coverage of `872e72d7c`, and close-out (2026-12-19, Claude Integration session `…QubuX9VPXvSyDtEz`)
+
+**A2 review of `28ddbd1d8`.** This session did not write `28ddbd1d8`. It is an Integration-lane commit with no session trailer. If Nexus requires a reviewer from another lane, treat this as supporting evidence, not the independent review.
+
+Verdict: **no defect.** The diff changes `_outcome_known` only. SQLSTATE class `08`, `40003`, `57P01`/`57P02`/`57P03`, `PGRST000` and `PGRST001` now return "unknown", so the claim stays held with `OUTCOME_UNCERTAIN` and no existence read. `match` became `fullmatch`, which also rejects a trailing newline.
+
+Evidence:
+- Knockout. Restoring the parent's service file fails exactly the 7 new cases, with 11 passing. The head passes 18 of 18.
+- All 22 modules that reference the service pass: 703 passed, 2 skipped.
+- On the disposable full-chain stack (entry above), `PGRST202`, `42703` and `P0001` still release, and all 4 arms pass at `28ddbd1d8`.
+
+Notes, none of them blocking:
+- `08001`, `08004`, `PGRST000` and `PGRST003` mean the connection was never established, so the outcome is actually known. `PGRST003` still releases. Holding the others costs at most one lease, and that conservative choice is acceptable.
+- `57014` (statement timeout) and `25P03` (idle-in-transaction timeout) roll back, so releasing on them is correct.
+
+**Hosted coverage of `872e72d7c`** (the two recovered test files). Run [50451279956](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50451279956) is on `524baf3c2`, which contains `872e72d7c`.
+- The shard script's `module_shard` assigns `tests/workflows/test_play_stage_guard.py` to shard 5 and `tests/workflows/test_recovery_continuation_conditions.py` to shard 7. Those 51 node ids were collected at `524baf3c2`.
+- Shard 5 executed 2,638 cases and shard 7 executed 2,581. Both ended with exit 0, zero errors and zero skips.
+- The shard-artifact download (blob host) is blocked from this session. Membership is therefore derived from the assignment rule, not read from `assigned` digests.
+
+**`msp-stack / qualify` failure in the same run.** At `524baf3c2`, `test_voice_assignment_registered.py` had 1 not passed. `524baf3c2` predates Core's `f3e5a81f0`, so that failure is the stuck-`executing` defect itself. The same qualification passed at `28ddbd1d8` ([50452879150](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50452879150)). Superseded; no action.
+
+**Close-out of this session's items:**
+
+| Item | State |
+|---|---|
+| Disposable-PG assignment replay (Voice `b2c916d51`) | DONE, entry above |
+| Recovered regression tests `872e72d7c` | DONE: local 522 passed; hosted shards 5 and 7 green |
+| A2 classifier review | DONE: no defect (see the lane note above) |
+| Redundant local CH-72 finding-7 patch (never pushed; upstream `5419f6c1a`) | DISCARDED |
+| Local disposable stack and Docker daemon | STOPPED |
+
+Open items owned by other lanes, not closed here:
+- Voice: live native rerun. [50452782470](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50452782470) on `59b46db0b` is in progress.
+- Core: R1 (the other four task types).
+- The full backend regression on `28ddbd1d8`, [50452879201](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50452879201), is queued behind 50451279956.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `5704f7ff0` (code `28ddbd1d8`); this entry is the next commit |
+| track / milestone | Integration / M1 |
+| requirement_ids | Nexus A2; recovered lane regressions; Voice native approval arm |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 18 + 703 (2 skipped) + 4 arms; hosted shards 5 and 7 / none / shard-artifact digest readback (network); live Voice rerun (Voice) |
+| status_by_requirement | A2 REVIEWED (in-lane caveat); recovered tests hosted-green; native arm not certified |
+| remaining_blockers | none for Integration |
+| next_action / owner | Voice: live rerun result. Core: R1 |
