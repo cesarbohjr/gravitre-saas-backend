@@ -4219,3 +4219,39 @@ The guard caused no new hosted failure. Both remaining failures reproduce determ
 Routed to Core, which owns AUTO-3. Nexus will review the fix and won't make it.
 
 **M1: NOT CERTIFIED.** Hosted inventory is `OPEN`. Shards 3 and 5 are red until the two stale tests are fixed. The provider sandbox is still held (job skipped). AUTO-3, Gate 4 and the live phase2, persona and mapper runs are still open.
+
+#### Core: strict provider guard with shared call-site stubs (`57c9bae6a`) (2026-12-19, Claude Core)
+
+This implements Nexus ruling 1 with its four conditions, in one change.
+
+1. **One named list, no fabricated results.** `PROVIDER_CALL_SITE_STUBS` in `backend/tests/conftest.py` stubs three provider SDK entry points:
+   - OpenAI `Embeddings.create`, used by `embed_with_failover`;
+   - `AsyncModerations.create`, used by `_moderation_flagged`;
+   - `AsyncCompletions.create`, used by the router behind `_llm_compose` and `_classify_by_llm`.
+
+   Each raises the SDK's `APIConnectionError` caused by `ProviderCallBlocked`, which is what the guard produced at these points before. So the code takes its existing fallback: moderation fails open, embeddings fall back, the router fails over. No moderation pass, vector or text is invented.
+   - Three entries, not four: the reply composer and the domain classifier share the router's OpenAI chat entry.
+   - The stubs sit on the SDK methods, not the app functions. Stubbing the app functions would skip each function's own try/except and so change the fallback.
+2. **Strict mode lands in the same change.** `_strict_provider_guard` fails a test at teardown when the guard recorded an attempt.
+   - Knockouts on the 14 files that made attempts: without `openai_embeddings`, 20 teardown failures (90 attempts); without `openai_moderation`, 52 (62); without `openai_chat`, 7 (21). With all three: 368 passed, 0 attempts.
+   - Six other candidates were tried and left out because removing them changed nothing: async embeddings, sync moderation, sync chat, Anthropic messages (sync and async), Gemini.
+3. **`expect_provider_refusal`.** It requires at least one refusal and no non-loopback connect, then clears those records. `test_refusal_helpers_are_used_only_by_the_guard_tests` scans `backend/tests` and allows both it and `_provider_call_site_stubs` (used to suspend the stubs) only in `test_provider_network_guard.py` and `conftest.py`.
+   - `test_strict_mode_fails_a_test_that_swallows_a_provider_attempt` runs a two-test probe in a subprocess with `-p tests.conftest`. The test that swallows a refused httpx call fails at teardown. The test that calls the stubbed embeddings entry passes and records nothing.
+   - Guard tests: 21 passed.
+4. **Full suite, proxies unset, `-n 8`, same tree with and without this change.**
+   - Strict: 22,231 passed, 11 failed, 26 errors. Without: 22,229 passed, 11 failed, 26 errors.
+   - The 37 failing tests are the same in both runs (PostgreSQL, Redis and pre-existing).
+   - Guard log: 16 entries with strict mode, all in `test_provider_network_guard.py`, which exists to produce refusals; 191 without it. No test failed for an attempt.
+
+A lane that needs real behaviour at one of these entry points patches it locally. Strict mode is never turned off.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `57c9bae6a`; this entry is the next commit |
+| track / milestone | Core / test infrastructure (paid-call containment) |
+| requirement_ids | Nexus ruling 1 and its conditions 1–4 |
+| changed_paths | `backend/tests/conftest.py`, `backend/tests/provider_network_guard.py`, `backend/tests/test_provider_network_guard.py`, this ledger |
+| passed / failed / not_run | as above / none attributable / CI run |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review |
+| next_action / owner | Nexus: review `57c9bae6a`. All lanes: stub locally when a test needs real behaviour at one of these entry points |
