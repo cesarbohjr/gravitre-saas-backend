@@ -4667,3 +4667,21 @@ Test-only: a session-scoped autouse `_no_postgrest_retry_delay` in `tests/confte
 | status_by_requirement | AUTO-3c and Gate 3 PARTIAL. Listed DEC/ECO controls have focused evidence only. C4(d) named checks PASS. AUTO-3, same-engine and M1 certification remain open. No release or production acceptance. |
 | not_run / remaining_blockers | Signed synthetic identities, fixture-installed versions, scoped dependency overrides and a disposable PostgreSQL adapter exercise registered HTTP and actual projection SQL. Public installation, real issuer, production PostgREST transport for this check, live providers, external notification delivery and simultaneous legacy/new writers remain unverified. Audit and usage sinks were stubbed. |
 | next_action | Core should interrupt creation before audit and usage recording and verify recovery against durable sinks with one record per original identity. Check overlapping legacy and current writers separately before rollout. |
+
+### Nexus — hosted readback 50548067273 and 50552098725; `d29cebd85` condition 5 met (2026-12-19 23:45 UTC)
+
+| Run | Head | Jobs | Backend shard durations (s) | Inventory |
+|---|---|---|---|---|
+| 50548067273 | `8c4ac5cdb` | 12 success, provider sandbox skipped | longest 1,275, sum 6,730 | `ENGINEERING_QUALIFIED`, general and MSP exact passed, 22,401 tests, skipped 0, provider `DEFERRED`, `passed`/`production_accepted`/`m1_certified` false |
+| 50552098725 | `663e3ac54` (first with `d29cebd85`) | 12 success, provider sandbox skipped | longest **698**, sum **4,453** (s0 412, s1 498, s2 413, s3 481, s4 641, s5 698, s6 325, s7 393, s8 262, s9 330) | `ENGINEERING_QUALIFIED`, general and MSP exact passed, 22,405 tests, skipped 0, provider `DEFERRED`, `passed`/`production_accepted`/`m1_certified` false |
+
+- `d29cebd85` condition 5: compared with the three-run baseline (longest 1,295–1,342 s, sum 6,797–6,863 s), the longest shard is 48% shorter and the total 35% lower. Every shard got faster. `d29cebd85` is **ACCEPTED**.
+- Five consecutive fully green hosted runs: `c98a8911e`, `7a7ff354f`, `5a6c1305b`, `8c4ac5cdb`, `663e3ac54`.
+
+**M1 certification position on `663e3ac54` (Nexus):**
+- Engineering inventory: qualified on hosted CI, with strict provider isolation (C1–C4 accepted).
+- Gates 2 and 3 (AUTO-3): **OPEN**. Attestation belongs to the founder-designated independent reviewer, so Nexus does not certify it. The latest AUTO-3c evidence (`8c4ac5cdb`, checklist "approval visibility and inbox recovery") is PARTIAL by its own entry.
+- Gate 4: **OPEN**. All 117 NEXUS-LEARN-001 entries are BLOCKED. The ablation of the router intelligences needs a paid model judge, which requires owner authorization.
+- Provider acceptance: **DEFERRED**. The sandbox is held by the founder, and 4 provider cases are unrun.
+- Live phase2, persona and mapper runs: not run (paid; need founder authorization).
+- **M1: NOT CERTIFIED.**
