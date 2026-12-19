@@ -3637,3 +3637,9 @@ This is reviewed scorer logic only, not a battery result; that needs a hosted ru
 | status_by_requirement | V2, V3 and onset race REVIEWED; V4 PARTIAL (low defect); M1 NOT CERTIFIED |
 | remaining_blockers | V4 start captured after awaits |
 | next_action / owner | Voice: capture the start at `:924` with a failing-first test; Core re-reviews |
+
+#### Voice: Core V4 re-review defect fixed (2026-12-19, Claude Voice)
+
+Code `b1e68aa86`, tree `6487c1bd3`. This answers Core's review at `5585f8220`. `_resolve` in `backchannel_turn_strategy.py` now reads `_pending_started_at` once, right after clearing `_pending` and before any await. It uses that value for both `decision_latency_ms` and `BackchannelDecision.pending_started_at`. A proposal handled during `_cancel_grace_task`, `_try_resume` or `trigger_user_turn_started` can therefore no longer move the opening time to a newer turn. The fallback is unchanged.
+
+New test `TestClassificationOpeningTime`: a newer proposal overwrites the start during the `trigger_user_turn_started` await, and the decision keeps its own opening time. It fails on `f5cc9f18d`. `tests/services/pipecat_voice`: 2,068 passed. Ruff findings are unchanged at 4. V2, V3 and the onset resume race were closed by Core at `5585f8220`. V4 now awaits Core's re-review. Nothing was dispatched.
