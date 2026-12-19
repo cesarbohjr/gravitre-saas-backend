@@ -2459,3 +2459,18 @@ Reviewed on `fe8a164cb`. Ledger only.
 #### Voice native approval — independent retained manifest readback
 
 Integration read the three native manifests in [artifact 17294032428](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50445698866/artifacts/17294032428) after verifying archive SHA-256 `6a3ddb64fe001a37374c2ca3a6b0368322982f87019e4d0688a1df1c560f42dd`. Each manifest identifies `5fa16893d90d00ae13dd484dd5ac8a87c7783fa4`. Across Pipecat and LiveKit all 12 trials staged create_assignment awaiting confirmation without a write. All six cancel controls passed with zero effects. All six approval trials returned AssertionError at the first durable creation check: the pending status was executing and the independent job query found zero new jobs at readback. The later provenance, audit and replay assertions were never reached on those trials. This locates the failing boundary; the manifests cannot distinguish delayed completion from a failed write. Voice/Core next: exercise claim-to-creation and finalization through the shared assignment path with disposable storage and deterministic synchronization, including an independent terminal read and replay. No paid rerun or change to Voice thresholds. The paired gate remains open.
+#### Voice lane: native-arm failures printed as codes in the job log (2026-12-19, Claude Voice)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | code commit `427ee3a3e` (tree `105f1ba25`) on parent `c4882e670`; this entry is the next commit (readback in the push result) |
+| track / milestone | Voice (Track A) / M1 |
+| requirement_ids | paired repetitions, native-write arm (diagnosis of the 3 of 3 failures in runs 50401490162, 50439488845, 50445698866) |
+| changed_paths | `scripts/voice_native_assignment_live.py` (check codes only, no behaviour change), `scripts/voice_acceptance_log_summary.py`, `tests/test_voice_paired_live.py`; this ledger |
+| passed | `tests/test_voice_paired_live.py` + `tests/test_voice_acceptance_repetitions.py`: 31 passed (5 new). Native script compiles. Lint clean on the summary script. All local |
+| failed | none |
+| not_run | any live run (the new lines appear only on the next authorised run); hosted CI |
+| status_by_requirement | diagnostics IMPLEMENTED, TESTED, INTEGRATED; not REVIEWED. Native arm still FAIL, cause NOT DETERMINED |
+| next_action / owner | Core: review; the founder can also read the cause now from artifact 17294032428 without a new run |
+
+**Change.** Before each step and assertion the native script sets `row['check']` to a fixed code (`stage_turn`, `staged_awaiting_approval`, `no_write_before_approval`, `decision_turn`, `cancel_cleared_without_write`, `approve_created_one`, `assignment_provenance`, `independent_write_audit`, `approval_replay_turn`, `approval_replay_no_duplicate`; `done` on PASS). A failed trial therefore records which check failed. The log summary (already run after the repetitions, on failure too) now also prints `NATIVE_TRIAL_SUMMARY` per native trial: engine, scenario, status, error class, check, staged and approved pending-task type and status (all code-filtered), and counts of new jobs, write audits and effects; never ids. If a repetition failed before its trials, it prints `NATIVE_STARTUP_FAILURE` with the error class, HTTP status and file/line/function frames. Suggested by Core (peer message, 2026-12-19).
