@@ -204,11 +204,8 @@ async def test_http_turn_voice_table(monkeypatch, mock_settings, factory, agent,
     for name in vars(wanted):
         setattr(mock_settings, name, getattr(wanted, name))
     # No database in this test: fail the turn's best-effort reads at once
-    # instead of sleeping through the client's connection retries.
+    # (tests/conftest.py drops the client's retry sleeps).
     mock_settings.supabase_url = "http://127.0.0.1:9"
-    monkeypatch.setattr(
-        "postgrest._sync.request_builder.get_retry_delay", lambda _attempt: 0, raising=False
-    )
     monkeypatch.setattr(
         "app.operators.agent_intelligence.get_agent_intelligence", lambda: _OneSentence()
     )

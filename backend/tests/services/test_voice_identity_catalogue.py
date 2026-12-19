@@ -347,9 +347,6 @@ def standing_turn(monkeypatch, mock_settings):
     mock_settings.elevenlabs_api_key = "k"
     mock_settings.supabase_url = "http://127.0.0.1:9"
     monkeypatch.setattr(
-        "postgrest._sync.request_builder.get_retry_delay", lambda _attempt: 0, raising=False
-    )
-    monkeypatch.setattr(
         "app.operators.agent_intelligence.get_agent_intelligence", lambda: _OneSentence()
     )
     monkeypatch.setattr(voice_session_service, "_PERCEIVE_TTS_CACHE", {})

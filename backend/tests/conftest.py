@@ -138,6 +138,19 @@ def _set_required_env_vars():
     yield
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _no_postgrest_retry_delay():
+    """Tests have no database: the dummy Supabase host always fails at the network
+    level. postgrest retries idempotent reads and sleeps 1, 2 and 4 s between
+    attempts. Keep the retries and the final error; drop only the sleeps."""
+    from unittest.mock import patch as _patch
+
+    with _patch("postgrest._sync.request_builder.get_retry_delay", lambda _attempt: 0), _patch(
+        "postgrest._async.request_builder.get_retry_delay", lambda _attempt: 0
+    ):
+        yield
+
+
 class _AliveTask:
     """Stands in for the relay's asyncio.Task in lifecycle runtime tests."""
 
