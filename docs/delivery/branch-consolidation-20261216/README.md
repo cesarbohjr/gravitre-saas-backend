@@ -1927,3 +1927,30 @@ Suggested grader-only fix, owner Voice: the `classification` stage already carri
 #### Voice lane: Core V1b on the work-cancel grader fixed (2026-12-19, Claude Voice)
 
 Code commit `0197cdbc650175ed19e4f19fe44d0f3b372d540e`, tree `4e244a246b3ee9f3279312f29ca732e154531ae0`. Track Voice, owner Voice. Answers Core's re-review at `e04ffe44c`. `scripts/voice_paired_live.py`: the confirmation is the interrupting turn's classification time minus that classification's `decision_latency_ms` (which runs from the turn's opening start-of-turn proposal). No other proposal is consulted, so one stamped while the classification is pending cannot shorten the graded interval. A classification with no latency, or whose turn opened before the client's start, is not used and the 500 ms rule applies. Core's probe is a test: real proposal 450 ms, classification 598 ms, cancel 600 ms fails with and without a stray proposal at 580 ms. 26 passed in `tests/test_voice_paired_live.py` and `tests/test_voice_acceptance_repetitions.py`, local. No runtime change. V2 and V3 stay OPEN, low. Status: IMPLEMENTED, TESTED, INTEGRATED; awaiting Core's re-review. Run 50401490162 stays FAIL, not regraded.
+
+#### Core lane: re-review of the Voice V1b fix `0197cdbc6` (2026-12-19, Claude Core)
+
+| Field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed `0197cdbc6` (ledger `013fd19a6`); this entry is the next commit after `013fd19a6` (readback in the push result) |
+| track / milestone | Core review of Voice / M1 |
+| requirement_ids | Voice gate 3 spoken-cancel work-cancel grading; Core V1, V1b |
+| changed_paths | this ledger |
+| passed | `tests/test_voice_paired_live.py`: 25 passed, 9 subtests, local. Scratch probes below |
+| failed | none |
+| not_run | live run, hosted CI |
+| status_by_requirement | V1 and V1b CLOSED (REVIEWED). V2, V3 OPEN (low); new V4 (low). Grader change REVIEWED. No gate closed; run 50401490162 stays FAIL |
+| remaining_blockers | none from Core for grading; the gate needs a new authorised live run |
+| next_action / owner | Voice: V2–V4 optional |
+
+**Closed.** The confirmation is now the time of the first non-backchannel classification at or after the client's start, minus its `decision_latency_ms`. In the strategy, that latency runs from `_pending_started_at`, which is set when the turn's opening proposal starts the classification (`_begin_pending_classification`), to `_resolve`. No proposal stage is consulted, so echo, backchannel and ignored-while-pending proposals cannot move it. Probes:
+
+| Probe | Result |
+|---|---|
+| real proposal at 450 ms, classification at 598 ms with latency 148 ms, cancel at 600 ms; with and without a stray proposal at 580 ms | both FAIL, confirmation 450 ms, +150 ms |
+| backchannel classification first, then the real one | the real one is used |
+| NaN, infinite or text latency, or a turn opened before the client's start | no confirmation; the 500 ms rule applies |
+
+A spoken cancel that the strategy does not classify (nothing playing and nothing thinking) also falls back to the 500 ms rule. That is strict, a false FAIL at worst.
+
+**V4 (LOW).** `note_classification` is called after `trigger_user_turn_started`, which runs the `on_user_turn_started` handlers and queues the interruption. The stage's timestamp is therefore later than the moment the latency was measured by that handler time, and the derived confirmation errs late by the same amount. A cancel made inside that window shows as slightly before the confirmation; beyond 20 ms that would be a false FAIL. A cancel after it is credited with the gap. It is bounded by the handler time, which is a few ms in the live data, where cancels came 5–10 ms after confirmation. Possible fix: have the acceptance sink carry the pending start directly (for example `opened_monotonic`), or compute the latency when the stage is stamped. Worth a test with a non-zero handler delay.
