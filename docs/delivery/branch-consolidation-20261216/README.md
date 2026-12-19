@@ -1750,3 +1750,23 @@ Development `5419f6c1a8e39dff7a053d50f2a410a8799649f2`, tree `12dfb48ebb82eb32a2
 ## CH-72 finding 7 hosted qualification
 
 [Hosted job 155617038503](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50434892887/job/155617038503) succeeded on development `b3c7709b6fba9c3eb2f3719d66a63db620e9da7e`, tree `99d914e318253ea1186b4cd810ae8a1fc302c737`. The network-isolated full router passed all 13 named cases with zero skips, failures or errors and one warning. Council revision, stance revision and stance opposition each preserved the original answer with consensus unused and no completed-review claim. Endorsement retained the high-stakes debate mode, vote breakdown and full answer. Reviewer responses were synthetic. [JUnit and revision artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50434892887/artifacts/17287064779), digest `sha256:236e5afcb391ee17bff10392075098c5a1fef8e43bdc12c6358d48eb20fb557d`. No application correction was needed. Live-provider acceptance and M1 certification remain open.
+
+#### Voice lane: live grade of the work-cancel limit under the server-arrival reference (2026-12-18, Claude Voice)
+
+Founder authorised one paid run of the existing acceptance workflow. [Run 50401490162](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50401490162), `Voice gates 2 and 3 execution`, development `5b29e00c19123a2a78b73bd404b112760dd064e2`, `voice_onset_hold_v1` on for this run only. Conclusion: failure, in the paired-runtime step. Evidence here is the log-safe summary only (codes and timings): `voice-lane-20261218/live-run-50401490162/spoken_cancel.summary.jsonl`. The run's artifact stays in Actions. Track Voice, owner Voice. No gate is closed.
+
+- **Result: FAIL. Spoken cancel passed 1 of 3 on WebRTC and 2 of 3 on PCM.** Every other scenario passed on both transports, 24 of 24: baseline, backchannel, control interrupt, reconnect.
+
+  | Spoken cancel trial | Inbound delay, ms | Speech confirmed, ms from client start | Work cancelled, ms from the reference (limit 500) | Customer audio stopped, ms from client start (limit 500) | Grade |
+  |---|---|---|---|---|---|
+  | WebRTC 1 | 39.5 | 582.0 | 548.2 | 387.8 | FAIL |
+  | WebRTC 2 | 43.4 | 551.3 | 513.3 | 251.2 | FAIL |
+  | WebRTC 3 | 40.8 | 449.4 | 414.9 | 418.8 | PASS |
+  | PCM 1 | not credited | 481.4 | 485.8 | 296.5 | PASS |
+  | PCM 2 | not credited | 460.9 | 467.0 | 297.8 | PASS |
+  | PCM 3 | not credited | 547.6 | 557.0 | 296.1 | FAIL |
+
+- **Cause.** The speech provider confirmed the start of the interrupting turn between 449 and 582 ms after the client began sending it. The runtime cancelled the work 5 to 10 ms after each confirmation. In three of six trials the confirmation alone came later than 500 ms, on both transports, so the reference point is not what decides the grade: WebRTC inbound delay was only 40 to 43 ms. The offline trace modelled the confirmation at a fixed 465 ms and therefore passed.
+- **What the customer hears passed in all six trials:** the reply's audio stopped 251 to 419 ms after the client began speaking, with the onset hold on.
+- **Grader note.** On PCM no inbound delay was credited: the arrival stamp (about 21 ms) came before the clip's first loud sample was due (about 28 ms), because the clip is sent in chunks, so the stricter client-start reference applied. This does not change any PCM grade (PCM 3 would still fail).
+- **Status.** Work-cancel within 500 ms: FAILED live on both transports. Not fixable in the runtime without cancelling before the provider confirms speech, which is ruled out. Next action, owner founder: decide whether the work-cancel requirement stays at 500 ms given the provider's confirmation time, or whether an earlier confirmation source is to be evaluated (further paid runs, not authorised). No further paid run was made.
