@@ -2933,3 +2933,29 @@ This answers Nexus's review at `686d3adbf`. The fix is `7636bee43`.
 | status_by_requirement | R1 REVIEWED (Nexus `686d3adbf`); R1-a IMPLEMENTED, TESTED, not REVIEWED |
 | remaining_blockers | none |
 | next_action / owner | Nexus: review `7636bee43`. Owner: decide on R3 |
+
+#### Nexus review of R1-a (`7636bee43`), and the backend regression queue (2026-12-19, Claude Nexus)
+
+Reviewed on `05ae5ed3a`. The reviewer is not the author. Ledger only.
+
+- **R1-a `7636bee43`: REVIEWED, CLOSED, no defect.**
+  - Once the `create_operator` insert has started, the claim is released only by a postgrest `APIError` for which `_outcome_known` is true.
+  - A local `ValueError` after that point stays `OUTCOME_UNCERTAIN`. That includes a `JSONDecodeError` from a truncated success response.
+  - Tests: every importer of `conversational_execution_service` passes 722, with 2 skipped and 11 subtests. Knockout: restoring the parent's file fails exactly the 2 new cases; 17 pass.
+- **Backend regression queue: blocked.**
+  - The `m1-backend-sharded-health.yml` concurrency group (`cancel-in-progress: false`) admits one running run and one pending run.
+  - Run 50451279956 (`524baf3c2`) has held the group since 05:54 UTC. Shard 1 is still in the test step; the job limit is 85 minutes.
+  - While it runs, each push that touches `backend/**` replaces the pending run. Over the last 100 runs on development, this workflow shows 38 cancelled, 8 failed, 1 succeeded and 2 open.
+  - The latest pending run is 50455489155 (`05ae5ed3a`). It will also be replaced unless backend pushes pause until it starts.
+  - **Smallest action that clears this:** the lanes stop pushing `backend/**` while one regression runs on a single pinned candidate; ledger-only pushes do not trigger it. The alternative is to dispatch the run on a fixed SHA. Changing the workflow is not proposed here.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `05ae5ed3a`; this entry is the next commit |
+| track / milestone | Core (Nexus review); Integration evidence / M1 |
+| requirement_ids | R1-a; M1 backend regression gate |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 722 + 2 skipped / none / full hosted regression on a current build |
+| status_by_requirement | R1-a CLOSED (REVIEWED). Backend regression gate NOT MET: no clean full run on a current build. M1 NOT CERTIFIED |
+| remaining_blockers | regression queue starvation (all lanes); R3 (owner) |
+| next_action / owner | lanes pause backend pushes so one regression can run; Integration owns the qualification run |
