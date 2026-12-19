@@ -2,6 +2,18 @@
 
 **HOLD / NOT CERTIFIED.** Integration candidate, not authorization to promote or delete branches.
 
+## Cross-lane handoff: Verified Action Contract (2026-12-19)
+
+Scope only; not implemented or qualified by this entry. [Core scope in the canonical Master Plan](../GRAVITRE_MASTER_PLAN.md#verified-action-contract--one-core-engine) (scope commit `0217338a9c74e037dca235c395c4838c1722e610`). Apply through the existing engine and interfaces; keep current M1 blockers first and reuse applicable evidence.
+
+| Lane | Handoff |
+| --- | --- |
+| Core | Own the canonical approval, effect-verification and needs-review states and permitted actions. Verify source and attribution before declaring an effect verified; never offer an unproven retry. Reuse the existing receipt and runtime contracts. |
+| Front | Use the existing approval inbox, originating surface and receipt view on web and desktop. Distinguish approved, verifying, verified and needs review; link authorized receipt evidence. Do not infer success from a completed request or expose a blind retry. No new dashboard. |
+| Voice | Speak the same authoritative state and uncertainty as Front. If Core cannot confirm the effect, say so and point to review; do not announce completion, read out sensitive receipt data, or create a Voice-specific write or verification path. |
+| Nexus | Consume Core evidence; keep verified action effect separate from measured business outcome. No learning credit on inconclusive/unattributed outcomes; otherwise use existing eligibility and once-only credit rules. |
+| Integration | Pin one development build and verify equivalent state, receipt identity, authorization and allowed next actions across applicable surfaces. Include ambiguous provider response and restart/replay, checking no duplicate write or credit and no false success. Use synthetic data; preserve existing acceptance sequence. |
+
 ## Immutable starting points
 
 - Authoritative development: `5e3717f6ecc72c065794d2c7661ee7ab434f9d9f` (tree `9061b2e1b7c7860322c1a11aa477c47bd762071f`).
