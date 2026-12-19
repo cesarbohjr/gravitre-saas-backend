@@ -662,6 +662,97 @@ async def test_gateway_shortcut_composes_before_task_state_reload(intelligence: 
     assert "text-delta" in sse_types
 
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("candidate_id", "category", "conversation_id", "expected"),
+    [
+        ("phrase_bank", "greeting", "conv-gateway", 1),
+        ("phrase_bank", "thanks", "conv-gateway", 1),
+        ("phrase_bank", "how_are_you", "conv-gateway", 0),
+        ("phrase_bank", "greeting", None, 0),
+        ("hub_navigation", "greeting", "conv-gateway", 0),
+    ],
+)
+async def test_phrase_bank_shortcut_writes_scoped_audit(
+    intelligence: AgentIntelligence, candidate_id, category, conversation_id, expected
+):
+    """The Phase 2 probe reads this audit for greeting and thanks (d586cb0b6).
+
+    Only a completed phrase-bank greeting or thanks in a conversation writes it,
+    scoped to that conversation, with the category and no message text.
+    """
+    from app.services.intent_gateway import GatewayDecision
+    from app.services.response_composer import ComposerPacked
+
+    state_svc = MagicMock()
+    state_svc.get_task_state = AsyncMock(return_value={})
+    gateway_decision = GatewayDecision(
+        action="shortcut",
+        reason="phrase",
+        candidate_id=candidate_id,
+        confidence=0.93,
+        answer="Hello! How can I help you today?",
+        extras={"category": category},
+    )
+    packed = ComposerPacked(
+        text="Hello! How can I help you today?",
+        text_id="txt-gateway",
+        events=[],
+        kind="shortcut",
+        used_model=False,
+    )
+    submitted: list[tuple[tuple, dict]] = []
+
+    def _record(*args, **kwargs):
+        submitted.append((args, kwargs))
+
+    with (
+        patch(
+            "app.services.intent_gateway.evaluate_intent_gateway",
+            AsyncMock(return_value=gateway_decision),
+        ),
+        patch(
+            "app.services.conversation_state_service.get_conversation_state_service",
+            return_value=state_svc,
+        ),
+        patch(
+            "app.operators.agent_intelligence.compose_reply_events",
+            AsyncMock(return_value=packed),
+        ),
+        patch("app.operators.agent_intelligence.submit_audit_off_loop", _record),
+    ):
+        events = [
+            event
+            async for event in intelligence.execute_task_streaming(
+                org_id="org-1",
+                user_id="user-1",
+                query="hey there secret-marker",
+                mode="fast",
+                conversation_id=conversation_id,
+                client=MagicMock(),
+            )
+        ]
+
+    assert any(isinstance(event, AssistantStreamComplete) for event in events)
+    phrase = [
+        kwargs
+        for _args, kwargs in submitted
+        if kwargs.get("action") == "intent_gateway.phrase_bank.completed"
+    ]
+    assert len(phrase) == expected
+    if expected:
+        assert phrase[0]["org_id"] == "org-1"
+        assert phrase[0]["actor_id"] == "user-1"
+        assert phrase[0]["resource_type"] == "conversation"
+        assert phrase[0]["resource_id"] == "conv-gateway"
+        assert phrase[0]["metadata"] == {
+            "category": category,
+            "outcome_kind": "conversational_reply",
+        }
+        assert "secret-marker" not in repr(phrase[0])
+
+
 def _packed_reply(text: str, text_id: str, kind: str) -> object:
     from app.services.response_composer import ComposerPacked
 
