@@ -204,7 +204,10 @@ def _gate_sealed_source(client: Any, org_id: str, action: str, source: dict[str,
     args = seal.get("arguments")
     record = sealed_record_id(action, args)
     if record is not None:
-        return record == source["record_id"]
+        # Existing record IDs can repeat across accounts. Older seals may
+        # omit the connection, but an explicit one must match the receipt.
+        return (record == source["record_id"] and isinstance(args, dict)
+                and ("connector_id" not in args or args["connector_id"] == source["connector_id"]))
     # A create cannot name an id the provider has not assigned. In that case, bind the
     # immutable, readback-verified id on the original receipt to the exact sealed create.
     from app.services.approved_measurement_source import is_create_write

@@ -35,6 +35,7 @@ from app.services import execution_outcome as terminal
 from app.services import objective_capability_composer as composer
 from app.services import play_outcome_measurement as measurement
 from app.services.gate_write_seal import GATE_SEALS_KEY
+from app.services.objective_outcome_receipts import objective_receipt_metadata
 from app.services.outcome_receipt_recovery import recover_outcome_receipt
 from app.services.tool_types import NormalizedResult
 from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
@@ -331,7 +332,9 @@ def test_installed_sla_rescue(monkeypatch, interrupt):
         ).fetchall()
         assert (installed, state) == (version, "pending_approval")
         assert params["_core_objective_environment"] == ENV_ID and params["play"]["objective_id"] == objective["id"]
-        assert snapshot["steps"][0]["config"]["connector_id"] == CONNECTOR
+        bound_config = snapshot["steps"][0]["config"]
+        assert bound_config["connector_id"] == CONNECTOR and bound_config["param_sources"]["ticket_id"] == "42"
+        assert "TICKET_ID" not in params
         assert db.execute("SELECT workflow_run_ids FROM play_runs").fetchall() == [([run_id],)]
         if interrupt:
             # Historical nullable rows must remain non-retryable when projected.
@@ -418,6 +421,21 @@ def test_installed_sla_rescue(monkeypatch, interrupt):
             receipt = action["metadata"]["governed_receipt"]
             assert receipt["receiptId"] == receipt_id and receipt["source"] == source, receipt
 
+            # Isolate the receipt gate: same vendor and ticket, different
+            # approval connector. The persisted run and receipt stay intact.
+            saved = parameters_now()
+            candidate = [{"record_id": "42", "record_type": "ticket", "system": VENDOR}]
+
+            def receipt_for(parameters):
+                return objective_receipt_metadata(
+                    restored, ORG, run_id, WRITE, candidate, snapshot, parameters)["governed_receipt"]
+
+            assert receipt_for(saved)["source"] == source
+            changed = deepcopy(saved)
+            changed[APPROVAL_SCOPE_KEY][GATE_SEALS_KEY][0]["arguments"]["connector_id"] = SECOND
+            assert "source" not in receipt_for(changed)
+            assert receipt_for(parameters_now())["source"] == source
+
             def credit():
                 return composer.objective_progress(restored, ORG, objective["id"])["attributedToObjective"]
 
@@ -435,6 +453,13 @@ def test_installed_sla_rescue(monkeypatch, interrupt):
             assert pending.verified == 0 and calls[before:] == [READ] and not credit(), pending.as_dict()
             fresh.execute("UPDATE fixture_source SET resolved_at=due_by-interval '1 minute' "
                           "WHERE connector=%s AND ticket='42'", (CONNECTOR,))
+            # The expected receipt stays fixed. A read observing the same
+            # ticket on another provider account cannot supply credit.
+            fresh.execute("UPDATE fixture_source SET account='second' WHERE connector=%s AND ticket='42'", (CONNECTOR,))
+            before = len(calls)
+            mismatch = measure()
+            assert mismatch.verified == 0 and calls[before:] == [READ] and not credit(), mismatch.as_dict()
+            fresh.execute("UPDATE fixture_source SET account=%s WHERE connector=%s AND ticket='42'", (ACCOUNT, CONNECTOR))
             before = len(calls)
             measured = measure()
             assert measured.verified == 1 and calls[before:] == [READ], measured.as_dict()
