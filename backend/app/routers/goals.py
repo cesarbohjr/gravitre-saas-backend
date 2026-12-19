@@ -1526,6 +1526,8 @@ async def _execute_objective(
         except ObjectiveClaimConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except HTTPException as exc:
+            if ticket_trigger is not None and exc.status_code == 503:
+                raise HTTPException(503, "SLA Rescue trigger temporarily unavailable") from exc
             missing_inputs = (
                 isinstance(exc.detail, dict) and exc.detail.get("code") == "objective_inputs_required"
             )

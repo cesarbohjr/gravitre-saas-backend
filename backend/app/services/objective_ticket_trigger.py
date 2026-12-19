@@ -67,18 +67,39 @@ class TicketTrigger:
                  and len(runnable) == 1 and runnable[0]["playKey"] == PLAY
                  and str(runnable[0]["installationId"]) == str(self.scope.installation_id))
 
+    def claim_event(self, client):
+        # The Objective claim protects a revision step. The shared webhook
+        # receipt also fences this event across admin changes and replans.
+        from app.services.event_triggered_runs import CLAIMED, UNAVAILABLE, claim_webhook_event
+
+        claim = claim_webhook_event(client, org_id=self.org, provider="webhook",
+                                    event_id=f"{self.event.event_id}:{self.event.workflow_id}")
+        if claim == UNAVAILABLE:
+            raise HTTPException(503, "Event receipt unavailable")
+        _require(claim == CLAIMED)
+
     def bind(self, client, org, workflow_id, environment, active, vendors):
         """Recheck before reservation and again on the actual approved snapshot."""
         from app.marketplace.pack_prewiring import definition_with_sequential_graph
         from app.outcome_packs.registry import get_pack
+        from app.marketplace.schemas import PlayAssetConfig
+        from app.marketplace.service import _resolve_workflow_steps, marketplace_entity_id
+        from app.plays.catalog import get_platform_play
 
         scope = self.scope
         _require(org == self.org and environment == scope.environment and workflow_id == self.event.workflow_id
                  and str(active["id"]) == str(scope.version_id))
         self.role(client)
-        rows = (client.table("workflow_defs").select("status,webhook_config").eq("org_id", org)
+        rows = (client.table("workflow_defs").select("status,webhook_config,config").eq("org_id", org)
                 .eq("id", workflow_id).eq("status", "active").limit(2).execute().data or [])
         _require(len(rows) == 1 and _digest(rows[0]["webhook_config"]) == self.config_digest)
+        play = get_platform_play(PLAY)
+        installations = (client.table("play_installations").select("play_version,goal_id")
+                         .eq("id", str(scope.installation_id)).eq("org_id", org).eq("play_key", PLAY)
+                         .eq("environment_name", environment).eq("status", "active")
+                         .eq("operating_mode", "ACT WITH APPROVAL").limit(2).execute().data or [])
+        _require(play and len(installations) == 1 and installations[0]["play_version"] == play.version
+                 and installations[0].get("goal_id") in (None, str(scope.objective_id)))
         connectors = (client.table("connectors").select("vendor").eq("org_id", org)
                       .eq("id", str(scope.connector_id)).eq("environment", environment)
                       .eq("status", "active").is_("deleted_at", "null").limit(2).execute().data or [])
@@ -88,7 +109,27 @@ class TicketTrigger:
         pack = get_pack("msp-service-desk")
         recipes = [p for p in pack.raw_config["plays"] if p["key"] == PLAY]
         _require(len(recipes) == 1)
-        expected = definition_with_sequential_graph(deepcopy(recipes[0]["workflow_steps"]))
+        recipe = PlayAssetConfig.model_validate(deepcopy(recipes[0]))
+        # Match Marketplace's deterministic companion, never a name or a
+        # caller-selected agent. A reused agent without this lineage is ineligible.
+        asset = (rows[0].get("config") or {}).get("marketplaceAssetId")
+        _require(asset and marketplace_entity_id(org, asset, "play:" + PLAY) == workflow_id)
+        seed = "agent:msp-service-coordinator"
+        agent_id = marketplace_entity_id(org, asset, seed)
+        for table in ("agents", "operators"):
+            fields = "config,allowed_environments" if table == "operators" else "config"
+            agents = (client.table(table).select(fields).eq("id", agent_id).eq("org_id", org)
+                      .eq("status", "active").limit(2).execute().data or [])
+            _require(len(agents) == 1 and (agents[0].get("config") or {}).get("marketplaceAssetId") == asset)
+            if table == "operators":
+                allowed = agents[0].get("allowed_environments")
+                _require(isinstance(allowed, list) and environment in allowed)
+        steps = _resolve_workflow_steps(recipe.workflow_steps, agent_ids={seed: agent_id}, connector_ids={})
+        if (rows[0]["config"] or {}).get("marketplacePlayKey") == PLAY:
+            for step in steps:
+                if step["type"] == "agent":
+                    step.setdefault("metadata", {}).setdefault("briefing_from_steps", True)
+        expected = definition_with_sequential_graph(steps)
         _require(_digest(active["definition"]) == _digest(expected))
         # Bind before the resolver projects the first read onto the graph.
         definition = deepcopy(active["definition"])

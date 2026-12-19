@@ -1,7 +1,8 @@
 """AUTO-3c / DEC-012: installed catalog version to recovered Objective credit.
 
-Disposable SQL, synthetic signed identities and SDK source. The fixture owns the
-installed versions and local delivery sinks. No run, approval, receipt, business
+Disposable SQL, synthetic signed identities and SDK source. The signed-trigger
+arm uses the Marketplace Play installer and earns action mode via HTTP. The other
+arms use fixture versions. Local sinks only. No run, approval, receipt, business
 event, terminal status or credit is inserted by the test.
 """
 import asyncio
@@ -31,6 +32,8 @@ from app.config import Settings
 from app.connectors.sdk import clear_partner_registry
 from app.connectors.sdk.registry import register_partner_connector
 from app.marketplace.pack_prewiring import definition_with_sequential_graph
+from app.marketplace.schemas import PlayAssetConfig
+from app.marketplace.service import _install_play_asset, marketplace_entity_id
 from app.outcome_packs import registry
 from app.outcome_packs.manifests import msp_service_desk
 from app.outcome_packs.registry import get_pack
@@ -66,12 +69,43 @@ CREATE TABLE play_installations(id uuid PRIMARY KEY, org_id uuid, play_key text,
 CREATE TABLE workflow_defs(id uuid PRIMARY KEY, org_id uuid, name text, config jsonb, updated_at timestamptz);
 ALTER TABLE workflow_defs ADD COLUMN webhook_config jsonb, ADD COLUMN status text DEFAULT 'active',
                           ADD COLUMN definition jsonb, ADD COLUMN created_by uuid;
+ALTER TABLE workflow_defs ADD COLUMN description text, ADD COLUMN schema_version text;
+CREATE TABLE workflows(id uuid PRIMARY KEY, org_id uuid, name text, description text, status text,
+                       environment text, nodes jsonb, edges jsonb, config jsonb, version text, created_by uuid);
+ALTER TABLE agents ADD COLUMN org_id uuid, ADD COLUMN status text, ADD COLUMN config jsonb;
+CREATE TABLE operators(id uuid PRIMARY KEY, org_id uuid, status text, config jsonb, allowed_environments jsonb);
 CREATE TABLE workflow_active_versions(org_id uuid, workflow_id uuid, environment text, active_version_id uuid);
 CREATE TABLE workflow_versions(id uuid PRIMARY KEY, org_id uuid, workflow_id uuid, environment text, definition jsonb);
+ALTER TABLE play_installations ALTER COLUMN id SET DEFAULT gen_random_uuid(), ADD COLUMN play_version text,
+    ADD COLUMN goal_id uuid, ADD COLUMN configuration jsonb, ADD COLUMN created_by uuid,
+    ADD COLUMN updated_at timestamptz, ADD UNIQUE(org_id,environment_name,play_key);
+ALTER TABLE workflow_versions ALTER COLUMN id SET DEFAULT gen_random_uuid(), ADD COLUMN version integer,
+    ADD COLUMN schema_version text, ADD COLUMN created_at timestamptz DEFAULT now(), ADD COLUMN created_by uuid;
+ALTER TABLE workflow_active_versions ADD COLUMN updated_at timestamptz, ADD COLUMN updated_by uuid,
+    ADD UNIQUE(org_id,environment,workflow_id);
 CREATE TABLE fixture_source(connector uuid, account text, ticket text, state text, due_by timestamptz,
                             resolved_at timestamptz, writes int DEFAULT 0, PRIMARY KEY(connector, ticket));
 CREATE TABLE fixture_delivery(run_id uuid, channel text, PRIMARY KEY(run_id, channel));
 """
+
+
+# Use the shipped receipt relation, without the unrelated migration's other tables.
+RECEIPTS = (MIGRATIONS / "20261011192411_phase1_security_rls.sql").read_text()
+RECEIPT_TABLE = "CREATE TABLE IF NOT EXISTS public.webhook_event_receipts"
+SCHEMA += RECEIPT_TABLE + RECEIPTS.split(RECEIPT_TABLE)[1].split(";", 1)[0] + ";"
+
+
+class SetupQuery(_PgQuery):
+    """Translate the installation, activation and event admission upserts to SQL."""
+    def upsert(self, payload, *, on_conflict, ignore_duplicates=False):
+        columns = list(map(sql.Identifier, payload))
+        updates = sql.SQL(",").join(sql.SQL("{}=EXCLUDED.{}").format(c, c) for c in columns)
+        conflict = sql.SQL("DO NOTHING") if ignore_duplicates else sql.SQL("DO UPDATE SET ") + updates
+        stmt = sql.SQL("INSERT INTO {} AS t ({}) VALUES ({}) ON CONFLICT ({}) {} RETURNING to_jsonb(t.*)").format(
+            self.table, sql.SQL(",").join(columns), sql.SQL(",").join(sql.Placeholder() for _ in columns),
+            sql.SQL(",").join(map(sql.Identifier, on_conflict.split(","))), conflict)
+        args = [Jsonb(v) if isinstance(v, (dict, list)) else v for v in payload.values()]
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=[r[0] for r in self.db.execute(stmt, args)]))
 
 
 class ScanQuery(_PgQuery):
@@ -94,6 +128,9 @@ class InstalledClient(_Client):
     interrupt = False
 
     def table(self, name):
+        if name in {"play_installations", "workflow_active_versions", "webhook_event_receipts",
+                    "workflows", "workflow_defs"}:
+            return SetupQuery(self.db, name, lambda: None)
         if name == "workflow_runs" and hasattr(self, "scans"):
             query = ScanQuery(self.db, name, lambda: None)
             query.scans = self.scans
@@ -314,7 +351,9 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered):
         app.state.goal_recommendation_reviewer = advisory_only
         app.include_router(goals.router)
         app.include_router(workflows.router)
+        app.include_router(plays.router)
         app.include_router(hooks.router)
+        monkeypatch.setattr(workflows, "write_audit_event", noop)
         app.dependency_overrides[hooks.get_execution_service] = lambda: None
         monkeypatch.setattr(hooks, "get_supabase_client", lambda _: client)
         monkeypatch.setattr(hooks, "resolve_entitlements", lambda *_: {"features": {"custom_webhooks": True}})
@@ -384,19 +423,42 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered):
         assert step["capabilityActions"] == ACTIONS
         assert {"approval": "always", "capability": "support.ticket.update"} in step["approvals"]
         assert composer.org_context(client, OTHER_ORG, environment_name=ENVIRONMENT, settings=settings)["connected"] == []
-        client.table("play_installations").insert({
-            "id": str(uuid4()), "org_id": ORG, "environment_name": ENVIRONMENT, "play_key": PLAY,
-            "operating_mode": "ACT WITH APPROVAL", "status": "active"}).execute()
+        if triggered:
+            recipe = next(p for p in get_pack("msp-service-desk").raw_config["plays"] if p["key"] == PLAY)
+            asset = {"asset_type": "play", "slug": PLAY, "config": deepcopy(recipe), "id": str(uuid4())}
+            seed = "agent:msp-service-coordinator"
+            agent = marketplace_entity_id(ORG, asset["id"], seed)
+            agent_config = Jsonb({"marketplaceAssetId": asset["id"]})
+            db.execute("INSERT INTO agents(id,org_id,status,config) VALUES (%s,%s,'active',%s)", (agent, ORG, agent_config))
+            db.execute("INSERT INTO operators VALUES (%s,%s,'active',%s,%s)",
+                       (agent, ORG, agent_config, Jsonb([ENVIRONMENT])))
+            installed = _install_play_asset(
+                client, ORG, asset, PlayAssetConfig.model_validate(deepcopy(recipe)), actor_id=REQUESTER,
+                environment_name=ENVIRONMENT, connector_ids={}, agent_ids={seed: agent})
+            workflow_id = installed["workflowId"]
+            assert installed["operatingMode"] == "OBSERVE" and installed["agentIds"] == [agent]
+            version, = db.execute("SELECT active_version_id::text FROM workflow_active_versions "
+                                  "WHERE workflow_id=%s AND org_id=%s AND environment=%s",
+                                  (workflow_id, ORG, ENVIRONMENT)).fetchone()
+            installed_play = http.put(f"/api/plays/{PLAY}/installation", headers=auth(REQUESTER), json={
+                "playVersion": installed["playVersion"], "goalId": objective["id"],
+                "operatingMode": "ACT WITH APPROVAL", "status": "active"})
+            assert installed_play.status_code == 200, installed_play.text
+            assert installed_play.json()["installation"]["id"] == installed["playInstallationId"]
+        else:
+            client.table("play_installations").insert({
+                "id": str(uuid4()), "org_id": ORG, "environment_name": ENVIRONMENT, "play_key": PLAY,
+                "operating_mode": "ACT WITH APPROVAL", "status": "active"}).execute()
+            db.execute("INSERT INTO workflow_defs VALUES (%s,%s,'SLA Rescue',%s,now())",
+                       (WF, ORG, Jsonb({"play": {"key": PLAY, "version": "1"}})))
+            db.execute("INSERT INTO workflow_active_versions VALUES (%s,%s,%s,NULL)", (ORG, WF, ENVIRONMENT))
+            version = activate(db, bound=False)
         installs = composer.org_context(client, ORG, environment_name=ENVIRONMENT)["playInstallations"]
         request, = [r for r in composer.execution_requests(revision["proposed_steps"], installs, objective["id"])
                     if r["state"] == "runnable"]
         assert request["playKey"] == PLAY and not calls
 
-        db.execute("INSERT INTO workflow_defs VALUES (%s,%s,'SLA Rescue',%s,now())",
-                   (WF, ORG, Jsonb({"play": {"key": PLAY, "version": "1"}})))
-        db.execute("INSERT INTO workflow_active_versions VALUES (%s,%s,%s,NULL)", (ORG, WF, ENVIRONMENT))
         execute = f"/api/goals/objectives/{objective['id']}/execute"
-        version = activate(db, bound=False)
         missing = http.post(execute, json={}, headers=auth(REQUESTER))
         assert missing.status_code == 200 and not missing.json()["started"], missing.text
         blocked, = [r for r in missing.json()["steps"] if r["playKey"] == PLAY]
@@ -408,7 +470,8 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered):
             original, = db.execute("SELECT definition FROM workflow_versions WHERE id=%s", (version,)).fetchone()
             assert original["steps"][0]["config"]["param_sources"]["ticket_id"] == "$TICKET_ID"
             assert not original["steps"][0]["config"].get("connector_id")
-            path = f"/api/webhooks/triggers/{WF}"
+            assert original["steps"][2]["metadata"]["agent_id"] == agent
+            path = f"/api/webhooks/triggers/{workflow_id}"
             scope = dict(objective_id=objective["id"], revision_id=revision["id"], installation_id=request["installationId"],
                          environment=ENVIRONMENT, environment_id=ENV_ID, version_id=version, connector_id=CONNECTOR)
 
@@ -417,7 +480,7 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered):
                     "enabled": True, "sla_rescue": {**scope, **changes}})
 
             def send(key, *, header="threshold-1", **changes):
-                event = dict(workflow_id=WF, event_id="threshold-1", ticket_id="42", sla_minutes_remaining=60)
+                event = dict(workflow_id=workflow_id, event_id="threshold-1", ticket_id="42", sla_minutes_remaining=60)
                 raw = json.dumps({**event, **changes}).encode()
                 timestamp = str(int(time.time()))
                 signature = hmac.new(key.encode(), timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
@@ -439,17 +502,33 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered):
             assert send(key, sla_minutes_remaining=61).status_code == 400
             assert send(key, connector_id=SECOND).status_code == 400
             assert send(key, status="resolved").status_code == 400
+            assert send(key, approved=True).status_code == 400
             db.execute("UPDATE organization_members SET role='viewer' WHERE user_id=%s", (REQUESTER,))
             assert send(key).status_code == 403
             db.execute("UPDATE organization_members SET role='admin' WHERE user_id=%s", (REQUESTER,))
+            for state in ("draft", "ready", "archived", "paused"):
+                db.execute("UPDATE play_installations SET status=%s", (state,))
+                assert send(key).status_code == 409
+            db.execute("UPDATE play_installations SET status='active'")
+            db.execute("UPDATE agents SET org_id=%s", (OTHER_ORG,))
+            assert send(key).status_code == 409
+            db.execute("UPDATE agents SET org_id=%s", (ORG,))
+            db.execute("UPDATE operators SET allowed_environments=%s", (Jsonb(["other"]),))
+            assert send(key).status_code == 409
+            db.execute("UPDATE operators SET allowed_environments=%s", (Jsonb([ENVIRONMENT]),))
             assert not calls and db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+            assert db.execute("SELECT count(*) FROM webhook_event_receipts").fetchone() == (0,)
+            db.execute("ALTER TABLE webhook_event_receipts RENAME TO unavailable_receipts")
+            assert send(key).status_code == 503
+            db.execute("ALTER TABLE unavailable_receipts RENAME TO webhook_event_receipts")
+            assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
             response = send(key)
             assert response.status_code == 200 and response.json()["status"] == "pending_approval", response.text
             duplicate = send(key)
             assert duplicate.status_code == 200 and duplicate.json()["status"] == "duplicate", duplicate.text
             assert send(key, ticket_id="43").status_code == 409
             assert not calls
-            assert db.execute("SELECT definition FROM workflow_versions").fetchall() == [(original,)]
+            assert db.execute("SELECT definition FROM workflow_versions WHERE id=%s", (version,)).fetchall() == [(original,)]
             assert db.execute("SELECT trigger_type FROM play_runs").fetchall() == [("webhook",)]
             assert db.execute("SELECT trigger_type,triggered_by::text FROM workflow_runs").fetchall() == [
                 ("webhook", REQUESTER)]
@@ -537,6 +616,13 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered):
                     scans = asyncio.run(scheduled_pickup(patch, restored))
                 assert scans == [[], [run_id], []], (scans, parameters_now()["outcome_fanout"])
                 assert send(key).json()["status"] == "duplicate"
+                # Even a second authorized signer cannot replay the same provider event
+                # as another actor with a separate Objective slot.
+                rebound = configure(actor=REVIEWER).json()["secret"]
+                assert send(rebound).status_code == 409
+                assert fresh.execute("SELECT count(*) FROM play_runs").fetchone() == (1,)
+                assert fresh.execute("SELECT org_id::text,provider,event_id FROM webhook_event_receipts").fetchall() == [
+                    (ORG, "webhook", f"threshold-1:{workflow_id}")]
             else:
                 assert recover_outcome_receipt(restored, org_id=OTHER_ORG, run_id=run_id) == "skipped"
                 for _ in range(2):
