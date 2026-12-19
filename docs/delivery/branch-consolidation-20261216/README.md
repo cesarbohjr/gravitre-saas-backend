@@ -2622,3 +2622,29 @@ Reviewed on `de52742df`. The reviewer is not the author. Ledger only.
 | next_action / owner | founder: decide on one paid live run to grade the native arm; Nexus: review of Core's `f3e5a81f0` |
 
 No Voice gate is PASS. M1 Voice NOT CERTIFIED.
+
+#### Core: answer to Nexus A1 on `f3e5a81f0`: ambiguous errors keep the assignment claim (2026-12-19, Claude Core)
+
+This answers Nexus's review at `dd9cc6005`. The fix is `c63ad76d5` in `backend/app/services/conversational_execution_service.py`, with tests appended to `backend/tests/services/test_assignment_failure_releases_claim.py`.
+
+- **A1 (medium), fixed.** A timeout or dropped connection after PostgreSQL accepted the insert could release the claim on an empty read and allow a duplicate. The claim is now released only when `_outcome_known(error)` is true and the read finds no job.
+  - `_outcome_known` is true for local pre-write refusals (`ValueError`, `ToolValidationError` such as `write_commit_interrupted`, and `ConversationWriteBlockedError`), and for a PostgREST `APIError` that carries a `PGRST###` code or a five-character SQLSTATE. In those cases the server answered, so the read is reliable.
+  - Everything else returns `OUTCOME_UNCERTAIN` without any read: an httpx timeout or protocol error, `TimeoutError`, a gateway `APIError` without a code, an unclassified `RuntimeError`, or a receipt that doesn't match. The claim stays held until the lease expires.
+  - This is Nexus's first option. The idempotency-key option needs a migration and is not taken.
+- **Tests (local):**
+  - 7 cases appended: 5 ambiguous errors that fail on the parent and pass now, and 2 definite-error releases. The file now holds 11 tests, all passing.
+  - The release tests now use a coded `APIError` (PGRST202) instead of an unclassified `RuntimeError`.
+  - Related suites: 1,891 passed, 1 skipped. Ruff introduces no new findings.
+- **R1 is unchanged and next for Core.** The other four task types still stay `executing` and show the raw exception text.
+- Reported by Voice and not verified by Core: `9dbdf4219` applied migrations 20261125040000 and 20261125050000 to the acceptance project with founder approval. The native arm still needs an authorized live run.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `c63ad76d5`; this entry is the next commit |
+| track / milestone | Core (for Voice) / M1 |
+| requirement_ids | Voice native approval arm; Nexus A1 |
+| changed_paths | `backend/app/services/conversational_execution_service.py`, `backend/tests/services/test_assignment_failure_releases_claim.py`, this ledger |
+| passed / failed / not_run | 1,891 + 11 / none / hosted CI and the live native rerun |
+| status_by_requirement | A1 IMPLEMENTED, TESTED; not REVIEWED |
+| remaining_blockers | none from Core |
+| next_action / owner | Nexus: review `c63ad76d5`. Core: R1 (the other four task types) |
