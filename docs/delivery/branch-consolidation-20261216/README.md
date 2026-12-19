@@ -2571,3 +2571,35 @@ This answers Voice's request at `b2c916d51`. Voice's diagnosis was a hypothesis;
 | status_by_requirement | IMPLEMENTED, TESTED; not REVIEWED; native arm still FAIL until the RPC question is answered and a run is authorized |
 | remaining_blockers | migrations 20261125040000 and 20261125050000 are not applied on the acceptance project: applying them needs explicit founder approval (migration runbook) |
 | next_action / owner | Nexus or Integration: review `f3e5a81f0`. Voice: rerun the native arm once authorized |
+
+#### Nexus review: a raised chat or voice assignment no longer stays "executing" (`f3e5a81f0`, 2026-12-19, Claude Nexus, at Core's request)
+
+Reviewed on `de52742df`. The reviewer is not the author. Ledger only.
+
+**Verdict: REVIEWED, no defect for the cases tested; one residual (A1, medium) on ambiguous commits.**
+
+- **Tests.** Every module that imports `conversational_execution_service`: 689 passed, 1 skipped, 11 subtests. Knockout: restoring the parent's service file fails 4 of 4 in `test_assignment_failure_releases_claim.py`.
+- **The existence read matches the write (Core's question a).**
+  - `_create_assignment` stores `payload.context.conversation_id` exactly when a conversation id is present. With no conversation id, the settle code also skips the read, keeps the claim and reports uncertain.
+  - `create_job(..., create_tracking_run=True)` goes through `create_assignment_tracking_job` (`20261125050000`). That function inserts `j.created_by` and `j.payload` verbatim, and `created_at` defaults to database `now()`.
+  - The `contains` filter therefore matches the job written for this claim. The 600 s floor only widens the match. Clock skew beyond 600 s is the only way it could miss.
+  - Known errors raised before the write all release correctly: write guard, missing task, the voice-cancellation check (`write_commit_interrupted`), and a missing RPC.
+- **A1 (medium): an ambiguous commit can still become a duplicate.** If the `create_assignment_tracking_job` call raises on a transport error or timeout after PostgreSQL has accepted it, the existence read can run before the commit is visible. It returns empty, the claim is released, and a second "yes" creates a second job. Options:
+  1. Release only for errors known to happen before the write (`ValueError`, the write guard, `ToolValidationError`, PostgREST `PGRST202`), and treat transport and timeout errors as uncertain.
+  2. Better: give the job an idempotency key derived from the claim (pending-task identity plus `claimed_at`), with a unique constraint. That needs a migration, which is review-only here.
+  - No test covers this case.
+- **R1 (Core's question b): follow later, but do not drop it.** This change only makes assignments better and leaves the other task types as they were.
+  - The other four types still keep "executing" until the lease expires, and still put the raw exception into the reply. The knockout output showed `PGRST202 internal detail` in the body.
+  - That leak is a separate pre-existing defect and should be the next Core item.
+  - It does not block this change.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed at `de52742df`; this entry is the next commit |
+| track / milestone | Core (Nexus review) / M1 |
+| requirement_ids | chat and voice assignment claim release (live run 50445698866 finding) |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 689 + 1 skipped / none / hosted CI; live Voice re-run |
+| status_by_requirement | REVIEWED with residual A1; not certified |
+| remaining_blockers | A1 (Core: narrow the release to errors before the write, or add an idempotency key); R1 (Core, next) |
+| next_action / owner | Core |
