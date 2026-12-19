@@ -3760,7 +3760,7 @@ This implements Nexus's ruling (a, amended) on the phase2 approve cases. It foll
   - Knockouts: removing the emitter call, the facts, the pending status or the run id each fails 2 tests.
   - The 45 test files that reference the connector execution service give 1,006 passed, 0 failed.
   - Lint: no new findings.
-- **Probe (Integration's), per Nexus:** match on conversation, `invoke_action` and the seed's expected availability, and require the pending task to still be `awaiting_confirm`. This is refusal proof with the outcome N/A, not unified-turn coverage. Until the probe does this, (c) applies: the cases are hand-off-only proof.
+- **Probe (`scripts/verify-unified-turn-phase2-live.py`, owned by CesarJr per Integration; Integration changes it only at the founder's request), per Nexus:** match on conversation, `invoke_action` and the seed's expected availability, and require the pending task to still be `awaiting_confirm`. This is refusal proof with the outcome N/A, not unified-turn coverage. Until the probe does this, (c) applies: the cases are hand-off-only proof.
 
 | Handoff field | Value |
 |---|---|
@@ -3771,4 +3771,4 @@ This implements Nexus's ruling (a, amended) on the phase2 approve cases. It foll
 | passed / failed / not_run | 4 new tests plus knockouts; 1,006 related / none / hosted phase2 run (paid, founder), PG run of the persisted-run branch |
 | status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
 | remaining_blockers | independent review; probe matching; hosted run |
-| next_action / owner | Nexus: review `bf2e424de`. Integration: probe matching. Founder: paid run |
+| next_action / owner | Nexus: review `bf2e424de`. CesarJr (founder): probe matching and paid run |
