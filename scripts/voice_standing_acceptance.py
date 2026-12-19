@@ -89,7 +89,7 @@ _EXCEPTION_LINE = re.compile(
 _FRAME_LINE = re.compile(r'^\s*File "([^"]+)", line (\d+), in ([A-Za-z_<][A-Za-z0-9_<>]*)$')
 _REPO_FILE = re.compile(r'^(?:scripts|backend)/[A-Za-z0-9_/.-]{1,160}\.py$')
 _CASE_KEYS = ('id', 'case')
-_CASE_VERDICT_KEYS = ('status', 'verdict', 'ok', 'pass', 'passed')
+_CASE_VERDICT_KEYS = ('status', 'verdict', 'ok', 'pass', 'passed', 'functional_ok')
 _CASE_NUMBER_KEYS = ('http', 'status_code', 'latency_ms', 'elapsed_ms', 'first_token_ms',
                      'model_ttft_ms', 'shadow_latency_ms')
 MAX_CASE_LINES = 300
@@ -157,7 +157,7 @@ def case_summaries(data, battery):
 
 
 def case_failed(row):
-    return (any(row.get(k) is False for k in ('ok', 'pass', 'passed'))
+    return (any(row.get(k) is False for k in ('ok', 'pass', 'passed', 'functional_ok'))
             or any(row.get(k) in ('FAIL', 'fail', 'PARTIAL', 'BLOCKED') for k in ('status', 'verdict'))
             or bool(row.get('failures')))
 

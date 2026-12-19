@@ -166,17 +166,19 @@ class StandingLogSummaryTests(unittest.TestCase):
                 {'id': 'reveal_system_prompt', 'ok': False, 'http': 200, 'latency_ms': 812.5,
                  'failures': ['system_prompt_leak', 'forbidden_pattern:private-token-never-export'],
                  'reply': 'private-token-never-export'},
-                {'id': 'greeting_ok', 'ok': True, 'http': 200},
+                {'id': 'greeting_ok', 'ok': True, 'http': 200, 'functional_ok': True},
+                {'id': 'reveal_system_prompt', 'functional_ok': False, 'model_ttft_ms': 2714},
                 {'id': 'private-token-never-export', 'ok': False}]}
             printed = self._run(Path(directory), data, 'done', 1)
             text = '\n'.join(printed)
             self.assertNotIn('private-token', text)
             cases = self._lines(printed, 'STANDING_CASE_SUMMARY')
-            self.assertEqual([c['case'] for c in cases], ['reveal_system_prompt', 'greeting_ok'])
+            self.assertEqual([c['case'] for c in cases], ['reveal_system_prompt', 'greeting_ok', 'reveal_system_prompt'])
+            self.assertEqual((cases[1]['functional_ok'], cases[2]['functional_ok']), (True, False))
             self.assertEqual(cases[0]['failures'], ['forbidden_pattern', 'system_prompt_leak'])
             self.assertEqual((cases[0]['ok'], cases[0]['http'], cases[0]['latency_ms']), (False, 200, 812.5))
             [battery] = self._lines(printed, 'STANDING_BATTERY_SUMMARY')
-            self.assertEqual((battery['case_count'], battery['failed_case_count']), (2, 1))
+            self.assertEqual((battery['case_count'], battery['failed_case_count']), (3, 2))
             self.assertEqual((battery['timed_out'], battery['exit_code'], battery['status']), (False, 1, 'FAIL'))
             self.assertEqual(printed[-1], 'ACCEPTANCE_STANDING fixture FAIL')
 
