@@ -104,7 +104,20 @@ def test_signed_sdk_sla_rescue(monkeypatch, decision):
         monkeypatch.setattr("app.services.approval_record_service.finalize_contract_approval", noop)
         monkeypatch.setattr("app.services.transparency_service.record_human_override", noop)
         monkeypatch.setattr("app.connectors.rate_limit.enforce_rate_limit", noop)
-        monkeypatch.setattr("app.services.execution_outcome.finalize_execution_outcome", acknowledge_test_terminal)
+
+        terminal = []
+
+        def save_test_terminal(store, *, run_id, org_id, status, metadata, error_summary=None, **kwargs):
+            # The approval endpoint reloads its response from SQL. Persist the graph's
+            # actual verdict, without claiming production finalization or KPI credit.
+            assert (run_id, org_id) == (RUN, ORG)
+            row = db.execute("UPDATE workflow_runs SET status=%s WHERE id=%s AND org_id=%s RETURNING status",
+                             (status, run_id, org_id)).fetchone()
+            assert row == (status,)
+            terminal.append((status, error_summary, metadata["verification"]))
+            return acknowledge_test_terminal(store, status=status, run_id=run_id)
+
+        monkeypatch.setattr("app.services.execution_outcome.finalize_execution_outcome", save_test_terminal)
 
         app = FastAPI()
         app.include_router(goals.router)
@@ -191,7 +204,8 @@ def test_signed_sdk_sla_rescue(monkeypatch, decision):
 
 
         async def analysis(*args, **kwargs):
-            return {"source_output": {"answer": '{"status":"resolved"}', "summary": "analysis"}, "summary": "analysis"}
+            return {"source_output": {"answer": '{"status":"resolved"}', "summary": "analysis", "tool_calls": []},
+                    "summary": "analysis"}
 
         monkeypatch.setattr(handlers, "execute_agent_step_with_handoff", analysis)
         approve = f"/api/workflows/runs/{RUN}/approve"
@@ -212,7 +226,10 @@ def test_signed_sdk_sla_rescue(monkeypatch, decision):
         assert not receipts() and WRITE not in calls
         if decision == "wrong_record":
             assert calls == [READ]
-            assert started.json()["status"] == "failed"
+            assert started.json()["status"] == "failed", started.text
+            assert terminal[0][0] == "failed"
+            assert db.execute("SELECT step_id, status FROM workflow_steps WHERE run_id=%s", (RUN,)).fetchall() == [
+                ("sla-ticket-context", "failed")]
             return
         assert calls == [READ, ACTIVITY], (calls, started.text)
         assert started.json()["status"] == "awaiting_approval", started.text
@@ -229,13 +246,21 @@ def test_signed_sdk_sla_rescue(monkeypatch, decision):
         assert tickets[OTHER_CONNECTOR] == {"42": "open"} and tickets[CONNECTOR]["43"] == "open"
         if decision != "approved":
             assert result.status_code == 200 and result.json()["status"] == "failed", result.text
-            assert WRITE not in calls and not receipts() and not client.rpc_trace
+            expected = ("Approval rejected" if decision == "rejected"
+                        else "The approved write differs from the write the approver was shown")
+            assert terminal[0][:2] == ("failed", expected)
+            assert calls == [READ, ACTIVITY] and not receipts() and not client.rpc_trace
             assert not parameters_now()[APPROVAL_SCOPE_KEY].get(GATE_SEALS_KEY)
             return
         assert result.status_code == 200, result.text
         assert calls == [READ, ACTIVITY, WRITE, READ], (calls, result.text)
         assert tickets[CONNECTOR]["42"] == "resolved"
         assert result.json()["status"] == "completed", result.text
+        assert len(terminal) == 1 and terminal[0][2]["verified"] is True
+        written, = [s for s in result.json()["steps"] if s["step_id"] == "sla-approved-status-update"]
+        proof = written["output_snapshot"]["verification"]
+        assert proof["method"] == "sdk_field_assert" and proof["verified"] is True
+        assert (proof["read_action"], proof["entity_id"], proof["field"]) == (READ, "42", "status")
         assert client.rpc_trace == [
             ("claim_approved_autonomous_write", "claimed"), ("bind_write_recovery_context", "bound"),
             ("commit_run_write_dispatch", "committed"), ("finalize_write_invoke_idempotency", "finalized")]
