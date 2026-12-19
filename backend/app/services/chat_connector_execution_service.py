@@ -258,6 +258,23 @@ READ_ACTION_HINTS = frozenset(
 )
 
 
+def _conversation_owner(client: Any, org_id: str, conversation_id: str | None) -> str | None:
+    """The member who owns ``conversation_id`` in ``org_id``, or None when it cannot be read."""
+    if not conversation_id or not org_id:
+        return None
+    try:
+        rows = (
+            client.table("conversations").select("user_id")
+            .eq("id", conversation_id).eq("org_id", org_id).limit(1).execute()
+        ).data
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("conversation_owner_unavailable conversation_id=%s error=%s", conversation_id, exc)
+        return None
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        return None
+    return str(rows[0].get("user_id") or "").strip() or None
+
+
 def _bind_approved_write_connector(
     ctx: ToolContext, *, client: Any, org_id: str, environment_name: str,
     integration: str, args: dict[str, Any], action: str | None = None,
@@ -2916,7 +2933,18 @@ class ChatConnectorExecutionService:
                 task_label=plan.label,
                 error_code=APPROVAL_REVISION_STALE,
             )
+        stored_pending = pending
+        if pending and not str(pending.get("actor_id") or "").strip():
+            # C04 a2: a pending write that carries no actor belongs to the person
+            # whose conversation it is. Bind it to them before the claim, so the
+            # claim refuses anyone else, and refuse when the owner is unknown.
+            owner = _conversation_owner(client, org_id, conversation_id)
+            pending = {**pending, "actor_id": owner} if owner else pending
+        else:
+            owner = None
         outcome, claimed = claim_pending_write(pending, actor_id=actor_id)
+        if pending and not str(pending.get("actor_id") or "").strip() and owner is None:
+            outcome = "unauthorized"
         if outcome == "unauthorized":
             return ExecutionResult(
                 success=False,
@@ -2990,7 +3018,7 @@ class ChatConnectorExecutionService:
                 updates={"pending_task": claimed},
                 client=client,
                 actor_id=actor_id,
-                expected_pending=pending,
+                expected_pending=stored_pending,
             )
             if not ok:
                 return ExecutionResult(

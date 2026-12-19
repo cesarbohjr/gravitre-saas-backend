@@ -464,7 +464,7 @@ def test_claim_refuses_a_revised_version_and_sends_nothing() -> None:
     async def _claim(bound: str) -> Any:
         with bind_expected_approval(bound):
             return await service._claim_write_before_invoke(
-                CONV, ORG, _email("awaiting_confirm", "appr-B"), client=None, plan=plan, actor_id=USER
+                CONV, ORG, _email("awaiting_confirm", "appr-B", actor_id=USER), client=None, plan=plan, actor_id=USER
             )
 
     refused = asyncio.run(_claim("appr-A"))

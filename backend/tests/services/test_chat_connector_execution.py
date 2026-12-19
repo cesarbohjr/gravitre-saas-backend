@@ -1123,3 +1123,78 @@ def test_approved_write_rejects_repository_production_fallback():
         with pytest.raises(ToolConnectorNotConnectedError, match="workspace"):
             _bind_approved_write_connector(ctx, client=ctx.client, org_id="org-a",
                                            environment_name="staging", integration="hubspot", args={})
+
+
+# C04 a2: a pending write that carries no actor is bound to the conversation's
+# owner at claim time. Nobody else can claim it, and nothing is claimed when
+# the owner cannot be established.
+def _owner_client(rows):
+    client = MagicMock()
+    query = client.table.return_value.select.return_value
+    query.eq.return_value = query
+    query.limit.return_value = query
+    query.execute.return_value = MagicMock(data=rows)
+    return client
+
+
+def _unstamped_state() -> dict:
+    return {"pending_task": {
+        "type": "connector_action", "status": "awaiting_confirm",
+        "params": {"invoke_action": "hubspot.contacts.create", "integration": "hubspot", "kind": "write",
+                   "args": {"email": "a@example.com"}},
+    }}
+
+
+def _write_plan():
+    from app.services.chat_connector_models import ConnectorActionPlan
+
+    return ConnectorActionPlan(tool_name="hubspot_contacts_create", invoke_action="hubspot.contacts.create",
+                               integration="hubspot", kind="write", label="Create contact",
+                               args={"email": "a@example.com"}, requires_approval=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rows,requester", [
+    ([{"user_id": "owner-1"}], "someone-else"),
+    ([{"user_id": "owner-1"}], None),
+    ([], "owner-1"),
+    ([{"user_id": ""}], "owner-1"),
+])
+async def test_unstamped_pending_write_is_claimed_only_by_the_conversation_owner(
+    connector_service, rows, requester,
+):
+    connector_service._state.compare_and_set_pending_status = AsyncMock(return_value=True)
+    gate = await connector_service._claim_write_before_invoke(
+        "conv-1", "org-1", _unstamped_state(), client=_owner_client(rows),
+        plan=_write_plan(), actor_id=requester,
+    )
+    assert gate is not None and gate.error_code == "WRITE_CLAIM_UNAUTHORIZED"
+    connector_service._state.compare_and_set_pending_status.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_owner_claims_an_unstamped_pending_write_and_the_claim_records_them(connector_service):
+    class _State:
+        def __init__(self):
+            self.calls = []
+
+        async def compare_and_set_pending_status(self, conversation_id, org_id, **kwargs):
+            self.calls.append(kwargs)
+            return True
+
+        async def update_task_state(self, *args, **kwargs):
+            return None
+
+    state = _State()
+    connector_service._state = state
+    stored = _unstamped_state()
+    gate = await connector_service._claim_write_before_invoke(
+        "conv-1", "org-1", stored, client=_owner_client([{"user_id": "owner-1"}]),
+        plan=_write_plan(), actor_id="owner-1",
+    )
+    assert gate is None
+    (call,) = state.calls
+    # The compare-and-set compares against the task as stored, without the binding.
+    assert call["expected_pending"] == stored["pending_task"]
+    claimed = call["updates"]["pending_task"]
+    assert claimed["status"] == "executing" and claimed["actor_id"] == "owner-1"

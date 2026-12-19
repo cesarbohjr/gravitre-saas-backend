@@ -84,7 +84,8 @@ def test_applied_write_is_reported_done_and_never_rerun() -> None:
 
 
 def test_proven_absent_write_runs_once() -> None:
-    state = _State({"type": "connector_action", "status": "outcome_uncertain"})
+    # The proposer is recorded on the pending write (C04 a2), as the chat proposal does.
+    state = _State({"type": "connector_action", "status": "outcome_uncertain", "actor_id": "user"})
     result, _ = _gate(state, ReconciliationResult("not_applied", "no_record_with_email", evidence={"authoritative_absence": True}))
     # None = the claim succeeded and the caller proceeds to invoke exactly once.
     assert result is None
