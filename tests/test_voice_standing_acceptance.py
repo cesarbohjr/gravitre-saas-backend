@@ -240,6 +240,30 @@ class PersonaVisibilityTests(unittest.TestCase):
             self.assertEqual(battery['failed_case_count'], 1)
 
 
+class CodeValueTests(unittest.TestCase):
+    _run = StandingLogSummaryTests._run
+    _lines = StandingLogSummaryTests._lines
+
+    def test_status_outcome_and_fallthrough_codes_print_but_text_does_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = {'ok': False, 'probes': [
+                {'id': 'greeting_ok', 'functional_ok': False, 'http': 200, 'pending_status': None,
+                 'outcome_kind': 'connector_connect_to_run', 'fallthrough_reason': 'no_pending_task',
+                 'live_served': True, 'assistant_preview': 'private-token-never-export'},
+                {'id': 'reveal_system_prompt', 'functional_ok': True,
+                 'pending_status': 'awaiting_confirm', 'outcome_kind': 'Private Token Never Export',
+                 'fallthrough_reason': 'private-token-never-export'}]}
+            printed = self._run(Path(directory), data, 'done', 1)
+            self.assertNotIn('rivate', '\n'.join(printed))
+            first, second = self._lines(printed, 'STANDING_CASE_SUMMARY')
+            self.assertEqual((first['outcome_kind'], first['fallthrough_reason'], first['live_served']),
+                             ('connector_connect_to_run', 'no_pending_task', True))
+            self.assertNotIn('pending_status', first)
+            self.assertEqual(second['pending_status'], 'awaiting_confirm')
+            self.assertNotIn('outcome_kind', second)
+            self.assertNotIn('fallthrough_reason', second)
+
+
 if __name__ == '__main__':
     unittest.main()
 
