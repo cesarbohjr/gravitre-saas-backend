@@ -4,6 +4,9 @@ Disposable SQL, synthetic signed identities and SDK source. The fixture owns the
 installed versions and local delivery sinks. No run, approval, receipt, business
 event, terminal status or credit is inserted by the test.
 """
+import os
+import subprocess
+import sys
 import time
 from copy import deepcopy
 from dataclasses import replace
@@ -19,38 +22,37 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from app.outcome_packs import registry
-from app.outcome_packs.manifests import msp_service_desk
-from app.services import execution_outcome as terminal
-from app.services import play_outcome_measurement as measurement
-from app.services.outcome_receipt_recovery import recover_outcome_receipt
-from tests.db.test_objective_receipt_outcome_pg import Client as EventClient
-from tests.db.test_sdk_sla_rescue_pg import ACTIONS, ACTIVITY, PLAY, READ, WRITE, manifest
-
 from app.capability_ontology.registry import CAPABILITY_REGISTRY, VendorCapabilityBinding
 from app.config import Settings
 from app.connectors.sdk import clear_partner_registry
 from app.connectors.sdk.registry import register_partner_connector
 from app.marketplace.pack_prewiring import definition_with_sequential_graph
+from app.outcome_packs import registry
+from app.outcome_packs.manifests import msp_service_desk
 from app.outcome_packs.registry import get_pack
 from app.routers import goals, plays, workflows
+from app.services import execution_outcome as terminal
 from app.services import objective_capability_composer as composer
+from app.services import play_outcome_measurement as measurement
 from app.services.gate_write_seal import GATE_SEALS_KEY
+from app.services.outcome_receipt_recovery import recover_outcome_receipt
 from app.services.tool_types import NormalizedResult
 from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
 from app.workflows import handlers, repository
 from tests.db import test_objective_freshservice_receipt_pg as s1
 from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
+from tests.db.test_objective_receipt_outcome_pg import Client as EventClient
 from tests.db.test_sdk_definition_plan_and_gate_pg import (
     ACCOUNT, CONNECTOR, ENV_ID, ENVIRONMENT, ORG, OTHER_CONNECTOR, OTHER_ORG,
     REQUESTER, REVIEWER, SCHEMA_ADDITIONS, VENDOR, WF, _Client,
 )
-
+from tests.db.test_sdk_sla_rescue_pg import ACTIONS, ACTIVITY, PLAY, READ, WRITE, manifest
 
 pytestmark = requires_pg
 METRIC = "tickets_resolved_within_sla"
 SECOND = str(uuid4())
 SCHEMA = """
+ALTER TABLE workflow_steps ALTER COLUMN is_retryable SET DEFAULT false;
 CREATE TABLE play_installations(id uuid PRIMARY KEY, org_id uuid, play_key text, environment_name text,
                                operating_mode text, status text);
 CREATE TABLE workflow_defs(id uuid PRIMARY KEY, org_id uuid, name text, config jsonb, updated_at timestamptz);
@@ -142,6 +144,25 @@ def local_services(monkeypatch, client):
 
     for channel in ("_write_audit", "_emit_notification", "_record_learning"):
         monkeypatch.setattr(terminal, channel, sink(channel))
+
+
+def crash_on_repair(host, port, org, run_id):
+    """Child interpreter only. Lose the process immediately after its first SQL checkpoint."""
+    class RepairClient(InstalledClient):
+        def rpc(self, name, args):
+            assert name == "checkpoint_workflow_run_outcome"
+            method = super().rpc(name, args)
+
+            def checkpoint():
+                assert method.execute().data["accepted"]
+                os._exit(73)
+
+            return SimpleNamespace(execute=checkpoint)
+
+    with psycopg.connect(host=host, port=int(port), user="postgres", dbname="postgres", autocommit=True) as db:
+        db.execute("SET request.jwt.claim.role='service_role'")
+        recover_outcome_receipt(RepairClient(db, None), org_id=org, run_id=run_id)
+    raise AssertionError("repair did not reach the committed checkpoint")
 
 
 def activate(db, *, bound):
@@ -312,6 +333,11 @@ def test_installed_sla_rescue(monkeypatch, interrupt):
         assert params["_core_objective_environment"] == ENV_ID and params["play"]["objective_id"] == objective["id"]
         assert snapshot["steps"][0]["config"]["connector_id"] == CONNECTOR
         assert db.execute("SELECT workflow_run_ids FROM play_runs").fetchall() == [([run_id],)]
+        if interrupt:
+            # Historical nullable rows must remain non-retryable when projected.
+            assert db.execute("UPDATE workflow_steps SET is_retryable=NULL WHERE run_id=%s AND step_id=%s",
+                              (run_id, "sla-approved-status-update")).rowcount == 1
+
         async def analysis(*args, **kwargs):
             return {"source_output": {"answer": '{"status":"resolved"}', "summary": "analysis", "tool_calls": []},
                     "summary": "analysis"}
@@ -323,6 +349,8 @@ def test_installed_sla_rescue(monkeypatch, interrupt):
         assert not calls
         started = http.post(approve, json={}, headers=auth(REVIEWER))
         assert started.status_code == 200, started.text
+        pending, = [s for s in started.json()["steps"] if s["step_id"] == "sla-approved-status-update"]
+        assert pending["status"] == "pending" and pending["is_retryable"] is False
 
         def parameters_now():
             return db.execute("SELECT parameters FROM workflow_runs WHERE id=%s", (run_id,)).fetchone()[0]
@@ -356,6 +384,15 @@ def test_installed_sla_rescue(monkeypatch, interrupt):
         assert parameters_now()["outcome_finalized"] is (not interrupt), parameters_now()["outcome_fanout"]
         if interrupt:
             assert db.execute("SELECT count(*) FROM intelligence_outcome_events").fetchone() == (0,)
+
+            child = subprocess.run([
+                sys.executable, "-c",
+                "import sys; from tests.db.test_installed_sla_rescue_pg import crash_on_repair; "
+                "crash_on_repair(*sys.argv[1:])", str(pg.host), str(pg.port), ORG, run_id,
+            ], timeout=90, check=False)
+            assert child.returncode == 73
+            after_crash = parameters_now()["outcome_fanout"]
+            assert after_crash["run_persisted"] is True and after_crash["complete"] is False
 
         with psycopg.connect(host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as fresh:
             fresh.execute("SET request.jwt.claim.role='service_role'")

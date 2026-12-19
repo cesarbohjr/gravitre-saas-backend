@@ -555,7 +555,7 @@ def _step_to_out(s: dict) -> StepOut:
         output_snapshot=s.get("output_snapshot"),
         error_code=s.get("error_code"),
         error_message=s.get("error_message"),
-        is_retryable=s.get("is_retryable", False),
+        is_retryable=s.get("is_retryable") is True,
         started_at=s.get("started_at"),
         completed_at=s.get("completed_at"),
     )
