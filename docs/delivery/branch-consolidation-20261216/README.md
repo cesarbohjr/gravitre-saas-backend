@@ -3485,3 +3485,14 @@ Follow-ups to Nexus's review of `0f058d68f` (`e00d62a0c`).
 #### Standing mapper — provider-free engineering qualification
 
 [Run 50472163367](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50472163367), commit `01cc48db2059636e4ff79d1f35e2ffc68927ecdc`, tree `cdd84222f02eb76128818e9fce5e97f1be71117d`: 804 passed, zero skips, 13 warnings. The standing mapper now sends the existing phase2 email-intent text in two separate conversations, retaining its original minimum of one qualifying completion. The isolated registered HTTP replay independently exercised that prompt once and applied the mapper predicate to the persisted audit: HTTP 200, unified_turn.live.completed, Boolean live_served true. The email model response is deterministic. The two paid mapper trials, live persona quality, provider TTFT and physical latency remain open. Production and release gates remain held. Next eligible engineering evidence: the persona report’s fixed denominator and separate shortcut classification on retained/synthetic rows, preserving all 30 text checks.
+
+### Nexus review — params claim check (`6bc5a871f`) and ECO-005 test isolation (`ab6d89553`), 2026-12-19
+
+Both **REVIEWED, no defect.**
+
+- `6bc5a871f`: the claim token now includes `json.dumps(params, sort_keys=True, default=str)`, which closes my low note on `0f058d68f`. Both comparisons stay consistent when the claim's params fall back to `clarified`: the pre-write check compares stored against read, and the re-read compares stored against the claim, each built from the same source. Parent-file knockout: the 5 new re-staged-params tests fail.
+- `ab6d89553`: applied as diagnosed (pre-import of `write_preflight`, `patch.object` on the shared registry, asserting through the patch handle). Both failing orders I reproduced now pass: the two-test order (2 passed) and the full 543-test worker order (542 passed, 1 skipped).
+- The 40 related modules under `-n 4`, which failed 3 tests on every earlier run: 1,031 passed, 6 skipped, 0 failed.
+- Still open (not in these commits): `tests/services/test_action_lifecycle.py:495` assigns `_registry.execute_invoke_action` directly on the shared registry. It should use `patch.object`.
+
+M1 remains NOT CERTIFIED.
