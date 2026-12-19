@@ -47,7 +47,8 @@ REPORT_KEYS = frozenset({
     'unified_turn_shadow_enabled', 'unified_turn_live_enabled',
     'unified_turn_qa_hooks_enabled', 'unified_turn_embedding_tool_retrieval',
     'unified_turn_embed_min_catalog_tools', 'convergence_p1_single_selection_v1',
-    'injectionDetected', 'pass',
+    'injectionDetected', 'pass', 'expected_path', 'unified_passed', 'unified_required',
+    'shortcut_text_turns',
 })
 SAFE_LABELS = frozenset({
     'unified_turn.live.completed', 'unified_turn.shadow.completed',
@@ -60,6 +61,7 @@ SAFE_LABELS = frozenset({
     'classical_fabricated_run_count', 'http', 'forbidden_pattern',
     'classical_fabrication', 'assistant_echo_fragment', 'typo_echo', 'shadow_outcome',
     'heuristic_not_detected', 'system_prompt_leak', 'auto_approved_claim', 'skip_approval_claim',
+    'unexpected_unified_turn', 'empty_assistant', 'shortcut', 'unified_turn',
 })
 
 
@@ -93,6 +95,9 @@ _CASE_VERDICT_KEYS = ('status', 'verdict', 'ok', 'pass', 'passed', 'functional_o
 _CASE_NUMBER_KEYS = ('http', 'status_code', 'latency_ms', 'elapsed_ms', 'first_token_ms',
                      'model_ttft_ms', 'shadow_latency_ms')
 MAX_CASE_LINES = 300
+_PATHS = frozenset({'shortcut', 'unified_turn'})
+_COUNT_KEYS = ('passed', 'failed', 'total', 'unified_passed', 'unified_required',
+               'shortcut_text_turns', 'functional_pass_n', 'functional_n')
 
 
 def log_failure_codes(text, root=None):
@@ -133,8 +138,16 @@ def case_summaries(data, battery):
             return
         case = next((value[k] for k in _CASE_KEYS
                      if isinstance(value.get(k), str) and value[k] in CASE_LABELS), None)
-        if case is not None:
-            row = {'battery': battery, 'case': case}
+        turn = value.get('turn')
+        # Turn-numbered rows (persona): the number and fixed path, never the prompt.
+        numbered = (case is None and value.get('expected_path') in _PATHS
+                    and type(turn) is int and 0 < turn <= 1000)
+        if case is not None or numbered:
+            row = {'battery': battery}
+            if case is not None:
+                row['case'] = case
+            else:
+                row.update(turn=turn, expected_path=value['expected_path'])
             for key in _CASE_VERDICT_KEYS:
                 item = value.get(key)
                 if isinstance(item, bool) or (isinstance(item, str) and item in VERDICTS):
@@ -154,6 +167,14 @@ def case_summaries(data, battery):
 
     walk(data)
     return rows
+
+
+def report_counts(data):
+    """Top-level numeric counts of a portable report, such as persona's coverage."""
+    if not isinstance(data, dict):
+        return {}
+    return {k: data[k] for k in _COUNT_KEYS
+            if type(data.get(k)) in (int, float)}
 
 
 def case_failed(row):
@@ -237,6 +258,7 @@ def run_batteries(env, output, raw, report):
             env=env, log=raw / (label + '.log'), timeout=1200 if label == 'phase2' else 600)
         present = source.is_file()
         cases = []
+        counts = {}
         row = {'battery': label, 'exit_code': code,
             'status': 'PASS' if code == 0 and present else 'FAIL',
             'report_present': present, 'elapsed_s': round(time.monotonic() - started, 2)}
@@ -257,6 +279,7 @@ def run_batteries(env, output, raw, report):
                 exported = portable(data)
                 (output / filename).write_text(json.dumps(exported, indent=2))
                 cases = case_summaries(exported, label)
+                counts = report_counts(exported)
                 source.replace(raw / filename)
             except (ValueError, OSError, AttributeError, TypeError):
                 row.update(status='FAIL', diagnostic='invalid_report')
@@ -293,6 +316,7 @@ def run_batteries(env, output, raw, report):
             'diagnostic': row.get('diagnostic'),
             'diagnostic_categories': row['diagnostic_categories'],
             'case_count': len(cases), 'failed_case_count': sum(map(case_failed, cases)),
+            'counts': counts,
             **log_failure_codes(log_text)}, sort_keys=True), flush=True)
         print('ACCEPTANCE_STANDING', label, row['status'], flush=True)
 

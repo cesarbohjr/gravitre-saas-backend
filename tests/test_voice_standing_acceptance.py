@@ -215,6 +215,31 @@ class StandingLogSummaryTests(unittest.TestCase):
                              ('RUNNING', 1, None))
 
 
+class PersonaVisibilityTests(unittest.TestCase):
+    _run = StandingLogSummaryTests._run
+    _lines = StandingLogSummaryTests._lines
+
+    def test_turn_numbered_rows_and_coverage_counts_print_without_prompts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = {'verdict': 'FAIL', 'unified_required': 18, 'unified_passed': 13,
+                    'shortcut_text_turns': 12, 'passed': 25, 'rows': [
+                {'turn': 1, 'user': 'private-token-never-export', 'ok': True, 'failures': [],
+                 'expected_path': 'shortcut', 'assistant_preview': 'private-token-never-export'},
+                {'turn': 2, 'user': 'private-token-never-export', 'ok': False,
+                 'failures': ['missing_unified_turn_audit', 'http:500'], 'expected_path': 'unified_turn'},
+                {'turn': 3, 'ok': False, 'failures': [], 'expected_path': 'private-token-never-export'}]}
+            printed = self._run(Path(directory), data, 'done', 1)
+            self.assertNotIn('private-token', '\n'.join(printed))
+            cases = self._lines(printed, 'STANDING_CASE_SUMMARY')
+            self.assertEqual([(c['turn'], c['expected_path']) for c in cases],
+                             [(1, 'shortcut'), (2, 'unified_turn')])
+            self.assertEqual(cases[1]['failures'], ['http', 'missing_unified_turn_audit'])
+            [battery] = self._lines(printed, 'STANDING_BATTERY_SUMMARY')
+            self.assertEqual(battery['counts'], {'passed': 25, 'unified_passed': 13,
+                                                 'unified_required': 18, 'shortcut_text_turns': 12})
+            self.assertEqual(battery['failed_case_count'], 1)
+
+
 if __name__ == '__main__':
     unittest.main()
 
