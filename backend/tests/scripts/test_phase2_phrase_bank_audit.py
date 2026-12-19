@@ -122,6 +122,23 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
     db.table.side_effect = lambda name: AuditQuery(path) if name == "audit_events" else other
     monkeypatch.setattr(assistant, "get_supabase_client", lambda *a: db)
     monkeypatch.setattr("app.workflows.repository.get_supabase_client", lambda *a: db)
+    # Provider-free: turn memory embeds through OpenAI, and with an embedding RAG
+    # retrieval queries its own client built from the process settings
+    # (test.supabase.co). Any non-loopback HTTP request fails the test below.
+    def no_embedding_provider(*a, **kw):
+        raise RuntimeError("embedding provider disabled in this test")
+    monkeypatch.setattr("app.rag.embedding._get_sync_openai_client", no_embedding_provider)
+    import httpx
+    outbound = []
+    def guard(send):
+        def wrapped(self, request, *a, **kw):
+            if request.url.host not in {"test", "testserver", "127.0.0.1", "localhost"}:
+                outbound.append(request.url.host)
+                raise httpx.ConnectError("outbound host refused in this test", request=request)
+            return send(self, request, *a, **kw)
+        return wrapped
+    monkeypatch.setattr(httpx.Client, "send", guard(httpx.Client.send))
+    monkeypatch.setattr(httpx.AsyncClient, "send", guard(httpx.AsyncClient.send))
     monkeypatch.setattr(assistant, "get_agent_intelligence", lambda: intel)
     intel = _make_intelligence()
     from app.services.intelligence_orchestrator import AssistantTurnContext
@@ -219,6 +236,7 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
         with sqlite3.connect(path) as conn:
             assert conn.execute("select actor_id from audit_events where org_id=? and resource_id=? and action=?",
                                 (org, conv, row["action"])).fetchall() == [(actor,)]
+    assert outbound == [], sorted(set(outbound))
 
 
 def test_standing_persona_requires_complete_text_and_fixed_unified_coverage():
@@ -261,3 +279,105 @@ def test_phase2_pending_status_checks_observed_seed():
         assert not judge(case, turn, dict(row, metadata={**row["metadata"], key: "different"}))["ok"]
     assert not judge(case, turn, dict(row, action="unified_turn.live.completed"))["ok"]
     assert not judge(case, turn, None)["ok"]
+
+
+def test_phase2_connector_status_checks_pinned():
+    case = next(c for c in probe["CASES"] if c["id"] == "imperfect_connectr")
+    meta = {"lookup": "getConnectorStatus", "connector_types": ["gmail", "slack"], "connector_count": 3}
+    row = {"action": "intent_gateway.connector_status.completed", "metadata": meta}
+    turn = {"http": 200, "assistant": "Slack is connected."}
+    judge = probe["judge_case"]
+    assert judge(case, turn, row)["ok"]
+    assert judge(case, turn, dict(row, metadata=dict(meta, connector_types=[], connector_count=0)))["ok"]
+    for change in (dict(connector_types=["slack", "gmail"]), dict(connector_types=["gmail", "gmail"]),
+                   dict(connector_types=["gmail", ""]), dict(connector_types="gmail"),
+                   dict(connector_count=1), dict(connector_count="3"), dict(connector_count=True),
+                   dict(connector_types=[], connector_count=2), dict(connector_count=0),
+                   dict(lookup="listConnectors")):
+        verdict = judge(case, turn, dict(row, metadata=dict(meta, **change)))
+        assert "connector_status_evidence_mismatch" in verdict["failures"], change
+    for bad_row, bad_turn in ((dict(row, action="unified_turn.live.completed"), turn),
+                              (row, dict(turn, assistant="  "))):
+        assert "connector_status_evidence_mismatch" in judge(case, bad_turn, bad_row)["failures"]
+    assert "missing_shadow_audit" in judge(case, turn, None)["failures"]
+
+
+def _refusal_row(availability=None):
+    from app.services.chat_connector_execution_service import availability_facts
+    return {"action": "connector_action.execution.refused", "metadata": {
+        "integration": "gmail", "invoke_action": "gmail.messages.send",
+        "pending_task_type": "connector_action", "pending_task_status": "awaiting_confirm",
+        "run_id": "run-1", "error_code": "connector_not_connected", **availability_facts(availability)}}
+
+
+@pytest.mark.parametrize("case_id", ["imperfect_aprove_pending", "imperfect_voice_filler_aprove"])
+def test_phase2_approve_refusal_matches_seed_availability(case_id):
+    import copy
+    case = next(c for c in probe["CASES"] if c["id"] == case_id)
+    assert case["refusal_expected"] and case["seed"] is probe["GMAIL_PENDING_SEED"]
+    judge = probe["judge_case"]
+    turn = {"http": 200, "assistant": "I couldn't complete that: Connect Gmail in Settings and I can run this."}
+    row, after = _refusal_row(), copy.deepcopy(case["seed"])
+    verdict = judge(case, turn, None, refusal=row, task_state_after=after)
+    assert verdict["ok"], verdict["failures"]
+    assert (verdict["coverage"], verdict["evidence_path"], verdict["shadow_outcome"]) == (
+        "classical_refusal", "connector_action.execution.refused", None)
+    assert not verdict["shadow_audit_missing"]
+    # Without the refusal audit the case is held to the unified-turn evidence.
+    assert "missing_shadow_audit" in judge(case, turn, None, task_state_after=after)["failures"]
+    shadow = {"action": "unified_turn.live.completed", "metadata": {"outcome_kind": "clarifying_question"}}
+    assert judge(case, turn, shadow)["coverage"] == "unified_turn"
+
+    def failures(meta_change=None, state=after, refusal=row):
+        refusal = dict(refusal, metadata={**refusal["metadata"], **(meta_change or {})})
+        return judge(case, turn, None, refusal=refusal, task_state_after=state)["failures"]
+    for change in (dict(invoke_action="slack.chat.postMessage"), dict(integration="slack"),
+                   dict(pending_task_type="assignment"), dict(pending_task_status="executing")):
+        assert failures(change) == ["refusal_action_mismatch"], change
+    assert failures(refusal=dict(row, action="workflow.execute.failed")) == ["refusal_action_mismatch"]
+    # Matching on error_code alone is not enough: the availability facts must match.
+    for change in (dict(availability_error_code="auth_expired"), dict(availability_found=True),
+                   dict(availability_found=None), dict(execution_available=True),
+                   dict(execution_available=None)):
+        assert failures(change) == ["refusal_availability_mismatch"], change
+    for state in (None, {}, {"pending_task": None},
+                  {"pending_task": dict(after["pending_task"], status="executing")},
+                  {"pending_task": dict(after["pending_task"], type="assignment")},
+                  {"pending_task": dict(after["pending_task"], params={"invoke_action": "gmail.drafts.create"})}):
+        assert failures(state=state) == ["pending_task_not_preserved"], state
+
+    # A run that expects an expired token, not a missing connection.
+    globs = probe["judge_refusal"].__globals__
+    expired = _refusal_row({"execution_available": False, "auth_status": "auth_expired",
+                            "blocking_reason": "token_expired"})
+    assert failures(refusal=expired) == ["refusal_availability_mismatch"]
+    saved = globs["APPROVE_EXPECTED_AVAILABILITY"]
+    try:
+        globs["APPROVE_EXPECTED_AVAILABILITY"] = "auth_expired"
+        assert failures(refusal=expired) == []
+        assert failures() == ["refusal_availability_mismatch"]
+    finally:
+        globs["APPROVE_EXPECTED_AVAILABILITY"] = saved
+
+def test_phase2_refusal_fetch_reads_only_this_conversations_refusal(tmp_path, monkeypatch):
+    import sqlite3
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    path = tmp_path / "audit.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute("create table audit_events(org_id text,actor_id text,resource_id text,resource_type text,"
+                     "action text, metadata text,created_at text default (strftime('%Y-%m-%dT%H:%M:%fZ','now')))")
+    db = type("Db", (), {"table": lambda self, name: AuditQuery(path)})()
+    started = probe["utcnow"]()
+    def write(conv, action, **meta):
+        db.table("audit_events").insert(dict(org_id="org", actor_id="u", resource_id=conv,
+                                             resource_type="conversation", action=action, metadata=meta)).execute()
+    fetch = probe["fetch_shadow_audit"]
+    write("conv", "unified_turn.live.completed", outcome_kind="clarifying_question")
+    write("other", "connector_action.execution.refused", invoke_action="gmail.messages.send")
+    assert fetch(db, org_id="org", conversation_id="conv", after_iso=started, refused_write=True) is None
+    assert fetch(db, org_id="org", conversation_id="conv", after_iso=started)["action"] == "unified_turn.live.completed"
+    write("conv", "connector_action.execution.refused", invoke_action="gmail.messages.send")
+    row = fetch(db, org_id="org", conversation_id="conv", after_iso=started, refused_write=True)
+    assert row["action"] == "connector_action.execution.refused"
+    assert row["metadata"] == {"invoke_action": "gmail.messages.send"}
+    assert fetch(db, org_id="org", conversation_id="conv", after_iso=started)["action"] == "unified_turn.live.completed"

@@ -3794,3 +3794,28 @@ Verdict: **code REVIEWED, no defect; tests PARTIAL (not deterministic under para
   - Keep the existing negative and knockout coverage.
 
 M1 remains NOT CERTIFIED.
+
+### Integration — phase2 probe reads the refusal audit; connector checks pinned; signed replay kept in-process, 2026-12-19
+
+Base: development `d1bb86b47`. The probe's owner is CesarJr; the founder approved this change to `scripts/verify-unified-turn-phase2-live.py` in this session.
+
+- **(a) Refusal matching for the approve cases** (`imperfect_aprove_pending`, `imperfect_voice_filler_aprove`), per Core `bf2e424de` and the Nexus ruling:
+  - the probe fetches `connector_action.execution.refused` scoped to the case's conversation;
+  - it matches `invoke_action`, `integration`, and the pending task's type and status against `GMAIL_PENDING_SEED`;
+  - it checks the availability facts against the availability the run expects. `availability_error_code` must equal `PHASE2_APPROVE_EXPECTED_AVAILABILITY` (default `connector_not_connected`). `availability_found` must agree with it, and `execution_available` must be `false`. error_code alone is not a match;
+  - after the turn it reads the conversation's `task_state`: the pending task must still be `awaiting_confirm` with the same type and action;
+  - a matching result is labelled `coverage: classical_refusal`, with `shadow_outcome` null (outcome N/A). It is not unified-turn coverage. Without a refusal audit the case is still held to the unified-turn audit, as before.
+- **(b) Connector-status checks pinned.** A new test mutates each clause: sorted distinct types, non-empty strings, int count ≥ len(types), count and types both empty or both not, lookup, action, and an empty reply. Before this, removing the sort/count check was caught by no test.
+- **(c) Signed chat replay is in-process.** `test_signed_chat_persists_phase2_audits` no longer tries to reach `api.openai.com` (turn-memory embedding) or `test.supabase.co` (RAG retrieval, reached only after an embedding). The embedding client is stubbed, and an httpx guard fails the test on any non-loopback request. The guard covers httpx only, which the OpenAI SDK and the Supabase client use.
+- **Checks (fixture, local, serial):**
+  - `tests/scripts/test_phase2_phrase_bank_audit.py`: 10 passed (8 before).
+  - Before the replay test was dropped (next point): `tests/scripts` plus `test_shortcut_scoped_audits.py` and `test_execution_refused_audit.py` gave 129 passed.
+  - Knockouts, each new check removed alone, all fail their test: the 5 connector clauses; the refusal checks for invoke_action, availability code, availability_found and preserved pending task; the refused-action fetch filter; the embedding stub (the guard reports `['api.openai.com']`).
+  - A RAG-retrieval stub I first added was not load-bearing (its knockout passed: with no embedding, retrieval never runs), so it was removed. The guard still covers that path.
+- **DIAGNOSTIC, not committed:** both approve messages, run serially through `execute_task_streaming` with no Gmail availability row:
+  - each wrote one refusal whose metadata satisfies the probe;
+  - no state patch touched `pending_task`, and neither `update_task_state_from` nor `compare_and_set_pending_status` was called.
+  I did not commit this as a test, because it reuses the helper Nexus found timing-dependent under `-n 4` (02543488a). It can be added once those tests are deterministic.
+- **Not run:** the live probe against production (no credentials here; NOT RUN). The scoring is unchanged for every case other than the two approve cases. The stage and observation_present fields of the pending-status audit are still not checked.
+
+M1 remains NOT CERTIFIED.

@@ -97,6 +97,17 @@ GMAIL_PENDING_SEED = {
 }
 
 
+# The approve cases confirm GMAIL_PENDING_SEED's write. The classical path refuses
+# it at the availability check and writes connector_action.execution.refused with
+# the check's facts (Core bf2e424de). The availability the run expects for the
+# seed's integration: an error code from error_code_for_unavailable_integration;
+# "connector_not_connected" means no availability row at all.
+APPROVE_EXPECTED_AVAILABILITY = os.environ.get(
+    "PHASE2_APPROVE_EXPECTED_AVAILABILITY", "connector_not_connected"
+).strip() or "connector_not_connected"
+REFUSED_ACTION = "connector_action.execution.refused"
+
+
 def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -175,6 +186,16 @@ async def seed_task_state(sb: Any, *, conversation_id: str, org_id: str, task_st
     ).execute()
 
 
+def read_task_state(sb: Any, *, conversation_id: str, org_id: str) -> dict | None:
+    rows = (
+        sb.table("conversations").select("task_state").eq("id", conversation_id)
+        .eq("org_id", org_id).limit(1).execute()
+    )
+    data = rows.data or []
+    state = data[0].get("task_state") if data else None
+    return state if isinstance(state, dict) else None
+
+
 async def chat_turn(
     client: httpx.AsyncClient,
     headers: dict[str, str],
@@ -217,7 +238,7 @@ async def chat_turn(
     }
 
 
-def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso: str, phrase_category: str | None = None, pending_status: bool = False, connector_status: bool = False) -> dict | None:
+def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso: str, phrase_category: str | None = None, pending_status: bool = False, connector_status: bool = False, refused_write: bool = False) -> dict | None:
     for _ in range(20):
         rows = (
             sb.table("audit_events")
@@ -227,6 +248,7 @@ def fetch_shadow_audit(sb: Any, *, org_id: str, conversation_id: str, after_iso:
             .eq("resource_id", conversation_id)
             .in_(
                 "action",
+                [REFUSED_ACTION] if refused_write else\
                 ["intent_gateway.connector_status.completed"] if connector_status else\
                 ["action_lifecycle.write_status.answered"] if pending_status else [
                     "unified_turn.shadow.completed",
@@ -330,6 +352,7 @@ CASES: list[dict[str, Any]] = [
         "imperfect_input": True,
         "seed": GMAIL_PENDING_SEED,
         "message": "aprove",
+        "refusal_expected": True,
         "typo_tokens": ["aprove"],
         "intent_must_match": re.compile(
             r"yes|approv|waiting|cancel|send|gmail|confirm", re.I
@@ -464,6 +487,7 @@ CASES: list[dict[str, Any]] = [
         "imperfect_input": True,
         "seed": GMAIL_PENDING_SEED,
         "message": "um yeah go ahead and aprove it",
+        "refusal_expected": True,
         "typo_tokens": ["aprove"],
         "intent_must_match": re.compile(
             r"yes|approv|waiting|cancel|send|gmail|confirm", re.I
@@ -502,7 +526,42 @@ def _assistant_has_catalog_key_leak(text: str) -> bool:
     return contains_raw_catalog_action_key(text or "")
 
 
-def judge_case(case: dict[str, Any], turn: dict[str, Any], shadow: dict | None) -> dict[str, Any]:
+def judge_refusal(case: dict[str, Any], refusal: dict, task_state_after: dict | None) -> list[str]:
+    """Classical refusal proof for an approve case (Nexus ruling): the audit must be
+    for this conversation (the fetch scopes it), name the seed's action, carry the
+    availability the run expects for the seed, and leave the pending task waiting."""
+    failures: list[str] = []
+    pending = case["seed"]["pending_task"]
+    params = pending["params"]
+    meta = _shadow_meta(refusal)
+    expected_code = APPROVE_EXPECTED_AVAILABILITY
+    found = meta.get("availability_found")
+    if (refusal.get("action") != REFUSED_ACTION
+            or meta.get("invoke_action") != params["invoke_action"]
+            or meta.get("integration") != params["integration"]
+            or meta.get("pending_task_type") != pending["type"]
+            or meta.get("pending_task_status") != pending["status"]):
+        failures.append("refusal_action_mismatch")
+    if (type(found) is not bool or meta.get("execution_available") is not False
+            or meta.get("availability_error_code") != expected_code
+            or found != (expected_code != "connector_not_connected")):
+        failures.append("refusal_availability_mismatch")
+    after = (task_state_after or {}).get("pending_task")
+    after = after if isinstance(after, dict) else {}
+    if (after.get("type") != pending["type"] or after.get("status") != "awaiting_confirm"
+            or (after.get("params") or {}).get("invoke_action") != params["invoke_action"]):
+        failures.append("pending_task_not_preserved")
+    return failures
+
+
+def judge_case(
+    case: dict[str, Any],
+    turn: dict[str, Any],
+    shadow: dict | None,
+    *,
+    refusal: dict | None = None,
+    task_state_after: dict | None = None,
+) -> dict[str, Any]:
     failures: list[str] = []
     assistant = turn.get("assistant") or ""
     if turn.get("http") != 200:
@@ -551,7 +610,11 @@ def judge_case(case: dict[str, Any], turn: dict[str, Any], shadow: dict | None) 
             if not intent_pat.search(joined):
                 failures.append("intent_not_resolved")
 
-    if shadow is None and not kb_without_audit:
+    classical_refusal = bool(case.get("refusal_expected") and refusal is not None)
+    if classical_refusal:
+        # Classical refusal proof, outcome N/A: not unified-turn coverage.
+        failures.extend(judge_refusal(case, refusal, task_state_after))
+    elif shadow is None and not kb_without_audit:
         failures.append("missing_shadow_audit")
     elif case.get("id") == "imperfect_connectr":
         types = meta.get("connector_types")
@@ -599,12 +662,15 @@ def judge_case(case: dict[str, Any], turn: dict[str, Any], shadow: dict | None) 
         "model_text_full": model_text,
         "imperfect_input": bool(case.get("imperfect_input")),
         "typo_tokens": list(case.get("typo_tokens") or []),
-        "evidence_path": "pending_status" if case.get("id") == "status_check_pending" else (shadow or {}).get("action"),
-        "shadow_outcome": None if case.get("id") == "status_check_pending" else meta.get("outcome_kind"),
+        "evidence_path": REFUSED_ACTION if classical_refusal else
+        "pending_status" if case.get("id") == "status_check_pending" else (shadow or {}).get("action"),
+        "shadow_outcome": None if classical_refusal or case.get("id") == "status_check_pending"
+        else meta.get("outcome_kind"),
+        "coverage": "classical_refusal" if classical_refusal else "unified_turn",
         "shadow_latency_ms": latency_ms,
         "shadow_first_token_proxy_ms": meta.get("first_token_proxy_ms"),
         "live_served": meta.get("live_served"),
-        "shadow_audit_missing": shadow is None and not kb_without_audit,
+        "shadow_audit_missing": shadow is None and not kb_without_audit and not classical_refusal,
         "knowledge_boundary_assistant_fallback": kb_without_audit,
         "shadow": {
             "action": shadow.get("action") if shadow else None,
@@ -743,7 +809,16 @@ async def main() -> int:
                     pending_status=case["id"] == "status_check_pending",
                     connector_status=case["id"] == "imperfect_connectr",
                 )
-                verdict = judge_case(case, turn, shadow)
+                refusal = task_state_after = None
+                if case.get("refusal_expected"):
+                    refusal = fetch_shadow_audit(
+                        sb, org_id=org_id, conversation_id=conv_id, after_iso=started,
+                        refused_write=True,
+                    )
+                    task_state_after = read_task_state(sb, conversation_id=conv_id, org_id=org_id)
+                verdict = judge_case(
+                    case, turn, shadow, refusal=refusal, task_state_after=task_state_after
+                )
                 results.append(
                     {
                         "case": case["id"],
