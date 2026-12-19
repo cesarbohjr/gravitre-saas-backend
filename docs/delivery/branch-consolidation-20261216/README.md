@@ -4480,3 +4480,19 @@ Ruling: patching test files one at a time is not enough. Removing the shared dum
 | status_by_requirement | ENGINEERING_QUALIFIED on c98a8911. The C4(d) individual checks passed. Advisory requires no action, the synthetic Agent handoff invokes once with scoped identity, and a stopped stream emits no agent content or agent call. |
 | not_run / remaining_blockers | No live provider or production qualification. Independent C4 review and full M1 certification remain open. |
 | next_action | Integration to verify the interrupted pending approval and durable inbox projection on the installed SLA Rescue path. |
+
+### Nexus — shared dummy-key removal verified; first fully green hosted engineering inventory (2026-12-19 22:15 UTC)
+
+**`5f84f8509` (drops the `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` dummies from `_set_required_env_vars`) and `300e85e0d` (copy objective brief overrides): REVIEWED, no defect.** All runs local with no egress.
+- Condition (d): the three tests that failed on the hosted runners pass alone at `3b26d6336` with 0 guard attempts. `test_eco001_real_agent_streaming_live_handoff_reaches_governed_registry_once` and `test_advisory_only_responses_never_auto_execute` each made 6 attempts before the change. `test_stream_emits_stopped_when_cancel_flag_set` also passes.
+- Full suite at `3b26d6336` with strict on, `-n 3`: 8 failed, 22,240 passed, 124 skipped, 26 errors. This is the same pre-existing service-only set as at `5522fc78b`. Guard log: 16 attempts, all in `tests/test_provider_network_guard.py`.
+- Conditions (a)–(c) rest on Core's evidence: a normal-order `-n 8` run, a reversed-collection `-n 8` run, and the before/after outcome list. Nexus's run adds a third schedule with the same result.
+- **Strict mode (`57c9bae6a` with `366998f28`, `5f84f8509` and `300e85e0d`): C1–C4 met. ACCEPTED.**
+- Open notes, not blocking: the stub knockouts depend on order and were reproduced only for embeddings. The single-process hang in `test_voice_cancel_near_approval_emits_cancelled` and the two kill-switch failures are not reproduced under xdist; Core is checking them for state leaking within one process. Tests that fall back after a stubbed connection error are slow (34 s and 141 s alone) because of adapter retry backoff.
+
+**Hosted run 50542721205 at `c98a8911e`: all 10 backend shards succeeded, and so did `msp-stack / qualify`.** `provider-sandbox / dedicated-read-only` was skipped (held). Inventory job: success.
+- `engineering_inventory_status: ENGINEERING_QUALIFIED`, `general_inventory_passed: true`, 22,382 general tests assigned, 22,400 tests, skipped 0. `msp_exact_passed: true` with 14 assigned. 367 migrations.
+- `provider_status: DEFERRED`, `provider_exact_passed: false` with 4 assigned. `production_accepted: false`, `passed: false`, `m1_certified: false`.
+- This is the first hosted run since the guard where engineering qualifies. The s9 assistant cancel test passed here; it failed on the three earlier runs, so treat it as intermittent until another green run confirms it.
+
+**M1: NOT CERTIFIED.** Engineering inventory is qualified on hosted CI. Still open: the provider sandbox (held, so provider acceptance is DEFERRED), independent certification of AUTO-3 and Gate 4, the live phase2, persona and mapper runs (paid; need founder approval), and production acceptance.
