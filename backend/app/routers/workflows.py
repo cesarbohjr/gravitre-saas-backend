@@ -1,9 +1,11 @@
 """BE-11: Workflow dry-run and read APIs. Auth required; org from context only.
 BE-20: Execute, approve, reject endpoints."""
 import time
+import hashlib
+import json
 from datetime import datetime, timezone, timedelta
 from typing import Annotated, Any
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
@@ -238,6 +240,7 @@ class WorkflowCreateRequest(BaseModel):
 
 
 class GoalWorkflowRequest(BaseModel):
+    request_id: UUID | None = Field(default=None, alias="requestId")
     goal: str = Field(..., min_length=5)
     department: str | None = None
     connectors: list[str] | None = None
@@ -5379,6 +5382,31 @@ def workflow_org_stats(
     }
 
 
+def _complete_goal_draft(client, row, request, environment_name, request_id, fingerprint):
+    snapshot = (row.get("definition") or {}).get("goal_draft_creation") or {}
+    if snapshot.get("fingerprint") != fingerprint:
+        raise HTTPException(status_code=409, detail="Request ID already used for another draft")
+    workflow_id = str(row["id"])
+    try:
+        mirrored = mirror_legacy_workflow_row_to_contract(
+            client, row, environment_name=environment_name, insert_only=True,
+        )
+        audited = write_audit_event(
+            client, org_id=row["org_id"], actor_id=row["created_by"],
+            action="workflow.created.from_goal", resource_type="workflow", resource_id=workflow_id,
+            metadata={"environment": environment_name, "department": snapshot["workflow"]["department"],
+                      "goalId": request.goal_id},
+            delivery_id=str(uuid5(NAMESPACE_URL, f"gravitre:goal-draft:audit:{workflow_id}")),
+        )
+        if mirrored and audited:
+            return {"id": workflow_id, "workflow": snapshot["workflow"]}
+    except Exception:
+        logger.warning("Goal draft completion pending for %s", workflow_id)
+    raise HTTPException(status_code=503, detail={
+        "code": "goal_draft_completion_pending", "id": workflow_id, "requestId": str(request_id),
+    })
+
+
 @router.post("/from-goal", status_code=status.HTTP_201_CREATED)
 async def create_workflow_from_goal(
     request: GoalWorkflowRequest,
@@ -5391,6 +5419,23 @@ async def create_workflow_from_goal(
 
     _user, org_id = _admin
     client = get_supabase_client(settings)
+    request_id = request.request_id or uuid4()
+    workflow_id = str(uuid5(NAMESPACE_URL, json.dumps(
+        ["gravitre:goal-draft:v1", org_id, _user["user_id"], environment_name, str(request_id)]
+    )))
+    fingerprint = hashlib.sha256(json.dumps(
+        request.model_dump(mode="json", exclude={"request_id"}), sort_keys=True,
+    ).encode()).hexdigest()
+
+    def saved_draft():
+        rows = (client.table("workflow_defs").select("*").eq("id", workflow_id)
+                .eq("org_id", org_id).eq("created_by", _user["user_id"]).limit(1).execute().data)
+        return rows[0] if rows else None
+
+    if request.request_id is not None:
+        saved = saved_draft()
+        if saved:
+            return _complete_goal_draft(client, saved, request, environment_name, request_id, fingerprint)
     generated = await goal_service.generate_workflow(
         goal=request.goal,
         department=request.department,
@@ -5418,7 +5463,9 @@ async def create_workflow_from_goal(
         ],
         "edges": [edge.model_dump() for edge in generated.edges],
     }
+    definition["goal_draft_creation"] = {"fingerprint": fingerprint, "workflow": generated.model_dump(mode="json")}
     row = {
+        "id": workflow_id,
         "org_id": org_id,
         "name": generated.name,
         "goal": generated.goal,
@@ -5430,29 +5477,16 @@ async def create_workflow_from_goal(
         "version": "v1.0.0",
         "created_by": _user.get("user_id"),
     }
-    created = client.table("workflow_defs").insert(row).execute()
-    if not created.data:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Workflow create failed")
-    workflow_id = str(created.data[0]["id"])
-    mirror_legacy_workflow_row_to_contract(
-        client,
-        dict(created.data[0]),
-        environment_name=environment_name,
-    )
-    write_audit_event(
-        client,
-        org_id=org_id,
-        actor_id=_user["user_id"],
-        action="workflow.created.from_goal",
-        resource_type="workflow",
-        resource_id=workflow_id,
-        metadata={
-            "environment": environment_name,
-            "department": generated.department,
-            "goalId": request.goal_id,
-        },
-    )
-    return {"id": workflow_id, "workflow": generated.model_dump()}
+    try:
+        created = client.table("workflow_defs").insert(row).execute().data
+        saved = created[0] if created else None
+    except Exception as exc:
+        if getattr(exc, "code", None) != "23505":
+            raise
+        saved = saved_draft()
+    if not saved:
+        raise HTTPException(status_code=500, detail="Workflow create failed")
+    return _complete_goal_draft(client, saved, request, environment_name, request_id, fingerprint)
 
 
 @router.get("/{workflow_id}")

@@ -237,7 +237,8 @@ def sync_legacy_workflow_to_contract(
     version: str | None = None,
     nodes: list | None = None,
     edges: list | None = None,
-) -> None:
+    insert_only: bool = False,
+) -> bool:
     """C.1: Mirror workflow_defs row into workflows."""
     try:
         contract_nodes = nodes
@@ -261,6 +262,14 @@ def sync_legacy_workflow_to_contract(
             row["version"] = version
         if created_by:
             row["created_by"] = created_by
+        if insert_only:
+            from app.core.durable_insert import insert_once
+
+            # The contract table does not require the legacy version column.
+            row.pop("version", None)
+            acknowledged, _ = insert_once(client, "workflows", row,
+                                          identity=("org_id", "environment", "created_by"))
+            return acknowledged
         try:
             client.table("workflows").upsert(row, on_conflict="id").execute()
         except Exception as exc:
@@ -270,12 +279,14 @@ def sync_legacy_workflow_to_contract(
                 raise
             row.pop("version")
             client.table("workflows").upsert(row, on_conflict="id").execute()
+        return True
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "schema_sync legacy->contract failed workflow_id=%s error=%s",
             workflow_id,
             exc,
         )
+        return False
 
 
 def sync_contract_workflow_to_legacy(
@@ -369,10 +380,12 @@ def mirror_legacy_workflow_row_to_contract(
     environment_name: str = "production",
     nodes: list | None = None,
     edges: list | None = None,
-) -> None:
+    insert_only: bool = False,
+) -> bool:
     """Convenience wrapper for a freshly inserted/updated workflow_defs row."""
-    sync_legacy_workflow_to_contract(
+    return sync_legacy_workflow_to_contract(
         client,
+        insert_only=insert_only,
         workflow_id=str(legacy_row["id"]),
         org_id=str(legacy_row["org_id"]),
         name=str(legacy_row.get("name") or "Workflow"),

@@ -36,13 +36,13 @@ CREATE TABLE connectors(id uuid DEFAULT gen_random_uuid(), org_id uuid, environm
  updated_at timestamptz DEFAULT now(), deleted_at timestamptz);
 CREATE TABLE goal_plans(id uuid DEFAULT gen_random_uuid(), org_id uuid, goal_id uuid, proposed_steps jsonb,
  required_connectors jsonb, required_agents jsonb, approval_gates jsonb, estimated_impact jsonb);
-CREATE TABLE workflow_defs(id uuid DEFAULT gen_random_uuid(), org_id uuid, name text, goal text,
+CREATE TABLE workflow_defs(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, name text, goal text,
  description text, definition jsonb, schema_version text, status text, stage text, version text, created_by uuid);
 CREATE TABLE workflows(id uuid PRIMARY KEY, org_id uuid, name text, description text, status text,
  environment text, nodes jsonb, edges jsonb, config jsonb, created_by uuid);
 CREATE TABLE organizations(id uuid PRIMARY KEY, settings jsonb DEFAULT '{}');
-CREATE TABLE audit_events(org_id uuid, actor_id uuid, resource_id uuid, action text, resource_type text, metadata jsonb);
-CREATE TABLE audit_logs(org_id uuid, actor_id uuid, resource_id uuid, action text, resource_type text, details jsonb);
+CREATE TABLE audit_events(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, actor_id uuid, resource_id uuid, action text, resource_type text, metadata jsonb);
+CREATE TABLE audit_logs(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid, actor_id uuid, resource_id uuid, action text, resource_type text, details jsonb);
 GRANT INSERT, UPDATE ON workflows TO draft_reader;
 GRANT INSERT ON audit_events, audit_logs TO draft_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO draft_reader;
@@ -93,11 +93,12 @@ def database():
             process.wait(timeout=10)
 
 
-@pytest.mark.parametrize("route", ["goal", "workflow"])
+@pytest.mark.parametrize("route,fault", [("goal", None), ("workflow", None), ("workflow", "workflows"),
+                                         ("workflow", "audit_events"), ("workflow", "audit_logs")])
 @pytest.mark.parametrize("index,environment,expected", [
     (0,"staging","nvd"), (0,"production","world_bank"), (1,"staging","cisa_kev"),
 ])
-def test_signed_draft_inventory(database, monkeypatch, route, index, environment, expected):
+def test_signed_draft_inventory(database, monkeypatch, route, fault, index, environment, expected):
     sql, client, tenants = database
     actor, org, goal = tenants[index]
     settings = Settings(app_env="dev", supabase_url="http://127.0.0.1:1", supabase_anon_key="fixture",
@@ -131,7 +132,39 @@ def test_signed_draft_inventory(database, monkeypatch, route, index, environment
         assert http.post(path, json=body).status_code == 401
         assert http.post(path, json=body, headers={**headers,"x-org-id":tenants[1-index][1]}).status_code == 403
         assert counts() == before
+        if fault:
+            # Fail a real insert after the authoring transaction has committed.
+            sql.execute(f"ALTER TABLE {fault} ADD CONSTRAINT qa_fault CHECK (false) NOT VALID")
+            try:
+                partial = http.post(path, json=body, headers=headers)
+                assert partial.status_code == 503, partial.text
+                detail = partial.json()["detail"]
+                assert detail["code"] == "goal_draft_completion_pending"
+            finally:
+                sql.execute(f"ALTER TABLE {fault} DROP CONSTRAINT qa_fault")
+            original = detail["id"]
+            body["requestId"] = detail["requestId"]
+            def versions():
+                return {
+                    table: sql.execute(f"SELECT xmin::text FROM {table} WHERE {column}=%s", (original,)).fetchall()
+                    for table, column in [("workflow_defs", "id"), ("workflows", "id"),
+                                          ("audit_logs", "resource_id"), ("audit_events", "resource_id")]
+                }
+            partial_versions = versions()
+            assert all(len(rows) == int(table != fault) for table, rows in partial_versions.items())
+            assert http.post(path, json={**body, "goal":"A different goal"}, headers=headers).status_code == 409
+            assert versions() == partial_versions
         response = http.post(path, json=body, headers=headers)
+        if fault:
+            assert response.status_code == 201, response.text
+            assert response.json()["id"] == original
+            completed = versions()
+            assert all(len(rows) == 1 for rows in completed.values())
+            assert all(completed[k] == rows for k, rows in partial_versions.items() if k != fault)
+            replay = http.post(path, json=body, headers=headers)
+            assert replay.json() == response.json()
+            assert versions() == completed
+            assert model.complete.await_count == 1
     assert response.status_code == (200 if route=="goal" else 201), response.text
     data = response.json()
     if route=="goal":

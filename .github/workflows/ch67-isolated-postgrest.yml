@@ -90,9 +90,9 @@ jobs:
           python - <<'PY'
           from xml.etree import ElementTree
           cases = list(ElementTree.parse("qualification-evidence/ch70.xml").iter("testcase"))
-          assert len(cases) == 6 and len({case.get("name") for case in cases}) == 6
+          assert len(cases) == 15 and len({case.get("name") for case in cases}) == 15
           assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
-          print("CH-70: six signed Goal draft journeys passed with zero skips")
+          print("CH-70: 15 signed Goal draft and recovery journeys passed with zero skips")
           PY
           ISOLATED
       - uses: actions/upload-artifact@v4
