@@ -122,8 +122,13 @@ def test_workflow_step_compiles_f1_read(monkeypatch):
 
     monkeypatch.setattr(handlers, "invoke_tool", _fake_invoke)
     monkeypatch.setattr(handlers, "tool_context_from_step", lambda _c: _ctx())
+    # A real (empty) step config: a bare MagicMock answers every config.get(...)
+    # with a truthy mock, which reads as require_ticket_identity being set.
+    step = MagicMock()
+    step.config = {}
+    step.parameters = {}
     with patch("app.services.read_preflight.resolve_resource", return_value=_portal()):
-        handlers._invoke_canvas_registered_tool(MagicMock(), "hubspot.contacts.search", {"query": "Ada"})
+        handlers._invoke_canvas_registered_tool(step, "hubspot.contacts.search", {"query": "Ada"})
     assert len(calls) == 1
     ctx, action, params = calls[0]
     assert action == "hubspot.contacts.search"

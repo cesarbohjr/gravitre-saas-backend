@@ -38,6 +38,14 @@ PLAYS = sorted(
     for _pack, play in play_assets()
     if _binds_from_steps(play.model_dump()["workflow_steps"])
 )
+# The six sales and growth Plays this binding was built for. Other packs' Plays
+# that bind from steps (MSP sla-rescue, since AUTO-3c) are covered by the
+# install tests below but are not part of this count.
+SALES_AND_GROWTH_PLAYS = sorted(
+    play.key
+    for pack, play in play_assets()
+    if pack.department in {"sales", "growth"} and _binds_from_steps(play.model_dump()["workflow_steps"])
+)
 
 
 class _Store:
@@ -108,7 +116,8 @@ def _install(store, steps, declared):
 
 
 def test_the_six_sales_and_growth_plays_bind_from_steps():
-    assert len(PLAYS) == 6, [key for key, *_ in PLAYS]
+    assert len(SALES_AND_GROWTH_PLAYS) == 6, SALES_AND_GROWTH_PLAYS
+    assert set(SALES_AND_GROWTH_PLAYS) <= {key for key, *_ in PLAYS}
 
 
 @pytest.mark.parametrize(("key", "steps", "declared"), PLAYS, ids=[p[0] for p in PLAYS])
