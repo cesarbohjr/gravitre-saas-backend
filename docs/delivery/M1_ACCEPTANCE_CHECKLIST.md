@@ -214,3 +214,10 @@ CH-63 native capture retry and diagnostic regression verified locally on develop
 CH-63 clarification is independent of overview sensitivity. Continuing routes load it serially before model selection. Representative latency and M1 certification remain open. [Scheduling decision and tests](branch-consolidation-20261216/README.md#ch-63-overview-policy-and-clarification).
 
 CH-66 joined Chat and Agent worker fixtures now exercise the current approval, ledger and delivery contracts on disposable PostgreSQL. M1 certification remains open. [Evidence](branch-consolidation-20261216/README.md#ch-66-joined-chat-and-agent-write-fixtures).
+
+
+## CH-66 hosted qualification and CH-67 PostgREST replay
+
+CH-66 hosted qualification passed on `2464e9dbe58cbeec482a66e495fd54b5df504a3c` (tree `7d1c5c9e934ac48a417e3019240a0687add68170`). The isolated job checks all seven named Chat HTTP and Agent worker cases in JUnit and rejects errors, failures and skips. [Hosted step 5](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50419655948/job/155566496845).
+
+CH-67 advanced on `708980687f4e27ff498a71c1d1a38cfe645b5bac` (tree `ae1cb47bf2eeca5e18ddcb16b0661227846ad3a3`). Disposable PostgreSQL 16.2 and PostgREST 16.6 replayed 13 ECO-013 and 9 DEC-011 cases with zero skips. The corrected writer test exercises revision-checked PATCH with the legacy RPC installed. The fifth suite exposed 11 capped audit-reader failures (20 passed). A private CH-60 pagination trial passed all 31, but neighboring metrics and audit filter tests stopped after 3 failures and 22 passes. Reconcile the query fixtures and verify filtered totals before integrating pagination. CH-67 runner coverage, live-provider acceptance and M1 certification remain open.
