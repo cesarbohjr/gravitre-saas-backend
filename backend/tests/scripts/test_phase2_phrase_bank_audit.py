@@ -202,3 +202,30 @@ async def test_signed_chat_persists_phase2_audits(async_client, tmp_path, monkey
         with sqlite3.connect(path) as conn:
             assert conn.execute("select actor_id from audit_events where org_id=? and resource_id=? and action=?",
                                 (org, conv, row["action"])).fetchall() == [(actor,)]
+
+
+def test_standing_persona_requires_complete_text_and_fixed_unified_coverage():
+    scorer = runpy.run_path(str(Path(__file__).resolve().parents[3] / "scripts/verify-unified-turn-persona-drift-live.py"))
+    action = "unified_turn.live.completed"
+    def replay(missing=0, bad_text=None):
+        rows = []
+        for i, msg in enumerate(scorer["PROMPTS"] * 3):
+            audit = None
+            if msg not in scorer["SHORTCUT_PROMPTS"]:
+                if missing:
+                    missing -= 1
+                else:
+                    audit = {"action": action, "metadata": {"user_message": "Understood."}}
+            rows.append(scorer["score_turn"](i + 1, msg, 200,
+                        "Thanks so much!!" if i == bad_text else "Understood.", audit, action))
+        return rows
+    summarize = scorer["summarize"]
+    rows = replay()
+    assert summarize(rows) == {"verdict": "PASS", "unified_required": 18, "unified_passed": 18,
+                               "shortcut_text_turns": 12, "passed": 30}
+    assert all(r["audit_outcome"] is None for r in rows if r["expected_path"] == "shortcut")
+    assert summarize(replay(missing=3))["verdict"] == "PASS"
+    assert summarize(replay(missing=4))["verdict"] == "FAIL"
+    assert summarize(rows[:-1])["verdict"] == "FAIL"
+    for i in range(30):
+        assert summarize(replay(bad_text=i))["verdict"] == "FAIL"

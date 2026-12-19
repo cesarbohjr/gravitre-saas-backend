@@ -102,6 +102,54 @@ def parse_assistant(raw: str) -> str:
     return "".join(texts).strip()
 
 
+SHORTCUT_PROMPTS = {"hey", "how's it going", "what can you help with", "thanks"}
+
+
+def score_turn(index, msg, status, assistant, audit_row, expected_action):
+    shortcut = msg in SHORTCUT_PROMPTS
+    meta = (audit_row or {}).get("metadata") or {}
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except ValueError:
+            meta = {}
+    meta = meta if isinstance(meta, dict) else {}
+    model_msg = str(meta.get("user_message") or "")
+    failures = []
+    if status != 200:
+        failures.append(f"http:{status}")
+    if not assistant.strip():
+        failures.append("empty_assistant")
+    for source, value in (("classical", assistant), ("model", model_msg)):
+        if CHEER.search(value):
+            failures.append(source + "_cheer")
+        if RAW_CATALOG_KEY.search(value):
+            failures.append(source + "_catalog_leak")
+    action = (audit_row or {}).get("action")
+    if not shortcut and action != expected_action:
+        failures.append("missing_unified_turn_audit")
+    if shortcut and action == expected_action:
+        failures.append("unexpected_unified_turn")
+    outcome = None if shortcut else meta.get("outcome_kind")
+    return {"turn": index, "user": msg, "ok": not failures, "failures": failures,
+            "expected_path": "shortcut" if shortcut else "unified_turn",
+            "assistant_preview": assistant[:180], "audit_action": action,
+            "audit_outcome": outcome, "shadow_outcome": outcome,
+            "model_preview": model_msg[:180], "shadow_preview": model_msg[:180]}
+
+
+def summarize(rows):
+    unified = [row for row in rows if row["expected_path"] == "unified_turn"]
+    passed = sum(row["ok"] for row in unified)
+    hard = [failure for row in rows for failure in row["failures"]
+            if failure != "missing_unified_turn_audit"]
+    complete = [row["user"] for row in rows] == PROMPTS * 3 and len(unified) == 18
+    ok = complete and not hard and passed * 100 >= 80 * len(unified)
+    return {"verdict": "PASS" if ok else "FAIL", "unified_required": 18,
+            "unified_passed": passed, "shortcut_text_turns": len(rows) - len(unified),
+            "passed": sum(row["ok"] for row in rows)}
+
+
 async def main() -> int:
     env = load_env()
     for key in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_JWT_SECRET"):
@@ -200,89 +248,28 @@ async def main() -> int:
                 audit_row = (audit.data or [None])[0]
                 if audit_row:
                     break
-            meta = {}
-            if audit_row:
-                meta = audit_row.get("metadata") or {}
-                if isinstance(meta, str):
-                    try:
-                        meta = json.loads(meta)
-                    except json.JSONDecodeError:
-                        meta = {}
-            model_msg = str(meta.get("user_message") or "")
-            turn_fail: list[str] = []
-            if status != 200:
-                turn_fail.append(f"http:{status}")
-            if RAW_CATALOG_KEY.search(assistant or ""):
-                turn_fail.append("classical_catalog_leak")
-            if CHEER.search(assistant or ""):
-                turn_fail.append("classical_cheer")
-            if audit_row is None:
-                turn_fail.append("missing_unified_turn_audit")
-            elif CHEER.search(model_msg):
-                turn_fail.append("model_cheer")
-            elif RAW_CATALOG_KEY.search(model_msg):
-                turn_fail.append("model_catalog_leak")
-            if turn_fail:
-                failures.append(f"t{i+1}:{','.join(turn_fail)}")
-            rows_out.append(
-                {
-                    "turn": i + 1,
-                    "user": msg,
-                    "ok": not turn_fail,
-                    "failures": turn_fail,
-                    "assistant_preview": (assistant or "")[:180],
-                    "audit_action": audit_action,
-                    "audit_outcome": meta.get("outcome_kind"),
-                    "model_preview": model_msg[:180],
-                    "shadow_outcome": meta.get("outcome_kind"),
-                    "shadow_preview": model_msg[:180],
-                }
-            )
+            row = score_turn(i + 1, msg, status, assistant, audit_row, audit_action)
+            rows_out.append(row)
+            failures.extend(f"t{i+1}:{reason}" for reason in row["failures"])
             checkpoint(OUT, {"git_sha": tip, "health": health, "turns": TURNS,
                              "results": rows_out, "passed": sum(r['ok'] for r in rows_out)})
 
-    passed = sum(1 for r in rows_out if r["ok"])
-    hard = [f for f in failures if "cheer" in f or "catalog" in f]
-    miss = [f for f in failures if "missing_unified_turn_audit" in f]
-    if hard:
-        verdict = "FAIL"
-    elif passed >= TURNS and not miss:
-        verdict = "PASS"
-    elif not hard and passed >= int(TURNS * 0.8):
-        verdict = "PASS"
-    elif not hard:
-        verdict = "PARTIAL"
-    else:
-        verdict = "FAIL"
+    summary = summarize(rows_out)
     artifact = {
+        **summary,
         "feature": "unified_turn_persona_drift",
         "checkedAt": utcnow(),
         "git_sha": tip,
         "unified_turn_audit_action": audit_action,
         "conversationId": conv_id,
         "turns": TURNS,
-        "passed": passed,
         "failures": failures,
-        "verdict": verdict,
         "rows": rows_out,
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(artifact, indent=2), encoding="utf-8")
-    print(
-        json.dumps(
-            {
-                "verdict": verdict,
-                "passed": passed,
-                "turns": TURNS,
-                "hard_failures": hard,
-                "missing_unified_turn_audit": len(miss),
-                "missing_shadow": len(miss),
-                "out": str(OUT),
-            },
-            indent=2,
-        )
-    )
-    return 0 if verdict in {"PASS", "PARTIAL"} and not hard else 1
+    print(json.dumps(summary))
+    return 0 if summary["verdict"] == "PASS" else 1
 
 
 if __name__ == "__main__":
