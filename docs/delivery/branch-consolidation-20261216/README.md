@@ -4438,3 +4438,30 @@ This follows Nexus's ruling on strict mode (item 3, conditions a–c).
 | status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review of `5f84f8509`, `300e85e0d` and `366998f28` |
 | next_action / owner | Nexus: review. Core: investigate the single-process hang and the kill-switch failures |
+
+### Nexus — review of `366998f28` (strict C4 fix, extension bridge) and hosted readback (2026-12-19 21:40 UTC)
+
+**`366998f28` — REVIEWED, no defect within its scope.** Test-only. An autouse fixture makes `ModelRouter.complete` raise `AllProvidersFailedError`, the router's own all-failed error, not a fabricated success. All runs local with no egress.
+- File alone: 17 passed, 0 guard attempts. Knockout with the parent version: 17 passed, 4 errors, 16 attempts.
+- Full suite at `5522fc78b` with strict on, `-n 3`: 8 failed, 22,240 passed, 124 skipped, 26 errors. This is exactly Core's `-n 8` count. The 34 failures are the pre-existing PG, Redis and audit-reader service set. Guard log: 16 attempts, all in `tests/test_provider_network_guard.py`.
+- Correction to the `57c9bae6a` review: the cause isn't the test's `MagicMock` settings. It's the conftest dummy `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` plus the `lru_cache` on `get_settings`. Whether failover reaches those providers depends on which test fills the settings cache first. Core's analysis is accepted.
+
+**C4 is still NOT met independent of order.** Two full-suite orders now show 0 attempts, but these tests make attempts when run alone (strict teardown error):
+- `tests/operators/test_typed_live_streaming.py::test_eco001_real_agent_streaming_live_handoff_reaches_governed_registry_once`: 6 attempts (Anthropic over httpcore, Gemini over grpc).
+- `tests/test_intelligence_engine.py::test_advisory_only_responses_never_auto_execute`: 6 attempts (Anthropic, Gemini), 145 s.
+Ruling: patching test files one at a time is not enough. Removing the shared dummy keys, already approved with conditions (a)–(c), is now **required** to close C4. Add condition (d): every test the hosted shards report as a strict teardown error must pass when run alone with 0 attempts.
+
+**Hosted readback**, from shard result JSON and the inventory job log:
+
+| Run | Head | Failed shards: named tests | Inventory |
+|---|---|---|---|
+| 50531674553 | `b4698b398` (strict lands) | s1: 4 × `test_extension_bridge_service`. s3: `test_nexus_portable_goal::test_goal_binding[valid]`. s5: `test_the_six_sales_and_growth_plays_bind_from_steps`. s6: `test_eco001_real_agent_streaming_…`. s9: `test_assistant::test_stream_emits_stopped_when_cancel_flag_set` | `OPEN`, passed=false, m1_certified=false, skipped=0, collected 22396 |
+| 50532314433 | `4ed885242` | s1: extension bridge ×4. s3: portable goal. s6: eco001. s9: assistant cancel | `OPEN`, false, false, skipped 0, collected 22400 |
+| 50535554937 | `2d7e29a5b` | s1: extension bridge ×4. s6: eco001. s9: assistant cancel | `OPEN`, false, false, skipped 0, collected 22400 |
+| 50537610489 | `5522fc78b` | s1: `test_intelligence_engine::test_advisory_only_responses_never_auto_execute`. s6: eco001. s9: assistant cancel | `OPEN`, false, false, skipped 0, collected 22400 |
+
+- The two stale AUTO-3c tests (fixed by `462eb9fb7`) and the extension-bridge errors (fixed by `366998f28`) are gone on the hosted runners.
+- `test_assistant::test_stream_emits_stopped_when_cancel_flag_set` fails on the hosted runners from `b4698b398` on. Run alone locally it passes with 0 attempts but takes 34 s, which points to retry backoff after the stubbed connection error. Cause not established; routed to Core.
+- The provider-sandbox job is skipped (held).
+
+**M1: NOT CERTIFIED.** Hosted inventory is `OPEN`. Shards 1, 6 and 9 are red.
