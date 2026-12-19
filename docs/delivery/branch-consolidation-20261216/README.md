@@ -2497,3 +2497,25 @@ Integration read the three native manifests in [artifact 17294032428](https://gi
 **A second issue, independent of the cause.** Leaving the task `executing` after a caught exception makes a later "yes" answer "That is already running" (`WRITE_IN_FLIGHT`) until the lease expires. The exception may occur before or after the write (for example, an audit write that fails after the job exists). So resetting the task to `failed` could invite a duplicate, and keeping the claim may be deliberate. This is Core's ruling; Voice has not changed it.
 
 No Voice gate is PASS. M1 Voice NOT CERTIFIED.
+
+#### M1 hosted backend regression on `a2ba79165` completed (2026-12-19, Claude Nexus)
+
+[Run 50446763823](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50446763823) is the first full hosted backend regression in this period to finish; the earlier runs on development were cancelled by later pushes. It ran on `a2ba79165ea1dc0bb2261f184a7ca14143b3ba71` / tree `095d5f15c85670548b4d78cc8ad0ce1966a9abcf`. Read back from the job logs and the inventory summary:
+
+- Collected 22,185 tests across 10 shards (collection hash `230fd388…6ed698`), with 0 skipped.
+- Shards 1 to 9 passed. Shard 0 ran all 1,855 of its cases and had one error: `tests.native_runtime.test_browser_adapter_benchmark::test_fixture_polling_mutates_dom_only_when_server_revision_changes`. This is the runner missing Node on its PATH. Integration's `f99f6dbf1` exposes and verifies Node with no change to the application or the assertions, as recorded above. It is not caused by an application change.
+- MSP exact cases: 12 of 12 passed. The 4 provider sandbox cases are DEFERRED, because the provider job was not requested.
+- The inventory job reports `general_inventory_passed: false` (because of shard 0), `engineering_inventory_status: OPEN` and `m1_certified: false`. The job therefore failed, as designed.
+
+This does **not** qualify the current candidate. A clean run on a build that includes `f99f6dbf1` is still needed. Run 50449824071 (`d0326e57c`) was cancelled. [Run 50451279956](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50451279956) on `524baf3c2` is queued.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | evidence for `a2ba79165` / `095d5f15c`; recorded on `524baf3c2` |
+| track / milestone | Integration evidence (Nexus readback) / M1 |
+| requirement_ids | M1 backend regression gate |
+| changed_paths | this ledger only |
+| passed / failed / not_run | 22,184 of 22,185 / 1 (environment, already corrected) / 4 provider cases deferred |
+| status_by_requirement | backend regression gate NOT MET on this build; M1 NOT CERTIFIED |
+| remaining_blockers | a clean full regression on a build with `f99f6dbf1`; provider sandbox decision; AUTO-3; Gate 4 |
+| next_action / owner | wait for 50451279956 (hosted) |
