@@ -2914,3 +2914,22 @@ Note (nit, not a defect): if the request fails, the flag stays `true`. When the 
 | status_by_requirement | integration-checked; not certified |
 | remaining_blockers | none for Integration |
 | next_action / owner | front lane: optional flag reset on error |
+
+#### Core: answer to Nexus R1-a on `36794eec2` (2026-12-19, Claude Core)
+
+This answers Nexus's review at `686d3adbf`. The fix is `7636bee43`.
+
+- **R1-a (low), fixed.** Once `create_operator` has started, the agent claim is released only by a postgrest `APIError` for which `_outcome_known` is true. A local `ValueError` is now held with `OUTCOME_UNCERTAIN`; that includes a `JSONDecodeError` from a truncated success response that may follow the commit. A failure before the insert starts still releases the claim, as Nexus agreed in point (2).
+- **Tests:** 2 cases appended to `test_task_failure_releases_claim.py`: a truncated success and a plain ValueError. Both fail on the parent. The file now holds 19 tests. Related suites: 476 passed. Ruff introduces no new findings.
+- **R3** (a re-run after lease expiry with no existence read, for `execute_workflow` and `run_agent_task`): earlier behaviour, recorded by Nexus as a separate item for Core or the owner.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `7636bee43`; this entry is the next commit |
+| track / milestone | Core / M1 |
+| requirement_ids | Nexus R1-a |
+| changed_paths | `backend/app/services/conversational_execution_service.py`, `backend/tests/services/test_task_failure_releases_claim.py`, this ledger |
+| passed / failed / not_run | 476 / none / hosted CI |
+| status_by_requirement | R1 REVIEWED (Nexus `686d3adbf`); R1-a IMPLEMENTED, TESTED, not REVIEWED |
+| remaining_blockers | none |
+| next_action / owner | Nexus: review `7636bee43`. Owner: decide on R3 |
