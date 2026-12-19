@@ -153,13 +153,21 @@ async def test_existence_read_is_scoped_to_this_actor_and_conversation_with_a_sk
 @pytest.mark.parametrize(
     "error",
     [
+        APIError({"message": SECRET, "code": "08007"}),
+        APIError({"message": SECRET, "code": "40003"}),
+        APIError({"message": SECRET, "code": "57P01"}),
+        APIError({"message": SECRET, "code": "57P02"}),
+        APIError({"message": SECRET, "code": "57P03"}),
+        APIError({"message": SECRET, "code": "PGRST000"}),
+        APIError({"message": SECRET, "code": "PGRST001"}),
         httpx.ReadTimeout(SECRET),
         httpx.RemoteProtocolError(SECRET),
         TimeoutError(SECRET),
         APIError({"message": SECRET}),  # gateway answer without a database code
         RuntimeError(SECRET),
     ],
-    ids=["read_timeout", "dropped", "timeout", "gateway", "unclassified"],
+    ids=["transaction_unknown", "statement_unknown", "admin_shutdown", "crash_shutdown", "server_unavailable",
+         "rest_connection", "rest_pool", "read_timeout", "dropped", "timeout", "gateway", "unclassified"],
 )
 async def test_ambiguous_errors_keep_the_claim_without_trusting_an_empty_read(error):
     # The insert may have committed and not be visible yet: an empty read proves nothing.

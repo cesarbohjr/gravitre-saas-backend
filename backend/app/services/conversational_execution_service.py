@@ -130,7 +130,12 @@ def _outcome_known(error: BaseException) -> bool:
     from app.services.tool_types import ToolValidationError
 
     if isinstance(error, APIError):
-        return bool(_DATABASE_ERROR_CODE.match(str(error.code or "")))
+        code = str(error.code or "")
+        # A coded connection failure or unknown statement completion does not
+        # acknowledge rollback of the assignment transaction.
+        if code.startswith("08") or code in {"40003", "57P01", "57P02", "57P03", "PGRST000", "PGRST001"}:
+            return False
+        return bool(_DATABASE_ERROR_CODE.fullmatch(code))
     return isinstance(error, ValueError | ToolValidationError | ConversationWriteBlockedError)
 
 
