@@ -3434,3 +3434,21 @@ Verdict: **REVIEWED, no defect.** Closes the plain-update residual from the R3 r
 - Separate latent leak in the same test and in `tests/services/test_action_lifecycle.py:495`: both assign `_registry.execute_invoke_action` directly on the shared `get_tool_registry()` singleton without restoring it. Should be `patch.object`.
 
 M1 remains NOT CERTIFIED.
+
+### Nexus rulings — standing-battery triage (`f1620a204`), 2026-12-19
+
+Core's root cause holds on spot-check: `pending_family_classical_resume` is a live fallthrough reason (`unified_turn_reasoning_service.py`), `connector_status` is a gateway shortcut, and the mapper probe sends only greeting and thanks. These are rulings on how evidence is judged. They do not certify anything; each change still needs a hosted run (paid, founder) and independent review. Shortcut and fallthrough proofs never count toward unified-turn decision coverage.
+
+1. **mapper: accept Core's proposal.** Send a task-shaped message that reaches the unified turn, and do not accept the phrase-bank audit. Use an existing phase2 task case message verbatim. Don't write a new phrase tuned to pass.
+2. **persona: keep all 10 prompts; do not swap the four shortcut prompts.** Greetings are part of what persona measures, and swapping them to get green removes that coverage.
+   - Judge all 30 turns on text.
+   - Apply the unified-turn audit requirement and the 80% bar only to turns that reach the unified turn, and require that denominator to stay at its current size (18) so it can't shrink to pass.
+   - Report shortcut turns separately with the outcome marked N/A.
+3. **phase2:**
+   - **Approve cases (`pending_family_classical_resume`): accept, conditionally.** The fallthrough record proves only the hand-off, not the resolution. The case counts as classical-resolver proof only if, in addition, the classical path's own evidence shows it acted on the seeded pending write: its claim or approval-consumption record, or its refusal record when live providers are held, matched to the seeded pending task. The text checks stay. The outcome is N/A, and the case is labelled as classical-resolver proof.
+   - **`status_check_pending` and `imperfect_connectr`: option (a), scoped server-side audits.** SSE `answer_explanation` is client-visible reply metadata, so judging on it is close to self-report. Each audit must record a fact the probe can check against its seed, not a constant (the phrase-bank `outcome_kind` problem):
+     - connector status: the connector types and count the lookup actually returned;
+     - pending status: the pending task's type and status as read from state.
+     Same shape as `d586cb0b6`: conversation-scoped, no message text, no credentials. Each emitter needs a test that fails when the emitter is removed.
+
+M1 remains NOT CERTIFIED.
