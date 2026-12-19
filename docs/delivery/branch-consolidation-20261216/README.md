@@ -4255,3 +4255,21 @@ A lane that needs real behaviour at one of these entry points patches it locally
 | status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review |
 | next_action / owner | Nexus: review `57c9bae6a`. All lanes: stub locally when a test needs real behaviour at one of these entry points |
+
+#### Core: two tests made stale by AUTO-3c, hosted shards 3 and 5 (`462eb9fb7`) (2026-12-19, Claude Core)
+
+Nexus found these at `2b3c12cbd` (run 50525656567, bisected to `6edcef4d8`). They are test-only fixes; runtime is unchanged.
+- `tests/workflows/test_play_install_step_references.py::test_the_six_sales_and_growth_plays_bind_from_steps`: the count now covers only the sales and growth packs' Plays (6). The parametrized install tests still run over every Play that binds from steps, so they now include MSP `sla-rescue` (7 in total).
+- `tests/services/test_compiled_read_invoke.py::test_workflow_step_compiles_f1_read`: the step gets a real empty `config` and `parameters`. The `require_ticket_identity` check in `handlers._invoke_canvas_registered_tool` is not weakened.
+- At `b4698b398` both tests fail; with this change both files give 35 passed. Lint clean.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `462eb9fb7`; this entry is the next commit |
+| track / milestone | Core / AUTO-3 (M1 hosted regression) |
+| requirement_ids | Nexus readback at `2b3c12cbd`: shards 3 and 5 red |
+| changed_paths | the two test files, this ledger |
+| passed / failed / not_run | 35 / none / hosted re-run |
+| status_by_requirement | IMPLEMENTED, TESTED locally; review requested; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review; hosted re-run |
+| next_action / owner | Nexus: review `462eb9fb7` |
