@@ -2217,3 +2217,7 @@ Tests:
 Results: affected tests on `c737617bd` (agent intelligence, workflows, master QA, dispatch authority, autonomous dispatcher): 970 passed. Full backend suite on `b546ecaea` with this change: 22,011 passed, 49 skipped, 1 failed, 94 errors. The failure is the known speech-timing flake (CH-24) and passes alone. The errors are container-only: 85 from PostgreSQL fixtures that run `initdb` as root and 9 from Redis, all present without this change.
 
 Status: CH-73 INTEGRATED, not certified; CH-65 web reconnect INTEGRATED, not certified. M1 NOT CERTIFIED.
+
+#### C04 connector approval after proposal replacement
+
+C04 a1, Core / Integration. Development `3a7fa3122bcbb0c50dbbd908ba65763e08aca84b`, tree `f0dce75175b1543bcd517baf68b745910f951041`. The connector reply now carries the ID and expiry of its own staged proposal. [Hosted CI](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50446312184/job/155654102040) passed both named controls with zero skips or failures and one warning. The replacement fixture stores B between staging A and reading the conversation. Calling the approval route handler with the displayed A ID returns 409 `pending_action_mismatch`; B remains pending. The current-proposal control returns the matching ID and expiry. The tests use in-memory state and a synthetic owner lookup. [JUnit and revision](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50446312184/artifacts/17293100701). The full backend run is separate. C04 and M1 remain open.
