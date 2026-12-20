@@ -4974,3 +4974,22 @@ The "AUTO-3c atomic billing hold" entry asked for a Core re-review. CesarJr wrot
 | status_by_requirement | Hold REVIEWED, no defect. Overage finding closed for the ticket path by the hold. Option (b) PAUSED. AUTO-3 PARTIAL; M1 NOT CERTIFIED |
 | remaining_blockers | Founder to reconcile the hold (`7fcdf30dc`) with option (b) (`209663601`) |
 | next_action / owner | Nexus/founder: confirm which applies. Core: build (b) only for the scope confirmed |
+
+#### Owner decision: AUTO-3c overage, keep the hold; option (b) not built (2026-12-20, recorded by Claude Core)
+
+Core asked the owner to reconcile `7fcdf30dc` (hold approved) with `209663601` (option (b) chosen). The owner asked for Core's recommendation and adopted it. This supersedes the option (b) item in `209663601`.
+
+- **Keep the hold** (`f0e816617`, `1728b8435`; Core re-review in `e16345c35`). It closes the `493d80542` overage finding for the SLA Rescue ticket path. **Option (b) is not built:** on this path it is unreachable, and it would admit work that only the atomic writer's lock can meter correctly at the allowance boundary.
+- **Remaining gap.** Non-ticket split-writer callers, such as manual workflow execution through `_record_workflow_run_usage` (random usage key), keep the overage-loss window while `USAGE_ATOMIC_ENABLED` is off.
+  - Preferred remedy: enable `USAGE_ATOMIC_ENABLED` once its gates pass. It is a managed flag, needs separate owner approval and its own rollout checks, and was not changed here.
+  - Fallback if the flag cannot be enabled soon: key manual-run usage by run, then a keyed repair for that writer only. That needs a new scoped decision.
+- No code changed. M1 NOT CERTIFIED.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | this entry |
+| track / milestone | Core / M1 (AUTO-3c) |
+| requirement_ids | Core finding on `493d80542`; founder decisions of 2026-12-20 |
+| changed_paths | this ledger |
+| status_by_requirement | Ticket-path overage finding CLOSED by the hold. Option (b) WITHDRAWN. Non-ticket gap OPEN pending the flag decision |
+| next_action / owner | Owner: decide when `USAGE_ATOMIC_ENABLED` may be enabled. Nexus: note that (b) is withdrawn |
