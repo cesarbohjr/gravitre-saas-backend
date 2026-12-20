@@ -320,12 +320,25 @@ class FreshserviceTriggerProbe(ReviewProbe):
                              WHERE connector=%s AND ticket='42' AND state='resolved'
                                AND writes=1 AND resolved_at IS NULL""", (installed.CONNECTOR,)).rowcount == 1
         # The same ticket number on another account or in a moved workspace is not evidence.
+        def refused():
+            # invoke_compiled_read returns a failed NormalizedResult. This is
+            # missing evidence for every contribution, not a worker exception.
+            outcome = tick()
+            assert outcome["pending"] == 5 and not any(outcome[k] for k in (
+                "verified", "assisted", "failed", "inconclusive", "errors")), outcome
+            assert len(outcome["exceptions"]) == 5
+            assert all(gap["kind"] == "evidence_gap" and gap["outcomeId"] == action["id"]
+                       and gap["message"].endswith("approved measurement source unavailable")
+                       for gap in outcome["exceptions"])
+            assert not events("VERIFIED SUCCESS") and not _votes(db)
+
+        before = len(calls)
         with patch.dict(self.provider.connection["connection_config"], subdomain="other-msp"):
-            wrong = tick()
-            assert wrong["errors"] and not wrong["verified"], wrong
+            refused()
+            assert len(calls) == before
         with patch.dict(self.provider.ticket["ticket"], workspace_id=8):
-            moved = tick()
-            assert moved["errors"] and not moved["verified"], moved
+            refused()
+            assert calls[before:] == [self.read_action]
         assert not events("VERIFIED SUCCESS") and not _votes(db) and _plans(db) == [(self.revision,)]
 
         before = len(calls)
