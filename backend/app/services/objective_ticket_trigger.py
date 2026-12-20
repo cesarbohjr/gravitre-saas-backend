@@ -299,6 +299,39 @@ class TicketTrigger:
         except Exception:
             raise HTTPException(503, "SLA Rescue admission unavailable") from None
 
+    def measurement_binding(self, client, vendors):
+        """Freeze the native provider scope before run approval, never a proposed status.
+
+        SDK actions retain their own receipt contract. An installation without
+        verified provider identifiers cannot earn measurement credit (A9).
+        """
+        if vendors.get("support.ticket.update") != "freshservice":
+            return None
+        from app.services.managed_service_desk_tools import (
+            FRESHSERVICE_STATUS_WRITE, freshservice_account, provider_id,
+        )
+
+        connector = str(self.scope.connector_id)
+        rows = (client.table("connectors").select("updated_at,config").eq("org_id", self.org)
+                .eq("id", connector).eq("environment", self.scope.environment)
+                .eq("vendor", "freshservice").eq("status", "active")
+                .is_("deleted_at", "null").limit(2).execute().data or [])
+        _require(len(rows) == 1)
+        config = rows[0].get("config") or {}
+        account = freshservice_account(config.get("freshservice_subdomain"))
+        workspace = config.get("freshservice_workspace_id")
+        customer = config.get("freshservice_client_id")
+        revision = rows[0].get("updated_at")
+        if not (account and revision and provider_id(workspace) and provider_id(customer)):
+            return None
+        return {
+            "action": FRESHSERVICE_STATUS_WRITE, "connectorRevision": revision,
+            "providerWorkspaceId": workspace, "providerClientId": customer, "account": account,
+            "scope": {"org_id": self.org, "environment_name": self.scope.environment,
+                      "environment_id": str(self.scope.environment_id)},
+            "arguments": {"connector_id": connector, "ticket_id": self.event.ticket_id},
+        }
+
     def bind(self, client, org, workflow_id, environment, active, vendors):
         """Recheck before reservation and again on the actual approved snapshot."""
         from app.marketplace.pack_prewiring import definition_with_sequential_graph

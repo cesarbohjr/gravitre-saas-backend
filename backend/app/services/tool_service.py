@@ -5660,6 +5660,31 @@ def invoke_tool(ctx: ToolContext, action: str, params: dict[str, Any] | None = N
                     code=code,
                 )
 
+            if (isinstance(definition, dict) and "_core_ticket_measurement" in definition
+                    and action == "freshservice.tickets.update_status"):
+                # An installed trigger is not a prepared Objective. Only after
+                # checking the exact gate decision above may we join its sealed
+                # status to the immutable ticket and reuse the v1 provider check.
+                from app.services.gate_write_seal import matching_gate_seal
+                from app.services.workflow_approval_scope import APPROVAL_SCOPE_KEY
+
+                ticket = definition["_core_ticket_measurement"]
+                seal = matching_gate_seal(
+                    params_raw.get(APPROVAL_SCOPE_KEY), action,
+                    {**params, **({"connector_id": cid} if cid else {})}, str(ctx.step_id or ""),
+                )
+                approved = (seal or {}).get("arguments") or {}
+                if (prepared_binding is not None or approved_authority_run is None
+                        or not isinstance(ticket, dict) or not ticket.get("account")
+                        or not params_raw.get("_core_objective_environment")
+                        or ticket["scope"]["environment_id"] != params_raw["_core_objective_environment"]
+                        or approved.get("connector_id") != ticket["arguments"]["connector_id"]
+                        or str(approved.get("ticket_id")) != ticket["arguments"]["ticket_id"]
+                        or type(approved.get("status")) is not int):
+                    raise ToolValidationError("Ticket scope does not match the approved write",
+                                              code="freshservice_binding_ticket")
+                prepared_binding = {**ticket, "arguments": {**ticket["arguments"], "status": approved["status"]}}
+
     compensation_snapshot = None
     if ctx.run_id:
         from app.services.compensation_service import prepare_forward_snapshot, record_compensatable_action, should_track_compensation

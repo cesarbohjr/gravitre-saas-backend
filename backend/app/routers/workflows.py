@@ -1979,6 +1979,12 @@ async def _execute_workflow(body: ExecuteRequest, current_user: dict, org_id: st
                 validate_execute_steps(definition)
             except (ObjectiveWriteBindingError, WorkflowValidationError, ValueError) as exc:
                 raise HTTPException(status_code=409, detail="Could not freeze the Objective write for review") from exc
+    # Server-owned scope only. The exact status is sealed separately by the in-run gate.
+    definition.pop("_core_ticket_measurement", None)
+    if ticket_trigger is not None:
+        measurement = ticket_trigger.measurement_binding(client, parameters["play"]["capability_vendors"])
+        if measurement is not None:
+            definition["_core_ticket_measurement"] = measurement
     schema_version = active.get("schema_version") or definition.get("schema_version") or SCHEMA_VERSION
     run_hash = compute_run_hash(definition, parameters, schema_version)
 

@@ -154,6 +154,12 @@ class FreshserviceTriggerProbe(ReviewProbe):
     """Registered native actions with a disposable managed transport and no prepared v1 binding."""
 
     freshservice = True
+    bound = False
+
+    @staticmethod
+    def schema():
+        return [*ReviewProbe.schema(), "CREATE TABLE IF NOT EXISTS org_metric_definitions(org_id uuid, metric_key text)"]
+
     read_action = "freshservice.tickets.get"
     write_action = "freshservice.tickets.update_status"
     actions = {"support.ticket.read": read_action, "support.ticket.activities": "freshservice.tickets.activities",
@@ -173,6 +179,12 @@ class FreshserviceTriggerProbe(ReviewProbe):
         provider = Provider()
         connector = installed.CONNECTOR
         config = provider.connector["config"]
+        self.source = {"connector_id": connector, "environment": installed.ENVIRONMENT,
+                       "account": config["freshservice_subdomain"], "record_id": "42"}
+        if not self.bound:
+            # Valid connection for a governed write, insufficient provider scope for measurement.
+            config.pop("freshservice_client_id")
+        self.provider = provider
         provider.connection["tags"].update(organization_id=ORG, connector_id=connector)
         assert db.execute("UPDATE connectors SET config=%s,updated_at=now() WHERE org_id=%s AND id=%s "
                           "AND environment=%s AND vendor='freshservice'",
@@ -204,7 +216,7 @@ class FreshserviceTriggerProbe(ReviewProbe):
                 with psycopg.connect(db.info.dsn, autocommit=True) as observer:
                     [dispatch] = observer.execute("""
                         SELECT i.id::text, i.dispatch_claim_generation, i.original_args->>'ticket_id',
-                               i.original_args ? '_approved_measurement_source'
+                               i.original_args->'_approved_measurement_source'
                         FROM write_invoke_idempotency i JOIN workflow_runs r
                           ON r.id::text=i.authority_run_id::text AND r.org_id=i.org_id
                         WHERE r.org_id=%s AND r.id=%s AND r.environment_id=%s AND r.environment=%s
@@ -214,6 +226,7 @@ class FreshserviceTriggerProbe(ReviewProbe):
                     """, (ORG, self.run, installed.ENV_ID, installed.ENVIRONMENT,
                           connector, self.write_action)).fetchall()
                     self.dispatch = dispatch
+                    assert dispatch[3] == (self.source if self.bound else None)
                 calls.append(self.write_action)
                 assert db.execute("UPDATE fixture_source SET state='resolved',writes=writes+1 "
                                   "WHERE connector=%s AND ticket='42'", (connector,)).rowcount == 1
@@ -223,8 +236,12 @@ class FreshserviceTriggerProbe(ReviewProbe):
             state, due, resolved = db.execute(
                 "SELECT state,due_by,resolved_at FROM fixture_source WHERE connector=%s AND ticket='42'",
                 (connector,)).fetchone()
+            from datetime import timedelta
+
             ticket = {**provider.ticket["ticket"], "id": 42, "status": 4 if state == "resolved" else 2,
-                      "due_by": due.isoformat(), "stats": {"resolved_at": resolved.isoformat() if resolved else None}}
+                      "created_at": (due - timedelta(hours=4)).isoformat(), "due_by": due.isoformat(),
+                      "stats": {"resolved_at": resolved.isoformat() if resolved else None,
+                                "first_responded_at": (due - timedelta(hours=3)).isoformat() if resolved else None}}
             return httpx.Response(200, json={"ticket": ticket}, request=request)
 
         def health(request):
@@ -245,6 +262,7 @@ class FreshserviceTriggerProbe(ReviewProbe):
         super().pending(db, run, goal, revision, snapshot)
         self.run = run
         assert "_core_objective_binding" not in snapshot
+        assert ("_core_ticket_measurement" in snapshot) == self.bound
         contract, = db.execute("SELECT success_metrics->'contract' FROM goals WHERE id=%s AND org_id=%s",
                                (goal, ORG)).fetchone()
         assert contract["environmentId"] == installed.ENV_ID
@@ -259,6 +277,116 @@ class FreshserviceTriggerProbe(ReviewProbe):
         assert db.execute("SELECT status,dispatch_committed_at IS NOT NULL,dispatch_claim_generation=claim_generation "
                           "FROM write_invoke_idempotency WHERE authority_run_id=%s AND org_id=%s AND invoke_action=%s",
                           (run, ORG, self.write_action)).fetchall() == [("completed", True, True)]
+
+    def check_bound(self, client, run, receipt, http, headers, calls, settings):
+        from datetime import datetime, timedelta
+        from unittest.mock import patch
+
+        from app.services import objective_capability_composer as composer
+        from app.services import play_outcome_measurement as measurement
+
+        db = client.db
+        metric = "tickets_rescued"
+        now = datetime.now(UTC) + timedelta(hours=3)
+        assert db.execute("SELECT approver_id::text FROM run_approvals WHERE run_id=%s AND status='approved'",
+                          (run,)).fetchall() == [(installed.REVIEWER,)]
+        assert installed.REVIEWER != installed.REQUESTER
+
+        def events(state):
+            return [r[0] for r in db.execute("""SELECT to_jsonb(e.*) FROM intelligence_outcome_events e
+                WHERE org_id=%s AND workflow_run_id=%s AND metadata->>'verification_state'=%s ORDER BY id""",
+                                             (ORG, run, state))]
+
+        action, = events("ACTIONED")
+        governed = action["metadata"]["governed_receipt"]
+        assert (governed["receiptId"], governed["action"], governed["source"]) == (
+            receipt, self.write_action, self.source)
+        assert self.dispatch == (receipt, governed["dispatchGeneration"], "42", self.source)
+        assert action["recommendation_id"] == self.expected
+        assert not events("VERIFIED SUCCESS") and not _votes(db)
+
+        def tick():
+            result = measurement.measure_pending_play_results(client, org_id=ORG, settings=settings, now=now)
+            assert result["scanned"] == 1 and not result["measurement_scan_failed"], result
+            return result
+
+        foreign = measurement.measure_pending_play_results(client, org_id=installed.OTHER_ORG, settings=settings, now=now)
+        assert not foreign["measurement_scan_failed"] and foreign["scanned"] == foreign["errors"] == 0
+        before = len(calls)
+        pending = tick()
+        assert pending["pending"] and not pending["verified"] and not pending["errors"], pending
+        assert calls[before:] == [self.read_action]
+        assert db.execute("""UPDATE fixture_source SET resolved_at=due_by-interval '1 minute'
+                             WHERE connector=%s AND ticket='42' AND state='resolved'
+                               AND writes=1 AND resolved_at IS NULL""", (installed.CONNECTOR,)).rowcount == 1
+        # The same ticket number on another account or in a moved workspace is not evidence.
+        with patch.dict(self.provider.connection["connection_config"], subdomain="other-msp"):
+            wrong = tick()
+            assert wrong["errors"] and not wrong["verified"], wrong
+        with patch.dict(self.provider.ticket["ticket"], workspace_id=8):
+            moved = tick()
+            assert moved["errors"] and not moved["verified"], moved
+        assert not events("VERIFIED SUCCESS") and not _votes(db) and _plans(db) == [(self.revision,)]
+
+        before = len(calls)
+        result = tick()
+        assert result["verified"] == 5 and result["errors"] == result["learning_pending"] == 0, result
+        assert calls[before:] == [self.read_action]
+        # One read settles five separate recipe contributions, only one for the Goal metric.
+        verified = events("VERIFIED SUCCESS")
+        assert len(verified) == 5
+        for event in verified:
+            meta = event["metadata"]
+            assert meta["measurement_source"] == self.source and meta["recipe_key"] == "freshservice-ticket-resolution"
+            assert meta["verified_from_actioned_outcome_id"] == action["id"]
+            assert event["recommendation_id"] == self.expected
+        target, = [row for row in verified if row["metadata"]["metric_key"] == metric]
+        votes = _votes(db)
+        vote, = [v for _, v in votes if v["metric_key"] == metric]
+        assert vote["verified_result_id"] == target["id"] and vote["governed_receipt_id"] == receipt
+        assert vote["verified_recommendation_id"] == self.expected and vote["decision_id"] is None
+        assert vote["plan_revision_id"] == self.revision and vote["objective_id"] == self.goal
+        assert vote["measurement_environment_id"] == installed.ENV_ID
+
+        def progress():
+            response = http.get(f"/api/goals/objectives/{self.goal}/progress", headers=headers)
+            assert response.status_code == 200
+            summary = response.json()
+            assert summary["attributedToObjective"][metric] == 1.0
+            assert summary["actionsAwaitingVerification"] == 0
+            assert (summary["current"], summary["target"], summary["remaining"]) == (1, 3, 2), summary
+            return summary["revisionId"], summary["planHistory"], summary["plan"]
+
+        def plans():
+            return db.execute("""SELECT id::text,estimated_impact FROM goal_plans WHERE org_id=%s AND goal_id=%s
+                                 ORDER BY (estimated_impact->>'revision')::int""", (ORG, self.goal)).fetchall()
+
+        before = list(calls)
+        with patch.object(composer, "_now", return_value=now):
+            assert progress()[0] == self.revision
+            assert composer.replan_due_objectives(client, org_id=ORG, settings=settings, now=now) == {
+                "scanned": 1, "replanned": 1}
+            saved = plans()
+            [(first, _), (successor, impact)] = saved
+            assert first == self.revision != successor
+            assert impact["revision"] == 2 and impact["environmentId"] == installed.ENV_ID
+            assert impact["predecessorId"] == first and impact["reason"] == "below_target"
+            lineage = impact["replanLineage"]
+            assert lineage["basedOnMeasurementId"] in {row["id"] for row in verified}
+            assert lineage["trigger"] == "schedule"
+            assert lineage["measured"] == {"current": 1.0, "target": 3, "remaining": 2.0, "metricKey": metric}
+            view = progress()
+            assert view[0] == successor and len(view[1]) == 2
+            replay = tick()
+            assert replay["verified"] == replay["errors"] == replay["learning_pending"] == 0, replay
+            assert composer.replan_due_objectives(client, org_id=ORG, settings=settings, now=now) == {
+                "scanned": 1, "replanned": 0}
+            assert plans() == saved and progress() == view
+        assert calls == before and calls.count(self.write_action) == 1
+        assert events("ACTIONED") == [action] and events("VERIFIED SUCCESS") == verified and _votes(db) == votes
+        assert db.execute("SELECT id::text FROM write_invoke_idempotency WHERE authority_run_id=%s",
+                          (run,)).fetchall() == [(receipt,)]
+        self.checked = True
 
     def check_unbound(self, client, run, receipt, http, headers, calls, settings):
         from datetime import datetime, timedelta
@@ -279,7 +407,7 @@ class FreshserviceTriggerProbe(ReviewProbe):
         governed = action["metadata"]["governed_receipt"]
         assert governed["receiptId"] == receipt and governed["action"] == self.write_action
         assert "source" not in governed
-        assert self.dispatch == (receipt, governed["dispatchGeneration"], "42", False)
+        assert self.dispatch == (receipt, governed["dispatchGeneration"], "42", None)
         candidate, = action["metadata"]["source_record_candidates"]
         assert (candidate["recipe_key"], candidate["system"], candidate["record_type"], candidate["record_id"]) == (
             "freshservice-ticket-resolution", "freshservice", "ticket", "42")
@@ -332,6 +460,18 @@ def test_signed_freshservice_trigger_without_source_cannot_credit(monkeypatch):
     """The installed ticket trigger cannot borrow the prepared-ticket source or earn progress from a PUT."""
     monkeypatch.setattr(installed, "ENVIRONMENT", "staging")
     probe = FreshserviceTriggerProbe(True)
+    installed.run_installed_sla_rescue(
+        monkeypatch, interrupt=True, triggered=True, restart=False, review_probe=probe,
+        dated_goal={"statement": "Rescue 3 tickets per week", "metricKey": "tickets_rescued",
+                    "definitionConfirmed": True, "target": 3, "period": "week"})
+    assert probe.checked
+
+
+def test_signed_freshservice_trigger_measures_and_replans_once(monkeypatch):
+    """A signed Goal, two approvals and a recovered native receipt earn one same-source successor."""
+    monkeypatch.setattr(installed, "ENVIRONMENT", "staging")
+    probe = FreshserviceTriggerProbe(True)
+    probe.bound = True
     installed.run_installed_sla_rescue(
         monkeypatch, interrupt=True, triggered=True, restart=False, review_probe=probe,
         dated_goal={"statement": "Rescue 3 tickets per week", "metricKey": "tickets_rescued",

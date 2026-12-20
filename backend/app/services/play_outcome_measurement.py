@@ -775,6 +775,13 @@ def _default_reader(
                 .eq("id", row["workflow_run_id"]).limit(2).execute().data or [])
         definition = runs[0].get("definition_snapshot") if len(runs) == 1 else None
         binding = definition.get("_core_objective_binding") if isinstance(definition, dict) else None
+        if isinstance(definition, dict) and "_core_objective_binding" not in definition:
+            binding = definition.get("_core_ticket_measurement")
+            if isinstance(binding, dict) and (
+                binding.get("account") != receipt["source"]["account"]
+                or (binding.get("scope") or {}).get("environment_id") != meta.get("objective_environment_id")
+            ):
+                raise MeasurementScopeUnavailable("measurement requires the approved ticket scope")
         if not isinstance(binding, dict) or binding.get("action") != receipt["action"]:
             raise MeasurementScopeUnavailable("measurement requires original sealed provider binding")
     key = (org_id, environment, connector_id or "", str(row["workflow_run_id"]) if binding else "")

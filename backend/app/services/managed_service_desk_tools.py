@@ -332,15 +332,17 @@ def _refuse(scope: str, message: str) -> ToolValidationError:
     return ToolValidationError(message, code=f"freshservice_binding_{scope}")
 
 
+def provider_id(value: Any) -> int | None:
+    """Provider ids are positive integers. Booleans and blanks never match."""
+    if type(value) is int and value > 0:
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdigit() and int(value) > 0:
+        return int(value)
+    return None
+
+
 def _same_id(observed: Any, bound: Any) -> bool:
-    """Provider ids compare as positive integers; booleans and blanks never match."""
-    def norm(value: Any) -> int | None:
-        if type(value) is int and value > 0:
-            return value
-        if isinstance(value, str) and value.isascii() and value.isdigit() and int(value) > 0:
-            return int(value)
-        return None
-    return norm(observed) is not None and norm(observed) == norm(bound)
+    return provider_id(observed) is not None and provider_id(observed) == provider_id(bound)
 
 
 def _same_instant(observed: Any, bound: Any) -> bool:
@@ -396,6 +398,7 @@ def verify_freshservice_write_binding(
     pinned = freshservice_account(config.get("freshservice_subdomain"))
     if (not _same_instant(conn.get("updated_at"), binding.get("connectorRevision"))
             or pinned is None or _reported_account(remote) != pinned
+            or ("account" in binding and binding["account"] != pinned)
             or not _same_id(config.get("freshservice_workspace_id"), binding.get("providerWorkspaceId"))
             or not _same_id(config.get("freshservice_client_id"), binding.get("providerClientId"))):
         raise _refuse("account", "The Freshservice account changed after approval")

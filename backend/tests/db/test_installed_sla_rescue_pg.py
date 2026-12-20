@@ -285,7 +285,9 @@ def local_services(monkeypatch, client, *, triggered):
     monkeypatch.setattr("app.services.approval_record_service.sync_workflow_pending_approval", noop)
     monkeypatch.setattr("app.services.notification_emitter.emit_notification", noop)
     monkeypatch.setattr("app.services.cognitive_metrics.get_org_metric_semantics", lambda *_: {})
-    monkeypatch.setattr("app.services.business_metrics_service.compute_business_metrics", lambda *a, **kw: {"metrics": []})
+    if not getattr(client.pg.review_probe, "freshservice", False):
+        monkeypatch.setattr("app.services.business_metrics_service.compute_business_metrics",
+                            lambda *a, **kw: {"metrics": []})
 
     def sink(channel):
         def record(store, event, *_):
@@ -1332,7 +1334,8 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             assert result.status_code == 200 and result.json()["status"] == "completed", result.text
         if review_probe:
             review_probe.written(db, run_id)
-        assert calls == [ticket_read, history, write, ticket_read], calls
+        preflight = [ticket_read] if desk and desk.bound else []
+        assert calls == [ticket_read, history, *preflight, write, ticket_read], calls
         assert receipts() == [("completed", CONNECTOR, write, True)]
         approved, = parameters_now()[APPROVAL_SCOPE_KEY][GATE_SEALS_KEY]
         assert approved["arguments"] == shown["arguments"]
@@ -1381,9 +1384,13 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                 SELECT id::text, original_args->'_approved_measurement_source' FROM write_invoke_idempotency
                 WHERE authority_run_id=%s AND dispatch_claim_generation=claim_generation""", (run_id,)).fetchall()
             if desk:
-                assert source is None, "Requalify the registered source and successor when native binding is available"
                 assert read_creation(fresh, run_id, workflow_id, legacy=False, metered=False) == identities
-                desk.check_unbound(restored, run_id, receipt_id, http, auth(REQUESTER), calls, settings)
+                if desk.bound:
+                    assert source == desk.source
+                    desk.check_bound(restored, run_id, receipt_id, http, auth(REQUESTER), calls, settings)
+                else:
+                    assert source is None
+                    desk.check_unbound(restored, run_id, receipt_id, http, auth(REQUESTER), calls, settings)
                 return
             assert source == {"connector_id": CONNECTOR, "environment": ENVIRONMENT,
                               "account": ACCOUNT, "record_id": "42"}
