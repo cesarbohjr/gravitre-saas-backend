@@ -7,6 +7,7 @@ on:
       - '.github/workflows/m1-nexus-saved-decision.yml'
       - 'scripts/ci/qualify_nexus_saved_decision.py'
       - 'scripts/ci/qualify_ch22_goal_review.py'
+      - 'scripts/ci/qualify_crm_deal_preflight.py'
       - 'backend/tests/db/test_nexus_decision_genome_chain_pg.py'
       - 'backend/app/services/objective_capability_composer.py'
       - 'backend/app/services/strategy_performance_ledger.py'
@@ -134,6 +135,32 @@ jobs:
           ], names
           assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
           print("CH-22 passed with zero skips", names)
+          PY
+      - name: Check signed CRM deal updates and later independent observation without egress
+        run: |
+          set -euo pipefail
+          failed=0
+          for scenario in pipeline-progression stalled-deal-recovery; do
+            sudo unshare --net -- bash -c '
+              set -euo pipefail
+              ip link set lo up
+              exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" APP_ENV=test PYTHONPATH=. \
+                GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+                SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+                SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+                "$4" -m pytest -q -rs --tb=short --show-capture=no --junitxml="qualification-evidence/crm-$5.xml" \
+                "../scripts/ci/qualify_crm_deal_preflight.py::test_signed_deal[$5]"
+            ' -- "$USER" "$HOME" "$PATH" "$(command -v python)" "$scenario" || failed=1
+          done
+          test "$failed" = 0
+          python - <<'PY'
+          from xml.etree import ElementTree as ET
+          for key in ("pipeline-progression", "stalled-deal-recovery"):
+              tree = ET.parse(f"qualification-evidence/crm-{key}.xml")
+              [case] = tree.iter("testcase")
+              assert case.get("name") == f"test_signed_deal[{key}]"
+              assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
+              print("CRM receipt preflight passed with zero skips", key)
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
