@@ -1,0 +1,69 @@
+name: M1 Nexus signed saved-decision comparison
+
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/m1-nexus-saved-decision.yml'
+      - 'scripts/ci/qualify_nexus_saved_decision.py'
+      - 'backend/tests/db/test_nexus_decision_genome_chain_pg.py'
+      - 'backend/app/services/objective_capability_composer.py'
+      - 'backend/app/services/strategy_performance_ledger.py'
+      - 'backend/app/services/verified_play_learning.py'
+      - 'backend/app/routers/goals.py'
+
+permissions:
+  contents: read
+
+jobs:
+  signed-replan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Pin the development push and install existing test dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          mkdir qualification-evidence
+          git rev-parse HEAD HEAD^{tree} | tee qualification-evidence/source.txt
+          test -x /usr/lib/postgresql/16/bin/initdb
+          python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
+          python -m pip check
+      - name: Compare committed signed decisions on disposable PostgreSQL without egress
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" APP_ENV=test PYTHONPATH=. \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$4" -m pytest -q -rs --tb=short --show-capture=no --junitxml=qualification-evidence/decisions.xml \
+              ../scripts/ci/qualify_nexus_saved_decision.py::test_signed_saved_choice_avoids_repeated_sla_miss
+          ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
+          python - <<'PY'
+          from xml.etree import ElementTree as ET
+          tree = ET.parse("qualification-evidence/decisions.xml")
+          [case] = tree.iter("testcase")
+          assert case.get("name") == "test_signed_saved_choice_avoids_repeated_sla_miss"
+          assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
+          assert {"saved_4", "saved_5", "held_out_original"} <= {p.get("name") for p in tree.iter("property")}
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: signed-saved-decision-${{ github.sha }}
+          path: backend/qualification-evidence/
+          if-no-files-found: error
