@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/m1-backend-static.yml'
       - 'scripts/ci/m1-backend-static.py'
+      - 'scripts/ci/m1-rerank-initialization.py'
       - 'backend/app/**/*.py'
       - 'backend/pyproject.toml'
 permissions:
@@ -43,6 +44,13 @@ jobs:
             PATH="$RUNNER_TEMP/checks/bin:/usr/bin:/bin" \
             "$RUNNER_TEMP/checks/bin/python" -I ../scripts/ci/m1-backend-static.py \
             | tee ../static-evidence/checks.txt
+      - name: Verify lazy cross-encoder initialization in a clean offline process
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i PATH=/usr/bin:/bin \
+            "$RUNNER_TEMP/checks/bin/python" -I -S -B ../scripts/ci/m1-rerank-initialization.py \
+            | tee ../static-evidence/rerank.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
