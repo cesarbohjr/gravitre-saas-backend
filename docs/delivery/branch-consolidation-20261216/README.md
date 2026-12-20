@@ -6715,3 +6715,14 @@ Migration and source were restored after each run; the tree is clean. Test-only 
 - **`6addb07b6` (pending write bridge names the staged write from its params), reviewed by Voice with no defect (`61f0a9190`):** at the current head, `test_execution_refused_audit.py` + `test_phase2_phrase_bank_audit.py` pass. The live phase2 grade for `imperfect_aprove_pending` is unchanged until the next permitted run. Paid runs are on hold per the founder's notice (`0d2ff3270`).
 - Core's item 2 (consent-boundary migration) is covered by CesarJr's `20261220063000`; see the entry above.
 - **Hosted readback (NEXUS-DG-001 lineage step):** M1 isolated research qualification on `af475c352`, the first head with both Core `5df789b5e` and the fixture `created_at`: [50589512455](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50589512455) **success**. `56416b18d`, which has Core's fix without the fixture, failed as expected ([50589472987](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50589472987)). The run on `8972a0278` (consent migration plus the decision-proof step) is in progress.
+
+### Platform Integration, 2026-12-20: `test_step_claim_restart_pg.py` moved to the consent rule (founder-approved)
+
+- **Founder approval (relayed):** "Approve editing test_step_claim_restart_pg for the consent migration." The file is CesarJr-owned, and the scope is limited to this change.
+- **Change:**
+  - the schema loads `20261220063000_require_consent_for_observed_receipt.sql` after `20261212110000`;
+  - the seed creates one exact learning-consent grant matching the registration scope (`model-selector`/`v1`/`seg`, this org and environment) before `register_nexus_observed_handoff`;
+  - the seed asserts the verdict is `pinned`.
+  No assertion was weakened; the readback still requires `"rec"`.
+- **Local, DIAGNOSTIC, PG 16, no egress:** 6 passed.
+- **Knockout:** with the grant and the `pinned` assertion removed, `test_settled_restart_readback_status_and_operations` fails (`None == 'rec'`). Restored, 6 passed. This closes the low note in the consent-boundary entry above.

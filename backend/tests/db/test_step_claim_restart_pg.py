@@ -233,6 +233,7 @@ def _schema():
             (MIGRATIONS / "20260708150000_notifications.sql").read_text(),
             (MIGRATIONS / "20260728150200_activity_events.sql").read_text(),
             (MIGRATIONS / "20261212110000_objective_actioned_observed_recommendation.sql").read_text(),
+            (MIGRATIONS / "20261220063000_require_consent_for_observed_receipt.sql").read_text(),
             *((MIGRATIONS / name).read_text() for name in (
                 "20261107235500_p27_graph_recovery_leases.sql",
                 "20261116160849_atomic_workflow_run_parameters.sql",
@@ -254,6 +255,11 @@ def _seed(db, client) -> str:
     db.execute("UPDATE workflow_steps SET step_index=0, step_name=%s WHERE run_id=%s AND step_id=%s",
                (NODE["label"], RUN, STEP))
     row, = db.execute("SELECT id::text FROM workflow_steps WHERE run_id=%s AND step_id=%s", (RUN, STEP)).fetchone()
+    # The recommendation is learning input: attribution needs the exact consent the
+    # pending step pins at registration (20261220063000).
+    db.execute("""INSERT INTO nexus_exact_learning_consent(grant_id,org_id,environment_id,consumer,policy_version,
+                  segment_key,granted_at,expires_at) VALUES (gen_random_uuid(),%s,%s,'model-selector','v1','seg',
+                  now()-interval '1 hour',now()+interval '1 day')""", (ORG, ENV))
     db.execute("SET request.jwt.claim.role='service_role'")
     db.execute("INSERT INTO model_calls(id,org_id,task_type,provider,model_name) "
                "VALUES(%s,%s,'decision_reasoning','fixture','model')", (CALL, ORG))
@@ -265,6 +271,7 @@ def _seed(db, client) -> str:
                           'model-selector','v1','seg','llm:fast',%s,'model','fixture','rec')""",
                           (ORG, ENV, RUN, row, ACTION, DECISION, CALL)).fetchone()
     db.execute("RESET ROLE")
+    assert verdict == "pinned", verdict
     assert db.execute("SELECT step_row_id::text FROM core_planner_step_handoffs").fetchall() == [(row,)], verdict
     # Approval as the approve route records it: the sealed scope, then the run starts.
     persist_run_approval_scope(client, RUN, DEFINITION)
