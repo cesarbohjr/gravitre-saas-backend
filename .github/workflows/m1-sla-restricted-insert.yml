@@ -81,7 +81,7 @@ jobs:
           python - <<'PY'
           import xml.etree.ElementTree as ET
           cases = list(ET.parse("reservation-evidence/join.xml").iter("testcase"))
-          expected = {"test_restricted_workflow_insert": 4}
+          expected = {"test_restricted_workflow_insert": 6}
           assert len(cases) == len(expected) and {c.get("name") for c in cases} == set(expected)
           for case in cases:
               checks = [p.get("value") for p in case.iter("property") if p.get("name") == "proof"]
@@ -89,7 +89,7 @@ jobs:
                   print("fence:", result)
               assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
               assert len(checks) == expected[case.get("name")]
-          print("fence: four restricted insert controls, zero skips")
+          print("fence: six restricted insert controls, zero skips")
           PY
           exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
