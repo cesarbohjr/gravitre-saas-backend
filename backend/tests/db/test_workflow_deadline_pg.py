@@ -119,6 +119,12 @@ def test_signed_goal_prestart_abstention_and_terminal_timing(monkeypatch):
             with db.transaction(force_rollback=True):
                 assert db.execute(statement).rowcount == 1
                 assert deadline.evaluate(restored, trigger, claim, evidence) is None
+        # A run that started before the frozen decision is not this option's run, even
+        # with every other field intact and its completion still after its start.
+        with db.transaction(force_rollback=True):
+            assert db.execute("UPDATE workflow_runs SET created_at=%s WHERE id=%s",
+                              (option.decision_at - timedelta(seconds=1), run_id)).rowcount == 1
+            assert deadline.evaluate(restored, trigger, claim, evidence) is None
         with db.transaction(force_rollback=True):
             permission(db, "revoked")
             assert deadline.evaluate(restored, trigger, claim, evidence) is None

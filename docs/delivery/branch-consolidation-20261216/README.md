@@ -5613,3 +5613,16 @@ Base `development` `4ce3a64f3`. No spend. Files: `backend/app/ml/ablation/intell
 - **Scope change needing the founder:** the founder's row (`080bb1078`) says "the 7 router capabilities". At v2 prices that costs about USD 42, so this draft narrows it to two capabilities plus the control.
 - **Needs:** Core review of the preregistration, then founder approval of this exact run. Nothing is called before both. Even a replication leaves the gate BLOCKED: outcome provenance, learning disposition, tenant boundary and cost/latency are still open per capability.
 - Ablation, provenance, Nexus ablation and manifest tests: 40 passed. M1: NOT CERTIFIED.
+
+### Integration — negative case pinning the Gate 4 observer's decision bound, 2026-12-20
+
+Core's review of CesarJr's `a67114a84`/`92ac10f1f` (ledger `66ba5c842`) noted that removing `evaluate`'s `decision_at <= start` bound left both tests passing. The founder approved adding the negative case to CesarJr's `backend/tests/db/test_workflow_deadline_pg.py` (test-only).
+
+- **Added** inside `check` of `test_signed_goal_prestart_abstention_and_terminal_timing`, rather than as a new test function, because the CH-67 workflow asserts exactly the file's two test names. In a rolled-back transaction, the run's `created_at` is moved to one second before the frozen `decision_at`, with every other field intact. `evaluate` must return None.
+- **Local PG16** (`GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin`, no egress):
+  - before the change: 2 passed;
+  - after: 2 passed;
+  - knockout (bound removed from `workflow_deadline.evaluate`): 1 failed, at the new assertion (line 127), where `evaluate` returned an `ObservedTiming` for the pre-decision run.
+- The hosted CH-67 qualification (PG 18.7) runs on this path.
+
+M1 remains NOT CERTIFIED.
