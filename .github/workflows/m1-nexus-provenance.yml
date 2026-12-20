@@ -291,22 +291,32 @@ jobs:
           sudo unshare --net -- bash -c '
             set -euo pipefail
             ip link set lo up
-            exec runuser -u "$1" -- env -i HOME="$2" PATH="$2/nexus-audit/bin:/usr/bin:/bin" APP_ENV=test PYTHONPATH=. \
-              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin GRAVITRE_POSTGREST_BIN="$2/postgrest" \
-              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon SUPABASE_SERVICE_ROLE_KEY=fixture-service \
-              SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
-              "$2/nexus-audit/bin/python" -m pytest -q -rs --tb=short --show-capture=no \
-              tests/services/test_mttr_target_grade.py tests/db/test_mttr_target_grading_chain_pg.py \
-              tests/db/test_nexus_signed_goal_decision_proof_pg.py::test_signed_freshservice_trigger_measures_and_replans_once \
-              ../scripts/ci/qualify_mttr_grading.py --junitxml="$2/nexus-mttr.xml"
+            # One interpreter per signed scenario. The synthetic tenants reuse connector IDs.
+            run_case() {
+              local name="$1"
+              shift
+              runuser -u "$runner" -- env -i HOME="$tmp" PATH="$tmp/nexus-audit/bin:/usr/bin:/bin" APP_ENV=test PYTHONPATH=. \
+                GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin SUPABASE_URL=http://127.0.0.1:54321 \
+                SUPABASE_ANON_KEY=fixture-anon SUPABASE_SERVICE_ROLE_KEY=fixture-service \
+                SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+                "$tmp/nexus-audit/bin/python" -m pytest -q -rs --tb=short --show-capture=no \
+                "$@" --junitxml="$tmp/nexus-mttr-$name.xml"
+            }
+            runner="$1" tmp="$2" failed=0
+            run_case core tests/services/test_mttr_target_grade.py tests/db/test_mttr_target_grading_chain_pg.py \
+              tests/db/test_nexus_signed_goal_decision_proof_pg.py::test_signed_freshservice_trigger_measures_and_replans_once || failed=1
+            for scenario in improved unchanged worse reversed zero; do
+              run_case "$scenario" "../scripts/ci/qualify_mttr_grading.py::test_signed_mttr_grading[$scenario]" || failed=1
+            done
+            exit "$failed"
           ' -- "$USER" "$RUNNER_TEMP"
-          python -I - "$RUNNER_TEMP/nexus-mttr.xml" <<'PY'
+          python -I - "$RUNNER_TEMP"/nexus-mttr-*.xml <<'PY'
           import sys
           from xml.etree import ElementTree
-          cases = list(ElementTree.parse(sys.argv[1]).iter("testcase"))
-          expected = {"test_signed_mttr_grading[" + k + "]" for k in ("improved", "unchanged", "worse", "reversed")}
+          cases = [case for path in sys.argv[1:] for case in ElementTree.parse(path).iter("testcase")]
+          expected = {"test_signed_mttr_grading[" + k + "]" for k in ("improved", "unchanged", "worse", "reversed", "zero")}
           expected.add("test_signed_freshservice_trigger_measures_and_replans_once")
-          assert expected <= {c.get("name") for c in cases} and len(cases) >= 42
+          assert expected <= {c.get("name") for c in cases} and len(cases) >= 43
           assert not any(c.find(tag) is not None for c in cases for tag in ("error", "failure", "skipped"))
           print("MTTR passed with zero skips", len(cases), sorted(expected))
           PY
@@ -319,7 +329,7 @@ jobs:
             ${{ runner.temp }}/nexus-attribution.xml
             ${{ runner.temp }}/nexus-upgrade.xml
             ${{ runner.temp }}/nexus-advisor.xml
-            ${{ runner.temp }}/nexus-mttr.xml
+            ${{ runner.temp }}/nexus-mttr-*.xml
             ${{ runner.temp }}/nexus-upgrade-pin.txt
           if-no-files-found: ignore
           retention-days: 7

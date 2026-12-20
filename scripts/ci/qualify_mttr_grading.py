@@ -35,9 +35,16 @@ class GradingProbe(signed.FreshserviceTriggerProbe):
         assert contract["verificationRecipe"] == "freshservice-ticket-resolution"
         assert (contract["metricKey"], contract["unit"], contract["direction"]) == ("mttr", "minutes", "decrease")
         assert (contract["target"]["period"], contract["target"]["value"]) == ("week", REFERENCE)
+        from app.services.objective_performance_identity import performance_contract_identity
+
+        identity = performance_contract_identity(contract)
+        assert identity and db.execute("""SELECT estimated_impact->>'performanceContractId' FROM goal_plans
+                                         WHERE id=%s AND goal_id=%s AND org_id=%s""",
+                                       (revision, goal, ORG)).fetchone() == (identity,)
         assert signed._plans(db) == [(revision,)] and not signed._votes(db)
 
     def check_bound(self, client, run, receipt, http, headers, calls, settings):
+        from app.services import objective_capability_composer as composer
         from app.services import play_outcome_measurement as measurement
         from app.services.verified_play_learning import deliver_verified_play_learning
 
@@ -71,9 +78,15 @@ class GradingProbe(signed.FreshserviceTriggerProbe):
             assert tick()["pending"] == 5 and readback() == ([], [])
         outcome = tick()
         rows, votes = readback()
+        with patch.object(composer, "_now", return_value=now):
+            response = http.get(f"/api/goals/objectives/{self.goal}/progress", headers=headers)
+        assert response.status_code == 200
+        view = response.json()
+        assert view["revisionId"] == self.revision and view["target"] == REFERENCE
         if self.minutes <= 0:
             assert not votes
             assert not rows and outcome["pending"] >= 1, [(r[1], r[2]["verification_state"]) for r in rows]
+            assert "mttr" not in view["attributedToObjective"] and view["current"] is None
             assert tick(now + timedelta(days=31))["inconclusive"] >= 1
             rows, votes = readback()
             assert not votes and len(rows) == 1
@@ -86,23 +99,27 @@ class GradingProbe(signed.FreshserviceTriggerProbe):
             assert metadata["objective_target_grade"] == {
                 "metric_key": "mttr", "direction": "decrease", "objective_id": self.goal,
                 "target": REFERENCE, "value": self.minutes, "beats_target": self.polarity == "win"}
-            (_, polarity, vote), = votes
-            assert polarity == self.polarity and vote["verified_result_id"] == result
-            assert vote["verified_recommendation_id"] == self.expected and vote["governed_receipt_id"] == receipt
-            assert vote["objective_id"] == self.goal and vote["plan_revision_id"] == self.revision
-            assert vote["measurement_environment_id"] == installed.ENV_ID
-            response = http.get(f"/api/goals/objectives/{self.goal}/progress", headers=headers)
-            assert response.status_code == 200
-            assert response.json()["attributedToObjective"]["mttr"] == self.minutes
-            assert deliver_verified_play_learning(client, ORG, result) == "complete"
+            if self.polarity is None:
+                assert self.minutes == REFERENCE and not votes, [v[1] for v in votes]
+            else:
+                (_, polarity, vote), = votes
+                assert polarity == self.polarity and vote["verified_result_id"] == result
+                assert vote["verified_recommendation_id"] == self.expected and vote["governed_receipt_id"] == receipt
+                assert vote["objective_id"] == self.goal and vote["plan_revision_id"] == self.revision
+                assert vote["measurement_environment_id"] == installed.ENV_ID
+            assert view["attributedToObjective"]["mttr"] == view["current"] == self.minutes
+            expected = "complete" if self.polarity else "ineligible"
+            assert deliver_verified_play_learning(client, ORG, result) == expected
         assert not tick(now + timedelta(days=32))["verified"]
         assert readback() == (rows, votes)
         assert calls.count(self.write_action) == 1
+        assert db.execute("SELECT id::text FROM write_invoke_idempotency WHERE authority_run_id=%s",
+                          (run,)).fetchall() == [(receipt,)]
         self.checked = True
 
 
-@pytest.mark.parametrize(("minutes", "polarity"), [(60, "win"), (120, "loss"), (180, "loss"), (-60, None)],
-                         ids=["improved", "unchanged", "worse", "reversed"])
+@pytest.mark.parametrize(("minutes", "polarity"), [(60, "win"), (120, None), (180, "loss"), (-60, None), (0, None)],
+                         ids=["improved", "unchanged", "worse", "reversed", "zero"])
 def test_signed_mttr_grading(monkeypatch, minutes, polarity):
     monkeypatch.setattr(installed, "ENVIRONMENT", "staging")
     probe = GradingProbe(True)
