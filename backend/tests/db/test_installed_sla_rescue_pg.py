@@ -927,6 +927,19 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                     assert_hidden()
 
             if restart == "allowance_hold":
+                def audits():
+                    return db.execute("""
+                        SELECT 'events',id,action,to_jsonb(e) FROM public.audit_events e
+                        UNION ALL
+                        SELECT 'logs',id,action,to_jsonb(l) FROM public.audit_logs l ORDER BY 1,2
+                    """).fetchall()
+
+                # The six earlier signed webhook configuration changes have
+                # already populated both audit projections. Preserve them exactly.
+                prior_audits = audits()
+                for source in ("events", "logs"):
+                    assert sum(row[0] == source and row[2] == "workflow.webhook_config.updated"
+                               for row in prior_audits) == 6
                 billing.usage_atomic_enabled = False
                 held()
                 billing.usage_atomic_enabled = True
@@ -942,8 +955,9 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                 assert db.execute("SELECT count(*) FROM domain_event_outbox WHERE event_type=%s",
                                   (admission.ADMISSION,)).fetchone() == (0,)
                 for table in ("webhook_event_receipts", "play_runs", "workflow_runs", "workflow_steps",
-                              "audit_events", "audit_logs", "overage_usage", "write_invoke_idempotency"):
-                    assert db.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))).fetchone() == (0,)
+                              "overage_usage", "write_invoke_idempotency"):
+                    assert db.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))).fetchone() == (0,), table
+                assert audits() == prior_audits
                 assert db.execute("SELECT count(*) FROM usage_tracking").fetchone() == (1,)
                 assert not calls
                 response = send(key)
@@ -961,17 +975,17 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                     # The sequence survives rollback and proves execution reached
                     # the overage INSERT with the run usage visible in its transaction.
                     db.execute("""
-                        CREATE SEQUENCE interrupted_overage;
-                        CREATE FUNCTION stop_overage() RETURNS trigger LANGUAGE plpgsql AS $$
+                        CREATE SEQUENCE public.interrupted_overage;
+                        CREATE FUNCTION public.stop_overage() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
                         BEGIN
-                            IF EXISTS (SELECT 1 FROM usage_tracking WHERE org_id=NEW.org_id
+                            IF EXISTS (SELECT 1 FROM public.usage_tracking WHERE org_id=NEW.org_id
                                        AND idempotency_key || ':overage'=NEW.idempotency_key) THEN
-                                PERFORM nextval('interrupted_overage');
+                                PERFORM pg_catalog.nextval('public.interrupted_overage'::regclass);
                             END IF;
                             RAISE EXCEPTION 'fixture interrupted overage';
                         END $$;
-                        CREATE TRIGGER interrupt_meter BEFORE INSERT ON overage_usage
-                            FOR EACH ROW EXECUTE FUNCTION stop_overage();
+                        CREATE TRIGGER interrupt_meter BEFORE INSERT ON public.overage_usage
+                            FOR EACH ROW EXECUTE FUNCTION public.stop_overage();
                     """)
                     held()
                     assert db.execute("SELECT last_value,is_called FROM interrupted_overage").fetchone() == (1, True)
