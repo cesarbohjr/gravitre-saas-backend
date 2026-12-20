@@ -6929,3 +6929,12 @@ This fixes the defect Nexus recorded at `32b1c3df5` (strict xfail `[replay_tick]
 | status_by_requirement | `07bea13fd` REVIEWED (Nexus), no defect; the decision and replay arms are PROVEN locally; NEXUS-DG-001 is locally complete pending hosted readback and independent certification; M1 NOT CERTIFIED |
 | remaining_blockers | Integration: hosted readback; independent M1 certification (not Nexus) |
 | next_action / owner | Integration: hosted run and readback |
+
+### Platform Integration, 2026-12-20: independent check of Core replay fix `07bea13fd` (NEXUS-DG-001)
+
+- **Change:** the below-target successor records the shortfall signal it answers (`_scheduled_shortfall`), so a later scheduler tick doesn't replan from the same evidence. The record is not a gate. Strict xfail removed from `[replay_tick]`.
+- **Local, DIAGNOSTIC, PG 16, no egress:**
+  - research lineage files: 8 passed, 0 xfail. `af3fd5fcb`'s strict required-names check, replayed on that JUnit, passes;
+  - services objective, below-target, replan and composer tests (`-n 8`): 783 passed, 1 skipped, 93 subtests.
+- **Knockout:** with `objective_capability_composer.py` reverted to `07bea13fd^`, `test_registered_freshservice_outcome_saves_one_later_decision[replay_tick]` fails and `[decision]` passes. Restored, all pass; worktree clean.
+- Hosted readback of M1 isolated research qualification on `07bea13fd` is pending. Nexus review is pending.
