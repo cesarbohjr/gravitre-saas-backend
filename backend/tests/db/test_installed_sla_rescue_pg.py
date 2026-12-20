@@ -370,7 +370,7 @@ def interrupt_admission(pg, client, deliver, stage):
                 plays.reserve_objective_play = stop_after(plays.reserve_objective_play)
             elif stage == "creation":
                 workflows.create_execute_run = stop_after(workflows.create_execute_run)
-            elif stage == "usage":
+            elif stage in {"usage", "overage_ack"}:
                 from app.billing import service
                 service.apply_usage_with_overage = stop_after(service.apply_usage_with_overage)
             elif stage == "audit":
@@ -484,6 +484,27 @@ async def recover_admission(patch, pg, settings, send_again, stage):
             assert state()[:2] == ("processing", 2)
             assert send_again().status_code == 409
             assert fresh.execute("SELECT count(*) FROM play_runs").fetchone() == (reserved,)
+            if stage == "overage_rollback":
+                # The old v1 positive-allowance stamp cannot establish that
+                # usage and overage committed together. Refuse it before metering.
+                (saved,) = fresh.execute("SELECT parameters FROM workflow_runs").fetchone()
+                old = admission._digest({"version": 1, "floor": False, "included": 1})
+                assert old != saved["_core_ticket_creation"]
+                fresh.execute("UPDATE workflow_runs SET parameters=%s",
+                              (Jsonb({**saved, "_core_ticket_creation": old}),))
+                proceed.set()
+                await wait_for(lambda: state()[0] != "processing")
+                assert state()[:3] == ("pending", 2, []) and failures == [409]
+                assert fresh.execute("SELECT idempotency_key FROM usage_tracking").fetchall() == [("fixture-prior-run",)]
+                assert fresh.execute("SELECT count(*) FROM overage_usage").fetchone() == (0,)
+                assert fresh.execute("SELECT count(*) FROM approvals").fetchone() == (0,)
+                fresh.execute("UPDATE workflow_runs SET parameters=%s", (Jsonb(saved),))
+                reached.clear()
+                proceed.clear()
+                failures.clear()
+                ready()
+                await wait_for(reached.is_set)
+                assert state()[:2] == ("processing", 3)
             if stage == "link":
                 assert not failures
                 # The row must match the original sealed workspace, even with
@@ -505,13 +526,13 @@ async def recover_admission(patch, pg, settings, send_again, stage):
                 assert state()[:2] == ("processing", 3)
             proceed.set()
             await wait_for(lambda: state()[0] != "processing")
-            assert state()[:3] == ("delivered", 3 if stage == "link" else 2, [admission.CONSUMER]), (state(), failures)
+            assert state()[:3] == ("delivered", 3 if stage in {"link", "overage_rollback"} else 2, [admission.CONSUMER]), (state(), failures)
         finally:
             proceed.set()
             await relay.stop_domain_event_relay_scheduler(task)
 
 
-def read_creation(db, run_id, workflow_id, *, legacy):
+def read_creation(db, run_id, workflow_id, *, legacy, metered):
     """Read back independently of the worker's PostgREST adapter."""
     from app.core.durable_insert import outcome_delivery_id
 
@@ -519,6 +540,7 @@ def read_creation(db, run_id, workflow_id, *, legacy):
         SELECT u.id,u.org_id::text,u.environment,u.metric_type,u.quantity,u.source,u.source_id,
                u.idempotency_key,u.period_start,u.period_end,r.created_at
           FROM usage_tracking u CROSS JOIN workflow_runs r WHERE r.id=%s
+            AND u.idempotency_key IS DISTINCT FROM 'fixture-prior-run'
     """, (run_id,)).fetchall()
     assert usage[1:5] == (ORG, ENVIRONMENT, "workflow_runs", 1)
     assert usage[8:10] == workflows.get_current_period(usage[10].astimezone(UTC))
@@ -526,8 +548,16 @@ def read_creation(db, run_id, workflow_id, *, legacy):
         assert usage[5:7] == (None, None)
     else:
         assert usage[5:8] == ("workflow_run", run_id, f"{ORG}:workflow_run:{run_id}:{usage[8]}")
-    assert db.execute("SELECT count(*) FROM overage_usage").fetchone() == (0,)
     ids = [usage[0]]
+    overage = db.execute("""SELECT id,org_id::text,environment,metric_type,quantity,period_start,period_end,
+                                  idempotency_key FROM overage_usage""").fetchall()
+    if metered:
+        assert db.execute("SELECT count(*) FROM usage_tracking").fetchone() == (2,)
+        (extra,) = overage
+        assert extra[1:] == (ORG, ENVIRONMENT, "workflow_runs", 1, usage[8], usage[9], usage[7] + ":overage")
+        ids.append(extra[0])
+    else:
+        assert not overage
     for action in ("workflow.execute.created", "workflow.execute.pending_approval"):
         for table, column in (("audit_events", "metadata"), ("audit_logs", "details")):
             (row,) = db.execute(sql.SQL("""
@@ -605,10 +635,12 @@ def race_creation(patch, client, pg, *, legacy_first):
                          [(False, False, False), (True, False, False), (True, True, False), (True, True, "admission"),
                           (True, True, "reservation"), (True, True, "steps"), (True, True, "link"),
                           (True, True, "approval"), (True, True, "creation"), (True, True, "usage"),
-                          (True, True, "audit"), (True, True, "legacy_first"), (True, True, "current_first")],
+                          (True, True, "audit"), (True, True, "legacy_first"), (True, True, "current_first"),
+                          (True, True, "allowance_hold"), (True, True, "overage_rollback"), (True, True, "overage_ack")],
                          ids=["normal", "lost_ack", "signed_trigger", "admission_restart",
                               "reservation_restart", "steps_restart", "link_restart", "approval_restart",
-                              "creation_restart", "usage_restart", "audit_restart", "legacy_first", "current_first"])
+                              "creation_restart", "usage_restart", "audit_restart", "legacy_first", "current_first",
+                              "allowance_hold", "overage_rollback", "overage_ack"])
 def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
     with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
             (MIGRATIONS / filename).read_text() for filename in (
@@ -658,7 +690,10 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
             return None
         monkeypatch.setattr(goals, "shared_service_client", lambda *_a, **_k: client)
         monkeypatch.setattr(workflows, "get_supabase_client", lambda _: client)
-        monkeypatch.setattr(workflows, "get_plan_for_org", lambda *_: {})
+        metered = restart in {"allowance_hold", "overage_rollback", "overage_ack"}
+        plan = {"workflow_runs_included": 1 if metered else 0}
+        monkeypatch.setattr(workflows, "get_plan_for_org", lambda *_: plan)
+        monkeypatch.setattr("app.billing.service.get_plan_for_org", lambda *_: plan)
         for name in ("emit_execute_approval_recorded", "emit_execute_approved", "emit_execute_started",
                      "emit_execute_rejected", "require_feature"):
             monkeypatch.setattr(workflows, name, noop)
@@ -688,10 +723,11 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
         monkeypatch.setattr(hooks, "resolve_entitlements", lambda *_: {"features": {"custom_webhooks": True}})
         if triggered:
             monkeypatch.setattr("app.workflows.audit._schedule_siem_dispatch", noop)
-            monkeypatch.setattr("app.billing.service.get_settings", lambda: settings.model_copy(update={
-                "usage_atomic_enabled": restart in {"usage", "audit"},
+            billing = settings.model_copy(update={
+                "usage_atomic_enabled": metered or restart in {"usage", "audit"},
                 "assistant_billing_recovery_enabled": False,
-            }))
+            })
+            monkeypatch.setattr("app.billing.service.get_settings", lambda: billing)
         else:
             monkeypatch.setattr("app.workflows.audit.write_audit_event", noop)
         for module in (goals, workflows):
@@ -869,17 +905,89 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
             assert send(key).status_code == 503
             db.execute("ALTER TABLE unavailable_receipts RENAME TO webhook_event_receipts")
             assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+            if metered:
+                # Consume the one included run with a distinct, synthetic source.
+                start, end = workflows.get_current_period()
+                db.execute("""INSERT INTO usage_tracking(org_id,environment,metric_type,quantity,period_start,
+                    period_end,idempotency_key) VALUES (%s,%s,'workflow_runs',1,%s,%s,'fixture-prior-run')""",
+                           (ORG, ENVIRONMENT, start, end))
+
+                def held():
+                    reply = send(key)
+                    assert reply.status_code == 503, reply.text
+                    assert reply.json()["detail"] == (
+                        "SLA Rescue is on hold. Atomic usage and overage metering could not be confirmed. "
+                        "Retry with the same event ID.")
+                    assert not calls
+                    assert db.execute("SELECT count(*) FROM fixture_source WHERE writes<>0").fetchone() == (0,)
+                    assert db.execute("SELECT idempotency_key FROM usage_tracking").fetchall() == [("fixture-prior-run",)]
+                    assert db.execute("SELECT count(*) FROM overage_usage").fetchone() == (0,)
+                    assert db.execute("SELECT count(*) FROM approvals").fetchone() == (0,)
+                    assert db.execute("SELECT count(*) FROM notifications WHERE type='approval_needed'").fetchone() == (0,)
+                    assert_hidden()
+
+            if restart == "allowance_hold":
+                billing.usage_atomic_enabled = False
+                held()
+                billing.usage_atomic_enabled = True
+                # Flag on, but the actual RPC or its required overage table is missing.
+                db.execute("""ALTER FUNCTION public.record_usage_with_overage_atomic
+                            RENAME TO unavailable_meter""")
+                held()
+                db.execute("ALTER FUNCTION public.unavailable_meter RENAME TO record_usage_with_overage_atomic")
+                db.execute("ALTER TABLE overage_usage RENAME TO unavailable_overage")
+                reply = send(key)
+                assert reply.status_code == 503 and "metering" in reply.json()["detail"]
+                db.execute("ALTER TABLE unavailable_overage RENAME TO overage_usage")
+                assert db.execute("SELECT count(*) FROM domain_event_outbox WHERE event_type=%s",
+                                  (admission.ADMISSION,)).fetchone() == (0,)
+                for table in ("webhook_event_receipts", "play_runs", "workflow_runs", "workflow_steps",
+                              "audit_events", "audit_logs", "overage_usage", "write_invoke_idempotency"):
+                    assert db.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))).fetchone() == (0,)
+                assert db.execute("SELECT count(*) FROM usage_tracking").fetchone() == (1,)
+                assert not calls
+                response = send(key)
+                assert response.status_code == 200 and response.json()["status"] == "pending_approval"
+                # A linked event remains readable even if metering later becomes unavailable.
+                billing.usage_atomic_enabled = False
             mixed = restart in {"legacy_first", "current_first"}
             if mixed:
                 with monkeypatch.context() as patch:
                     race_creation(patch, client, pg, legacy_first=restart == "legacy_first")
                     response = send(key)
                 assert response.status_code == 200 and response.json()["status"] == "pending_approval", response.text
-            elif restart:
-                interrupt_admission(pg, client, lambda: send(key), restart)
+            elif restart and restart != "allowance_hold":
+                if restart == "overage_rollback":
+                    # The sequence survives rollback and proves execution reached
+                    # the overage INSERT with the run usage visible in its transaction.
+                    db.execute("""
+                        CREATE SEQUENCE interrupted_overage;
+                        CREATE FUNCTION stop_overage() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF EXISTS (SELECT 1 FROM usage_tracking WHERE org_id=NEW.org_id
+                                       AND idempotency_key || ':overage'=NEW.idempotency_key) THEN
+                                PERFORM nextval('interrupted_overage');
+                            END IF;
+                            RAISE EXCEPTION 'fixture interrupted overage';
+                        END $$;
+                        CREATE TRIGGER interrupt_meter BEFORE INSERT ON overage_usage
+                            FOR EACH ROW EXECUTE FUNCTION stop_overage();
+                    """)
+                    held()
+                    assert db.execute("SELECT last_value,is_called FROM interrupted_overage").fetchone() == (1, True)
+                    db.execute("DROP TRIGGER interrupt_meter ON overage_usage")
+                    billing.usage_atomic_enabled = False
+                    held()
+                    billing.usage_atomic_enabled = True
+                else:
+                    interrupt_admission(pg, client, lambda: send(key), restart)
+                if restart == "overage_ack":
+                    (saved_pair,) = db.execute("""SELECT u.id,o.id FROM usage_tracking u JOIN overage_usage o
+                        ON o.org_id=u.org_id AND o.idempotency_key=u.idempotency_key || ':overage'""").fetchall()
                 assert db.execute("SELECT count(*) FROM webhook_event_receipts").fetchone() == (1,)
                 reserved = restart != "admission"
-                has_run = restart in {"creation", "steps", "usage", "audit", "link", "approval"}
+                has_run = restart in {"creation", "steps", "usage", "audit", "link", "approval",
+                                      "overage_rollback", "overage_ack"}
                 assert db.execute("SELECT count(*) FROM play_runs").fetchone() == (int(reserved),)
                 assert db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (int(has_run),)
                 if reserved:
@@ -927,7 +1035,7 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                 with monkeypatch.context() as patch:
                     asyncio.run(recover_admission(patch, pg, settings, lambda: send(key), restart))
                 assert db.execute("SELECT id::text FROM play_runs").fetchall() == [(pending_event[0]["play_run_id"],)]
-            else:
+            elif not restart:
                 response = send(key)
                 assert response.status_code == 200 and response.json()["status"] == "pending_approval", response.text
             duplicate = send(key)
@@ -987,12 +1095,14 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                 assert (approval_id, requested_at) == saved_approval
                 if restart == "link":
                     assert notices == [(notice_id, created_at)]
-            identities = read_creation(db, run_id, workflow_id, legacy=restart == "legacy_first")
+            identities = read_creation(db, run_id, workflow_id, legacy=restart == "legacy_first", metered=metered)
+            if restart == "overage_ack":
+                assert tuple(identities[:2]) == saved_pair
             if restart in {"usage", "audit"}:
                 assert before_usage == [(identities[0],)]
                 if restart == "audit":
                     assert before_events == [(identities[1],)]
-            if not restart or mixed:
+            if not restart or mixed or restart == "allowance_hold":
                 assert response.json()["run_id"] == run_id
             elif reserved:
                 assert run_id == pinned
@@ -1155,7 +1265,8 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
             assert events("ACTIONED") == [action] and credit()[METRIC] == 1.0
             assert calls.count(WRITE) == 1 and len(receipts()) == 1
             if triggered:
-                assert read_creation(fresh, run_id, workflow_id, legacy=restart == "legacy_first") == identities
+                assert read_creation(fresh, run_id, workflow_id, legacy=restart == "legacy_first",
+                                     metered=metered) == identities
                 assert fresh.execute("SELECT id,status,reviewed_by FROM approvals").fetchall() == [
                     (approval_id, "approved", REVIEWER)]
                 assert fresh.execute("SELECT id FROM notifications WHERE type='approval_needed'").fetchall() == [

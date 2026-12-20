@@ -622,6 +622,39 @@ def record_overage(
     return _idempotent_insert(client, "overage_usage", org_id, payload, key)
 
 
+def atomic_workflow_metering_available(client: Client, org_id: str) -> bool:
+    """Read-only contract check before reserving allowance-bearing work.
+
+    The shipped RPC rejects zero quantity and a blank metric/key before
+    locking or inserting. The allowance wrapper also skips its lock for a
+    blank metric. Only the precise validation refusal proves reachability.
+    A later outage must still fail the actual atomic call without fallback.
+    """
+    settings = get_settings()
+    if settings.usage_atomic_enabled is not True:
+        return False
+    for table in ("usage_tracking", "overage_usage"):
+        fields = "id,environment,metric_type,quantity,period_start,period_end,idempotency_key"
+        if table == "usage_tracking":
+            fields += ",source,source_id"
+        rows = client.table(table).select(fields).eq("org_id", org_id).limit(1).execute().data
+        if not isinstance(rows, list):
+            return False
+    if settings.assistant_billing_recovery_enabled is True:
+        rows = (client.table("billing_period_allowances").select("included")
+                .eq("org_id", org_id).limit(1).execute().data)
+        if not isinstance(rows, list):
+            return False
+    start, end = get_current_period()
+    try:
+        record_usage_with_overage_atomic(client, str(uuid.UUID(int=0)), "", "", 0, start, end, -1, "")
+    except Exception as exc:
+        code = getattr(exc, "code", None) or getattr(exc, "sqlstate", None)
+        message = getattr(exc, "message", None) or getattr(getattr(exc, "diag", None), "message_primary", None)
+        return code == "22023" and message == "Invalid usage billing arguments"
+    return False
+
+
 def apply_usage_with_overage(
     client: Client,
     org_id: str,
@@ -632,10 +665,14 @@ def apply_usage_with_overage(
     period_start: date,
     period_end: date,
     metadata: dict[str, Any] | None = None,
+    *,
+    require_atomic: bool = False,
 ) -> None:
     if quantity <= 0:
         return
     settings = get_settings()
+    if require_atomic and settings.usage_atomic_enabled is not True:
+        raise RuntimeError("Atomic metering required for this workflow")
     if settings.assistant_billing_recovery_enabled is True and not settings.usage_atomic_enabled:
         raise RuntimeError("Recovery billing requires USAGE_ATOMIC_ENABLED")
     # Shared idempotency anchor so usage + its overage dedupe together. On a

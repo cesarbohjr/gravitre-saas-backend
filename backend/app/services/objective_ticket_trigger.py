@@ -23,6 +23,14 @@ ADMISSION = "objective.sla_rescue_requested"
 CONSUMER = "sla_rescue.reserve_v1"
 
 
+class TicketMeteringHold(HTTPException):
+    """Safe for both a new event and a partially admitted retry."""
+
+    def __init__(self):
+        super().__init__(503, "SLA Rescue is on hold. Atomic usage and overage metering could not be confirmed. "
+                              "Retry with the same event ID.")
+
+
 class RescueScope(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     objective_id: UUID
@@ -99,13 +107,31 @@ class TicketTrigger:
     def step_id(run_id, step):
         return str(uuid5(UUID(run_id), "pending:" + step["id"]))
 
+    def require_metering(self, client):
+        from app.billing.service import atomic_workflow_metering_available, get_plan_for_org
+
+        try:
+            included = get_plan_for_org(client, self.org)["workflow_runs_included"]
+            if type(included) is int and (included == 0 or (
+                    included > 0 and atomic_workflow_metering_available(client, self.org))):
+                return
+        except Exception:
+            # Never expose a billing lookup failure or database details to the signer.
+            pass
+        raise TicketMeteringHold()
+
     @staticmethod
     def creation_contract(plan, approval_floor):
         # A pre-contract creator used a random billing key. Neither generation
         # may adopt the other's unlinked run and guess whether it was charged.
         # reconnect compares the full server-generated parameters before repair.
-        return _digest({"version": 1, "floor": bool(approval_floor),
-                        "included": int(plan.get("workflow_runs_included") or 0)})
+        # A v1 positive-allowance run may have committed only usage.
+        # A duplicate RPC result cannot prove the historical overage.
+        included = plan.get("workflow_runs_included")
+        if type(included) is not int or included < 0:
+            raise TicketMeteringHold()
+        return _digest({"version": 2 if included else 1, "floor": bool(approval_floor),
+                        "included": included})
 
     def record_creation(self, client, run_id, plan, approval_floor):
         """Confirm both audit projections and run-meter identity before publishing approval."""
@@ -133,13 +159,21 @@ class TicketTrigger:
         metric = "workflow_runs"
         quantity = get_default_usage_quantity(metric)
         key = derive_idempotency_key(self.org, metric, start, source)
-        apply_usage_with_overage(client, self.org, self.scope.environment, metric, quantity,
-                                 plan, start, end, metadata=source)
-        # Ignore-duplicates on the non-atomic writer does not verify payload.
         expected = {**source, "environment": self.scope.environment, "quantity": quantity,
                     "metric_type": metric, "period_start": start.isoformat(), "period_end": end.isoformat()}
-        usage = (client.table("usage_tracking").select(",".join(expected)).eq("org_id", self.org)
-                 .eq("idempotency_key", key).limit(2).execute().data or [])
+        try:
+            apply_usage_with_overage(client, self.org, self.scope.environment, metric, quantity,
+                                     plan, start, end, metadata=source,
+                                     require_atomic=plan["workflow_runs_included"] > 0)
+            # Ignore-duplicates on the non-atomic writer does not verify payload.
+            usage = (client.table("usage_tracking").select(",".join(expected)).eq("org_id", self.org)
+                     .eq("idempotency_key", key).limit(2).execute().data or [])
+        except Exception:
+            # The RPC may have committed before transport loss. Leave the
+            # original admission for the relay and never use a split writer.
+            if plan["workflow_runs_included"] > 0:
+                raise TicketMeteringHold() from None
+            raise
         _require(len(usage) == 1 and all(usage[0].get(k) == v for k, v in expected.items()))
 
         meta = {"workflow_id": self.event.workflow_id}
@@ -219,6 +253,8 @@ class TicketTrigger:
             CLAIMED, DUPLICATE, UNAVAILABLE, WEBHOOK_EVENT_RECEIPTS_TABLE, claim_webhook_event,
         )
 
+        # This is the first durable boundary, before the outbox or receipt.
+        self.require_metering(client)
         expected = self.admission(claim)
         key = f"{self.event.event_id}:{self.event.workflow_id}"
 
@@ -396,6 +432,10 @@ async def start_rescue(client, settings, workflow, scope, event_id, payload, rev
     _require(len(steps) == 1 and steps[0].get("state") in {"started", "existing_execution"})
     rows = (client.table("play_runs").select("workflow_run_ids,metadata").eq("org_id", org)
             .eq("id", steps[0]["playRunId"]).eq("created_by", actor).limit(2).execute().data or [])
+    if len(rows) == 1 and rows[0].get("workflow_run_ids") == []:
+        # An unlinked redelivery may have a reservation already. A linked
+        # duplicate is read-only and never requires a working billing writer.
+        trigger.require_metering(client)
     _require(len(rows) == 1 and len(rows[0].get("workflow_run_ids") or []) == 1)
     linked = str(rows[0]["workflow_run_ids"][0])
     _require((rows[0].get("metadata") or {}).get("ticket_workflow_run_id", linked) == linked)
@@ -421,6 +461,8 @@ def _resume(client, row):
                  and _digest(workflow["webhook_config"]) == payload["config_digest"])
         asyncio.run(start_rescue(client, settings, workflow, config.sla_rescue, event.event_id,
                                  payload["event"], process_reviewer(), delivery=row))
+    except TicketMeteringHold as exc:
+        raise RuntimeError(exc.detail) from None
     except Exception:
         # The relay persists last_error. Keep payloads and framework details out.
         raise RuntimeError("SLA Rescue admission not confirmed") from None

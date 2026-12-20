@@ -1527,6 +1527,10 @@ async def _execute_objective(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except HTTPException as exc:
             if ticket_trigger is not None and exc.status_code == 503:
+                from app.services.objective_ticket_trigger import TicketMeteringHold
+
+                if isinstance(exc, TicketMeteringHold):
+                    raise
                 raise HTTPException(503, "SLA Rescue trigger temporarily unavailable") from exc
             missing_inputs = (
                 isinstance(exc.detail, dict) and exc.detail.get("code") == "objective_inputs_required"
