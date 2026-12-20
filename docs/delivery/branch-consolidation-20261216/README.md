@@ -7682,3 +7682,21 @@ The first read is pending. A changed account stops after connection lookup, befo
 | evidence_urls / passed | Reused [signed PostgreSQL check](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50653728353/job/156300872657#step:5:1) and [artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50653728353/artifacts/17378277488) on `3c489e453e7f0a72bed373ae4d8219703ed881dc` / tree `20f5f67c7d1e9b216f3d4b3a839017e0f0958549`. Step 5 reported zero skips. [Signed member case](https://github.com/cesarbohjr/gravitre-saas-backend/blob/d3c52979271f83abaa0cb78477d3734bbaa292ff/backend/tests/db/test_objective_strategy_review_pg.py#L67-L155) starts unmarked, preserves the original on preview, refuses mismatches and a viewer, then reads one marked successor and rejects replay. [Scheduler case](https://github.com/cesarbohjr/gravitre-saas-backend/blob/d3c52979271f83abaa0cb78477d3734bbaa292ff/backend/tests/db/test_objective_strategy_review_pg.py#L21-L56) covers progress and replay separately. Compared the composer, routes, progress reader, two Web components, fixture and workflow byte for byte with that build. |
 | failed / not_run | No new CI or runtime change. The signed test does not establish a legacy GET or scheduled transition on the same row. No managed inventory, migration, restore or rollback test. |
 | remaining_blockers / next_action | Proposed retirement check for Core and Nexus review. Confirm a named owner. For every supported writer, restore and rollback version, show zero reachable current or resumable revisions where the existing predicate is true but the explicit flag is not true. Include paused Goals and older restored snapshots. Demonstrate equivalent signed GET, scheduler, preview, confirmation, mismatch and replay behavior on legacy, marked and ordinary controls with rollback evidence. Require owner disposition before removal. No cutover authorized. |
+
+### Nexus — 2026-12-20 — NEXUS-DG-001: where a qualified native choice exists (finding; no code change)
+
+The independent reviewer withheld M1 on 3c489e45 because no evidence shows learning improving a decision on the native Goal. Nexus checked the registered catalog (`plays_for_metric`, `metric_definition`, `learning_signals`) on development:
+
+| Registered metric | Measurement source / recipe | Native eligible Plays | Learning signal mapped |
+|---|---|---|---|
+| `tickets_rescued` (signed native Goal) | freshservice / `freshservice-ticket-resolution` | **1**: `sla-rescue` | yes |
+| `mttr` (native objective `resolve-faster`) | freshservice / `freshservice-ticket-resolution` | **4**: `resolution-copilot`, `sla-rescue`, `stale-ticket-recovery`, `service-desk-optimization-review` | yes |
+| `sla_compliance` | no source, no recipe | 4 | yes, but not verifiable |
+| `tickets_resolved_within_sla` (used by the supplied rival) | freshservice / same recipe | **0** native | yes |
+
+- **Conclusion:** on the `tickets_rescued` Goal, learning cannot choose better: there is one eligible Play. The settled rule then applies: keep the current strategy, and require member review before replacing it. Any "better choice" proof on that Goal would need a supplied rival or a broadened eligibility rule. Neither is allowed.
+- **The only registered native decision with a real choice** under the same Freshservice source and recipe is an MTTR Goal, with four eligible native Plays and no supplied rival.
+- **What a synthetic proof can and cannot show:** it can prove the mechanism (verified outcomes → a later ranking changes → a held-out ticket). Because its outcomes are planted, it cannot show real decision benefit. Real benefit needs real verified outcomes, which production learning and customer data are currently not allowed to provide.
+- **Founder decisions needed before Nexus builds the next proof** (no runtime or policy change is made here):
+  1. Accept an MTTR native Goal as the qualified decision for NEXUS-DG-001.
+  2. Accept that a preregistered synthetic chronological holdout counts as mechanism evidence, with real benefit recorded NOT RUN.
