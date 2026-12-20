@@ -6961,3 +6961,27 @@ This fixes the defect Nexus recorded at `32b1c3df5` (strict xfail `[replay_tick]
 - **Front recheck of Voice `f91c0e25c` (egress guard): NOT zero here.** In this container, `backend/tests/scripts/test_phase2_provider_error_replay.py` gives 18 passed and 18 errors: the new guard fails at teardown in each test with 7 attempts to the local agent proxy (`127.0.0.1:42075`). Front captured the stack of every attempt: `unified_turn_reasoning_service.py:1286/1295/1302` → `real_token_counter.py:57` `tiktoken.encoding_for_model(model)` → `tiktoken.get_encoding` → encoding file download (tiktoken 0.14.0 in this venv). `encoding_for_model` loads the encoding itself, so stubbing `_get_encoding` does not reach it. A machine with tiktoken's cache already filled makes no attempts, which likely explains Voice's zero. Suggested fix (Voice or Core own it): resolve the name with `tiktoken.encoding_name_for_model(model)`, which loads nothing, so the existing `_get_encoding` path, its cache and the test stub cover every load. The guard itself is right: it caught the remaining attempts.
 
 - **Front recheck of Voice `e9a46df6e`: zero connection attempts here.** `backend/tests/scripts/test_phase2_provider_error_replay.py` gives 18 passed, with Voice's guard asserting zero attempts in every test (was 7 per test on `f91c0e25c`). The new `tiktoken.encoding_for_model` stub uses monkeypatch, so it is undone after each test. Test-only; the `encoding_name_for_model` change on `real_token_counter.py:57` stays a suggestion for Core.
+
+#### Voice lane: residual branch commits brought onto development — 2026-12-20 UTC
+
+**Status: INTEGRATED. Core-lane items await Core review.** A sweep of this lane's local branches against `origin/development` found nine commits from `claude/exciting-tesla-w9v7jy` (2026-12-12/13) whose content was not on development. The inventory listed that branch only as requires-semantic-review. All nine were cherry-picked with `-x` in their original order, with no conflicts, at tree `6e50c477054434de38d4371e04af13a2a9db9750`. The sweep also found `claude/voice-low-usage` `0e099f85d` and `claude/voice-v7-parity-kit` `7302b1c07`. Both are already INTEGRATED in revised form, recorded 2026-12-18, so nothing was re-landed. `dd794e46a` is already on development as `bcddf2657`.
+
+| original | new | lane | content |
+|---|---|---|---|
+| `2f6d5fb49` | `419940a85` | Voice | Diagnosis of paid run 49045129738: aggregates and failure categories only. |
+| `9c45625ad` | `42de66a2f` | Voice | `voice-browser-timing-20261213/`: synthetic browser-tier timing, not the acoustic gate. Synthetic phrases and timings only. |
+| `4e9d8e8aa` | `1c338fc43` | Voice | Spoken-cancel stage diagnosis with a provider-free probe. |
+| `00e7f6bf5` | `e19efa5af` | Core | A canvas re-save of an installed Play declares that Play's runtime inputs (`play_declared_inputs.py`). |
+| `5d11253c5` | `6bc4921f1` | Core | It declares the installed version's inputs, not the current listing's. |
+| `2e183308f` | `045e09793` | Core | Legacy snapshot compatibility test. |
+| `273600c19` | `5e54f2eae` | Core | A reseeded catalog Play keeps the installed snapshot (test). |
+| `64ebcba1d` | `cc65ca574` | Core | An ordinary catalog reseed may not redefine an installed version (`seed_service.py`). |
+| `48e766c4e` | `759ee4f68` | Core | A created workflow gets a contract row its first run can reference (pg test). |
+
+- **Privacy:** no secrets, UUIDs, conversation ids, recordings or provider payloads were found in the added docs.
+- **Local, DIAGNOSTIC, no egress:**
+  - changed and related tests: 42 passed, and the 3 pg tests skipped without binaries;
+  - `tests/workflows`, `tests/marketplace`, `tests/routers`: 2042 passed, 20 subtests;
+  - pg (PG 16 and disposable PostgREST on loopback): 2 passed, 1 strict xfail. The xfail, `test_enrichment_path_runs_on_the_real_snapshot_schema`, records a known gap: enrichment inserts a pending snapshot with `published_at` NULL, but the column is NOT NULL. It is carried as-is and not fixed here.
+- **Lint:** ruff shows no new findings on the changed app files (play_declared_inputs 0; seed_service 4→4; routers/workflows 56→56, all pre-existing).
+- **Next:** Core review of the six Core-lane commits. No migration, production, provider or paid action. Not REVIEWED or CERTIFIED.
