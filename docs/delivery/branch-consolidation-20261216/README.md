@@ -7116,3 +7116,34 @@ This was the only open code-health row with Core as owner. Core's closeout row n
 **Changed paths.** `backend/tests/db/test_catalog_seed_version_guard_pg.py`, `backend/tests/db/test_workflow_create_contract_mirror_pg.py`, `.github/workflows/m1-backend-sharded-health.yml`. No runtime, schema, role or production change in either correction.
 
 **Core and founder decision needed on the existing enrichment defect.** The real schema disallows the pending NULL that the approved enrichment writer and interrupted-publication controls require. Retain the strict xfail and zero-skip gate until the defect is fixed. Do not mark the candidate published before the listing update. Recommend one atomic snapshot-and-listing transaction with the existing publisher and version checks, retaining retry and refusal tests. A nullable column alone would also require addressing visibility of pending rows under `marketplace_asset_versions_select`. No managed action or permission change. M1 OPEN.
+
+#### Core — event intelligence loop fix (Nexus capability-audit finding, 2026-12-20)
+
+Nexus found this production defect during the capability audit and reproduced it.
+
+**Cause.** `tool_service` schedules `handle_connector_event` after every matched connector write. Each handler in `EventIntelligenceService.EVENT_HANDLERS` ends in `_record_advisor_signal`, which calls `BusinessSignalsEngine.record_connector_signal`. That method only called `handle_connector_event` again with the same `(connector, event_type)`, which scheduled the same handler.
+- One HubSpot deal-stage, Stripe subscription, Zendesk ticket, Salesforce opportunity, GitHub issue or Jira issue write therefore rescheduled itself forever.
+- Deal-stage and ticket events re-ran `detect_suggestions_for_org`, a database read, on every pass.
+- No setting gates this path, and no signal was ever saved.
+
+**Fix (`b23bd8c12`).** `record_connector_signal` logs the signal once and returns. Nothing else calls it and nothing was persisted before, so the loop is the only behaviour removed. No persistence is added.
+
+**Tests.**
+- New `tests/services/test_event_intelligence_single_dispatch.py` wires the real engine to the real service. For each of the six event types it asserts:
+  - exactly one handler run;
+  - no task left pending after 50 loop turns;
+  - exactly one suggestion scan for deal-stage and ticket events.
+- All 6 fail on the parent and pass with the fix.
+- Every non-database test file that references event intelligence, business signals or `tool_service` (135 files): 3330 passed.
+- Ruff: no new findings.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `b23bd8c12` / `8f9faa865`; this entry is the next commit |
+| track / milestone | Core / M1 (code health, capability audit) |
+| requirement_ids | event intelligence single dispatch (Nexus audit finding) |
+| changed_paths | backend/app/services/business_signals_engine.py, backend/tests/services/test_event_intelligence_single_dispatch.py, this ledger |
+| passed / failed / not_run | 6 new tests; 3330 related tests / none / hosted CI |
+| status_by_requirement | IMPLEMENTED, TESTED, INTEGRATED, awaiting Nexus review with a knockout; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review |
+| next_action / owner | Nexus: review `b23bd8c12` |
