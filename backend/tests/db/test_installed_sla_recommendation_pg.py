@@ -106,6 +106,23 @@ class ReviewProbe:
         assert rows == ([(target.step_row_id, self.decision, self.call, self.expected, self.grant)]
                         if self.observed else [])
 
+    @staticmethod
+    def written(db, run):
+        # Do not infer verification from dispatch. Check both durable fences
+        # before the interrupted worker's recovery picks this run up.
+        writes = db.execute("""SELECT status, dispatch_committed_at IS NOT NULL,
+            dispatch_claim_generation=claim_generation, original_args ? '_approved_measurement_source',
+            ARRAY(SELECT jsonb_object_keys(original_args) ORDER BY 1)
+            FROM write_invoke_idempotency WHERE org_id=%s AND authority_run_id=%s AND invoke_action=%s""",
+                            (ORG, run, WRITE)).fetchall()
+        step, = db.execute("""SELECT status, error_code, output_snapshot#>>'{verification,detail}',
+            output_snapshot#>>'{verification,method}',output_snapshot#>>'{verification,read_action}',
+            output_snapshot#>>'{verification,verified}' FROM workflow_steps
+            WHERE org_id=%s AND run_id=%s AND step_id='sla-approved-status-update'""", (ORG, run)).fetchall()
+        if len(writes) != 1 or writes[0][:4] != ("completed", True, True, True) or step[3:] != (
+                "sdk_field_assert", installed.READ, "true"):
+            pytest.fail(f"Sealed SDK verification: step={step}, receipt state and argument names={writes}")
+
     def measured(self, client, action, verified, receipt, http, headers, settings):
         assert (OBSERVED, self.expected) in self.executed
         if not self.observed:

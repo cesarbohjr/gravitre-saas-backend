@@ -1308,6 +1308,8 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
         else:
             result = http.post(resume, json={"decision": "approved"}, headers=auth(REVIEWER))
             assert result.status_code == 200 and result.json()["status"] == "completed", result.text
+        if review_probe:
+            review_probe.written(db, run_id)
         assert calls == [READ, ACTIVITY, WRITE, READ], calls
         assert receipts() == [("completed", CONNECTOR, WRITE, True)]
         approved, = parameters_now()[APPROVAL_SCOPE_KEY][GATE_SEALS_KEY]
