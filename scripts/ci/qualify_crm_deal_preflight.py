@@ -14,7 +14,7 @@ from app.services import business_metrics_service
 from tests.db import test_installed_sla_rescue_pg as fx
 from tests.db.test_installed_sla_recommendation_pg import ReviewProbe
 
-ORG, ENV, CID = fx.ORG, fx.ENVIRONMENT, fx.CONNECTOR
+ORG, ENV, CID = fx.ORG, "staging", fx.CONNECTOR
 ACCOUNT, DEAL = "23501", "9001000"
 CHANGE = {"hs_next_step": "Schedule a follow-up"}
 PLAYS = {"pipeline-progression": "growth-pipeline", "stalled-deal-recovery": "sales-pipeline"}
@@ -71,7 +71,8 @@ def transport(patch, db):
     def credentials(client, connector_id, settings, *, org_id):
         if (str(org_id), str(connector_id)) != (ORG, CID):
             return None
-        return {"access_token": "synthetic-only", "hub_id": ACCOUNT, "expires_at": int(time.time()) + 3600,
+        return {"access_token": "synthetic-only", "hub_id": ACCOUNT, "hub_domain": None,
+                "user_id": None, "app_id": None, "expires_at": int(time.time()) + 3600,
                 "scopes": ["crm.objects.deals.read", "crm.objects.deals.write"]}
 
     for module in (hubspot_oauth, connector_availability_service):
@@ -256,8 +257,11 @@ def verify(fresh, client, settings, reads, run, key):
     final = "closedwon" if won else "closedlost"
     fresh.execute("UPDATE fixture_deal SET stage=%s", (final,))
     fresh.execute("UPDATE connectors SET config=jsonb_set(config,'{hub_id}',to_jsonb('23502'::text)) WHERE id=%s", (CID,))
-    tick(48)
-    assert not results()
+    mismatch = tick(48)
+    assert mismatch["scanned"] == 1 and not mismatch["errors"] and not results(), mismatch
+    assert any(gap["kind"] == "evidence_gap" and gap["outcomeId"] == action_id
+               and gap["message"].endswith("approved measurement source unavailable")
+               for gap in mismatch["exceptions"]), mismatch
     fresh.execute("UPDATE connectors SET config=jsonb_set(config,'{hub_id}',to_jsonb(%s::text)) WHERE id=%s", (ACCOUNT, CID))
     reads.clear()
     summary = tick(72)
@@ -265,6 +269,8 @@ def verify(fresh, client, settings, reads, run, key):
     (event, metadata), = results()
     assert metadata["verification_state"] == ("VERIFIED SUCCESS" if won else "VERIFIED FAILURE")
     assert metadata["counted_in_total"] is won
+    assert metadata["measurement_source"] == source and metadata["recipe_key"] == "crm-deal-progress"
+    assert metadata["governed_receipt"]["receiptId"] == identity and metadata["play_key"] == key
     tick(96)
     assert results() == [(event, metadata)] and receipt() == [(identity, source)]
     assert fresh.execute("SELECT count(*) FROM write_invoke_idempotency").fetchone() == (1,)
