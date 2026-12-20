@@ -4753,3 +4753,45 @@ This review covers Core's next durability check from the AUTO-3c entry above. Ce
 | failed / remaining_blockers | Core's separate default-off probe found one usage and zero required overage rows. In `backend/app/billing/service.py`, a duplicate usage insert returns before overage repair. The hosted SLA fixture uses no positive allowance and cannot clear that finding. A changed plan can also hold an interrupted request for reconciliation. |
 | not_run / status_by_requirement | AUTO-3c and Gate 3 PARTIAL. Signed synthetic identities and disposable SQL adapter only. External SIEM delivery, production PostgREST, live providers, arbitrary mixed-fleet rollout and independent M1 acceptance remain open. |
 | next_action / owner | Owner decision on Core's billing finding. Integration recommends holding allowance-bearing ticket creation when atomic metering is unavailable, subject to owner approval of that availability tradeoff. Core should first reproduce the split commit on a positive allowance, then verify safe hold, atomic rollback and one keyed overage after retry. Do not infer historical charges or change managed flags. |
+#### Voice: run 50554850245, option A condition check (2026-12-20, Claude Voice)
+
+[Run 50554850245](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50554850245) on `ee75700d6`, with the onset hold on. It is one founder-approved paid run. The head includes the per-case code logging from `adaed4e8b` (Core REVIEWED). The purpose was to read the `apollo_list_write` code values before deciding on option A.
+
+**Paired runtime readiness: PASS, fourth consecutive run.** Count only the timed live block; the same-second block before it is a unit fixture.
+- Voice: 30 of 30 trials clean, live repetitions 1–3 PASS.
+- Work cancel from the reference: 1.0–4.8 ms (12 cancel trials). Receiver cutoff: 0.0–281.8 ms. Limit 500 ms for both.
+- `provider_receipt_to_confirmation_ms` null in every trial: still not exercised.
+- Native assignment: 12 of 12 PASS (approve and cancel, both engines, three repetitions).
+
+**Standing batteries** (code lines after the fixture block in [`standing.summary.txt`](voice-lane-20261218/live-run-50554850245/standing.summary.txt)):
+
+| Battery | 50518464225 | 50554850245 |
+|---|---|---|
+| phase2 | FAIL, 2/21 | FAIL, the same 2/21 (`imperfect_aprove_pending`, `imperfect_voice_filler_aprove`, Integration under ruling 3); also timed out at 1,200 s after all 21 cases reported |
+| persona | FAIL, no rows | FAIL: 18 of 30 turns passed. All 12 shortcut turns passed. Unified turns 5–10 passed; turns 15–20 and 25–30 failed with `missing_unified_turn_audit` (unified 6 of 18) |
+| pending | PASS | PASS |
+| mapper | PASS | PASS |
+| ttft | FAIL, 1/9 | FAIL, 1/9 (functional 4 of 5) |
+| breakdown | PASS | PASS |
+| injection | PASS | PASS |
+
+**`apollo_list_write`: option A's condition did not hold. The test is NOT changed.**
+- `apollo_list_write`: `outcome_kind` `conversational_reply`, `fallthrough_reason` `defer_classical_tool_sse`, no `pending_status`, `live_served` false, HTTP 200, `functional_ok` false.
+- `mixed_hey_apollo`, same org and run, also with no connector row: `outcome_kind` `connector_tool_proposal`, `pending_status` `awaiting_confirm`, `live_served` true.
+- The missing Apollo connector is therefore not the cause: Apollo proposals stage in this org without one. Neither case produced a connect-first or blocked outcome. The agreed rule was: no connector outcome means a routing defect, not a test change.
+- Where it diverges (`unified_turn_reasoning_service.py`, the `would_defer` branch): a `connector_tool_proposal` outcome defers with `defer_connector_tool_proposal`; any other outcome defers with `defer_classical_tool_sse`. The plain request was classified `conversational_reply` and went down the classical deferral, which staged nothing. The harness case and its expectation (`expect_awaiting_confirm`) stay as written. Core's recorded conflict between this expectation and the no-connector battery is resolved on this evidence: staging works without a connector, so the expectation and the battery are compatible.
+
+**Persona:** the new rows show the failure is a missing unified-turn audit on the third and fifth unified blocks, not a wrong path or an empty reply. Owner to establish whether the audit is not emitted or not found by the harness.
+
+Timing and code evidence only, no ids: [`spoken_cancel.summary.jsonl`](voice-lane-20261218/live-run-50554850245/spoken_cancel.summary.jsonl), [`native.summary.jsonl`](voice-lane-20261218/live-run-50554850245/native.summary.jsonl).
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | run head `ee75700d6`; this entry and its evidence are the next commit |
+| track / milestone | Voice / M1 |
+| requirement_ids | Voice gates 2 and 3; standing batteries phase2, persona, ttft |
+| changed_paths | `voice-lane-20261218/live-run-50554850245/` (3 files), this ledger |
+| passed / failed / not_run | paired, native, pending, mapper, breakdown, injection PASS / phase2, persona, ttft FAIL / provider receipt timing not exercised |
+| status_by_requirement | Paired readiness TESTED (4 consecutive live runs); standing PARTIAL; M1 Voice NOT CERTIFIED |
+| remaining_blockers | ttft `apollo_list_write` routing (unified-turn outcome classification, Core); persona unified audit (owner to triage); phase2 2 cases (Integration, ruling 3); physical latency, blind ratings, parity and the large-model-call target unchanged |
+| next_action / owner | Core: triage why the plain Apollo list request is classified `conversational_reply` rather than `connector_tool_proposal`. No further paid run is approved. |
