@@ -126,6 +126,8 @@ on:
       - 'backend/tests/services/test_no_employee_sentiment.py'
       - 'backend/tests/test_learning_to_rank.py'
       - 'scripts/ci/m1-nexus-provenance.py'
+      - 'scripts/ci/qualify_nexus_upgrade_consent.py'
+      - 'backend/tests/db/test_workflow_forecasts_signed_pg.py'
 permissions:
   contents: read
 concurrency:
@@ -217,6 +219,39 @@ jobs:
                          if p.get("name") in {"present_http_us", "ablated_http_us", "timeout_http_us"}}
               print("PASS", case.get("name"), timings)
           PY
+      - name: Verify signed F4 upgrade consent on isolated PostgreSQL and PostgREST
+        if: ${{ !cancelled() }}
+        working-directory: candidate/backend
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -x /usr/lib/postgresql/16/bin/initdb
+          # Reuse the CH-67 binary pin. No external network in the test process.
+          curl -fsSL --retry 3 https://github.com/PostgREST/postgrest/releases/download/v16.6/postgrest-v16.6-linux-static-x86-64.tar.xz -o "$RUNNER_TEMP/postgrest.tar.xz"
+          (cd "$RUNNER_TEMP" && echo '335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1  postgrest.tar.xz' | sha256sum --check && tar -xJf postgrest.tar.xz postgrest)
+          test "$("$RUNNER_TEMP/postgrest" --version)" = 'PostgREST 16.6'
+          printf "%s\n" "$GITHUB_SHA" "$M1_SUCCESSOR_TREE" > "$RUNNER_TEMP/nexus-upgrade-pin.txt"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$2/nexus-audit/bin:/usr/bin:/bin" APP_ENV=test PYTHONPATH=. \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin GRAVITRE_POSTGREST_BIN="$2/postgrest" \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon SUPABASE_SERVICE_ROLE_KEY=fixture-service \
+              SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$2/nexus-audit/bin/python" -m pytest -q -rs --tb=short --show-capture=no \
+              ../scripts/ci/qualify_nexus_upgrade_consent.py --junitxml="$2/nexus-upgrade.xml"
+          ' -- "$USER" "$RUNNER_TEMP"
+          python -I - "$RUNNER_TEMP/nexus-upgrade.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases = list(ElementTree.parse(sys.argv[1]).iter("testcase"))
+          expected = {"test_upgrade_cannot_opt_in_at_threshold_or_on_replay",
+                      "test_upgrade_respects_existing_flags_and_refuses_malformed_profile",
+                      "test_training_permission_is_separate_from_adaptation"}
+          assert len(cases) == len(expected) and {c.get("name") for c in cases} == expected
+          assert not any(c.find(tag) is not None for c in cases for tag in ("error", "failure", "skipped"))
+          print("F4 passed with zero skips", sorted(expected))
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -224,5 +259,7 @@ jobs:
           path: |
             ${{ runner.temp }}/nexus-provenance.json
             ${{ runner.temp }}/nexus-attribution.xml
+            ${{ runner.temp }}/nexus-upgrade.xml
+            ${{ runner.temp }}/nexus-upgrade-pin.txt
           if-no-files-found: ignore
           retention-days: 7
