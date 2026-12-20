@@ -43,6 +43,7 @@ from app.outcome_packs.registry import get_pack
 from app.routers import goals, plays, workflows
 from app.routers.webhooks import workflow_triggers as hooks
 from app.schedulers import domain_event_relay_scheduler as relay
+from app.services import domain_events
 from app.services import execution_outcome as terminal
 from app.services import objective_ticket_trigger as admission
 from app.services import outcome_receipt_recovery as recovery
@@ -1081,8 +1082,13 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                 assert set(pending_event[0]) == {"event", "actor", "claim_digest", "config_digest", "play_run_id"}
                 assert key not in json.dumps(pending_event)
                 assert send(key, ticket_id="43").status_code == 409
+                # The real relay registers process-wide handlers on startup.
+                # Stopping its task clears the heartbeat, not those subscriptions.
+                before = {k: list(v) for k, v in domain_events._handlers.items()}
                 with monkeypatch.context() as patch:
+                    patch.setattr(domain_events, "_handlers", {k: list(v) for k, v in before.items()})
                     asyncio.run(recover_admission(patch, pg, settings, lambda: send(key), restart))
+                assert domain_events._handlers == before
                 assert db.execute("SELECT id::text FROM play_runs").fetchall() == [(pending_event[0]["play_run_id"],)]
             elif not restart:
                 response = send(key)

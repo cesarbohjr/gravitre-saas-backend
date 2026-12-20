@@ -99,16 +99,19 @@ jobs:
           assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
           print("CH-70: 15 signed Goal draft and recovery journeys passed with zero skips")
           PY
-          python -m pytest -q -rs --tb=short tests/db/test_sla_rescue_metering_postgrest_pg.py --junitxml=qualification-evidence/auto3c.xml
+          python -m pytest -q -rs --tb=short tests/db/test_sla_rescue_metering_postgrest_pg.py \
+            tests/services/test_lifecycle_runtime.py::test_configuration_alone_is_not_enough \
+            --junitxml=qualification-evidence/auto3c.xml
           python - <<'PY'
           from xml.etree import ElementTree
           cases = list(ElementTree.parse("qualification-evidence/auto3c.xml").iter("testcase"))
           expected = {f"test_registered_metering[{writer}-{stage}]"
                       for writer in ("atomic", "wrapper")
                       for stage in ("allowance_hold", "overage_rollback", "overage_ack")}
-          assert len(cases) == 6 and {case.get("name") for case in cases} == expected
+          assert len(cases) == 7 and {case.get("name") for case in cases[:6]} == expected
+          assert cases[-1].get("name") == "test_configuration_alone_is_not_enough"
           assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
-          print("AUTO-3c application-role PostgREST passed with zero skips", sorted(expected))
+          print("AUTO-3c application-role PostgREST and subsequent cold lifecycle check passed with zero skips", sorted(expected))
           PY
           ISOLATED
       - uses: actions/upload-artifact@v4
