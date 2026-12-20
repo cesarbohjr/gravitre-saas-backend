@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import psycopg
 
+from psycopg.types.json import Jsonb
 from qualify_goal_reservations import SqlRuns, inventory, plan_decision_id, scope
 from msp_local_config import local_database_url
 
@@ -23,9 +24,20 @@ def prove(dsn, packet):
     captured = packet["inserts"]
     base = scope.ObjectivePlayClaim(**captured[0]["claim"])
 
+    class TrustedStart(tuple):
+        """Private harness capability passed separately from the insert payload."""
+
     @contextmanager
-    def writer():
+    def writer(item=None):
         with psycopg.connect(dsn) as db:
+            if isinstance(item, TrustedStart):
+                # Simulate private server context before switching to the same
+                # role used by unmodified direct writers. No grants are added.
+                claim, row = item
+                marker = row["metadata"]["objective_execution"]
+                db.execute("""INSERT INTO intent_fixture.trusted VALUES
+                    (pg_current_xact_id(),%s,%s,%s,%s)""",
+                    (claim.run_id, claim.actor_id, Jsonb(marker), item.authorized_mode))
             db.execute("SET LOCAL ROLE service_role")
             db.execute("SET LOCAL lock_timeout='12s'")
             db.execute("SET LOCAL statement_timeout='15s'")
@@ -46,10 +58,28 @@ def prove(dsn, packet):
             pairs.append((claim, row))
         return pairs
 
+    def publish_scope(goal, revision=base.revision):
+        # Model a signed, pinned plan projection for the storage-only experiment.
+        # This is not a second Goal store or an authorization source for production.
+        proposals = vector(goal, revision=revision)
+        steps = [{"index": c.index, "play": r["play_key"], "install": r["installation_id"],
+                  "version": r["play_version"], "operating_mode": r["operating_mode"],
+                  "trigger": r["trigger_type"], "decision": r["metadata"]["decision_id"]}
+                 for c, r in proposals]
+        with psycopg.connect(dsn) as owner:
+            owner.execute("""INSERT INTO intent_fixture.current_plan VALUES
+                (%s,%s,%s,%s,%s,ARRAY[%s::uuid,%s::uuid],%s)
+                ON CONFLICT (org,workspace,goal) DO UPDATE SET revision=excluded.revision,
+                    request_digest=excluded.request_digest,steps=excluded.steps""",
+                (base.org_id, base.environment_id, goal, revision, proposals[0][0].request_digest,
+                 base.actor_id, packet["second_actor"], Jsonb(steps)))
+
     def marked(item, mode):
         claim, row = deepcopy(item)
         row["metadata"]["objective_execution"]["mode"] = mode
-        return claim, row
+        command = TrustedStart((claim, row))
+        command.authorized_mode = mode
+        return command
 
     def reserve(db, item):
         claim, row = item
@@ -81,7 +111,7 @@ def prove(dsn, packet):
         return "reserved"
 
     def submit(item):
-        with writer() as db:
+        with writer(item) as db:
             return attempt(db, item)
 
     def check(goal, mode, expected, revision=base.revision):
@@ -112,14 +142,24 @@ def prove(dsn, packet):
     assert submit(old[0]) == "reserved"
     with psycopg.connect(dsn) as setup:
         setup.execute(Path(__file__).with_name("goal_intent_prototype.sql").read_text())
+        assert not setup.execute("SELECT has_schema_privilege('service_role','intent_fixture','USAGE')").fetchone()[0]
+    publish_scope(old_goal)
     assert submit(marked(old[1], "single")) == "conflict"
-    assert submit(old[1]) == "reserved"
-    check(old_goal, "bulk", old)
-    print("pre-install bulk protected, legacy second step retained")
+    assert submit(old[1]) == "conflict"
+    check(old_goal, None, [old[0]])
+    print("pre-install unlinked bulk held, legacy and single siblings refused")
+
+    def effects():
+        with psycopg.connect(dsn) as reader:
+            return reader.execute("""SELECT (SELECT count(*) FROM public.workflow_runs),
+                (SELECT count(*) FROM public.domain_event_outbox),
+                (SELECT count(*) FROM public.write_invoke_idempotency)""").fetchone()
+
+    baseline = effects()
 
     def overlap(first, second, *, rollback=False):
         # Observe an actual PostgreSQL lock wait before releasing the winner.
-        with ThreadPoolExecutor(max_workers=1) as pool, writer() as left, writer() as right:
+        with ThreadPoolExecutor(max_workers=1) as pool, writer(first) as left, writer(second) as right:
             reserve(left, first)
             pid = right.info.backend_pid
             pending = pool.submit(attempt, right, second)
@@ -127,6 +167,7 @@ def prove(dsn, packet):
             while not left.execute("SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", (pid,)).fetchone()[0]:
                 assert not pending.done() and time.monotonic() < until, "contender did not wait for election"
                 time.sleep(.01)
+            assert effects() == baseline
             if rollback:
                 left.rollback()
             else:
@@ -140,6 +181,7 @@ def prove(dsn, packet):
             for same_actor in (True, False):
                 for same_key in (True, False):
                     goal = base.objective_id if n == 0 else str(uuid4())
+                    publish_scope(goal)
                     bulk = vector(goal)
                     if not n:
                         assert [row for _, row in bulk] == [item["row"] for item in captured]
@@ -163,6 +205,7 @@ def prove(dsn, packet):
 
     for single_first in (True, False):
         goal = str(uuid4())
+        publish_scope(goal)
         bulk = vector(goal)
         one = marked(bulk[1], "single")
         if single_first:
@@ -175,12 +218,29 @@ def prove(dsn, packet):
     print("both rollback orders released election to waiting contender")
 
     goal = str(uuid4())
+    publish_scope(goal)
     bulk = vector(goal)
     one = marked(bulk[1], "single")
+    with writer() as legacy:
+        assert attempt(legacy, one) == "conflict"  # caller-supplied marker lacks private context
+    spoof = marked(bulk[1], "bulk")
+    spoof[1]["metadata"]["objective_execution"]["mode"] = "single"
+    assert submit(spoof) == "conflict"
+    check(goal, None, [])
+    # Drop a connection with an uncommitted election and Play reservation.
+    with writer(one) as abandoned:
+        reserve(abandoned, one)
+        assert effects() == baseline
+        abandoned.close()
+    check(goal, None, [])
+    print("untrusted marker refused, disconnect before commit released claim")
     assert submit(one) == "reserved"  # lose acknowledgement before workflow link
     assert submit(one) == "replay"
     assert submit(marked(bulk[0], "single")) == "conflict"
+    # Simulate reverting to old direct inserts after the upgraded writer
+    # disappeared. Keep database enforcement and the unlinked reservation.
     assert submit(bulk[0]) == "conflict"
+    assert submit(vector(goal, actor=packet["second_actor"], key="legacy")[0]) == "conflict"
     for field, value in (("play_version", "different"), ("installation_id", bulk[0][1]["installation_id"])):
         changed = deepcopy(one)
         changed[1][field] = value
@@ -198,11 +258,14 @@ def prove(dsn, packet):
         else:
             raise AssertionError("legacy replay alias")
     check(goal, "single", [one])
-    print("disconnect before link retained exact reservation, rejected changed scope, key, digest and legacy alias")
+    print("disconnect before link retained exact reservation, rejected old writers, changed scope, key, digest and legacy alias")
 
     # New revision is an isolated storage scope. Its product authorization
     # and approval are separate prerequisites not conferred by this test.
     rev = str(uuid4())
+    publish_scope(goal, revision=rev)
+    assert submit(bulk[0]) == "conflict"
+    assert submit(one) == "conflict"
     try:
         submit(marked(vector(goal, revision=rev)[1], "single"))
     except psycopg.errors.UniqueViolation as exc:
@@ -218,19 +281,16 @@ def prove(dsn, packet):
 
     # A failed Play insert must not commit an orphaned intent.
     goal = str(uuid4())
+    publish_scope(goal)
     bulk = vector(goal)
     invalid = marked(bulk[1], "single")
     invalid[1]["installation_id"] = str(uuid4())
-    try:
-        submit(invalid)
-    except psycopg.errors.ForeignKeyViolation:
-        pass
-    else:
-        raise AssertionError("missing installation accepted")
+    assert submit(invalid) == "conflict"
     check(goal, None, [])
     assert submit(bulk[0]) == submit(bulk[1]) == "reserved"
     check(goal, "bulk", bulk)
-    print("failed insert rolled back intent, later bulk admitted")
+    assert effects() == baseline
+    print("altered installation refused, later bulk admitted, no workflow, outbox or receipt delta")
     print("storage prototype only: no endpoint, release, approval or outcome claim")
 
 
