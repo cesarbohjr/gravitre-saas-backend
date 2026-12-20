@@ -5223,3 +5223,27 @@ Base `development` `29d855a79`. Core reviewed `dbeda1ccc` with no defect (ledger
 - Knockouts, each with a temporary file that was then deleted: `from . import rads_service` in `app/services` fails the dormant check for `rads`; a computed `importlib.import_module(name)` fails the reviewed-list test.
 - (b) Nexus's register row is renumbered CH-80. The existing CH-79 (`test_audit_trail`, FIXED) is unchanged. CH-80 is marked FIXED by `7d05dbc4d`, and the manifest rationales and checklist now cite CH-80.
 - Suites (manifest, provenance inputs, architecture layer, status service): 55 passed. Gate 4: NOT MET. M1: NOT CERTIFIED.
+
+#### Core: Nexus low note on `3d78040c4` closed with a router-level test (2026-12-20, Core)
+- `tests/routers/test_assistant.py::test_immediate_resend_hits_response_cache_through_router_history` (`4333f6a58`, test only).
+- How it works:
+  - A first turn through `/api/assistant/chat` caches the reply.
+  - The resend replays that reply as UIMessage `parts`, the shape the web client sends, padded with surrounding whitespace.
+  - The history the router passes on as `conversation_history` then makes the gateway serve `response_cache` with the stripped reply.
+- Knockout: removing the history-side `strip()` in `_propose_response_cache` makes it fail.
+- `test_assistant.py` plus `test_intent_gateway.py`: 35 passed. Ruff on the test file: 11 before and after.
+- Scope:
+  - The agent layer is mocked, so streamed text equals `full_content`.
+  - If a live composer ever streams text that differs from `full_content`, the cache simply misses. That fails closed.
+  - Not confirmed live.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `4333f6a58` / `bd943ef57`; this entry is the next commit |
+| track / milestone | Core / M1 |
+| requirement_ids | unified-turn audit coverage (response cache) |
+| changed_paths | `backend/tests/routers/test_assistant.py`, this ledger |
+| passed / failed / not_run | 35 / none / live persona rerun (paid, needs founder approval) |
+| status_by_requirement | `3d78040c4` REVIEWED; note closed; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review of `7d05dbc4d` (CH-79) |
+| next_action / owner | Nexus: `7d05dbc4d` |
