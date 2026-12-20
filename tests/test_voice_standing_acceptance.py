@@ -371,6 +371,10 @@ class MapperProbeTests(unittest.TestCase):
                                  'outcome_kind': 'connector_tool_proposal', 'first_token_ms': 2140})
         self.assertEqual(second, {'battery': 'mapper', 'probe': 2, 'http': 200})
 
+    def test_a_malformed_probe_does_not_hide_later_ones(self):
+        rows = standing.probe_summaries({'probes': ['bad', {'http': 200}]}, 'mapper')
+        self.assertEqual(rows, [{'battery': 'mapper', 'probe': 2, 'http': 200}])
+
     def test_only_the_mapper_battery_prints_probe_rows(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

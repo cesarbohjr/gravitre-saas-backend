@@ -191,8 +191,10 @@ def probe_summaries(data, battery):
     probes = data.get('probes') if isinstance(data, dict) else None
     rows = []
     for index, probe in enumerate(probes if isinstance(probes, list) else [], start=1):
-        if index > MAX_PROBE_LINES or not isinstance(probe, dict):
+        if index > MAX_PROBE_LINES:
             break
+        if not isinstance(probe, dict):
+            continue  # keep later probes at their true positions
         row = {'battery': battery, 'probe': index}
         if type(probe.get('http')) is int:
             row['http'] = probe['http']
