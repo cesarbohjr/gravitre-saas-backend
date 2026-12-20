@@ -68,12 +68,18 @@ jobs:
             SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
             SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
             "$d/probe/bin/python" -m pytest -q -rs -o junit_family=legacy --tb=short --show-capture=no \
-            -p no:cacheprovider --junitxml="$d/proof/join.xml" ../scripts/ci/qualify_ticket_legacy_fence.py) || rc=$?
+            -p tests.offline_network_guard -p no:cacheprovider --junitxml="$d/proof/join.xml" ../scripts/ci/qualify_ticket_legacy_fence.py) || rc=$?
+          # Keep libpq on the single allowed local DB port. The existing offline
+          # plugin also stops HTTP and resolver fallbacks before network I/O.
+          denied=0
           for fw in iptables ip6tables; do
-            test "$(sudo "$fw" -nvxL GOALFIXTURE | awk '$3=="REJECT"{print $1}')" = 0
+            packets=$(sudo "$fw" -nvxL GOALFIXTURE | awk '$3=="REJECT"{n++; packets+=$1} END {if(n!=1)exit 2; print packets+0}')
+            echo "fence: $fw denied packets=$packets"
+            denied=$((denied + packets))
           done
           (( rc == 0 )) || exit "$rc"
           sudo cat "$d/proof/join.xml" > reservation-evidence/join.xml
+          test "$denied" = 0
           python - <<'PY'
           import xml.etree.ElementTree as ET
           cases = list(ET.parse("reservation-evidence/join.xml").iter("testcase"))
