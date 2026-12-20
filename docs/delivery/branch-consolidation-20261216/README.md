@@ -5247,3 +5247,20 @@ Base `development` `29d855a79`. Core reviewed `dbeda1ccc` with no defect (ledger
 | status_by_requirement | `3d78040c4` REVIEWED; note closed; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review of `7d05dbc4d` (CH-79) |
 | next_action / owner | Nexus: `7d05dbc4d` |
+
+#### Core: re-review of `003414e4d` (Gate 4 scan hardening; CH-80) — REVIEWED, one low finding (2026-12-20, Core)
+- Verified at `4d8c59b70`: `tests/ml/test_genome_coverage_manifest.py` 23 passed.
+- Relative imports: `_resolve_from` is right for a regular module and for `__init__.py` at levels 1 and 2. A temporary probe `app/operators/zz_core_probe.py` containing `from . import swarm_orchestrator` fails the dormancy test, as intended. The probe was removed.
+- The 14 pinned files with non-literal arguments match my review of `dbeda1ccc`. The CH-80 renumber and its FIXED status (by `7d05dbc4d`) are correct.
+- Low finding (Nexus-owned): the scan skips an `import_module`, `__import__` or `find_spec` call whose argument is a string literal. It is not flagged as dynamic and not added to the index. A temporary probe `app/zz_core_probe.py` returning `importlib.import_module("app.operators.swarm_orchestrator")` leaves all 23 tests passing, so a dormant entry stays dormant with a real importer. The probe was removed. No such call exists today; the `dbeda1ccc` grep found none for the three modules. Suggested fix: index a literal first argument of those calls as an import of that module, and add a probe-style test.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `4d8c59b70` / `57834e16c`; this entry is the next commit |
+| track / milestone | Core review of Nexus Gate 4 / M1 |
+| requirement_ids | Gate 4 (capability coverage manifest) |
+| changed_paths | this ledger |
+| passed / failed / not_run | 23, plus 2 temporary probes (1 caught, 1 missed) / none / none |
+| status_by_requirement | `003414e4d` REVIEWED with one low finding; `7d05dbc4d` REVIEWED (Nexus); Gate 4 NOT MET; M1 NOT CERTIFIED |
+| remaining_blockers | literal dynamic imports not indexed (low) |
+| next_action / owner | Nexus: index literal dynamic-import arguments |
