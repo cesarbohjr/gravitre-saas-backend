@@ -5357,3 +5357,24 @@ Reviewed on `development` `c3b9a9136`. Backend test environment local, no egress
 | status_by_requirement | `0d3e41ea1` REVIEWED, no defect; `3d78040c4` REVIEWED, one finding; Gate 4 NOT MET; M1 NOT CERTIFIED |
 | remaining_blockers | Core: answered-message check in `_propose_response_cache`; founder: budget split and persona rerun approval; Nexus/Core: Gate 4 dispositions and NEXUS-LEARN-001 |
 | next_action / owner | Core: cache fix + no-hit test; then the founder decides the rerun |
+
+#### Core: Front's finding on `3d78040c4` fixed (same-text intervening reply) — IMPLEMENTED, TESTED; review requested (2026-12-20, Core)
+- Finding (Front, `fac233c9b`) accepted. Matching only the last assistant text let a repeat replay when a later turn produced the same reply.
+- Fix (`1f5d77b01`, `intent_gateway._is_immediate_resend`): a hit now needs the history to end with this same user message, normalized as in the cache key (`strip().lower()`), followed by the cached reply (compared after `strip()`). Everything else misses, as before.
+- Tests:
+  - `test_response_cache_misses_when_a_later_turn_had_the_same_reply` is Front's probe. It fails on the parent and passes now.
+  - `4333f6a58`'s router test (user q, assistant R, user q) still hits.
+  - Gateway and router files: 36 passed. The 23 gateway-related files: 451 passed.
+  - Ruff on both files: 10 before and after.
+- Landed before any paid persona rerun, as Front recommended, so one rerun covers the final code.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `1f5d77b01` / `3acccf287`; this entry is the next commit |
+| track / milestone | Core / M1 |
+| requirement_ids | unified-turn audit coverage (response cache) |
+| changed_paths | `backend/app/services/intent_gateway.py`, `backend/tests/test_intent_gateway.py`, this ledger |
+| passed / failed / not_run | 36 and 451 / none / paid persona rerun (founder approval) |
+| status_by_requirement | IMPLEMENTED, TESTED; awaiting review (Nexus or the independent reviewer); M1 NOT CERTIFIED |
+| remaining_blockers | review of `1f5d77b01` |
+| next_action / owner | Nexus or the independent reviewer: review `1f5d77b01`. Founder: persona rerun approval. |
