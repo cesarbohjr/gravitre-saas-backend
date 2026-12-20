@@ -5656,3 +5656,11 @@ Integration asked Core and Nexus to check the observer's scoped reads and paired
 | status_by_requirement | Core application-role check PASS locally; NEXUS-LEARN-001 PARTIAL; Gate 4 NOT MET; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus independent PostgREST check; wiring the new test into CH-67 (Integration) |
 | next_action / owner | Nexus: independent check. Integration: add the test to the CH-67 lane (its expected test-name lists need the new name). The decision-before-start low note is closed by Integration's `0bbe7bd97`. |
+
+#### 2026-12-20 — Founder approval: Gate 4 judged run v4, two capabilities plus control (recorded by Nexus)
+
+Recorded on `development` `2a20a7223`, from the founder's answer in the Nexus session ("Approve 2 + control").
+- **Approved:** preregistration v4 (`bc5f29c73`): adaptive, contextual and the identical-input control, on one pinned `development` commit. Estimate USD 20.18; hard stop USD 24 or 3,100 calls; from the USD 25 Gate 4 row (`080bb1078`).
+- The row's scope narrows from "the 7 router capabilities" to these arms; the remaining USD 1 or so stays in the row.
+- **Order:** Core reviews the preregistration first. Nexus then records the pinned SHA here and runs it. Core grades the result.
+- Even if v2 replicates, the gate stays BLOCKED. M1: NOT CERTIFIED.
