@@ -282,6 +282,80 @@ class BatteryBudgetTests(unittest.TestCase):
         self.assertLessEqual(batteries + predecessor_wait + setup, minutes * 60 - 1200)
 
 
+class SelectionAndCapTests(unittest.TestCase):
+    def test_selection_defaults_to_nothing_and_never_echoes_input(self):
+        for value in (None, '', 'none', ' NONE '):
+            with self.assertRaisesRegex(ValueError, 'no standing batteries selected'):
+                standing.selected_batteries(value)
+        self.assertEqual(standing.selected_batteries('all'), standing.BATTERIES)
+        picked = standing.selected_batteries('mapper, persona')
+        self.assertEqual([label for label, _, _ in picked], ['persona', 'mapper'])
+        for value in ('persona,persona', 'persona,private-token-never-export', ','):
+            with self.assertRaises(ValueError) as caught:
+                standing.selected_batteries(value)
+            self.assertNotIn('private', str(caught.exception))
+
+    def test_cap_is_required_positive_and_within_the_founder_budget(self):
+        for value in (None, '', '0', '-1', '50.01', 'nan', 'five'):
+            with self.assertRaises(ValueError):
+                standing.spend_cap_usd(value)
+        self.assertEqual(standing.spend_cap_usd('5'), 5.0)
+
+    def test_unreadable_meter_counts_as_cap_reached(self):
+        class Broken:
+            def read(self):
+                raise RuntimeError('db down')
+        self.assertTrue(standing.cap_reached(Broken(), 5.0))
+
+    def test_cap_stops_a_running_battery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'child.log'
+            started = standing.time.monotonic()
+            with patch.object(standing, 'SPEND_POLL_S', 0):
+                code = standing.run_bounded([sys.executable, '-c', 'import time; time.sleep(60)'],
+                    env={}, log=log, timeout=60, should_stop=lambda: True)
+            self.assertEqual(code, standing.CAP_EXIT)
+            self.assertLess(standing.time.monotonic() - started, 30)
+
+    def test_batteries_after_the_cap_do_not_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output, raw = root / 'output', root / 'raw'
+            output.mkdir(); raw.mkdir(); (root / 'docs/delivery').mkdir(parents=True)
+            spent = [0.0]
+            class Meter:
+                def read(self):
+                    return spent[0], 0
+            started = []
+            def child(command, *, env, log, timeout, should_stop):
+                started.append(command[-1])
+                spent[0] = 5.2
+                log.write_text('done')
+                return 0
+            report = {'batteries': []}
+            batteries = (('first', 'first.py', 'first.json'), ('second', 'second.py', 'second.json'))
+            with patch.object(standing, 'ROOT', root), patch.object(
+                    standing, 'run_bounded', side_effect=child), patch('builtins.print'):
+                standing.run_batteries({}, output, raw, report, batteries, Meter(), 5.0)
+            self.assertEqual(len(started), 1)
+            first, second = report['batteries']
+            self.assertEqual(first['spend_usd'], 5.2)
+            self.assertEqual((second['status'], second['reason']), ('NOT RUN', 'spend_cap_reached'))
+
+    def test_workflow_selection_gates_paid_jobs(self):
+        import yaml
+        jobs = yaml.safe_load((Path(__file__).resolve().parents[1]
+                               / '.github/workflows/voice-gates-2-3.yml').read_text())['jobs']
+        for name in ('paired-runtime-readiness', 'live-provider'):
+            self.assertIn("inputs.standing_batteries == 'none' || inputs.standing_batteries == 'all'",
+                          jobs[name]['if'])
+        self.assertIn("inputs.standing_batteries != 'none'", jobs['standing-batteries']['if'])
+        step = next(s for s in jobs['standing-batteries']['steps']
+                    if str(s.get('run')).strip() == 'python scripts/voice_standing_acceptance.py')
+        self.assertEqual(step['env'], {'STANDING_BATTERIES': '${{ inputs.standing_batteries }}',
+                                       'STANDING_CAP_USD': '${{ inputs.standing_cap_usd }}'})
+
+
 if __name__ == '__main__':
     unittest.main()
 

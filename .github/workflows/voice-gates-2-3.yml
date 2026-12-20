@@ -66,6 +66,16 @@ on:
         type: boolean
         required: false
         default: false
+      standing_batteries:
+        description: "Standing batteries for this paid run: none (default), all, or a comma list such as persona,mapper. A list runs only those batteries and skips the paired voice and live-provider jobs."
+        type: string
+        required: false
+        default: 'none'
+      standing_cap_usd:
+        description: 'Recorded inference spend cap in USD for the standing batteries (required when any run; at most 50)'
+        type: string
+        required: false
+        default: ''
       score_reviewed_physical_evidence:
         description: 'Read reviewed real-device evidence on the owner-provisioned voice-v7-hil runner; no provider calls'
         type: boolean
@@ -126,7 +136,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   standing-batteries:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_paid_voice_acceptance == true }}
+    # Runs only the batteries named in standing_batteries. A named list skips the
+    # paired voice and live-provider jobs; 'all' keeps the original dependency on both.
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.run_paid_voice_acceptance == true && inputs.standing_batteries != 'none' && (inputs.standing_batteries != 'all' || (needs.paired-runtime-readiness.result == 'success' && needs.live-provider.result == 'success')) }}
     needs: [paired-runtime-readiness, live-provider]
     # Intelligence uses Anthropic, not ElevenLabs. A failed voice-provider
     # preflight must not hide these independently isolated battery results.
@@ -173,8 +185,11 @@ jobs:
         run: python scripts/bootstrap_voice_acceptance.py
       - name: Mint the exported acceptance actor session
         run: python scripts/mint_smoke_org_session.py --github-env
-      - name: Run complete standing prompt batteries against the loopback acceptance API
+      - name: Run the selected standing prompt batteries against the loopback acceptance API
         run: python scripts/voice_standing_acceptance.py
+        env:
+          STANDING_BATTERIES: ${{ inputs.standing_batteries }}
+          STANDING_CAP_USD: ${{ inputs.standing_cap_usd }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -183,7 +198,7 @@ jobs:
   paired-runtime-readiness:
     # Paid provider certification is an explicit manual opt-in only.
     # Skipped must never be treated as a passing voice certification gate.
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_paid_voice_acceptance == true }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_paid_voice_acceptance == true && (inputs.standing_batteries == 'none' || inputs.standing_batteries == 'all') }}
     # Avoid consuming more audio quota after a failed bounded provider probe.
     needs: live-provider
     runs-on: ubuntu-latest
@@ -398,7 +413,7 @@ jobs:
             acceptance-results/paired-native-assignment
             acceptance-results/repeated-paired
   live-provider:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_paid_voice_acceptance == true }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_paid_voice_acceptance == true && (inputs.standing_batteries == 'none' || inputs.standing_batteries == 'all') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: acceptance

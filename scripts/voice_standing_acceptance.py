@@ -248,16 +248,84 @@ def stop_group(process):
         process.wait(timeout=5)
 
 
-def run_bounded(command, *, env, log, timeout):
+CAP_EXIT = 125
+SPEND_POLL_S = 30
+MAX_CAP_USD = 50.0  # the founder's whole paid budget; one run can never exceed it
+
+
+def run_bounded(command, *, env, log, timeout, should_stop=None):
+    """Run one battery in its own process group. 124 = budget, 125 = spend cap."""
     with log.open('w') as output:
         child = subprocess.Popen(command, cwd=ROOT, env=env, stdout=output,
             stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            return child.wait(timeout=timeout)
+            if should_stop is None:
+                return child.wait(timeout=timeout)
+            deadline = time.monotonic() + timeout
+            next_check = time.monotonic() + SPEND_POLL_S
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return 124
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    return child.wait(timeout=min(5, remaining))
+                if time.monotonic() >= next_check:
+                    next_check = time.monotonic() + SPEND_POLL_S
+                    if should_stop():
+                        return CAP_EXIT
         except subprocess.TimeoutExpired:
             return 124
         finally:
             stop_group(child)
+
+
+def selected_batteries(value):
+    """Batteries named for this run: 'all' or a comma list. None runs nothing."""
+    text = (value or '').strip().lower()
+    if text in ('', 'none'):
+        raise ValueError('no standing batteries selected')
+    if text == 'all':
+        return BATTERIES
+    names = [name.strip() for name in text.split(',') if name.strip()]
+    known = {label for label, _, _ in BATTERIES}
+    # Never echo the input: it is operator text, not a battery code.
+    if not names or len(set(names)) != len(names) or not set(names) <= known:
+        raise ValueError('unknown or repeated standing battery')
+    return tuple(battery for battery in BATTERIES if battery[0] in names)
+
+
+def spend_cap_usd(value):
+    try:
+        cap = float(value)
+    except (TypeError, ValueError):
+        raise ValueError('standing spend cap required') from None
+    if not 0 < cap <= MAX_CAP_USD:
+        raise ValueError('standing spend cap out of range')
+    return cap
+
+
+class SpendMeter:
+    """Recorded inference spend for the isolated org since this run started.
+
+    Reads model_calls.cost_usd. Calls recorded without a price are counted
+    separately and reported; they cannot be charged against the cap.
+    """
+
+    def __init__(self, db, org, since):
+        self.db, self.org, self.since = db, org, since
+
+    def read(self):
+        rows = self.db.table('model_calls').select('cost_usd').eq('org_id', self.org).gte(
+            'created_at', self.since).limit(20000).execute().data or []
+        priced = [float(row['cost_usd']) for row in rows if row.get('cost_usd') is not None]
+        return round(sum(priced), 6), len(rows) - len(priced)
+
+
+def cap_reached(meter, cap):
+    try:
+        return meter.read()[0] >= cap
+    except Exception:  # noqa: BLE001 - an unreadable meter cannot enforce a cap
+        return True
 
 
 # Wall-clock budget per battery. phase2 runs its 21 cases and then six nested
@@ -272,19 +340,46 @@ def battery_timeout_s(label):
     return BATTERY_TIMEOUT_S.get(label, DEFAULT_BATTERY_TIMEOUT_S)
 
 
-def run_batteries(env, output, raw, report):
-    for label, script, filename in BATTERIES:
+def _spent(meter):
+    try:
+        return meter.read()[0]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def run_batteries(env, output, raw, report, batteries=None, meter=None, cap_usd=None):
+    for label, script, filename in (BATTERIES if batteries is None else batteries):
+        before = None
+        bounded = {}
+        if meter is not None:
+            if cap_reached(meter, cap_usd):
+                report['batteries'].append({'battery': label, 'status': 'NOT RUN',
+                                            'reason': 'spend_cap_reached'})
+                (output / 'manifest.json').write_text(json.dumps(report, indent=2))
+                print('STANDING_BATTERY_SUMMARY ' + json.dumps(
+                    {'battery': label, 'status': 'NOT RUN', 'reason': 'spend_cap_reached'},
+                    sort_keys=True), flush=True)
+                print('ACCEPTANCE_STANDING', label, 'NOT_RUN', flush=True)
+                continue
+            before = _spent(meter)
+            bounded['should_stop'] = lambda: cap_reached(meter, cap_usd)
         source = ROOT / 'docs/delivery' / filename
         source.unlink(missing_ok=True)  # never accept a historical tracked result
         started = time.monotonic()
         code = run_bounded([sys.executable, str(ROOT / 'scripts' / script)],
-            env=env, log=raw / (label + '.log'), timeout=battery_timeout_s(label))
+            env=env, log=raw / (label + '.log'), timeout=battery_timeout_s(label), **bounded)
         present = source.is_file()
         cases = []
         counts = {}
         row = {'battery': label, 'exit_code': code,
             'status': 'PASS' if code == 0 and present else 'FAIL',
             'report_present': present, 'elapsed_s': round(time.monotonic() - started, 2)}
+        if code == CAP_EXIT:
+            row.update(status='FAIL', cap_reached=True)
+        if meter is not None:
+            after = _spent(meter)
+            row['spend_usd'] = (round(after - before, 6)
+                                if after is not None and before is not None else None)
         if present:
             try:
                 data = json.loads(source.read_text())
@@ -339,7 +434,7 @@ def run_batteries(env, output, raw, report):
             'diagnostic': row.get('diagnostic'),
             'diagnostic_categories': row['diagnostic_categories'],
             'case_count': len(cases), 'failed_case_count': sum(map(case_failed, cases)),
-            'counts': counts,
+            'counts': counts, 'cap_reached': code == CAP_EXIT, 'spend_usd': row.get('spend_usd'),
             **log_failure_codes(log_text)}, sort_keys=True), flush=True)
         print('ACCEPTANCE_STANDING', label, row['status'], flush=True)
 
@@ -347,6 +442,8 @@ def run_batteries(env, output, raw, report):
 def main():
     env = dict(os.environ)
     validate_environment(env)
+    batteries = selected_batteries(env.get('STANDING_BATTERIES'))
+    cap_usd = spend_cap_usd(env.get('STANDING_CAP_USD'))
     import httpx
     from supabase import create_client
     db = create_client(TARGET, env['SUPABASE_SERVICE_ROLE_KEY'])
@@ -369,7 +466,10 @@ def main():
     report = {'git_sha': env['ACCEPTANCE_SOURCE_SHA'], 'status': 'RUNNING',
         'certified': False, 'started_at': started, 'api_base': BASE,
         'scope': 'production routes with real Auth/DB/inference; lifespan workers disabled',
-        'batteries': [], 'retired_job_ids': []}
+        'batteries': [], 'retired_job_ids': [],
+        'selected_batteries': [label for label, _, _ in batteries], 'cap_usd': cap_usd,
+        'spend_source': 'model_calls.cost_usd for the isolated org since started_at'}
+    meter = SpendMeter(db, ORG, started)
     manifest = output / 'manifest.json'
     manifest.write_text(json.dumps(report, indent=2))
     # --lifespan off is essential: these tests never start platform schedulers,
@@ -395,8 +495,8 @@ def main():
                     time.sleep(.5)
             if not ready:
                 raise TimeoutError('loopback API readiness deadline')
-            run_batteries(env, output, raw, report)
-            report['status'] = 'PASS' if len(report['batteries']) == len(BATTERIES) and all(
+            run_batteries(env, output, raw, report, batteries, meter, cap_usd)
+            report['status'] = 'PASS' if len(report['batteries']) == len(batteries) and all(
                 r['status'] == 'PASS' for r in report['batteries']) else 'FAIL'
         except Exception as error:
             report.update(status='FAIL', error_type=type(error).__name__)
@@ -417,6 +517,15 @@ def main():
             except Exception as error:
                 report.update(status='FAIL', cleanup_error_type=type(error).__name__)
             finally:
+                try:
+                    spent, unpriced = meter.read()
+                    report.update(recorded_spend_usd=spent, unpriced_calls=unpriced)
+                except Exception as error:  # noqa: BLE001
+                    report.update(spend_error_type=type(error).__name__)
+                print('ACCEPTANCE_STANDING_SPEND ' + json.dumps({
+                    'cap_usd': cap_usd, 'recorded_spend_usd': report.get('recorded_spend_usd'),
+                    'unpriced_calls': report.get('unpriced_calls'),
+                    'selected': report['selected_batteries']}, sort_keys=True), flush=True)
                 manifest.write_text(json.dumps(report, indent=2))
     if report['status'] != 'PASS':
         raise SystemExit(1)
