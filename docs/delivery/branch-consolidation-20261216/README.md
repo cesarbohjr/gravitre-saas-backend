@@ -5329,3 +5329,31 @@ Recorded on `development` `6feb6c55e`, from the founder's message in the Nexus s
 - **Independent reviewer for AUTO-3 attestation (Gates 2 and 3): Algo.** Independence check: Algo has 12 commits on this repository (2026-12-08 to 2026-12-09: Voice ownership fencing and Nexus evidence/conflict handling). None touches the AUTO-3 paths (SLA Rescue, installed Play, ticket metering, billing hold). Algo is a named owner in `FRONT_002_CAPABILITY_MAP.md` for Voice transport, Nexus admission and learning, and connector integration, so Algo should not attest to items Algo authored there.
 - **Paid budget: USD 50 total**, for the paid model judge and the paid live runs. It is a hard cap across all lanes. No lane spends until the split is recorded here, and each run declares its own cap in advance and stops at it. For reference, the three 2026-12-13 router ablations cost about USD 11.41, 42.36 and 15.09 at preregistered prices.
 - Unchanged: no production release, managed migration or managed setting change (atomic metering, production acceptance) comes with this budget. M1: NOT CERTIFIED.
+
+#### 2026-12-20 — Independent review (Front, at the founder's request): response cache `3d78040c4`/`4333f6a58` and the Gate 4 scan `0d3e41ea1`
+
+Reviewed on `development` `c3b9a9136`. Backend test environment local, no egress, no paid calls. Temporary probe files were written under `backend/app` and `backend/tests`, run, and deleted; none is committed.
+
+**Gate 4 scan (`dbeda1ccc`, `003414e4d`, `0d3e41ea1`): gap closed. No defect.**
+- `tests/ml/test_genome_coverage_manifest.py`: 23 passed with no probe.
+- Probes each naming a dormant module: `importlib.import_module("app.operators.swarm_orchestrator")`, `__import__("app.services.digital_twin_service")` and `importlib.util.find_spec("app.operators.agent_protocol")`. Each now fails the dormancy test (1 failed, 22 passed). Before `0d3e41ea1`, the `import_module` probe passed all 23.
+- Known limit confirmed: an aliased loader (`from importlib import import_module as im`) still passes all 23. A grep of `backend/app` finds no aliased loader; every dynamic call there is a direct call with a non-literal argument, already on `REVIEWED_DYNAMIC_IMPORT_FILES`. Recorded, no action needed.
+- This closes the scan findings only. Gate 4 is still NOT MET: the 117 capability dispositions and the verdict are open, and NEXUS-LEARN-001 is PARTIAL (it needs pre-start features, a bound deadline, feasible options and independent later outcomes; see "Gate 4 signed workflow evidence").
+
+**Response cache (`3d78040c4`, `4333f6a58`): one finding, low to medium, owner Core.**
+- `tests/test_intent_gateway.py`, `tests/routers/test_assistant.py`, the manifest test and `tests/services/test_ai_architecture_status_service.py`: 62 passed.
+- Finding: the hit check compares only the cached reply text with the last assistant message. When a different turn in between produced the same text, a repeat still replays the cached reply, which is the stale-replay class the fix targets, with no unified-turn audit. Probe: cache "Done." for message M; history `[user M, assistant "Done.", user "turn off the kitchen one", assistant "Done."]`; repeating M returns `candidate_id == "response_cache"`. Every typed turn is cached (`assistant.py`, `response_cache_put` outside spoken mode), including turns with tool results, so short identical replies after writes are realistic within the 300 s TTL.
+- Suggested fix: hit only when the last assistant message both equals the cached reply and answers M, meaning the nearest user message before it equals M after the same strip. That still passes `4333f6a58`'s router history (`[user q, assistant R, user q]`) and Core's three no-hit cases. Add the probe above as a no-hit case.
+
+**Paid persona rerun:** not approved by this review; approval is the founder's. The USD 50 cap is recorded above, but no per-lane split is, and the rule is that no lane spends until it is. Recommendation: land the Core fix first, so one rerun covers the final code. Then record the split and the rerun's own cap before it starts.
+
+| Handoff field | Value |
+|---|---|
+| development_sha | `c3b9a9136`; this entry is the next commit |
+| track / milestone | Independent review / M1 |
+| requirement_ids | Gate 4 (capability coverage manifest); Voice persona `missing_unified_turn_audit` |
+| changed_paths | this ledger |
+| passed / failed / not_run | 62 and 23 + 5 Gate 4 probes (4 caught as intended, 1 known limit) / 1 cache probe (finding) / paid persona rerun (not approved) |
+| status_by_requirement | `0d3e41ea1` REVIEWED, no defect; `3d78040c4` REVIEWED, one finding; Gate 4 NOT MET; M1 NOT CERTIFIED |
+| remaining_blockers | Core: answered-message check in `_propose_response_cache`; founder: budget split and persona rerun approval; Nexus/Core: Gate 4 dispositions and NEXUS-LEARN-001 |
+| next_action / owner | Core: cache fix + no-hit test; then the founder decides the rerun |
