@@ -6428,3 +6428,41 @@ This is the handoff in CesarJr's "NEXUS-DG-001 installed Goal receipt boundary" 
 | status_by_requirement | concrete-write verification defect FIXED (local); signed Goal proof NOT PASSING until the fixture line lands; M1 NOT CERTIFIED |
 | remaining_blockers | founder: approve or add the `run_approvals.created_at` line in `test_installed_sla_recommendation_pg.py` |
 | next_action / owner | Founder: the fixture line. Nexus: review `5df789b5e` (Core does not review its own code). Integration: hosted qualification on this head. |
+
+### Voice — provider-free closeout of open items (2026-12-20)
+
+This follows the founder's all-lane notice `0d2ff3270`: no paid runs, no provider or settings changes, and existing grades and gates unchanged. Every open Voice item is listed below with its status and owner.
+
+| Item | Status | Owner / next step |
+|---|---|---|
+| Paired runtime readiness (cancel, cutoff, native) | PASS on four consecutive paid runs, latest 50554850245 | none |
+| persona (50580856806) | PASS, graded by Front | none |
+| mapper (50581999902) | PASS with the recorded limit, graded by Front | none |
+| Apollo connect-first (50582443695) | NOT MET. Core fix `fa7ae4f1d` not yet reviewed | Front (asked) or Nexus: offline review. The confirming run is held by `0d2ff3270` |
+| phase2 (50582886327) | NOT MET. 9 of 10 failures are a provider `BadRequestError` on every call from 04:56:55 UTC | A valid rerun is held. The provider account/key needs a check before any future paid run (repo owner) |
+| `imperfect_aprove_pending` | BLOCKED on a Core defect, found offline (below) | Core: fix. Integration: re-grade on the next permitted run |
+| Harness diagnostics `d37bc8455` and `96bec6c34` | REVIEWED (Core, Front, Integration) | none |
+| Physical ≤300 ms p95 audible interruption, signed desktop/devices | BLOCKED: needs physical devices; no synthetic substitute | founder / device holder |
+| Blind ratings; parity with ChatGPT, Claude, Grok | BLOCKED: needs human raters and paid competitor sessions | founder |
+| 50% large-model-call target | BLOCKED: needs a paid measurement run | founder |
+
+**Finding: `imperfect_aprove_pending` cause (offline, read-only, code-only).**
+- I read the `connector_action.execution.refused` audits for the acceptance org in the isolated `gravitre-acceptance` project: five rows, 12-19 18:19 to 12-20 04:56 UTC.
+- Every row has `invoke_action` `pending_action` and `integration` `connector`. The seeded task is `gmail.messages.send` / `gmail`. The availability fields are correct: `availability_found` false, `execution_available` false, `availability_error_code` `connector_not_connected`, and the pending task stays `connector_action` / `awaiting_confirm`. That is exactly `refusal_action_mismatch`, the label `d37bc8455` now prints.
+- In source, the write is still refused correctly, so this is a defect in the audit record, not in safety:
+  - `execution_plan_adapters.bridge_pending_task_with_plan` (line 265) and `execution_plan_service` (line 229) take the action from top-level `action`/`tool` and otherwise use `"pending_action"`.
+  - `project_pending_task_from_plan` then copies that placeholder into `pending["action"]`.
+  - Real pending writes also keep the action only in `params` (`parameter_ledger.py:796`, `pending_write_resume.py:59`). So the refusal plan, and its audit, name a placeholder rather than `params.invoke_action` / `params.integration`.
+  - The exact site that builds the refusal plan from the projection was not pinned down within this closeout.
+- This is not fixed here: the code is Core-owned, and a correct fix needs that site identified with a regression test. It was sent to Core.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `56416b18d` / `aeb334395`; this entry is the next commit |
+| track / milestone | Voice / M1 closeout |
+| requirement_ids | Voice M1 gates (see table) |
+| changed_paths | docs/delivery/m1-gap-ledger.md (Voice row, in place), this ledger |
+| passed / failed / not_run | read-only audit query / none / every paid or device test (held by `0d2ff3270`) |
+| status_by_requirement | as in the table; M1 Voice NOT CERTIFIED |
+| remaining_blockers | Apollo offline review; Core fix for the refusal audit action; held paid reruns; physical devices; raters; large-model-call measurement |
+| next_action / owner | Front or Nexus: review `fa7ae4f1d`. Core: refusal audit action fix. Founder: decide on paid reruns and device sessions when the hold lifts |
