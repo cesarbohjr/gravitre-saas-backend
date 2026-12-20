@@ -5528,3 +5528,31 @@ Core (`c0fd3b233`) and Nexus put paid dispatch on hold: `run_paid_voice_acceptan
 #### AUTO-3 independent scoped dispositions (2026-12-20)
 
 [Run 50569895137, attempt 1](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50569895137/attempts/1) on `04eaf74fb4158b9ae01e52231241299ccee3128c` / `6f765c78bd1f19d80260c190aab917a61639657a`. The independent read-only review reported **AUTO-3a scoped PASS** after rehashing and privately retaining all ten original ZIPs, checking 8/8 result.json hashes and recomputing 22/22 source-stage digests. **AUTO-3b scoped PASS** covers shared capability and writer authority in the reviewed source. **AUTO-3c remains open.** The signed trigger did not prebind the ticket. The fixture added three ontology bindings after SDK registration and supplied the companion agent and operator before calling the Play installer. These dispositions supersede the earlier pending review for 3a and 3b only. No oracle edits or overall AUTO-3, Gate 3 or M1 certification. See the [original packet](#auto-3-shared-build-review-inputs-2026-12-20). Integration will check trusted SDK registration and unseeded installation in disposable CI.
+
+#### 2026-12-20 — Nexus review of `f142bbaa2` (Voice battery selection and spend cap) — REVIEWED, no defect; persona hold lifted
+
+Base `development` `8d292bda2`. Voice's ledger entry is `b5b150621`.
+- **Workflow:**
+  - `standing_batteries` defaults to `none`.
+  - A named list runs only the `standing-batteries` job. `paired-runtime-readiness` and `live-provider` run only for `none` or `all`, and `all` keeps the dependency on both.
+  - `governed-actions` is offline and unchanged.
+  - Inputs reach the script only through step env. YAML parses.
+- **Script:**
+  - `none`/empty selects nothing. Unknown or repeated names are refused without echoing them.
+  - A cap above 0 and at most USD 50 is required.
+  - `SpendMeter` sums `model_calls.cost_usd` for the acceptance org since a UTC start time, every 30 s. At the cap it stops the battery's process group (exit 125), and no later battery starts. An unreadable meter counts as the cap reached.
+  - Per-battery `spend_usd` and an `ACCEPTANCE_STANDING_SPEND` line are reported.
+- **Meter coverage (read):** `ModelRouter._log_model_call` writes `cost_usd` and `org_id` for each routed call. No direct Anthropic client outside the router and provider adapters was found in `app/`.
+- **Tests:** No egress: `tests/test_voice_standing_acceptance.py` 19 passed. Knockouts:
+  - script at `f142bbaa2^`: the 5 selection/cap tests fail;
+  - workflow at `f142bbaa2^`: `test_workflow_selection_gates_paid_jobs` fails;
+  - so all 6 new tests depend on the change.
+- **Limits, accepted for USD 5 rows:**
+  - calls already in flight when the cap trips, plus up to one 30 s poll, can go over;
+  - calls with no organization or no price are not charged against the cap (unpriced ones are reported);
+  - `none` is matched case-sensitively in the workflow, but other spellings reach the script, which refuses them before any battery starts.
+- **Hold `8fffc5578` lifted for the persona row only**, as approved by the founder in `980627d0e`:
+  - dispatch `voice-gates-2-3.yml` with `run_paid_voice_acceptance=true`, `standing_batteries=persona`, `standing_cap_usd=5`;
+  - on a build containing `1f5d77b01` and `f142bbaa2`;
+  - Voice records the SHA before the run and the spend after it; Front grades it.
+- Phase 2, mapper and ttft (Apollo connect-first) still need the founder's approval of each exact dispatch. M1: NOT CERTIFIED.
