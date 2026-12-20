@@ -12,6 +12,7 @@ import os
 ORACLE = runpy.run_path(str(Path(__file__).with_name("registered_oracle.py")))
 
 SCRIPT = Path(__file__).with_name("compare.py")
+CONNECTOR = runpy.run_path(str(SCRIPT.with_name("connector_evidence.py")))
 COMMIT, TREE, MIGRATION = "a"*40, "b"*40, "c"*40
 INVENTORY = b"candidate inventory\n"
 HASH = hashlib.sha256(INVENTORY).hexdigest()
@@ -36,6 +37,9 @@ class PairTests(unittest.TestCase):
                 "cluster_digest": hashlib.sha256(f"test cluster {index}".encode()).hexdigest()}))
             (directory / "stack-proof-start.json").write_bytes((directory / "stack-proof.json").read_bytes())
 
+            if name == "m1-signed-in-clean":
+                (directory / "connector-cases.json").write_text(json.dumps(
+                    CONNECTOR["expected"](COMMIT, TREE, {"run_id": "123456", "attempt": 1})))
             if name == "m1-unattended-reject":
                 result = dict(checkout=COMMIT, tree=TREE, arm="reject", rejection_pass=True)
             elif name.startswith("m1-unattended-"):
@@ -109,6 +113,46 @@ class PairTests(unittest.TestCase):
         self.assertTrue(all(result["disposable_stack_proof_checks"].values()))
         for field in ("same_engine_certified", "gate3_certified", "m1_certified"):
             self.assertFalse(result[field])
+
+    def test_connector_case_reduction_requires_exact_successes(self):
+        from xml.etree import ElementTree as ET
+        identity = {"run_id": "123456", "attempt": 1}
+        root = ET.Element("testsuite")
+        for name in sorted(CONNECTOR["CASES"]):
+            module, _, case = name.rpartition(".")
+            ET.SubElement(root, "testcase", classname=module, name=case)
+        reduce = CONNECTOR["reduce_cases"]
+        self.assertEqual(len(root), 9)
+        self.assertEqual(reduce(root, COMMIT, TREE, identity), CONNECTOR["expected"](COMMIT, TREE, identity))
+        for status in ("skipped", "failure", "error"):
+            bad = ET.SubElement(root[0], status)
+            with self.assertRaises(ValueError):
+                reduce(root, COMMIT, TREE, identity)
+            root[0].remove(bad)
+        root[-1].attrib = dict(root[0].attrib)
+        with self.assertRaises(ValueError):
+            reduce(root, COMMIT, TREE, identity)
+
+    def test_connector_cases_bound_to_clean_job_without_oracle_credit(self):
+        code, result = self.run_case()
+        self.assertEqual(code, 0)
+        self.assertEqual(set(result["journey_result_sha256"]), {*NAMES, "m1-unattended-update-dated"})
+        self.assertEqual(len(result["connector_case_evidence"]["cases"]), 9)
+        self.assertEqual(result["dated_update_oracle_status_by_auto"]["AUTO-3"], "NOT_RUN")
+        for key, value in (("candidate", TREE), ("tree", COMMIT), ("run_id", "654321"),
+                           ("attempt", 2), ("attempt", True), ("cases", {}), ("unknown", True)):
+            def mutate(root):
+                path = root / "m1-signed-in-clean" / "connector-cases.json"
+                row = json.loads(path.read_text())
+                row[key] = value
+                path.write_text(json.dumps(row))
+            with self.subTest(key=key, value=value):
+                code, result = self.run_case(mutate)
+                self.assertEqual(code, 1)
+                self.assertIsNone(result["connector_case_evidence"])
+                self.assertFalse(result["gate3_certified"])
+        code, _ = self.run_case(lambda root: (root / "m1-signed-in-clean" / "connector-cases.json").unlink())
+        self.assertEqual(code, 1)
 
     def test_dated_unattended_cannot_hide_earlier_oracle_failure(self):
         for key in ("AUTO-1a_objective_accepted_from_sentence",

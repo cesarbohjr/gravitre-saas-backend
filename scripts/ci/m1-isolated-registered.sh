@@ -95,6 +95,12 @@ git -C "$candidate" archive HEAD backend docs/delivery/integration-m1-objective-
 python -m venv --copies "$scratch/venv"
 "$scratch/venv/bin/pip" install -q --no-cache-dir -r "$scratch/src/backend/requirements.txt" \
     'psycopg[binary]==3.2.9'
+# Install test-only tooling separately so it cannot affect the registered driver.
+if [[ "$scenario" == clean ]]; then
+    python -m venv --copies "$scratch/sdk-venv"
+    "$scratch/sdk-venv/bin/pip" install -q --no-cache-dir --no-compile -r "$scratch/src/backend/requirements-dev.txt"
+    "$scratch/sdk-venv/bin/pip" check
+fi
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$service"
 uid=$(id -u "$service")
 sudo install -d -m 700 -o "$service" "$scratch/home"
@@ -201,3 +207,27 @@ fi
 cat "$work/m1-signed-in-evidence/result.json"
 python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["scenario_pass"])' \
     "$work/m1-signed-in-evidence/result.json"
+
+# Independent disposable PostgreSQL fixtures, once per registered comparison.
+# Keep the original scenario result, stack evidence and oracle unchanged.
+if [[ "$scenario" == clean ]]; then
+    phase=connector_definition_controls
+    test "$(git rev-parse HEAD)" = "$M1_CANDIDATE"
+    test "$(git rev-parse HEAD^{tree})" = "$M1_TREE"
+    git diff --quiet HEAD -- backend supabase/migrations
+    (
+        cd "$candidate/backend"
+        sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" PYTHONPATH=. APP_ENV=test \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$2/sdk-venv/bin/python" -m pytest -q --tb=no --junitxml="$2/sdk.xml" \
+              tests/db/test_sdk_sla_rescue_pg.py tests/db/test_sdk_definition_plan_and_gate_pg.py \
+              "tests/db/test_installed_sla_rescue_pg.py::test_installed_sla_rescue[signed_trigger]"
+        ' -- "$USER" "$scratch" "$scratch/sdk-venv/bin:/usr/bin:/bin"
+    )
+    # Publish only the allowlisted case names, outcomes and source/run identity.
+    python "$work/scripts/ci/m1-unattended/connector_evidence.py" "$scratch/sdk.xml" >"$out/connector-cases.json"
+fi

@@ -8,6 +8,7 @@ import runpy
 import os
 
 oracle = runpy.run_path(str(Path(__file__).with_name("registered_oracle.py")))
+connector = runpy.run_path(str(Path(__file__).with_name("connector_evidence.py")))
 
 if (len(sys.argv) != 6
         or any(not re.fullmatch(r"[a-f0-9]{40}", value) for value in sys.argv[2:5])
@@ -16,10 +17,13 @@ if (len(sys.argv) != 6
 root = Path(sys.argv[1])
 commit, tree, migration_tree, inventory_hash = sys.argv[2:]
 expected_run_id = os.environ.get("GITHUB_RUN_ID", "")
+result_digests = {}
 
 def read(name):
     try:
-        x = json.loads((root / name / "result.json").read_text())
+        raw = (root / name / "result.json").read_bytes()
+        x = json.loads(raw)
+        result_digests[name] = hashlib.sha256(raw).hexdigest()
         return x if isinstance(x, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -320,7 +324,13 @@ dated_unattended_checks = {
 }
 dated_unattended_pass = all(dated_unattended_checks.values())
 same_pin = all(checks.values()) and all(s1_checks.values())
+# The SDK fixtures use their own disposable clusters. Keep their individual
+# verdicts separate from both signed journeys and the original AUTO-3 fields.
+sdk_cases = connector["read_verified"](
+    root / s1_names[0] / "connector-cases.json", commit, tree, actions_runs[s1_names[0]])
+review_inputs = (sdk_cases is not None and set(result_digests) == {*actions_runs, dated_name})
 print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.values()),
+    connector_case_evidence=sdk_cases, journey_result_sha256=result_digests,
     s1_checks=s1_checks, registered_journeys_same_pin=same_pin,
     rejection_checks=reject_checks, registered_rejection_same_pin=all(reject_checks.values()),
     approval_policy_checks=policy_checks, approval_policy_same_pin=same_pin and all(reject_checks.values()) and all(policy_checks.values()),
@@ -369,5 +379,5 @@ print(json.dumps(dict(checks=checks, paired_mechanics_and_adaptation=all(checks.
     and reports["crash"]["reported_gate3_pass"] is True,
     distinct_disposable_stacks=distinct_stacks, disposable_stack_proof_checks=stack_proof_checks, same_engine_certified=False,
     gate3_certified=False, m1_certified=False), sort_keys=True))
-sys.exit(0 if same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(scheduler_checks.values()) and all(learning_checks.values()) and all(later_checks.values()) and dated_unattended_pass and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
+sys.exit(0 if review_inputs and same_pin and all(update_checks.values()) and all(recovery_checks.values()) and all(scheduler_checks.values()) and all(learning_checks.values()) and all(later_checks.values()) and dated_unattended_pass and all(reject_checks.values()) and all(policy_checks.values()) and all(oracle_checks.values()) and actions_run_exact and distinct_stacks else 1)
 
