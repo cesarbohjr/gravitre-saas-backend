@@ -39,7 +39,8 @@ class ReviewProbe:
         return ["ALTER TABLE run_approvals ADD COLUMN created_at timestamptz NOT NULL DEFAULT now()",
                 *_learning_sql(),
                 (MIGRATIONS / "20261212110000_objective_actioned_observed_recommendation.sql").read_text(),
-                (MIGRATIONS / "20261215182000_nexus_policy_default_receipt_lineage.sql").read_text()]
+                (MIGRATIONS / "20261215182000_nexus_policy_default_receipt_lineage.sql").read_text(),
+                (MIGRATIONS / "20261220063000_require_consent_for_observed_receipt.sql").read_text()]
 
     def request(self, db, name, args, *, attestor=False):
         assert name in ({ATTEST} if attestor else self.service_reads_and_registration)

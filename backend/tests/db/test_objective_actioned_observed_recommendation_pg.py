@@ -10,7 +10,7 @@ proven in ``test_objective_freshservice_receipt_pg``.
 
 The read returns the recommendation only when the receipt is the run's one
 committed receipt for its action, the run has exactly one handoff for that
-action, and the handoff's observation matches its attestation. Anything else
+action, and the handoff's observation matches its attestation and active pinned grant. Anything else
 returns NULL, and the ACTIONED bridge then writes the row with no
 recommendation.
 """
@@ -27,7 +27,7 @@ from app.services import execution_outcome as eo
 from app.services import managed_service_desk_tools as desk
 from tests.db import test_autonomous_full_dispatcher_pg as worker
 from tests.db import test_objective_freshservice_receipt_pg as receipt
-from tests.db.pg_harness import pg_cluster, requires_pg
+from tests.db.pg_harness import MIGRATIONS, pg_cluster, requires_pg
 from tests.db.test_freshservice_prewrite_binding_pg import _register_observed_lineage
 
 pytestmark = requires_pg
@@ -38,7 +38,24 @@ MIGRATION = next((Path(__file__).resolve().parents[3] / "supabase" / "migrations
 
 
 def _schema():
-    return (*receipt._schema(), MIGRATION)
+    return (*receipt._schema(), MIGRATION, (MIGRATIONS / "20261220063000_require_consent_for_observed_receipt.sql").read_text())
+
+
+def _consent(db):
+    grant = uuid4()
+    db.execute("""INSERT INTO nexus_exact_learning_consent
+        (grant_id,org_id,environment_id,consumer,policy_version,segment_key,granted_at,expires_at)
+        VALUES(%s,%s,%s,'model-selector','v1','seg',now()-interval '1 hour',now()+interval '1 hour')""",
+               (grant, ORG, receipt.ENV))
+    return grant
+
+
+def _pinned(db, step):
+    grant = _consent(db)
+    receipt._register_lineage(db, step)
+    assert db.execute("SELECT grant_id FROM nexus_step_consent_pins WHERE step_row_id=%s",
+                      (step,)).fetchall() == [(grant,)]
+    return grant
 
 
 def _receipt(db, *, run=RUN, org=ORG, action=ACTION, status="completed", committed=True, generation=(2, 2)):
@@ -81,7 +98,7 @@ def test_observed_recommendation_is_returned_only_for_a_proven_lineage(case):
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
         step = receipt._seed(db)
         if case != "no_lineage":
-            _register_observed_lineage(db, step)
+            _pinned(db, step)
         rid = _receipt(
             db,
             committed=case != "uncommitted",
@@ -106,14 +123,15 @@ def test_only_service_role_may_read_and_lineage_tables_stay_revoked():
     with pg_cluster(*_schema()) as pg, psycopg.connect(
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
         step = receipt._seed(db)
-        _register_observed_lineage(db, step)
+        _pinned(db, step)
         rid = _receipt(db)
         assert _read(db, rid) == "rec"
         for role in ("authenticated", "anon"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 _read(db, rid, role=role)
         # The new read does not reopen the tables it reads.
-        for table in ("core_planner_step_handoffs", "nexus_model_call_attestations"):
+        for table in ("core_planner_step_handoffs", "nexus_model_call_attestations",
+                      "nexus_step_consent_pins", "nexus_exact_learning_consent"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
                 db.execute("SET LOCAL ROLE service_role")
                 db.execute(f"SELECT 1 FROM {table}")
@@ -134,8 +152,33 @@ def test_bridge_reads_the_recommendation_through_the_registered_rpc(lineage, exp
             host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
         step = receipt._seed(db)
         if lineage:
-            _register_observed_lineage(db, step)
+            _pinned(db, step)
         rid = _receipt(db)
         governed = {"receiptId": rid, "runId": RUN, "action": ACTION}
         assert eo._observed_recommendation(_client(db), ORG, RUN, governed) == expected
         assert eo._observed_recommendation(_client(db), ORG, RUN, None) is None
+
+
+@pytest.mark.parametrize("change", ["no_pin", "regrant", "expired", "wrong_scope"])
+def test_receipt_requires_original_active_consent(change):
+    with pg_cluster(*_schema()) as pg, psycopg.connect(
+            host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
+        step = receipt._seed(db)
+        if change == "no_pin":
+            _register_observed_lineage(db, step)
+            _consent(db)  # a later grant cannot retroactively authorize that observation
+            rid = _receipt(db)
+        else:
+            grant = _pinned(db, step)
+            rid = _receipt(db)
+            assert _read(db, rid) == "rec"
+            if change == "regrant":
+                db.execute("UPDATE nexus_exact_learning_consent SET revoked_at=now() WHERE grant_id=%s", (grant,))
+                _consent(db)
+            elif change == "expired":
+                db.execute("UPDATE nexus_exact_learning_consent SET expires_at=now() WHERE grant_id=%s", (grant,))
+            else:
+                db.execute("UPDATE nexus_exact_learning_consent SET segment_key='other' WHERE grant_id=%s", (grant,))
+        assert _read(db, rid) is None
+        assert db.execute("SELECT observed_recommendation_id FROM core_planner_step_handoffs").fetchall() == [("rec",)]
+        assert db.execute("SELECT status FROM write_invoke_idempotency WHERE id=%s", (rid,)).fetchone() == ("completed",)

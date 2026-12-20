@@ -360,7 +360,7 @@ def test_ledger_rows_without_a_verified_receipted_result_never_reach_a_later_pla
 def attested_world(monkeypatch):
     from types import SimpleNamespace
     schema = [DDL, *registration_dependencies(), CONNECTORS, *_ledger_sql(), *_learning_sql(),
-              *(next(MIGRATIONS.glob(f"{v}*")).read_text() for v in ("20261210004000", "20261212110000"))]
+              *(next(MIGRATIONS.glob(f"{v}*")).read_text() for v in ("20261210004000", "20261212110000", "20261220063000"))]
     with pg_cluster(*schema) as pg, psycopg.connect(
             host=pg.host, port=pg.port, dbname="postgres", user="postgres", autocommit=True) as db:
         fixture = World(db, monkeypatch)

@@ -122,14 +122,7 @@ class DecisionProbe(ReviewProbe):
         self.checked = True
 
 
-REVOKED_DEFECT = pytest.mark.xfail(strict=True, reason=(
-    "Consent boundary defect (ledger, NEXUS-DG-001): with consent revoked before registration, "
-    "register_nexus_observed_handoff returns 'unconsented' and pins nothing, yet "
-    "observed_recommendation_for_receipt still attributes the attested recommendation, because it "
-    "doesn't require nexus_step_consent_pins. Strict: this test must fail until that is fixed."))
-
-
-@pytest.mark.parametrize("arm", ["attested", pytest.param("revoked", marks=REVOKED_DEFECT), "tampered", "erased"])
+@pytest.mark.parametrize("arm", ["attested", "revoked", "tampered", "erased"])
 def test_signed_goal_outcome_reaches_decision_or_safe_fallback(monkeypatch, arm):
     monkeypatch.setattr(installed, "ENVIRONMENT", "staging")
     probe = DecisionProbe(arm)
