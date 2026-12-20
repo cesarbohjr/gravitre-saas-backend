@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/m1-nexus-saved-decision.yml'
       - 'scripts/ci/qualify_nexus_saved_decision.py'
+      - 'scripts/ci/qualify_ch22_goal_review.py'
       - 'backend/tests/db/test_nexus_decision_genome_chain_pg.py'
       - 'backend/app/services/objective_capability_composer.py'
       - 'backend/app/services/strategy_performance_ledger.py'
@@ -88,6 +89,51 @@ jobs:
               assert row["qualified_losses"] == 5 and row["old_then_new_play_entry_or_refusal"] == expected
               assert row["new_runs"] == row["new_receipts"] == row["new_credit"] == 0
               print(arm, row)
+          PY
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: f641420a97c3094d64a43a00d7f0323f7d3a79ef
+          path: .ch22-writer
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /backend/app/services/objective_capability_composer.py
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 3c489e453e7f0a72bed373ae4d8219703ed881dc
+          path: .ch22-protected
+          sparse-checkout: backend/app
+      - name: Verify CH-22 signed review, scheduler, restore and application rollback
+        run: |
+          set -euo pipefail
+          test "$(git -C ../.ch22-writer rev-parse HEAD)" = f641420a97c3094d64a43a00d7f0323f7d3a79ef
+          test "$(git hash-object ../.ch22-writer/backend/app/services/objective_capability_composer.py)" = 26aa9d9d98738ef58ad9f57ebec0b62d2ba43ac3
+          test "$(git -C ../.ch22-protected rev-parse HEAD)" = 3c489e453e7f0a72bed373ae4d8219703ed881dc
+          test "$(git -C ../.ch22-protected rev-parse HEAD:backend/app)" = 5d54f485864d88195fe9e3147329f62123ff5772
+          test -x /usr/lib/postgresql/16/bin/pg_dump
+          test -x /usr/lib/postgresql/16/bin/pg_restore
+          printf "%s\n" "writer f641420a97c3094d64a43a00d7f0323f7d3a79ef" "rollback 3c489e453e7f0a72bed373ae4d8219703ed881dc app 5d54f485864d88195fe9e3147329f62123ff5772" > qualification-evidence/ch22-pins.txt
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" APP_ENV=test PYTHONPATH=. \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$4" -m pytest -q -rs --tb=short --show-capture=no --junitxml=qualification-evidence/ch22.xml \
+              ../scripts/ci/qualify_ch22_goal_review.py
+          ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
+          python - <<'PY'
+          from xml.etree import ElementTree as ET
+          tree = ET.parse("qualification-evidence/ch22.xml")
+          names = sorted(case.get("name") for case in tree.iter("testcase"))
+          assert names == [
+              "test_paused_archive_restore_and_review_rollback",
+              "test_protected_application_rollback",
+              "test_signed_legacy_schedule_and_marker_transition",
+          ], names
+          assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
+          print("CH-22 passed with zero skips", names)
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
