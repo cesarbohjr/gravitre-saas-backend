@@ -108,6 +108,10 @@ def _message_object_keys(text: str) -> set[str]:
     return found
 
 
+# Same boundary as the list-name extraction below: up to the end of the sentence.
+_LIST_NAME = re.compile(r"\b((?:list|group|segment)\s+(?:named|called|titled))\s+[^.!?;]+", re.IGNORECASE)
+
+
 def _entry_resource_key(entry: ConnectorActionMatrixEntry) -> str:
     suffix = entry.action_key.split(".", 1)[-1]
     return suffix.split(".")[0] if "." in suffix else suffix.split("_")[0]
@@ -140,7 +144,9 @@ class ChatActionMapper:
         from app.services.action_intent import action_intent_text
 
         text = message.strip()
-        routing_text = action_intent_text(message)
+        # Score without the list's own name. Its words are a parameter, so a list
+        # named "follow-up tasks" must not choose a task write. Args use ``text``.
+        routing_text = _LIST_NAME.sub(r"\1", action_intent_text(message))
         if not routing_text:
             return None
         if ADVISE_ONLY_NO_TOOL.search(message):

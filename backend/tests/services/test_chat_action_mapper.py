@@ -1,6 +1,8 @@
 """Tests for chat action mapper."""
 from __future__ import annotations
 
+import pytest
+
 from app.services.chat_action_mapper import get_chat_action_mapper
 
 
@@ -122,6 +124,27 @@ def test_maps_apollo_list_create():
     assert match is not None
     assert match.entry.action_key == "apollo.lists.create"
     assert match.args.get("name") == "MSP prospects"
+
+
+@pytest.mark.parametrize("name", ["gravitre-task-ttft-abc123", "follow-up tasks", "Deal Review"])
+def test_list_name_words_do_not_choose_the_action(name):
+    # The name is a parameter. "task" or "deal" inside it must not route to another write.
+    match = get_chat_action_mapper().match_segment(
+        f"Create an Apollo contact list named {name}",
+        connected_integrations=["apollo", "hubspot"],
+    )
+    assert match is not None
+    assert match.entry.action_key == "apollo.lists.create"
+    assert match.args.get("name") == name
+
+
+def test_task_named_after_a_list_stays_a_task():
+    match = get_chat_action_mapper().match_segment(
+        "Create an Apollo task named review the MSP list",
+        connected_integrations=["apollo"],
+    )
+    assert match is not None
+    assert match.entry.action_key == "apollo.tasks.create"
 
 
 def test_maps_apollo_segment_create_for_msps():
