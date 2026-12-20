@@ -6800,3 +6800,40 @@ Migration and source were restored after each run; the tree is clean. Test-only 
 | status_by_requirement | decision arm PROVEN locally; replay NOT MET (defect); `8972a0278` REVIEWED (Nexus), no defect; NEXUS-DG-001 PARTIAL; M1 NOT CERTIFIED |
 | remaining_blockers | Core: replay fix in `objective_capability_composer`, Nexus reviews; Integration: add `[decision]` and `[replay_tick]` to the qualification workflow's required names, hosted readback |
 | next_action / owner | Core: replay fix; when it lands, remove the strict xfail. Integration: workflow names and hosted run. |
+### Voice — Phase 2 deterministic replay and gate-to-evidence map (provider-free, 2026-12-20)
+
+These are the two Voice items in Integration's readback ("Voice owns deterministic replay of the nine Phase 2 error results"; "map remaining named gates to evidence and the minimum missing fixture or equipment"). Per `8d51e6e13`, there were no paid calls.
+
+**Replay (`87a0ea7de`, `backend/tests/scripts/test_phase2_provider_error_replay.py`).**
+- Each of the nine cases that failed in 50582886327 (`imperfect_creaet_list`, `imperfect_mix_hubspot_creatd`, `imperfect_missing_to_words`, `imperfect_disordered_hubspot`, `imperfect_doubled_drafte`, `imperfect_adjacent_senf_mesage`, `imperfect_thansk_then_task`, `imperfect_voice_um_email`, `imperfect_voice_runon_list`) runs through three real components: `run_unified_turn_shadow`, with a client that raises `BadRequestError` (status 400); the live-path fallthrough and `emit_unified_turn_shadow_audit`; and the Phase 2 script's `judge_case` on the stored row.
+- All nine reproduce the live rows exactly: action `unified_turn.live.fallthrough`, outcome `error`, `error` `BadRequestError`, `fallthrough_reason` `outcome_error`, `live_served` false, and the failure `shadow_outcome:error`. No provider text reaches the audit.
+- Control: the same nine cases with a working model never produce `shadow_outcome:error`, and `shadow_error` stays null.
+- Result: 18 passed, no egress; ruff clean.
+- This proves the mechanism only. It grades nothing, and phase2 stays NOT MET until a permitted live run.
+- The tenth failure, `imperfect_aprove_pending`, is Core's `6addb07b6`, which Voice reviewed and re-judged offline (above).
+
+**Gate map.** All device tooling is on development and passes offline: `voice_v7_physical.py`, `voice_parity_blind.py` and `voice_v7_ci_evidence.py` pass 41 tests. The protocol is `docs/delivery/voice-v7-parity-runbook.md`.
+
+| Named gate | Evidence today | Minimum missing equipment / fixture |
+|---|---|---|
+| Audible interruption ≤300 ms p95 (`B` labels), iOS Safari and desktop | None physical. Server-side cutoff 0–281.8 ms and cancel 1.0–4.8 ms (50554850245) are **not** a substitute | Independent stereo recorder (USB interface or field recorder, 16-bit WAV; ch0 on the speaker, ch1 5–10 cm from the device speaker); one iPhone with Safari; one desktop; operator; independent label reviewer. At least 20 barge-in trials per device |
+| First audible p50 ≤500 ms; plan-only p50 ≤5000 ms | None physical | The same session: at least 5 `R` and 5 `P` trials per device |
+| Signed installed Desktop | Not run | A signed, installed `apps/desktop` (Tauri) build of the exact SHA. Signing and installation happen on the approved private host (`apps/desktop/README.md`), so this is a founder step. The desktop device row above uses this build |
+| phase2 live | NOT MET (50582886327). Mechanism replayed; `imperfect_aprove_pending` fixed offline | Acceptance provider account check, then one permitted paid run |
+| Apollo live | Signed synthetic PASS credited (50589188698). Live NOT MET (50582443695) | One permitted paid run (can share the phase2 dispatch) |
+| Blind ratings | Not run | Clips from the device session; at least 2 raters per arm, independent of the operator |
+| Parity with ChatGPT, Claude, Grok | Not run | Each competitor's voice mode on the same iPhone and desktop, with app versions recorded, run through the same matched script |
+| 50% large-model-call target | Not measured | One permitted paid measurement run on the low-usage route (flag default off) |
+
+**Smallest useful next session (no spend):** one sitting with the recorder, the iPhone and the signed desktop build covers the first three rows for Gravitre: about 30 labelled trials per device. Competitor arms and ratings can follow separately.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `87a0ea7de` / `be4b06653`; this entry is the next commit |
+| track / milestone | Voice / M1 |
+| requirement_ids | phase2 replay; Voice gate map |
+| changed_paths | backend/tests/scripts/test_phase2_provider_error_replay.py, docs/delivery/voice-v7-parity-runbook.md (link), this ledger |
+| passed / failed / not_run | replay 18/18; device tooling 41/41 / none / every live, paid or device test |
+| status_by_requirement | replay IMPLEMENTED, TESTED, INTEGRATED, awaiting independent review; gates as mapped; M1 Voice NOT CERTIFIED |
+| remaining_blockers | device session and signed Desktop build; permitted paid run(s); raters; competitor access |
+| next_action / owner | Front or Core: review `87a0ea7de`. Founder: schedule the device session with a signed Desktop build |
