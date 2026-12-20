@@ -11,7 +11,7 @@ from app.services.nexus_planner_decision import DecisionScope, PlannerDecision
 from app.services.providers.provider_tool_router import resolve_provider_for_model
 from tests.db import test_installed_sla_rescue_pg as installed
 from tests.db.pg_harness import MIGRATIONS, requires_pg
-from tests.db.test_installed_sla_rescue_pg import ENV_ID, ENVIRONMENT, ORG, REQUESTER, WRITE
+from tests.db.test_installed_sla_rescue_pg import ENV_ID, ORG, REQUESTER, WRITE
 from tests.db.test_installed_sla_rescue_pg import pack_definition as pack_definition
 from tests.db.test_nexus_decision_genome_chain_pg import _learning_sql
 
@@ -61,7 +61,7 @@ class ReviewProbe:
             VALUES(%s,%s,%s,'model-selector','v1',%s,now()-interval '1 minute',now()+interval '1 hour')""",
                    (self.grant, ORG, ENV_ID, segment))
         advisory = app.state.goal_recommendation_reviewer
-        scope = DecisionScope(ORG, ENVIRONMENT, "model-selector", "v1", segment, "llm:fast")
+        scope = DecisionScope(ORG, installed.ENVIRONMENT, "model-selector", "v1", segment, "llm:fast")
         provider = resolve_provider_for_model(model)
         assert provider
 
@@ -106,7 +106,7 @@ class ReviewProbe:
         assert rows == ([(target.step_row_id, self.decision, self.call, self.expected, self.grant)]
                         if self.observed else [])
 
-    def measured(self, client, action, verified, receipt, http, headers):
+    def measured(self, client, action, verified, receipt, http, headers, settings):
         assert (OBSERVED, self.expected) in self.executed
         if not self.observed:
             assert (DEFAULT, None) in self.executed
@@ -119,15 +119,40 @@ class ReviewProbe:
         assert vote.get("verified_recommendation_id") == self.expected
         assert vote["plan_revision_id"] == self.revision and vote["decision_id"] is None
         assert vote["objective_id"] == self.goal and vote["measurement_environment_id"] == ENV_ID
-        progress = http.get(f"/api/goals/objectives/{self.goal}/progress", headers=headers)
-        assert progress.status_code == 200
-        assert progress.json()["attributedToObjective"][installed.METRIC] == 1.0
+        if self.observed:
+            assert client.db.execute("""SELECT count(*) FROM nexus_exact_learning_consent
+                WHERE grant_id=%s AND org_id=%s AND environment_id=%s AND revoked_at IS NULL
+                AND granted_at<=now() AND expires_at>now()""", (self.grant, ORG, ENV_ID)).fetchone() == (1,)
+
+        def progress():
+            response = http.get(f"/api/goals/objectives/{self.goal}/progress", headers=headers)
+            assert response.status_code == 200
+            result = response.json()
+            assert result["attributedToObjective"][installed.METRIC] == 1.0
+            return result["revisionId"], result["planHistory"], result["plan"]
+
+        from app.services.objective_capability_composer import replan_due_objectives
+        from app.services.verified_play_learning import deliver_verified_play_learning
+
+        assert progress()[0] == self.revision
+        tick = replan_due_objectives(client, org_id=ORG, settings=settings)
+        saved = progress()
+        assert tick["scanned"] == 1
+        assert tick["replanned"] == int(saved[0] != self.revision)
+        assert len(saved[1]) == 1 + tick["replanned"]
+        assert deliver_verified_play_learning(client, ORG, verified["id"]) == "complete"
+        assert replan_due_objectives(client, org_id=ORG, settings=settings) == {"scanned": 1, "replanned": 0}
+        assert progress() == saved
+        assert client.db.execute("SELECT org_id::text,outcome_polarity,metadata FROM strategy_performance_records").fetchall() == rows
+        self.successors = tick["replanned"]
 
 
 @pytest.mark.parametrize("arm", ["observed", "advisory"])
-def test_installed_recommendation_lineage(monkeypatch, arm):
+def test_installed_recommendation_lineage(monkeypatch, arm, request):
+    monkeypatch.setattr(installed, "ENVIRONMENT", "staging")
     probe = ReviewProbe(arm == "observed")
     installed.run_installed_sla_rescue(
         monkeypatch, interrupt=True, triggered=True, restart=False, review_probe=probe,
         dated_goal={"statement": "Rescue 10 tickets this year", "metricKey": "tickets_rescued",
                     "definitionConfirmed": True, "target": 10})
+    request.node.user_properties.append(("scheduled_successors", str(probe.successors)))

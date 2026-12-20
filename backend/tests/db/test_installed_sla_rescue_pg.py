@@ -763,6 +763,15 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                             connector_secrets_encryption_key="a" * 64,
                             disable_execute=False, disable_connectors=False)
 
+        if review_probe:
+            # Disposable loopback only. Use the existing workspace-scoped compiler
+            # before snapshot hashing, with no changes to deployed defaults.
+            settings = settings.model_copy(update={
+                "app_env": "test", "objective_verified_reuse_qualification_enabled": True,
+                "objective_verified_reuse_qualification_org_id": ORG,
+                "objective_verified_reuse_qualification_environment_id": ENV_ID,
+            })
+
         def noop(*_a, **_k):
             return None
         monkeypatch.setattr(goals, "shared_service_client", lambda *_a, **_k: client)
@@ -1403,7 +1412,7 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             assert measure().verified == 0 and events("VERIFIED SUCCESS") == [verified]
             assert events("ACTIONED") == [action] and credit()[METRIC] == 1.0
             if review_probe:
-                review_probe.measured(restored, action, verified, receipt_id, http, auth(REQUESTER))
+                review_probe.measured(restored, action, verified, receipt_id, http, auth(REQUESTER), settings)
             assert calls.count(WRITE) == 1 and len(receipts()) == 1
             if triggered:
                 assert read_creation(fresh, run_id, workflow_id, legacy=restart == "legacy_first",

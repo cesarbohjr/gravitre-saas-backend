@@ -61,6 +61,10 @@ jobs:
           expected = [f"test_installed_recommendation_lineage[{arm}]" for arm in ("observed", "advisory")]
           assert [case.get("name") for case in cases] == expected
           assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
+          for case in cases:
+              count = case.find("./properties/property[@name='scheduled_successors']").get("value")
+              assert count in {"0", "1"}
+              print(case.get("name"), "scheduled successors", count, "replay successors 0")
           print("Installed Goal lineage checks passed with zero skips", expected)
           PY
 
