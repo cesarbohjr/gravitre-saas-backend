@@ -8,6 +8,8 @@ on:
       - 'backend/tests/db/test_workflow_forecasts_signed_pg.py'
       - 'backend/tests/db/test_workflow_deadline_pg.py'
       - 'backend/tests/db/test_workflow_deadline_postgrest_pg.py'
+      - 'backend/tests/db/test_workflow_deadline_observer_guard_pg.py'
+      - 'backend/tests/db/deadline_observer_guard.py'
       - 'backend/app/ml/workflow_deadline.py'
       - 'backend/tests/services/test_workflow_duration_caller_ablation.py'
       - 'backend/app/services/predictive_operations_engine.py'
@@ -134,16 +136,19 @@ jobs:
           print("NEXUS-LEARN-001 observed workflow evidence passed with zero skips", sorted(expected))
           PY
           python -m pytest -q -rs --tb=short --show-capture=no tests/db/test_workflow_deadline_pg.py \
-            tests/db/test_workflow_deadline_postgrest_pg.py --junitxml=qualification-evidence/workflow-deadline.xml
+            tests/db/test_workflow_deadline_postgrest_pg.py tests/db/test_workflow_deadline_observer_guard_pg.py \
+            --junitxml=qualification-evidence/workflow-deadline.xml
           python - <<'PY'
           from xml.etree import ElementTree
           cases = list(ElementTree.parse("qualification-evidence/workflow-deadline.xml").iter("testcase"))
           expected = {"test_signed_goal_prestart_abstention_and_terminal_timing",
                       "test_signed_goal_observer_process_restart",
-                      "test_observer_recovery_reads_under_application_role_postgrest"}
+                      "test_observer_recovery_reads_under_application_role_postgrest",
+                      "test_prestart_observer_only_reads",
+                      "test_restarted_observer_only_reads"}
           assert len(cases) == len(expected) and {case.get("name") for case in cases} == expected
           assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
-          print("Signed Goal timing, independent observer restart and application-role PostgREST recovery passed with zero skips", sorted(expected))
+          print("Signed Goal timing, independent observer restart, application-role PostgREST recovery and read-only observer guard passed with zero skips", sorted(expected))
           PY
           ISOLATED
       - uses: actions/upload-artifact@v4

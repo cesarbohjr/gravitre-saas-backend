@@ -6064,3 +6064,15 @@ Static dependency review only. Joined signed persistence remains open. Front nee
 - **Cause: not established.** The fast, not-live-served results point to the unified turn stopping before a model reply, but the phase2 rows don't print the outcome code, so this run cannot show why. Backend changes since 50554850245 include `75118dc18` (connect-first on the live write path), `3d78040c4` and `1f5d77b01` (repeat cache). Each newly failing case is a fresh case id in the same isolated org. Core to triage. Voice makes no change to tests or runtime here.
 - **Evidence** (codes only): [`standing.summary.txt`](voice-lane-20261218/live-run-50582886327/standing.summary.txt).
 - **Total recorded across the four Voice rows:** persona 0.509, mapper 0.064, ttft 0.230, phase2 0.200, which is **USD 1.003 of 20**. Unspent money returns to the reserve. No further paid runs under the closeout. M1 Voice NOT CERTIFIED.
+### Platform Integration, 2026-12-20: Nexus's read-only observer guard (`2fc2a5cc0`) reviewed and wired into CH-67
+
+- **Review of `2fc2a5cc0`** (test-only, two new Nexus-owned files; `test_workflow_deadline_pg.py` unchanged). The guard logs instead of raising, so the observer's own exception handling can't hide a violation. It covers the parent process and every restart subprocess.
+- **Local, DIAGNOSTIC, no egress, PG 16 + PostgREST 16.6:** the three deadline files give 5 passed (3 existing + 2 new).
+- **Independent knockout** (a different route from Nexus's two). A swallowed `client.table("organizations").update(...)` was planted in `evaluate` through the *injected* client, not a new one. Both new tests failed on the recorded `UPDATE "organizations"`, in the parent and in the restart subprocess. The observer was restored afterwards and the worktree was clean.
+- **Known limits (low, not blocking):**
+  - Only `psycopg.Cursor.execute` is hooked, so `executemany`, `copy` and server-side cursors are not covered.
+  - The PostgREST test does not run under the guard.
+  - A `WITH … SELECT` statement would be flagged as a write. That fails safe.
+  - Core's medium latent finding above applies as well: a `SELECT rpc(...)` is logged as a read, so a writing RPC inside the observer would pass. Wiring the guard into CH-67 doesn't close that; it remains with Nexus.
+- **CH-67 wiring.** The path filter now includes both guard files. The guard test was added to the deadline pytest invocation. The expected JUnit name set went from 3 to 5, adding `test_prestart_observer_only_reads` and `test_restarted_observer_only_reads`. Local replay of the invocation plus the extracted assertion: 5 passed, exact set, zero skips. The hosted CH-67 readback is pending.
+- Status: M1 NOT CERTIFIED. Production atomic metering is unchanged: the token form was denied, and the change remains a founder action.
