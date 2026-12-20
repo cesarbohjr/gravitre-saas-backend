@@ -652,3 +652,41 @@ async def test_eco001_chat_http_ingress_forwards_authoritative_actor_and_tenant_
     assert agent._captured["user_id"] == "user-1"
     assert agent._captured["agent_id"] == "qa-agent-revops"
     assert agent._captured["query"] == "Inspect my pipeline before proposing a change"
+
+
+async def test_immediate_resend_hits_response_cache_through_router_history(async_client, monkeypatch):
+    """Nexus note on 3d78040c4: the reply the client replays (UIMessage parts) must
+    match what the router cached, or an immediate double-send never hits."""
+    from app.services.intent_gateway import GatewayContext, evaluate_intent_gateway
+
+    _authenticate(org_id="org-1")
+    _mock_prepare_stream_guardrails(monkeypatch)
+    intelligence = _mock_agent_intelligence_stream(monkeypatch, content="  Lobby machine is fine.\n")
+    question = "status ping for the lobby coffee machine"
+    first = await async_client.post(
+        "/api/assistant/chat",
+        headers={"Authorization": "Bearer token"},
+        json={"messages": [{"role": "user", "content": question}], "conversation_id": "conv-rc", "tools": []},
+    )
+    assert first.status_code == 200
+    conversation_id = intelligence._captured["conversation_id"]
+    resend = await async_client.post(
+        "/api/assistant/chat",
+        headers={"Authorization": "Bearer token"},
+        json={
+            "messages": [
+                {"role": "user", "parts": [{"type": "text", "text": question}]},
+                {"role": "assistant", "parts": [{"type": "text", "text": "  Lobby machine is fine.\n"}]},
+                {"role": "user", "parts": [{"type": "text", "text": question}]},
+            ],
+            "conversation_id": conversation_id,
+            "tools": [],
+        },
+    )
+    assert resend.status_code == 200
+    history = intelligence._captured["conversation_history"]
+    decision = await evaluate_intent_gateway(
+        GatewayContext(message=question, org_id="org-1", conversation_id=conversation_id, conversation_history=history)
+    )
+    assert decision.candidate_id == "response_cache"
+    assert decision.answer == "Lobby machine is fine."
