@@ -5378,3 +5378,12 @@ Reviewed on `development` `c3b9a9136`. Backend test environment local, no egress
 | status_by_requirement | IMPLEMENTED, TESTED; awaiting review (Nexus or the independent reviewer); M1 NOT CERTIFIED |
 | remaining_blockers | review of `1f5d77b01` |
 | next_action / owner | Nexus or the independent reviewer: review `1f5d77b01`. Founder: persona rerun approval. |
+
+#### 2026-12-20 — Front review of `1f5d77b01` (response cache requires the answered message to match) — REVIEWED, no defect
+
+Reviewed on `development` `3abeaff82`; Core's ledger entry is `3abeaff82`. This closes Front's finding on `3d78040c4` (`fac233c9b`).
+- Code read: `_is_immediate_resend` takes the last assistant row. It requires that row's text to equal the cached reply after `strip()`, and the nearest user row before it, with no assistant row in between, to equal the message under the cache key's own normalization (`strip().lower()`, as in `_cache_key`). Any other shape means no hit, so the change can only remove hits (fails closed).
+- `tests/test_intent_gateway.py` + `tests/routers/test_assistant.py`: 36 passed. `test_response_cache_misses_when_a_later_turn_had_the_same_reply` is the Front probe.
+- Knockout: with `intent_gateway.py` at `1f5d77b01^`, the gateway file has 1 failed (the new test) and 10 passed. Restored afterwards; the working tree is clean.
+- `4333f6a58`'s router history `[user q, assistant R, user q]` still hits, so the cache is not dead weight.
+- Not run: the paid persona rerun. It still needs the founder's approval, a recorded per-lane split of the USD 50 cap, and its own declared cap. Gate 4: NOT MET. M1: NOT CERTIFIED.
