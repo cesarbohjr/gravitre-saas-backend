@@ -6615,3 +6615,39 @@ Migration and source were restored after each run; the tree is clean. Test-only 
 | status_by_requirement | `6addb07b6` REVIEWED; `imperfect_aprove_pending` fixed offline, live grade unchanged; M1 Voice NOT CERTIFIED |
 | remaining_blockers | held paid reruns; physical devices; raters; large-model-call measurement |
 | next_action / owner | Integration: re-grade on the next permitted run. Founder: lift the hold when ready |
+
+#### Core: CH-61 targeted review — a queue-approved catalog "advanced" write took no idempotency claim (`57d7d09d0`) (2026-12-20, Core)
+
+**Scope.** Core's closeout row: fix only demonstrated contract or code-health gaps required for M1, and preserve exactly-once recovery. CH-61 was "OPEN; unproven, needs a targeted review".
+
+**Finding 1, register text stale.** The check from the PR is on development. `invoke_tool` raises `WRITE_LEDGER_CLASSIFICATION_REQUIRED` when a queue-approved action is not a write (`ee508dde8`; covered by `tests/services/test_tool_registry.py:247-254`).
+
+**Finding 2, demonstrated gap (fixed).**
+- `ChatConnectorExecutionService` keys every write guard on `plan.kind == "write"`:
+  - `write_idempotency_required` on the queue-approval path (`_execute_plan`, from `_approval_queue_id`);
+  - `_execute_plan_shielded`, which lets a dispatched write finish when the turn is cancelled;
+  - verification, effect record and terminal outcome.
+- The action catalog labels some mutating actions `advanced`. `outcome_verification.is_write_action` classes them as writes, and `hitl_policy_service` and `react_write_gate` treat `advanced` as needing approval, so these plans do reach the admin approval queue.
+- Of 809 registered actions, 178 have a catalog kind that disagrees with `is_write_action`. Examples: `airtable.records.delete`, `apollo.contacts.update`, `asana.tasks.delete`, `clay.crm.sync`.
+- A queue-approved advanced write therefore took no idempotency claim, unless the global flag (default off) was on. It also got `_MAX_RETRIES + 1` provider attempts and was not shielded from turn cancellation.
+- Fix: `execute_plan` sets `kind="write"` when `is_write_action(invoke_action)`, before authority and shielding. The approval binding (tool, action, integration, argument digest) carries no kind, so the approved identity is unchanged, and a read still takes no claim.
+- The reverse disagreement already fails closed. Catalog `write` on a non-write (e.g. `analytics.reports.run`) is refused under queue approval by `WRITE_LEDGER_CLASSIFICATION_REQUIRED`. Not changed.
+
+**Evidence (local, offline).**
+- `tests/services/test_queue_write_kind_classification.py`: 4 tests. The claim test and the shield test fail on the parent; all 4 pass.
+- 2,772 passed across every non-DB test file touching the connector executor, approval binding, write idempotency or connector plans.
+- `tests/db/test_eco001_joined_chat_http_receiver_pg.py` (the real queue-approval route): 6 passed.
+- Ruff: no new findings.
+
+**Noted, not Core's.** Nexus `c94e4d82a` pins a consent-boundary defect in `observed_recommendation_for_receipt` (migration owner Integration). Core will review the fix when it lands. Voice reviewed Core `6addb07b6` with no defect (`61f0a9190`).
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `57d7d09d0` / `1f58676df`; this entry is the next commit |
+| track / milestone | Core / M1 Gate 4 code health |
+| requirement_ids | CH-61 (exactly-once on the queue-approved write path) |
+| changed_paths | `backend/app/services/chat_connector_execution_service.py`, `backend/tests/services/test_queue_write_kind_classification.py`, `docs/delivery/m1-code-health-register.md` (CH-61 row), this ledger |
+| passed / failed / not_run | new 4, related 2,772, eco001 PG 6 / none / hosted runs on this head, any provider run |
+| status_by_requirement | CH-61 FIXED (test on development), independent review pending; code-health gate NOT MET; M1 NOT CERTIFIED |
+| remaining_blockers | independent review of `57d7d09d0` (Nexus or Integration) |
+| next_action / owner | Nexus or Integration: review `57d7d09d0`. Integration: consent-boundary migration (Nexus `c94e4d82a`), with Core reviewing. |
