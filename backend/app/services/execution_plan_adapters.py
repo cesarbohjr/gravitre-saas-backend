@@ -247,6 +247,25 @@ def bridge_offered_action_with_plan(
     return plan, pending_action, bridged_offered
 
 
+def pending_task_write_identity(pending: dict[str, Any]) -> tuple[str, str | None, dict[str, Any]]:
+    """Action, connector and arguments of a legacy pending task.
+
+    A staged connector write keeps its identity only in ``params``
+    (``invoke_action`` / ``integration`` / ``args``); reading the top level
+    alone named the step "pending_action" on connector "connector", so the
+    availability check and its refusal audit described a write that does not
+    exist (Voice imperfect_aprove_pending).
+    """
+    params = safe_normalize_stored_dict(pending.get("params"))
+    action = str(pending.get("action") or pending.get("tool") or params.get("invoke_action") or "pending_action")
+    connector_id = str(pending.get("connector_id") or params.get("integration") or "") or None
+    if params.get("invoke_action"):
+        args = safe_normalize_stored_dict(params, key="args")
+    else:
+        args = params
+    return action, connector_id, args
+
+
 def bridge_pending_task_with_plan(
     pending: dict[str, Any],
     *,
@@ -262,7 +281,7 @@ def bridge_pending_task_with_plan(
     if existing_plan is not None:
         plan = existing_plan
     else:
-        action = str(pending.get("action") or pending.get("tool") or "pending_action")
+        action, connector_id, args = pending_task_write_identity(pending)
         plan = ExecutionPlan(
             plan_id=plan_id,
             summary=objective or action,
@@ -272,10 +291,10 @@ def bridge_pending_task_with_plan(
                     step_id="pending_primary",
                     title=action,
                     kind="write" if pending.get("requires_approval") else "read",
-                    connector_id=str(pending.get("connector_id") or "") or None,
+                    connector_id=connector_id,
                     action_key=action,
                     status="pending",
-                    meta={"pending_status": pending.get("status"), "args": safe_normalize_stored_dict(pending.get("params"))},
+                    meta={"pending_status": pending.get("status"), "args": args},
                 )
             ],
             source="pending_task_bridge",

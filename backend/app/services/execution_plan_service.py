@@ -226,13 +226,15 @@ def _steps_from_current_plan(current_plan: dict[str, Any]) -> list[ExecutionStep
 
 
 def _steps_from_pending_task(pending: dict[str, Any]) -> list[ExecutionStep]:
-    action = str(pending.get("action") or pending.get("tool") or "pending_action")
+    from app.services.execution_plan_adapters import pending_task_write_identity
+
+    action, connector_id, _args = pending_task_write_identity(pending)
     return [
         ExecutionStep(
             step_id="pending_primary",
             title=action,
             kind="write" if pending.get("requires_approval") else "read",
-            connector_id=str(pending.get("connector_id") or "") or None,
+            connector_id=connector_id,
             action_key=action,
             status="pending",
             meta={"pending_status": pending.get("status")},

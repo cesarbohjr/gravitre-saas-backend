@@ -218,12 +218,13 @@ def resolve_executable_connector_plan(
             return derived
         if (
             derived is not None
-            and not derived.args
             and frozen is not None
             and frozen.invoke_action == derived.invoke_action
+            and (not derived.args or dict(derived.args) == dict(frozen.args))
         ):
             # The step names the action but carries no payload (a step the
-            # reasoning loop planned); the frozen approved write is the same
+            # reasoning loop planned), or the same payload (a step bridged
+            # from the staged write); the frozen approved write is the same
             # action with the details the user saw and approved.
             return frozen
         if derived is not None and (derived.invoke_action or derived.integration):

@@ -203,3 +203,37 @@ async def test_provider_failure_after_the_check_writes_no_refusal_audit(intellig
     )
     assert execute.await_count >= 1, done.full_content
     assert not _refusals(submitted)
+
+
+def _stored_seed(**args):
+    """The seed as conversation state stores it: the write path bridges a
+    params-only pending write into a canonical ExecutionPlan on save."""
+    from app.services.execution_plan_adapters import enrich_task_state_patch
+
+    seed = _seed(**args)
+    return {**seed, **enrich_task_state_patch(seed, current_state={})}
+
+
+def test_bridged_plan_names_the_pending_write_from_its_params():
+    from app.services.execution_dispatch import resolve_executable_connector_plan
+
+    state = _stored_seed(to=_SECRET, subject="Hi", body="Hello")
+    step = state["execution_plan"]["steps"][0]
+    assert (step["action_key"], step["connector_id"]) == ("gmail.messages.send", "gmail")
+    plan = resolve_executable_connector_plan(state)
+    assert (plan.invoke_action, plan.integration) == ("gmail.messages.send", "gmail")
+    assert plan.args == {"to": _SECRET, "subject": "Hi", "body": "Hello"}
+
+
+@pytest.mark.asyncio
+async def test_blocked_confirmation_of_a_stored_pending_write_names_its_action(intelligence):  # noqa: F811
+    """imperfect_aprove_pending: the refusal audit named "pending_action" / "connector"."""
+    _, submitted = await _approve(
+        intelligence, availability=None, state=_stored_seed(to=_SECRET, subject="Hi", body="Hello")
+    )
+    audits = _refusals(submitted)
+    assert len(audits) == 1
+    meta = audits[0]["metadata"]
+    assert (meta["invoke_action"], meta["integration"]) == ("gmail.messages.send", "gmail")
+    assert meta["availability_error_code"] == "connector_not_connected"
+    assert _SECRET not in repr(audits[0])
