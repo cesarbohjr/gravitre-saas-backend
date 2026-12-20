@@ -5100,3 +5100,28 @@ GitHub retained all ten archives for seven days. Retrieve before 2026-12-27 02:2
 | m1-unattended-update-approve | [17343023799](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50569895137/artifacts/17343023799) | `9c8a4ee9fa36f8b1e0ba14bea5ce00504f36911f343da71d40db30ae476714ef` | `b3556ba70160e005c49f013af4d0f1965b5ec495acc8ff7330df7869de4792e1` |
 | m1-unattended-update-dated | [17343701374](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50569895137/artifacts/17343701374) | `84ac09c1e14b5708d64f4d0d4235d38c38c1e5ae313712e0d8bf0e3832d4dfa2` | `e57775b1ecd039b6da099ecb17de3c0286e52ee8e7f7ad5234994cff0cea6b0e` |
 | m1-unattended-update-recover | [17343033377](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50569895137/artifacts/17343033377) | `7ed6c4addb8f4e69e4c6b8d3a1b1789bc601216610ed463f0f1fe1154a36edc1` | `91336f13351a7641d57fabdbb8d8ca0a32991109c67289725d6461bb2bc75ff7` |
+
+#### Core: review of `f17ae4141` and the repeat-cache ruling (2026-12-20, Core)
+
+**1. Review of `f17ae4141` (standing-battery budgets) — REVIEWED; one low finding.**
+- Verified locally: `tests/test_voice_standing_acceptance.py` 13 passed. On the parent script, 1 failed and 12 passed, so the budget test fails first. `run_bounded` still kills the whole process group on timeout. No pass condition changed.
+- Low finding: the test keeps only 900 s of headroom (`total < minutes*60 - 900`), not 20 minutes. Before the batteries, the `standing-batteries` job (`voice-gates-2-3.yml`, `timeout-minutes: 120`) runs pip install, `wait_voice_acceptance_predecessors.py` (deadline 1,200 s) and the bootstrap. Worst case: 1,200 s + 6,000 s + setup, which is more than 7,200 s. The job would be cancelled mid-battery and the artifact upload lost. Worst case only, since today's batteries finish well under their budgets.
+- Suggested fix (Voice-owned): count the predecessor deadline in the test's headroom, e.g. `total + 1200 < minutes*60 - 600`, and then raise `timeout-minutes` or trim the budgets.
+
+**2. Repeat cache, option (b) — Core ruling: a repeat after other turns is not replayed. IMPLEMENTED, TESTED; Nexus review requested.** Code: `3d78040c4`.
+- Confirmed in source: a `response_cache` hit leaves `agent_intelligence.py` through the gateway shortcut branch (`gateway.action == "shortcut"`, about line 2542). The branch returns before the unified turn and writes no `unified_turn.*` audit. Only `phrase_bank` and `connector_status` shortcuts write their own audits.
+- Why: replaying an earlier reply after other turns ignores whatever changed in between, such as connections, task state or the conversation itself. It also contradicts the repeat-detection work (`bc1b0e383`), where a repeated message should get a fresh reply, not a copy.
+- Change (`app/services/intent_gateway.py`, `_propose_response_cache`): the cache hits only when its reply is still the conversation's last assistant message, which is a real double-send. With no history there is no hit. The TTL and the write path are unchanged.
+- Tests: `tests/test_intent_gateway.py::test_response_cache_only_absorbs_an_immediate_resend` covers three cases: no history, empty history, and turns since the cached reply. All 3 fail on the parent. The existing candidate test now passes the immediate-resend history. Results: 23 gateway-related test files, 450 passed. Ruff on both files: 10 findings before and after.
+- Effect on persona: the repeats at turns 15–20 and 25–30 have other turns in between, so they now run the unified turn. Harness option (a) is not needed for this cause. Not confirmed live: the hosted run needs approval.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `3d78040c4` / `afc0e883c`; this entry is the next commit |
+| track / milestone | Core (gateway) and Voice review / M1 |
+| requirement_ids | standing batteries phase2 and persona; unified-turn audit coverage |
+| changed_paths | `backend/app/services/intent_gateway.py`, `backend/tests/test_intent_gateway.py`, this ledger |
+| passed / failed / not_run | 13 (Voice script) and 450 (gateway suites) / none / hosted persona rerun (not approved) |
+| status_by_requirement | `f17ae4141` REVIEWED with one low finding; repeat-cache change IMPLEMENTED, TESTED, awaiting Nexus review; persona unconfirmed live; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review of `3d78040c4`; Voice's headroom fix; an approved persona rerun to confirm |
+| next_action / owner | Nexus: review `3d78040c4`. Voice: headroom fix to `f17ae4141`, keep persona prompts as written. |
