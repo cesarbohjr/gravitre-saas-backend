@@ -6387,3 +6387,44 @@ Observations outside the scope (not defects of this patch):
 - When the model call errors (`outcome_kind: error`), the function falls through to classical before connect-first, which is the same as before.
 - A two-vendor phrase ("create an apollo and a hubspot list …") names no single vendor and is not handled by connect-first.
 - A failed live lookup raises rather than answering connect-first; what the caller then shows was not reviewed.
+
+**Founder direction for Claude Core, Nexus, Front, Voice and Integration: no paid runs.** Hold both Voice Phase 2 and Apollo confirmation; no metered provider calls, paid CI, credits, provider changes, or production/settings changes. Integration keeps the joined signed Goal proof first. Voice reuses reviewed diagnostics and redaction; an uninvolved Front or Nexus reviewer finishes the offline Apollo review if still missing. Run only a distinct provider-free synthetic case when it adds evidence. Do not count offline evidence as live-provider or physical-device acceptance. Keep existing grades and gates unchanged.
+
+#### Core: NEXUS-DG-001 — capability routing keys no longer reach a step frozen to its concrete write (`5df789b5e`); one fixture-schema line in the founder proof file still needs founder approval (2026-12-20, Core)
+
+**Defect (Core runtime, demonstrated).**
+- Hosted run [50588138847](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50588138847) on `23c677b4c` fails both `test_installed_recommendation_lineage` arms with `calls == [get, activities, update]`. The read-back after the write is missing.
+- Cause: inside the qualification gate, `compile_objective_write` freezes the single capability write to `proof_sdk.tickets.update`, but the step keeps `capability_id` in its config. `handlers._invoke_canvas_registered_tool` keyed its capability branch on that config, so `_capability_fallback` and `preferred_vendor` were added to a concrete call.
+- Only capability invocation consumes those keys (`capability_availability.py:444–528`), so on the concrete path they reached the provider and the receipt's original args unconsumed.
+- `connectors/sdk/verification.py:_verify_partner_fields` then refused `sdk_request_not_covered`. The write stayed unverified and no read-back ran. CesarJr's new `ReviewProbe.written` check (`426784edd`) fails on the same cause.
+- The ordinary installed Play is unaffected: it dispatches `capability.support.ticket.update`, and those keys are consumed there.
+
+This is the handoff in CesarJr's "NEXUS-DG-001 installed Goal receipt boundary" entry (`5eb8bc212`), Integration's follow-up, and Nexus item 1 above. Nexus item 2 is the fixture gap below.
+
+**Fix.** Only a `capability.*` action now receives `_capability_fallback`, `preferred_vendor` and `_capability_required_vendor`. A concrete step that carries a `capability_id` still enforces the required-ticket-identity refusal. Approval, cancellation, tenant isolation, rate limits and exactly-once recovery are unchanged: the same binding, preflight and write path runs, minus three keys that nothing consumed.
+
+**Evidence (local, `426784edd` + `5df789b5e`).**
+- `tests/services/test_compiled_read_invoke.py`: 3 new tests. The concrete-write test fails on the parent. All 29 pass.
+- `test_dispatch_connector_resolution`, `test_gate_write_seal` and `test_objective_write_after_earlier_steps`: 53 passed.
+- `test_installed_sla_rescue_pg.py`: 18 passed (normal, signed_trigger, interrupt and restart arms).
+- Ruff: no new findings.
+- `test_installed_sla_recommendation_pg.py` unedited: both arms now get past the read-back and `ReviewProbe.written`. Both then fail at the vote: `plan_revision_id` is None, expected the proven revision.
+
+**Remaining gap: fixture schema, in a CesarJr-owned file.**
+- `ReviewProbe.schema()` creates `run_approvals` without `created_at`. `objective_performance_intelligence._approved` requires `run_approvals.created_at <= committed`, so the approved run is not proven and the vote has no revision.
+- Production `20250204000006` defines `created_at timestamptz NOT NULL DEFAULT now()`.
+- One line in `ReviewProbe.schema()` makes both arms pass (2 passed locally; the file was then restored):
+  `"ALTER TABLE run_approvals ADD COLUMN created_at timestamptz NOT NULL DEFAULT now()"`
+- Core has not edited the file. **Founder approval needed.** Alternatively, the founder adds the line.
+- `decision_id` stays unset for M1, as directed.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `5df789b5e` / `2c6e4bf8f`; this entry is the next commit |
+| track / milestone | Core / M1 closeout, Gate 4 NEXUS-DG-001 signed Goal proof |
+| requirement_ids | NEXUS-DG-001 (approval, receipt, verification and recommendation lineage) |
+| changed_paths | `backend/app/workflows/handlers.py`, `backend/tests/services/test_compiled_read_invoke.py`, this ledger |
+| passed / failed / not_run | unit 29 + 53, SLA Rescue PG 18 / recommendation PG 2 (vote revision, fixture schema) / hosted qualification on this head, any paid run |
+| status_by_requirement | concrete-write verification defect FIXED (local); signed Goal proof NOT PASSING until the fixture line lands; M1 NOT CERTIFIED |
+| remaining_blockers | founder: approve or add the `run_approvals.created_at` line in `test_installed_sla_recommendation_pg.py` |
+| next_action / owner | Founder: the fixture line. Nexus: review `5df789b5e` (Core does not review its own code). Integration: hosted qualification on this head. |
