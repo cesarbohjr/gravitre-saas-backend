@@ -397,3 +397,7 @@ Integration / NEXUS-LEARN-001 F2 OPEN. [747aaeb0e17feff7d8882e860cc4decd0e0a865a
 #### CH-20 backend static checks — 2026-12-20 UTC
 
 **CH-20 tooling implemented. Gate 4 remains open.** [40213ca969143f92ebcd21d0ed2279c0b3e765db](https://github.com/cesarbohjr/gravitre-saas-backend/commit/40213ca969143f92ebcd21d0ed2279c0b3e765db) / tree `22cf9c5adfe27216d4ad209b742a44aad5b75d5a`. [Isolated CI](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50610537747/job/156165687626) caught five negative controls. Zero F821/F822/F823 findings across all 1,579 application Python files. Strict typing passed for the two Goal decision-lineage and target-window modules only. [Verified artifact, scope and handoff](branch-consolidation-20261216/README.md#ch-20-backend-static-checks--2026-12-20-utc).
+
+#### CH-23 retrieval model initialization — 2026-12-20 UTC
+
+**CH-23 PARTIAL.** [2d6e324c418efbf536e46a46070116f4ee279d10](https://github.com/cesarbohjr/gravitre-saas-backend/commit/2d6e324c418efbf536e46a46070116f4ee279d10) / tree `60a94c90e3a6bbb2561a99bd2cc76cd1bc70837f`. [Isolated guard](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50611051312/job/156167267170) passed. Loading the retrieval helper, empty input and disabled ranking made zero heavyweight model import attempts. Two enabled calls reused one synthetic encoder. Two local regressions were detected. Full startup and retired-import coverage remain open. [Evidence and limits](branch-consolidation-20261216/README.md#ch-23-retrieval-model-initialization--2026-12-20-utc).
