@@ -274,6 +274,10 @@ Found from `development` CI: the signed-in journey failed once (run 50451279933 
 
 Follow-up to the integration check (`1bdf93a2d` nit): a refusal Core answered now clears the mark, so a later decision by someone else does not move focus; a held, unconfirmed decision keeps it. Same 37 journey cases passed, 3 skipped; tsc and eslint clean. The signed-in journey (run 50456122649 at `939fa2122`, which includes `8f3c3f808`) passed.
 
+### Ask: a remembered conversation that is gone, rendered check (2026-12-20)
+
+Sweep after `37144920f`. Core's changes since then (SLA Rescue ticket triggers in the Plays, Workflows and Goals routers, `is_retryable` sent only as a real boolean) add no field or error code that Front reads, so no client change was needed. The web lint's hook warnings were checked for behaviour: on Ask, the conversation list is rebuilt on every render while it can't be read, so effects that depend on it run again. I suspected this stranded the "is the remembered conversation still there" check. A rendered test showed it does not: Core's 404 clears the remembered conversation and a 503 keeps it. New `e2e/front-journey/ask-stored-conversation-gone.spec.ts` (list 503; conversation 404 or 503) pins that behaviour and checks that the page's reads of the conversation stop once it has loaded. Planted faults caught: a 404 that no longer clears the conversation, and a 503 treated as gone. 12 passed with `chat-send-journey.spec.ts` (desktop and phone Chromium, local fixtures). **Found, not fixed:** while Ask starts with a remembered conversation it reads the conversation 4 times (desktop) or 5 times (phone) and its messages 3 or 4 times before settling. They are bounded duplicate reads with no visible effect, so the 2,400-line workspace was not reworked for them. No `apps/web` code change.
+
 ## Web AI-workspace and Voice audit: dispositions (2026-12-13)
 
 These are the findings of the earlier read-only audit of `/ai` and web Voice, rechecked against `development`.
