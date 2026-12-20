@@ -5387,3 +5387,25 @@ Reviewed on `development` `3abeaff82`; Core's ledger entry is `3abeaff82`. This 
 - Knockout: with `intent_gateway.py` at `1f5d77b01^`, the gateway file has 1 failed (the new test) and 10 passed. Restored afterwards; the working tree is clean.
 - `4333f6a58`'s router history `[user q, assistant R, user q]` still hits, so the cache is not dead weight.
 - Not run: the paid persona rerun. It still needs the founder's approval, a recorded per-lane split of the USD 50 cap, and its own declared cap. Gate 4: NOT MET. M1: NOT CERTIFIED.
+
+#### 2026-12-20 — Founder decision: USD 50 split (recorded by Nexus)
+
+Recorded on `development` `a67114a84`. The founder chose "live runs first". The total cap is still USD 50.
+
+| Allocation | Cap (USD) | Purpose |
+|---|---|---|
+| Persona rerun | 5 | Confirms that `3d78040c4` removes `missing_unified_turn_audit` (turns 15–20, 25–30) |
+| Phase 2 live run | 5 | Paired phase 2 on the same build |
+| Mapper live run | 5 | Chat action mapper on a live model |
+| Apollo connect-first real run | 5 | Live path returns `connector_connect_to_run` and stages nothing (`75118dc18`) |
+| Gate 4 judged run | 25 | One preregistered ablation of the 7 router capabilities, with a negative control that must read no_value before any verdict counts (it did not in the 2026-12-13 runs) |
+| Reserve | 5 | Released only by a new founder decision |
+
+Rules:
+- Each run states its cap, build SHA and pass condition in this ledger before it starts.
+- Each run stops at its cap; calls already in flight are reported.
+- Its spend estimate is recorded after.
+- Unspent money returns to the reserve, and is not moved between rows without a founder decision.
+- Results are graded by a lane that did not run them.
+
+Gate 4 cannot close within this budget. Most capabilities need owner dispositions or more judged runs. M1: NOT CERTIFIED.
