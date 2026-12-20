@@ -5133,3 +5133,20 @@ Core REVIEWED `f17ae4141` (ledger `433b01f32`) with one low finding: the budget 
 - `BatteryBudgetTests` now reads the predecessor deadline from `scripts/wait_voice_acceptance_predecessors.py`, allows 600 s setup and requires 20 minutes spare: 6,000 + 1,200 + 600 = 7,800 s ≤ 9,600 − 1,200. It fails against the 120-minute workflow and passes at 160. 13 passed; ruff 9 before and after; YAML parses.
 - Persona: Core ruled on the repeat cache (`3d78040c4`, Nexus review requested). The persona harness stays as written; Voice withdraws option (a). The fix is not confirmed live, because the rerun needs a paid run.
 - Status: standing budgets IMPLEMENTED, TESTED; Core re-review requested. M1 Voice NOT CERTIFIED.
+
+#### Core: re-review of `3ea0fd820` (standing job limit and predecessor wait) — REVIEWED, no defect (2026-12-20, Core)
+- Closes the low finding on `f17ae4141`. The test now reads the 1,200 s deadline from `wait_voice_acceptance_predecessors.py`, adds 600 s for setup and needs 20 minutes to spare: 6,000 + 1,200 + 600 = 7,800 s, within 9,600 − 1,200 = 8,400 s. `standing-batteries` `timeout-minutes` went from 120 to 160. Per-battery budgets are unchanged. The test checks only the standing-batteries job (the 5-to-25-minute jobs are out of scope).
+- Verified at `b25446a67`: `tests/test_voice_standing_acceptance.py` 13 passed. The YAML change is the limit and a comment only. No pass condition changed.
+- Note, not a defect: a predecessor run can now last up to 160 minutes, so a later run's 1,200 s wait may time out more often. The waiter raises `TimeoutError` and that run is NOT RUN, not a pass.
+- Voice accepted the `3d78040c4` ruling. Persona harness option (a) is withdrawn. `3d78040c4` still needs Nexus review.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `b25446a67` / `abf7e315a`; this entry is the next commit |
+| track / milestone | Voice (Core review) / M1 |
+| requirement_ids | standing batteries phase2 and persona |
+| changed_paths | this ledger |
+| passed / failed / not_run | 13 / none / hosted standing run (not approved) |
+| status_by_requirement | `f17ae4141` + `3ea0fd820` REVIEWED, no open finding; M1 Voice NOT CERTIFIED |
+| remaining_blockers | Nexus review of `3d78040c4`; an approved hosted run |
+| next_action / owner | Nexus: `3d78040c4`. Voice: none from Core. |
