@@ -1446,7 +1446,7 @@
       "wiring": "gated",
       "wiring_evidence": [
         "app/config.py:926",
-        "app/services/ml_upgrade_service.py:214"
+        "app/services/ml_upgrade_service.py:203"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
@@ -1650,7 +1650,7 @@
         "app/routers/admin_intelligence.py:576",
         "app/ml/training_consent.py:152",
         "app/routers/intelligence_engine.py:366",
-        "app/services/ml_upgrade_service.py:140"
+        "app/services/ml_upgrade_service.py:129"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
@@ -1719,7 +1719,7 @@
         "app/services/chat_intelligence_facade.py:114",
         "app/operators/agent_intelligence.py:6643",
         "app/services/confidence_scorer.py:54",
-        "app/services/ml_upgrade_service.py:157"
+        "app/services/ml_upgrade_service.py:146"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
@@ -1740,13 +1740,13 @@
       "wiring_evidence": [
         "app/services/strategy_performance_ledger.py:475",
         "app/services/learning_signal_aggregator.py:104",
-        "app/services/ml_upgrade_service.py:71",
+        "app/services/ml_upgrade_service.py:72",
         "app/services/meta_learning_service.py:47",
         "app/services/adaptive_learning_service.py:42"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. A production decision reads it: load_profile supplies segment strategy_weights to every chat model-selection bandit call (strategy_performance_ledger.py:475, reached from POST /api/assistant/chat via model_selector.py:242), with no consent gate. uncertain: whether production writes weights — update_segment_weight is only called from aggregator.ingest when a strategy_key with non-neutral polarity arrives (learning_signal_aggregator.py:104), which no identified production writer supplies; separately, admin POST /api/admin/intelligence/ml-upgrades/run auto-sets domain_adaptive_learning_enabled in the org profile once outcome counts pass a threshold (ml_upgrade_service.py:87-90), without an org consent check. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. A production decision reads it: load_profile supplies segment strategy_weights to every chat model-selection bandit call (strategy_performance_ledger.py:475, reached from POST /api/assistant/chat via model_selector.py:242), with no consent gate. uncertain: whether production writes weights — update_segment_weight is only called from aggregator.ingest when a strategy_key with non-neutral polarity arrives (learning_signal_aggregator.py:104), which no identified production writer supplies; separately, F4: admin POST /api/admin/intelligence/ml-upgrades/run now reports effective adaptation and readiness without writing consent. The prior upgrade could enable adaptation at 50 outcomes. No historical grants were changed. Signed regression: scripts/ci/qualify_nexus_upgrade_consent.py. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "intelligence_outcome_coordinator",
@@ -1912,7 +1912,7 @@
         "app/routers/admin_intelligence.py:541",
         "app/routers/admin_intelligence.py:591",
         "app/services/long_horizon_policy_service.py:68",
-        "app/services/ml_upgrade_service.py:192"
+        "app/services/ml_upgrade_service.py:181"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,

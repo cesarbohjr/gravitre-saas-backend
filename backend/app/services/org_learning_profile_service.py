@@ -99,7 +99,7 @@ class OrgLearningProfileService:
         if bool(getattr(self.settings, "domain_adaptive_learning_enabled", False)):
             return True
         profile = await self.load_profile(org_id)
-        return bool(profile.get("domain_adaptive_learning_enabled"))
+        return profile.get("domain_adaptive_learning_enabled") is True
 
 
 _profile_service: OrgLearningProfileService | None = None

@@ -69,29 +69,18 @@ class MLUpgradeService:
 
         outcomes = await self._count_outcome_events(org_id)
         profile_svc = get_org_learning_profile_service(self.settings)
-        profile = await profile_svc.load_profile(org_id)
-        already = bool(profile.get("domain_adaptive_learning_enabled"))
-        global_on = bool(getattr(self.settings, "domain_adaptive_learning_enabled", False))
-        if global_on or already:
+        if await profile_svc.is_adaptive_learning_enabled(org_id):
             return {
                 "status": "enabled",
                 "outcome_events": outcomes,
-                "source": "global" if global_on else "org_profile",
+                "source": "global" if self.settings.domain_adaptive_learning_enabled else "org_profile",
             }
-        if outcomes < MIN_OUTCOMES_FOR_ORG_LEARNING:
-            return {
-                "status": "waiting",
-                "outcome_events": outcomes,
-                "required": MIN_OUTCOMES_FOR_ORG_LEARNING,
-            }
-        enabled = await profile_svc.enable_domain_adaptive_learning(
-            org_id,
-            reason=f"auto_enabled_at_{outcomes}_outcomes",
-        )
+        # Outcome volume establishes readiness only. A maintenance request
+        # cannot grant or restore permission to adapt the organization's profile.
         return {
-            "status": "enabled" if enabled else "failed",
+            "status": "waiting" if outcomes < MIN_OUTCOMES_FOR_ORG_LEARNING else "consent_required",
             "outcome_events": outcomes,
-            "source": "org_profile_auto",
+            "required": MIN_OUTCOMES_FOR_ORG_LEARNING,
         }
 
     async def upgrade_causal_training(self, org_id: str) -> dict[str, Any]:
