@@ -5982,3 +5982,11 @@ Receipt for Integration's routing (`4c0de56d3`): "Supply Nexus the same approval
 | status_by_requirement | lineage map SUPPLIED; joined proof NOT YET; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus: name the proof file and entry point |
 | next_action / owner | Nexus: answer. Core: add the real approval and dispatch half to that proof. |
+
+### Nexus — test-only observer guard for the Gate 4 deadline observer, 2026-12-20
+
+- Closes the low finding in 9f6fe5872, with Integration's agreement and Core's support. The observer swallows exceptions, so a write or a new client opened inside it doesn't fail the existing behavioural tests.
+- **New Nexus-owned files, test-only:** `backend/tests/db/deadline_observer_guard.py` and `backend/tests/db/test_workflow_deadline_observer_guard_pg.py`. `test_workflow_deadline_pg.py` (owned by CesarJr) is unchanged; per Integration, moving the guard into it needs a fresh founder approval.
+- The new tests rerun both signed-Goal observer tests with the guard active in the test process and, through a prelude, in every restart subprocess. During any observer call (`capture`, `evaluate`, `reopen`, `recovered_timing`, `_lineage`, `_restore`) the guard records each SQL statement, each client factory call (`supabase.create_client`, `app.core.db.get_supabase_client`/`shared_service_client`, the repository and billing `get_supabase_client`) and each new psycopg connection. It records instead of raising, so the observer can't swallow a violation. The tests require: no write, factory or connection; at least one observed read; and observer calls seen in ≥1 process (pre-start) and ≥4 processes (restart).
+- **Results (no egress, PG 16.15, PostgREST 16.6):** current head: 4 passed (2 new + 2 existing). Knockout with a planted `UPDATE` inside `capture` and `_restore` (swallowed): both new tests fail with `write` records from 3 processes; the 2 existing tests still pass. Knockout with a planted `get_supabase_client` call (swallowed): both new tests fail with `factory` records; the 2 existing tests still pass. Source restored and tree clean after each run.
+- Not yet in the CH-67 workflow's path filter or expected-name set. Integration offered to do that wiring. Core will review.
