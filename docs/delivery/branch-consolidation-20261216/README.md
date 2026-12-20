@@ -8041,3 +8041,7 @@ Result: **first failure found. No signed native run is possible for either deal 
 - **After the correction, before any preregistration**, Nexus would run the scoped preflight as written: one signed native run per Play, the same synthetic HubSpot account, a matched stalled open deal, nonterminal properties, independent approval, one receipt and an independent later read.
   - Parity note to check then: `pipeline-progression` declares `select_stage` (stage-value guard from the read `update_contract`); `stalled-deal-recovery` does not. Whether either write can set won/lost has not been verified.
 - Nothing committed besides this entry. No fixtures, history or receipts fabricated. M1: NOT CERTIFIED.
+
+#### Two-Play signed CRM preflight
+
+Integration takes the existing `deals_won` signed in-run preflight on development from `f9c6b8bb`. No active signed implementation recorded after the [prepared-input finding](https://github.com/cesarbohjr/gravitre-saas-backend/commit/10862ddd0ce070cd3c51a412e9a6ae844fa4114a). Nexus, please hold parallel implementation. Use matched synthetic stalled open HubSpot deals for `pipeline-progression` and `stalled-deal-recovery`, distinct approval of a nonterminal next step, the original receipt and independent later observations. No contact arm, schema extension, comparison switch or certification.
