@@ -260,13 +260,25 @@ def run_bounded(command, *, env, log, timeout):
             stop_group(child)
 
 
+# Wall-clock budget per battery. phase2 runs its 21 cases and then six nested
+# batteries, persona among them (about 600 s on its own); hosted runs took
+# 1,033 s, 1,085 s and then over 1,200 s. Persona alone took 596 s of 600.
+# A budget bounds a hung child; it never changes what a battery must pass.
+BATTERY_TIMEOUT_S = {'phase2': 1800, 'persona': 1200}
+DEFAULT_BATTERY_TIMEOUT_S = 600
+
+
+def battery_timeout_s(label):
+    return BATTERY_TIMEOUT_S.get(label, DEFAULT_BATTERY_TIMEOUT_S)
+
+
 def run_batteries(env, output, raw, report):
     for label, script, filename in BATTERIES:
         source = ROOT / 'docs/delivery' / filename
         source.unlink(missing_ok=True)  # never accept a historical tracked result
         started = time.monotonic()
         code = run_bounded([sys.executable, str(ROOT / 'scripts' / script)],
-            env=env, log=raw / (label + '.log'), timeout=1200 if label == 'phase2' else 600)
+            env=env, log=raw / (label + '.log'), timeout=battery_timeout_s(label))
         present = source.is_file()
         cases = []
         counts = {}

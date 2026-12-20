@@ -264,6 +264,20 @@ class CodeValueTests(unittest.TestCase):
             self.assertNotIn('fallthrough_reason', second)
 
 
+class BatteryBudgetTests(unittest.TestCase):
+    def test_phase2_and_persona_have_room_and_all_fit_the_job(self):
+        import re
+        self.assertGreaterEqual(standing.battery_timeout_s('phase2'), 1.5 * 1200)
+        self.assertGreaterEqual(standing.battery_timeout_s('persona'), 2 * 596)
+        self.assertEqual(standing.battery_timeout_s('mapper'), 600)
+        workflow = (Path(__file__).resolve().parents[1]
+                    / '.github/workflows/voice-gates-2-3.yml').read_text()
+        job = workflow.split('\n  standing-batteries:', 1)[1]
+        minutes = int(re.search(r'timeout-minutes: (\d+)', job).group(1))
+        total = sum(standing.battery_timeout_s(label) for label, _, _ in standing.BATTERIES)
+        self.assertLess(total, minutes * 60 - 900)
+
+
 if __name__ == '__main__':
     unittest.main()
 
