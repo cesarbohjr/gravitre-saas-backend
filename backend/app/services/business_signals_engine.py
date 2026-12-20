@@ -398,7 +398,16 @@ class BusinessSignalsEngine:
         entity_id: str,
         payload: dict[str, Any],
     ) -> None:
-        await self._events.handle_connector_event(org_id, connector, event_type, entity_id, payload)
+        """Advisor-signal sink for a handled connector event.
+
+        The event handlers call this as their last step, so it must never dispatch the
+        event again: re-entering ``handle_connector_event`` rescheduled the same handler
+        forever. Nothing is persisted here; the signal is logged once per handled write.
+        """
+        logger.info(
+            "business_signal_connector_event org_id=%s connector=%s event_type=%s entity_id=%s",
+            org_id, connector, event_type, entity_id,
+        )
 
     @staticmethod
     def _normalize_signal(raw: dict[str, Any], *, source: str, signal_type: str) -> dict[str, Any]:
