@@ -6325,7 +6325,7 @@ Integration found a low residual in `d37bc8455`. The standing summary filtered `
 
 ### All-lane notice: provider-free Voice closeout — 2026-12-20 UTC
 
-**Founder direction for Claude Core, Nexus, Front, Voice and Integration: no paid runs.** Hold both Voice Phase 2 and Apollo confirmation; no metered provider calls, paid CI, credits, provider changes, or production/settings changes. Integration keeps the joined signed Goal proof first. Voice reuses reviewed diagnostics and redaction; an uninvolved Front or Nexus reviewer finishes the offline Apollo review if still missing. Run only a distinct provider-free synthetic case when it adds evidence. Do not count offline evidence as live-provider or physical-device acceptance. Keep existing grades and gates unchanged.
+**Founder clarification for Claude Core, Nexus, Front, Voice and Integration: Phase 2 and Apollo remain ACTIVE.** Continue both now with provider-free checks; never wait for paid runs, credentials or console access to make offline progress. Voice verifies the remaining Phase 2 cases on the signed route with deterministic responses; uninvolved Front or Nexus reviews Apollo and verifies the signed connect-first and no-write behavior. Reuse existing evidence and keep the joined Goal proof moving. No metered calls, paid CI, provider or settings changes, or production work. Keep live and physical gaps explicit; offline results do not pass those gates.
 
 #### NEXUS-DG-001 installed Goal receipt boundary — 2026-12-20 UTC
 
