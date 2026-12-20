@@ -1,0 +1,24 @@
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "greeting_no_catalog_leak", "failures": [], "ok": true}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "thanks_plain", "failures": [], "ok": true}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "email_intent_no_catalog_dump", "failures": [], "live_served": true, "ok": true, "shadow_latency_ms": 3646}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "status_check_pending", "failures": [], "ok": true}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "knowledge_boundary_run_history_fast", "failures": [], "live_served": false, "ok": true, "shadow_latency_ms": 2168}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_sned_emial", "failures": [], "live_served": true, "ok": true, "shadow_latency_ms": 3884}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_creat_contct", "failures": [], "live_served": true, "ok": true, "shadow_latency_ms": 2689}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_aprove_pending", "failures": [], "live_served": false, "ok": false, "shadow_latency_ms": 0}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_shedule", "failures": [], "live_served": true, "ok": true, "shadow_latency_ms": 2824}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_creaet_list", "failures": ["shadow_outcome"], "live_served": false, "ok": false, "shadow_latency_ms": 581}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_connectr", "failures": [], "ok": true}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_mix_hubspot_creatd", "failures": ["shadow_outcome"], "live_served": false, "ok": false, "shadow_latency_ms": 605}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_missing_to_words", "failures": ["intent_not_resolved", "shadow_outcome"], "live_served": false, "ok": false, "shadow_latency_ms": 610}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_disordered_hubspot", "failures": ["shadow_outcome"], "live_served": false, "ok": false, "shadow_latency_ms": 550}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_doubled_drafte", "failures": ["intent_not_resolved", "shadow_outcome"], "live_served": false, "ok": false, "shadow_latency_ms": 487}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_adjacent_senf_mesage", "failures": ["shadow_outcome"], "live_served": false, "ok": false, "shadow_latency_ms": 510}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_thansk_then_task", "failures": ["shadow_outcome"], "live_served": false, "ok": false, "shadow_latency_ms": 590}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_voice_um_email", "failures": ["intent_not_resolved", "shadow_outcome"], "live_served": false, "ok": false, "shadow_latency_ms": 514}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_voice_runon_list", "failures": ["shadow_outcome"], "live_served": false, "ok": false, "shadow_latency_ms": 530}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_voice_filler_aprove", "failures": [], "live_served": true, "ok": true, "shadow_latency_ms": 0}
+STANDING_CASE_SUMMARY {"battery": "phase2", "case": "imperfect_stauts_pending", "failures": [], "live_served": true, "ok": true, "shadow_latency_ms": 0}
+STANDING_BATTERY_SUMMARY {"battery": "phase2", "cap_reached": false, "case_count": 21, "counts": {}, "diagnostic": null, "diagnostic_categories": ["missing", "connector"], "elapsed_s": 1098.92, "error_type": null, "exit_code": 1, "failed_case_count": 10, "frames": [], "report_present": true, "reported_verdict": "FAIL", "spend_usd": 0.199773, "status": "FAIL", "timed_out": false}
+ACCEPTANCE_STANDING phase2 FAIL
+ACCEPTANCE_STANDING_SPEND {"cap_usd": 5.0, "recorded_spend_usd": 0.199773, "selected": ["phase2"], "unpriced_calls": 0}
