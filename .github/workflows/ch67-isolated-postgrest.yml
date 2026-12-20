@@ -18,6 +18,7 @@ on:
       - 'backend/tests/db/test_sla_rescue_metering_postgrest_pg.py'
       - 'backend/tests/db/test_installed_sla_rescue_pg.py'
       - 'backend/app/services/objective_ticket_trigger.py'
+      - 'backend/app/services/objective_capability_composer.py'
       - 'backend/app/billing/service.py'
       - 'backend/app/services/goal_service.py'
       - 'backend/app/routers/goals.py'
