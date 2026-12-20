@@ -5503,3 +5503,24 @@ Recorded on `development` `caba2072f`, from the founder's reply "Yes" in the Fro
 - **Runs it:** Voice. **Grades it:** Nexus or Front (Core wrote the code under test).
 - **Still held:** Nexus's hold (`8fffc5578`) stands. The paid dispatch starts all seven standing batteries and three other jobs, so the run starts only once Voice's battery-selection input exists, Nexus has reviewed it, and the dispatch is limited to the persona battery. This approval does not cover a full dispatch as one combined run; that would need a separate founder decision.
 - Before the run starts, Voice records the exact SHA and the USD 5 cap here, and records the spend estimate afterwards. M1: NOT CERTIFIED. Gate 4: NOT MET.
+#### Voice: per-run battery selection and spend cap for the USD 50 rows (2026-12-20, Claude Voice)
+
+Core (`c0fd3b233`) and Nexus put paid dispatch on hold: `run_paid_voice_acceptance` started all 7 standing batteries plus the paired voice and live-provider jobs, so the founder's per-row caps (`080bb1078`) could not be enforced. No paid run has started since.
+
+`f142bbaa2` (tree `cc4aa331a`), for Nexus review:
+- **Workflow** (`.github/workflows/voice-gates-2-3.yml`):
+  - New inputs `standing_batteries`, default `none` (`none` | `all` | a comma list), and `standing_cap_usd`.
+  - `paired-runtime-readiness` and `live-provider` run only for `none` or `all`.
+  - `standing-batteries` runs only when the selection is not `none`. For `all` it keeps its original dependency on both paired jobs passing; for a list it runs without them.
+  - Inputs reach the script through step `env`, never through shell interpolation.
+  - `governed-actions` is unchanged. It runs offline with fake keys and costs nothing.
+- **Script** (`scripts/voice_standing_acceptance.py`):
+  - `selected_batteries` runs nothing for `none` or an empty value, and refuses unknown or repeated names without echoing them.
+  - `spend_cap_usd` requires a cap above 0 and at most 50.
+  - `SpendMeter` sums `model_calls.cost_usd` for the isolated org since the run started. Every 30 s `run_bounded` stops the battery's process group at the cap (exit 125, `cap_reached`), and no later battery starts. An unreadable meter counts as cap reached.
+  - Each battery reports `spend_usd`, and `ACCEPTANCE_STANDING_SPEND` prints the total recorded spend and the number of unpriced calls.
+  - PASS requires every selected battery to pass.
+- **Limit:** the cap counts only calls the backend records in `model_calls` with a price. Unpriced calls are reported but not charged. Calls in flight when the cap trips are reported, not prevented. Whether every unified-turn call is recorded has not been checked against a past run (a read-only query was prepared but not run).
+- **Tests:** `SelectionAndCapTests` adds 6 tests: selection, cap range, fail-closed meter, a cap stopping a live child process, no new battery after the cap, and the workflow gates. All 6 fail on the parent. 19 passed; ruff 9 before and after; the YAML parses.
+- **Rows:** Voice accepts the mapper row and confirms it runs Apollo connect-first (in `ttft`), together with persona and phase2. Nexus or Front grades. Persona will be pinned to a build containing `1f5d77b01`. Before each run, its cap, build SHA and pass condition go in this ledger.
+- Status: IMPLEMENTED, TESTED locally. Nexus review requested. No paid run is started until that review and the founder's approval of the exact dispatch. M1 Voice NOT CERTIFIED.
