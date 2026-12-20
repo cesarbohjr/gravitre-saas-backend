@@ -9,6 +9,13 @@ on:
       - 'scripts/ci/qualify-msp-first-client.sh'
       - 'supabase/migrations/**'
       - 'scripts/ci/msp_browser_readback.py'
+      - 'scripts/ci/verify_msp_browser_evidence.py'
+      - 'scripts/ci/msp-qualification-source.sh'
+      # POST /api/msp/program/clients delegates workspace creation and billing.
+      - 'backend/app/routers/msp_program.py'
+      - 'backend/app/services/msp_program.py'
+      - 'backend/app/routers/org.py'
+      - 'backend/app/billing/msp_billing.py'
       - 'playwright.msp-local.config.ts'
       - 'e2e/msp-local/**'
       # The Settings > Clients UI this journey drives, so a Front change to it reruns the journey.
@@ -41,11 +48,16 @@ jobs:
         with:
           version: v28.5.1
           set-host: true
-      - run: bash scripts/ci/msp-browser-journey.sh
+      - name: Capture browser and database evidence in a fresh directory
+        run: |
+          mkdir msp-browser-evidence
+          bash scripts/ci/msp-browser-journey.sh
+      - name: Verify same-run identities and pin both captures
+        run: python -I scripts/ci/verify_msp_browser_evidence.py
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: msp-browser-journey-${{ github.sha }}
           path: msp-browser-evidence/
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 14
