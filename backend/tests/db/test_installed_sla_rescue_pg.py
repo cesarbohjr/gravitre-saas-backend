@@ -239,7 +239,13 @@ def pack_definition(monkeypatch):
     monkeypatch.setattr(msp_service_desk, "build", build)
     clear_partner_registry()
     registry.clear_cache()
-    yield
+    # Both admission repair and scheduled outcome pickup start the relay.
+    # Stop clears its heartbeat, but subscriptions are process-wide.
+    before = {k: list(v) for k, v in domain_events._handlers.items()}
+    with monkeypatch.context() as subscriptions:
+        subscriptions.setattr(domain_events, "_handlers", {k: list(v) for k, v in before.items()})
+        yield
+    assert domain_events._handlers == before
     registry.clear_cache()
     clear_partner_registry()
 
@@ -1082,13 +1088,8 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                 assert set(pending_event[0]) == {"event", "actor", "claim_digest", "config_digest", "play_run_id"}
                 assert key not in json.dumps(pending_event)
                 assert send(key, ticket_id="43").status_code == 409
-                # The real relay registers process-wide handlers on startup.
-                # Stopping its task clears the heartbeat, not those subscriptions.
-                before = {k: list(v) for k, v in domain_events._handlers.items()}
                 with monkeypatch.context() as patch:
-                    patch.setattr(domain_events, "_handlers", {k: list(v) for k, v in before.items()})
                     asyncio.run(recover_admission(patch, pg, settings, lambda: send(key), restart))
-                assert domain_events._handlers == before
                 assert db.execute("SELECT id::text FROM play_runs").fetchall() == [(pending_event[0]["play_run_id"],)]
             elif not restart:
                 response = send(key)
