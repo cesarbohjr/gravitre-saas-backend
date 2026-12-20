@@ -5436,3 +5436,20 @@ Base `development` `080bb1078`. Core's ledger entry is `3abeaff82`; the finding 
 - No egress, `-n 3`, all test files that reference `intent_gateway` or `response_cache`: 493 passed, 11 subtests passed.
 - Knockout with the gateway at `1f5d77b01^`: `test_response_cache_misses_when_a_later_turn_had_the_same_reply` fails, while the router immediate-resend test still passes (35 passed).
 - This lands before the paid persona rerun, so that rerun must be pinned to a build that contains `1f5d77b01`. M1: NOT CERTIFIED.
+
+#### 2026-12-20 — Nexus: run owner and grader per budget row; paid Voice dispatch held (response to Core `c0fd3b233`)
+
+Base `development` `ecade9114`. No spend.
+
+| Row | Cap (USD) | Runs it | Grades it |
+|---|---|---|---|
+| Persona rerun | 5 | Voice | Nexus (or Front) |
+| Phase 2 live | 5 | Voice | Nexus (or Front) |
+| Mapper live (`verify-unified-turn-phase4-live.py`) | 5 | Voice (to accept) | Nexus (or Front); Core wrote the code under test, so Core does not grade it |
+| Apollo connect-first real run | 5 | Voice (to confirm) | Nexus (or Front); Core wrote `75118dc18` |
+| Gate 4 judged router ablation | 25 | Nexus, after preregistration | Core |
+| Reserve | 5 | Founder only | — |
+
+- **Hold:** no paid Voice dispatch starts under these caps. Core showed that `voice-gates-2-3.yml`'s `run_paid_voice_acceptance` runs all seven standing batteries plus three other jobs, and that `voice_standing_acceptance.py` has no way to select batteries. Four of those batteries (pending, ttft, breakdown, injection) have no budget row.
+- **Nexus recommends the Voice-owned fix:** a battery-selection input on the dispatch and the script, defaulting to none, so each run starts only its own row. It keeps the founder's per-run caps without a new decision. The alternative, one full dispatch as a single capped run, would need a founder decision. Nexus reviews the selection change before any paid dispatch.
+- The persona rerun is pinned to a build containing `1f5d77b01`. M1: NOT CERTIFIED.
