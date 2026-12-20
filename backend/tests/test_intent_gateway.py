@@ -144,12 +144,14 @@ async def test_venting_plus_operator_task_falls_through() -> None:
 async def test_response_cache_is_a_candidate_not_an_independent_answer() -> None:
     msg = "status ping for the lobby coffee machine"
     response_cache_put("org", "conv", msg, "cached hello", ["next"])
+    history = [{"role": "user", "content": msg}, {"role": "assistant", "content": "cached hello"}]
     typed = await evaluate_intent_gateway(
         GatewayContext(
             message=msg,
             org_id="org",
             conversation_id="conv",
             spoken_mode=False,
+            conversation_history=history,
         )
     )
     spoken = await evaluate_intent_gateway(
@@ -158,8 +160,34 @@ async def test_response_cache_is_a_candidate_not_an_independent_answer() -> None
             org_id="org",
             conversation_id="conv",
             spoken_mode=True,
+            conversation_history=history,
         )
     )
     assert typed.action == spoken.action == "shortcut"
     assert typed.candidate_id == spoken.candidate_id == "response_cache"
     assert typed.answer == spoken.answer == "cached hello"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "history",
+    [
+        None,
+        [],
+        [
+            {"role": "user", "content": "status ping for the lobby coffee machine"},
+            {"role": "assistant", "content": "cached hello"},
+            {"role": "user", "content": "and the kitchen one?"},
+            {"role": "assistant", "content": "The kitchen machine is fine."},
+        ],
+    ],
+    ids=["no-history", "empty-history", "turns-since-cached-reply"],
+)
+async def test_response_cache_only_absorbs_an_immediate_resend(history) -> None:
+    """A repeat after other turns runs a real turn; it is not a replay of the old reply."""
+    msg = "status ping for the lobby coffee machine"
+    response_cache_put("org", "conv", msg, "cached hello", ["next"])
+    decision = await evaluate_intent_gateway(
+        GatewayContext(message=msg, org_id="org", conversation_id="conv", conversation_history=history)
+    )
+    assert decision.candidate_id != "response_cache"

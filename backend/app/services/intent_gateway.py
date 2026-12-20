@@ -201,6 +201,14 @@ def _propose_response_cache(ctx: GatewayContext) -> CandidateVerdict | None:
     content, suggestions = hit
     if not content.strip():
         return None
+    # Only an immediate resend (the cached reply is still the last assistant
+    # message) is absorbed. A repeat after other turns runs a real turn: the
+    # state may have changed, and replaying the old reply skips the unified
+    # turn and its audit. No history means no proof, so no hit.
+    from app.services.offered_action_continuation import last_assistant_text
+
+    if last_assistant_text(ctx.conversation_history).strip() != content.strip():
+        return None
     return CandidateVerdict(
         candidate_id="response_cache",
         confidence=_CACHE_CONFIDENCE,
