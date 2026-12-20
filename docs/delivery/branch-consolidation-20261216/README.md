@@ -7147,3 +7147,9 @@ Nexus found this production defect during the capability audit and reproduced it
 | status_by_requirement | IMPLEMENTED, TESTED, INTEGRATED, awaiting Nexus review with a knockout; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review |
 | next_action / owner | Nexus: review `b23bd8c12` |
+
+- **Integration check of Nexus `6b38e3ef6` (NEXUS-LEARN-001 reconciliation) and `5451e8981` (loopback PG for the new catalog and first-run tests).**
+  - **Hosted provenance, M1 Nexus historical provenance and attribution repair [run 50596623522](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50596623522) on `6b38e3ef6` (tree `a58d0b9b993d08119c64bc576f85112c46445a9d`), push event: success.** Read through the jobs API, all steps passed: exact commit and tree registration, both immutable checkouts, the historical provenance validation with the offline matched plan-ranking benchmark, and attribution qualification against current routing and learning contracts.
+  - **Local:** `tests/ml` gives 325 passed, 4 skipped. Independent recount of `genome_coverage_manifest.json`: 117 entries, `wiring` runtime 72, gated 27, unwired 18. This matches Nexus's blocker class (72 missing evidence, 27 intentional gate, 18 missing wiring). All 411 file:line citations in the manifest resolve to existing lines. NEXUS-LEARN-001 gate: still BLOCKED, as Nexus states.
+  - `5451e8981`: `test_catalog_seed_version_guard_pg.py` and `test_workflow_create_contract_mirror_pg.py` now pass without `GRAVITRE_PG_LOOPBACK` (2 passed, plus the 1 strict xfail for the pre-existing enrichment `published_at` defect).
+  - M1 remains NOT CERTIFIED. Full backend regression on this head is queued (run 50596623646).
