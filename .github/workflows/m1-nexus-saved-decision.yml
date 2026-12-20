@@ -162,6 +162,33 @@ jobs:
               assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
               print("CRM receipt preflight passed with zero skips", key)
           PY
+      - name: Record native CRM selection and apply the frozen comparison stopping rule
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" APP_ENV=test PYTHONPATH=. \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$4" -m pytest -q -rs --tb=short --show-capture=no --junitxml=qualification-evidence/crm-entry.xml \
+              ../scripts/ci/qualify_crm_deal_preflight.py::test_comparison_entry_and_stop_rule
+          ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
+          python - <<'PY'
+          import json
+          from xml.etree import ElementTree as ET
+          tree = ET.parse("qualification-evidence/crm-entry.xml")
+          [case] = tree.iter("testcase")
+          assert case.get("name") == "test_comparison_entry_and_stop_rule"
+          assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
+          [entry] = [json.loads(p.get("value")) for p in case.iter("property") if p.get("name") == "crm_entry"]
+          assert entry["status"] in {"INCONCLUSIVE", "READY_FOR_HISTORY"}
+          assert entry["wins"] is None and not any(entry[k] for k in ("approvals", "writes", "receipts", "outcomes", "votes"))
+          print("CRM comparison entry", json.dumps(entry, sort_keys=True))
+          if entry["stop"]:
+              print("::warning::CRM comparison INCONCLUSIVE before histories — " + entry["stop"])
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

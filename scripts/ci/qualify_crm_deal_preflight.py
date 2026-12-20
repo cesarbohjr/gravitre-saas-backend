@@ -1,4 +1,5 @@
-"""Signed CRM receipt preflight. Synthetic transport only, no strategy comparison."""
+"""Signed CRM receipts and the approved comparison's native selection/dispatch prerequisite."""
+from contextlib import contextmanager
 import json
 import time
 from datetime import UTC, datetime, timedelta
@@ -60,12 +61,12 @@ def application(patch, client, settings):
     return fx.TestClient(app)
 
 
-def transport(patch, db):
+def transport(patch, db, *, deal_clock=None):
     # Separate simulated provider state. A write can only set the next step.
     db.execute("""CREATE TABLE fixture_deal(account text, id text, stage text, writes int,
                 next_step text, last_activity timestamptz, PRIMARY KEY(account,id))""")
-    db.execute("INSERT INTO fixture_deal VALUES (%s,%s,%s,0,NULL,now()-interval '40 days')",
-               (ACCOUNT, DEAL, OPEN))
+    db.execute("INSERT INTO fixture_deal VALUES (%s,%s,%s,0,NULL,%s)",
+               (ACCOUNT, DEAL, OPEN, (deal_clock or datetime.now(UTC)) - timedelta(days=40)))
     observed, reads = [], []
 
     def credentials(client, connector_id, settings, *, org_id):
@@ -140,8 +141,8 @@ def install(db, client, http, headers, key, goal):
     return entities["workflowId"]
 
 
-@pytest.mark.parametrize("key", PLAYS)
-def test_signed_deal(monkeypatch, key):
+@contextmanager
+def signed_goal(monkeypatch, *, deal_clock=None):
     migrations = ("20261116160849_atomic_workflow_run_parameters.sql",
                   "20261116161807_atomic_outcome_and_monotonic_receipts.sql",
                   "20261206202000_bind_workflow_run_environment_at_insert.sql",
@@ -172,7 +173,7 @@ def test_signed_deal(monkeypatch, key):
                                                     "objective_verified_reuse_qualification_org_id": ORG,
                                                     "objective_verified_reuse_qualification_environment_id": fx.ENV_ID})
         http = application(monkeypatch, client, settings)
-        reads = transport(monkeypatch, db)
+        reads = transport(monkeypatch, db, deal_clock=deal_clock)
         member, reviewer = signed(fx.REQUESTER, settings), signed(fx.REVIEWER, settings)
         route = "/api/goals/objectives"
         body = {"statement": "Win 3 deals per week", "definitionConfirmed": True,
@@ -191,6 +192,13 @@ def test_signed_deal(monkeypatch, key):
         for candidate in PLAYS:
             assert candidate in steps and steps[candidate]["status"] == "ready", steps
             assert {"approval": "always", "capability": "crm.deal.update"} in steps[candidate]["approvals"]
+        yield db, client, settings, http, member, reviewer, reads, route, goal, plan
+
+
+@pytest.mark.parametrize("key", PLAYS)
+def test_signed_deal(monkeypatch, key):
+    with signed_goal(monkeypatch) as case:
+        db, client, settings, http, member, reviewer, reads, route, goal, _ = case
         workflow = install(db, client, http, member, key, goal)
         started = http.post(f"{route}/{goal}/execute", json={}, headers=member)
         assert started.status_code == 200 and started.json()["started"] == [key], started.text
@@ -275,3 +283,85 @@ def verify(fresh, client, settings, reads, run, key):
     assert results() == [(event, metadata)] and receipt() == [(identity, source)]
     assert fresh.execute("SELECT count(*) FROM write_invoke_idempotency").fetchone() == (1,)
     assert fresh.execute("SELECT writes FROM fixture_deal").fetchall() == [(1,)]
+
+
+def test_comparison_entry_and_stop_rule(monkeypatch, record_property):
+    """Ledger 5ae7c7ee §1. No outcomes may be generated until the choice can execute alone."""
+    from app.services.objective_decision_lineage import plan_decision_id
+
+    clock = datetime(2026, 12, 20, 12, tzinfo=UTC)
+    with signed_goal(monkeypatch, deal_clock=clock) as case:
+        db, client, _, http, member, _, _, route, goal, plan = case
+        workflows = {key: install(db, client, http, member, key, goal) for key in PLAYS}
+        assert len(set(workflows.values())) == 2
+        with psycopg.connect(db.info.dsn, autocommit=True) as fresh:
+            (revision, persisted), = fresh.execute(
+                "SELECT id::text,proposed_steps FROM goal_plans WHERE org_id=%s AND goal_id=%s",
+                (ORG, goal)).fetchall()
+            assert revision == plan["id"] and persisted == plan["proposed_steps"]
+            ordered = [step["playKey"] for step in persisted]
+            assert len(ordered) == len(set(ordered)) and set(PLAYS) <= set(ordered)
+            for step in persisted:
+                if step["playKey"] in PLAYS:
+                    assert step["movesPrimary"] and step["status"] == "ready"
+                    assert step["capabilityActions"]["crm.deal.update"] == "hubspot.deals.update"
+                    assert step["capabilityVendors"]["crm.pipeline.open.read"] == "hubspot"
+            installs = dict(fresh.execute(
+                "SELECT play_key,id::text FROM play_installations WHERE org_id=%s AND goal_id=%s "
+                "AND environment_name=%s AND status='active' AND operating_mode='ACT WITH APPROVAL'",
+                (ORG, goal, ENV)).fetchall())
+            assert installs.keys() == PLAYS.keys()
+            assert fresh.execute("SELECT last_activity,stage,writes FROM fixture_deal").fetchall() == [
+                (clock - timedelta(days=40), OPEN, 0)]
+
+            def no_effects():
+                assert fresh.execute("SELECT stage,writes,next_step FROM fixture_deal").fetchall() == [(OPEN, 0, None)]
+                assert fresh.execute("""SELECT (SELECT count(*) FROM write_invoke_idempotency),
+                    (SELECT count(*) FROM intelligence_outcome_events),
+                    (SELECT count(*) FROM strategy_performance_records),
+                    (SELECT count(*) FROM run_approvals),
+                    (SELECT count(*) FROM goal_plans)""").fetchone() == (0, 0, 0, 0, 1)
+
+            no_effects()
+            default = ordered[0]
+            evidence = {"deal_clock": clock.isoformat(), "ordered": ordered, "active": sorted(installs),
+                        "default": default, "started": [], "pending": [], "wins": None}
+            if default not in PLAYS:
+                evidence["stop"] = "other_native_choice"
+            else:
+                # A direct Play invocation cannot carry the Goal claim. Do not
+                # attach fabricated lineage or make the sibling unavailable.
+                decision = plan_decision_id(org_id=ORG, objective_id=goal, revision_id=revision, step_key=default)
+                manual = http.post(f"/api/plays/{default}/runs", headers=member, json={
+                    "installationId": installs[default], "objectiveId": goal,
+                    "planRevisionId": revision, "decisionId": decision})
+                assert manual.status_code == 400 and "only on Objective execution" in manual.json()["detail"]
+                assert fresh.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+                response = http.post(f"{route}/{goal}/execute", headers=member,
+                                     json={"revisionId": revision, "decisionId": decision})
+                assert response.status_code == 200, response.status_code
+                started = response.json()["started"]
+                reservations = fresh.execute("""SELECT play_key,metadata,to_jsonb(workflow_run_ids)
+                    FROM play_runs WHERE org_id=%s""", (ORG,)).fetchall()
+                pending = fresh.execute("""SELECT id::text,workflow_id::text,status FROM workflow_runs
+                    WHERE org_id=%s""", (ORG,)).fetchall()
+                assert len(started) == len(reservations) == len(pending)
+                assert {r[0] for r in reservations} == set(started) <= set(PLAYS)
+                assert started and started[0] == default
+                for play, metadata, linked in reservations:
+                    assert metadata["objective_id"] == goal and metadata["plan_revision_id"] == revision
+                    assert metadata["decision_id"] == plan_decision_id(
+                        org_id=ORG, objective_id=goal, revision_id=revision, step_key=play)
+                    assert len(linked) == 1 and (linked[0], workflows[play], "pending_approval") in pending
+                evidence.update(started=started, pending=sorted(r[0] for r in reservations),
+                                manual_status=manual.status_code, objective_status=response.status_code)
+                if started != [default]:
+                    evidence["stop"] = "multiple_native_dispatches"
+                else:
+                    assert not any(s["state"] == "not_started" and s["playKey"] in PLAYS
+                                   for s in response.json()["steps"])
+                    evidence["stop"] = None
+            no_effects()
+            evidence["status"] = "INCONCLUSIVE" if evidence["stop"] else "READY_FOR_HISTORY"
+            evidence.update(approvals=0, writes=0, receipts=0, outcomes=0, votes=0)
+            record_property("crm_entry", json.dumps(evidence, sort_keys=True))
