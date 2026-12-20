@@ -4849,3 +4849,9 @@ All runs local with no egress.
 | passed / failed / not_run | 527 / none / none |
 | status_by_requirement | Routing fix REVIEWED (Nexus) with its follow-up in `3e0fdacd6`; M1 NOT CERTIFIED |
 | next_action / owner | Nexus: confirm `3e0fdacd6` (comment and trigger only). Founder: decide connect-first. Owner: choose the overage option |
+
+### Nexus — `3e0fdacd6` confirmed (list-name mask trigger aligned)
+
+- The mask trigger is now `named|called`, the same as extraction, with `titled` dropped. The comment now says the mask runs to the end of the sentence. Only the trigger and the comment changed.
+- Mapper file: 37 passed, no egress. The probe gives the same routing as for `ebfb8e2f7`: list name → `apollo.lists.add`; the task guard holds.
+- Low note 1 is closed. Note 2 is accepted as documented. M1: NOT CERTIFIED.
