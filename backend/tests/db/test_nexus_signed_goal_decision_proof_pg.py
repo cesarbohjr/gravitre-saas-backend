@@ -157,8 +157,12 @@ class FreshserviceTriggerProbe(ReviewProbe):
                "support.ticket.update": write_action}
 
     def transport(self, monkeypatch, db, calls):
+        import json
+
+        import httpx
         from psycopg.types.json import Jsonb
 
+        from app.connectors import managed_health, nango_client
         from app.services import managed_service_desk_tools as tools
         from tests.services.test_freshservice_write_binding import Provider
 
@@ -169,20 +173,28 @@ class FreshserviceTriggerProbe(ReviewProbe):
         assert db.execute("UPDATE connectors SET config=%s,updated_at=now() WHERE org_id=%s AND id=%s "
                           "AND environment=%s AND vendor='freshservice'",
                           (Jsonb(config), ORG, connector, installed.ENVIRONMENT)).rowcount == 1
-        # Only the managed connection and transport are synthetic. Resolve the
-        # connector, check its scope and invoke the built-in tools normally.
-        def proxy(settings, *, method, endpoint, connection_id, integration_id, params=None, json_body=None):
-            import httpx
 
-            assert (connection_id, integration_id) == (config["managed_connection_id"], "freshservice")
-            assert endpoint in {"/api/v2/tickets/42", "/api/v2/tickets/42/activities"}
-            request = httpx.Request(method, "http://127.0.0.1:1" + endpoint)
+        # Health discovery, ownership verification and the proxy use separate
+        # clients. Exercise all three with the same disposable HTTP peer.
+        connection_path = "/connections/" + config["managed_connection_id"]
+        self.health_reads = 0
+
+        def respond(request):
+            assert request.url.host == "127.0.0.1" and request.url.port == 1
+            method = request.method
+            if request.url.path == connection_path:
+                assert method == "GET" and request.url.params["provider_config_key"] == "freshservice"
+                return httpx.Response(200, json=provider.connection)
+            assert request.headers["Connection-Id"] == config["managed_connection_id"]
+            assert request.headers["Provider-Config-Key"] == "freshservice"
+            endpoint = request.url.path
+            assert endpoint in {"/proxy/api/v2/tickets/42", "/proxy/api/v2/tickets/42/activities"}
             if endpoint.endswith("/activities"):
                 assert method == "GET"
                 calls.append(self.actions["support.ticket.activities"])
                 return httpx.Response(200, json={"activities": []}, request=request)
             if method == "PUT":
-                assert json_body == {"status": 4}
+                assert json.loads(request.content) == {"status": 4}
                 calls.append(self.write_action)
                 assert db.execute("UPDATE fixture_source SET state='resolved',writes=writes+1 "
                                   "WHERE connector=%s AND ticket='42'", (connector,)).rowcount == 1
@@ -195,8 +207,18 @@ class FreshserviceTriggerProbe(ReviewProbe):
                       "due_by": due.isoformat(), "stats": {"resolved_at": None}}
             return httpx.Response(200, json={"ticket": ticket}, request=request)
 
-        monkeypatch.setattr(tools, "scoped_connection", provider._scoped)
-        monkeypatch.setattr(tools, "proxy_request", proxy)
+        def health(request):
+            assert request.url.path == connection_path
+            self.health_reads += 1
+            return respond(request)
+
+        def local_http(peer):
+            def local_client(*, timeout):
+                return httpx.Client(transport=httpx.MockTransport(peer), timeout=timeout, trust_env=False)
+            return SimpleNamespace(Client=local_client, HTTPError=httpx.HTTPError)
+
+        monkeypatch.setattr(managed_health, "httpx", local_http(health))
+        monkeypatch.setattr(nango_client, "httpx", local_http(respond))
         monkeypatch.setattr(tools, "enforce_rate_limit", lambda *_: None)
 
     def pending(self, db, run, goal, revision, snapshot):
@@ -212,12 +234,16 @@ class FreshserviceTriggerProbe(ReviewProbe):
         assert _plans(db) == [(revision,)] and not _votes(db)
 
     def written(self, db, run):
+        assert self.health_reads > 0
         assert db.execute("SELECT status,dispatch_committed_at IS NOT NULL,dispatch_claim_generation=claim_generation "
                           "FROM write_invoke_idempotency WHERE authority_run_id=%s AND org_id=%s AND invoke_action=%s",
                           (run, ORG, self.write_action)).fetchall() == [("completed", True, True)]
 
-    def check_unbound(self, client, run, receipt, http, headers, calls):
+    def check_unbound(self, client, run, receipt, http, headers, calls, settings):
+        from datetime import datetime, timedelta
+
         from app.services import play_outcome_measurement as measurement
+        from app.services.objective_capability_composer import replan_due_objectives
 
         db = client.db
         assert db.execute("SELECT connector::text,ticket,state,writes FROM fixture_source WHERE writes<>0 "
@@ -232,14 +258,24 @@ class FreshserviceTriggerProbe(ReviewProbe):
         assert governed["receiptId"] == receipt and governed["action"] == self.write_action
         assert "source" not in governed
         assert action["recommendation_id"] == self.expected
+        assert action["metadata"]["objective_credit_basis"] == "durable_receipt"
         before = list(calls)
+
+        def refuse_default(*args):
+            pytest.fail("Unscoped ticket read attempted")
+
+        now = datetime.now(UTC) + timedelta(hours=3)
         for _ in range(2):
             with pytest.raises(measurement.MeasurementScopeUnavailable, match="originating receipt scope"):
                 measurement.originating_read_scope(client, ORG, action)
+            result = measurement.measure_actioned_row(client, ORG, action, reader=refuse_default, now=now)
+            assert result.pending >= 1 and not result.errors
+            assert (result.verified, result.assisted, result.failed, result.inconclusive) == (0, 0, 0, 0)
             progress = http.get(f"/api/goals/objectives/{self.goal}/progress", headers=headers)
             assert progress.status_code == 200
             assert not progress.json()["attributedToObjective"]
             assert progress.json()["revisionId"] == self.revision
+            assert replan_due_objectives(client, org_id=ORG, settings=settings) == {"scanned": 1, "replanned": 0}
         assert calls == before and not _votes(db) and _plans(db) == [(self.revision,)]
         assert db.execute("SELECT count(*) FROM intelligence_outcome_events "
                           "WHERE metadata->>'verification_state'='VERIFIED SUCCESS'").fetchone() == (0,)

@@ -1309,7 +1309,9 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                               (ORG, run_id)).fetchall()
 
         assert not receipts() and write not in calls
-        assert calls == [ticket_read, history], (calls, started.text)
+        assert calls == [ticket_read, history], (
+            calls, [(step["step_id"], step["status"], step.get("error_code"))
+                    for step in started.json()["steps"] if step["status"] == "failed"])
         assert started.json()["status"] == "awaiting_approval", started.text
         graph = parameters_now()["_graph_execution"]
         shown, = graph["approval_context"]["proposed_writes"]
@@ -1381,7 +1383,7 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             if desk:
                 assert source is None, "Requalify the registered source and successor when native binding is available"
                 assert read_creation(fresh, run_id, workflow_id, legacy=False, metered=False) == identities
-                desk.check_unbound(restored, run_id, receipt_id, http, auth(REQUESTER), calls)
+                desk.check_unbound(restored, run_id, receipt_id, http, auth(REQUESTER), calls, settings)
                 return
             assert source == {"connector_id": CONNECTOR, "environment": ENVIRONMENT,
                               "account": ACCOUNT, "record_id": "42"}
