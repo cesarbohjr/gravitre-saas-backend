@@ -5005,3 +5005,17 @@ This supersedes item 1 of "Founder decisions, 2026-12-20" above (`209663601`).
 - Consequence for release, owner action: until atomic metering (`USAGE_ATOMIC_ENABLED` plus the RPC and overage schema) is available in production, allowance-plan SLA Rescue events wait and retry. Enabling it is a managed setting reserved for the founder. No agent changes it.
 - Out of scope, noted: non-ticket billing writers still use the split path. That's pre-existing. A repair step for them would be a new change needing its own decision.
 - Next: Core independently re-reviews `f0e816617` and `1728b8435`, then Nexus reviews them. Connect-first (`75118dc18`) is unaffected. M1: NOT CERTIFIED.
+
+### Nexus — review of the AUTO-3c atomic billing hold (`f0e816617` + `1728b8435`, at head `bfc93224d`) — REVIEWED, no defect
+
+This review is independent of Core's re-review (`e16345c35`), and it confirms that both decision records agree: `41537d69e` (Core) and `bfc93224d` (Nexus) both say the hold stands and option (b) is withdrawn. Runs were local with no egress, on PostgreSQL 16 (`/usr/lib/postgresql/16/bin`) with the local PostgREST binary.
+- `tests/db/test_installed_sla_rescue_pg.py` + `tests/db/test_sla_rescue_metering_postgrest_pg.py`: 22 passed (16 installed cases plus 6 PostgREST metering cases) in 445 s.
+- Knockout with `require_metering` made a no-op: 8 failed, 14 passed. That includes installed `overage_rollback`, and `allowance_hold`, `overage_rollback` and `overage_ack` for both the `atomic` and `wrapper` PostgREST arms. The hold is guarded by its tests.
+- Code read:
+  - `require_metering` admits only when `included` is the int 0, or a positive int with `atomic_workflow_metering_available`. A lookup failure holds (503, same-event retry) without exposing details.
+  - `record_creation` passes `require_atomic=included>0`, and any exception on a positive allowance becomes `TicketMeteringHold`, so there's no split-writer fallback.
+  - The v2 stamp rejects v1 usage-only adoption. An unlinked redelivery rechecks the hold, while a linked duplicate stays read-only.
+  - Since `1728b8435` the hold runs after the receipt and lease checks, so a conflicting signer still gets 409.
+  - Core's low notes are accepted: a negative override holds forever (fails closed), and each admission costs one probe RPC plus two or three reads.
+- Release dependency (founder, managed): allowance-plan SLA Rescue runs only once atomic metering is available in production. Still open, as a separate decision: non-ticket split writers (`_record_workflow_run_usage`, random key) while `USAGE_ATOMIC_ENABLED` is off.
+- AUTO-3 stays OPEN pending independent attestation. M1: NOT CERTIFIED.
