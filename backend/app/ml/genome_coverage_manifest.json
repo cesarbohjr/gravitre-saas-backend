@@ -2479,7 +2479,7 @@
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. generate_brief runs on text and deep-spoken chat turns when requires_graph, requires_action or should_plan is true (intelligence_orchestrator.py:605-623); advisor_brief is streamed in SSE metadata (agent_intelligence.py:6830). It also serves GET /api/assistant/advisor-brief and /advisor-brief/executive. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. generate_brief runs on text and deep-spoken chat turns when requires_graph, requires_action or should_plan is true (intelligence_orchestrator.py:605-623); advisor_brief is streamed in SSE metadata (agent_intelligence.py:6830). It also serves GET /api/assistant/advisor-brief and /advisor-brief/executive. F6: the executive endpoint reads the research producer key_findings as advisory text (scripts/ci/qualify_nexus_advisor_brief.py). This covers response delivery only. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "explainability_engine",

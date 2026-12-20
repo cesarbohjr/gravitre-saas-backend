@@ -21,6 +21,23 @@ from app.services.user_intelligence import get_user_intelligence_service
 logger = get_logger(__name__)
 
 
+def _research_summary(brief: Any) -> str | None:
+    """Expose only the advisory producer's ordered, bounded text findings."""
+    if not isinstance(brief, dict) or brief.get("advisory_only", True) is not True:
+        return None
+    if "key_findings" not in brief:
+        # Older text-only briefs lack key_findings. Never mask a malformed list.
+        text = brief.get("summary") or brief.get("headline")
+        return text.strip() if isinstance(text, str) and text.strip() else None
+
+    findings = brief["key_findings"]
+    if not isinstance(findings, list) or not 1 <= len(findings) <= 10:
+        return None
+    if any(not isinstance(item, str) or len(item) > 200 or not item.strip() for item in findings):
+        return None
+    return "\n".join(item.strip() for item in findings)
+
+
 class AdvisorModeEngine:
     """
     Signature advisor capability: what changed, why it matters, what to do,
@@ -194,7 +211,7 @@ class AdvisorModeEngine:
             "recommended_actions": ranked[:6],
             "top_risks": top_risks,
             "departments": sections,
-            "research_summary": research_brief.get("summary") or research_brief.get("headline"),
+            "research_summary": _research_summary(research_brief),
             "impact_summary": self._impact_summary(ranked),
             **conf_meta,
             "evidence": [
