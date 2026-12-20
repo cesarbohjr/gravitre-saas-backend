@@ -7985,3 +7985,21 @@ For any approved extension, require a versioned Play-specific admission bound to
   - Atomic metering stays on hold.
   - W1/W2, live provider and production acceptance: NOT RUN.
   - M1: NOT CERTIFIED.
+
+### Nexus — 2026-12-20 — independent review of CesarJr MTTR correction (bfd67c1df) per 06a51c1b7
+
+Verdict: **no defect.** The three points from the Nexus review of 6bd017d9c are closed:
+- A reversed or zero Freshservice MTTR interval is now undecided, so it no longer lowers the Goal mean.
+- A tie casts no vote, as the founder directed.
+- A grade requires that the live contract equals the dispatched revision's `performanceContractId` and that the original receipt matches. An edit after dispatch yields no grade.
+
+- **Hosted on bfd67c1df:** Nexus provenance 50669770692 success. Its workflow runs each signed scenario (improved, unchanged, worse, reversed, zero, edited-target) in its own process.
+- **Local, disposable PG:**
+  - The unit and chain MTTR files, the qualification script and `test_nexus_decision_genome_chain_pg.py` together gave 57 passed and 2 failed.
+  - The 2 failures are `[worse]` and `[edited-target]`, from an ordering artifact: `health_reads == 0` when every scenario shares one process. Each passes alone (1/1, 1/1), matching how the workflow invokes them.
+- **Nexus knockouts** (failures beyond the two ordering-artifact cases):
+  - tie votes again → both chain grading tests and `[unchanged]` fail;
+  - reversed interval counted → the 120-reference chain test, `[reversed]` and `[zero]` fail;
+  - dispatch-contract check removed → `test_prepared_run_requires_its_own_reference_and_receipt[edited-target|missing-identity|foreign-receipt]` fail.
+- **Residual (not in amendment 2's scope):** `mtta` has the same no-baseline recipe shape. A reversed first-response interval would still be counted in an MTTA average. It is not graded and not used by any comparison.
+- MTTR W1/W2 stay **NOT RUN** (parity, c0b8b9b10).
