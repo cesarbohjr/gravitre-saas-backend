@@ -6587,3 +6587,31 @@ Migration and source were restored after each run; the tree is clean. Test-only 
 - The owner is the migration author's lane (Integration). Core and Nexus review.
 
 **Status:** NEXUS-DG-001 PARTIAL. Proven on the signed path: approval, receipt, verified outcome, one credit, learning vote, recommendation lineage, safe fallback, replay, and the tampered and erased refusals. Open: the consent-boundary fix, and the real-Freshservice arm that must save a successor (next).
+
+### Voice — review of Core `6addb07b6` (refusal audit names the staged write) and offline re-judge of `imperfect_aprove_pending` (2026-12-20)
+
+**Review: no defect.** I am independent of the patch.
+- `pending_task_write_identity` reads `invoke_action` / `integration` / `args` from `params` only when the top level lacks `action`/`tool`/`connector_id`. Pending tasks without `invoke_action` keep the old behaviour (args = params).
+- The resolver now also returns the frozen approved write when the derived step names the same action with an identical payload. The only plan it can return is the one the user approved, so no different payload can execute.
+- Both callers of `project_pending_task_from_plan` pass the original pending task, so the narrower step args do not remove `params.invoke_action` from a live projection. The one empty-original case (`execution_plan_adapters.py:378`) only applies to terminal plans, which `frozen_connector_write_params` ignores (its status gate).
+- Tests, no egress:
+  - `tests/services/test_execution_refused_audit.py`: 6 passed; 2 fail with the three parent source files restored.
+  - 77 related test files: 1408 passed, 8 skipped, 1 failed. The same single failure appears on the parent (1402 passed). It is `test_typed_live_streaming.py::test_eco001_real_agent_streaming_live_handoff_reaches_governed_registry_once`, which depends on test order: it passes alone on both. Pre-existing, outside this change.
+
+**Offline re-judge (provider-free, not live acceptance).** A temporary, uncommitted test ran the real approval path through Core's `_approve` helper:
+- It used the phase2 case `imperfect_aprove_pending` exactly: its seed (params-only, no args), stored through `enrich_task_state_patch`, and its message `aprove`, with Gmail disconnected.
+- It passed the resulting refusal audit to the phase2 script's own `judge_refusal`.
+- On `6addb07b6`: the audit names `gmail.messages.send` / `gmail`, and `failures` is `[]`.
+- On the parent source: `pending_action` / `connector` and `['refusal_action_mismatch']`, which reproduces the live audit rows exactly.
+- The live grade is unchanged: phase2 stays NOT MET until a permitted run, and offline evidence is not live acceptance (`0d2ff3270`).
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `c94e4d82a` / `ec8165101`; this entry is the next commit |
+| track / milestone | Voice review of Core / M1 closeout |
+| requirement_ids | phase2 `imperfect_aprove_pending` |
+| changed_paths | docs/delivery/m1-gap-ledger.md (Voice row), this ledger |
+| passed / failed / not_run | tests and re-judge above / one pre-existing order-dependent test / any live run (held) |
+| status_by_requirement | `6addb07b6` REVIEWED; `imperfect_aprove_pending` fixed offline, live grade unchanged; M1 Voice NOT CERTIFIED |
+| remaining_blockers | held paid reruns; physical devices; raters; large-model-call measurement |
+| next_action / owner | Integration: re-grade on the next permitted run. Founder: lift the hold when ready |
