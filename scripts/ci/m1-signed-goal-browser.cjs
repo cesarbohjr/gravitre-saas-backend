@@ -94,6 +94,12 @@ async function main() {
     assert.deepEqual([visible.current,visible.target,visible.remaining], ["1","of 3","2"])
     assert.equal(visible.next, "Start the plan")
     assert.equal(visible.detail, "Writes still pause for your approval.")
+    stage = "strategy review and progress boundary"
+    assert.equal(data.strategyReviewRequired, true)
+    const review = page.getByText("A member must review any strategy change. Progress alone does not show that the plan improved.", { exact: true })
+    assert.equal(await review.count(), 1)
+    assert.equal(await review.isVisible(), true)
+    assert.equal(await page.getByText("Confirm strategy change", {exact:true}).count(), 0)
     assert.equal(await page.getByText("The current value has reached the target").count(), 0)
     assert.deepEqual(forbidden, [])
     process.stdout.write(JSON.stringify({visible, objectiveId:data.objectiveId, revisionId:data.revisionId,

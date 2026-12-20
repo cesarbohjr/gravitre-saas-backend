@@ -15,7 +15,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { TYPE } from "@/lib/design-system"
-import { objectivesApi, type ObjectiveExecution } from "@/lib/api"
+import { objectivesApi, type ObjectiveExecution, type ObjectiveStrategyProposal } from "@/lib/api"
 import type { RequestWorkspaceScope } from "@/lib/request-workspace-scope"
 import { executionHeadline, executionStepView, outcomeUnknown, refusalMessage, stepName } from "@/lib/goals/execution-steps"
 
@@ -30,6 +30,8 @@ const TONE = { ok: "text-foreground", wait: "text-foreground", stop: "text-dange
 
 type Props = {
   objectiveId: string
+  revisionId?: string | null
+  strategyReviewRequired?: boolean
   /** The workspace and environment this goal was loaded in. Every call is pinned to it. */
   scope: RequestWorkspaceScope | undefined
   /** True when Core lists at least one plan step that is not blocked. */
@@ -42,7 +44,9 @@ type Props = {
  * step. One Idempotency-Key names one attempt and is reused only when that attempt's outcome is
  * unknown, so Core answers with the first result instead of starting runs twice. No auto-retry.
  */
-export function ObjectivePlanActions({ objectiveId, scope, hasReadyStep, onChanged }: Props) {
+export function ObjectivePlanActions({ objectiveId, revisionId, strategyReviewRequired, scope, hasReadyStep, onChanged }: Props) {
+  const [proposal, setProposal] = useState<ObjectiveStrategyProposal | null>(null)
+  const pending = proposal && strategyReviewRequired && proposal.revisionId === revisionId ? proposal : null
   const [busy, setBusy] = useState<"replan" | "execute" | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -52,17 +56,30 @@ export function ObjectivePlanActions({ objectiveId, scope, hasReadyStep, onChang
   const lock = useRef(false)
   const attemptKey = useRef<string | null>(null)
 
-  async function replan() {
+  async function replan(confirm?: ObjectiveStrategyProposal) {
     if (lock.current || !scope) return
     lock.current = true
     setBusy("replan")
     setError(null)
     setMessage(null)
     try {
-      const result = await objectivesApi.replan(objectiveId, scope)
+      setProposal(null)
+      const result = confirm
+        ? await objectivesApi.replan(objectiveId, scope, { revisionId: confirm.revisionId, fingerprint: confirm.fingerprint, confirmed: true })
+        : await objectivesApi.replan(objectiveId, scope)
+      if (result.strategyProposal) {
+        if (strategyReviewRequired && result.strategyProposal.revisionId === revisionId) {
+          setProposal(result.strategyProposal)
+        } else {
+          setMessage("The plan changed. Review the latest plan before checking again.")
+          onChanged()
+        }
+        return
+      }
       setMessage(result.changed && typeof result.revision === "number" ? `Plan updated to revision ${result.revision}.` : "Plan checked. Nothing changed.")
       onChanged()
     } catch (err) {
+      if (confirm) onChanged()
       setError(err instanceof Error && err.message ? err.message : "The plan wasn't checked.")
     } finally {
       lock.current = false
@@ -109,6 +126,34 @@ export function ObjectivePlanActions({ objectiveId, scope, hasReadyStep, onChang
       <p className={TYPE.bodyMuted}>
         Starting creates a Play run for each ready step. Writes to your systems still pause for approval, and nothing counts as progress until your systems confirm it.
       </p>
+      {strategyReviewRequired ? (
+        <p className={TYPE.bodyMuted}>A member must review any strategy change. Progress alone does not show that the plan improved.</p>
+      ) : null}
+      {pending ? (
+        <section aria-label="Proposed strategy" className="space-y-2">
+          <h4 className="font-semibold">Review the proposed strategy</h4>
+          <p>Confirming saves this plan. It starts no runs and approves no writes.</p>
+          <p>Changes include {pending.changes.map(c => [c.playKey, c.change.replaceAll("_", " ")].filter(Boolean).join(" ")).join(", ")}.</p>
+          {!pending.steps.length ? <p>No runnable steps would remain.</p> : null}
+          <ol className="list-decimal pl-5">
+            {pending.steps.map(step => (
+              <li key={step.playKey}>
+                {step.name || step.playKey} ({step.status})
+                {Array.from(new Set([...Object.keys(step.capabilityVendors), ...Object.keys(step.capabilityActions)])).map(key => (
+                  <div key={key}>{[key, step.capabilityVendors[key], step.capabilityActions[key]].filter(Boolean).join(" · ")}</div>
+                ))}
+                {step.approvals.map((gate, i) => (
+                  <div key={i}>{gate.capability} · {gate.approval === "always" ? "Approval required" : "Policy applies"}</div>
+                ))}
+              </li>
+            ))}
+          </ol>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setProposal(null)}>Keep current strategy</Button>
+            <Button type="button" disabled={!scope || busy !== null} onClick={() => void replan(pending)}>Confirm strategy change</Button>
+          </div>
+        </section>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
           <AlertDialogTrigger asChild>

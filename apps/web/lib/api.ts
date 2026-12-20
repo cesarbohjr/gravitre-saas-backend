@@ -2867,7 +2867,23 @@ export type ObjectiveResearchControl = {
   executionAuthorized: false
 }
 
+export type ObjectiveStrategyProposal = {
+  revisionId: string
+  fingerprint: string
+  steps: {
+    playKey: string
+    name?: string
+    status: string
+    capabilityVendors: Record<string, string>
+    capabilityActions: Record<string, string>
+    approvals: { capability: string; approval: string }[]
+  }[]
+  changes: { playKey?: string; change: string }[]
+  executionAuthorized: false
+}
+
 export type ObjectiveProgress = {
+  strategyReviewRequired?: boolean
   revisionId?: string | null
   researchControl?: ObjectiveResearchControl
   objectiveId: string
@@ -3003,10 +3019,10 @@ export const objectivesApi = {
     postJson<{ objectiveId: string; revisionId: string; executionAuthorized: false }>(objectivePath(objectiveId, "/research/confirm"), body, workspaceScope),
   enableResearchContinuation: (objectiveId: string, body: { revisionId: string; evidenceFingerprint: string; confirmed: true; continuation: "unattended" }, workspaceScope: RequestWorkspaceScope) =>
     postJson<{ objectiveId: string; revisionId: string; executionAuthorized: false }>(objectivePath(objectiveId, "/research/continuation"), body, workspaceScope),
-  replan: (objectiveId: string, workspaceScope: RequestWorkspaceScope) =>
-    postJson<Record<string, unknown> & { objectiveId: string; changed?: boolean; revision?: number }>(
+  replan: (objectiveId: string, workspaceScope: RequestWorkspaceScope, review?: { revisionId: string; fingerprint: string; confirmed: true }) =>
+    postJson<Record<string, unknown> & { objectiveId: string; changed?: boolean; revision?: number; strategyProposal?: ObjectiveStrategyProposal }>(
       objectivePath(objectiveId, "/replan"),
-      {},
+      review ? { review } : {},
       workspaceScope,
     ),
   /** `idempotencyKey` names one start attempt; send the same key only to retry that attempt. */

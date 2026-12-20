@@ -535,6 +535,8 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                   <div id="plan-actions" className="mt-4">
                     {researchReview ? <><ObjectiveResearchAction progress={data} scope={scope} onChanged={() => void mutate()} /><p>Research review required before starting another plan.</p></> : <ObjectivePlanActions
                       objectiveId={data.objectiveId}
+                      revisionId={data.revisionId}
+                      strategyReviewRequired={data.strategyReviewRequired}
                       scope={scope}
                       hasReadyStep={data.plan.some((step) => step.status !== "blocked")}
                       onChanged={() => void mutate()}

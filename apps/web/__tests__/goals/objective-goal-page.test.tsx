@@ -113,6 +113,43 @@ afterEach(() => {
   document.body.innerHTML = ""
 })
 
+describe("member strategy review", () => {
+  it("keeps progress separate and sends only the reviewed proposal on explicit confirmation", async () => {
+    const current = progress({ strategyReviewRequired: true, revisionId: "saved" })
+    mocks.progress.mockResolvedValue(current)
+    const proposal = {
+      revisionId: "saved", fingerprint: "a".repeat(64), executionAuthorized: false,
+      changes: [{ playKey: "collect", change: "added" }],
+      steps: [{ playKey: "collect", name: "Collect invoices", status: "ready", capabilityVendors: { collect: "billing" },
+        capabilityActions: { collect: "request" }, approvals: [{ capability: "collect", approval: "always" }] }],
+    }
+    mocks.replan.mockResolvedValueOnce({ changed: false, strategyProposal: proposal })
+      .mockResolvedValueOnce({ changed: false, strategyProposal: proposal })
+      .mockResolvedValueOnce({ changed: true, revision: 3 })
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    const click = async (label: string) => act(async () => {
+      const button = Array.from(host.querySelectorAll("button")).find(b => b.textContent === label)
+      if (!button) throw new Error(label)
+      button.click()
+      await new Promise(r => setTimeout(r, 0))
+    })
+    expect(text()).toContain("Progress alone does not show that the plan improved")
+    await click("Re-check plan")
+    expect(text()).toContain("Collect invoices")
+    expect(text()).toContain("collect · billing · request")
+    expect(text()).toContain("Approval required")
+    await click("Keep current strategy")
+    expect(mocks.replan).toHaveBeenCalledTimes(1)
+    expect(text()).not.toContain("Confirm strategy change")
+    await click("Re-check plan")
+    await click("Confirm strategy change")
+    expect(mocks.replan).toHaveBeenCalledTimes(3)
+    expect(mocks.replan).toHaveBeenLastCalledWith("goal-1", { orgId: "org-a", environment: "production" },
+      { revisionId: "saved", fingerprint: proposal.fingerprint, confirmed: true })
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
+})
+
 describe("verified attribution", () => {
   it("shows a measured zero as zero", async () => {
     mocks.progress.mockResolvedValue(progress())

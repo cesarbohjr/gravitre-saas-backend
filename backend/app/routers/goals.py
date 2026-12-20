@@ -1257,6 +1257,17 @@ def get_objective_progress(
     return progress
 
 
+class ObjectiveStrategyReview(BaseModel):
+    revisionId: str = Field(max_length=36)
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    confirmed: bool = Field(strict=True)
+
+
+class ObjectiveReplanRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    review: ObjectiveStrategyReview | None = None
+
+
 @router.post("/objectives/{objective_id}/replan")
 def replan_objective_route(
     objective_id: str,
@@ -1264,13 +1275,19 @@ def replan_objective_route(
     org_id: Annotated[str | None, Depends(get_org_context)],
     environment_name: Annotated[str, Depends(get_environment_context)],
     settings: Annotated[Settings, Depends(get_settings)],
+    body: ObjectiveReplanRequest | None = None,
 ) -> dict[str, Any]:
     from app.services.objective_capability_composer import replan_objective
 
     client = shared_service_client(settings, create_client)
     result = replan_objective(
-        client, _objective_org(org_id), objective_id, environment_name=environment_name, settings=settings, reason="requested", force=True
+        client, _objective_org(org_id), objective_id, environment_name=environment_name,
+        settings=settings, reason="requested", force=True, review_actor=_user.get("user_id"),
+        review=body.review.model_dump() if body and body.review else None,
     )
+    if result is None and body and body.review:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Strategy confirmation unavailable. Check the current plan again.")
     if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Objective not found")
     return result

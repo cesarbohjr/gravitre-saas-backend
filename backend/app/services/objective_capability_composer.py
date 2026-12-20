@@ -1677,6 +1677,9 @@ def objective_plan_fields(brief: dict[str, Any], *, revision: int, reason: str, 
                if contract.get("environmentId") else {}),
             "reason": reason,
             **({"verifiedProgress": brief["verifiedProgress"]} if brief.get("verifiedProgress") else {}),
+            **({"strategyReviewRequired": True} if brief.get("strategyReviewRequired") else {}),
+            **({"strategyChanged": False} if brief.get("strategyChanged") is False else {}),
+            **({"strategyReview": brief["strategyReview"]} if brief.get("strategyReview") else {}),
             **({"datedVerdict": brief["datedVerdict"]} if brief.get("datedVerdict") else {}),
             "planned_at": (planned_at or _now()).isoformat(),
             **({"strategySelection": plan["strategySelection"]} if isinstance(plan.get("strategySelection"), dict) else {}),
@@ -1871,6 +1874,7 @@ def objective_progress(client: Any, org_id: str, objective_id: str, *,
         "planHistory": goal.get("planHistory") or [],
         # The current revision; inputs/confirm and a prepared execute require exactly this id.
         "revisionId": _revision_id(goal.get("plan")),
+        **({"strategyReviewRequired": True} if _review_required(goal.get("plan") or {}) else {}),
         "truthRule": "Only results re-read from the source system count. Unknown is shown as unknown, never zero.",
     }
     from app.services.objective_completion import dated_completion_lifecycle
@@ -1975,6 +1979,29 @@ def _apply_dated_shortfall_review(plan: dict[str, Any], outcome: dict[str, Any])
     return True
 
 
+def _review_required(plan: dict[str, Any]) -> bool:
+    """Include progress-only successors saved before the explicit marker existed."""
+    impact = plan.get("estimated_impact") or {}
+    lineage = impact.get("replanLineage") or {}
+    return impact.get("strategyReviewRequired") is True or bool(
+        impact.get("reason") == "below_target" and impact.get("shortfallSignal")
+        and impact.get("verifiedProgress") and lineage.get("trigger") == "schedule"
+        and lineage.get("basedOnMeasurementId") and lineage.get("actionsBefore") is not None
+        and lineage.get("actionsBefore") == lineage.get("actionsAfter")
+    )
+
+
+def _retained_brief(contract: dict, steps: list, impact: dict) -> dict:
+    # Never copy a new planner's choices or present old ranking evidence as fresh.
+    plan = {k: deepcopy(impact[k]) for k in ("unlocks", "targetResearch", "scenarioIntelligence") if k in impact}
+    plan["steps"] = deepcopy(steps)
+    for step in plan["steps"]:
+        if step.get("strategyEvidence"):
+            step["strategyEvidence"]["stale"] = True
+    return {"contract": contract, "plan": plan, "feasibility": impact.get("feasibility"),
+            "strategyReviewRequired": True, "strategyChanged": False}
+
+
 def replan_objective(
     client: Any,
     org_id: str,
@@ -1983,6 +2010,8 @@ def replan_objective(
     environment_name: str = "production",
     settings: Any = None,
     reason: str = "scheduled",
+    review_actor: str | None = None,
+    review: dict[str, Any] | None = None,
     force: bool = False,
     require_workspace_binding: bool = False,
     shortfall_signal: str | None = None,
@@ -2013,6 +2042,16 @@ def replan_objective(
         return None  # preserve the exact proposal until member confirmation or explicit replacement
     contract = ((goal.get("success_metrics") or {}).get("contract")) or {}
     bound_environment = contract.get("environmentId")
+    prior_plan = goal.get("plan") or {}
+    # Only the second scheduled pass has both the matched no-alternative
+    # lineage and the verified shortfall. An ordinary replan stays independent.
+    guarded = _review_required(prior_plan) or bool(lineage and shortfall_signal)
+    if review is not None and (not guarded or reason != "requested"):
+        return None
+    if guarded:
+        if not bound_environment or not _revision_id(prior_plan):
+            return None
+        require_workspace_binding = True
     if require_workspace_binding:
         from app.services.objective_execution_scope import objective_environment_id
 
@@ -2027,7 +2066,6 @@ def replan_objective(
 
         if active_environment_id(client, org_id, environment_name) != bound_environment:
             return None
-    prior_plan = goal.get("plan") or {}
     previous = prior_plan.get("proposed_steps") or []
     required_agents = prior_plan.get("required_agents")
     if required_agents is not None and not isinstance(required_agents, list):
@@ -2042,19 +2080,32 @@ def replan_objective(
         return None
     revision = int((((goal.get("plan") or {}).get("estimated_impact") or {}).get("revision")) or 1)
     target = (contract.get("target") or {})
-    brief = plan_objective(
-        client,
-        org_id,
-        contract.get("statement") or goal.get("objective") or "",
-        metric_key=contract.get("metricKey"),
-        target=target.get("value") if not target.get("relative") else target.get("requested"),
-        period=target.get("period"),
-        environment_name=environment_name,
-        settings=settings,
-        constraints=contract.get("constraints"),
-        existing_contract=contract, decision_at=decision_at,
-        **({"without_result": without_result} if without_result else {}),
-    )
+    retained = guarded and reason != "requested"
+    unchanged = {"objectiveId": objective_id, "revisionId": predecessor, "revision": revision,
+                 "changed": False, "changes": []}
+    if retained:
+        last = previous_impact.get("verifiedProgress") or {}
+        meaningful = bool(shortfall_signal and verified_progress
+                          and any(last.get(k) != verified_progress.get(k)
+                                  for k in ("current", "remaining", "currentStatus")))
+        if not meaningful and not dated_verdict:
+            return unchanged
+        brief = _retained_brief(contract, previous, previous_impact)
+        force = True
+    else:
+        brief = plan_objective(
+            client,
+            org_id,
+            contract.get("statement") or goal.get("objective") or "",
+            metric_key=contract.get("metricKey"),
+            target=target.get("value") if not target.get("relative") else target.get("requested"),
+            period=target.get("period"),
+            environment_name=environment_name,
+            settings=settings,
+            constraints=contract.get("constraints"),
+            existing_contract=contract, decision_at=decision_at,
+            **({"without_result": without_result} if without_result else {}),
+        )
     prior_verdict = previous_impact.get("datedVerdict") or {}
     if dated_verdict or (prior_verdict and prior_verdict.get("window") == target.get("window")
                          and prior_verdict.get("target") == target.get("value")
@@ -2083,7 +2134,7 @@ def replan_objective(
     # A failed evidence read must not undo established learned preferences on
     # unrelated scheduled/shortfall ticks. Keep the previous relative order
     # among still equally eligible steps; readiness always wins.
-    if (_verified_reuse_qualification(environment_name, settings, client=client, org_id=org_id)
+    if (not retained and _verified_reuse_qualification(environment_name, settings, client=client, org_id=org_id)
             and not brief.get("_strategy_evidence_complete")
             and any(s.get("strategyEvidence") for s in previous)):
         old_order = {s["playKey"]: i for i, s in enumerate(previous)}
@@ -2097,7 +2148,7 @@ def replan_objective(
                                      old_order.get(s["playKey"], len(old_order)), s["playKey"]))
         if isinstance(brief.get("feasibility"), dict):
             brief["summary"] = summarize(brief["contract"], brief["feasibility"], brief["plan"])
-    if (require_workspace_binding and bound_environment and verified_progress
+    if (not retained and require_workspace_binding and bound_environment and verified_progress
             and reason in {"below_target", "provider_unavailable", "scheduled"}
             and _verified_reuse_qualification(environment_name, settings, client=client, org_id=org_id)):
         from app.services.objective_completion import validated_dated_outcome
@@ -2140,6 +2191,34 @@ def replan_objective(
         changes.append({"change": "scenario_exposure"})
     if reason == "verified_strategy_change" and not any(change["change"] == "ranking" for change in changes):
         return None
+    if guarded and reason == "requested":
+        from app.services.objective_continuation import current_execution_role
+
+        if not changes:
+            return None if review is not None else unchanged
+        if not review_actor or not current_execution_role(client, org_id, review_actor):
+            return None
+        # Bind the confirmation to the server's freshly recomputed proposal.
+        # Decision time varies across requests and is not a strategy input.
+        payload = [org_id, bound_environment, objective_id, review_actor, predecessor,
+                   required_agents, contract, new_steps, changes, new_scenarios]
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                           allow_nan=False).encode()).hexdigest()
+        identity = {"revisionId": predecessor, "fingerprint": digest}
+        if review is None:
+            steps = [{k: step[k] for k in ("playKey", "name", "status", "capabilityVendors",
+                                            "capabilityActions", "approvals") if k in step}
+                     for step in new_steps]
+            return {**unchanged, "strategyProposal": {**identity, "steps": steps,
+                    "changes": [{k: v for k, v in delta.items() if k in {"playKey", "change"}} for delta in changes],
+                    "executionAuthorized": False}}
+        if review != {**identity, "confirmed": True}:
+            return None
+        brief["strategyReviewRequired"] = True
+        brief["strategyReview"] = {**identity, "memberId": review_actor,
+                                   "confirmedAt": decision_at.isoformat(), "executionAuthorized": False}
+        if previous_impact.get("verifiedProgress"):
+            brief["verifiedProgress"] = previous_impact["verifiedProgress"]
     revision_id = predecessor
     if changes or force:
         if require_workspace_binding:
@@ -2151,6 +2230,11 @@ def replan_objective(
                     or _holds_confirmed_inputs(latest.get("plan"))
                     or (latest.get("plan") or {}).get("required_agents") != required_agents
                     or latest.get("success_metrics") != goal.get("success_metrics")):
+                return None
+        if review is not None:
+            from app.services.objective_continuation import current_execution_role
+
+            if not review_actor or not current_execution_role(client, org_id, review_actor):
                 return None
         promotion = (goal.get("success_metrics") or {}).get("promotion") or {}
         revision_lineage = None
@@ -2646,9 +2730,11 @@ def replan_due_objectives(
                             and _verified_reuse_qualification(environment_name, settings, client=client, org_id=goal_org))
             if stale or uses_blocked or below_target or adaptive or verdict:
                 lineage = None
-                if below_target and not uses_blocked and signal and progress:
+                if below_target and signal and progress:
                     lineage = _shortfall_lineage(below, progress, objective_id=str(goal["id"]),
                                                  bound_id=bound_id, revision_id=revision_id, signal=signal)
+                if below.get("outcome") == "no_alternative" and not lineage and not verdict:
+                    continue  # no matching new observation to record on this revision
                 result = replan_objective(
                     client, goal_org, str(goal["id"]), environment_name=environment_name, settings=settings,
                     reason=("provider_unavailable" if uses_blocked else "below_target" if below_target
