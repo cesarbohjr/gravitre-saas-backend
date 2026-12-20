@@ -5,6 +5,10 @@ on:
     paths:
       - '.github/workflows/ch67-isolated-postgrest.yml'
       - 'backend/tests/db/test_goal_draft_signed_inventory_pg.py'
+      - 'backend/tests/db/test_sla_rescue_metering_postgrest_pg.py'
+      - 'backend/tests/db/test_installed_sla_rescue_pg.py'
+      - 'backend/app/services/objective_ticket_trigger.py'
+      - 'backend/app/billing/service.py'
       - 'backend/app/services/goal_service.py'
       - 'backend/app/routers/goals.py'
       - 'backend/app/routers/workflows.py'
@@ -66,6 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p qualification-evidence
+          git rev-parse HEAD > qualification-evidence/commit.txt
           git rev-parse HEAD^{tree} > qualification-evidence/tree.txt
           sudo unshare --net -- bash -c '
             set -euo pipefail
@@ -93,6 +98,17 @@ jobs:
           assert len(cases) == 15 and len({case.get("name") for case in cases}) == 15
           assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
           print("CH-70: 15 signed Goal draft and recovery journeys passed with zero skips")
+          PY
+          python -m pytest -q -rs --tb=short tests/db/test_sla_rescue_metering_postgrest_pg.py --junitxml=qualification-evidence/auto3c.xml
+          python - <<'PY'
+          from xml.etree import ElementTree
+          cases = list(ElementTree.parse("qualification-evidence/auto3c.xml").iter("testcase"))
+          expected = {f"test_registered_metering[{writer}-{stage}]"
+                      for writer in ("atomic", "wrapper")
+                      for stage in ("allowance_hold", "overage_rollback", "overage_ack")}
+          assert len(cases) == 6 and {case.get("name") for case in cases} == expected
+          assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
+          print("AUTO-3c application-role PostgREST passed with zero skips", sorted(expected))
           PY
           ISOLATED
       - uses: actions/upload-artifact@v4

@@ -15,6 +15,7 @@ import threading
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -169,6 +170,9 @@ class InstalledClient(_Client):
     interrupt = False
 
     def table(self, name):
+        meter = getattr(self.pg, "meter", None)
+        if meter and name in {"usage_tracking", "overage_usage", "billing_period_allowances"}:
+            return meter.client.table(name)
         if name in {"play_installations", "workflow_active_versions", "webhook_event_receipts",
                     "workflows", "workflow_defs", "domain_event_outbox", "play_runs", "usage_tracking", "overage_usage"}:
             return SetupQuery(self.db, name, lambda: None)
@@ -181,6 +185,9 @@ class InstalledClient(_Client):
         return super().table(name)
 
     def rpc(self, name, args):
+        meter = getattr(self.pg, "meter", None)
+        if meter and name in {"record_usage_with_overage_atomic", "record_usage_with_allowance_contract"}:
+            return meter.client.rpc(name, args)
         if name in {"claim_domain_events", "complete_domain_event", "fail_domain_event"}:
             def invoke():
                 query = sql.SQL("SELECT to_jsonb(e) FROM public.{}({}) e").format(
@@ -484,6 +491,7 @@ async def recover_admission(patch, pg, settings, send_again, stage):
             assert state()[:2] == ("processing", 2)
             assert send_again().status_code == 409
             assert fresh.execute("SELECT count(*) FROM play_runs").fetchone() == (reserved,)
+            attempts = 3 if stage in {"link", "overage_rollback"} else 2
             if stage == "overage_rollback":
                 # The old v1 positive-allowance stamp cannot establish that
                 # usage and overage committed together. Refuse it before metering.
@@ -505,6 +513,21 @@ async def recover_admission(patch, pg, settings, send_again, stage):
                 ready()
                 await wait_for(reached.is_set)
                 assert state()[:2] == ("processing", 3)
+                if pg.meter:
+                    # Drop the writer after the relay's successful read-only probe.
+                    with pg.meter.without_overage_insert():
+                        proceed.set()
+                        await wait_for(lambda: state()[0] != "processing")
+                        assert state()[:3] == ("pending", 3, []) and not failures
+                        pg.meter.assert_unbilled("42501")
+                        assert fresh.execute("SELECT workflow_run_ids FROM play_runs").fetchall() == [([],)]
+                    reached.clear()
+                    proceed.clear()
+                    failures.clear()
+                    ready()
+                    await wait_for(reached.is_set)
+                    attempts = 4
+                    assert state()[:2] == ("processing", attempts)
             if stage == "link":
                 assert not failures
                 # The row must match the original sealed workspace, even with
@@ -526,7 +549,7 @@ async def recover_admission(patch, pg, settings, send_again, stage):
                 assert state()[:2] == ("processing", 3)
             proceed.set()
             await wait_for(lambda: state()[0] != "processing")
-            assert state()[:3] == ("delivered", 3 if stage in {"link", "overage_rollback"} else 2, [admission.CONSUMER]), (state(), failures)
+            assert state()[:3] == ("delivered", attempts, [admission.CONSUMER]), (state(), failures)
         finally:
             proceed.set()
             await relay.stop_domain_event_relay_scheduler(task)
@@ -642,6 +665,10 @@ def race_creation(patch, client, pg, *, legacy_first):
                               "creation_restart", "usage_restart", "audit_restart", "legacy_first", "current_first",
                               "allowance_hold", "overage_rollback", "overage_ack"])
 def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
+    run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart)
+
+
+def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, metering=None):
     with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
             (MIGRATIONS / filename).read_text() for filename in (
                 "20261116160849_atomic_workflow_run_parameters.sql",
@@ -650,7 +677,9 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                 "20261012024141_domain_event_outbox.sql",
                 "20261013020000_domain_event_claim_handled_types.sql",
             )), *(projection_schema() if triggered else ())) as pg, psycopg.connect(
-            host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db:
+            host=pg.host, port=pg.port, user="postgres", dbname="postgres", autocommit=True) as db, (
+                metering(pg, db) if metering else nullcontext()) as meter:
+        pg.meter = meter
         client = InstalledClient(db, pg)
         from app.services import approval_record_service, notification_emitter
         sync_approval = approval_record_service.sync_workflow_pending_approval
@@ -725,7 +754,7 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
             monkeypatch.setattr("app.workflows.audit._schedule_siem_dispatch", noop)
             billing = settings.model_copy(update={
                 "usage_atomic_enabled": metered or restart in {"usage", "audit"},
-                "assistant_billing_recovery_enabled": False,
+                "assistant_billing_recovery_enabled": bool(meter and meter.wrapper),
             })
             monkeypatch.setattr("app.billing.service.get_settings", lambda: billing)
         else:
@@ -943,6 +972,8 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                 billing.usage_atomic_enabled = False
                 held()
                 billing.usage_atomic_enabled = True
+                if meter:
+                    meter.check_revoked(held)
                 # Flag on, but the actual RPC or its required overage table is missing.
                 db.execute("""ALTER FUNCTION public.record_usage_with_overage_atomic
                             RENAME TO unavailable_meter""")
@@ -987,7 +1018,11 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
                         CREATE TRIGGER interrupt_meter BEFORE INSERT ON public.overage_usage
                             FOR EACH ROW EXECUTE FUNCTION public.stop_overage();
                     """)
+                    if meter:
+                        db.execute("GRANT USAGE ON SEQUENCE public.interrupted_overage TO service_role")
                     held()
+                    if meter:
+                        meter.assert_unbilled("P0001")
                     assert db.execute("SELECT last_value,is_called FROM interrupted_overage").fetchone() == (1, True)
                     db.execute("DROP TRIGGER interrupt_meter ON overage_usage")
                     billing.usage_atomic_enabled = False
