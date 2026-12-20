@@ -5,6 +5,8 @@ provide a PostgREST transaction, runtime role or deployment contract.
 """
 from concurrent.futures import ThreadPoolExecutor
 import threading
+from contextlib import ExitStack
+from functools import wraps
 import time
 from types import SimpleNamespace
 
@@ -93,7 +95,7 @@ def install(patch, mode, seen, inserted, proceed, notes):
             with query.db.transaction():
                 return read(query)
         except psycopg.Error as exc:
-            name = query.table.string
+            name = query.table.as_string(query.db).strip('"')
             if name not in {"organizations", "organization_members", "workflows", "workflow_runs",
                             "workflow_versions", "goals", "play_runs", "connectors", "agents",
                             "goal_plans", "play_installations", "operators", "environments"}:
@@ -106,6 +108,32 @@ def install(patch, mode, seen, inserted, proceed, notes):
 
     patch.setattr(Query, "execute", isolated_read)
 
+    def begin(db):
+        if local.db is None:
+            local.stack.enter_context(db.transaction())
+            local.db = db
+        demand(local.db is db)
+
+    def trace(fn, stage):
+        @wraps(fn)
+        def call(*args, **kwargs):
+            try:
+                value = fn(*args, **kwargs)
+            except Exception as exc:
+                kind = type(exc).__name__
+                if kind not in {"Refused", "HTTPException", "TypeError", "AttributeError",
+                                "UndefinedColumn", "UndefinedTable", "InFailedSqlTransaction",
+                                "KeyError", "InvalidTextRepresentation", "UniqueViolation"}:
+                    kind = "other"
+                tb = exc.__traceback__
+                while tb.tb_next:
+                    tb = tb.tb_next
+                notes.add(f"{stage} {kind} line {tb.tb_lineno}")
+                raise
+            notes.add(stage)
+            return value
+        return call
+
     def reservation(trigger, client, claim, expected):
         require(trigger, client, claim, expected)
         if trigger.delivery is not None:
@@ -116,6 +144,7 @@ def install(patch, mode, seen, inserted, proceed, notes):
         client, trigger, claim, _ = binding
         demand(kwargs["client"] is client and kwargs["ticket_run_id"] == trigger.workflow_run_id(claim))
         demand(kwargs["workflow_version_id"] == str(trigger.scope.version_id))
+        begin(client.db)
         if not guard(client.db, trigger.delivery):
             seen.append("stale-before-insert")
             raise Refused
@@ -128,10 +157,11 @@ def install(patch, mode, seen, inserted, proceed, notes):
         if trigger.delivery is not None and client.db.execute(
                 "SELECT 1 FROM workflow_runs WHERE org_id=%s AND id=%s",
                 (trigger.org, trigger.workflow_run_id(claim))).fetchone():
+            begin(client.db)
             lock_scope(*local.binding)
         return reconnect(trigger, client, claim, **kwargs)
 
-    patch.setattr(cls, "reconnect", reconnect_locked)
+    patch.setattr(cls, "reconnect", trace(reconnect_locked, "reconnect"))
 
     def before_charge(trigger, client, run_id, plan, floor):
         demand(client is local.binding[0] and trigger is local.binding[1])
@@ -152,12 +182,16 @@ def install(patch, mode, seen, inserted, proceed, notes):
         client = self._client
         db = client.db
         local.binding = None
-        local.db, local.notes = db, set()
+        local.db, local.notes = None, set()
         client.fixture_delivery = delivery
         try:
-            with db.transaction():
+            # Keep registered admission reads outside the transaction. Start
+            # immediately before creation or reconnect, retain through link.
+            with ExitStack() as stack:
+                local.stack = stack
                 done, error = dispatch(self, delivery)
                 demand(error is None and done == [fx.admission.CONSUMER])
+                begin(db)  # read-only duplicate also validates before settling
                 demand(guard(db, delivery))
                 # A successful linked duplicate can be read-only. In either
                 # case refuse settlement until the original linkage is durable.
@@ -175,7 +209,8 @@ def install(patch, mode, seen, inserted, proceed, notes):
                       AND n.type='approval_needed' AND u.source='workflow_run' AND u.quantity=1 AND o.quantity=1""",
                     (delivery["payload"]["play_run_id"], delivery["org_id"])).fetchall() == [(1,)])
                 demand(guard(db, delivery))
-        except Refused:
+        except Refused as exc:
+            notes.add(f"rollback line {exc.__traceback__.tb_lineno}")
             return [], "lease or admission not confirmed"
         finally:
             if local.notes:
@@ -199,10 +234,10 @@ def install(patch, mode, seen, inserted, proceed, notes):
 
         return SimpleNamespace(execute=execute)
 
-    patch.setattr(relay, "_dispatch", atomic)
-    patch.setattr(cls, "require_reservation", reservation)
-    patch.setattr(fx.workflows, "create_execute_run", before_create)
-    patch.setattr(cls, "record_creation", before_charge)
+    patch.setattr(relay, "_dispatch", trace(atomic, "dispatch"))
+    patch.setattr(cls, "require_reservation", trace(reservation, "reservation"))
+    patch.setattr(fx.workflows, "create_execute_run", trace(before_create, "insert"))
+    patch.setattr(cls, "record_creation", trace(before_charge, "charge"))
     patch.setattr(fx.InstalledClient, "rpc", fenced_rpc)
 
 def checkpoint(patch, pg, settings, replay, record, mode, inserted, proceed):
@@ -289,6 +324,7 @@ def test_lease_transaction(monkeypatch, record_property, mode):
     try:
         red.test_registered_takeover(monkeypatch, record_property, "resumed")
     finally:
-        record_property("adapter", ",".join(sorted(notes)) or "clean")
+        for note in sorted(notes):
+            record_property("adapter", note)
     assert seen == {"resumed": ["stale-before-insert"], "between": ["expired-before-charge"],
                     "lost": []}[mode]
