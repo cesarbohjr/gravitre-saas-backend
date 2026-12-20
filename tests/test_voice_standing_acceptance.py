@@ -356,6 +356,44 @@ class SelectionAndCapTests(unittest.TestCase):
                                        'STANDING_CAP_USD': '${{ inputs.standing_cap_usd }}'})
 
 
+class MapperProbeTests(unittest.TestCase):
+    def test_probe_rows_print_codes_by_position_only(self):
+        data = {'ok': True, 'probes': [
+            {'message': 'private-token-never-export', 'conversation_id': 'private-token-id',
+             'http': 200, 'action': 'unified_turn.live.completed', 'live_served': True,
+             'outcome_kind': 'connector_tool_proposal', 'first_token_ms': 2140},
+            {'message': 'x', 'http': 200, 'action': 'private-token-action',
+             'live_served': 'yes', 'outcome_kind': 'Private Token', 'first_token_ms': 'slow'}]}
+        first, second = standing.probe_summaries(data, 'mapper')
+        self.assertNotIn('rivate', json.dumps([first, second]))
+        self.assertEqual(first, {'battery': 'mapper', 'probe': 1, 'http': 200,
+                                 'action': 'unified_turn.live.completed', 'live_served': True,
+                                 'outcome_kind': 'connector_tool_proposal', 'first_token_ms': 2140})
+        self.assertEqual(second, {'battery': 'mapper', 'probe': 2, 'http': 200})
+
+    def test_only_the_mapper_battery_prints_probe_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output, raw = root / 'output', root / 'raw'
+            output.mkdir(); raw.mkdir(); (root / 'docs/delivery').mkdir(parents=True)
+            data = {'ok': True, 'probes': [{'http': 200, 'live_served': True}]}
+            def child(command, *, env, log, timeout):
+                (root / 'docs/delivery/result.json').write_text(json.dumps(data))
+                log.write_text('done')
+                return 0
+            printed = []
+            for label in ('mapper', 'ttft'):
+                with patch.object(standing, 'ROOT', root), patch.object(
+                        standing, 'BATTERIES', ((label, 'x.py', 'result.json'),)), patch.object(
+                        standing, 'run_bounded', side_effect=child), patch('builtins.print',
+                        side_effect=lambda *a, **k: printed.append(' '.join(map(str, a)))):
+                    standing.run_batteries({}, output, raw, {'batteries': []})
+            probes = [json.loads(line.split(' ', 1)[1]) for line in printed
+                      if line.startswith('STANDING_CASE_SUMMARY ')]
+            self.assertEqual(probes, [{'battery': 'mapper', 'probe': 1, 'http': 200,
+                                       'live_served': True}])
+
+
 if __name__ == '__main__':
     unittest.main()
 

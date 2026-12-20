@@ -178,6 +178,38 @@ def case_summaries(data, battery):
     return rows
 
 
+_PROBE_ACTIONS = frozenset({'unified_turn.live.completed', 'unified_turn.shadow.completed'})
+MAX_PROBE_LINES = 10
+
+
+def probe_summaries(data, battery):
+    """Mapper probes carry no case id; print their codes by position only.
+
+    Never the message or conversation id: only http, a known audit action,
+    live_served, a code-shaped outcome and the first-token time.
+    """
+    probes = data.get('probes') if isinstance(data, dict) else None
+    rows = []
+    for index, probe in enumerate(probes if isinstance(probes, list) else [], start=1):
+        if index > MAX_PROBE_LINES or not isinstance(probe, dict):
+            break
+        row = {'battery': battery, 'probe': index}
+        if type(probe.get('http')) is int:
+            row['http'] = probe['http']
+        if probe.get('action') in _PROBE_ACTIONS:
+            row['action'] = probe['action']
+        if isinstance(probe.get('live_served'), bool):
+            row['live_served'] = probe['live_served']
+        outcome = probe.get('outcome_kind')
+        if isinstance(outcome, str) and _CODE_VALUE.fullmatch(outcome):
+            row['outcome_kind'] = outcome
+        first = probe.get('first_token_ms')
+        if type(first) in (int, float) and 0 <= first < 10**7:
+            row['first_token_ms'] = first
+        rows.append(row)
+    return rows
+
+
 def report_counts(data):
     """Top-level numeric counts of a portable report, such as persona's coverage."""
     if not isinstance(data, dict):
@@ -397,6 +429,8 @@ def run_batteries(env, output, raw, report, batteries=None, meter=None, cap_usd=
                 exported = portable(data)
                 (output / filename).write_text(json.dumps(exported, indent=2))
                 cases = case_summaries(exported, label)
+                if label == 'mapper':  # its probes carry no case id
+                    cases += probe_summaries(data, label)
                 counts = report_counts(exported)
                 source.replace(raw / filename)
             except (ValueError, OSError, AttributeError, TypeError):
