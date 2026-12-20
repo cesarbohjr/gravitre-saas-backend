@@ -7173,3 +7173,8 @@ Nexus found this production defect during the capability audit and reproduced it
 | next_action / owner | Integration: hosted readback |
 
 - **Integration check of Core `b23bd8c12` (event-intelligence loop, F1).** `BusinessSignalsEngine.record_connector_signal` now logs once and returns, and no longer re-enters `handle_connector_event`. Its only caller is `event_intelligence_service.py:183`. New `test_event_intelligence_single_dispatch.py`: 6 passed; with the parent `business_signals_engine.py` restored, 6 failed (knockout). Related selection (event intelligence, business signals, connector events, advisor): 72 passed, 1 skipped. No defect. Follow-up for Nexus: the manifest entry whose rationale cites `business_signals_engine.py:393-401` as a loop with no stop condition now describes the parent; refresh it at the next manifest revision. CesarJr's `30e704339` (apt sources per command for shard 6) and `5451e8981` correct the two shard failures; their hosted follow-up is run 50596712672.
+
+### Nexus — 2026-12-20 — capability manifest: event-driven intelligence rationale refreshed after F1 fix
+
+- `architecture_registry:event_driven_intelligence` rationale now states the post-`b23bd8c12` behaviour: `record_connector_signal` logs once and returns, so each matched write runs its handler once; the advisor signal is still not persisted. Citation moved to `business_signals_engine.py:407`. Wiring stays runtime, gate BLOCKED, blocker missing evidence; no counts changed. Requested by Integration.
+- `tests/ml/test_genome_coverage_manifest.py`: 32 passed.

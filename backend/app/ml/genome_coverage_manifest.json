@@ -1041,11 +1041,11 @@
         "app/services/tool_service.py:6133",
         "app/services/event_intelligence_service.py:116",
         "app/services/event_intelligence_service.py:149",
-        "app/services/business_signals_engine.py:401"
+        "app/services/business_signals_engine.py:407"
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. tool_service.invoke_tool schedules schedule_connector_event after a successful write action whose connector/action maps to a handler (hubspot deal stage, stripe subscription, zendesk ticket, salesforce opportunity, github/jira issue); hubspot and zendesk handlers run optimization detect_suggestions_for_org, which persists optimization_suggestions. Every handler ends in _record_advisor_signal -> BusinessSignalsEngine.record_connector_signal, which only calls handle_connector_event again (business_signals_engine.py:393-401 -> event_intelligence_service.py:81), so a matched event re-schedules its own handler with no stop condition and no signal is persisted. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
+      "rationale": "Wiring audit 2026-12-20 (development dbd679090, import reachability from app.main plus call-site reading): runtime. tool_service.invoke_tool schedules schedule_connector_event after a successful write action whose connector/action maps to a handler (hubspot deal stage, stripe subscription, zendesk ticket, salesforce opportunity, github/jira issue); hubspot and zendesk handlers run optimization detect_suggestions_for_org, which persists optimization_suggestions. Every handler ends in _record_advisor_signal -> BusinessSignalsEngine.record_connector_signal, which since Core b23bd8c12 logs the signal once and returns (business_signals_engine.py:407); before that fix it re-entered handle_connector_event and rescheduled the same handler forever (F1, reviewed by Nexus and Integration). The advisor signal itself is still not persisted anywhere. Blocker: missing evidence. A registry status is not evidence; influence and outcome lineage remain unproven."
     },
     {
       "id": "operational_intelligence_layer",
