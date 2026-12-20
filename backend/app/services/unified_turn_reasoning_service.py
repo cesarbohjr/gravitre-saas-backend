@@ -1966,6 +1966,42 @@ def _mark_live_fallthrough(
     return result
 
 
+def _connect_first_reply(
+    registry: Any,
+    plan: Any,
+    *,
+    client: Any,
+    org_id: str,
+    environment_name: str,
+    connected: list[str],
+) -> str | None:
+    """Return the classical connect-first message when the plan's connector is not connected.
+
+    Uses the classical connection rule: the tool's integration must be in the
+    org's executable connections, rechecked live (``force_live=True``) before
+    refusing so a stale turn snapshot never blocks a connected org.
+    """
+    integration = str(plan.integration or "").strip().lower()
+    spec = registry.get_spec(plan.tool_name) if plan.tool_name else None
+    if not integration or getattr(spec, "always_available", False) is True:
+        return None
+    if integration in {c.lower() for c in connected}:
+        return None
+    live = registry.list_connected_integrations(
+        client, org_id, environment_name, force_live=True, action_key=plan.invoke_action or None,
+    )
+    if integration in {str(c).lower() for c in (live or [])}:
+        return None
+    from app.services.gravitre_voice import format_operator_message
+
+    return format_operator_message(
+        "connector_connect_to_run",
+        integration=integration,
+        confidence_register="blocked",
+        allow_humor=False,
+    )
+
+
 def _unified_live_turn_payload(
     result: UnifiedTurnShadowResult,
     task_state: dict[str, Any] | None,
@@ -3064,6 +3100,29 @@ async def apply_unified_turn_live(
                 result=result,
             )
             return None
+
+        connect_first = _connect_first_reply(
+            registry, plan, client=client, org_id=org_id, environment_name=environment_name,
+            connected=list(result.connected_integrations or connected_integrations or []),
+        )
+        if connect_first is not None:
+            # Founder decision 2026-12-20: never stage a write the org cannot run.
+            # Same message as classical; no pending task and no approval row.
+            blocked = UnifiedTurnShadowResult(
+                outcome_kind="conversational_reply",
+                user_message=connect_first,
+                live_served=True,
+                model=result.model or "unified_turn_live",
+                connected_integrations=list(result.connected_integrations or []),
+            )
+            emit_unified_turn_shadow_audit(
+                client=client,
+                org_id=org_id,
+                actor_id=user_id,
+                conversation_id=conversation_id,
+                result=blocked,
+            )
+            return _unified_live_turn_payload(blocked, task_state)
 
         if plan.requires_approval or result.requires_write_approval:
             from app.services.chat_connector_execution_service import (

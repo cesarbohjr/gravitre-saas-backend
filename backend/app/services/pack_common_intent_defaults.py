@@ -313,7 +313,9 @@ def try_pack_common_list_create_plan(
     if not prefer:
         prefer = [v for v in ("hubspot", "apollo") if v in connected]
     for vendor in prefer:
-        if connected and vendor not in connected:
+        # An empty snapshot is not permission: never stage a list write for a
+        # vendor the org has not connected (founder decision 2026-12-20).
+        if vendor not in connected:
             continue
         # Bare "create list" has no vendor token — inject vendor so mapper can score.
         scoped = text if re.search(rf"\b{re.escape(vendor)}\b", text, re.I) else f"{text} in {vendor}"
