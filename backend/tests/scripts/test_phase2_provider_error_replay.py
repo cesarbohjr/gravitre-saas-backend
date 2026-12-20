@@ -34,7 +34,8 @@ FAILED_IN_RUN = (
 def offline(monkeypatch):
     """Offline by construction: refuse and count every outbound connection.
 
-    The token counter would otherwise fetch a tiktoken encoding over the network;
+    The token counter would otherwise fetch a tiktoken encoding over the network
+    (both through ``_get_encoding`` and through ``tiktoken.encoding_for_model``);
     its own fallback (len // 4) is used instead.
     """
     attempts = []
@@ -48,6 +49,14 @@ def offline(monkeypatch):
     from app.services import real_token_counter
 
     monkeypatch.setattr(real_token_counter, "_get_encoding", lambda name: None)
+
+    def no_model_encoding(model):
+        # encoding_for_model loads the encoding itself, outside _get_encoding.
+        raise KeyError("encoding lookup disabled in this test")
+
+    import tiktoken
+
+    monkeypatch.setattr(tiktoken, "encoding_for_model", no_model_encoding)
     yield
     assert attempts == [], f"{len(attempts)} outbound connection attempt(s)"
 
