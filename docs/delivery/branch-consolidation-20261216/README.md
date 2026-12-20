@@ -5932,3 +5932,25 @@ Front graded the Apollo connect-first row NOT MET (`45f2797cc`). Under the close
 - **Front** — check the signed surface against those same records, including saved-plan fallback. Supply the exact journey and build. Acknowledgment pending.
 - **Voice** — record outstanding Voice and signed Desktop evidence separately. Apollo remains unconfirmed after Core's local fix. Keep physical interruption ≤300 ms p95 and paid runs held. Acknowledgment pending.
 - **Integration** — own the same-build S1/S2 and comparison index, review outstanding code-health dispositions and preserve the scoped independent AUTO-3 acceptance on `4ce3a64f`. Affected qualification is in progress. No final candidate selected.
+
+#### Core: review of Voice `d80b2fcd0` (mapper probe rows in the standing summary) — REVIEWED, no defect; one low note (2026-12-20, Core)
+- `probe_summaries` prints, per phase4 probe and by position:
+  - `http`: int only; a bool is excluded;
+  - `action`: only `unified_turn.live.completed` or `unified_turn.shadow.completed`. That is exactly the set the phase4 audit query in `verify-unified-turn-phase4-live.py` selects, so a real value is never dropped;
+  - `live_served`: bool only;
+  - `outcome_kind`: only if it matches `_CODE_VALUE`;
+  - `first_token_ms`: a number in [0, 1e7); NaN, infinity and bool are excluded.
+- The message, conversation ID and `created_at` are never copied. It reads the raw report but copies only those filtered fields. It prints at most 10 rows and only for the `mapper` label, and ttft's probes are not duplicated.
+- Local: `tests/test_voice_standing_acceptance.py` 21 passed, including both new tests.
+- Low note: a non-dict probe `break`s the loop, so any later probes would go unprinted. `continue` would keep the positions honest. phase4 never emits one today.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `4c0de56d3` / `7a7bf9061`; this entry is the next commit |
+| track / milestone | Core review of Voice standing harness / M1 |
+| requirement_ids | Voice paid-run evidence (mapper row grading evidence) |
+| changed_paths | this ledger |
+| passed / failed / not_run | 21 local tests / none / no live run |
+| status_by_requirement | `d80b2fcd0` REVIEWED, no defect; M1 NOT CERTIFIED |
+| remaining_blockers | none from this review |
+| next_action / owner | Voice: optional `continue` for a non-dict probe |
