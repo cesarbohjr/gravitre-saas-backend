@@ -7589,3 +7589,46 @@ The first read is pending. A changed account stops after connection lookup, befo
 **To close the same-build gaps without a code change**, someone with Actions access dispatches the push-only workflows on the pin, or re-pins after the next product commit, which fires the path-filtered workflows. Integration cannot dispatch workflows and will not push a no-op change to trigger them.
 
 **Superseded while I was writing:** CesarJr's `3c489e453` (NEXUS-DG-001: retain a measured strategy; require exact member review before replacing it) landed before the section above was pushed. It changes `backend/app/routers/goals.py`, `objective_capability_composer.py`, three web Goal files and `apps/web/lib/api.ts`. The statement above that `f641420a9` is the newest product commit is therefore no longer true. `f641420a9` stays a complete record for its own commit. Integration is rebuilding the same-build set on `3c489e453`, where the signed-Goal browser workflow also runs.
+
+## M1 same-build evidence set — candidate `3c489e453` (Integration, 2026-12-20; supersedes the `f641420a9` set)
+
+**Candidate:** development `3c489e453e7f0a72bed373ae4d8219703ed881dc`, tree `20f5f67c7d1e9b216f3d4b3a839017e0f0958549`. At the time of writing it is the newest commit that changes product code; later commits are ledger text only. Evidence collection, not certification. Hosted conclusions are read through the GitHub jobs API.
+
+**Hosted, same commit and tree (push events on `3c489e453`), 9 of 9 workflows success:**
+
+| Gate / check | Run | Result |
+|---|---|---|
+| Gate 1 — S1 clean + restart/reinstall; S2 approve, reject, crash, update-approve, update-recover, update-dated; same-engine compare | [50653728337](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50653728337) | 9/9 jobs success |
+| Full backend regression (10 shards, any skip or xfail fails a shard) + MSP stack + inventory | [50653728355](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50653728355) | 12 success; provider-sandbox skipped as not requested (allowed by the aggregate) |
+| NEXUS-DG-001 lineage, CH-66 journeys, full selected DB suite + target-front | [50653728353](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50653728353) | 2/2 success |
+| NEXUS-DG-001 signed saved-decision comparison | [50653728827](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50653728827) | success |
+| Signed Goal successor in Chromium | [50653728335](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50653728335) | success |
+| NEXUS-LEARN-001 provenance and attribution | [50653728409](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50653728409) | success (capability gate stays BLOCKED: 72 / 27 / 18) |
+| CH-67 isolated PostgREST | [50653728450](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50653728450) | success |
+| Backend static checks | [50653728436](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50653728436) | success |
+| Backend startup and retired imports | [50653728357](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50653728357) | success |
+
+**Local on the exact pin** (clean detached checkout; *local, not hosted*):
+- **Web** (`pnpm --dir apps/web`, the same commands as `m1-web-code-health.yml` without its network namespace): frozen install OK; tests 429 files / 3,154 passed, 3 files / 5 tests skipped; lint 0 errors (198 warnings); typecheck clean; production build compiled. The build ran after an earlier one in the same checkout, so it may have reused that build's cache. The tree was clean afterwards.
+- **Backend for `3c489e453`:** `test_objective_strategy_review_pg.py` 2 passed; knockout with the parent `goals.py` and composer restored, 2 failed. `test_nexus_signed_goal_decision_proof_pg.py` 9 passed. Related unit selection (objective, composer, replan, goal, strategy): 1,334 passed, 1 skipped.
+
+**Not on this commit (remaining same-build gaps):**
+
+| Check | Last development run | Drift to the pin |
+|---|---|---|
+| Web code health (hosted) | [50564893751](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50564893751) on `b786dfde6` | Push filter covers fonts only; 6 web, 31 backend, 2 migration files differ. Local run above only. |
+| MSP signed-in browser journey | [50622642315](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50622642315) on `7cb038f09` | 8 backend, 4 web files |
+| MSP owner and first-client qualification | [50622642325](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50622642325) on `7cb038f09` | 8 backend, 4 web files |
+| Consolidated migration replay | [50622642333](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50622642333) on `7cb038f09` | 0 migration files (inputs identical); different commit |
+| Voice platform isolated | [50589188698](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50589188698) on `a8b42b61f` | 18 backend, 5 web, 2 migration files |
+| Goal read baseline (CH-21) | [50615117533](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50615117533) on `8b221d0af` | 9 backend, 4 web, 1 migration file |
+| `ci.yml` | none on development | runs on `main` and PRs to `main` only |
+| Provider sandbox, live providers, production acceptance | — | NOT RUN (founder credentials; no paid runs) |
+
+**Gate status on `3c489e453`:**
+- **Gate 1:** complete hosted on the pin.
+- **Gate 3:** the unattended compare passed on the pin; the independent reviewer judges AUTO-1..6.
+- **Gate 4 OPEN:** NEXUS-LEARN-001 BLOCKED; code-health register rows remain open, partial or owner decisions (CH-10, 11, 12, 13, 14, 21, 22, 23, 24, 44, 47, 48); founder decision on the `no_alternative` scheduled successor (`3c489e453` adds member review before a measured strategy is replaced, so the reviewer should re-check whether that point still applies).
+- Migration `20261220090000` NOT APPLIED to any managed database.
+- **M1 NOT CERTIFIED.**
+- **Next:** someone with Actions access dispatches the five push-only workflows above (or the web code-health job) on `3c489e453`. Then hand this set to the independent reviewer.
