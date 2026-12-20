@@ -2,7 +2,17 @@ name: M1 shared candidate web regression and build
 on:
   push:
     branches: [development]
-    paths: ['.github/workflows/m1-unattended-adaptive.yml', '.github/workflows/m1-web-code-health.yml', 'apps/web/fonts/geist.ts', 'apps/web/fonts/geist/**']
+    paths:
+      - '.github/workflows/m1-unattended-adaptive.yml'
+      - '.github/workflows/m1-web-code-health.yml'
+      - 'apps/web/fonts/geist.ts'
+      - 'apps/web/fonts/geist/**'
+      # Include the signed Goal surfaces and the shared response types they consume.
+      - 'apps/web/app/(app)/goals/**'
+      - 'apps/web/components/goals/**'
+      - 'apps/web/lib/goals/**'
+      - 'apps/web/lib/api.ts'
+      - 'apps/web/__tests__/goals/**'
 permissions:
   contents: read
 concurrency:
