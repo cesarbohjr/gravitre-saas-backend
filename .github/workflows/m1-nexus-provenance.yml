@@ -128,6 +128,11 @@ on:
       - 'scripts/ci/m1-nexus-provenance.py'
       - 'scripts/ci/qualify_nexus_upgrade_consent.py'
       - 'scripts/ci/qualify_nexus_advisor_brief.py'
+      - 'scripts/ci/qualify_mttr_grading.py'
+      - 'backend/app/services/verified_play_learning.py'
+      - 'backend/app/services/play_outcome_measurement.py'
+      - 'backend/tests/db/test_mttr_target_grading_chain_pg.py'
+      - 'backend/tests/services/test_mttr_target_grade.py'
       - 'backend/app/routers/assistant.py'
       - 'backend/tests/db/test_workflow_forecasts_signed_pg.py'
 permissions:
@@ -279,6 +284,32 @@ jobs:
           assert not any(c.find(tag) is not None for c in cases for tag in ("error", "failure", "skipped"))
           print("F6 passed with zero skips", sorted(expected))
           PY
+      - name: Verify signed MTTR grading and replay on disposable PostgreSQL
+        working-directory: candidate/backend
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$2/nexus-audit/bin:/usr/bin:/bin" APP_ENV=test PYTHONPATH=. \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin GRAVITRE_POSTGREST_BIN="$2/postgrest" \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon SUPABASE_SERVICE_ROLE_KEY=fixture-service \
+              SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$2/nexus-audit/bin/python" -m pytest -q -rs --tb=short --show-capture=no \
+              tests/services/test_mttr_target_grade.py tests/db/test_mttr_target_grading_chain_pg.py \
+              tests/db/test_nexus_signed_goal_decision_proof_pg.py::test_signed_freshservice_trigger_measures_and_replans_once \
+              ../scripts/ci/qualify_mttr_grading.py --junitxml="$2/nexus-mttr.xml"
+          ' -- "$USER" "$RUNNER_TEMP"
+          python -I - "$RUNNER_TEMP/nexus-mttr.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases = list(ElementTree.parse(sys.argv[1]).iter("testcase"))
+          expected = {"test_signed_mttr_grading[" + k + "]" for k in ("improved", "unchanged", "worse", "reversed")}
+          expected.add("test_signed_freshservice_trigger_measures_and_replans_once")
+          assert expected <= {c.get("name") for c in cases} and len(cases) >= 42
+          assert not any(c.find(tag) is not None for c in cases for tag in ("error", "failure", "skipped"))
+          print("MTTR passed with zero skips", len(cases), sorted(expected))
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -288,6 +319,7 @@ jobs:
             ${{ runner.temp }}/nexus-attribution.xml
             ${{ runner.temp }}/nexus-upgrade.xml
             ${{ runner.temp }}/nexus-advisor.xml
+            ${{ runner.temp }}/nexus-mttr.xml
             ${{ runner.temp }}/nexus-upgrade-pin.txt
           if-no-files-found: ignore
           retention-days: 7
