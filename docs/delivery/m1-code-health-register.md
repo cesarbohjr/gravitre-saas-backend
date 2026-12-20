@@ -30,7 +30,7 @@ Status values: OPEN, FIXED (test on `development`), HELD (kept explicit by owner
 
 | ID | Item | Status |
 |---|---|---|
-| CH-20 | No backend linter or type checker is pinned or run in any workflow. A scope-aware lint run on 2026-12-18 reported 724 findings in `app` (16 hard errors before the fixes above) | OPEN |
+| CH-20 | Backend lint and type checking were absent. The 2026-12-18 broad lint inventory reported 724 findings before the fixes above. | FIXED (tooling, Integration, 2026-12-20). [40213ca9](https://github.com/cesarbohjr/gravitre-saas-backend/commit/40213ca969143f92ebcd21d0ed2279c0b3e765db) [hosted check](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50610537747/job/156165687626) rejected all five probes. Ruff 0.14.1 found zero F821/F822/F823 errors on all 1,579 app Python files. Mypy 1.17.1 strict passed the Goal decision lineage and target window modules. [Evidence and scope](branch-consolidation-20261216/README.md#ch-20-backend-static-checks--2026-12-20-utc). Broader findings and application-wide typing remain outside this result. |
 | CH-21 | No paired baselines for cold start, latency percentiles, CPU or memory, query and model-call counts | OPEN |
 | CH-22 | Compatibility paths have no named owner or sunset criteria | OPEN |
 | CH-23 | No guard for heavyweight initialization or for retired imports | OPEN |
