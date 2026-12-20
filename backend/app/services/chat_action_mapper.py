@@ -108,8 +108,9 @@ def _message_object_keys(text: str) -> set[str]:
     return found
 
 
-# Same boundary as the list-name extraction below: up to the end of the sentence.
-_LIST_NAME = re.compile(r"\b((?:list|group|segment)\s+(?:named|called|titled))\s+[^.!?;]+", re.IGNORECASE)
+# Same "named|called" trigger as the list-name extraction below. The mask runs to
+# the end of the sentence, so a later clause in that sentence is not scored either.
+_LIST_NAME = re.compile(r"\b((?:list|group|segment)\s+(?:named|called))\s+[^.!?;]+", re.IGNORECASE)
 
 
 def _entry_resource_key(entry: ConnectorActionMatrixEntry) -> str:
