@@ -6363,3 +6363,27 @@ Reviewed CesarJr's `test_installed_sla_recommendation_pg.py` (190f5923b, 3d79f5c
 3. **With both closed temporarily (reverted; tree clean): 2 passed.** The recommendation link holds: the same `recommendation_id` is on ACTIONED, VERIFIED and the vote, with the proven revision and `decision_id` null. **But `scheduled_successors` = 0 in both arms.** The Goal is dated ("this year") and the SLA recipe has no business-effective date. So `objective_progress` reports `dated_measurement_unavailable`, `replan_below_target` returns `progress_unknown`, and no revision is saved. That is an honest abstention, but the test accepts 0 or 1, so it shows neither "a better decision" nor an asserted safe fallback.
 
 **NEXUS-DG-001 stays PARTIAL.** Next: Core fixes item 1, and the item 2 fixture column is added by the file owner. Then Nexus adds, in its own file reusing `ReviewProbe`: an arm with a countable (rolling-period) target that must save exactly one successor; the dated arm asserting the `progress_unknown` abstention explicitly; and the revoked consent, erased receipt and mismatched account/recommendation controls. Credit stays at one and no revision is added on replay.
+
+#### Front: independent offline review of Core's Apollo connect-first fix `fa7ae4f1d` (tree `67c262ed2`) (2026-12-20, Claude Front)
+
+**Verdict: REVIEWED, no defect within the scope set by the founder's notice (`0d2ff3270`).** Offline only: the model call was mocked, sockets were refused by a test fixture, and no provider, CI or paid call was made. Front did not write or run any part of this patch. The Apollo connect-first row stays **NOT MET** until a confirming real run, which the closeout does not allow without a new founder approval.
+
+Scope and results. Front's controls were temporary tests (deleted afterwards). They use the real request's shape: a conversation id is set, the model answers in text, and only the registry, conversation state, audit emitter and model call are mocked.
+1. **Named disconnected Apollo list request answers connect-first before the classical defer.** The new check (`apply_unified_turn_live`, line 2638 at `fa7ae4f1d`) runs before the classical defer (line 2906). Four phrasings ("Create an Apollo contact list named …", the mixed "hey — also create …", "Please create a new list in Apollo called …", "create a contact list in apollo named …"), each with nothing connected and with only HubSpot connected (8 cases): each returns `connector_connect_to_run` with the classical message ("Connect Apollo in Settings → Connectors and I can run this."), `stop_pipeline`, no pending task, no conversation-state write, no `approvals`/`run_approvals` write, exactly one audit (`connector_connect_to_run`), and exactly one live lookup (`force_live=True`, `action_key="apollo.lists.create"`, this org and environment).
+2. **Paths that run before the check** (only with a conversation id, so Core's text-turn tests with `conversation_id=None` skip them):
+   - The orchestration skip runs first for these phrases (`looks_like_operator_task` is True, and the pack-common match is False while Apollo is unconnected). But `is_orchestration_intent` is False for all four single-vendor phrases, connected or not, so it returns before any state change.
+   - The retrieve-plan gate uses the same list shortcut, which plans nothing for an unconnected vendor.
+   - Net: connect-first still answers. Suggestion (low, not a defect): add a conversation-id case to Core's text-turn tests so these two paths are covered.
+3. **Controls.**
+   - Connected in the snapshot: no connect-first and no live lookup; the shortcut stages for confirmation as before.
+   - Stale snapshot that the live lookup reports as connected: not refused, one lookup.
+   - Ambiguous, no vendor ("create a list", "create a list named Foo", "make a new contact list called Q1"): never connect-first, no live lookup, no approval write.
+4. **Zero unauthorized effects.** Across all cases there were no approval writes and no state writes on any refusal. If the live lookup itself fails, the exception leaves `apply_unified_turn_live` before anything is staged.
+5. **Knockout.** With the two app files restored to `fa7ae4f1d^`, 9 of Front's 15 controls fail (the 8 disconnected cases and the stale-snapshot case). With them restored to the reviewed version, all 15 pass. The files are unchanged from `fa7ae4f1d` to the current head.
+6. **Suites at head:** `test_unified_turn_live_connect_first.py`, `test_chat_action_mapper.py`, and the pack-common and retrieve-plan suites: 70 passed.
+7. **`outcome_kind` change** (`conversational_reply` → `connector_connect_to_run` on the two live connect-first replies): no Web, Desktop or phone client reads `unified_outcome_kind` or this value, so Front needs no change.
+
+Observations outside the scope (not defects of this patch):
+- When the model call errors (`outcome_kind: error`), the function falls through to classical before connect-first, which is the same as before.
+- A two-vendor phrase ("create an apollo and a hubspot list …") names no single vendor and is not handled by connect-first.
+- A failed live lookup raises rather than answering connect-first; what the caller then shows was not reviewed.
