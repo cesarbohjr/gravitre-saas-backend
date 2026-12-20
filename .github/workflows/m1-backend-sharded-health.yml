@@ -42,12 +42,20 @@ jobs:
           test "$(git -C candidate rev-parse HEAD)" = "$M1_CANDIDATE"
           test "$(git -C candidate rev-parse HEAD^{tree})" = "$M1_TREE"
           test -x /usr/lib/postgresql/16/bin/initdb
-          if ! test -x /usr/bin/ffmpeg || ! test -x /usr/bin/ffprobe; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -q --no-install-recommends ffmpeg
+          # All three packages come from Ubuntu. Unrelated image repositories
+          # must not veto the disposable shard's dependency installation.
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          if ! test -s "$sources"; then
+            sources=/etc/apt/sources.list
+            test -s "$sources"
           fi
-          sudo apt-get update -qq
-          sudo apt-get install -y -q --no-install-recommends postgresql-16-pgvector redis-server
+          ubuntu_apt=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=false)
+          packages=(postgresql-16-pgvector redis-server)
+          if ! test -x /usr/bin/ffmpeg || ! test -x /usr/bin/ffprobe; then
+            packages+=(ffmpeg)
+          fi
+          sudo apt-get "${ubuntu_apt[@]}" update -qq
+          sudo apt-get "${ubuntu_apt[@]}" install -y -q --no-install-recommends "${packages[@]}"
           /usr/bin/ffmpeg -version | sed -n '1p'
           mkdir -p "$RUNNER_TEMP/m1-postgrest"
           curl --fail --location --silent --show-error --retry 3 --max-time 90 \
