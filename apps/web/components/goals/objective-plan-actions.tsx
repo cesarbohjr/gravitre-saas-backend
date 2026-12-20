@@ -167,7 +167,7 @@ export function ObjectivePlanActions({ objectiveId, revisionId, strategyReviewRe
               <AlertDialogDescription>
                 {unknownOutcome
                   ? "The last attempt may already have started some steps. Trying again repeats that same attempt, so Core won't start a step twice."
-                  : "Gravitre will start a Play run for each ready step. Any step that writes to your systems pauses for approval first. Blocked steps are skipped."}
+                  : "Gravitre will start the ready steps and skip advice. Any step that writes to your systems pauses for approval first."}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -180,7 +180,7 @@ export function ObjectivePlanActions({ objectiveId, revisionId, strategyReviewRe
           {busy === "replan" ? "Checking…" : "Re-check plan"}
         </Button>
       </div>
-      {!hasReadyStep ? <p className={TYPE.meta}>No step is ready to run. Connect what the blocked steps need, then re-check the plan.</p> : null}
+      {!hasReadyStep ? <p className={TYPE.meta}>No step is ready to run. Review the recommendations and re-check the plan.</p> : null}
 
       <div aria-live="polite" className="space-y-2">
         {error ? (

@@ -747,6 +747,80 @@ def _approvals_for(play: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _primary_measurement(contract: dict, play: Any, actions: dict, vendors: dict) -> str | None:
+    """Check a proposed primary write against the same registry used for receipt readback.
+
+    Connection readiness and declared KPI relevance don't establish a measurable effect.
+    Account, record, reviewer, receipt generation and later observation remain runtime gates.
+    """
+    from app.capability_ontology.registry import get_capability
+    from app.connectors.sdk.registry import get_public_partner_verification
+    from app.outcome_packs.registry import get_recipe, metric_definition, recipes_for_action
+    from app.services.approved_measurement_source import record_id_fields
+
+    metric = contract.get("metricKey")
+    if not play or metric not in play.kpi_keys or not play.write_actions:
+        return None
+    definition = metric_definition(metric) or {}
+    recipe_key = definition.get("verification_recipe")
+    if not recipe_key and not contract.get("verificationRecipe"):
+        return None  # No registered per-record primary contract (e.g. aggregate ratios).
+    registered = get_recipe(recipe_key)
+    if not registered or len(play.write_actions) != 1:
+        return "advisory"
+    recipe = registered[1]
+    if (contract.get("verificationRecipe") != recipe.key or contract.get("sourceSystem") != recipe.source_system
+            or contract.get("sourceRecordType") != recipe.record_type):
+        return "advisory"
+
+    write = play.write_actions[0]
+    cap = write.get("capability")
+    action = actions.get(cap) if cap else write.get("action")
+    if not isinstance(action, str) or not record_id_fields(action):
+        return "advisory"
+    provider = action.partition(".")[0]
+    if cap:
+        capability = get_capability(cap)
+        if (not capability or capability.kind != "write" or vendors.get(cap) != provider
+                or not any(b.action_key == action and b.vendor == provider for b in capability.bindings)):
+            return "advisory"
+    if provider != recipe.source_system:
+        # An existing SDK partner can have an independent, verified supporting
+        # result. It cannot stand in for the Goal's original source or metric.
+        if get_public_partner_verification(action) and any(
+            r.source_system == provider and r.record_type == recipe.record_type for _, r in recipes_for_action(action)
+        ):
+            return "supporting"
+        return "advisory"
+    matches = [item for item in recipe.contributions if item.metric_key == metric]
+    if (action not in recipe.match_actions or len(matches) != 1
+            or (matches[0].effective_date_actions and action not in matches[0].effective_date_actions)):
+        return "advisory"
+    return "receipt_required"
+
+
+def measurement_steps(steps: list[dict], contract: dict) -> list[dict]:
+    """Project legacy revisions without rewriting stored plans or changing claim digests."""
+    from app.outcome_packs.registry import play_asset
+
+    result = []
+    for step in steps:
+        role = _primary_measurement(
+            contract, play_asset(step.get("playKey")),
+            safe_normalize_stored_dict(step, key="capabilityActions"),
+            safe_normalize_stored_dict(step, key="capabilityVendors"),
+        )
+        if (step.get("measurementEligibility") == "advisory"
+                or (step.get("measurementEligibility") == "receipt_required" and role != "receipt_required")):
+            role = "advisory"  # A later catalog change cannot silently authorize a saved refusal.
+        if role:
+            step = {**step, "measurementEligibility": role}
+            if role != "receipt_required":
+                step.update(movesPrimary=False, measurement=[])
+        result.append(step)
+    return result
+
+
 def discover_resources(
     client: Any,
     org_id: str,
@@ -780,6 +854,11 @@ def discover_resources(
                 status = "degraded"
             else:
                 status = "ready"
+            role = _primary_measurement(
+                contract, play,
+                {g["capability"]: g["action"] for g in groups if g.get("action")},
+                {g["capability"]: g["vendor"] for g in groups if g.get("vendor")},
+            )
             recipes = []
             measure = []
             for key in play.kpi_keys:
@@ -805,12 +884,13 @@ def discover_resources(
                     "packId": pack.pack_id,
                     "department": pack.department,
                     "kpiKeys": list(play.kpi_keys),
-                    "movesPrimary": primary in play.kpi_keys,
+                    "movesPrimary": primary in play.kpi_keys and role not in {"advisory", "supporting"},
+                    **({"measurementEligibility": role} if role else {}),
                     "status": status,
                     "capabilities": groups,
                     "connectorGroups": connector_groups,
                     "approvals": _approvals_for(play),
-                    "measurement": measure,
+                    "measurement": [] if role in {"advisory", "supporting"} else measure,
                     "installation": {
                         "id": install.get("id"),
                         "operatingMode": install.get("operating_mode"),
@@ -1093,7 +1173,8 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
         ))
 
     ranked = sorted(resources, key=lambda r: (
-        order[r["status"]], 0 if r["movesPrimary"] else 1,
+        # Keep the existing KPI relevance order, including advisory recommendations.
+        order[r["status"]], 0 if r["movesPrimary"] or r.get("measurementEligibility") else 1,
         -_evidence_rank(evidence.get(r["playKey"])), not grounded(r), r["playKey"],
     ))
     tried = [r for r in ranked if r["playKey"] in without_result and r["status"] != "blocked"]
@@ -1115,6 +1196,8 @@ def recommend_plan(contract: dict[str, Any], resources: list[dict[str, Any]], *,
                 "name": resource["name"],
                 "why": resource["objective"],
                 "movesPrimary": resource["movesPrimary"],
+                **({"measurementEligibility": resource["measurementEligibility"]}
+                   if resource.get("measurementEligibility") else {}),
                 "status": resource["status"],
                 "capabilityVendors": vendors,
                 "capabilityActions": actions,
@@ -1870,7 +1953,7 @@ def objective_progress(client: Any, org_id: str, objective_id: str, *,
         "measurementsAwaitingVerification": credit["measurementsAwaitingVerification"],
         "measurementsClosedWithoutCredit": credit["measurementsClosedWithoutCredit"],
         "verifiedWithoutReceipt": credit["verifiedWithoutReceipt"],
-        "plan": (goal.get("plan") or {}).get("proposed_steps") or [],
+        "plan": measurement_steps((goal.get("plan") or {}).get("proposed_steps") or [], contract),
         "planHistory": goal.get("planHistory") or [],
         # The current revision; inputs/confirm and a prepared execute require exactly this id.
         "revisionId": _revision_id(goal.get("plan")),
@@ -2762,6 +2845,9 @@ def execution_requests(goal_plan_steps: list[dict[str, Any]], installations: dic
         if step.get("status") != "ready":
             state = "not_started"
             reason = "This step is recommendation-only until its required capabilities are ready. Replan before executing."
+        elif step.get("measurementEligibility") == "advisory":
+            state = "not_started"
+            reason = "This step is recommendation-only. Its write cannot verify the Goal metric."
         elif not install or not install.get("id"):
             state = "needs_setup"
         elif mode not in {"ACT WITH APPROVAL", "ACT WITHIN POLICY"}:

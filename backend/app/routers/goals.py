@@ -1327,7 +1327,9 @@ async def _execute_objective(
     from app.services.objective_execution_scope import (
         ObjectiveClaimConflict, objective_claims, objective_environment_id,
     )
-    from app.services.objective_capability_composer import execution_requests, load_objective, org_context
+    from app.services.objective_capability_composer import (
+        execution_requests, load_objective, measurement_steps, org_context,
+    )
 
     user, org, role = member
     if role == "viewer":
@@ -1411,7 +1413,7 @@ async def _execute_objective(
         }]}
     steps = plan.get("proposed_steps") or []
     installs = org_context(client, org, environment_name=environment_name)["playInstallations"]
-    requests = execution_requests(steps, installs, objective_id)
+    requests = execution_requests(measurement_steps(steps, dispatch_contract), installs, objective_id)
     if initial_continuation_revision is not None:
         from app.services.objective_continuation import mark_member_input_steps
 

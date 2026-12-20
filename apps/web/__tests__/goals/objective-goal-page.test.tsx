@@ -382,6 +382,22 @@ async function startSteps() {
   })
 }
 
+describe("Goal measurement eligibility", () => {
+  it("keeps advice visible without promising progress or offering a start", async () => {
+    mocks.progress.mockResolvedValue(progress({
+      plan: [{ playKey: "deal-risk-review", name: "Deal Risk Review", why: "Follow up", status: "ready",
+        movesPrimary: false, measurementEligibility: "advisory" }],
+    }))
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    expect(text()).toContain("Deal Risk Review")
+    expect(text()).toContain("Advice only")
+    expect(text()).not.toContain("Moves the main number")
+    const start = Array.from(host.querySelectorAll<HTMLButtonElement>("#plan-actions button")).find(b => b.textContent === "Start ready steps")
+    expect(start?.disabled).toBe(true)
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
+})
+
 describe("starting the plan (CR-7)", () => {
   it("shows Core's per-step answer, including a plan-level refusal", async () => {
     mocks.progress.mockResolvedValue(progress())

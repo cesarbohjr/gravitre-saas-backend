@@ -209,6 +209,10 @@ def signed_goal(monkeypatch, *, deal_clock=None, discovery=False):
 def test_signed_deal(monkeypatch, key):
     with signed_goal(monkeypatch) as case:
         db, client, settings, http, member, reviewer, reads, route, goal, _ = case
+        progress = http.get(f"{route}/{goal}/progress", headers=member)
+        assert progress.status_code == 200
+        selected, = [s for s in progress.json()["plan"] if s["playKey"] == key]
+        assert selected["measurementEligibility"] == "receipt_required" and selected["movesPrimary"]
         workflow = install(db, client, http, member, key, goal)
         started = http.post(f"{route}/{goal}/execute", json={}, headers=member)
         assert started.status_code == 200 and started.json()["started"] == [key], started.text
@@ -410,3 +414,36 @@ def test_signed_unmeasurable_write(monkeypatch, key, capability, action):
             assert displayed.get("measurementEligibility") == stored.get("measurementEligibility") == "advisory", observed
             assert not displayed["movesPrimary"] and not stored["movesPrimary"]
             assert not any(r["recipe"] == "crm-deal-progress" for r in stored["measurement"])
+            # A pre-classification plan must also fail closed. Do not rewrite its rows.
+            legacy = {k: v for k, v in stored.items() if k != "measurementEligibility"}
+            legacy["movesPrimary"] = True
+            contract, = fresh.execute("SELECT success_metrics->'contract' FROM goals WHERE id=%s", (goal,)).fetchone()
+            restored, = fx.composer.measurement_steps([legacy], contract)
+            assert restored["measurementEligibility"] == "advisory" and legacy["movesPrimary"]
+
+
+def test_registered_measurement_scope():
+    from app.outcome_packs.registry import metric_definition
+
+    def project(metric, play, cap, action, vendor, **overrides):
+        definition = metric_definition(metric)
+        contract = {"metricKey": metric, "sourceSystem": definition["source_system"],
+                    "sourceRecordType": definition["source_record_type"],
+                    "verificationRecipe": definition["verification_recipe"], **overrides}
+        step = {"playKey": play, "capabilityActions": {cap: action}, "capabilityVendors": {cap: vendor}}
+        return fx.composer.measurement_steps([step], contract)[0]["measurementEligibility"]
+
+    deal = ("pipeline-progression", "crm.deal.update", "hubspot.deals.update", "hubspot")
+    assert project("deals_won", *deal) == "receipt_required"
+    assert project("won_revenue", *deal) == "receipt_required"
+    assert project("deals_won", *deal, verificationRecipe="crm-deal-close-timing") == "advisory"
+    assert project("deals_won", *deal, sourceSystem="salesforce") == "advisory"
+    assert project("deals_won", *deal, sourceRecordType="contact") == "advisory"
+    assert project("deals_won", *deal[:3], "salesforce") == "advisory"
+    assert project("deals_won", *deal[:2], "salesforce.opportunities.update", "salesforce") == "advisory"
+    assert project("qualified_leads", "decision-maker-discovery", "crm.contact.create",
+                   "hubspot.contacts.create", "hubspot") == "receipt_required"
+    assert project("opportunities_created", "forecast-hygiene", "crm.deal.update",
+                   "hubspot.deals.update", "hubspot") == "advisory"
+    assert project("tickets_rescued", "sla-rescue", "support.ticket.update",
+                   "freshservice.tickets.update_status", "freshservice") == "receipt_required"

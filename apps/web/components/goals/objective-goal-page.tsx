@@ -509,7 +509,11 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                               </h3>
                               <p>
                                 {STEP_READINESS[step.status] ?? "Readiness not reported"}
-                                {step.movesPrimary ? " · Moves the main number" : " · Supporting"}
+                                {step.measurementEligibility === "advisory"
+                                  ? " · Advice only. This action cannot verify the goal metric."
+                                  : step.measurementEligibility === "receipt_required"
+                                    ? " · Counts only after independent verification"
+                                    : step.movesPrimary ? " · Targets the main number" : " · Supporting"}
                               </p>
                               {step.why ? <p>{step.why}</p> : null}
                             </div>
@@ -538,7 +542,7 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                       revisionId={data.revisionId}
                       strategyReviewRequired={data.strategyReviewRequired}
                       scope={scope}
-                      hasReadyStep={data.plan.some((step) => step.status !== "blocked")}
+                      hasReadyStep={data.plan.some((step) => step.status === "ready" && step.measurementEligibility !== "advisory")}
                       onChanged={() => void mutate()}
                     />}
                   </div>

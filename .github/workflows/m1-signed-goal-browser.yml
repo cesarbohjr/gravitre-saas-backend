@@ -47,6 +47,11 @@ jobs:
           node node_modules/@playwright/test/cli.js install --with-deps chromium
           node --check scripts/ci/m1-signed-goal-browser.cjs
           git diff --exit-code --quiet
+      - name: Check Goal advice, start and member-review controls without egress
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$HOME" PATH="$PATH" CI=true NODE_ENV=test \
+            pnpm --dir apps/web exec vitest run __tests__/goals/objective-goal-page.test.tsx
       - name: Compare the signed Goal view with committed SQL before and after replay
         working-directory: backend
         run: |

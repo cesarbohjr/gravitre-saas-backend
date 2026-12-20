@@ -173,13 +173,14 @@ jobs:
               SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
               SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
               "$4" -m pytest -q -rs --tb=short --show-capture=no --junitxml=qualification-evidence/crm-advice.xml \
-              ../scripts/ci/qualify_crm_deal_preflight.py::test_signed_unmeasurable_write
+              ../scripts/ci/qualify_crm_deal_preflight.py::test_signed_unmeasurable_write \
+              ../scripts/ci/qualify_crm_deal_preflight.py::test_registered_measurement_scope
           ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
           python - <<'PY'
           from xml.etree import ElementTree as ET
           tree = ET.parse("qualification-evidence/crm-advice.xml")
           assert sorted(c.get("name") for c in tree.iter("testcase")) == [
-              "test_signed_unmeasurable_write[contact]", "test_signed_unmeasurable_write[task]"]
+              "test_registered_measurement_scope", "test_signed_unmeasurable_write[contact]", "test_signed_unmeasurable_write[task]"]
           assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
           PY
       - name: Record native CRM selection and apply the frozen comparison stopping rule

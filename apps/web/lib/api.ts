@@ -2912,7 +2912,7 @@ export type ObjectiveProgress = {
   measurementsAwaitingVerification?: number
   /** Core 3974b89fe: measurements whose window closed with no credit. Final. Missing on an older Core. */
   measurementsClosedWithoutCredit?: number
-  plan: Array<{ playKey: string; name: string; why: string; status: string; movesPrimary: boolean }>
+  plan: Array<{ playKey: string; name: string; why: string; status: string; movesPrimary: boolean; measurementEligibility?: "advisory" | "supporting" | "receipt_required" }>
   planHistory: Array<{ revision: number | null; reason: string | null }>
   truthRule: string
   /**
