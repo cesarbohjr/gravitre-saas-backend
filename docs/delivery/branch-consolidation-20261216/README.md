@@ -7376,3 +7376,54 @@ Each journey measures sequential GET /api/goals followed by GET /api/goals/{id},
 | SQL reads, first / each warm journey | 4 / 2 | 4 / 2 |
 
 The two warm p95 values differed by 0.0636 ms. First-use time was substantially higher in both processes. This pair does not isolate why.
+
+#### Core — atomic catalog asset publication (open M1 regression, 2026-12-20)
+
+The founder directed this fix on development, tested only on disposable PostgreSQL locally and in CI.
+
+**Cause.** The approved enrichment writer inserted the next version snapshot with `published_at` NULL, moved `marketplace_assets.current_version`, then set `published_at`.
+- `marketplace_asset_versions.published_at` is `NOT NULL DEFAULT now()`, and an explicit NULL does not fall back to the default. Every enrichment of an existing catalog asset therefore failed on the real schema.
+- A pending row would also have been readable early: `marketplace_asset_versions_select` admits any signed-in user.
+- Voice's PG regression `test_enrichment_path_runs_on_the_real_snapshot_schema` reproduced it (xfail).
+
+**Fix (`67b443319`).**
+- New migration `20261220090000_atomic_catalog_asset_publication.sql` adds `public.publish_catalog_asset_version`.
+  - Under a row lock it refuses a missing, tenant-owned, other-publisher, archived or stale asset.
+  - It keeps the replaced version as a snapshot, never rewriting one that exists.
+  - It inserts the next version above every existing one, with a non-null `published_at`, and moves the pointer. All of this is one transaction.
+  - SECURITY INVOKER, `search_path=''`, execute granted to service_role only.
+  - No table, column, constraint, policy or table grant changes.
+- `seed_service._update_approved_enrichment` calls the function. Stale and publisher refusals map to the existing errors.
+- Advisor-signal persistence is out of scope, as directed.
+
+**Not applied.** The migration is NOT APPLIED to any managed database and nothing was deployed. Apply only through the migration governance runbook with owner approval.
+
+**Tests (local disposable PostgreSQL 16 + PostgREST 16.6, the CI pin).**
+- The regression above is the acceptance test, with its xfail removed: after enrichment the asset is v2, snapshots are {1: original, 2: changed}, and no `published_at` is NULL.
+- New tests in `tests/db/test_catalog_seed_version_guard_pg.py`:
+  - The new version is invisible to another session until commit, and a concurrent publish fails closed.
+  - A publish racing inside another cannot commit a snapshot the pointer never reaches.
+  - An interrupted publication rolls back byte-identical; two retries publish exactly one version.
+  - A stale publisher cannot overwrite a newer version or an archive; the archive's snapshots are untouched.
+  - Only service_role may execute the function.
+- PG file: 7 passed, stable over 5 runs.
+- Knockouts, each caught, files restored: old writer; no row lock; no stale check; no archive check; `next = current + 1`; authenticated may execute; no publisher check.
+- In-memory fakes gain a matching `rpc` stand-in in `test_canvas_legacy_snapshot_recovery.py` and `test_approved_agency_enrichment.py`.
+- `test_approved_agency_enrichment.py` was last committed by CesarJr. Two of its tests asserted the old pending-snapshot protocol and now assert the atomic contract:
+  - After a lost race, there is no orphan v2 snapshot instead of a pending one.
+  - After an interrupted publish, v1 stays readable and v2 is refused as unpublished; a retry publishes once.
+  - A knockout that disables the fake's rollback fails the interrupted test.
+- `tests/marketplace` and `tests/workflows`: 1462 passed. Other in-memory files referencing the seed, versions or migrations: 199 passed.
+- PG/PostgREST files referencing migrations, run serially: 53 passed, 5 skipped (they need configured PostgreSQL and Redis). 39 errors in `test_audit_reader_postgrest` and `test_eco013_plan_authority_postgrest` come from `initdb` failing as root in this container before any migration runs. They are pre-existing.
+- Ruff: no new findings.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `67b443319` / `e129a00fa`; this entry is the next commit |
+| track / milestone | Core / M1 (open catalog publication regression) |
+| requirement_ids | atomic catalog asset publication; acceptance test `test_enrichment_path_runs_on_the_real_snapshot_schema` |
+| changed_paths | supabase/migrations/20261220090000_atomic_catalog_asset_publication.sql, backend/app/marketplace/seed_service.py, backend/tests/db/test_catalog_seed_version_guard_pg.py, backend/tests/marketplace/test_approved_agency_enrichment.py, backend/tests/workflows/test_canvas_legacy_snapshot_recovery.py, this ledger |
+| passed / failed / not_run | 7 PG tests; 1462 + 199 + 53 related / none new / hosted CI, managed apply (not authorised) |
+| status_by_requirement | IMPLEMENTED, TESTED on disposable PG, INTEGRATED on development, NOT APPLIED to any managed database; awaiting independent review; M1 NOT CERTIFIED |
+| remaining_blockers | Independent review; hosted m1-backend-sharded-health run with zero skips |
+| next_action / owner | Nexus: review `67b443319` with a knockout. Integration: confirm the acceptance test passes in hosted CI with zero skips |
