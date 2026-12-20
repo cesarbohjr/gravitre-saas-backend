@@ -1,0 +1,73 @@
+name: M1 restricted ticket admission (disposable only)
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/m1-disposable-ticket-admission.yml'
+      - 'scripts/ci/qualify_scoped_ticket.py'
+      - 'scripts/ci/scoped_ticket_fixture.sql'
+      - 'scripts/ci/goal_intent_prototype.sql'
+      - 'scripts/ci/qualify_ticket_intent.py'
+      - 'scripts/ci/ticket_intent_prototype.sql'
+permissions:
+  contents: read
+jobs:
+  admission:
+    if: github.ref == 'refs/heads/development' && github.repository == 'cesarbohjr/gravitre-saas-backend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Pin the development checkout and install existing test dependencies
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          test -x /usr/lib/postgresql/16/bin/initdb
+          mkdir reservation-evidence
+          git rev-parse HEAD HEAD^{tree} HEAD:supabase/migrations | tee reservation-evidence/source.txt
+          python -m pip install --no-cache-dir --no-compile -r backend/requirements-dev.txt
+          python -m pip check
+      - name: Check signed admission, rollback, lease fencing and recovery on loopback
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          umask 077
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" APP_ENV=test PYTHONPATH=.:../scripts/ci \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$4" -m pytest -q -rs -o junit_family=legacy --tb=short -p no:cacheprovider --show-capture=no --junitxml=../reservation-evidence/signed.xml \
+              ../scripts/ci/qualify_scoped_ticket.py::test_scoped_ticket
+          ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = list(ET.parse("../reservation-evidence/signed.xml").iter("testcase"))
+          expected = {"test_scoped_ticket[recovery]": 4, "test_scoped_ticket[reacquire]": 2}
+          assert len(cases) == len(expected) and {c.get("name") for c in cases} == set(expected)
+          for case in cases:
+              assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
+              checks = [p.get("value") for p in case.iter("property") if p.get("name") == "ticket_control"]
+              assert len(checks) == expected[case.get("name")]
+              for check in checks:
+                  print("ticket:", check)
+          print("Restricted ticket checks passed with zero skips")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: restricted-admission-${{ github.sha }}
+          path: reservation-evidence/
+          if-no-files-found: error
+          retention-days: 14
