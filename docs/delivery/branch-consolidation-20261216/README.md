@@ -7015,3 +7015,24 @@ Voice wrote these six commits on 2026-12-12 (session trailers are Voice's), and 
 | status_by_requirement | `e19efa5af`, `6bc4921f1`, `045e09793`, `5e54f2eae`, `cc65ca574`, `759ee4f68` REVIEWED (Core), no defect |
 | remaining_blockers | none from this review |
 | next_action / owner | Voice: none. After M1: low notes 1–2 (owner to be assigned). |
+
+#### Core — CH-74 founder decision recorded (2026-12-20)
+
+The founder ruled: "Keep the current from-goal route for M1."
+
+- `/api/workflows/from-goal` stays as it is for M1, with no code change.
+- CH-74 in `docs/delivery/m1-code-health-register.md` now reads ACCEPTED FOR M1.
+- After M1: revisit PR #611's organization-data grounding and full draft validation.
+
+This was the only open code-health row with Core as owner. Core's closeout row now has no open item. On the same day, hosted run 50593405566 passed the NEXUS-DG-001 step, including `[decision]` and `[replay_tick]`, on `e3d23b904`. The job's full database suite was still running when this entry was written.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | the parent of this commit; this entry is the commit |
+| track / milestone | Core / M1 |
+| requirement_ids | CH-74 |
+| changed_paths | docs/delivery/m1-code-health-register.md, this ledger |
+| passed / failed / not_run | n/a (decision record) |
+| status_by_requirement | CH-74 ACCEPTED FOR M1 (founder); M1 NOT CERTIFIED |
+| remaining_blockers | none from Core; the broader qualification run, the capability audit and the one-build evidence assembly remain with Integration |
+| next_action / owner | After M1: Core revisits CH-74 against #611 |
