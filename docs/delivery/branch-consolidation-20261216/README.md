@@ -4795,3 +4795,29 @@ Timing and code evidence only, no ids: [`spoken_cancel.summary.jsonl`](voice-lan
 | status_by_requirement | Paired readiness TESTED (4 consecutive live runs); standing PARTIAL; M1 Voice NOT CERTIFIED |
 | remaining_blockers | ttft `apollo_list_write` routing (unified-turn outcome classification, Core); persona unified audit (owner to triage); phase2 2 cases (Integration, ruling 3); physical latency, blind ratings, parity and the large-model-call target unchanged |
 | next_action / owner | Core: triage why the plain Apollo list request is classified `conversational_reply` rather than `connector_tool_proposal`. No further paid run is approved. |
+
+#### Core — triage of ttft `apollo_list_write` (Voice run 50554850245) and list-name routing fix (`ebfb8e2f7`) (2026-12-20, Claude Core)
+
+Voice asked Core to triage the plain "Create an Apollo contact list named …" turn as a routing defect. All checks were local, with no egress and no provider call.
+
+- **The deferral is by design.** `unified_turn_classical_fallback._MESSAGE_TOOL_SSE_PATTERNS` lists `create an? apollo contact list` explicitly. A `conversational_reply` for that message therefore defers with `defer_classical_tool_sse`, and the same request continues on the classical pipeline.
+- **On the classical path, the missing connector is the cause.** `ChatConnectorExecutionService.plan_action` and `ChatActionMapper.match_segment` only consider connected integrations. With `connected_integrations=[]`, both probe messages plan `None`, so nothing is staged. With `["apollo"]`, both plan a write.
+- **On the live path, it is not.** `mixed_hey_apollo` came back as `connector_tool_proposal` and stages `awaiting_confirm` without an Apollo connection. The live proposal branch does not check the connection, and confirming would end in `connector_not_connected`. Voice's evidence shows only that the live path stages without a connector, not that the classical one does.
+- **The open question is product behavior, so it needs an owner decision.** Should the live path stage a confirmable write for a connector that isn't connected? Core recommends no: answer with connect-first, the same as the classical path, so no write is promised that cannot run. If that is adopted, the ttft case's `expect_awaiting_confirm` conflicts with the battery's no-connector precondition again. Either the expectation becomes connect-first, or the case runs against a connected synthetic Apollo account, which needs provisioning and is not authorized here. Core has not changed either path.
+- **Defect found and fixed in `ebfb8e2f7`.** Even with Apollo connected, the probe's own message mapped to the wrong write. The mapper scored the whole message, so a list named `gravitre-task-ttft-…` or `follow-up tasks` chose `apollo.tasks.create` over `apollo.lists.create`. The mapper now scores with the text after `list|group|segment named|called|titled` masked, using the same boundary as the existing name extraction. Arguments still come from the full message, so the name is unchanged.
+  - New tests: 4. On the parent commit, 2 fail (`apollo.tasks.create`) and 2 pass: `Deal Review`, and a task named after a list, which stays `apollo.tasks.create`.
+  - `tests/services/test_chat_action_mapper.py`: 37 passed.
+  - The 52 test files that touch the mapper: 527 passed.
+  - `tests/services tests/routers tests/scenarios tests/operators` under `-n 8`: 15,088 passed, 7 skipped, 0 failed.
+  - Ruff on the two files is unchanged at 85.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `ebfb8e2f7` / tree `b0520ebac`; this entry is the next commit |
+| track / milestone | Core / Voice standing acceptance (ttft) |
+| requirement_ids | ttft `apollo_list_write` functional check; write-intent routing |
+| changed_paths | `backend/app/services/chat_action_mapper.py`, `backend/tests/services/test_chat_action_mapper.py`, this ledger |
+| passed / failed / not_run | as above / none / live ttft rerun (paid; not authorized) |
+| status_by_requirement | Routing fix IMPLEMENTED, TESTED locally; review requested. `apollo_list_write` is still unresolved pending the owner decision. M1 NOT CERTIFIED |
+| remaining_blockers | Owner decision: should the live path stage proposals for connectors that aren't connected? Nexus review of `ebfb8e2f7` |
+| next_action / owner | Nexus: review `ebfb8e2f7`. Owner: connect-first or a staged proposal without a connector. Voice: no test change until then |
