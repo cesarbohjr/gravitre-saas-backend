@@ -5626,3 +5626,33 @@ Core's review of CesarJr's `a67114a84`/`92ac10f1f` (ledger `66ba5c842`) noted th
 - The hosted CH-67 qualification (PG 18.7) runs on this path.
 
 M1 remains NOT CERTIFIED.
+
+#### Core: Gate 4 observer under an application role through disposable PostgREST (`0ab375afe`) — PASS locally; abstention bites; no defect (2026-12-20, Core)
+Integration asked Core and Nexus to check the observer's scoped reads and paired audit delivery under the application role through disposable PostgREST, and to require abstention on inaccessible or expired lineage. Core added `backend/tests/db/test_workflow_deadline_postgrest_pg.py` (test only; no `app/` change). Nexus's check is still independent and outstanding.
+
+**What the test does.**
+- It reuses the existing journey: an approved permission and a committed child run created 72 hours later. The reference values are `reopen` and `recovered_timing` read through the SQL adapter.
+- It then creates a read-only role pair and starts PostgREST 16.6 on loopback as that role:
+  - `observer_reader` (NOLOGIN, SELECT only on `public`) and `observer_login` (LOGIN, NOINHERIT, granted `observer_reader`).
+  - A pre-request check refuses any request unless current_user is `observer_reader`, session_user is `observer_login`, the JWT role claim matches, and the role is not a superuser. `service_role` is untouched.
+- Through PostgREST: `reopen` returns the same frozen option as the reference; a pending reopen returns none, because the run exists; `recovered_timing` matches the reference; every request returns 200.
+- Inaccessible lineage: revoking SELECT on each of the 8 lineage tables in turn (outbox, webhook receipts, both audit tables, Play runs, workflow runs, members, organizations) makes the observer return none every time.
+- Expired lineage: deleting the outbox admission row, as the 14-day prune would, makes it return none. The row is then restored and the table row counts are unchanged, so the observer wrote nothing.
+
+**Checks run locally** (PostgreSQL 16, PostgREST 16.6 at sha256 `335ea29f…dca1`, proxy variables unset, no network):
+- On `0bbe7bd97` (includes Integration's new negative case): the deadline test files `test_workflow_deadline_pg.py` and `test_workflow_deadline_postgrest_pg.py`: 3 passed. Ruff clean.
+- Knockout: removing the error guard in `recovered_timing` makes the new test fail with APIError 42501 on the first revoked table. The abstention checks are load-bearing.
+- Without `GRAVITRE_POSTGREST_BIN` the test skips. Suggestion to Integration: add it to the CH-67 isolated PostgREST lane, which already provides the binary.
+
+**Seen on the way (Integration-owned, already fixed):** at `63e60daa1`, `test_installed_sla_rescue_pg.py` failed locally (the approved write step raised ToolValidationError), so the deadline tests that reuse its journey failed too. On the parent `66ba5c842` it passed 17/17, and CH-67 run 50579173362 failed on `63e60daa1`. Integration's `4ce3a64f3` fixes it; the deadline tests pass on it as reported above.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `0ab375afe` / `95b32daef`; this entry is the next commit |
+| track / milestone | Core check of Integration Gate 4 (NEXUS-LEARN-001) / M1 |
+| requirement_ids | NEXUS-LEARN-001 (application-role scoped reads, paired audit lineage, abstention on inaccessible or expired lineage) |
+| changed_paths | `backend/tests/db/test_workflow_deadline_postgrest_pg.py` (new); this ledger |
+| passed / failed / not_run | 3 local PG and PostgREST tests and 1 knockout (caught) / none / CI run of the new test (it is not yet in a lane); Nexus's independent check |
+| status_by_requirement | Core application-role check PASS locally; NEXUS-LEARN-001 PARTIAL; Gate 4 NOT MET; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus independent PostgREST check; wiring the new test into CH-67 (Integration) |
+| next_action / owner | Nexus: independent check. Integration: add the test to the CH-67 lane (its expected test-name lists need the new name). The decision-before-start low note is closed by Integration's `0bbe7bd97`. |
