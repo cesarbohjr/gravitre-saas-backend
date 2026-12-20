@@ -246,6 +246,10 @@ test("signed-in run: keyboard approval, receipt, outcome, workspace switch, wron
     }
     save()
     expect(readback.body?.run?.status).toBe("completed")
+    // No further key press or navigation since approval. The completed run
+    // and outcome refresh must preserve focus on this run's actual title.
+    await expect(page.locator("h1#run-outcome-title")).toBeFocused()
+    await expect(approveButton(page)).toHaveCount(0)
     // A reload reads the same state from Core: finished, with nothing left to decide.
     await page.reload()
     await expect(page.getByRole("region", { name: "Core outcome projection" })).toBeVisible({ timeout: 120_000 })
