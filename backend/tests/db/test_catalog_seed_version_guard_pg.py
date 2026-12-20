@@ -29,6 +29,7 @@ import socket
 import subprocess
 import time
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -105,7 +106,14 @@ CREATE TABLE workflow_defs (id uuid PRIMARY KEY, org_id uuid NOT NULL, config js
 GRANT USAGE ON SCHEMA public TO catalog_api;
 GRANT SELECT, INSERT, UPDATE ON marketplace_assets, marketplace_asset_versions, marketplace_installs,
   workflow_defs TO catalog_api;
+-- The Supabase roles the migration's grants name; the seed calls it as service_role.
+CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
+GRANT service_role TO catalog_api;
 """
+
+# The atomic publication function exactly as it ships.
+PUBLICATION = (Path(__file__).resolve().parents[3] / "supabase" / "migrations"
+               / "20261220090000_atomic_catalog_asset_publication.sql").read_text()
 
 
 @contextmanager
@@ -113,7 +121,7 @@ def _postgrest():
     binary = os.environ.get("GRAVITRE_POSTGREST_BIN")
     if not binary:
         pytest.skip("set GRAVITRE_POSTGREST_BIN for disposable PostgREST")
-    with pg_cluster(SCHEMA) as pg, ExitStack() as stack:
+    with pg_cluster(SCHEMA, PUBLICATION) as pg, ExitStack() as stack:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -232,15 +240,192 @@ def test_seed_guard_keeps_installed_versions_on_postgres(monkeypatch):
         assert _snapshots(pg, asset_id) == {1: ORIGINAL_INPUTS, 2: CHANGED_INPUTS}
 
 
+def _enrich(client, entry=CHANGED):
+    with patch("app.capabilities.agency_enrichment.enrichment_for_slug",
+               side_effect=lambda slug: object() if slug == PLAY else None):
+        return upsert_catalog_asset(client, PUBLISHER, entry)
+
+
+def _state(pg):
+    return [_dump(pg, t) for t in ("marketplace_assets", "marketplace_asset_versions")]
+
+
+def _current(pg, asset_id):
+    return pg.value(f"SELECT current_version FROM marketplace_assets WHERE id='{asset_id}'")
+
+
+def _publish_sql(asset_id, expected, inputs, publisher=PUBLISHER):
+    """Call the function directly with the stored listing and changed runtime inputs."""
+    return (f"SELECT public.publish_catalog_asset_version('{asset_id}', '{publisher}', {expected}, "
+            f"to_jsonb(a) || jsonb_build_object('config', jsonb_set(a.config, '{{runtime_inputs}}', "
+            f"'{json.dumps(sorted(inputs))}'::jsonb)), 'test publish', 'test baseline') "
+            f"FROM marketplace_assets a WHERE a.id='{asset_id}';")
+
+
 @requires_pg
-@pytest.mark.xfail(strict=True, raises=APIError,
-                   reason="enrichment inserts a pending snapshot with published_at NULL; the column is NOT NULL")
 def test_enrichment_path_runs_on_the_real_snapshot_schema(monkeypatch):
-    """Observation outside the guard: the approved enrichment path on the migration's constraints."""
+    """Acceptance: the approved enrichment path publishes on the migration's constraints."""
     # PostgREST connects to this disposable cluster over 127.0.0.1, not a Unix socket.
     monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
-    with _postgrest() as (_pg, client):
-        _seed(client, ORIGINAL)
-        with patch("app.capabilities.agency_enrichment.enrichment_for_slug",
-                   side_effect=lambda slug: object() if slug == PLAY else None):
-            upsert_catalog_asset(client, PUBLISHER, CHANGED)
+    with _postgrest() as (pg, client):
+        asset_id = _seed(client, ORIGINAL)["id"]
+        _enrich(client)
+        assert _current(pg, asset_id) == "2"
+        assert _snapshots(pg, asset_id) == {1: ORIGINAL_INPUTS, 2: CHANGED_INPUTS}
+        assert pg.value("SELECT count(*) FROM marketplace_asset_versions WHERE published_at IS NULL") == "0"
+        assert frozenset(json.loads(pg.value(
+            f"SELECT config->'runtime_inputs' FROM marketplace_assets WHERE id='{asset_id}'"))) == CHANGED_INPUTS
+
+
+@requires_pg
+def test_the_new_version_is_invisible_until_commit_and_a_concurrent_publish_fails_closed(monkeypatch):
+    import psycopg
+
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
+    with _postgrest() as (pg, client):
+        asset_id = _seed(client, ORIGINAL)["id"]
+        dsn = f"host=127.0.0.1 port={pg.port} user=postgres dbname=postgres"
+        with psycopg.connect(dsn) as writer, psycopg.connect(dsn, autocommit=True) as reader:
+            writer.execute(_publish_sql(asset_id, 1, CHANGED_INPUTS))  # inside an open transaction
+            # Another session still reads the previous version and cannot see the new snapshot.
+            assert reader.execute(f"SELECT current_version FROM marketplace_assets WHERE id='{asset_id}'"
+                                  ).fetchone() == (1,)
+            assert reader.execute(f"SELECT array_agg(version_number ORDER BY version_number) "
+                                  f"FROM marketplace_asset_versions WHERE asset_id='{asset_id}'").fetchone() == ([1],)
+            # A concurrent publish waits on the row lock; it never interleaves.
+            reader.execute("SET lock_timeout = '200ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                reader.execute(_publish_sql(asset_id, 1, CHANGED_INPUTS | {"THIRD_ID"}))
+            writer.commit()
+            assert reader.execute(f"SELECT current_version FROM marketplace_assets WHERE id='{asset_id}'"
+                                  ).fetchone() == (2,)
+            # The loser read version 1: after the commit it is refused, and nothing changes.
+            before = _state(pg)
+            with pytest.raises(psycopg.errors.SerializationFailure, match="catalog_version_stale"):
+                reader.execute(_publish_sql(asset_id, 1, CHANGED_INPUTS | {"THIRD_ID"}))
+            assert _state(pg) == before
+        assert _snapshots(pg, asset_id) == {1: ORIGINAL_INPUTS, 2: CHANGED_INPUTS}
+
+
+@requires_pg
+def test_a_publish_racing_inside_another_cannot_commit_a_snapshot_the_pointer_never_reaches(monkeypatch):
+    """Pause publication A between its version check and its pointer move; B must wait for it."""
+    import threading
+
+    import psycopg
+
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
+    with _postgrest() as (pg, client):
+        asset_id = _seed(client, ORIGINAL)["id"]
+        pg.psql("CREATE FUNCTION pause_publication() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                "IF current_setting('test.pause', true) = 'on' THEN PERFORM pg_advisory_lock(42); "
+                "PERFORM pg_advisory_unlock(42); END IF; RETURN NEW; END $$; "
+                "CREATE TRIGGER pause_publication BEFORE INSERT ON marketplace_asset_versions "
+                "FOR EACH ROW EXECUTE FUNCTION pause_publication();")
+        dsn = f"host=127.0.0.1 port={pg.port} user=postgres dbname=postgres"
+        outcome: dict = {}
+        with psycopg.connect(dsn, autocommit=True) as gate, psycopg.connect(dsn, autocommit=True) as racer:
+            gate.execute("SELECT pg_advisory_lock(42)")
+
+            def publish_a():
+                with psycopg.connect(dsn, autocommit=True) as conn:
+                    conn.execute("SET test.pause = 'on'")
+                    try:
+                        outcome["a"] = conn.execute(_publish_sql(asset_id, 1, CHANGED_INPUTS)).fetchone()[0]
+                    except psycopg.Error as exc:  # pragma: no cover - reported by the assertion below
+                        outcome["a"] = exc
+
+            thread = threading.Thread(target=publish_a)
+            thread.start()
+            for _ in range(200):  # until A waits inside its publication
+                if gate.execute("SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'advisory'"
+                                ).fetchone()[0]:
+                    break
+                time.sleep(0.02)
+            else:
+                pytest.fail("publication A never reached its pause")
+            racer.execute("SET lock_timeout = '300ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                racer.execute(_publish_sql(asset_id, 1, CHANGED_INPUTS | {"THIRD_ID"}))
+            gate.execute("SELECT pg_advisory_unlock(42)")
+            thread.join(10)
+        assert outcome["a"] == 2
+        assert _current(pg, asset_id) == "2"
+        assert _snapshots(pg, asset_id) == {1: ORIGINAL_INPUTS, 2: CHANGED_INPUTS}
+
+
+@requires_pg
+def test_an_interrupted_publication_rolls_back_and_a_retry_publishes_exactly_one_version(monkeypatch):
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
+    with _postgrest() as (pg, client):
+        asset_id = _seed(client, ORIGINAL)["id"]
+        before = _state(pg)
+        # Fail after both snapshot inserts, at the pointer move.
+        pg.psql("CREATE FUNCTION interrupt() RETURNS trigger LANGUAGE plpgsql AS "
+                "$$ BEGIN RAISE EXCEPTION 'interrupted'; END $$; "
+                "CREATE TRIGGER interrupt BEFORE UPDATE ON marketplace_assets FOR EACH ROW EXECUTE FUNCTION interrupt();")
+        with pytest.raises(APIError, match="interrupted"):
+            _enrich(client)
+        assert _state(pg) == before, "the snapshot and the pointer roll back together"
+        pg.psql("DROP TRIGGER interrupt ON marketplace_assets;")
+
+        _enrich(client)  # retry
+        _enrich(client)  # a retry of a publication that already committed mints nothing
+        assert _current(pg, asset_id) == "2"
+        assert _snapshots(pg, asset_id) == {1: ORIGINAL_INPUTS, 2: CHANGED_INPUTS}
+
+
+@requires_pg
+def test_a_stale_publisher_cannot_overwrite_a_newer_version_or_an_archive(monkeypatch):
+    from app.marketplace.seed_service import _update_approved_enrichment
+
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
+    with _postgrest() as (pg, client):
+        asset_id = _seed(client, ORIGINAL)["id"]
+        stale = client.table("marketplace_assets").select("*").eq("id", asset_id).execute().data[0]
+        _enrich(client)  # someone else publishes v2 first
+        before = _state(pg)
+
+        # A publisher still holding version 1 is refused, through the seed and directly.
+        third = {**CHANGED.config, "runtime_inputs": sorted(CHANGED_INPUTS | {"THIRD_ID"})}
+        with pytest.raises(RuntimeError, match="retry from its current version"):
+            _update_approved_enrichment(client, stale, {**stale, "config": third}, slug=PLAY)
+        assert "catalog_version_stale" in pg.psql(
+            _publish_sql(asset_id, 1, CHANGED_INPUTS | {"THIRD_ID"}), check=False).stderr
+        assert _state(pg) == before
+
+        # Another publisher, or a tenant asset, is refused.
+        other = "00000000-0000-4000-8000-0000000000d9"
+        assert "catalog_publisher_mismatch" in pg.psql(
+            _publish_sql(asset_id, 2, CHANGED_INPUTS | {"THIRD_ID"}, publisher=other), check=False).stderr
+        assert _state(pg) == before
+
+        # Archived snapshots are never rewritten, and the new version is above every existing one.
+        pg.psql(f"INSERT INTO marketplace_asset_versions (asset_id, version_number, config, published_at) "
+                f"VALUES ('{asset_id}', 5, '{{\"runtime_inputs\": [\"ARCHIVED_ID\"]}}', now());")
+        archive = _dump(pg, "marketplace_asset_versions")
+        pg.psql(_publish_sql(asset_id, 2, CHANGED_INPUTS | {"THIRD_ID"}))
+        assert _current(pg, asset_id) == "6"
+        snapshots = _snapshots(pg, asset_id)
+        assert snapshots[1] == ORIGINAL_INPUTS and snapshots[2] == CHANGED_INPUTS
+        assert snapshots[5] == frozenset({"ARCHIVED_ID"}) and snapshots[6] == CHANGED_INPUTS | {"THIRD_ID"}
+        # Every snapshot that existed before is byte-identical; only v6 was added.
+        after = json.loads(_dump(pg, "marketplace_asset_versions"))
+        assert json.loads(archive) == [row for row in after if row["version_number"] != 6]
+
+        # An archived listing is not republished.
+        pg.psql(f"UPDATE marketplace_assets SET status='archived' WHERE id='{asset_id}';")
+        before = _state(pg)
+        assert "catalog_asset_archived" in pg.psql(_publish_sql(asset_id, 6, ORIGINAL_INPUTS), check=False).stderr
+        assert _state(pg) == before
+
+
+@requires_pg
+def test_only_service_role_may_execute_the_publication_function(monkeypatch):
+    monkeypatch.setenv("GRAVITRE_PG_LOOPBACK", "1")
+    with _postgrest() as (pg, _client):
+        signature = "public.publish_catalog_asset_version(uuid, uuid, integer, jsonb, text, text)"
+        rows = pg.psql(f"SELECT r || '=' || has_function_privilege(r, '{signature}', 'EXECUTE') "
+                       "FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) r;").stdout.split()
+        assert rows == ["anon=false", "authenticated=false", "service_role=true"]
+        assert pg.value(f"SELECT prosecdef FROM pg_proc WHERE oid = '{signature}'::regprocedure") == "f"

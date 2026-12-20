@@ -99,6 +99,32 @@ class _WritableClient(_Client):
     def table(self, name):
         return _WritableQuery(self.db, name)
 
+    def rpc(self, name, params):
+        """In-memory stand-in for ``publish_catalog_asset_version``: keep the replaced
+        version as a snapshot, append the next one, move the pointer. The transaction,
+        refusals and visibility are proven on PostgreSQL in
+        ``tests/db/test_catalog_seed_version_guard_pg.py``."""
+        assert name == "publish_catalog_asset_version"
+        fields = ("config", "required_connectors", "required_permissions", "install_variables")
+        [asset] = [a for a in self.db["marketplace_assets"] if str(a["id"]) == params["p_asset_id"]]
+        current = int(asset.get("current_version") or 1)
+        if current != params["p_expected_version"]:
+            raise RuntimeError("catalog_version_stale")
+        versions = self.db.setdefault("marketplace_asset_versions", [])
+        mine = [v for v in versions if str(v["asset_id"]) == str(asset["id"])]
+        if not any(int(v["version_number"]) == current for v in mine):
+            versions.append({"asset_id": asset["id"], "version_number": current,
+                             **{k: copy.deepcopy(asset.get(k)) for k in fields},
+                             "published_at": asset.get("published_at") or params["p_listing"]["published_at"]})
+        next_version = max([current, *(int(v["version_number"]) for v in mine)]) + 1
+        listing = params["p_listing"]
+        versions.append({"asset_id": asset["id"], "version_number": next_version,
+                         **{k: copy.deepcopy(listing[k]) for k in fields}, "published_at": listing["published_at"]})
+        keep = {k: asset[k] for k in ("id", "publisher_id", "org_id", "slug")}
+        asset.update({**listing, **keep, "current_version": next_version})
+        self.db.setdefault("writes", []).append(("marketplace_asset_versions", "rpc"))
+        return type("Q", (), {"execute": lambda _self: type("R", (), {"data": next_version})()})()
+
 
 def _legacy_db() -> dict[str, list]:
     """A Play installed at v1 before its asset had any version snapshot."""

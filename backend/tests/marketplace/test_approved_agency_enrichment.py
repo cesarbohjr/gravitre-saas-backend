@@ -68,6 +68,68 @@ class DB(FakeSupabase):
     def table(self, name):
         return Query(self, name)
 
+    def rpc(self, name, params):
+        assert name == "publish_catalog_asset_version"
+        return Publication(self, params)
+
+
+class Publication:
+    """In-memory ``publish_catalog_asset_version``: one transaction that keeps the
+    replaced version, appends the next snapshot and moves the pointer, or changes
+    nothing. Locking, refusals and visibility are proven on PostgreSQL in
+    ``tests/db/test_catalog_seed_version_guard_pg.py``."""
+    table, op = "marketplace_assets", "publish"
+    fields = ("config", "required_connectors", "required_permissions", "install_variables")
+
+    def __init__(self, client, params):
+        self.client, self.params = client, params
+
+    def execute(self):
+        for hook in list(self.client.hooks):  # Anything committed before the row lock.
+            hook(self)
+        saved = {t: [(r, deepcopy(r)) for r in rows] for t, rows in self.client.tables.items()}
+        try:
+            return FakeResponse(self._publish())
+        except Exception:  # Roll back: every row as it was, nothing added.
+            for t in list(self.client.tables):
+                if t not in saved:
+                    del self.client.tables[t]
+            for t, pairs in saved.items():
+                self.client.tables[t][:] = [r for r, _ in pairs]
+                for r, copy_ in pairs:
+                    r.clear()
+                    r.update(copy_)
+            raise
+
+    def _publish(self):
+        p, db = self.params, self.client
+        [asset] = db.table("marketplace_assets").select("*").eq("id", p["p_asset_id"]).execute().data
+        if asset.get("org_id") is not None or asset.get("publisher_id") != p["p_publisher_id"]:
+            raise FakeAPIError("42501", "catalog_publisher_mismatch")
+        if asset.get("status") == "archived":
+            raise FakeAPIError("55000", "catalog_asset_archived")
+        current = int(asset.get("current_version") or 1)
+        if current != p["p_expected_version"]:
+            raise FakeAPIError("40001", "catalog_version_stale")
+        listing = p["p_listing"]
+        mine = db.rows("marketplace_asset_versions", asset_id=asset["id"])
+        if not any(v["version_number"] == current for v in mine):
+            db.table("marketplace_asset_versions").insert({
+                "asset_id": asset["id"], "version_number": current,
+                "published_at": asset.get("published_at") or listing["published_at"],
+                **{k: deepcopy(asset.get(k)) for k in self.fields}}).execute()
+        next_version = max([current, *(v["version_number"] for v in mine)]) + 1
+        db.table("marketplace_asset_versions").insert({
+            "asset_id": asset["id"], "version_number": next_version, "published_at": listing["published_at"],
+            **{k: deepcopy(listing.get(k)) for k in self.fields}}).execute()
+        keep = ("id", "publisher_id", "org_id", "slug")
+        changed = db.table("marketplace_assets").update({
+            **{k: v for k, v in listing.items() if k not in keep}, "current_version": next_version,
+        }).eq("id", asset["id"]).eq("current_version", current).execute().data
+        if not changed:
+            raise FakeAPIError("40001", "catalog_version_stale")
+        return next_version
+
 
 @pytest.fixture
 def db(monkeypatch):
@@ -233,15 +295,15 @@ def test_version_numbers_are_monotonic_after_catalog_pointer_rollback(db):
 
 def test_concurrent_catalog_update_never_overwrites_live_pointer(db):
     row = baseline(db, "content-writer")
-    def race(query):
-        if query.table == "marketplace_assets" and query.op == "update":
+    def race(query):  # Another publisher commits after our read, before our row lock.
+        if query.table == "marketplace_assets" and query.op == "publish":
             row["current_version"] = 9
     db.hooks.append(race)
     with pytest.raises(RuntimeError, match="changed during enrichment"):
         upsert_catalog_asset(db, "gravitre-publisher", ASSETS["content-writer"])
     assert row["current_version"] == 9
     assert "agency_enrichment" not in row["config"]["config"]
-    assert db.rows("marketplace_asset_versions", version_number=2)[0]["published_at"] is None
+    assert db.rows("marketplace_asset_versions", version_number=2) == []  # No orphan snapshot.
 
 
 @pytest.mark.parametrize("version", [0, True, 99])
@@ -267,29 +329,29 @@ def test_version_selection_keeps_current_entitlement_and_rejects_unpublished_sna
     assert db.rows("operators") == []
 
 
-@pytest.mark.parametrize("version", [None, 2])
-def test_interrupted_snapshot_publication_blocks_install_and_preview_then_recovers(db, version):
+def test_interrupted_snapshot_publication_keeps_the_previous_version_then_retry_publishes_once(db):
     row = baseline(db, "content-writer")
     ready_connector(db, "content-writer")
+    before = deepcopy(db.tables["marketplace_asset_versions"]), deepcopy(row)
 
-    def fail_final_publication(query):
-        if query.table == "marketplace_asset_versions" and query.op == "update":
+    def fail_pointer_move(query):  # Inside the publication transaction, after the snapshot insert.
+        if query.table == "marketplace_assets" and query.op == "update":
             raise RuntimeError("simulated final publication failure")
 
-    db.hooks.append(fail_final_publication)
+    db.hooks.append(fail_pointer_move)
     with pytest.raises(RuntimeError, match="publication failure"):
         upsert_catalog_asset(db, "gravitre-publisher", ASSETS["content-writer"])
-    assert row["current_version"] == 2
-    assert db.rows("marketplace_asset_versions", version_number=2)[0]["published_at"] is None
-    with pytest.raises(MarketplaceError, match="publication is incomplete"):
-        install_asset(db, "org-a", row["id"], actor_id="admin-a", version_number=version, force=True)
-    with pytest.raises(MarketplaceError, match="publication is incomplete"):
-        preview_install(db, "org-a", row["id"])
+    assert (db.tables["marketplace_asset_versions"], row) == before  # Rolled back, v2 never visible.
+    assert preview_install(db, "org-a", row["id"])["assetId"] == row["id"]  # v1 stays readable.
+    with pytest.raises(MarketplaceError, match="unpublished"):
+        install_asset(db, "org-a", row["id"], actor_id="admin-a", version_number=2, force=True)
     assert db.rows("operators") == []
-    db.hooks.remove(fail_final_publication)
+    db.hooks.remove(fail_pointer_move)
     upsert_catalog_asset(db, "gravitre-publisher", ASSETS["content-writer"])
-    assert row["current_version"] == 2  # Recovery is idempotent, with no new version.
-    assert db.rows("marketplace_asset_versions", version_number=2)[0]["published_at"]
+    upsert_catalog_asset(db, "gravitre-publisher", ASSETS["content-writer"])
+    assert row["current_version"] == 2  # The retry publishes exactly one version.
+    assert [v["version_number"] for v in db.tables["marketplace_asset_versions"]] == [1, 2]
+    assert all(v["published_at"] for v in db.tables["marketplace_asset_versions"])
     assert install_asset(db, "org-a", row["id"], actor_id="admin-a")["install"]["asset_version"] == 2
 
 

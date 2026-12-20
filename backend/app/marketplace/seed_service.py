@@ -19,15 +19,15 @@ def _update_approved_enrichment(
 ) -> dict[str, Any]:
     """Version the approved tranche without overwriting its baseline snapshot.
 
-    Insert snapshots before advancing the live pointer. A concurrent update
-    fails closed; a pending snapshot can remain inert and is never installed.
+    The new snapshot and the live pointer change in one database transaction, so
+    no pending snapshot ever exists. A concurrent or stale publish fails closed.
     No other catalog seeding behavior changes in this checkpoint.
     """
     if existing.get("org_id") or existing.get("publisher_id") != row["publisher_id"]:
         raise PermissionError("Approved catalog enrichment cannot replace another publisher or tenant asset")
     if all(existing.get(key) == row[key] for key in _VERSIONED_FIELDS):
-        # Resume an interrupted final publication without minting another
-        # version or claiming that an unrelated/missing snapshot was released.
+        # A retry of a publication that already committed: mint nothing, and
+        # never claim that an unrelated or missing snapshot was released.
         snapshots = (
             client.table("marketplace_asset_versions").select("*")
             .eq("asset_id", existing["id"]).eq("version_number", int(existing.get("current_version") or 1))
@@ -35,44 +35,28 @@ def _update_approved_enrichment(
         ).data
         if not snapshots or any(snapshots[0].get(key) != row[key] for key in _VERSIONED_FIELDS):
             raise RuntimeError("Active enrichment snapshot is missing or inconsistent")
-        if not snapshots[0].get("published_at"):
-            client.table("marketplace_asset_versions").update({"published_at": row["published_at"]}).eq(
-                "asset_id", existing["id"],
-            ).eq("version_number", int(existing.get("current_version") or 1)).execute()
         return {"id": str(existing["id"]), "slug": slug}
     if not isinstance(existing.get("config"), dict):
         raise ValueError("Cannot version enrichment without the prior asset config")
     asset_id = str(existing["id"])
-    current = int(existing.get("current_version") or 1)
-    baseline = {
-        "asset_id": asset_id, "version_number": current,
-        **{key: existing.get(key) or ({} if key == "config" else []) for key in _VERSIONED_FIELDS},
-        "change_summary": "Snapshot before approved Agency Agents enrichment",
-        "published_at": existing.get("published_at") or row["published_at"],
-    }
-    client.table("marketplace_asset_versions").upsert(
-        baseline, on_conflict="asset_id,version_number", ignore_duplicates=True,
-    ).execute()
-    latest = (
-        client.table("marketplace_asset_versions").select("version_number")
-        .eq("asset_id", asset_id).order("version_number", desc=True).limit(1).execute()
-    )
-    next_version = max(current, int((latest.data or [{"version_number": current}])[0]["version_number"])) + 1
-    client.table("marketplace_asset_versions").insert({
-        "asset_id": asset_id, "version_number": next_version,
-        **{key: row[key] for key in _VERSIONED_FIELDS},
-        "change_summary": "PR581 approved existing-agent enrichment",
-        "published_at": None,
-    }).execute()
-    updated = (
-        client.table("marketplace_assets").update({**row, "current_version": next_version})
-        .eq("id", asset_id).eq("current_version", current).execute()
-    )
-    if not updated.data:
-        raise RuntimeError("Catalog asset changed during enrichment; retry from its current version")
-    client.table("marketplace_asset_versions").update({"published_at": row["published_at"]}).eq(
-        "asset_id", asset_id,
-    ).eq("version_number", next_version).execute()
+    # One transaction (``publish_catalog_asset_version``) keeps the replaced version as a
+    # snapshot, publishes the new one and moves the pointer. Until it commits, readers see
+    # the previous version only; any failure leaves both unchanged.
+    try:
+        client.rpc("publish_catalog_asset_version", {
+            "p_asset_id": asset_id,
+            "p_publisher_id": row["publisher_id"],
+            "p_expected_version": int(existing.get("current_version") or 1),
+            "p_listing": row,
+            "p_change_summary": "PR581 approved existing-agent enrichment",
+            "p_baseline_summary": "Snapshot before approved Agency Agents enrichment",
+        }).execute()
+    except Exception as exc:
+        if "catalog_version_stale" in str(exc):
+            raise RuntimeError("Catalog asset changed during enrichment; retry from its current version") from exc
+        if "catalog_publisher_mismatch" in str(exc):
+            raise PermissionError("Approved catalog enrichment cannot replace another publisher or tenant asset") from exc
+        raise
     return {"id": asset_id, "slug": slug}
 
 
