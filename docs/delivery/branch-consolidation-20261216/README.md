@@ -5556,3 +5556,11 @@ Base `development` `8d292bda2`. Voice's ledger entry is `b5b150621`.
   - on a build containing `1f5d77b01` and `f142bbaa2`;
   - Voice records the SHA before the run and the spend after it; Front grades it.
 - Phase 2, mapper and ttft (Apollo connect-first) still need the founder's approval of each exact dispatch. M1: NOT CERTIFIED.
+
+#### Voice: paid persona rerun — pre-run record (2026-12-20, Claude Voice)
+
+- **Approval:** founder, persona row only, cap USD 5 (`980627d0e`). Nexus hold lifted for persona only (`bf1dc0978`, review of `f142bbaa2`).
+- **Build:** the `development` head at dispatch, which is this ledger commit. Its code is `bf1dc0978`, which contains `1f5d77b01` (repeat cache) and `f142bbaa2` (battery selection). The run's `head_sha` is recorded after dispatch.
+- **Dispatch:** workflow 401241132 on `development`, `run_paid_voice_acceptance=true`, `voice_onset_hold=true`, `standing_batteries=persona`, `standing_cap_usd=5`. The paired voice and live-provider jobs are skipped. `governed-actions` runs offline at no cost.
+- **Pass condition** (from `980627d0e`): persona turns 15–20 and 25–30 each record a unified-turn audit (no `missing_unified_turn_audit`), and no other persona case regresses. Front's grading rule: unpriced calls above 0, or the cap reached, means incomplete, not a pass.
+- **Runs it:** Voice. **Grades it:** Front. One run. A failed run is not re-dispatched.
