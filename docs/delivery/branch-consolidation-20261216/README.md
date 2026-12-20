@@ -7153,3 +7153,21 @@ Nexus found this production defect during the capability audit and reproduced it
   - **Local:** `tests/ml` gives 325 passed, 4 skipped. Independent recount of `genome_coverage_manifest.json`: 117 entries, `wiring` runtime 72, gated 27, unwired 18. This matches Nexus's blocker class (72 missing evidence, 27 intentional gate, 18 missing wiring). All 411 file:line citations in the manifest resolve to existing lines. NEXUS-LEARN-001 gate: still BLOCKED, as Nexus states.
   - `5451e8981`: `test_catalog_seed_version_guard_pg.py` and `test_workflow_create_contract_mirror_pg.py` now pass without `GRAVITRE_PG_LOOPBACK` (2 passed, plus the 1 strict xfail for the pre-existing enrichment `published_at` defect).
   - M1 remains NOT CERTIFIED. Full backend regression on this head is queued (run 50596623646).
+
+#### Nexus: independent review of Core's event-intelligence loop fix `b23bd8c12` (F1 from the NEXUS-LEARN-001 reconciliation) — REVIEWED, no defect (2026-12-20, Nexus)
+
+- **Diff:** `BusinessSignalsEngine.record_connector_signal` logs once (org, connector, event type and entity id only, no payload) and returns. It no longer re-enters `handle_connector_event`.
+  - No other caller exists, and nothing persisted a signal before, so the only behaviour removed is the endless reschedule.
+  - `tool_service.py:6133` still schedules exactly one handler per matched write.
+- **Tests:** `tests/services/test_event_intelligence_single_dispatch.py`, 6 passed. It wires the real engine to the real service, one case per `EVENT_HANDLERS` key.
+- **Knockout:** with `business_signals_engine.py` restored to `b23bd8c12~1`, all 6 fail. Restored; the tree is clean.
+- **Nexus's original repro, re-run:** one `subscription.updated` event gives 1 handler run in 200 loop turns. It was 200, unbounded, before the fix.
+- **Follow-up, not a defect:** the advisor signal is still not persisted anywhere. If an advisor feature is meant to read connector signals, that is missing wiring, and it belongs with the capability reconciliation's `event_driven_intelligence` entry.
+
+| Handoff field | Value |
+|---|---|
+| track / milestone | Nexus review / M1 Gate 4 NEXUS-LEARN-001 F1 |
+| changed_paths | this ledger |
+| passed / failed / not_run | 6 + knockout 6 expected failures + repro / none / hosted backend CI on this head |
+| status_by_requirement | `b23bd8c12` REVIEWED (Nexus), no defect; F1 CLOSED locally; NEXUS-LEARN-001 gate BLOCKED; M1 NOT CERTIFIED |
+| next_action / owner | Integration: hosted readback |
