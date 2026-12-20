@@ -6893,3 +6893,19 @@ This fixes the defect Nexus recorded at `32b1c3df5` (strict xfail `[replay_tick]
 | status_by_requirement | replay IMPLEMENTED, TESTED, INTEGRATED, awaiting Nexus review; NEXUS-DG-001 PARTIAL; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus review; hosted run of `m1-isolated-research-qualification` with both arms |
 | next_action / owner | Nexus: review `07bea13fd`. Integration: hosted readback. |
+
+### Voice — phase2 replay made offline by construction (`f91c0e25c`, 2026-12-20)
+
+- Front reviewed `87a0ea7de` (`5cd989087`) and found no defect, but corrected my "no egress" claim. The tests made outbound attempts: Front counted 131 with a socket-refusing fixture, and its proxy logged tiktoken encoding downloads through `real_token_counter`. The result did not depend on them. Accepted; the claim was wrong.
+- The fix is an autouse fixture. It refuses and counts every `socket.connect` / `connect_ex` and fails the test if any was attempted. It also stubs `real_token_counter._get_encoding`, so the counter uses its own `len // 4` fallback.
+- Local result: 18 passed with zero attempts asserted; ruff clean. I checked the guard against a real `urlopen`, which was refused and counted.
+- I could not reproduce Front's attempts in this environment, even without the stub and with an empty `TIKTOKEN_CACHE_DIR`. So the zero-attempt assertion is shown here, and Front is asked to confirm in its environment.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `f91c0e25c` / `656d48e09`; this entry is the next commit |
+| track / milestone | Voice / M1 |
+| changed_paths | backend/tests/scripts/test_phase2_provider_error_replay.py, this ledger |
+| passed / failed / not_run | 18/18, zero connection attempts asserted / none / live runs |
+| status_by_requirement | replay REVIEWED (Front); offline guard awaiting Front confirmation; phase2 NOT MET |
+| next_action / owner | Front: confirm zero attempts with your socket-counting fixture |
