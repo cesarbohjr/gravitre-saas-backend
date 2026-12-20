@@ -6557,3 +6557,33 @@ Experiments in a scratch Nexus file reusing `ReviewProbe` unchanged (not committ
 | status_by_requirement | refusal audit action FIXED (local, offline); NEXUS-DG-001 recommendation lineage test passes locally, PARTIAL per Nexus (successor/controls remain); M1 NOT CERTIFIED |
 | remaining_blockers | independent review of `6addb07b6` (Voice); hosted requalification |
 | next_action / owner | Voice: review `6addb07b6` and re-judge imperfect_aprove_pending offline. Integration: requalify. |
+
+### Nexus — NEXUS-DG-001 joined proof, safe-fallback stage, plus a consent-boundary defect, 2026-12-20
+
+**Founder direction:** "go ahead with the safe fallback now and real Freshservice next."
+
+**New Nexus-owned file:** `backend/tests/db/test_nexus_signed_goal_decision_proof_pg.py`. It reuses CesarJr's `ReviewProbe` and the signed installed SLA Rescue fixture unchanged. The dated Goal is "Rescue 10 tickets this year", run with the observed attested reviewer. The path is: signed Goal → distinct-reviewer approval → sealed receipt → independently verified outcome → learning vote → scheduled replan. Arms:
+
+| Arm | What it proves | Result |
+|---|---|---|
+| attested | One credit; one vote bound to the receipt, the proven revision and the attested recommendation. **Safe fallback asserted:** the Goal contract measures through the Freshservice recipe while this fixture verifies through `proof_sdk`, so `replan_below_target` returns `progress_unknown` (twice) and no successor is saved; redelivery and replay change nothing. | PASS |
+| tampered | The stored observation no longer matches its attestation. No recommendation on ACTIONED, VERIFIED or the vote (policy-default read). Credit stays one; same fallback. | PASS |
+| erased | `erase_play_learning_inputs(receipt_id=…)` removes the vote. Redelivery (which sweeps the erased result) and later ticks don't restore it or add a decision. The verified outcome record and the single credit remain. | PASS |
+| revoked | Consent revoked before registration. `register_nexus_observed_handoff` correctly returns `unconsented` and pins nothing, **but the recommendation is still attributed** (see defect). | strict XFAIL |
+
+**Results (no egress, PG 16.15; this file plus `test_installed_sla_recommendation_pg`):** head gives 5 passed and 1 xfailed. Knockouts:
+- `observed_recommendation_for_receipt` without `a.recommendation_id = h.observed_recommendation_id`: only `tampered` fails.
+- `erase_play_learning_inputs` made a no-op: only `erased` fails.
+- Candidate fix, where the lookup requires a `nexus_step_consent_pins` row for the handoff's step: `revoked` passes, which strict mode reports as XPASS, so the marker has to be removed once fixed. The other 5 still pass.
+
+Migration and source were restored after each run; the tree is clean. Test-only adapters: the erase and sweep calls reuse `_ErasingQuery` from `test_nexus_dg_play_learning_erasure_pg` for the learning tables only.
+
+**Defect (consent boundary, NEXUS-LEARN-001 / NEXUS-DG-001).**
+- `observed_recommendation_for_receipt` (20261212110000, from Integration's session in 436888c8b) joins handoff to attestation but never requires the step's consent pin.
+- `register_nexus_observed_handoff` (20261210004000) still records the planner handoff and its observation when it returns `unconsented`.
+- So a recommendation observed after consent is withdrawn is still attributed to the ACTIONED row, the VERIFIED row and the strategy vote (`verified_recommendation_id`). That vote is learning input.
+- Smallest fix: the lookup returns NULL unless `nexus_step_consent_pins` has a row for `h.step_row_id`.
+- It's a new migration on `development` only. Applying it to production needs founder approval.
+- The owner is the migration author's lane (Integration). Core and Nexus review.
+
+**Status:** NEXUS-DG-001 PARTIAL. Proven on the signed path: approval, receipt, verified outcome, one credit, learning vote, recommendation lineage, safe fallback, replay, and the tampered and erased refusals. Open: the consent-boundary fix, and the real-Freshservice arm that must save a successor (next).
