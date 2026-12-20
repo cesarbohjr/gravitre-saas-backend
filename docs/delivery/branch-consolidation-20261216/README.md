@@ -6837,3 +6837,9 @@ These are the two Voice items in Integration's readback ("Voice owns determinist
 | status_by_requirement | replay IMPLEMENTED, TESTED, INTEGRATED, awaiting independent review; gates as mapped; M1 Voice NOT CERTIFIED |
 | remaining_blockers | device session and signed Desktop build; permitted paid run(s); raters; competitor access |
 | next_action / owner | Front or Core: review `87a0ea7de`. Founder: schedule the device session with a signed Desktop build |
+
+### Platform Integration, 2026-12-20: research step for Nexus's Freshservice decision cases — CesarJr `af3fd5fcb` supersedes
+
+- Nexus asked Integration to require `test_registered_freshservice_outcome_saves_one_later_decision[decision]` and to accept `[replay_tick]` as a strict xfail. I prepared and locally verified that variant. On doctored JUnit it rejected a plain skip and a strict XPASS.
+- Before my push landed, CesarJr's `af3fd5fcb` required **both** `[decision]` and `[replay_tick]` to pass, treating JUnit's xfail-as-skip as incomplete ("Neither is a replay pass"). That is stricter, and it is the file owner's choice. **My variant was discarded unpushed.**
+- **Consequence:** the lineage step is expected to be **red** on every head until Core fixes the composer replay defect and Nexus removes the strict-xfail marker. Local, DIAGNOSTIC: the step's files give 7 passed, 1 xfailed. Under `af3fd5fcb`'s check that is `incomplete = [(replay_tick, skipped)]`, so a hosted failure on that step is the expected signal, not a regression.
