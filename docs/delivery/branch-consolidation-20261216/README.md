@@ -6088,3 +6088,42 @@ Static dependency review only. Joined signed persistence remains open. Front nee
 - **Not a pass and not re-dispatched.** The cause of the nine new failures is not established (Core is triaging). Front adds two observations for the triage: the change between the two runs is in the build (`9f6fe5872` against 50554850245's head), not in the cases; and a case reported failed with no failure code should name its reason. Any rerun needs a fix and a new approval.
 
 Total across the four Voice rows (persona, mapper, Apollo connect-first, phase2): USD 1.003 of 20; the USD 18.997 not spent returns to the reserve. Graded results: persona PASS, mapper PASS (with the limit recorded in `45f2797cc`), Apollo connect-first NOT MET, phase2 NOT MET. None of these meet Gate 4 or certify M1, M2, M3 or a release.
+
+#### Core: triage of phase2 run 50582886327 (10/21 failed) — no Core regression shown; the failures follow case order, not message shape; root cause NOT DETERMINED (2026-12-20, Core)
+Voice asked for triage (`e028e537e`). The run was on `9f6fe5872`, which contains Core's `75118dc18`, `3d78040c4` and `1f5d77b01`. The standing job starts a local uvicorn of that commit (`voice_standing_acceptance.py`, 127.0.0.1:8790) against the smoke org, with real model calls.
+
+**The failures follow case order, not message shape** (`live-run-50582886327/standing.summary.txt`):
+- Cases 1–9 behave as before. Every case from case 10 onward that needs a model reply fails with `shadow_outcome`, `live_served` false and 487–610 ms.
+- The two later cases that pass (`imperfect_voice_filler_aprove`, `imperfect_stauts_pending`) report `shadow_latency_ms` 0, i.e. no model call. `imperfect_connectr` is also model-free.
+- Requests of the same kind pass early and fail late:
+  - email: `imperfect_sned_emial` (case 6) passes live at 3.9 s; `imperfect_missing_to_words` and `imperfect_voice_um_email` fail later;
+  - HubSpot contact create: `imperfect_creat_contct` (case 7) passes at 2.7 s; `imperfect_disordered_hubspot` fails later.
+- The fixture org has no connectors (`customer_connectors_created: 0`), so the early passes were unconnected writes too.
+
+**Core's changes do not fit that pattern:**
+- `3d78040c4` and `1f5d77b01` only narrow response-cache hits. A cache miss cannot cause a fast failure.
+- `75118dc18` acts only on a `connector_tool_proposal` for an unconnected connector, which the early email and contact cases also are. Its refusal is recorded as `conversational_reply`, which is in `TASKISH_OUTCOMES`, and `live_served` true. The registry call it makes (`ToolRegistry.list_connected_integrations`, a staticmethod) matches the real signature.
+
+**What the shape suggests (unproven):** the outcome is outside `TASKISH_OUTCOMES`, while the audit is present and arrives fast. That fits `outcome_kind` `error` or `skipped` from a model call that failed fast from some point in the run on. Candidates are a provider error or the auth backoff (`providers/auth_backoff.py`, 60 s cooldown), or an allowance or rate limit on the smoke org, which had already served the persona, mapper and ttft runs today.
+- A session-token expiry (`TOKEN_TTL_SECONDS = 600`, run 1,099 s) would show as `missing_shadow_audit`, not `shadow_outcome`. Earlier phase2 runs of 1,033–1,200 s failed only 2–4 cases.
+
+**Why it is not determined:**
+- The phase2 rows print neither `outcome_kind` nor an error class.
+- The job log has no outcome codes.
+- This session cannot reach the artifact storage host. The proxy refused it, and Core did not probe further.
+
+**Recommendations:**
+1. Voice: print the phase2 verdict's `shadow_outcome` (already code-shaped) and the audit's `error` class in `STANDING_CASE_SUMMARY`, as was done for mapper.
+2. Someone with artifact access: read `shadow_outcome` and `error` for the 9 cases in the run's `isolated-standing-batteries` artifact. That settles it.
+3. No rerun under the closeout.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `a07ba6992` / `c465128ad`; this entry is the next commit |
+| track / milestone | Core triage of a Voice paid-run regression report / M1 closeout |
+| requirement_ids | Voice phase2 standing battery (run 50582886327) |
+| changed_paths | this ledger |
+| passed / failed / not_run | position analysis of the summary, Core diff review, registry signature check / none / artifact read (host not reachable from Core) |
+| status_by_requirement | no Core regression shown; root cause NOT DETERMINED; phase2 FAIL stands; M1 NOT CERTIFIED |
+| remaining_blockers | the outcome codes for the 9 cases |
+| next_action / owner | Voice: print the outcome and error codes; whoever can read the artifact: report them. Core re-triages with the codes. |
