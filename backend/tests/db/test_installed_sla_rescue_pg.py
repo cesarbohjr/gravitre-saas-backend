@@ -675,7 +675,8 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
     run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart)
 
 
-def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, metering=None):
+def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, metering=None,
+                             dated_goal=None, after_recovery=None):
     with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
             (MIGRATIONS / filename).read_text() for filename in (
                 "20261116160849_atomic_workflow_run_parameters.sql",
@@ -770,13 +771,20 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             app.dependency_overrides.update({
                 module.get_org_context: lambda: ORG,
                 module.get_environment_context: lambda: ENVIRONMENT, module.get_settings: lambda: settings})
+        if dated_goal is not None:
+            # Exercise the real workspace header and membership readers for the dated journey.
+            db.execute("ALTER TABLE organization_members ADD COLUMN created_at timestamptz DEFAULT now()")
+            for module in (goals, workflows):
+                app.dependency_overrides.pop(module.get_org_context, None)
+                app.dependency_overrides.pop(module.get_environment_context, None)
         http = TestClient(app)
 
         def auth(actor):
             now = int(time.time())
             token = jwt.encode({"sub": actor, "aud": settings.jwt_audience, "iss": settings.jwt_issuer,
                                 "iat": now, "exp": now + 300}, settings.supabase_jwt_secret, algorithm="HS256")
-            return {"Authorization": f"Bearer {token}"}
+            scope_headers = {"x-org-id": ORG, "x-environment": ENVIRONMENT} if dated_goal is not None else {}
+            return {"Authorization": f"Bearer {token}", **scope_headers}
 
         queue = "/api/workflows/approvals/pending"
 
@@ -829,7 +837,11 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
             binding = VendorCapabilityBinding(VENDOR, action, "SDK ticket", kind=capability.kind)
             monkeypatch.setitem(CAPABILITY_REGISTRY, key, replace(capability, bindings=(*capability.bindings, binding)))
 
-        body = {"statement": "Improve SLA compliance", "definitionConfirmed": True}
+        body = dated_goal or {"statement": "Improve SLA compliance", "definitionConfirmed": True}
+        if dated_goal is not None:
+            foreign = {**auth(REQUESTER), "x-org-id": OTHER_ORG}
+            assert http.post("/api/goals/objectives", json=body, headers=foreign).status_code == 403
+            assert db.execute("SELECT count(*) FROM goals").fetchone() == (0,)
         assert http.post("/api/goals/objectives", json=body).status_code == 401
         created = http.post("/api/goals/objectives", json=body, headers=auth(REQUESTER))
         assert created.status_code == 200, created.text
@@ -1244,6 +1256,8 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                     scans = asyncio.run(scheduled_pickup(patch, restored))
                 assert scans == [[], [run_id], []], (scans, parameters_now()["outcome_fanout"])
                 assert send(key).json()["status"] == "duplicate"
+                if after_recovery is not None:
+                    after_recovery(restored, run_id)
                 # Even a second authorized signer cannot replay the same provider event
                 # as another actor with a separate Objective slot.
                 rebound = configure(actor=REVIEWER).json()["secret"]
