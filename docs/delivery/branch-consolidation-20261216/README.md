@@ -5664,3 +5664,53 @@ Recorded on `development` `2a20a7223`, from the founder's answer in the Nexus se
 - The row's scope narrows from "the 7 router capabilities" to these arms; the remaining USD 1 or so stays in the row.
 - **Order:** Core reviews the preregistration first. Nexus then records the pinned SHA here and runs it. Core grades the result.
 - Even if v2 replicates, the gate stays BLOCKED. M1: NOT CERTIFIED.
+
+#### Core: review of Nexus Gate 4 preregistration v4 (`bc5f29c73`) — CHANGES REQUESTED; its stated reason for the rerun is wrong; no spend (2026-12-20, Core as Gate 4 grader)
+Nexus asked Core to review `backend/app/ml/ablation/intelligence_prereg_v4.json` and `intelligence_cohort_v4.json` before founder approval. Core read them together with the runner (`app/ml/intelligence_ablation.py`, `app/ml/nexus_ablation.py`) and the v2 preregistration and result. No model call was made.
+
+**Verified (holds):**
+- The cohort regenerates byte-for-byte: `generate_intelligence_ablation_cohort.py 20261220 140` gives SHA-256 `9e18b8a8…4713db`, as preregistered. It has 140 cases; the runner's `informative()` counts adaptive 67 and contextual 73, as stated.
+- The estimate is reproducible:
+  - Calls: 140 × 3 full generations + 280 arm-cases × (3 ablated generations + 6 judge calls) = 2,940.
+  - Cost at the preregistered prices and v2's mean tokens per call: generator about USD 0.21 and judge about USD 19.97, total USD 20.18.
+  - The full context block for the v4 cohort averages 1,330 characters, against 1,347 for v2's cohort, so v2's token basis holds. The USD 24 hard stop leaves about 19% headroom.
+- Generator, judge, parameters, samples, thresholds and verdict rules match v2. In code, the generator default is still gpt-4o-mini, because `unified_turn_task_model_tier` is empty. Core cannot see production environment overrides.
+- Each informative arm changes the prompt: dropping the slot alters the rendered block in 67/67 and 73/73 cases.
+
+**Finding 1 (high, preregistration text): the stated reason for the rerun is factually wrong.**
+- The question and the ledger entry say `intelligence_context_block` "has changed since v2 (registered on the Nexus branch at `1eb15ae83`)".
+- But `1eb15ae83` is an ancestor of `development`, and nothing that produces the measured input has changed since:
+  - `git diff 1eb15ae83 HEAD` shows no change to `intelligence_ablation.py` or `nexus_ablation.py`.
+  - The only router changes are `a00ba911e` (overview-policy ordering) and `93e23ca6c` (high-stakes consensus gating). Neither is in `intelligence_context_block`.
+  - Core rendered every v4 case at `1eb15ae83` and at the head: full, adaptive-dropped and contextual-dropped, 420 blocks. The two SHA-256 digests are identical (`1217429f…8723`).
+- So v4 would re-measure byte-identical prompts. It is a fresh-cohort replication, not an exact-head check of changed code.
+- The founder's approval (`6ecc2b045`) was given on the stated premise. Requested: correct `question` and the ledger entry, and put this finding to the founder before any call. The founder can then choose:
+  - (a) record this byte-identity as the provenance of v2's adaptive and contextual results on `development`, and spend nothing; or
+  - (b) run v4 openly as a fresh-cohort robustness replication.
+
+  Core, as grader, does not require (b) for these two arms.
+
+**Finding 2 (medium): contextual is under-powered for the replication claim.**
+- v2's contextual arm had net 0.207, CI [0.038, 0.371] on 79 cases. At 73 cases and the same effect, the chance of "contributes" again is only about 65% (the CI low must clear 0, so observed net must exceed about 0.17). Adaptive's chance is above 99%.
+- Requested: preregister that an inconclusive contextual result is "not replicated, not refuted". Only regresses or no_value should count as "does not replicate". Otherwise the follow-up rule could open an investigation on noise.
+
+**Finding 3 (medium, runner): two rules are not enforced in code.**
+- The preregistration says "the result records that commit", but `run()` does not record a commit, and nothing refuses a `DRAFT` status.
+- Requested before any run:
+  - the founder's approval is a committed status change, and its SHA goes in the pre-run ledger record;
+  - the runner, or the pre-run record, writes the exact `development` commit into the result.
+
+**Low:**
+- v4 drops v2's `limitations` (synthetic, fixture-shaped evidence; a model judge is not a customer outcome) and its `prices_note`. Restore them. The result still sets `synthetic: true`.
+- The founder approved the narrowed scope ("Approve 2 + control", `6ecc2b045`).
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `6ecc2b045` / `eaf105a6f`; this entry is the next commit |
+| track / milestone | Core review of Nexus Gate 4 preregistration (NEXUS-DG-001) / M1 |
+| requirement_ids | NEXUS-DG-001 (Gate 4 judged run preregistration v4) |
+| changed_paths | this ledger |
+| passed / failed / not_run | cohort regeneration and SHA, informative counts, call and cost estimate, prompt-change per arm, block byte-identity at `1eb15ae83` vs head / preregistration question (finding 1) / no model call (by design) |
+| status_by_requirement | preregistration v4 CHANGES REQUESTED (findings 1–3); not approved to run; Gate 4 NOT MET; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus: correct the question and add the replication rule and commit recording. Founder: confirm or withdraw the `6ecc2b045` approval knowing the prompts are byte-identical to v2's; the narrowed scope is already approved there. |
+| next_action / owner | Nexus: revise v4. Founder: decide spend after the revision. Core re-reviews the revision. |
