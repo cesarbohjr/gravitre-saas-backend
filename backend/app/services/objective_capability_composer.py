@@ -1986,6 +1986,7 @@ def replan_objective(
     force: bool = False,
     require_workspace_binding: bool = False,
     shortfall_signal: str | None = None,
+    shortfall_evidence: str | None = None,
     expected_revision: str | None = None,
     verified_progress: dict[str, Any] | None = None,
     dated_verdict: dict[str, Any] | None = None,
@@ -2160,7 +2161,8 @@ def replan_objective(
                                 "triedWithoutResult": (brief.get("plan") or {}).get("triedWithoutResult") or []}
         revision_id = _save_plan(client, org_id, objective_id, brief, revision=revision + 1, reason=reason,
                                  promotion_root_id=promotion.get("revisionId"), predecessor=predecessor,
-                                 shortfall_signal=shortfall_signal or previous_impact.get("shortfallSignal"),
+                                 shortfall_signal=(shortfall_signal or shortfall_evidence
+                                                   or previous_impact.get("shortfallSignal")),
                                  planned_at=decision_at, required_agents=required_agents,
                                  **({"lineage": revision_lineage} if revision_lineage else {}))
         if revision_id is None:
@@ -2291,7 +2293,7 @@ def replan_below_target(client: Any, org_id: str, objective_id: str, *, settings
     scope = _scheduled_replan_scope(client, org_id, goal)
     if scope is None:
         return {**outcome, "outcome": "workspace_unavailable"}
-    environment_name, _bound_id, revision_id = scope
+    environment_name, bound_id, revision_id = scope
     if target_settlement_required(settings, org_id, environment_name, goal):
         return {**outcome, "outcome": "target_settlement_pending", "revisionId": revision_id}
     results = revision_results(client, org_id, goal)
@@ -2310,13 +2312,18 @@ def replan_below_target(client: Any, org_id: str, objective_id: str, *, settings
     if ((progress.get("completionLifecycle") or {}).get("status") in CLOSED_OR_MET
             or (progress.get("researchLifecycle") or {}).get("status") in _RESEARCH_CLOSED):
         return {**outcome, "outcome": "lifecycle_closed", "revisionId": results["revisionId"]}
+    # The successor records which verified shortfall it answers, so a later tick does not
+    # replan again from the same evidence. It is not a gate here: this revision acted.
+    _, _, _, evidence = _scheduled_shortfall((goal.get("success_metrics") or {}).get("contract") or {}, progress,
+                                             bound_id=bound_id, objective_id=objective_id,
+                                             revision_id=revision_id, now=now or _now())
     lineage = {"basedOnMeasurementId": results["measurementId"], "trigger": trigger,
                "measured": {"current": progress.get("current"), "target": progress.get("target"),
                             "remaining": remaining, "metricKey": progress.get("metricKey")}}
     replanned = replan_objective(client, org_id, objective_id, environment_name=environment_name, settings=settings,
                                  reason="below_target", without_result=set(results["withoutResult"]), lineage=lineage,
                                  require_workspace_binding=True, expected_revision=results["revisionId"],
-                                 **({"decision_at": now} if now else {}))
+                                 shortfall_evidence=evidence, **({"decision_at": now} if now else {}))
     if not replanned:
         return {**outcome, "outcome": "not_replanned", "revisionId": results["revisionId"]}
     outcome.update({"previousRevisionId": results["revisionId"], "basedOnMeasurementId": results["measurementId"],
@@ -2444,6 +2451,40 @@ def _scan_active_objectives(client: Any, org_id: str | None, limit: int) -> list
         return rows
 
 
+def _scheduled_shortfall(contract: dict[str, Any], progress: dict[str, Any] | None, *, bound_id: str,
+                         objective_id: str, revision_id: str | None, now: datetime) -> tuple:
+    """The verified shortfall a scheduled tick acts on: ``(same_progress, agreed, outcome, signal)``.
+
+    ``signal`` identifies the evidence. A revision that records it is not replanned
+    again for the same evidence, whichever scheduled path saved it.
+    """
+    from app.services.objective_completion import (
+        agreed_dated_target,
+        validated_dated_outcome,
+    )
+
+    # A measurement read for a concurrently changed plan cannot trigger this revision.
+    target = contract.get("target") or {}
+    same_progress = bool(contract.get("definitionConfirmed") and not contract.get("constraints")
+                         and contract.get("unit")
+                         and progress and progress.get("revisionId") == revision_id
+                         and progress.get("metricKey") == contract.get("metricKey")
+                         and progress.get("target") == target.get("value")
+                         and progress.get("period") == (target.get("period") or "month"))
+    dated = target.get("window")
+    signal = None
+    agreed = agreed_dated_target(contract, bound_id) if dated else None
+    outcome = validated_dated_outcome(progress, contract, bound_id, objective_id=objective_id,
+        revision_id=revision_id, now=now) if same_progress and agreed else None
+    if same_progress:
+        if dated and outcome and outcome["status"] == "behind":
+            signal = "dated:" + outcome["status"] + ":" + outcome["evidenceFingerprint"]
+        elif not dated and contract["unit"] != "currency":
+            signal = _verified_shortfall_signal(progress, direction=contract.get("direction") or "increase",
+                                                unit=contract["unit"], now=now)
+    return same_progress, agreed, outcome, signal
+
+
 def replan_due_objectives(
     client: Any,
     *,
@@ -2464,8 +2505,7 @@ def replan_due_objectives(
         return {"scanned": 0, "replanned": 0}
     from app.services.capability_availability import load_blocks
     from app.services.objective_execution_scope import objective_environment_id
-    from app.services.objective_completion import (agreed_dated_target, validated_dated_outcome,
-        dated_completion_lifecycle, CLOSED_OR_MET)
+    from app.services.objective_completion import CLOSED_OR_MET, dated_completion_lifecycle
 
     replanned = 0
     for goal in goals:
@@ -2517,25 +2557,10 @@ def replan_due_objectives(
                 # aged or provider-blocked plan from being replanned.
                 logger.warning("objective_replan_progress_unavailable goal_id=%s err=%s", goal.get("id"), exc)
                 progress = None
-            # A measurement read for a concurrently changed plan cannot trigger this revision.
             target = contract.get("target") or {}
-            same_progress = bool(contract.get("definitionConfirmed") and not contract.get("constraints")
-                                 and contract.get("unit")
-                                 and progress and progress.get("revisionId") == revision_id
-                                 and progress.get("metricKey") == contract.get("metricKey")
-                                 and progress.get("target") == target.get("value")
-                                 and progress.get("period") == (target.get("period") or "month"))
             dated = target.get("window")
-            signal = None
-            agreed = agreed_dated_target(contract, bound_id) if dated else None
-            outcome = validated_dated_outcome(progress, contract, bound_id, objective_id=str(goal["id"]),
-                revision_id=revision_id, now=now) if same_progress and agreed else None
-            if same_progress:
-                if dated and outcome and outcome["status"] == "behind":
-                    signal = "dated:" + outcome["status"] + ":" + outcome["evidenceFingerprint"]
-                elif not dated and contract["unit"] != "currency":
-                    signal = _verified_shortfall_signal(progress, direction=contract.get("direction") or "increase",
-                                                        unit=contract["unit"], now=now)
+            same_progress, agreed, outcome, signal = _scheduled_shortfall(
+                contract, progress, bound_id=bound_id, objective_id=str(goal["id"]), revision_id=revision_id, now=now)
             below_target = bool(signal and signal != impact.get("shortfallSignal"))
             verdict = None
             if same_progress and agreed:

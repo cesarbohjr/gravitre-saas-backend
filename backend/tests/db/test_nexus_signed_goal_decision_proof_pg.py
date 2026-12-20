@@ -18,8 +18,8 @@ under revision 1, sees its measurements settle, reads verified progress 1 of 3, 
 one ``below_target`` successor whose lineage names the measurement. Trusted-source rules are not
 broadened; the stand-in arms above keep wrong-source abstention.
 
-Two defects are recorded as strict xfails: consent revoked before registration still attributes
-the recommendation; a second scheduled tick saves a third revision from the same single outcome.
+The ``replay_tick`` arm runs a second scheduled tick: it saves no third revision from the same
+single outcome.
 """
 from datetime import UTC
 from types import SimpleNamespace
@@ -186,13 +186,7 @@ ROLLING_CONTRACT = {"metricKey": "tickets_resolved_within_sla", "unit": "count",
                     "target": {"value": 3, "period": "week"}}
 
 
-REPLAY_DEFECT = pytest.mark.xfail(strict=True, reason=(
-    "Replay defect: the results-driven below_target revision does not record the shortfall identity, "
-    "so the next scheduled tick's verified-shortfall path saves a third revision from the same single "
-    "outcome, for a revision that never acted."))
-
-
-@pytest.mark.parametrize("replay", [False, pytest.param(True, marks=REPLAY_DEFECT)], ids=["decision", "replay_tick"])
+@pytest.mark.parametrize("replay", [False, True], ids=["decision", "replay_tick"])
 def test_registered_freshservice_outcome_saves_one_later_decision(monkeypatch, replay):
     from contextlib import contextmanager
     from datetime import datetime

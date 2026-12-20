@@ -214,3 +214,57 @@ def test_the_scheduled_sweep_replans_below_target_first(monkeypatch):
     monkeypatch.setattr(occ, "load_objective", lambda *a, **k: pytest.fail("stale check must not run"))
     out = occ.replan_due_objectives(_Client(), org_id="org")
     assert out == {"scanned": 1, "replanned": 1} and seen[0]["trigger"] == "schedule"
+
+
+# --- the successor records the shortfall it answers, without gating a revision that acted ------
+
+COUNT_CONTRACT = {"metricKey": "tickets_resolved", "unit": "count", "direction": "increase",
+                  "definitionConfirmed": True, "target": {"value": 3, "period": "week"}}
+
+
+def _verified_count_progress(now):
+    return {"revisionId": REV, "metricKey": "tickets_resolved", "period": "week", "target": 3,
+            "current": 1.0, "remaining": 2.0, "currentStatus": "verified",
+            "metrics": [{"metricKey": "tickets_resolved", "status": "verified", "unit": "count", "value": 1.0,
+                         "verifiedResultCount": 1, "latestVerifiedAt": now.isoformat()}]}
+
+
+def test_the_below_target_successor_records_the_verified_shortfall(flow, monkeypatch):
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 9, 12, tzinfo=UTC)
+    monkeypatch.setattr(occ, "load_objective", lambda *a, **k: {**_goal(), "success_metrics": {
+        "contract": COUNT_CONTRACT, "continuation": {"actorId": "user-1"}}})
+    flow.progress = _verified_count_progress(now)
+    assert occ.replan_below_target(None, "org", OBJ, now=now)["outcome"] == "replanned"
+    (call,) = flow.calls
+    expected = occ._verified_shortfall_signal(flow.progress, direction="increase", unit="count", now=now)
+    assert expected and call["shortfall_evidence"] == expected
+    # Recorded evidence is not the same-signal gate: this revision acted and settled.
+    assert call.get("shortfall_signal") is None
+
+
+def test_unverified_progress_records_no_shortfall(flow):
+    occ.replan_below_target(None, "org", OBJ)
+    (call,) = flow.calls
+    assert call["shortfall_evidence"] is None
+
+
+def test_recorded_evidence_does_not_block_a_revision_that_acted(monkeypatch):
+    saved: list = []
+    goal = {**_goal(), "success_metrics": {"contract": {"statement": "s", "target": {}}},
+            "plan": {"id": REV, "proposed_steps": [{"playKey": "a", "capabilityVendors": {}},
+                                                    {"playKey": "b", "capabilityVendors": {}}],
+                     "estimated_impact": {"revision": 2, "shortfallSignal": "same-evidence"}}}
+    monkeypatch.setattr(occ, "load_objective", lambda *a, **k: goal)
+    monkeypatch.setattr(occ, "public_brief", lambda b: {})
+    monkeypatch.setattr(occ, "_save_plan", lambda *a, **k: saved.append(k) or "rev-3")
+    monkeypatch.setattr(occ, "plan_objective", lambda *a, **k: {
+        "contract": {}, "plan": {"steps": [{"playKey": "a", "capabilityVendors": {}}]}})
+    out = occ.replan_objective(None, "org", OBJ, reason="below_target", without_result={"b"},
+                               lineage={"basedOnMeasurementId": "m-3"}, shortfall_evidence="same-evidence")
+    assert out["changed"] is True and saved[0]["shortfall_signal"] == "same-evidence"
+    # The scheduled verified-shortfall path is still gated by the same identity.
+    saved.clear()
+    assert occ.replan_objective(None, "org", OBJ, reason="below_target", shortfall_signal="same-evidence") is None
+    assert saved == []
