@@ -154,6 +154,48 @@ test.describe("Keyboard only: the run finishes before Core's approval answer arr
   })
 })
 
+test.describe("Keyboard only: the approval card goes before the run's status changes (fixture-only states)", () => {
+  test.skip(({ isMobile }) => isMobile, "hardware-keyboard pass")
+
+  test("focus moves to the run title, not the page body, when the approval check fails after the decision", async ({ page }) => {
+    // Seen in signed CI run 50591224450 (msp-local run-approval-journey.spec.ts:228): after the final
+    // keyboard approval the page read focus on body. The approval check polls every 2 s while the run
+    // waits; once Core has the decision it can fail, which removes Approve while the page still shows the
+    // run waiting, so the rule keyed to the waiting state never moved focus.
+    const RESUME = `POST /api/workflows/runs/${RUN}/resume`
+    const BATCH = `GET /api/workflows/runs/${RUN}/approval-batch`
+    const waiting = { run: { ...base, status: "awaiting_approval" }, steps: [step("stp_3", "Approve P1 reassignment", "approval", "awaiting_approval", 0), step("stp_4", "Assign tickets in Zendesk", "connector", "pending", 1)] }
+    await page.route(/^https?:\/\/(?!localhost[:/]|127\.0\.0\.1[:/])/, (route) => route.abort("blockedbyclient"))
+    await installOverrides(page, {
+      ...persona.smbOwner,
+      [`GET /api/runs/${RUN}`]: { status: 200, body: waiting },
+      [BATCH]: { status: 200, body: { batch: null } },
+      [`GET /api/business-outcomes/${RUN}`]: { status: 200, body: {} },
+      [RESUME]: { status: 200, body: { success: true, status: "completed" }, delayMs: 300 },
+    })
+    await page.goto("/e2e/shots/run-detail")
+    await expect(page.getByRole("region", { name: "Your approval is needed" })).toBeVisible()
+    await tabTo(page, /^Approve and continue$/)
+    // Core has the decision: the approval check now fails, and the run read is slow to show it finished.
+    await setReplies(page, {
+      [BATCH]: { status: 409, body: { detail: "Run is not awaiting approval" } },
+      [`GET /api/runs/${RUN}`]: { status: 200, body: waiting, delayMs: 8_000 },
+    })
+    await page.keyboard.press("Enter")
+    await expect.poll(() => calls(page, RESUME)).toBe(1)
+    await expect(page.getByRole("button", { name: /^(Approve and continue|Reject)$/ })).toHaveCount(0, { timeout: 6_000 })
+    await expect(page.locator("h1#run-outcome-title")).toBeFocused()
+    // When the finished run arrives, focus stays on the title and no second decision is offered.
+    await setReplies(page, {
+      [`GET /api/runs/${RUN}`]: { status: 200, body: committed },
+      [`GET /api/business-outcomes/${RUN}`]: { status: 200, body: outcome },
+    })
+    await expect(page.getByRole("region", { name: "Outcome check · verification" })).toContainText("Independently measured", { timeout: 20_000 })
+    await expect(page.locator("h1#run-outcome-title")).toBeFocused()
+    expect(await calls(page, RESUME)).toBe(1)
+  })
+})
+
 test.describe("Keyboard only: skip link (fixture page)", () => {
   test.skip(({ isMobile }) => isMobile, "hardware-keyboard pass")
 

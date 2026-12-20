@@ -743,13 +743,19 @@ function ScopedRunDetail({ id, identity }: { id: string; identity: ApprovalWorks
   const artKind = runArtKind(run.status)
   const awaitingStep = steps.find((step) => step.status === "awaiting_approval")
   const approvalWaiting = isApprovalWait(run.status)
+  // After every render, not only when the waiting state changes: the decision controls can go before the
+  // run's status does (the approval check fails once Core has the decision), and focus went with them.
   useEffect(() => {
-    if (approvalWaiting || !decidedHereRef.current) return
-    decidedHereRef.current = false
+    if (!decidedHereRef.current) return
     // Only when focus was dropped (the focused button is gone); never take it from somewhere the person moved to.
     const active = document.activeElement
-    if (!active || active === document.body) titleRef.current?.focus()
-  }, [approvalWaiting])
+    if (!active || active === document.body) {
+      decidedHereRef.current = false
+      titleRef.current?.focus()
+    } else if (!approvalWaiting) {
+      decidedHereRef.current = false
+    }
+  })
   // Display counts only steps that actually ran; skipped steps are called out on their own.
   const stepsDone = steps.filter((step) => step.status === "completed").length
   const stepsSkipped = steps.filter((step) => step.status === "skipped").length
