@@ -5,6 +5,11 @@ on:
     paths:
       - '.github/workflows/ch67-isolated-postgrest.yml'
       - 'backend/tests/db/test_goal_draft_signed_inventory_pg.py'
+      - 'backend/tests/db/test_workflow_forecasts_signed_pg.py'
+      - 'backend/tests/services/test_workflow_duration_caller_ablation.py'
+      - 'backend/app/services/predictive_operations_engine.py'
+      - 'backend/app/ml/feature_extraction.py'
+      - 'backend/app/ml/forecasting.py'
       - 'backend/tests/db/test_sla_rescue_metering_postgrest_pg.py'
       - 'backend/tests/db/test_installed_sla_rescue_pg.py'
       - 'backend/app/services/objective_ticket_trigger.py'
@@ -112,6 +117,18 @@ jobs:
           assert cases[-1].get("name") == "test_configuration_alone_is_not_enough"
           assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
           print("AUTO-3c application-role PostgREST and subsequent cold lifecycle check passed with zero skips", sorted(expected))
+          PY
+          python -m pytest -q -rs --tb=short tests/db/test_workflow_forecasts_signed_pg.py \
+            tests/services/test_workflow_duration_caller_ablation.py --junitxml=qualification-evidence/workflow-forecasts.xml
+          python - <<'PY'
+          from xml.etree import ElementTree
+          cases = list(ElementTree.parse("qualification-evidence/workflow-forecasts.xml").iter("testcase"))
+          expected = {f"{test}[{model}]"
+                      for test in ("test_signed_workflow_evidence", "test_consent_changes_router_evidence_for_observed_runs")
+                      for model in ("workflow_duration_forecaster", "workflow_success_predictor")}
+          assert len(cases) == 4 and {case.get("name") for case in cases} == expected
+          assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
+          print("NEXUS-LEARN-001 observed workflow evidence passed with zero skips", sorted(expected))
           PY
           ISOLATED
       - uses: actions/upload-artifact@v4

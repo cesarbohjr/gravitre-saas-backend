@@ -58,7 +58,7 @@
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.forecasting",
-      "audited_state": "unverified",
+      "audited_state": "partial",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -72,14 +72,14 @@
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Advisory evidence only. Matched control in tests/db/test_workflow_forecasts_signed_pg.py. The caller requires a measured duration and snapshot. No pre-run deadline decision, subsequent outcome attribution or learning proof."
     },
     {
       "id": "workflow_success_predictor",
       "registry": "ml_catalog",
       "declared_status": "trained",
       "source": "app.ml.forecasting",
-      "audited_state": "unverified",
+      "audited_state": "partial",
       "decision_adapter": null,
       "influence_evidence": [],
       "learning_disposition": "unverified",
@@ -94,7 +94,7 @@
       ],
       "gate": "BLOCKED",
       "owner_approval": null,
-      "rationale": "Phase A inventory only. No exact-head controlled ablation, outcome lineage or learning evidence recorded yet; a registry status is not evidence."
+      "rationale": "Advisory evidence only. Matched control in tests/db/test_workflow_forecasts_signed_pg.py. The caller scores runs with observed duration and execution features. No prospective success decision, outcome attribution or learning proof."
     },
     {
       "id": "retrieval_ranker",
