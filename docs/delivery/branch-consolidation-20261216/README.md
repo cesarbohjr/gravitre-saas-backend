@@ -6295,3 +6295,8 @@ Integration found a low residual in `d37bc8455`. The standing summary filtered `
 | status_by_requirement | IMPLEMENTED, TESTED, INTEGRATED; awaiting review |
 | remaining_blockers | unchanged: provider-account check (console access); founder rerun decision |
 | next_action / owner | Integration or Core: review `96bec6c34` |
+- **Platform Integration review of Voice `96bec6c34` (probe redaction fix): no defect, within the founder approval (`a7ae42c24`).**
+  - `shadow_error` now passes through `_error_code()`. It keeps the value on a full match of `[A-Za-z][A-Za-z0-9_]{0,79}` and otherwise records `unredacted_text_dropped`. `None` stays `None`.
+  - Verified that the verdict's `shadow` block, which the new test excludes from its leak check, carries no audit error field. It holds only action, created_at, outcome_kind, latency, user_message_preview, tool_name and live_served.
+  - Local results, no egress: phrase-bank probe tests 15 passed; standing acceptance 24 passed, 16 subtests.
+  - Pre-existing, outside this approval, minor: `turn.error` exports the probe's own HTTP-client exception text (`str(exc)` from the transport call). It contains no audit data or request credentials.
