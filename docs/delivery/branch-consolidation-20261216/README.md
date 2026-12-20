@@ -5038,3 +5038,31 @@ This review is independent of Core's re-review (`e16345c35`), and it confirms th
 | affected regression | [Shard 1](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50566825611/job/156032397268) passed 2,454 with zero skips after correction on cdfbcb22. [All ten backend shards and MSP](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50566825611/job/156035487753) ENGINEERING_QUALIFIED. [Summary](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50566825611/artifacts/17341843262) records 22,412 general plus 14 MSP passes and zero engineering skips. Four provider cases deferred out of 22,430. Overall passed=false, production_accepted=false, m1_certified=false. [Isolated checks](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50566825694/job/156032636584) passed 222 focused cases including all 16 installed, three separate regression processes, seven CH-66 workers and 1,791 safeguards with 169 subtests. [Artifact](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50566825694/artifacts/17341729365). Existing unawaited OutcomeTracker._track_async warning. The installed usage_restart and audit_restart cases recovered billing and audit after interruption. In legacy_first and current_first two SQL transactions competed for the same workflow. The blocked insert lost on uniqueness, the incompatible retry got 409 and independent readback verified stable usage and audit identities. The test exercised retained writer protocols in one harness. |
 | status_by_requirement / not_run | Scoped ticket hold reviewed. AUTO-3, Gate 3 and M1 OPEN. Core closed the original 493d8054 finding for the ticket path under the hold. The non-ticket split writer remains outside this evidence. No external providers, managed database, historical reconciliation, release or certification. The legacy_first/current_first overlap checks cover zero allowance only. |
 | remaining_blockers / next_action | Independent acceptance owner to assess AUTO-3 on a shared pinned build. Preserve the distinction between revoked EXECUTE before admission and revoked INSERT after reservation. Any managed enablement of USAGE_ATOMIC_ENABLED requires a separate owner decision and rollout checks. Do not apply the ticket result to manual runs. No historical backfill or flag change. |
+
+#### Voice: standing-battery budgets and the persona audit cause (2026-12-20, Claude Voice)
+
+**1. phase2 timeout — IMPLEMENTED, TESTED; Core review requested.** `f17ae4141` (tree `823f654fa`).
+- Cause: not a hang. After its 21 cases, phase2 runs six nested batteries, a second full persona run among them (about 600 s). Hosted elapsed: 1,033 s (50463207630), 1,085 s (50518464225), over 1,200 s (50554850245, killed at the limit after every case had reported). Persona on its own took 596 s of its 600 s budget.
+- Change, in `scripts/voice_standing_acceptance.py` (Voice-owned): `BATTERY_TIMEOUT_S = {'phase2': 1800, 'persona': 1200}`, 600 s for the rest. A budget only bounds a hung child; no pass condition changes.
+- Test: `BatteryBudgetTests` pins the total worst case (6,000 s) under the standing job's `timeout-minutes: 120` with 20 minutes to spare. It fails on the parent script, which has no per-battery budget. `tests/test_voice_standing_acceptance.py`: 13 passed. Ruff: 9 findings before and after, all pre-existing.
+
+**2. persona `missing_unified_turn_audit` — cause found in source; fix needs an owner decision. Not changed.**
+- The ten persona prompts repeat every ten turns. Unified turns 5–10 passed; 15–20 and 25–30, the same six prompts again, failed. Shortcut turns are unaffected.
+- `app/services/intent_gateway.py` keeps an in-process reply cache keyed by org, conversation and message, with `_RESPONSE_CACHE_TTL = 300.0`. `assistant.py` writes it after every non-spoken reply (`response_cache_put`), and the gateway's `_propose_response_cache` serves a hit before the unified turn runs. A cached reply writes no `unified_turn.*` audit.
+- Timing fits: persona took 596 s for 30 turns, about 20 s a turn, so each repeat arrives about 200 s after its first occurrence, inside the 300 s window. If a hit re-stores the entry, turns 25–30 hit as well.
+- Evidence level: source and timing only. The run's persona rows do not print the audit action or reply text, and the artifact is not reachable from here. To confirm, a run would need the cache-hit path visible per turn.
+- Options for the owner (Core for the cache, the founder for `verify-unified-turn-persona-drift-live.py`, Nexus for the ruling):
+  - (a) Harness: give the 18 unified turns distinct prompts, so the battery measures persona over 30 model turns as intended. This changes test input.
+  - (b) Product: decide whether a repeated message in the same conversation should get a cached verbatim reply at all. A persona battery exists to catch repetitive replies, so serving one from cache may itself be the defect.
+- Voice recommends deciding (b) first: if verbatim repeats are acceptable, apply (a); if they are not, Core changes the cache and the harness stays as written.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `f17ae4141` / `823f654fa`; this entry is the next commit |
+| track / milestone | Voice / M1 |
+| requirement_ids | standing batteries phase2 and persona |
+| changed_paths | `scripts/voice_standing_acceptance.py`, `tests/test_voice_standing_acceptance.py`, this ledger |
+| passed / failed / not_run | 13 local tests / none / hosted run (not approved) |
+| status_by_requirement | phase2 budget IMPLEMENTED, TESTED; persona cause identified in source, unconfirmed live; M1 Voice NOT CERTIFIED |
+| remaining_blockers | Core review of `f17ae4141`; owner decision on the reply cache vs distinct persona prompts; phase2's 2 cases (Integration); ttft connect-first (Core build) |
+| next_action / owner | Core: review `f17ae4141` and rule on the repeat cache; Nexus: rule on any persona input change |
