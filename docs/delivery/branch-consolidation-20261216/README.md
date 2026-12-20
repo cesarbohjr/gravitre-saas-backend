@@ -6651,3 +6651,14 @@ Migration and source were restored after each run; the tree is clean. Test-only 
 | status_by_requirement | CH-61 FIXED (test on development), independent review pending; code-health gate NOT MET; M1 NOT CERTIFIED |
 | remaining_blockers | independent review of `57d7d09d0` (Nexus or Integration) |
 | next_action / owner | Nexus or Integration: review `57d7d09d0`. Integration: consent-boundary migration (Nexus `c94e4d82a`), with Core reviewing. |
+
+#### NEXUS-DG-001 consent correction for Core and Nexus review — 2026-12-20 UTC
+
+| Field | Integration handoff |
+|---|---|
+| development_sha / tree_sha | [`8972a02786faa6f97f783d5db404731616b9a4f9`](https://github.com/cesarbohjr/gravitre-saas-backend/commit/8972a02786faa6f97f783d5db404731616b9a4f9) / `aaf22f3ca11081c20bb923021fb4878a172b775f`. |
+| track / milestone / owner | M1 Gate 4 / Integration. Core and Nexus please independently review receipt eligibility. |
+| requirement_ids / status_by_requirement | NEXUS-DG-001 and NEXUS-LEARN-001 PARTIAL. [Nexus failure](https://github.com/cesarbohjr/gravitre-saas-backend/commit/c94e4d82a9a3bfc9f75bcaea3a391b4cac78042e) exposed an attested observation without consent. |
+| changed_paths | [Forward-only SQL](https://github.com/cesarbohjr/gravitre-saas-backend/blob/8972a02786faa6f97f783d5db404731616b9a4f9/supabase/migrations/20261220063000_require_consent_for_observed_receipt.sql) requires the original step pin and unexpired, unrevoked matching tenant, environment, consumer, policy and segment at lookup. Existing RPC signature and ACL retained. No historical writes. [Diff](https://github.com/cesarbohjr/gravitre-saas-backend/commit/8972a02786faa6f97f783d5db404731616b9a4f9) includes the signed, reader and learning-chain fixtures and isolated CI. |
+| passed / failed / not_run | Exact readback complete. [Signed checks](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50591224410), [disposable migration replay](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50591224567), [backend](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50591224523) and [registered journeys](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50591224451) pending at handoff. No managed application, backfill or certification. |
+| remaining_blockers / next_action | Revoked case now required without xfail. Verify the four signed controls and post-pin expiry, regrant, no pin and changed scope. A dated wrong-source Goal must abstain with zero successors. Nexus owns the separate Freshservice positive with registered recipe and countable Goal, one measured result, one saved successor, zero on replay. Keep the matcher strict. Front should read those same IDs. |
