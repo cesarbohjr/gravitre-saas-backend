@@ -45,18 +45,20 @@ jobs:
               GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
               SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
               SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
-              "$4" -m pytest -q -rs --tb=short -p no:cacheprovider --show-capture=no --junitxml=../reservation-evidence/signed.xml \
+              "$4" -m pytest -q -rs -o junit_family=legacy --tb=short -p no:cacheprovider --show-capture=no --junitxml=../reservation-evidence/signed.xml \
               ../scripts/ci/qualify_ticket_intent.py::test_signed_ticket_election
           ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
           python - <<'PY'
           import xml.etree.ElementTree as ET
-          case, = ET.parse("../reservation-evidence/signed.xml").iter("testcase")
-          assert case.get("name") == "test_signed_ticket_election"
-          assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
-          checks = [p.get("value") for p in case.iter("property") if p.get("name") == "ticket_control"]
-          assert len(checks) == 3
-          for check in checks:
-              print("ticket:", check)
+          cases = list(ET.parse("../reservation-evidence/signed.xml").iter("testcase"))
+          expected = {"test_signed_ticket_election[transaction]": 3, "test_signed_ticket_election[legacy_gap]": 2}
+          assert len(cases) == len(expected) and {c.get("name") for c in cases} == set(expected)
+          for case in cases:
+              assert all(case.find(t) is None for t in ("failure", "error", "skipped"))
+              checks = [p.get("value") for p in case.iter("property") if p.get("name") == "ticket_control"]
+              assert len(checks) == expected[case.get("name")]
+              for check in checks:
+                  print("ticket:", check)
           print("Ticket intent checks passed with zero skips")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

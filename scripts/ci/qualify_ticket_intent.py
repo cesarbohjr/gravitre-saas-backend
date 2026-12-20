@@ -1,4 +1,5 @@
 """Disposable signed admission race. No product imports this script."""
+import asyncio
 import hashlib
 import hmac
 import json
@@ -26,7 +27,7 @@ def connect(pg):
     return db
 
 
-def signed_sender(monkeypatch):
+def signed_sender(monkeypatch, config):
     """Sign only the second synthetic event with the disposable config response."""
     send = []
 
@@ -34,6 +35,7 @@ def signed_sender(monkeypatch):
         def put(self, url, **kwargs):
             response = super().put(url, **kwargs)
             if url.endswith("/config") and response.status_code == 200:
+                config[:] = [self.app.dependency_overrides[fx.goals.get_settings]()]
                 path = url.removesuffix("/config")
                 key = response.json()["secret"].encode()
 
@@ -139,8 +141,10 @@ def no_work(db, claim):
                           (claim.org_id,)).fetchall()
 
 
-def test_signed_ticket_election(monkeypatch, record_property):
-    other = signed_sender(monkeypatch)
+@pytest.mark.parametrize("legacy_first", [False, True], ids=["transaction", "legacy_gap"])
+def test_signed_ticket_election(monkeypatch, record_property, legacy_first):
+    settings = []
+    other = signed_sender(monkeypatch, settings)
     original = fx.admission.TicketTrigger.claim_event
     recover = fx.recover_admission
     ready, release = threading.Event(), threading.Event()
@@ -174,11 +178,18 @@ def test_signed_ticket_election(monkeypatch, record_property):
                         with db.transaction(force_rollback=True):
                             db.execute("SET LOCAL ROLE service_role")
                             assert db.execute("SELECT current_user").fetchone() == ("service_role",)
+                            assert db.execute("""SELECT row_security_active('public.domain_event_outbox'),
+                                has_table_privilege('public.domain_event_outbox','INSERT'),
+                                has_schema_privilege('intent_fixture','USAGE')""").fetchone() == (True, True, False)
                             adapter.table("domain_event_outbox").upsert(trigger.admission(claim),
                                 on_conflict="event_type,idempotency_key", ignore_duplicates=True).execute()
                     conflicts.append("restricted")
                     raise fx.admission.HTTPException(503, "restricted adapter unavailable")
                 try:
+                    if scenario == "receipt_gap":
+                        # Original autocommit writer, stopped between the two service calls.
+                        original(trigger, adapter, claim)
+                        pytest.fail("simulated receipt outage did not interrupt legacy admission")
                     if scenario == "legacy":
                         # Current unmodified service call, autocommit outbox insert.
                         original(trigger, adapter, claim)
@@ -202,6 +213,9 @@ def test_signed_ticket_election(monkeypatch, record_property):
                     conflicts.append("after_election")
                     raise fx.admission.HTTPException(503, "forced transaction rollback") from None
                 except fx.admission.HTTPException as exc:
+                    if scenario == "receipt_gap":
+                        assert exc.detail == "Event receipt unavailable"
+                        raise
                     cause = exc.__context__
                     assert exc.status_code == 503 and isinstance(cause, psycopg.Error)
                     assert cause.sqlstate == ("P0002" if scenario == "revoked" else "P7613"), (scenario, cause.sqlstate)
@@ -214,6 +228,37 @@ def test_signed_ticket_election(monkeypatch, record_property):
 
             with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as pool:
                 patch.setattr(fx.admission.TicketTrigger, "claim_event", intercept)
+                if legacy_first:
+                    from app.services import event_triggered_runs as events
+
+                    scenario = "receipt_gap"
+                    with monkeypatch.context() as outage:
+                        outage.setattr(events, "claim_webhook_event", lambda *_a, **_k: events.UNAVAILABLE)
+                        assert deliver().status_code == 503
+                    trigger, claim = bindings[FIRST]
+                    expected = trigger.admission(claim)
+                    (row,), = reader.execute("""SELECT to_jsonb(o) FROM domain_event_outbox o
+                        WHERE org_id=%s AND event_type=%s AND idempotency_key=%s""",
+                        (fx.ORG, fx.admission.ADMISSION, expected["idempotency_key"])).fetchall()
+                    assert all(row[k] == v for k, v in expected.items()) and row["status"] == "pending"
+                    intent, = election(reader, claim)
+                    assert intent[4]["event"] == row["event_id"] and intent[4]["id"] == claim.run_id
+                    receipts.append(row["event_id"])
+                    scenario = "contender"
+                    assert other().status_code == 409 and conflicts == ["contender"]
+                    assert bindings[SECOND][1].run_id == claim.run_id
+                    assert not evidence(reader, {SECOND: bindings[SECOND]})
+                    assert election(reader, claim) == [intent]
+                    assert not reader.execute("""SELECT 1 FROM webhook_event_receipts
+                        WHERE org_id=%s AND provider='webhook' AND event_id=%s""",
+                        (fx.ORG, FIRST + ":" + trigger.event.workflow_id)).fetchall()
+                    no_work(reader, claim)
+                    record_property("ticket_control", "legacy-first committed intent and queue before receipt, competing 409")
+                    patch.undo()
+                    with monkeypatch.context() as worker:
+                        asyncio.run(verify_pickup(worker, pg, settings[0], deliver, stage))
+                    pytest.fail("relay check did not stop at pending approval")
+
                 for scenario, code in (("restricted", 503), ("revoked", 409), ("rollback", 503)):
                     try:
                         assert deliver().status_code == code
@@ -283,7 +328,9 @@ def test_signed_ticket_election(monkeypatch, record_property):
             assert state == "pending_approval" and version == str(trigger.scope.version_id)
             bound = definition["steps"][0]["config"]
             assert bound["connector_id"] == fx.CONNECTOR and bound["param_sources"]["ticket_id"] == "42"
-            assert send_again().json()["status"] == "duplicate"
+            replay = send_again()
+            assert replay.status_code == 200 and replay.json()["status"] == "duplicate"
+            assert replay.json()["run_id"] == run
             assert [assert_winner(reader, bindings)] == receipts
             assert reader.execute("SELECT id::text FROM workflow_runs WHERE org_id=%s", (fx.ORG,)).fetchall() == [(run,)]
             assert not reader.execute("SELECT run_id FROM run_approvals WHERE org_id=%s", (fx.ORG,)).fetchall()

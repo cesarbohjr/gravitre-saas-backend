@@ -38,6 +38,7 @@ BEGIN
     SELECT proposed_steps INTO STRICT steps FROM public.goal_plans
       WHERE org_id=NEW.org_id AND goal_id=g AND id=rev
         AND estimated_impact->>'environmentId'=w::text
+        AND (estimated_impact->'bindingDispatchable') IS DISTINCT FROM 'false'::jsonb
         AND estimated_impact->>'revision'='1' AND NOT (estimated_impact ? 'targetConfirmation')
       FOR SHARE;
     IF EXISTS (SELECT FROM public.goal_plans WHERE org_id=NEW.org_id AND goal_id=g AND id<>rev)
