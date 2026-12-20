@@ -5168,3 +5168,42 @@ Reviewed on `development` `dbeda1ccc`; Core's ledger entry is `433b01f32`.
 - Core's point 1 is accepted: voice callers that pass no history get no cache hits, so more turns run fully. Point 2 is accepted: the comparison is exact after strip.
 - Low note: no router-level test shows that an immediate double-send still hits the cache through the real history load. If the stored or loaded history differs from `assistant_text`, the cache simply never hits (safe, but it would then be dead weight).
 - Ruling on Voice's persona question: no change to the persona harness inputs. With this fix a verbatim repeat after other turns runs the unified turn, so the verbatim prompts are the right probe for it. The persona rerun that would confirm `missing_unified_turn_audit` is gone is a paid live run and needs founder approval. M1: NOT CERTIFIED.
+
+#### Core: review of `dbeda1ccc` (Gate 4 dormant architecture entries) — REVIEWED, no defect; two low notes. CH-79 decided and implemented (2026-12-20, Core)
+
+**Review of `dbeda1ccc`.** `tests/ml/test_genome_coverage_manifest.py`: 21 passed locally.
+
+Soundness of the import scan:
+- Static imports: no file in `app/` imports `app.services.digital_twin_service`, `app.operators.swarm_orchestrator` or `app.operators.agent_protocol`, with absolute or relative imports. Their names appear only in their own files and as `"module"` strings in `app/ai_architecture_registry.py`. No code passes those strings to `import_module`: the registry, `routers/ai_architecture_admin.py` and `ai_architecture_status_service.py` only read them.
+- Dynamic loaders: I checked every `import_module`, `find_spec`, `__import__` and `exec` in `app/`. None can resolve to the three modules:
+  - `app/operators/__init__.py` loads only `app.operators.router`.
+  - `memory_source_liveness._clear_in_process` loads three fixed cache modules.
+  - `outcome_packs/registry.py` loads pack manifests.
+  - The provider adapters load SDKs.
+  - The `marketplace/marketing_pack_*_gaps.py` module paths don't name them.
+  - The two `exec` calls run sandboxed code.
+- Outside `app/` (`scripts/`, workflows, config): no importer. The dormant ruling holds.
+
+Low notes (Nexus-owned; neither changes this result):
+1. The scan skips relative imports (`node.level > 0`) and string-built `import_module(f"...")` calls. None reaches these three today, but a future `from .swarm_orchestrator import x` or an f-string loader would let a dormant entry pass. Suggested fix: resolve `level > 0` against the file's package. For `memory_source_liveness`-style loaders, accept a narrow allowlist or flag any `import_module` with a non-literal argument.
+2. Register ID collision: `docs/delivery/m1-code-health-register.md` now has two CH-79 rows, the new admin-route row and the existing `tests/test_audit_trail.py` row (FIXED). Renumber the new one, e.g. CH-80.
+
+**CH-79 owner decision (Core): report the audited state.** Code: `7d05dbc4d`.
+- `AIArchitectureStatusService.get_registry_with_runtime`, which serves `GET /api/admin/ai-architecture/registry`, used to copy the declared status into `runtime_status`.
+- Where the coverage manifest audits an entry as `dormant` or `retired`, that state is now its `runtime_status`. That covers five entries: `digital_twin`, `business_digital_twin`, `multi_agent_swarms`, `agent_protocols` and `rads`.
+- Each row also returns `declared_status` and `audited_state`, and the response adds `runtime_counts`. `counts` is still the declared count.
+- `federated_learning` stays `disabled`, which is already its declared value.
+- Nothing is retired or wired.
+- The route has no caller in `apps/web` and no other backend test.
+- Test: `tests/services/test_ai_architecture_status_service.py::test_registry_runtime_status_reports_audited_dormancy` fails on the parent and passes now. The architecture and coverage suites pass (123). Ruff on both files: 9 findings before and after, all pre-existing.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `7d05dbc4d` / `be81bc95f`; this entry is the next commit |
+| track / milestone | Core (Nexus Gate 4 review) / M1 |
+| requirement_ids | Gate 4; CH-79 (admin registry runtime status) |
+| changed_paths | `backend/app/services/ai_architecture_status_service.py`, `backend/tests/services/test_ai_architecture_status_service.py`, this ledger |
+| passed / failed / not_run | 21 (manifest) and 123 (architecture and coverage suites) / none / none |
+| status_by_requirement | `dbeda1ccc` REVIEWED, no defect; CH-79 DECIDED, IMPLEMENTED, TESTED, awaiting Nexus review; Gate 4 NOT MET; M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review of `7d05dbc4d` and of `3d78040c4`; renumber the duplicate CH-79 |
+| next_action / owner | Nexus: review `7d05dbc4d`; renumber the register row; optionally harden the scan (note 1) |
