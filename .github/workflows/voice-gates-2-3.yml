@@ -131,7 +131,10 @@ jobs:
     # Intelligence uses Anthropic, not ElevenLabs. A failed voice-provider
     # preflight must not hide these independently isolated battery results.
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # Setup, a predecessor wait of up to 1,200 s and per-battery budgets of up
+    # to 6,000 s (scripts/voice_standing_acceptance.py); a test keeps the sum
+    # 20 minutes under this limit. Budgets bound hung children only.
+    timeout-minutes: 160
     environment: acceptance
     env:
       PIP_NO_CACHE_DIR: '1'

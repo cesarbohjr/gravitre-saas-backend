@@ -274,8 +274,12 @@ class BatteryBudgetTests(unittest.TestCase):
                     / '.github/workflows/voice-gates-2-3.yml').read_text()
         job = workflow.split('\n  standing-batteries:', 1)[1]
         minutes = int(re.search(r'timeout-minutes: (\d+)', job).group(1))
-        total = sum(standing.battery_timeout_s(label) for label, _, _ in standing.BATTERIES)
-        self.assertLess(total, minutes * 60 - 900)
+        waiter = (Path(__file__).resolve().parents[1]
+                  / 'scripts/wait_voice_acceptance_predecessors.py').read_text()
+        predecessor_wait = int(re.search(r'deadline = time.monotonic\(\) \+ (\d+)', waiter).group(1))
+        setup = 600  # dependencies, the loopback API, bootstrap and session mint
+        batteries = sum(standing.battery_timeout_s(label) for label, _, _ in standing.BATTERIES)
+        self.assertLessEqual(batteries + predecessor_wait + setup, minutes * 60 - 1200)
 
 
 if __name__ == '__main__':
