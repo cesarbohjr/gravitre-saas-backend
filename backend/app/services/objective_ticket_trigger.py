@@ -253,8 +253,6 @@ class TicketTrigger:
             CLAIMED, DUPLICATE, UNAVAILABLE, WEBHOOK_EVENT_RECEIPTS_TABLE, claim_webhook_event,
         )
 
-        # This is the first durable boundary, before the outbox or receipt.
-        self.require_metering(client)
         expected = self.admission(claim)
         key = f"{self.event.event_id}:{self.event.workflow_id}"
 
@@ -267,6 +265,9 @@ class TicketTrigger:
             if self.delivery is None:
                 # A historical/generic receipt cannot authorize a new outbox row.
                 _require(not receipts())
+                # Preserve the conflict for a prior signer or generic receipt.
+                # Meter only an eligible admission, before its first write.
+                self.require_metering(client)
                 (client.table(OUTBOX_TABLE).upsert(
                     expected, on_conflict="event_type,idempotency_key", ignore_duplicates=True,
                 ).execute())
@@ -280,6 +281,7 @@ class TicketTrigger:
             if self.delivery is not None:
                 _require(row["status"] == "processing" and row["event_id"] == self.delivery["event_id"]
                          and row["lease_owner"] == self.delivery["lease_owner"])
+                self.require_metering(client)
             # Both records preserve the original database admission time. A
             # racing generic receipt must never be adopted by this consumer.
             admitted = row["created_at"]
