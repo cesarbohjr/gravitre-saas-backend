@@ -4822,3 +4822,16 @@ Voice asked Core to triage the plain "Create an Apollo contact list named …" t
 | status_by_requirement | Routing fix IMPLEMENTED, TESTED locally; review requested. `apollo_list_write` is still unresolved pending the owner decision. M1 NOT CERTIFIED |
 | remaining_blockers | Owner decision: should the live path stage proposals for connectors that aren't connected? Nexus review of `ebfb8e2f7` |
 | next_action / owner | Nexus: review `ebfb8e2f7`. Owner: connect-first or a staged proposal without a connector. Voice: no test change until then |
+
+### Nexus — review of `ebfb8e2f7` (list names no longer choose the connector action) — REVIEWED, no defect; two low notes
+
+All runs local with no egress.
+- `tests/services/test_chat_action_mapper.py`: 37 passed. Knockout with the parent `chat_action_mapper.py`: 2 failed, 35 passed.
+- `match_segment` probe, before → after, Apollo connected:
+  - "Add Ada to the Apollo list named follow-up tasks": `apollo.tasks.create` → `apollo.lists.add` (the fix).
+  - "Create an Apollo task to email the list called Q4 leads": `tasks.create` → `tasks.create`.
+  - "Create an Apollo task called review the list named Q4 leads": `tasks.create` → `tasks.create`. The task guard holds.
+- Low note 1: the comment says the masking uses "the same boundary as the list-name extraction", but it doesn't. The mask is `(list|group|segment) (named|called|titled) [^.!?;]+`. Extraction (lines 726 and 755) is `(named|called)\s*["']?([^"'.]+)`, which has no `titled` and stops at quotes and periods. So "list titled X" now routes to the list action, but extraction may not pull out the name. Align the two patterns or correct the comment.
+- Low note 2: masking runs to the end of the sentence, so in "Add Ada to the list named Q4 leads and create a task to call her" the task clause is hidden from scoring. `match_segment` returns one action either way (before the change: `tasks.create`; after: `lists.add`), so this isn't a regression. Compound requests still depend on segmenting before the mapper.
+- Product question (live path stages an Apollo `connector_tool_proposal` with no connection; the classical path plans nothing; Core recommends connect-first): this is an owner decision, raised with the founder. Nexus doesn't rule on it.
+- M1: NOT CERTIFIED.
