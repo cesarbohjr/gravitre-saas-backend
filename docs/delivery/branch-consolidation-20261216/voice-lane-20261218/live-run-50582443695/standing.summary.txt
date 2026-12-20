@@ -1,0 +1,11 @@
+STANDING_CASE_SUMMARY {"battery": "ttft", "case": "email_intent", "functional_ok": true, "http": 200, "live_served": true, "outcome_kind": "conversational_reply"}
+STANDING_CASE_SUMMARY {"battery": "ttft", "case": "apollo_list_write", "fallthrough_reason": "defer_classical_tool_sse", "functional_ok": false, "http": 200, "live_served": false, "outcome_kind": "conversational_reply"}
+STANDING_CASE_SUMMARY {"battery": "ttft", "case": "hubspot_search", "functional_ok": true, "http": 200, "live_served": true, "outcome_kind": "conversational_reply"}
+STANDING_CASE_SUMMARY {"battery": "ttft", "case": "deals_status", "functional_ok": true, "http": 200, "live_served": true, "outcome_kind": "conversational_reply"}
+STANDING_CASE_SUMMARY {"battery": "ttft", "case": "mixed_hey_apollo", "fallthrough_reason": "defer_classical_tool_sse", "functional_ok": true, "http": 200, "live_served": false, "outcome_kind": "conversational_reply"}
+STANDING_CASE_SUMMARY {"battery": "ttft", "case": "email_intent", "model_ttft_ms": 2320}
+STANDING_CASE_SUMMARY {"battery": "ttft", "case": "hubspot_search", "model_ttft_ms": 2310}
+STANDING_CASE_SUMMARY {"battery": "ttft", "case": "deals_status", "model_ttft_ms": 2564}
+STANDING_BATTERY_SUMMARY {"battery": "ttft", "cap_reached": false, "case_count": 8, "counts": {"functional_n": 5, "functional_pass_n": 4}, "diagnostic": null, "diagnostic_categories": [], "elapsed_s": 90.96, "error_type": null, "exit_code": 1, "failed_case_count": 1, "frames": [], "report_present": true, "reported_verdict": null, "spend_usd": 0.229928, "status": "FAIL", "timed_out": false}
+ACCEPTANCE_STANDING ttft FAIL
+ACCEPTANCE_STANDING_SPEND {"cap_usd": 5.0, "recorded_spend_usd": 0.229928, "selected": ["ttft"], "unpriced_calls": 0}

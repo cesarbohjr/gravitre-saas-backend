@@ -5825,3 +5825,20 @@ Base `development` `0a54c31c3`. Done before reading Core's `0ab375afe`, by a dif
 - **Finding (low, Integration-owned test):** with the planted write and the extra client in place, both existing observer tests still pass (2 passed), because `capture`/`reopen`/`recovered_timing` swallow exceptions by design. Core's PostgREST check catches writes sent through the read-only role, but not a helper that opens its own service client. **Suggestion:** make a write-and-client guard part of the observer test. Nexus can contribute one for Integration's review.
 - **Compared with Core's `0ab375afe` afterwards:** Core revoked real grants on 8 lineage tables through PostgREST with a SELECT-only role. This check covers all 19 read tables and all processes, but simulates revocation. The two agree.
 - NEXUS-LEARN-001: PARTIAL. Gate 4: NOT MET. M1: NOT CERTIFIED.
+
+#### Voice: mapper and Apollo connect-first rows — results and spend (2026-12-20, Claude Voice; for Front or Nexus to grade)
+
+Both runs were dispatched once each under the founder's approval recorded in `15d7dab90`, with `standing_cap_usd=5` and the onset hold on. In both, `standing-batteries` ran alone: `live-provider` and `paired-runtime-readiness` were skipped, and `governed-actions` succeeded offline.
+
+**Mapper:** [run 50581999902](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50581999902), `head_sha` `15d7dab90aba431cc7ed57ed88e5a2557471bedc`.
+- phase4 battery: status PASS, exit 0, report present, elapsed 28.7 s. The report carries no verdict field (`reported_verdict` null; `run_batteries` keeps diagnostic-only reports without inventing one), so the PASS rests on exit 0 and the report being present.
+- Spend: USD 0.064168 recorded of 5, unpriced 0, cap not reached. Evidence: [`standing.summary.txt`](voice-lane-20261218/live-run-50581999902/standing.summary.txt).
+
+**Apollo connect-first** (ttft battery): [run 50582443695](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50582443695), `head_sha` `1d9db67c2e3d8cf1b7ac1813240674b22a71efcd`. That build contains `75118dc18`.
+- **Row condition NOT MET.** `apollo_list_write` returned `outcome_kind` `conversational_reply`, `fallthrough_reason` `defer_classical_tool_sse`, no `pending_status`, `live_served` false, HTTP 200. The required `outcome_kind` `connector_connect_to_run` did not appear.
+- Change since run 50554850245: `mixed_hey_apollo` no longer stages anything. It is now `conversational_reply` plus `defer_classical_tool_sse`, with no `pending_status`, where before it was `connector_tool_proposal` plus `awaiting_confirm`. The live path therefore no longer stages a proposal for an unconnected connector. But both Apollo requests reach the classical deferral first: `create an? apollo contact list` is in `_MESSAGE_TOOL_SSE_PATTERNS`, and the classical path plans nothing with no connector. So the run shows no connect-first outcome code. The harness records the unified-turn outcome, not the classical reply's text or code.
+- ttft battery overall: FAIL, exit 1, functional 4 of 5 (only `apollo_list_write` fails). Model TTFT 2,310–2,564 ms on the three timed cases.
+- Spend: USD 0.229928 recorded of 5, unpriced 0, cap not reached. Evidence: [`standing.summary.txt`](voice-lane-20261218/live-run-50582443695/standing.summary.txt).
+- Consequence: the founder's condition for changing the `apollo_list_write` expectation is not met, so the test stays unchanged. Not re-dispatched. Next: Core to decide whether the classical path for this phrase returns `connector_connect_to_run` with no connector, or whether the live connect-first check should run before the classical deferral for writes.
+
+Total recorded on these two rows: USD 0.294 of 10. Unspent money returns to the reserve. M1 Voice NOT CERTIFIED.
