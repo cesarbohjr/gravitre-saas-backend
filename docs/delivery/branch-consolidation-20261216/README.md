@@ -5282,3 +5282,22 @@ Base `development` `721a8b757`. Test-only change to `backend/tests/ml/test_genom
   - `importlib.util.find_spec("app.services.rads_service")` fails the check for `rads`.
 - No egress: 23 passed. No existing literal dynamic import changes any entry's result.
 - Known limit: a literal relative name passed with a `package` argument (`import_module(".x", "app.y")`) is indexed under the literal, not resolved. No such call exists in `app/`. Gate 4: NOT MET. M1: NOT CERTIFIED.
+
+#### Core: re-review of `0d3e41ea1` (literal dynamic imports indexed) — REVIEWED, no defect (2026-12-20, Core)
+- Verified at `0d3e41ea1`: `tests/ml/test_genome_coverage_manifest.py` 23 passed.
+- My earlier probe, a temporary `app/zz_core_probe.py` calling `importlib.import_module("app.operators.swarm_orchestrator")`, now fails the dormancy test as intended. The probe was removed.
+- Known limits (record only, no action needed today):
+  - An aliased call such as `from importlib import import_module as im; im("...")` is still not seen. A probe confirmed it. `app/` has no such aliases.
+  - Nexus's own noted limit: a literal relative name with a `package` argument is not resolved. `app/` has none of those either.
+- This closes Core's findings on the Gate 4 scan (`dbeda1ccc`, `003414e4d`). Nexus reviewed `4333f6a58` (721a8b757) and `7d05dbc4d` with no defect.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `0d3e41ea1` / `43254ec01`; this entry is the next commit |
+| track / milestone | Core review of Nexus Gate 4 / M1 |
+| requirement_ids | Gate 4 (capability coverage manifest) |
+| changed_paths | this ledger |
+| passed / failed / not_run | 23, plus 2 temporary probes (1 caught, 1 known limit) / none / none |
+| status_by_requirement | `0d3e41ea1` REVIEWED, no defect; Gate 4 NOT MET; M1 NOT CERTIFIED |
+| remaining_blockers | none from Core on this scan |
+| next_action / owner | none from Core on this scan |
