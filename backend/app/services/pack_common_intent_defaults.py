@@ -293,11 +293,8 @@ def try_pack_common_list_create_plan(
     Returns a complete ``ConnectorActionPlan`` when the utterance is a known
     Apollo/HubSpot list-create intent and the vendor is connected; else None.
     """
-    from app.services.chat_action_mapper import get_chat_action_mapper
-    from app.services.chat_connector_models import LIST_CREATE_INTENT
-
     text = (message or "").strip()
-    if not text or not LIST_CREATE_INTENT.search(text):
+    if not text or not _list_create_intent(text):
         return None
     connected = {
         str(c).strip().lower()
@@ -317,33 +314,64 @@ def try_pack_common_list_create_plan(
         # vendor the org has not connected (founder decision 2026-12-20).
         if vendor not in connected:
             continue
-        # Bare "create list" has no vendor token — inject vendor so mapper can score.
-        scoped = text if re.search(rf"\b{re.escape(vendor)}\b", text, re.I) else f"{text} in {vendor}"
-        match = get_chat_action_mapper().match_segment(
-            scoped, connected_integrations=[vendor]
-        )
-        if match is None:
-            continue
-        action = str(getattr(match.entry, "action_key", "") or "")
-        if action not in {"apollo.lists.create", "hubspot.lists.create"}:
-            continue
-        if vendor == "apollo" and action != "apollo.lists.create":
-            continue
-        if vendor == "hubspot" and action != "hubspot.lists.create":
-            continue
-        args = dict(match.args or {})
-        plan = ConnectorActionPlan(
-            tool_name=action.replace(".", "_"),
-            invoke_action=action,
-            integration=vendor,
-            kind="write",
-            label="Create contact list" if vendor == "apollo" else "Create list",
-            args=args,
-            requires_approval=True,
-            destructive=True,
-        )
-        return apply_pack_common_defaults(plan, message=text)
+        plan = _vendor_list_create_plan(text, vendor)
+        if plan is not None:
+            return plan
     return None
+
+
+def pack_common_list_create_intent(message: str) -> ConnectorActionPlan | None:
+    """The list-create plan an explicitly named vendor would get, connected or not.
+
+    Only for connect-first: the caller must refuse, never stage, when the vendor
+    is not connected. A bare "create list" names no vendor and returns None.
+    """
+    text = (message or "").strip()
+    if not text or not _list_create_intent(text):
+        return None
+    for vendor in ("hubspot", "apollo"):
+        if re.search(rf"\b{vendor}\b", text, re.IGNORECASE):
+            plan = _vendor_list_create_plan(text, vendor)
+            if plan is not None:
+                return plan
+    return None
+
+
+def _list_create_intent(text: str) -> bool:
+    from app.services.chat_connector_models import LIST_CREATE_INTENT
+
+    return bool(LIST_CREATE_INTENT.search(text))
+
+
+def _vendor_list_create_plan(text: str, vendor: str) -> ConnectorActionPlan | None:
+    from app.services.chat_action_mapper import get_chat_action_mapper
+
+    # Bare "create list" has no vendor token — inject vendor so mapper can score.
+    scoped = text if re.search(rf"\b{re.escape(vendor)}\b", text, re.I) else f"{text} in {vendor}"
+    match = get_chat_action_mapper().match_segment(
+        scoped, connected_integrations=[vendor]
+    )
+    if match is None:
+        return None
+    action = str(getattr(match.entry, "action_key", "") or "")
+    if action not in {"apollo.lists.create", "hubspot.lists.create"}:
+        return None
+    if vendor == "apollo" and action != "apollo.lists.create":
+        return None
+    if vendor == "hubspot" and action != "hubspot.lists.create":
+        return None
+    args = dict(match.args or {})
+    plan = ConnectorActionPlan(
+        tool_name=action.replace(".", "_"),
+        invoke_action=action,
+        integration=vendor,
+        kind="write",
+        label="Create contact list" if vendor == "apollo" else "Create list",
+        args=args,
+        requires_approval=True,
+        destructive=True,
+    )
+    return apply_pack_common_defaults(plan, message=text)
 
 
 def is_unrequested_destructive_plan(

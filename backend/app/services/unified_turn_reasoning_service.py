@@ -2002,6 +2002,38 @@ def _connect_first_reply(
     )
 
 
+def _connect_first_payload(
+    message: str,
+    result: UnifiedTurnShadowResult,
+    *,
+    client: Any,
+    org_id: str,
+    user_id: str,
+    conversation_id: str | None,
+    task_state: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Answer connect-first on LIVE (founder decision 2026-12-20).
+
+    Same message as classical; no pending task and no approval row. The turn is
+    recorded as ``connector_connect_to_run`` so audits show the refusal itself.
+    """
+    blocked = UnifiedTurnShadowResult(
+        outcome_kind="connector_connect_to_run",
+        user_message=message,
+        live_served=True,
+        model=result.model or "unified_turn_live",
+        connected_integrations=list(result.connected_integrations or []),
+    )
+    emit_unified_turn_shadow_audit(
+        client=client,
+        org_id=org_id,
+        actor_id=user_id,
+        conversation_id=conversation_id,
+        result=blocked,
+    )
+    return _unified_live_turn_payload(blocked, task_state)
+
+
 def _unified_live_turn_payload(
     result: UnifiedTurnShadowResult,
     task_state: dict[str, Any] | None,
@@ -2603,6 +2635,29 @@ async def apply_unified_turn_live(
         result.connected_integrations or connected_integrations or []
     )
 
+    # Connect-first for a named list-create vendor missing from the snapshot.
+    # Runs before the classical defer: its pattern net matches this phrase, and
+    # classical plans nothing without the connector (Voice run 50582443695).
+    # The live recheck confirms a stale snapshot, which then stages as usual.
+    from app.services.pack_common_intent_defaults import pack_common_list_create_intent
+
+    intent_plan = pack_common_list_create_intent(message or "")
+    if intent_plan is not None and intent_plan.integration not in {
+        str(c).lower() for c in connected_for_pack
+    }:
+        from app.services.tool_registry import get_tool_registry
+
+        connect_first = _connect_first_reply(
+            get_tool_registry(), intent_plan, client=client, org_id=org_id,
+            environment_name=environment_name, connected=connected_for_pack,
+        )
+        if connect_first is not None:
+            return _connect_first_payload(
+                connect_first, result, client=client, org_id=org_id, user_id=user_id,
+                conversation_id=conversation_id, task_state=task_state,
+            )
+        connected_for_pack = [*connected_for_pack, intent_plan.integration]
+
     # Part 3 — pack-common list create: stage awaiting_confirm directly.
     pack_plan = try_pack_common_list_create_plan(
         message or "",
@@ -3106,23 +3161,10 @@ async def apply_unified_turn_live(
             connected=list(result.connected_integrations or connected_integrations or []),
         )
         if connect_first is not None:
-            # Founder decision 2026-12-20: never stage a write the org cannot run.
-            # Same message as classical; no pending task and no approval row.
-            blocked = UnifiedTurnShadowResult(
-                outcome_kind="conversational_reply",
-                user_message=connect_first,
-                live_served=True,
-                model=result.model or "unified_turn_live",
-                connected_integrations=list(result.connected_integrations or []),
+            return _connect_first_payload(
+                connect_first, result, client=client, org_id=org_id, user_id=user_id,
+                conversation_id=conversation_id, task_state=task_state,
             )
-            emit_unified_turn_shadow_audit(
-                client=client,
-                org_id=org_id,
-                actor_id=user_id,
-                conversation_id=conversation_id,
-                result=blocked,
-            )
-            return _unified_live_turn_payload(blocked, task_state)
 
         if plan.requires_approval or result.requires_write_approval:
             from app.services.chat_connector_execution_service import (
