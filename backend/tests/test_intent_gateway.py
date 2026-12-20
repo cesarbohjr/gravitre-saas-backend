@@ -191,3 +191,20 @@ async def test_response_cache_only_absorbs_an_immediate_resend(history) -> None:
         GatewayContext(message=msg, org_id="org", conversation_id="conv", conversation_history=history)
     )
     assert decision.candidate_id != "response_cache"
+
+
+@pytest.mark.asyncio
+async def test_response_cache_misses_when_a_later_turn_had_the_same_reply() -> None:
+    """Front probe: an intervening turn that also answered "Done." is not a resend."""
+    msg = "turn off the lobby coffee machine"
+    response_cache_put("org", "conv", msg, "Done.", [])
+    history = [
+        {"role": "user", "content": msg},
+        {"role": "assistant", "content": "Done."},
+        {"role": "user", "content": "turn off the kitchen one"},
+        {"role": "assistant", "content": "Done."},
+    ]
+    decision = await evaluate_intent_gateway(
+        GatewayContext(message=msg, org_id="org", conversation_id="conv", conversation_history=history)
+    )
+    assert decision.candidate_id != "response_cache"

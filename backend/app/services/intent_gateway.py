@@ -192,6 +192,25 @@ def _propose_nav_faq(ctx: GatewayContext) -> CandidateVerdict | None:
     )
 
 
+def _is_immediate_resend(history: list[dict[str, Any]] | None, message: str, reply: str) -> bool:
+    """True when history ends with (user: ``message``, assistant: ``reply``)."""
+    rows = [r for r in (history or []) if isinstance(r, dict)]
+    roles = [str(r.get("role") or "").strip().lower() for r in rows]
+    if "assistant" not in roles:
+        return False
+    a = len(roles) - 1 - roles[::-1].index("assistant")
+    if str(rows[a].get("content") or rows[a].get("text") or "").strip() != reply.strip():
+        return False
+    for i in range(a - 1, -1, -1):
+        if roles[i] == "user":
+            asked = str(rows[i].get("content") or rows[i].get("text") or "")
+            # Same normalization as the cache key.
+            return asked.strip().lower() == (message or "").strip().lower()
+        if roles[i] == "assistant":
+            return False
+    return False
+
+
 def _propose_response_cache(ctx: GatewayContext) -> CandidateVerdict | None:
     if not ctx.org_id:
         return None
@@ -201,13 +220,12 @@ def _propose_response_cache(ctx: GatewayContext) -> CandidateVerdict | None:
     content, suggestions = hit
     if not content.strip():
         return None
-    # Only an immediate resend (the cached reply is still the last assistant
-    # message) is absorbed. A repeat after other turns runs a real turn: the
-    # state may have changed, and replaying the old reply skips the unified
-    # turn and its audit. No history means no proof, so no hit.
-    from app.services.offered_action_continuation import last_assistant_text
-
-    if last_assistant_text(ctx.conversation_history).strip() != content.strip():
+    # Only an immediate resend is absorbed: the last assistant message is the
+    # cached reply AND the user message it answered is this same message. A
+    # repeat after other turns runs a real turn (even if a later turn happened
+    # to get the same text): the state may have changed, and replaying the old
+    # reply skips the unified turn and its audit. No history means no hit.
+    if not _is_immediate_resend(ctx.conversation_history, ctx.message, content):
         return None
     return CandidateVerdict(
         candidate_id="response_cache",
