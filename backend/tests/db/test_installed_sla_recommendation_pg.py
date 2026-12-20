@@ -33,7 +33,11 @@ class ReviewProbe:
 
     @staticmethod
     def schema():
-        return [*_learning_sql(),
+        # The shared fixture's run_approvals omits created_at. Production
+        # (20250204000006) has it, and the plan-revision proof requires an
+        # approval timestamp at or before the committed write.
+        return ["ALTER TABLE run_approvals ADD COLUMN created_at timestamptz NOT NULL DEFAULT now()",
+                *_learning_sql(),
                 (MIGRATIONS / "20261212110000_objective_actioned_observed_recommendation.sql").read_text(),
                 (MIGRATIONS / "20261215182000_nexus_policy_default_receipt_lineage.sql").read_text()]
 

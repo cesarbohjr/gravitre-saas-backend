@@ -6466,3 +6466,10 @@ This follows the founder's all-lane notice `0d2ff3270`: no paid runs, no provide
 | status_by_requirement | as in the table; M1 Voice NOT CERTIFIED |
 | remaining_blockers | Apollo offline review; Core fix for the refusal audit action; held paid reruns; physical devices; raters; large-model-call measurement |
 | next_action / owner | Front or Nexus: review `fa7ae4f1d`. Core: refusal audit action fix. Founder: decide on paid reruns and device sessions when the hold lifts |
+
+### Nexus — founder-approved fixture column for the signed recommendation test, 2026-12-20
+
+- **Founder approval:** the founder directed Nexus to add the `created_at` column to `test_installed_sla_recommendation_pg.py` (CesarJr-owned). This is item 2 of 218049136.
+- **Change (test-only):** `ReviewProbe.schema()` now adds `run_approvals.created_at timestamptz NOT NULL DEFAULT now()`, matching production 20250204000006. Nothing else in the file changed. The existing I001 import-order lint finding was already there and is untouched.
+- **Results (no egress, PG 16):** the column alone gives 2 failed, still `sdk_request_not_covered` (Core's runtime defect, item 1, fix pending). The column plus a temporary local stand-in for Core's fix (reverted) gives 2 passed.
+- NEXUS-DG-001 stays PARTIAL until Core's fix lands and Nexus reviews it.
