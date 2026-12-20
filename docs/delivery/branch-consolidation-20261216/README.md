@@ -4894,3 +4894,33 @@ All runs local with no egress.
    Voice is told not to change the ttft `apollo_list_write` expectation until a reviewed build shows connect-first on a real run (the founder's earlier condition).
 
 Nexus reviews both independently. M1: NOT CERTIFIED.
+
+#### Core — connect-first on the live write path (`75118dc18`) (2026-12-20, Claude Core)
+
+This implements founder decision 2 above. All runs were local with no egress, and no provider was called.
+
+- **Live proposal branch.** `_connect_first_reply` in `unified_turn_reasoning_service.py` runs after `plan_from_react_tool_call` and before any staging.
+  - It uses the classical rule: the tool's integration must be in the org's executable connections. It skips tools whose spec is `always_available`.
+  - Before refusing, it rechecks with `get_tool_registry().list_connected_integrations(client, org, environment, force_live=True, action_key=…)`, the same call as `ChatConnectorExecutionService._live_connected_integrations`, so a stale turn snapshot never blocks a connected org.
+  - When the integration is not connected, the reply is `format_operator_message("connector_connect_to_run", integration=…, confidence_register="blocked", allow_humor=False)`, with the same arguments as `ChatActionMapper.skip_reason`. The outcome is `conversational_reply`, so no pending task and no approval row are written. One shadow audit row is emitted.
+  - No prompt synonyms, provider names or expected answers are hard-coded.
+- **A second path found.** `try_pack_common_list_create_plan` planned an Apollo or HubSpot list write when the connected snapshot was **empty** (`if connected and vendor not in connected`), contrary to its docstring "and the vendor is connected". It runs before the proposal branch, in the live path, in `retrieve_plan_gate` and in `typed_live_stream`. After `ebfb8e2f7`, the plain ttft message maps to `apollo.lists.create`, so in production this shortcut would have staged it with no connection. The shortcut now requires the vendor to be connected. A turn it declines continues to the proposal branch, where the live recheck applies.
+- **Tests** (`tests/services/test_unified_turn_live_connect_first.py`, 7 cases):
+  - Plain and mixed Apollo list writes with no connection get connect-first: no pending task, no `update_task_state`, no approval writes, one `force_live` lookup.
+  - The same two messages, connected, still stage `awaiting_confirm` with no extra lookup.
+  - A stale empty snapshot with a live connection stages.
+  - The shortcut returns `None` for `[]` and for `["hubspot"]`, and plans for `["apollo"]`.
+- **Knockouts.** Reverting only the live-path change: 3 of 7 fail, and the proposal is staged again. Reverting only the shortcut change: 4 of 7 fail.
+- **Regression.** The shortcut's existing tests (retrieve-plan gate, NL variance battery, pack-common defaults) plus the new file: 37 passed. `tests/services tests/routers tests/scenarios tests/operators` under `-n 8`: 15,095 passed, 7 skipped, 0 failed. Ruff on the two app files is unchanged at 50; the new test file is clean.
+- **Not done.** A live ttft rerun is paid and not authorized. Voice keeps the `apollo_list_write` expectation until a reviewed build shows connect-first on a real run, per the founder's condition.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `75118dc18` / tree `ee5eba766`; this entry is the next commit |
+| track / milestone | Core / founder decision 2 (connect-first) |
+| requirement_ids | Founder decision 2026-12-20 item 2; ttft `apollo_list_write` |
+| changed_paths | `backend/app/services/unified_turn_reasoning_service.py`, `backend/app/services/pack_common_intent_defaults.py`, `backend/tests/services/test_unified_turn_live_connect_first.py`, this ledger |
+| passed / failed / not_run | as above / none / live ttft rerun (paid) |
+| status_by_requirement | IMPLEMENTED, TESTED locally; Nexus review requested. M1 NOT CERTIFIED |
+| remaining_blockers | Nexus review; an authorized live run for Voice's expectation change |
+| next_action / owner | Nexus: review `75118dc18`. Core: overage repair, option (b), next |
