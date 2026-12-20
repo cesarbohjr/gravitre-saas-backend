@@ -351,6 +351,82 @@ def _preserve_legacy_revision(client: Any, org_id: str, metadata: dict[str, Any]
     return legacy if len(previous) == 1 and previous[0].get("metadata") == legacy else metadata
 
 
+# Averages whose recipe has no per-record baseline: every resolved record measures a value
+# but says nothing about whether it was better. A measured MTTR result teaches a win only when
+# that ticket's resolution beat the bound Goal's own absolute target, frozen at measurement.
+TARGET_GRADED_METRICS = frozenset({"mttr"})
+
+
+def _real(value: Any) -> bool:
+    """A finite number, not a bool or a numeric string."""
+    from app.outcome_packs.monetary import finite_number
+
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and finite_number(value)
+
+
+def _positive_duration(value: Any) -> bool:
+    """Target-graded metrics are elapsed times: a reversed, zero or default-zero one is invalid."""
+    return _real(value) and float(value) > 0
+
+
+def _target_beaten(direction: str, value: float, target: float) -> bool:
+    # Strict: a result equal to the target is not an improvement on it.
+    return value < target if direction == "decrease" else value > target
+
+
+def objective_target_grade(client: Any, org_id: str, objective_id: Any, metric: str,
+                           value: Any) -> dict[str, Any] | None:
+    """Compare one measured value with the bound Goal's absolute target; ``None`` when unusable.
+
+    Only a Goal on this exact metric, in the metric's own unit and direction, with a finite
+    absolute target, grades. A relative or missing target never grades, so no vote is cast.
+    """
+    from app.outcome_packs.registry import metric_definition
+
+    if metric not in TARGET_GRADED_METRICS or not objective_id or not _positive_duration(value):
+        return None
+    definition = metric_definition(metric) or {}
+    direction, unit = definition.get("direction"), definition.get("unit")
+    if direction not in {"increase", "decrease"}:
+        return None
+    try:
+        rows = (client.table("goals").select("id, success_metrics").eq("org_id", org_id)
+                .eq("id", str(objective_id)).limit(2).execute().data or [])
+    except Exception:  # noqa: BLE001 - an unreadable Goal grades nothing
+        return None
+    if len(rows) != 1 or not isinstance(rows[0], dict):
+        return None
+    contract = (rows[0].get("success_metrics") or {}).get("contract") if isinstance(rows[0].get("success_metrics"), dict) else None
+    target = ((contract or {}).get("target") or {}).get("value") if isinstance((contract or {}).get("target"), dict) else None
+    if (not isinstance(contract, dict) or contract.get("metricKey") != metric
+            or contract.get("direction") not in (None, direction) or contract.get("unit") not in (None, unit)
+            or not _positive_duration(target)):
+        return None
+    return {"objective_id": str(objective_id), "metric_key": metric, "direction": direction,
+            "target": float(target), "value": float(value),
+            "beats_target": _target_beaten(direction, float(value), float(target))}
+
+
+def _stored_grade_event(meta: dict[str, Any], verified: dict[str, Any], metric: str) -> str | None:
+    """The learning event a stored target grade supports, rechecked from its own numbers."""
+    from app.outcome_packs.registry import learning_signals, metric_definition
+
+    grade = meta.get("objective_target_grade")
+    if not isinstance(grade, dict):
+        return None
+    direction = (metric_definition(metric) or {}).get("direction")
+    target, value, after = grade.get("target"), grade.get("value"), verified.get("after_value")
+    if (grade.get("metric_key") != metric or grade.get("direction") != direction
+            or direction not in {"increase", "decrease"}
+            or not meta.get("objective_id") or grade.get("objective_id") != str(meta.get("objective_id"))
+            or not all(_positive_duration(v) for v in (target, value, after))
+            or float(value) != float(after)
+            or grade.get("beats_target") is not _target_beaten(direction, float(value), float(target))):
+        return None
+    return (learning_signals().get(metric) or {}).get(
+        "improved_event" if grade["beats_target"] else "declined_event")
+
+
 def deliver_verified_play_learning(client: Any, org_id: str, result_id: str, *,
                                    delivered_at: datetime | None = None) -> str:
     """Return complete, pending or ineligible, derived only from stored decisions.
@@ -418,6 +494,11 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str, *,
             return "ineligible"
     event = (learning_signals().get(metric) or {}).get(
         "improved_event" if state == "VERIFIED SUCCESS" else "declined_event")
+    if metric in TARGET_GRADED_METRICS and state == "VERIFIED SUCCESS":
+        # A measured value is not itself an improvement: win only on the stored target grade.
+        event = _stored_grade_event(meta, verified, metric)
+        if not event:
+            return "ineligible"
     mapped = OUTCOME_EVENT_SIGNAL_MAP.get(event)
     if not event:
         return "ineligible"

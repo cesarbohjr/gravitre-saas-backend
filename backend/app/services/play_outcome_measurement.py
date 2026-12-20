@@ -26,6 +26,10 @@ from threading import Lock
 from typing import Any
 
 from app.core.logging import get_logger
+from app.services.verified_play_learning import (
+    TARGET_GRADED_METRICS,
+    objective_target_grade,
+)
 from app.services.verified_play_learning import credited_recommendation_id as _credited_recommendation_id
 from app.marketplace.schemas import (
     PredicateConfig,
@@ -509,6 +513,12 @@ def _write_decision(
         business_effective_date=decision.effective_date,
     )
     success = decision.decision == "success"
+    if success and decision.metric_key in TARGET_GRADED_METRICS:
+        # Frozen with the result, so replayed learning never reads a later-edited target.
+        grade = objective_target_grade(client, org_id, candidate.get("objective_id"),
+                                       decision.metric_key, decision.value)
+        if grade:
+            extra["objective_target_grade"] = grade
     # The vote becomes available at this measurement tick's own instant, not at wall-clock replay time.
     delivered = datetime.fromisoformat(observed_at)
     counted = success and not _claimed(client, org_id, ck)
