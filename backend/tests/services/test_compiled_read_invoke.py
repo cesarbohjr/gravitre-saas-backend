@@ -146,6 +146,59 @@ def test_required_ticket_identity_still_refuses_an_unscoped_read(monkeypatch):
         handlers._invoke_canvas_registered_tool(context, "capability.support.ticket.read", {"ticket_id": "42"})
 
 
+_ROUTING_KEYS = ("_capability_fallback", "preferred_vendor", "_capability_required_vendor")
+
+
+def _routing_step(monkeypatch, action, params):
+    from app.workflows import handlers
+
+    calls: list = []
+
+    def _fake_invoke(ctx, act, p):
+        calls.append((act, dict(p)))
+        return NormalizedResult(success=True, action=act)
+
+    monkeypatch.setattr(handlers, "invoke_tool", _fake_invoke)
+    monkeypatch.setattr(handlers, "tool_context_from_step", lambda _c: _ctx())
+    step = SimpleNamespace(
+        config={"capability_id": "support.ticket.update", "require_ticket_identity": True},
+        parameters={"play": {"capability_vendors": {"support.ticket.update": "zendesk"}}},
+        run_id="routing-run",
+    )
+    return handlers, step, calls
+
+
+def test_compiled_concrete_write_receives_no_capability_routing_keys(monkeypatch):
+    """A step frozen to its concrete SDK write keeps capability_id but has nothing to resolve:
+    routing keys would reach the provider and the receipt, and the sealed read-back refuses
+    request keys it does not cover (sdk_request_not_covered)."""
+    handlers, step, calls = _routing_step(monkeypatch, "proof_sdk.tickets.update", {})
+    handlers._invoke_canvas_registered_tool(step, "proof_sdk.tickets.update", {"ticket_id": "42", "status": "open"})
+    assert len(calls) == 1
+    action, params = calls[0]
+    assert action == "proof_sdk.tickets.update"
+    assert not set(_ROUTING_KEYS) & set(params)
+
+
+def test_capability_write_still_receives_its_routing_keys(monkeypatch):
+    handlers, step, calls = _routing_step(monkeypatch, "capability.support.ticket.update", {})
+    handlers._invoke_canvas_registered_tool(
+        step, "capability.support.ticket.update", {"ticket_id": "42", "status": "open"}
+    )
+    assert len(calls) == 1
+    _action, params = calls[0]
+    assert params["_capability_fallback"] is True
+    assert params["preferred_vendor"] == "zendesk"
+    assert params["_capability_required_vendor"] == "zendesk"
+
+
+def test_compiled_concrete_write_still_requires_ticket_identity(monkeypatch):
+    handlers, step, _calls = _routing_step(monkeypatch, "proof_sdk.tickets.update", {})
+    monkeypatch.setattr(handlers, "invoke_tool", lambda *_: pytest.fail("unexpected provider invocation"))
+    with pytest.raises(handlers.ToolStepFailedError, match="Missing ticket source or identity"):
+        handlers._invoke_canvas_registered_tool(step, "proof_sdk.tickets.update", {"status": "open"})
+
+
 def _capability_step(monkeypatch, alternatives, invoke, params=None):
     """Run a canvas capability step through the real capability fallback loop."""
     from app.services import capability_availability as cap

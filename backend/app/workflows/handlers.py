@@ -170,11 +170,15 @@ def _invoke_canvas_registered_tool(
     from app.services.canvas_write_gate import bind_f1_write_hmac_context
     from app.services.sealed_read_execution import bind_read_preflight
 
-    if str(action).startswith("capability.") or (context.config or {}).get("capability_id"):
+    capability_action = str(action).startswith("capability.")
+    if capability_action or (context.config or {}).get("capability_id"):
         # Capability steps (Plays, objective plans) may fall back across providers;
-        # the plan's chosen provider for this capability is tried first.
+        # the plan's chosen provider for this capability is tried first. A step
+        # frozen to its concrete action (compile_objective_write) keeps its
+        # capability_id but has nothing to resolve: routing keys would reach the
+        # provider and the receipt unconsumed, and its sealed read-back refuses
+        # uncovered request keys, so only a capability action receives them.
         invoke_params = dict(invoke_params)
-        invoke_params.setdefault("_capability_fallback", True)
         cap_id = str((context.config or {}).get("capability_id") or str(action).removeprefix("capability."))
         params = context.parameters if isinstance(context.parameters, dict) else {}
         plan = params.get("play") if isinstance(params.get("play"), dict) else {}
@@ -184,9 +188,12 @@ def _invoke_canvas_registered_tool(
             if not vendors.get(cap_id) or not invoke_params.get("ticket_id"):
                 raise ToolStepFailedError("Missing ticket source or identity", action=str(action),
                                           reason_code=EVIDENCE_READ_EMPTY)
-            invoke_params["_capability_required_vendor"] = vendors[cap_id]
-        if vendors.get(cap_id) and not invoke_params.get("preferred_vendor"):
-            invoke_params["preferred_vendor"] = vendors[cap_id]
+            if capability_action:
+                invoke_params["_capability_required_vendor"] = vendors[cap_id]
+        if capability_action:
+            invoke_params.setdefault("_capability_fallback", True)
+            if vendors.get(cap_id) and not invoke_params.get("preferred_vendor"):
+                invoke_params["preferred_vendor"] = vendors[cap_id]
     tool_ctx, bound = bind_f1_write_hmac_context(
         tool_ctx=tool_context_from_step(context),
         action=action,
