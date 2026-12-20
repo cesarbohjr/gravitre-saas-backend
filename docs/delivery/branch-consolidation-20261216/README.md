@@ -5150,3 +5150,11 @@ Core REVIEWED `f17ae4141` (ledger `433b01f32`) with one low finding: the budget 
 | status_by_requirement | `f17ae4141` + `3ea0fd820` REVIEWED, no open finding; M1 Voice NOT CERTIFIED |
 | remaining_blockers | Nexus review of `3d78040c4`; an approved hosted run |
 | next_action / owner | Nexus: `3d78040c4`. Voice: none from Core. |
+#### 2026-12-20 — Nexus Gate 4 capability re-audit: three unimported architecture entries recorded dormant
+
+Base `development` `a2006f9d6` (rebased). Audit-only change, no runtime code, no model calls. **Needs Core review; Nexus does not certify it.**
+- `backend/app/ml/genome_coverage_manifest.json`: `digital_twin`, `multi_agent_swarms` and `agent_protocols` (architecture registry) move from `unverified` to `dormant`. An AST scan finds no importer in `app/`; the only references are the registry string and `tests/test_ai_architecture_layer.py`. Gate stays BLOCKED, nothing retired.
+- `backend/tests/ml/test_genome_coverage_manifest.py`: new `test_audited_state_agrees_with_whether_app_imports_the_source` (import index built once, about 7 s). Knockouts: the pre-change manifest fails on `digital_twin`; marking the imported `intent_classifier` dormant fails, listing five importers.
+- No egress, `-n 3`: `tests/ml/test_genome_coverage_manifest.py`, `tests/ml/test_nexus_provenance_inputs.py`, `tests/test_ai_architecture_layer.py`: 49 passed.
+- Code-health register: CH-12 refreshed (still no producer of `catalog_model_inputs` in `app/`), CH-13 refreshed (the only reader is the audit validator), new CH-79 (admin registry route reports registry status as `runtime_status` for unimported modules; owner decision for Core).
+- Checklist: Gate 4 follow-up 2026-12-20. Validator 0 errors; 26 entries name sources changed since 2026-12-13 and were not re-derived. Totals: 117 BLOCKED (102 unverified, 8 partial, 5 dormant, 2 gated; two entries moved to partial by `a2006f9d6`). Gate 4 NOT MET. M1: NOT CERTIFIED.

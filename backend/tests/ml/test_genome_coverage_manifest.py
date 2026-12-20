@@ -111,3 +111,52 @@ def test_known_defects_stay_recorded(manifest):
     for registry in ("ml_catalog", "architecture_registry"):
         gated = entry(manifest, registry, "federated_learning")
         assert gated["audited_state"] == "intentionally_gated" and gated["gate"] == "BLOCKED"
+
+
+_IMPORT_INDEX: dict[str, set[str]] | None = None
+
+
+def _import_index() -> dict[str, set[str]]:
+    """Module name -> files under app/ that import it (or a name from it), by AST, built once."""
+    global _IMPORT_INDEX
+    if _IMPORT_INDEX is None:
+        import ast
+        from pathlib import Path
+
+        app_dir = Path(__file__).resolve().parents[2] / "app"
+        index: dict[str, set[str]] = {}
+        for path in app_dir.rglob("*.py"):
+            rel = str(path.relative_to(app_dir.parent))
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.Import):
+                    names = [a.name for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                    names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+                else:
+                    continue
+                for name in names:
+                    parts = name.split(".")
+                    for i in range(1, len(parts) + 1):
+                        index.setdefault(".".join(parts[:i]), set()).add(rel)
+        _IMPORT_INDEX = index
+    return _IMPORT_INDEX
+
+
+def _app_importers(module: str) -> set[str]:
+    own = module.replace(".", "/") + ".py"
+    return {f for f in _import_index().get(module, set()) if f != own}
+
+def test_audited_state_agrees_with_whether_app_imports_the_source(manifest):
+    # Dormant means nothing in app/ imports the source module; a capability whose
+    # source nothing imports cannot be reported as unverified, partial or functional.
+    for e in manifest["capabilities"]:
+        if e["source"] is None:
+            continue
+        importers = _app_importers(e["source"])
+        label = f"{e['registry']}:{e['id']}"
+        if e["audited_state"] == "dormant":
+            assert not importers, f"{label} is dormant but imported by {sorted(importers)}"
+        elif not importers:
+            assert e["audited_state"] in {"retired", "intentionally_gated"}, (
+                f"{label}: nothing in app/ imports {e['source']}, audited_state {e['audited_state']!r}"
+            )

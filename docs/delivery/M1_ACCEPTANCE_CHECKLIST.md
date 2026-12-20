@@ -164,6 +164,13 @@ Gate 4 stays NOT MET. Added since the assessment:
 - The Play-learning path has no consent input; the qualification scope is its only admission control.
 - **Learning-path gaps closed by founder decision (2026-12-18):** the catalog trainer now trains only on rows whose run and record hold a verified, receipt-bound decision with a still-committed receipt, and trains nothing when that cannot be read; a late-delivered vote records when it was delivered and is not shown to a decision made before that instant; one erasure function removes an organization's or one receipt's delivered Play-learning inputs and leaves a marker so reconciliation does not re-create them (function only, not called from any route or schedule). The per-metric rule is pinned as intended behaviour. No `test_recorded_gap_*` test remains. Limits: local evidence only; the erasure marker is a row in the outcome ledger; a delivery already past the marker check can still land after the delete; verified decisions, receipts and runs are not erased. Gate 4 stays NOT MET.
 
+#### Gate 4 follow-up — 2026-12-20 (Claude Nexus)
+
+Gate 4 stays NOT MET. Capability audit re-checked on `development` `04eaf74fb` with no model calls:
+- The manifest validator reports 0 errors for all 117 entries. 26 entries name a source module changed since the 2026-12-13 audit; the validator's caller check still holds for all of them, but their audited state was not re-derived.
+- An AST import scan found three architecture entries whose module nothing in `app/` imports: `digital_twin`, `multi_agent_swarms` and `agent_protocols`. They are now audited `dormant` (not retired; gate still BLOCKED). A new manifest test fails if a dormant entry gains an importer or an unimported one is reported as unverified, partial or functional. The admin registry route still reports them by registry status (code-health CH-79, owner decision).
+- Gate totals: 117 BLOCKED (102 unverified, 8 partial, 5 dormant, 2 gated; two entries moved to partial by `a2006f9d6`). What remains needs a paid judge, owner dispositions (retire, keep gated or wire), or independent acceptance; none of it is Nexus's to close.
+
 ## Certification
 - [ ] Gates 1–4 pass on one pinned commit and tree.
 - [ ] Independent reviewer sign-off.
