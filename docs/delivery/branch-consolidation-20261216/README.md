@@ -6726,3 +6726,29 @@ Migration and source were restored after each run; the tree is clean. Test-only 
   No assertion was weakened; the readback still requires `"rec"`.
 - **Local, DIAGNOSTIC, PG 16, no egress:** 6 passed.
 - **Knockout:** with the grant and the `pinned` assertion removed, `test_settled_restart_readback_status_and_operations` fails (`None == 'rec'`). Restored, 6 passed. This closes the low note in the consent-boundary entry above.
+
+#### Core: independent review of the NEXUS-DG-001 consent correction `8972a0278` (migration `20261220063000`) — REVIEWED, no defect, one low note (2026-12-20, Core)
+
+- **Diff against `20261212110000`.**
+  - Same signature (`uuid,uuid,uuid`), `STABLE SECURITY DEFINER`, `search_path=''`, service-role guard, single committed receipt and single handoff checks, and attestation join.
+  - The only change is two added joins:
+    - `nexus_step_consent_pins` on `h.step_row_id`;
+    - `nexus_exact_learning_consent` matching org, environment, consumer, policy version and segment. The grant must have been active when pinned and must be active and unrevoked at read time.
+  - `CREATE OR REPLACE` keeps the existing REVOKE/GRANT. The `regprocedure` guard fails before creating a function if the original is absent.
+  - Forward-only; no data writes.
+- **Cardinality:** `pin.step_row_id` and `grant_id` are primary keys, so the join yields at most one row. A regrant creates a new grant without re-pinning the step, so it correctly attributes nothing.
+- **Run on `f2f750a68`** (PG 16, no egress): 34 passed. The run covered `test_objective_actioned_observed_recommendation_pg` (including the four new consent cases), `test_nexus_signed_goal_decision_proof_pg` (the `revoked` arm now required, no xfail), `test_installed_sla_recommendation_pg` and `test_nexus_decision_genome_chain_pg`.
+- **Knockout:** with the migration dropped from the fixture schema, exactly the four consent cases (`no_pin`, `regrant`, `expired`, `wrong_scope`) fail and the other 13 pass. Restored afterwards; the tree is clean.
+- **Low note (behaviour, not a defect):** consent is checked at read time, so a grant that expires naturally between pinning and the outcome read leaves the receipt unattributed (policy-default read). This is conservative and fails closed. Consent lifetimes should cover the expected verification delay, or verified outcomes will be lost as learning input without an error. Consider a counter or audit for "observed but consent lapsed" so the loss is visible.
+- Applying the migration to production needs founder approval; nothing was applied.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `f2f750a68` / `bd4c1062c`; this entry is the next commit |
+| track / milestone | Core review / M1 Gate 4 NEXUS-DG-001, NEXUS-LEARN-001 |
+| requirement_ids | NEXUS-DG-001 consent boundary on receipt attribution |
+| changed_paths | this ledger |
+| passed / failed / not_run | 34 PG tests; knockout 4 expected failures / none / hosted runs (pending at handoff), managed migration (not applied) |
+| status_by_requirement | `8972a0278` REVIEWED (Core), no defect; NEXUS-DG-001 PARTIAL (real-Freshservice successor arm); M1 NOT CERTIFIED |
+| remaining_blockers | Nexus independent review of `8972a0278`; Nexus real-Freshservice arm; founder approval before any production migration |
+| next_action / owner | Nexus: review and the Freshservice arm. Integration: hosted readback. |
