@@ -615,6 +615,13 @@ def test_d_erased_organization_inputs_stop_influencing_plans_and_are_not_recreat
     vote, = world.receipt_votes(action)
     assert world.votes() == [vote]
     assert world.view(M + timedelta(hours=8))[2][PLAY]["decidedSamples"] == 1
+    # A stale retry must never repeat an organization-wide delete or advance its cutoff.
+    before_retry = world.delivered()
+    assert deliver_verified_play_learning(world.db, ORG, first["id"], delivered_at=M + timedelta(hours=9)) == "ineligible"
+    assert world.delivered() == before_retry
+    with pytest.raises(ValueError, match="play_learning_erasure_unverified"):
+        erase_play_learning_inputs(world.db, ORG, _reconcile_result_id=vote["metadata"]["verified_result_id"])
+    assert world.delivered() == before_retry and len(world.markers()) == 1
 
 
 def test_d_erasing_one_receipt_removes_only_that_receipt_and_keeps_it_removed(world):

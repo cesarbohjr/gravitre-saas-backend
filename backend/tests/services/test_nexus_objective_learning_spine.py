@@ -510,7 +510,22 @@ async def test_verified_cohort_read_is_scoped_complete_and_deduplicates_across_c
             return SimpleNamespace(data=remaining[:self.cap], count=len(remaining))
 
     ledger = spl.StrategyPerformanceLedger.__new__(spl.StrategyPerformanceLedger)
-    ledger._client = lambda: SimpleNamespace(table=lambda _: Query())
+    from app.services.verified_play_learning import ERASURE_EVENT, EVENT_TABLE
+
+    class Markers(Query):
+        def __init__(self):
+            super().__init__()
+            self.scope = {}
+
+        def eq(self, key, value):
+            self.scope[key] = value
+            return self
+
+        def execute(self):
+            assert self.scope == {"org_id": ORG, "outcome_event": ERASURE_EVENT}
+            return SimpleNamespace(data=[], count=0)
+
+    ledger._client = lambda: SimpleNamespace(table=lambda name: Markers() if name == EVENT_TABLE else Query())
 
     async def read():
         return await ledger.rank_strategies(ORG, ["play:a", "play:b"], segment_key="objective:won_revenue",

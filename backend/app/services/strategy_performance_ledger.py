@@ -306,18 +306,21 @@ class StrategyPerformanceLedger:
         since = (at - timedelta(days=since_days)).isoformat()
         until = at.isoformat()
 
-        def read():
+        def votes():
+            return (self._client().table(self.TABLE)
+                    .select("id,strategy_key,outcome_polarity,latency_ms,created_at,metadata", count="exact")
+                    .eq("org_id", org_id).eq("segment_key", segment_key)
+                    .eq("metadata->>learning_source", provenance)
+                    .eq("metadata->>measurement_environment", environment)
+                    .eq("metadata->>measurement_environment_id", environment_id)
+                    .gte("created_at", since).lte("created_at", until))
+
+        def complete(build):
             rows = []
             cursor = None
             total = None
             while True:
-                query = (self._client().table(self.TABLE)
-                         .select("id,strategy_key,outcome_polarity,latency_ms,metadata", count="exact")
-                         .eq("org_id", org_id).eq("segment_key", segment_key)
-                         .eq("metadata->>learning_source", provenance)
-                         .eq("metadata->>measurement_environment", environment)
-                         .eq("metadata->>measurement_environment_id", environment_id)
-                         .gte("created_at", since).lte("created_at", until).order("id"))
+                query = build().order("id")
                 if cursor is not None:
                     query = query.gt("id", cursor)
                 response = query.limit(VERIFIED_COHORT_PAGE_SIZE).execute()
@@ -343,6 +346,24 @@ class StrategyPerformanceLedger:
                 if not ids:
                     return None
                 cursor = ids[-1]
+
+        def read():
+            rows = complete(votes)
+            if not rows or provenance != VERIFIED_PLAY_RESULT_SOURCE:
+                return rows
+            # Check the durable erasures *after* the vote snapshot. An already
+            # admitted worker may have committed its vote after the deletes.
+            from app.services.verified_play_learning import (
+                ERASURE_EVENT, EVENT_TABLE, filter_erased_votes,
+            )
+
+            def markers():
+                return (self._client().table(EVENT_TABLE)
+                        .select("id,org_id,outcome_event,metadata", count="exact")
+                        .eq("org_id", org_id).eq("outcome_event", ERASURE_EVENT))
+
+            erased = complete(markers)
+            return None if erased is None else filter_erased_votes(org_id, rows, erased)
 
         try:
             rows = await run_io(read)

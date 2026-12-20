@@ -210,3 +210,34 @@ def test_erasure_overtakes_delivery_before_strategy_commit(erasing, scope, inter
     if scope == "receipt":
         assert w.measure(w.act(len(actions)), in_sla=True).verified >= 1
         assert w.plan(rivals=(RIVAL_BEFORE,))[:2] == (neutral[::-1], True)
+
+
+@requires_pg
+def test_unproven_marker_set_abstains_without_removing_votes(erasing):
+    w = erasing
+    for i in range(MIN_SAMPLES_FOR_UCB):
+        assert w.measure(w.act(i), in_sla=True).verified >= 1
+    neutral = sorted([PLAY, RIVAL_BEFORE])
+    assert w.plan(rivals=(RIVAL_BEFORE,))[:2] == (neutral[::-1], True)
+    before = _delivered(w, ORG)
+
+    class MarkerRead(_ErasingQuery):
+        def execute(self):
+            result = super().execute()
+            if self.table == EVENT_TABLE and ("outcome_event", "=", ERASURE_EVENT) in self.filters:
+                if mode == "unreadable":
+                    raise RuntimeError("marker read unavailable")
+                if mode == "truncated":
+                    result.count = 1
+                else:
+                    result.count = 1
+                    result.data = [{"id": "bad", "org_id": ORG, "outcome_event": ERASURE_EVENT,
+                                    "metadata": {"erasure_scope": "org", "erased_through": "unknown"}}]
+            return result
+
+    w.client.table = lambda name: MarkerRead(w.db, name)
+    for mode in ("unreadable", "truncated", "malformed"):
+        assert w.plan(rivals=(RIVAL_BEFORE,)) == (neutral, False, {}), mode
+        assert _delivered(w, ORG) == before
+    w.client.table = lambda name: _ErasingQuery(w.db, name)
+    assert w.plan(rivals=(RIVAL_BEFORE,))[:2] == (neutral[::-1], True)

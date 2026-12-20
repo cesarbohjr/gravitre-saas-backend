@@ -69,7 +69,7 @@ def _instant(value: Any) -> datetime | None:
 
 
 def _erased(client: Any, org_id: str, receipt_id: Any, measured: Any) -> bool:
-    """Whether this decision's learning input was erased. Unknown is erased; a failed read propagates.
+    """Whether this decision's learning input was erased. Incomplete evidence cannot authorize delivery or deletion.
 
     An organization marker covers every decision measured up to its instant; a receipt marker
     covers that receipt for good.
@@ -94,25 +94,65 @@ def _erased(client: Any, org_id: str, receipt_id: Any, measured: Any) -> bool:
     at = _instant(measured)
     # One marker per organization-wide request; a page that may be truncated proves nothing.
     if at is None or len(rows) >= _ERASURE_MARKER_CAP:
-        return True
+        raise ValueError("play_learning_erasure_unverified")
     for row in rows:
         through = _instant(row["metadata"].get("erased_through")) if valid(row, "org") else None
-        if through is None or at <= through:
+        if through is None:
+            raise ValueError("play_learning_erasure_unverified")
+        if at <= through:
             return True
     return False
 
 
+def filter_erased_votes(org_id: str, votes: list[dict[str, Any]],
+                        markers: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """Apply receipt revocations and the latest organization cutoff to one complete cohort."""
+    if not markers:
+        return votes
+    receipts = set()
+    cutoff = None
+    for row in markers:
+        meta = row.get("metadata")
+        if (str(row.get("org_id")) != org_id or row.get("outcome_event") != ERASURE_EVENT
+                or not isinstance(meta, dict)):
+            return None
+        if meta.get("erasure_scope") == "receipt":
+            receipt = meta.get("governed_receipt_id")
+            if not isinstance(receipt, str) or not receipt or receipt.strip() != receipt:
+                return None
+            receipts.add(receipt)
+        elif meta.get("erasure_scope") == "org":
+            through = _instant(meta.get("erased_through"))
+            if through is None:
+                return None
+            cutoff = max(cutoff, through) if cutoff else through
+        else:
+            return None
+    kept = []
+    for vote in votes:
+        meta = vote.get("metadata")
+        if not isinstance(meta, dict) or meta.get("governed_receipt_id") in receipts:
+            continue
+        # Strategy created_at is the original measurement, never the delivery time.
+        if cutoff is not None:
+            measured = _instant(vote.get("created_at"))
+            if measured is None or measured <= cutoff:
+                continue
+        kept.append(vote)
+    return kept
+
+
 def erase_play_learning_inputs(client: Any, org_id: str, *, receipt_id: str | None = None,
                                now: datetime | None = None, actor_id: str | None = None,
-                               reason: str | None = None) -> dict[str, Any]:
+                               reason: str | None = None,
+                               _reconcile_result_id: str | None = None) -> dict[str, Any]:
     """Remove an organization's delivered Play-learning inputs, or one receipt's, and keep them removed.
 
     Deletes only what ``deliver_verified_play_learning`` wrote (rows carrying this module's
     ``learning_source``) from the three learning channels, always scoped by ``org_id``. Receipts,
-    runs, ACTIONED rows and verified decisions are not touched. The marker is written first, so
-    neither a concurrent delivery nor ``recover_play_learning`` re-creates a removed vote; the
-    marker row is also the durable record of the request. Idempotent: a repeat removes nothing.
-    Not wired to any route or schedule.
+    runs, ACTIONED rows and verified decisions are not touched. The durable marker precedes
+    cleanup. Ranking excludes late commits even if a worker stops before its final check.
+    Recovery may sweep a single covered result without creating another marker.
     """
     if not isinstance(org_id, str) or not org_id or org_id != org_id.strip():
         raise ValueError("org_id is required")
@@ -121,6 +161,41 @@ def erase_play_learning_inputs(client: Any, org_id: str, *, receipt_id: str | No
     at = _instant(now if now is not None else datetime.now(timezone.utc))
     if at is None:
         raise ValueError("now must be timezone-aware")
+
+    def scoped(query: Any) -> Any:
+        return query.eq("org_id", org_id).eq("metadata->>learning_source", SOURCE)
+
+    def remove(selectors: list[tuple[str, str]]) -> dict[str, int]:
+        removed = {}
+        for table in (STRATEGY_TABLE, SIGNAL_TABLE, EVENT_TABLE):
+            count = 0
+            for column, value in selectors or [("", "")]:
+                delete = scoped(client.table(table).delete())
+                remaining = scoped(client.table(table).select("id"))
+                if column:
+                    delete, remaining = delete.eq(column, value), remaining.eq(column, value)
+                count += len(delete.execute().data or [])
+                if remaining.limit(1).execute().data:
+                    raise ValueError("play_learning_erasure_unverified")
+            removed[table] = count
+        return removed
+
+    if _reconcile_result_id is not None:
+        # A late writer can only sweep its own stored decision, never extend
+        # the cutoff or reapply an old org erasure to newly eligible votes.
+        if receipt_id is not None or not isinstance(_reconcile_result_id, str) or not _reconcile_result_id.strip():
+            raise ValueError("play_learning_erasure_unverified")
+        decision = _event(client, org_id, _reconcile_result_id)
+        if not decision:
+            raise ValueError("play_learning_erasure_unverified")
+        receipt = safe_normalize_stored_dict(decision, key="metadata").get("governed_receipt")
+        if not _erased(client, org_id, receipt.get("receiptId") if isinstance(receipt, dict) else None,
+                       decision.get("measured_at") or decision.get("created_at")):
+            raise ValueError("play_learning_erasure_unverified")
+        removed = remove([("metadata->>verified_result_id", _reconcile_result_id)])
+        return {"org_id": org_id, "scope": "result", "removed": removed,
+                "removed_total": sum(removed.values()), "marker_created": False}
+
     scope = "receipt" if receipt_id else "org"
     stamp = at.isoformat()
     # One marker per receipt; one per organization and instant (a later request extends the cutoff).
@@ -144,9 +219,6 @@ def erase_play_learning_inputs(client: Any, org_id: str, *, receipt_id: str | No
         if not acknowledged:
             raise ValueError("play_learning_erasure_marker_unacknowledged")
 
-    def scoped(query: Any) -> Any:
-        return query.eq("org_id", org_id).eq("metadata->>learning_source", SOURCE)
-
     selectors: list[tuple[str, str]] = []
     if receipt_id:
         selectors.append(("metadata->>governed_receipt_id", receipt_id))
@@ -158,18 +230,7 @@ def erase_play_learning_inputs(client: Any, org_id: str, *, receipt_id: str | No
             raise ValueError("play_learning_erasure_unverified")
         selectors.extend(("metadata->>verified_result_id", str(row["id"])) for row in decisions)
 
-    removed = {}
-    for table in (STRATEGY_TABLE, SIGNAL_TABLE, EVENT_TABLE):
-        count = 0
-        for column, value in selectors or [("", "")]:
-            delete = scoped(client.table(table).delete())
-            remaining = scoped(client.table(table).select("id"))
-            if column:
-                delete, remaining = delete.eq(column, value), remaining.eq(column, value)
-            count += len(delete.execute().data or [])
-            if remaining.limit(1).execute().data:
-                raise ValueError("play_learning_erasure_unverified")
-        removed[table] = count
+    removed = remove(selectors)
     return {"org_id": org_id, "scope": scope, **({"receipt_id": receipt_id} if receipt_id else {}),
             "removed": removed, "removed_total": sum(removed.values()), "marker_created": created}
 
@@ -325,9 +386,16 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str, *,
     if available is None:
         raise ValueError("delivered_at must be timezone-aware")
     stored_receipt = meta.get("governed_receipt")
-    if _erased(client, org_id, stored_receipt.get("receiptId") if isinstance(stored_receipt, dict) else None,
-               verified.get("measured_at") or verified.get("created_at")):
-        return "ineligible"  # erased input: reconciliation must not re-create it
+
+    def erased() -> bool:
+        if not _erased(client, org_id, stored_receipt.get("receiptId") if isinstance(stored_receipt, dict) else None,
+                       verified.get("measured_at") or verified.get("created_at")):
+            return False
+        erase_play_learning_inputs(client, org_id, _reconcile_result_id=result_id)
+        return True
+
+    if erased():
+        return "ineligible"
     owner_id = str(meta.get("verified_from_actioned_outcome_id") or "")
     if not owner_id:
         return "ineligible"
@@ -405,6 +473,13 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str, *,
     def key(channel: str) -> str:
         return str(uuid5(NAMESPACE_URL, f"gravitre:verified-play-learning:v1:{org_id}:{result_id}:{channel}"))
 
+    def finish(acknowledged: bool) -> str:
+        # The initial marker read and writes are separate transactions.
+        # Recheck on return. After a hard stop, replay runs the same sweep.
+        if erased():
+            return "ineligible"
+        return "complete" if acknowledged else "pending"
+
     row = {"id": key("event"), "org_id": org_id, "outcome_event": event,
            "entity_type": verified.get("entity_type"), "entity_id": verified.get("entity_id"),
            "workflow_id": verified.get("workflow_id"), "workflow_run_id": verified.get("workflow_run_id"),
@@ -413,9 +488,9 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str, *,
            "measurement_status": "recorded", "department": segment,
            "metadata": metadata, "created_at": timestamp}
     if not _deliver(client, EVENT_TABLE, row, ("outcome_event", "workflow_run_id", "department", "metadata")):
-        return "pending"
+        return finish(False)
     if not strategy or not mapped:
-        return "complete"  # informational event only, never a learned preference
+        return finish(True)  # informational event only, never a learned preference
     signal_type, polarity = mapped
     signal_meta = {"outcome_event": event, **metadata}
     signal = {"id": key("signal"), "org_id": org_id, "signal_type": signal_type,
@@ -423,7 +498,7 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str, *,
               "department": segment, "strategy_key": strategy, "entity_type": verified.get("entity_type"),
               "entity_id": str(verified.get("entity_id") or ""), "metadata": signal_meta, "created_at": timestamp}
     if not _deliver(client, SIGNAL_TABLE, signal, ("signal_type", "polarity", "department", "strategy_key", "metadata")):
-        return "pending"
+        return finish(False)
     from app.services.strategy_performance_ledger import get_strategy_performance_ledger, _PLAY_LEARNING_POLICY
     # Keep the established replay-safe row ID. The shadow qualification marker
     # is derived from the same scope gate, never from a caller payload.
@@ -436,6 +511,6 @@ def deliver_verified_play_learning(client: Any, org_id: str, result_id: str, *,
                    "strategy_family": "route", "segment_key": segment,
                    "outcome_polarity": "win" if polarity == "positive" else "loss",
                    "metadata": {**signal_meta, DELIVERED_AT: available.isoformat()}, "created_at": timestamp}
-    return ("complete" if _deliver(client, STRATEGY_TABLE, performance,
-                                   ("strategy_key", "segment_key", "outcome_polarity", "metadata")) else "pending")
+    return finish(_deliver(client, STRATEGY_TABLE, performance,
+                           ("strategy_key", "segment_key", "outcome_polarity", "metadata")))
 
