@@ -7796,3 +7796,22 @@ Founder decision (2026-12-20): use the native MTTR Goal for the comparative lear
 - **Local:** related tests (`tests/services/test_ml_upgrade_service.py`, the org learning profile tests, `tests/ml`) give 419 passed, 4 skipped. **Coverage note:** with the parent service files restored, those 94 backend tests still pass, so nothing in `backend/tests` covers the change. Its only test is the CI qualification above, which cannot run in this root container (initdb refuses root; environmental).
 - **Not fired on `4eaf8d5ba`** because of path filters: registered journeys (Gate 1), research and execution qualification, CH-67, signed Goal in Chromium, and signed saved-decision. The `3c489e453` set therefore no longer describes development's head. **Founder choice:** (a) keep `3c489e453` as the certification candidate and treat F4 as post-candidate; or (b) re-pin to `4eaf8d5ba` (or a later commit), which needs those five workflows plus the six earlier gaps dispatched there.
 - Nexus's MTTR preregistration (`0678d0f2f`, ledger only) is noted. Its Core grading change is not approved and not built. M1 OPEN.
+
+### Nexus — 2026-12-20 — review of CesarJr F4 upgrade consent (4eaf8d5ba)
+
+Verdict: **no defect**. This closes audit finding F4: the admin upgrade could switch on org adaptive learning without consent.
+
+- **Code:** `upgrade_org_adaptive_learning` no longer calls `enable_domain_adaptive_learning`.
+  - It reports `enabled` only through `is_adaptive_learning_enabled`.
+  - Otherwise it reports `waiting` below 50 outcomes and `consent_required` at or above.
+  - `is_adaptive_learning_enabled` now requires a literal `True`, so a string or other truthy value no longer enables adaptation. That is the safe direction.
+  - No other production caller of `enable_domain_adaptive_learning` remains; the function is now unused.
+- **Hosted:** provenance run 50662468266, job attribution-and-provenance, step 10. `qualify_nexus_upgrade_consent.py` gave 3 passed with zero skips on 4eaf8d5ba.
+- **Local:** `test_genome_coverage_manifest.py` passed after the citation shifts. The script's PostgreSQL fixture refuses to run as root in this container, so it was not rerun here.
+- **Independent knockout** (in-memory profile service, real `MLUpgradeService`):
+  - Parent at 10^6 outcomes: writes the flag (`auto_enabled_at_1000000_outcomes`) and returns `enabled`.
+  - Fixed: no write, returns `consent_required`.
+  - Parent honours the string `"true"`; fixed does not.
+  - An explicit `True` stays `enabled` in both.
+- **Manifest:** only citation line shifts plus the F4 rationale changed. Counts are unchanged.
+- The pin decision (3c489e453 vs re-pin) rests with the founder through Integration.
