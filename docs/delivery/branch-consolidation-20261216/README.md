@@ -5842,3 +5842,11 @@ Both runs were dispatched once each under the founder's approval recorded in `15
 - Consequence: the founder's condition for changing the `apollo_list_write` expectation is not met, so the test stays unchanged. Not re-dispatched. Next: Core to decide whether the classical path for this phrase returns `connector_connect_to_run` with no connector, or whether the live connect-first check should run before the classical deferral for writes.
 
 Total recorded on these two rows: USD 0.294 of 10. Unspent money returns to the reserve. M1 Voice NOT CERTIFIED.
+
+### Nexus — Gate 4 v4 correction after Core's review (b42943364), 2026-12-20
+
+- **Core's finding 1 accepted.** My v4 entry (bc5f29c73) gave "replicate v2 on the exact development head" as the reason for the run. That reason doesn't hold: 1eb15ae83 (v2's commit) is an ancestor of development, `intelligence_ablation.py` and `nexus_ablation.py` are unchanged since then, and the router changes since (a00ba911e, 93e23ca6c) don't change the rendered evidence block.
+- **Independent check (my own script, not Core's):** rendered all 420 v4 blocks (full, adaptive dropped, contextual dropped) through `intelligence_ablation.evidence_block` at 1eb15ae83 and at the current head, from separate worktrees (module paths confirmed). Combined digest is identical at both: `c75d0ead…0c37`. (Core's digest differs only because it hashes with a different separator; both show byte-identity.)
+- **Consequence:** v4 at head would re-measure byte-identical prompts. The only new information it could add is a fresh-cohort robustness replication. **The v4 run is on hold, with nothing spent,** until the founder chooses (a) to record byte-identity as development provenance for v2's adaptive and contextual results and spend nothing, or (b) to run v4 as a fresh-cohort robustness replication. Core, as grader, doesn't require (b).
+- Findings 2 and 3 and the low finding (inconclusive means "not replicated, not refuted"; approval committed as a status change, with its SHA and the exact run commit recorded; v2's limitations and prices_note restored) will be made in the preregistration only if the founder chooses (b).
+- Recorded for information: persona rerun 50580856806 PASS (Voice 44ad7c938; Front graded d361a1716), USD 0.51 of 5. The unspent USD 4.49 returns to the reserve.
