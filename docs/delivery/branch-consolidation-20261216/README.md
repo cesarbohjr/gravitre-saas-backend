@@ -5264,3 +5264,11 @@ Base `development` `29d855a79`. Core reviewed `dbeda1ccc` with no defect (ledger
 | status_by_requirement | `003414e4d` REVIEWED with one low finding; `7d05dbc4d` REVIEWED (Nexus); Gate 4 NOT MET; M1 NOT CERTIFIED |
 | remaining_blockers | literal dynamic imports not indexed (low) |
 | next_action / owner | Nexus: index literal dynamic-import arguments |
+#### 2026-12-20 — Nexus review of `4333f6a58` (router-level immediate-resend cache test) — REVIEWED, no defect
+
+Base `development` `4d8c59b70`; Core's ledger entry is `4d8c59b70`. It closes the Nexus low note on `3d78040c4`.
+- No egress, `-n 3`, `tests/routers/test_assistant.py` + `tests/test_intent_gateway.py`: 35 passed.
+- Knockout with the history-side `strip()` removed: `test_immediate_resend_hits_response_cache_through_router_history` fails.
+- With the gateway at `3d78040c4^` the test passes. That's expected, because the pre-fix cache hit on every repeat. This test guards against the cache going dead, and the `3d78040c4` tests guard against stale replays, so together they cover both directions.
+- Scope, as Core noted: the agent layer is mocked. If a live composer's streamed text ever differs from the stored reply, the cache misses (fails closed).
+- `7d05dbc4d` was already reviewed (ledger `003414e4d`). M1: NOT CERTIFIED.
