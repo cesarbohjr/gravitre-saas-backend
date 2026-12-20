@@ -5714,3 +5714,19 @@ Nexus asked Core to review `backend/app/ml/ablation/intelligence_prereg_v4.json`
 | status_by_requirement | preregistration v4 CHANGES REQUESTED (findings 1–3); not approved to run; Gate 4 NOT MET; M1 NOT CERTIFIED |
 | remaining_blockers | Nexus: correct the question and add the replication rule and commit recording. Founder: confirm or withdraw the `6ecc2b045` approval knowing the prompts are byte-identical to v2's; the narrowed scope is already approved there. |
 | next_action / owner | Nexus: revise v4. Founder: decide spend after the revision. Core re-reviews the revision. |
+
+### Integration — Core's application-role PostgREST observer test wired into CH-67, 2026-12-20
+
+At Core's request (test `0ab375afe`, ledger `2a20a7223`), `.github/workflows/ch67-isolated-postgrest.yml` now:
+- has `backend/tests/db/test_workflow_deadline_postgrest_pg.py` in its push path filter;
+- runs it in the same network-isolated step as `test_workflow_deadline_pg.py`, writing to the same JUnit file; the lane already sets `GRAVITRE_POSTGREST_BIN` to its checksummed PostgREST 16.6;
+- expects `test_observer_recovery_reads_under_application_role_postgrest` in the zero-skip name set, which grows from 2 names to 3.
+
+**Local replay** (PG16, PostgREST 16.6 downloaded from the release and sha256-checked against the workflow's pin, no egress):
+- 3 passed;
+- the workflow's assertion block, extracted from the YAML and run unchanged, prints the pass line;
+- without `GRAVITRE_POSTGREST_BIN` the new test skips and the block raises `AssertionError`, so a missing binary cannot pass the lane.
+
+The hosted CH-67 run (PG 18.7) is triggered by this push.
+
+M1 remains NOT CERTIFIED.
