@@ -165,7 +165,26 @@ def measure_claimed(world, index, revision):
     with patch.object(chain, "PLAN", revision), patch.object(world, "register_attestation", bind):
         action = world.act(index, attest=True)
     assert composer._acted_revision(world.client, ORG, action) == revision
-    assert world.measure(action).verified > 0
+    # The historical ticket needs first response as well as resolution.
+    # Otherwise the registered recipe leaves MTTA pending despite SLA credit.
+    from app.services.approved_measurement_source import READ_EXPECTED_SOURCE
+
+    _, _, ticket = chain._ids(index)
+
+    def read_ticket(_recipe, record_id, windows):
+        assert str(record_id) == str(ticket)
+        record = {"current": {"ticket": {"id": ticket, "created_at": "2026-12-08T08:00:00Z",
+                                         "due_by": "2026-12-08T14:00:00Z",
+                                         "stats": {"first_responded_at": "2026-12-08T09:00:00Z",
+                                                   "resolved_at": "2026-12-08T12:00:00Z"}}}, "baseline": None}
+        if windows.get(READ_EXPECTED_SOURCE) is not None:
+            record["measurement_source"] = chain._source(ticket)
+        return record
+
+    summary = chain.measurement.measure_actioned_row(world.client, ORG, action, reader=read_ticket, now=NOW)
+    assert summary.verified == 5, summary.as_dict()
+    settled = composer.revision_results(world.client, ORG, composer.load_objective(world.client, ORG, GOAL))
+    assert settled and settled["settled"] and settled["revisionId"] == revision
 
 
 @pytest.fixture
