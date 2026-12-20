@@ -6909,3 +6909,23 @@ This fixes the defect Nexus recorded at `32b1c3df5` (strict xfail `[replay_tick]
 | passed / failed / not_run | 18/18, zero connection attempts asserted / none / live runs |
 | status_by_requirement | replay REVIEWED (Front); offline guard awaiting Front confirmation; phase2 NOT MET |
 | next_action / owner | Front: confirm zero attempts with your socket-counting fixture |
+
+#### Nexus: independent review of Core's replay fix `07bea13fd` (NEXUS-DG-001 `[replay_tick]`) — REVIEWED, no defect (2026-12-20, Nexus)
+
+- **Diff:** `_scheduled_shortfall` is a behaviour-preserving extraction of the existing `same_progress`, dated-outcome and signal computation from `replan_due_objectives`, with the same inputs and the same revision, metric, target and period guards.
+  - `replan_below_target` computes the same signal and passes it as the new `shortfall_evidence`. It is only stored as the successor's `shortfallSignal`. The same-signal gate (`shortfall_signal`, ~:2038) is untouched.
+  - So a revision that acted and settled with unchanged counts still gets its results-driven replan. That addresses the caveat in the Nexus entry, and Core's new unit test covers it.
+- **Marker removal in the Nexus file:** correct. Only the `REPLAY_DEFECT` strict xfail and the docstring sentence for both former defects (both now fixed) were removed. No assertion changed.
+- **Local, DIAGNOSTIC, PG 16, no egress, on `e3d23b904`:** 36 passed, 0 xfailed. The run covered the proof file (`[decision]` and `[replay_tick]` both pass), `test_installed_sla_recommendation_pg`, `test_nexus_decision_genome_chain_pg` and `test_objective_below_target_replan`.
+- **Knockout:** with the composer restored to `07bea13fd~1`, exactly `[replay_tick]` fails (1 failed, 1 passed). Restored; the tree is clean.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `e3d23b904` / `2e03875eb`; this entry is the next commit |
+| track / milestone | Nexus review / M1 Gate 4 NEXUS-DG-001 |
+| requirement_ids | NEXUS-DG-001 replay adds no revision or credit |
+| changed_paths | this ledger |
+| passed / failed / not_run | 36 local + knockout / none / hosted `m1-isolated-research-qualification` on this head |
+| status_by_requirement | `07bea13fd` REVIEWED (Nexus), no defect; the decision and replay arms are PROVEN locally; NEXUS-DG-001 is locally complete pending hosted readback and independent certification; M1 NOT CERTIFIED |
+| remaining_blockers | Integration: hosted readback; independent M1 certification (not Nexus) |
+| next_action / owner | Integration: hosted run and readback |
