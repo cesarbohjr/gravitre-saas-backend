@@ -123,8 +123,8 @@ def transport(patch, db, *, deal_clock=None):
     return reads
 
 
-def install(db, client, http, headers, key, goal):
-    recipe = next(p for p in fx.get_pack(PLAYS[key]).raw_config["plays"] if p["key"] == key)
+def install(db, client, http, headers, key, goal, *, pack=None):
+    recipe = next(p for p in fx.get_pack(pack or PLAYS[key]).raw_config["plays"] if p["key"] == key)
     asset = str(uuid4())
     db.execute("""INSERT INTO marketplace_assets
         (id,org_id,slug,title,asset_type,status,visibility,config,required_connectors)
@@ -142,7 +142,7 @@ def install(db, client, http, headers, key, goal):
 
 
 @contextmanager
-def signed_goal(monkeypatch, *, deal_clock=None):
+def signed_goal(monkeypatch, *, deal_clock=None, discovery=False):
     migrations = ("20261116160849_atomic_workflow_run_parameters.sql",
                   "20261116161807_atomic_outcome_and_monotonic_receipts.sql",
                   "20261206202000_bind_workflow_run_environment_at_insert.sql",
@@ -164,6 +164,16 @@ def signed_goal(monkeypatch, *, deal_clock=None):
             db.execute("INSERT INTO connectors(id,org_id,environment,vendor,type,status,config) "
                        "VALUES (%s,%s,%s,'hubspot','hubspot','active',%s)",
                        (connector, org, ENV, Jsonb({"hub_id": account, "auth_provider": "oauth"})))
+        if discovery:
+            # Synthetic stored-auth response for the discovery read only.
+            db.execute("INSERT INTO connectors(id,org_id,environment,vendor,type,status,config) "
+                       "VALUES (%s,%s,%s,'apollo','apollo','active','{}')", (fx.SECOND, ORG, ENV))
+
+            def local_auth(_client, org_id, connector_id, _settings, *, environment_name=None):
+                assert (org_id, str(connector_id), environment_name) == (ORG, fx.SECOND, ENV)
+                return "connected"
+
+            monkeypatch.setattr("app.services.apollo_tools.apollo_connection_auth_status", local_auth)
         db.execute("SET request.jwt.claim.role='service_role'")
         settings = fx.Settings(app_env="test", supabase_url="http://127.0.0.1:1", supabase_anon_key="fixture",
                                supabase_service_role_key="fixture", supabase_jwt_secret="disposable-local-signing-fixture-only",
@@ -365,3 +375,38 @@ def test_comparison_entry_and_stop_rule(monkeypatch, record_property):
             evidence["status"] = "INCONCLUSIVE" if evidence["stop"] else "READY_FOR_HISTORY"
             evidence.update(approvals=0, writes=0, receipts=0, outcomes=0, votes=0)
             record_property("crm_entry", json.dumps(evidence, sort_keys=True))
+
+
+@pytest.mark.parametrize("key,capability,action", [
+    ("deal-risk-review", "crm.task.create", "hubspot.notes.create"),
+    ("multi-thread-buying-committee", "crm.contact.create", "hubspot.contacts.create"),
+], ids=["task", "contact"])
+def test_signed_unmeasurable_write(monkeypatch, key, capability, action):
+    """A KPI tag cannot authorize measured Goal execution for another object."""
+    with signed_goal(monkeypatch, discovery=capability == "crm.contact.create") as case:
+        db, client, _, http, member, _, _, route, goal, plan = case
+        install(db, client, http, member, key, goal, pack="sales-pipeline")
+        url = f"{route}/{goal}"
+        view = http.get(url + "/progress", headers=member)
+        assert view.status_code == 200, view.status_code
+        displayed, = [s for s in view.json()["plan"] if s["playKey"] == key]
+        with psycopg.connect(db.info.dsn, autocommit=True) as fresh:
+            (steps,), = fresh.execute("SELECT proposed_steps FROM goal_plans WHERE org_id=%s AND goal_id=%s",
+                                      (ORG, goal)).fetchall()
+            stored, = [s for s in steps if s["playKey"] == key]
+            assert stored["capabilityActions"][capability] == action
+            assert [s["playKey"] for s in steps] == [s["playKey"] for s in view.json()["plan"]]
+            if key == "deal-risk-review":
+                assert steps[0]["playKey"] == key
+            result = http.post(url + "/execute", headers=member, json={"revisionId": plan["id"]})
+            assert result.status_code == 200, result.status_code
+            request, = [s for s in result.json()["steps"] if s["playKey"] == key]
+            counts = fresh.execute("""SELECT (SELECT count(*) FROM play_runs), (SELECT count(*) FROM workflow_runs),
+                (SELECT count(*) FROM run_approvals), (SELECT count(*) FROM write_invoke_idempotency),
+                (SELECT count(*) FROM intelligence_outcome_events), (SELECT writes FROM fixture_deal)""").fetchone()
+            observed = (stored["status"], displayed["movesPrimary"], request["state"], counts)
+            assert not result.json()["started"] and counts == (0, 0, 0, 0, 0, 0), observed
+            assert request["state"] == "not_started", observed
+            assert displayed.get("measurementEligibility") == stored.get("measurementEligibility") == "advisory", observed
+            assert not displayed["movesPrimary"] and not stored["movesPrimary"]
+            assert not any(r["recipe"] == "crm-deal-progress" for r in stored["measurement"])
