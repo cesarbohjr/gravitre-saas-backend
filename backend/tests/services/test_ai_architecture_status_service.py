@@ -119,3 +119,26 @@ async def test_learning_status_filters_intel_runs_by_started_at(monkeypatch):
     assert gte_calls[0][1][0] == "started_at"
     assert result["intelligence_runs_7d"] == 2
     assert result["learning_velocity"] == "improving"
+
+
+@pytest.mark.asyncio
+async def test_registry_runtime_status_reports_audited_dormancy() -> None:
+    """CH-79: an entry nothing in app/ imports is not reported live or partial."""
+    from app.ml.genome_coverage import load_manifest
+
+    audited = {
+        e["id"]: e["audited_state"]
+        for e in load_manifest()["capabilities"]
+        if e["registry"] == "architecture_registry"
+    }
+    result = await AIArchitectureStatusService(SimpleNamespace()).get_registry_with_runtime("org-1")
+    registry = result["registry"]
+    for key in ("digital_twin", "multi_agent_swarms", "agent_protocols", "business_digital_twin", "rads"):
+        assert audited[key] == "dormant"
+        assert registry[key]["runtime_status"] == "dormant"
+        assert registry[key]["declared_status"] in {"live", "partial"}
+    for key, row in registry.items():
+        if audited[key] not in {"dormant", "retired"}:
+            assert row["runtime_status"] == row["declared_status"]
+    assert sum(result["runtime_counts"].values()) == len(registry)
+    assert result["runtime_counts"].get("dormant") == 5

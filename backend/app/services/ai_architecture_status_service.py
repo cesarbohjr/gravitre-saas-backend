@@ -184,16 +184,34 @@ class AIArchitectureStatusService:
         }
 
     async def get_registry_with_runtime(self, org_id: str) -> dict[str, Any]:
+        # CH-79: the registry status is a declaration. Where the coverage
+        # manifest audits an entry as dormant (nothing in app/ imports it) or
+        # retired, that audited state is the runtime status.
+        from app.ml.genome_coverage import load_manifest
+
+        audited = {
+            e["id"]: e["audited_state"]
+            for e in load_manifest()["capabilities"]
+            if e["registry"] == "architecture_registry"
+        }
         runtime: dict[str, dict[str, Any]] = {}
+        runtime_counts: dict[str, int] = {}
         for key, meta in AI_ARCHITECTURE_REGISTRY.items():
+            declared = meta.get("status")
+            state = audited.get(key)
+            status = state if state in {"dormant", "retired"} else declared
             runtime[key] = {
                 **meta,
                 "org_id": org_id,
-                "runtime_status": meta.get("status"),
+                "declared_status": declared,
+                "audited_state": state,
+                "runtime_status": status,
             }
+            runtime_counts[str(status)] = runtime_counts.get(str(status), 0) + 1
         return {
             "registry": runtime,
             "counts": count_by_status(),
+            "runtime_counts": runtime_counts,
         }
 
 
