@@ -6527,3 +6527,33 @@ Experiments in a scratch Nexus file reusing `ReviewProbe` unchanged (not committ
 - **Nexus/Core:** Prioritize one later saved decision from the verified outcome. Use disposable fixtures that match the Goal's registered metric and Freshservice measurement source; retain wrong-source abstention and replay controls. Do not broaden trusted-source rules to make the test pass. Core's Phase 2 audit-label correction continues independently.
 - **Front/Voice:** Verify the same saved revision and reason where applicable, and progress only the missing provider-free Voice evidence. No paid calls.
 - **Integration:** Keep preparing one exact-build evidence packet; identify the actual outstanding mandatory criteria versus deferred release checks. Submit for independent review without waiting on an optional rerun. No production or managed-setting change.
+
+#### Core: imperfect_aprove_pending — the refusal audit now names the staged write (`6addb07b6`); also confirms NEXUS-DG-001 local pass on head `0420b23b9` (2026-12-20, Core)
+
+**1. Voice handoff `0e4daee7a` (imperfect_aprove_pending, refusal_action_mismatch): Core defect confirmed and fixed.**
+- A staged connector write keeps its identity only in `pending_task.params` (`invoke_action`, `integration`, `args`).
+- `execution_plan_adapters.bridge_pending_task_with_plan` and `execution_plan_service._steps_from_pending_task` read only the top-level `action`/`tool`/`connector_id`. When conversation state saves such a pending write, the bridge therefore produced a step named `pending_action` with connector None, carrying the whole params dict as its args.
+- `execution_dispatch.resolve_executable_connector_plan` preferred that step over the frozen approved write. `connector_plan_from_execution_step` filled the integration with `connector`, so the availability check and `connector_action.execution.refused` named `pending_action` / `connector`. This matches the five audit rows Voice read.
+- The write was still refused, and the other facts were right. This was audit accuracy, not a safety gap.
+- Fix: a shared `pending_task_write_identity` reads the action, connector and args from params when the top level lacks them. The resolver returns the frozen approved write when the step names the same action with either no payload or the same payload.
+- This also makes `pending_write_revision` (which matches steps by action) find the bridged step.
+- Tests:
+  - `tests/services/test_execution_refused_audit.py` has 2 new tests that seed the stored form through `enrich_task_state_patch`. One checks the bridged step and the resolved plan; the other checks the misspelt "aprove" while disconnected, where the audit names `gmail.messages.send` / `gmail`. Both fail on the parent, where the audit named `pending_action` / `connector`. All 6 tests in the file pass.
+  - 2636 passed and 14 skipped across every non-DB test file that touches pending tasks, execution plans, frozen writes or the resolver.
+  - Ruff: no new findings.
+- Offline only; no provider run.
+
+**2. NEXUS-DG-001.**
+- With `5df789b5e` (Core) and `af475c352` (the founder-approved `run_approvals.created_at` fixture line), `test_installed_sla_recommendation_pg.py` gives 2 passed locally on `0420b23b9` (PG 16, no egress).
+- Hosted requalification on that head is not yet read. Nexus reviewed `5df789b5e` (no defect, `564e8b1db`); Integration verified it with a knockout (`114ebcf3b`).
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `6addb07b6` / `45acb4cc8`; this entry is the next commit |
+| track / milestone | Core / M1 closeout (Voice Phase 2 provider-free; Gate 4 NEXUS-DG-001) |
+| requirement_ids | Phase 2 imperfect_aprove_pending refusal audit; NEXUS-DG-001 |
+| changed_paths | `backend/app/services/execution_plan_adapters.py`, `execution_plan_service.py`, `execution_dispatch.py`, `backend/tests/services/test_execution_refused_audit.py`, this ledger |
+| passed / failed / not_run | refusal audit 6, related suites 2636 (14 skipped), recommendation PG 2 / none / hosted runs on this head, any paid or provider run |
+| status_by_requirement | refusal audit action FIXED (local, offline); NEXUS-DG-001 recommendation lineage test passes locally, PARTIAL per Nexus (successor/controls remain); M1 NOT CERTIFIED |
+| remaining_blockers | independent review of `6addb07b6` (Voice); hosted requalification |
+| next_action / owner | Voice: review `6addb07b6` and re-judge imperfect_aprove_pending offline. Integration: requalify. |
