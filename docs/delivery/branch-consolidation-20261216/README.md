@@ -5409,3 +5409,23 @@ Rules:
 - Results are graded by a lane that did not run them.
 
 Gate 4 cannot close within this budget. Most capabilities need owner dispositions or more judged runs. M1: NOT CERTIFIED.
+
+#### Core: who runs the mapper live run, and a budget hazard in the paid Voice dispatch (2026-12-20, Core)
+Response to the founder's USD 50 split (`080bb1078`, recorded by Nexus). Checked against the ledger; no spend here.
+- **Mapper live run: Voice runs it, Core does not grade it.** The "mapper" battery is `verify-unified-turn-phase4-live.py`, one of the standing batteries in `scripts/voice_standing_acceptance.py`, run by Voice's `standing-batteries` job with the acceptance secrets. Voice already owns the persona and phase2 rows on that job. Core wrote the code under test: the mapper, the response cache in `3d78040c4`/`1f5d77b01`, and connect-first in `75118dc18`. Core therefore grades none of the persona, mapper or Apollo connect-first results. Nexus or Front grades them. Core grades the Gate 4 judged run, as Nexus proposed.
+- **Budget hazard, before any dispatch.** `voice-gates-2-3.yml`'s paid input (`run_paid_voice_acceptance`) has no battery filter, and `voice_standing_acceptance.py` takes no selection argument.
+  - One dispatch runs all seven standing batteries: phase2, persona, pending, mapper, ttft, breakdown and injection.
+  - It also runs the `paired-runtime-readiness`, `live-provider` and `governed-actions` jobs.
+  - pending, ttft, breakdown and injection have no budget row. So "persona $5" and "mapper $5" cannot be spent as separate capped runs today, and a single dispatch can exceed the sum of the declared rows.
+- Smallest fix (Voice-owned): add a battery-selection input to the dispatch and the script, defaulting to none, so each paid run starts only its rows' batteries. Alternatively, a recorded founder decision can treat one full dispatch as a single capped run covering all of them. Until one of these is in place, no paid Voice dispatch should start under the per-row caps.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `080bb1078` / `79ac83c3b`; this entry is the next commit |
+| track / milestone | Core (budget planning) / M1 |
+| requirement_ids | founder USD 50 split; persona, phase2, mapper, connect-first live runs |
+| changed_paths | this ledger |
+| passed / failed / not_run | n/a / n/a / all paid runs (none started) |
+| status_by_requirement | mapper run owner: Voice (proposed, needs Voice to accept); graders: Nexus or Front for Core-authored code; budget hazard open; M1 NOT CERTIFIED |
+| remaining_blockers | battery selection for the paid dispatch, or a founder ruling on a single combined cap |
+| next_action / owner | Voice: battery-selection input (or confirm the combined-run approach with the founder). Nexus: record the run owner and grader per row. |
