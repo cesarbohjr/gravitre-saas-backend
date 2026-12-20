@@ -1,0 +1,33 @@
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 1}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 2}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 3}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 4}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 5}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 6}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 7}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 8}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 9}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 10}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 11}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 12}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 13}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 14}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 15}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 16}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 17}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 18}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 19}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 20}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 21}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 22}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 23}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "shortcut", "failures": [], "ok": true, "turn": 24}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 25}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 26}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 27}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 28}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 29}
+STANDING_CASE_SUMMARY {"battery": "persona", "expected_path": "unified_turn", "failures": [], "ok": true, "turn": 30}
+STANDING_BATTERY_SUMMARY {"battery": "persona", "cap_reached": false, "case_count": 30, "counts": {"passed": 30, "shortcut_text_turns": 12, "unified_passed": 18, "unified_required": 18}, "diagnostic": null, "diagnostic_categories": [], "elapsed_s": 404.63, "error_type": null, "exit_code": 0, "failed_case_count": 0, "frames": [], "report_present": true, "reported_verdict": "PASS", "spend_usd": 0.509031, "status": "PASS", "timed_out": false}
+ACCEPTANCE_STANDING persona PASS
+ACCEPTANCE_STANDING_SPEND {"cap_usd": 5.0, "recorded_spend_usd": 0.509031, "selected": ["persona"], "unpriced_calls": 0}

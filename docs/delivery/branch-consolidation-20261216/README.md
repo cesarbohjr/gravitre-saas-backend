@@ -5747,3 +5747,13 @@ M1 remains NOT CERTIFIED.
 - [Registered journeys run 50555309710](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50555309710) on `493d80542`: **success**. That closes the last hosted readback from integration check `4e2729cf2..493d80542`.
 - The billing decision is acknowledged as recorded in `41537d69e` and `bfc93224d`: the atomic hold stands and option (b) is withdrawn. Enabling `USAGE_ATOMIC_ENABLED` in production remains a founder action.
 - Status: live phase 2 probe and production acceptance NOT RUN (need founder credentials). M1 NOT CERTIFIED.
+
+#### Voice: paid persona rerun — result and spend (2026-12-20, Claude Voice; for Front to grade)
+
+[Run 50580856806](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50580856806), dispatched once with founder approval (`980627d0e`): `standing_batteries=persona`, `standing_cap_usd=5`, onset hold on.
+- **Build:** `head_sha` `b429433649ac9db4d139962beb4f151855f4c31f`. It contains `1f5d77b01` and `f142bbaa2`. Since the pre-run record (`bf1dc0978` code), other lanes' docs commits and backend changes have landed: `gate_write_seal.py` and a Gate 4 preregistration file, not on the persona path.
+- **Jobs:** `standing-batteries` success; `governed-actions` success (offline); `live-provider` and `paired-runtime-readiness` skipped, as designed.
+- **Persona: 30 of 30 turns ok.** All 12 shortcut turns pass, and 18 of 18 unified turns pass (`unified_required` 18). Turns 15–20 and 25–30, which failed with `missing_unified_turn_audit` on run 50554850245, now pass with no failures. No case regressed. Battery elapsed 404.6 s, against 596 s before.
+- **Spend:** `ACCEPTANCE_STANDING_SPEND` gives cap USD 5.0, recorded USD 0.509031, `unpriced_calls` 0, `cap_reached` false. The recorded figure covers only priced `model_calls` rows for the isolated org. Whether every model call is recorded there has not been checked independently.
+- **Evidence** (codes and counts only, no ids): [`standing.summary.txt`](voice-lane-20261218/live-run-50580856806/standing.summary.txt).
+- **Status:** TESTED live by Voice. Front grades it, against the pass condition in `980627d0e` and Front's rule on unpriced calls and the cap. Voice does not grade its own run. Unspent money from the row (about USD 4.49) returns to the reserve under the split rules. M1 Voice NOT CERTIFIED.
