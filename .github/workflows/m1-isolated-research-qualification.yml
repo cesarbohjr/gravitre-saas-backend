@@ -77,6 +77,28 @@ jobs:
           PY
           done
           exit "$failures"
+      - name: Check ticket SDK eligibility in a fresh interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qualification-evidence
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" APP_ENV=test PYTHONPATH=. \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$4" -m pytest -q -rs --tb=short --show-capture=no --junitxml=qualification-evidence/sdk-bootstrap.xml \
+              tests/db/test_installed_sla_rescue_pg.py::test_undeclared_sdk_actions_cannot_plan_ticket
+          ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
+          python - <<'PY'
+          from xml.etree import ElementTree
+          cases = list(ElementTree.parse("qualification-evidence/sdk-bootstrap.xml").iter("testcase"))
+          expected = ["test_undeclared_sdk_actions_cannot_plan_ticket"]
+          assert [case.get("name") for case in cases] == expected
+          assert all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
+          print("SDK bootstrap checks passed with zero skips", expected)
+          PY
       - name: Check definition-only SLA Rescue and shared approval controls in isolation
         shell: bash
         run: |

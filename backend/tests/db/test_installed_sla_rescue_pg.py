@@ -33,7 +33,8 @@ from psycopg.types.json import Jsonb
 from app.capability_ontology.registry import CAPABILITY_REGISTRY, VendorCapabilityBinding
 from app.config import Settings
 from app.connectors.sdk import clear_partner_registry
-from app.connectors.sdk.registry import register_partner_connector
+from app.connectors.sdk.loader import register_from_manifest
+from app.connectors.sdk.registry import get_public_partner_action
 from app.marketplace.pack_prewiring import definition_with_sequential_graph
 from app.marketplace.schemas import PlayAssetConfig
 from app.marketplace.service import _install_play_asset, marketplace_entity_id
@@ -675,8 +676,12 @@ def test_installed_sla_rescue(monkeypatch, interrupt, triggered, restart):
     run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart)
 
 
+def test_undeclared_sdk_actions_cannot_plan_ticket(monkeypatch):
+    run_installed_sla_rescue(monkeypatch, False, True, False, undeclared=True)
+
+
 def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, metering=None,
-                             dated_goal=None, after_recovery=None):
+                             dated_goal=None, after_recovery=None, undeclared=False):
     with pg_cluster(*s1._schema(), SCHEMA_ADDITIONS, SCHEMA, *(
             (MIGRATIONS / filename).read_text() for filename in (
                 "20261116160849_atomic_workflow_run_parameters.sql",
@@ -827,15 +832,16 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
                        (params["status"], ctx.connector_id, params["ticket_id"]))
             return NormalizedResult(True, WRITE, {"id": "42"}, connector_id=ctx.connector_id)
 
-        register_partner_connector(
+        register_from_manifest(
             manifest(), {"tickets.get": read, "tickets.activities": activities, "tickets.update": update},
             readiness=lambda _client, org, row, *_a, **_k: org == ORG and str(row["id"]) in {CONNECTOR, SECOND},
             measurement_identity=lambda _client, org, row: ACCOUNT if (
                 org == ORG and str(row["id"]) == CONNECTOR and row["environment"] == ENVIRONMENT) else None)
-        for key, action in ACTIONS.items():
-            capability = CAPABILITY_REGISTRY[key]
-            binding = VendorCapabilityBinding(VENDOR, action, "SDK ticket", kind=capability.kind)
-            monkeypatch.setitem(CAPABILITY_REGISTRY, key, replace(capability, bindings=(*capability.bindings, binding)))
+        if not undeclared:
+            for key, action in ACTIONS.items():
+                capability = CAPABILITY_REGISTRY[key]
+                binding = VendorCapabilityBinding(VENDOR, action, "SDK ticket", kind=capability.kind)
+                monkeypatch.setitem(CAPABILITY_REGISTRY, key, replace(capability, bindings=(*capability.bindings, binding)))
 
         body = dated_goal or {"statement": "Improve SLA compliance", "definitionConfirmed": True}
         if dated_goal is not None:
@@ -848,6 +854,18 @@ def run_installed_sla_rescue(monkeypatch, interrupt, triggered, restart, *, mete
         objective = composer.load_objective(client, ORG, created.json()["objectiveId"])
         revision = objective["plan"]
         planned = {s["playKey"]: s for s in revision["proposed_steps"]}
+        if undeclared:
+            # Fail the positive eligibility requirement at the first missing boundary.
+            # Action names alone never establish capability authority.
+            from app.capability_ontology.registry import capability_actions
+
+            assert all(get_public_partner_action(action) is not None for action in ACTIONS.values())
+            missing = {key for key, action in ACTIONS.items() if action not in capability_actions(key)}
+            assert missing == set(ACTIONS)
+            assert planned.get(PLAY, {}).get("status") != "ready"
+            assert not calls and db.execute("SELECT count(*) FROM play_runs").fetchone() == (0,)
+            assert db.execute("SELECT count(*) FROM workflow_runs").fetchone() == (0,)
+            return
         assert PLAY in planned, revision["proposed_steps"]
         step = planned[PLAY]
         assert step["status"] == "ready", step
