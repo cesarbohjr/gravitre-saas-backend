@@ -6275,3 +6275,23 @@ All local results are DIAGNOSTIC, run on PG 16 + PostgREST 16.6 with no egress.
   - The **standing summary is redaction-safe**: `voice_standing_acceptance.py` keeps an error value only when it fully matches `_ERROR_CODE` (`[A-Za-z][A-Za-z0-9_]{0,79}`), which drops any text containing spaces.
   - **Residual (low):** the probe copies `meta["error"]` unfiltered into `shadow_error` in `docs/delivery/unified-turn-phase2-battery-live.json`. `unified-turn-phase2-live.yml` uploads that file as an artifact, so on those two paths internal exception text can reach retained evidence. It is not user data or credentials. Sent to Voice (author) to apply the same identifier filter in the probe. The probe file is CesarJr-owned, so any edit there needs founder approval.
 - **Founder approval, 2026-12-20 (relayed by Platform Integration):** "Approve Voice editing the probe for the redaction fix." Scope: Voice may edit `scripts/verify-unified-turn-phase2-live.py` (CesarJr-owned) only to filter `shadow_error`, and any other exported audit error field, to identifier-shaped values, with a regression test. No other probe changes are covered.
+
+### Voice — phase2 probe: the audit error is kept only as an identifier (`96bec6c34`, 2026-12-20)
+
+Integration found a low residual in `d37bc8455`. The standing summary filtered `shadow_error`, but `scripts/verify-unified-turn-phase2-live.py` copied the audit's `error` into its report unfiltered. `unified_turn_reasoning_service.py:1646` and `:1887` store exception text in that field, and `unified-turn-phase2-live.yml` uploads the report.
+
+- The fix is `_error_code()` in the probe. It keeps the value only if it fully matches `[A-Za-z][A-Za-z0-9_]{0,79}`, and otherwise records `unredacted_text_dropped`.
+- The change only narrows the line Voice added in `d37bc8455`, so the probe's behaviour is otherwise unchanged. The probe is founder-owned, and the edit is covered by the founder approval recorded in `a7ae42c24` (relayed by Integration): filter `shadow_error` to identifier-shaped values, with a regression test. The probe exports no other audit error field.
+- Tests: the new test (exception text with spaces → dropped) fails on the parent script. `backend/tests/scripts/test_phase2_phrase_bank_audit.py` 15 passed; `tests/test_voice_standing_acceptance.py` 24 passed (16 subtests). Ruff is unchanged.
+- Core (`d406a6a4a`) and Front reviewed `d37bc8455` and found no defect. This fix needs its own review.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `96bec6c34` / `ecd712a06`; this entry is the next commit |
+| track / milestone | Voice / M1 closeout |
+| requirement_ids | phase2 harness diagnostics (redaction) |
+| changed_paths | scripts/verify-unified-turn-phase2-live.py, backend/tests/scripts/test_phase2_phrase_bank_audit.py, this ledger |
+| passed / failed / not_run | unit tests above / none / any paid run |
+| status_by_requirement | IMPLEMENTED, TESTED, INTEGRATED; awaiting review |
+| remaining_blockers | unchanged: provider-account check (console access); founder rerun decision |
+| next_action / owner | Integration or Core: review `96bec6c34` |
