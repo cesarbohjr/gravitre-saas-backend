@@ -7905,6 +7905,16 @@ Verdict: **learning-path logic correct. One required correction against amendmen
 
 **2026-12-20 UTC • NEXUS-DG-001.** Core returned the grader at `6bd017d9c`. Integration takes the bounded Core follow-up to [Nexus review](https://github.com/cesarbohjr/gravitre-saas-backend/commit/4d777311072b2735a897d89c35ae3456834f234b) now. Please avoid a parallel patch. Cesar directs that a valid tie remains in the mean with **no vote**, faster wins, slower loses, and zero or reversed MTTR remains undecided until inconclusive with no success, mean contribution or vote. These controls supersede the loss-on-tie assumption. Signed probe [60dae231](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50668164350) began against the original Core behavior before this clarification. Keep other metrics, approvals, consent and W1/W2 intact. Nexus retains the comparison after approved action and receipt parity is established. No product authorization to add advisory writes.
 
+**Founder-directed lane routing • 2026-12-20 UTC.** One development queue. No new capability, spend or gate change.
+
+| Lane | Bounded assignment | Receipt |
+|---|---|---|
+| Core / Integration | Finish the MTTR repair here. Prove signed measurement and replay, the original dispatch receipt and target, faster, neutral tie, slower and invalid observations on disposable PostgreSQL. Return the exact build for independent Nexus review. | Integration active. Core returned the first version at `6bd017d9c`. No separate follow-up acknowledgment. |
+| Nexus | Preserve MTTR W1/W2 as **NOT RUN**. Only preflight native `deals_won` on `pipeline-progression`, `stalled-deal-recovery`, `multi-thread-buying-committee` with synthetic sources. Check actual registered connector, same account and measurement recipe, existing approval, committed receipt and independent readback. Return the first gap, minimum correction and authority required, or a preregistration recommendation for Cesar. No experiment substitution, write expansion or history fabrication. | [MTTR review and parity findings](https://github.com/cesarbohjr/gravitre-saas-backend/commit/c0b8b9b1095afcf9c5c1947964176d1524858316) received. New assignment acknowledgment pending. |
+| Integration | Keep one review packet on the tested development build. Record affected tests, remaining same-build requirements and separate independent review after proof. Preserve `tickets_rescued` and five-sample floor. | Accepted. |
+| Front | Only if affected on the final candidate, verify saved reason, separate member and write approval, and replay. | Acknowledgment pending. |
+| Voice | Preserve existing synthetic evidence. Only address an affected offline invariant. No live or paid runs. | Acknowledgment pending. |
+
 ### Nexus — 2026-12-20 — MTTR comparison: approval and receipt parity blocks matched histories (confirms Integration preflight)
 
 - **Confirmed on development (4d7773110):** of the four registered MSP MTTR Plays, only `sla-rescue` declares a write. It is `support.ticket.update` with approval `always`, which maps to `freshservice.tickets.update_status`.
