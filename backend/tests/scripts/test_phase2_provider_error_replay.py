@@ -11,6 +11,7 @@ same cases do not fail that way. This proves the failure mechanism only; it is
 not live acceptance and grades nothing.
 """
 import runpy
+import socket
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -27,6 +28,28 @@ FAILED_IN_RUN = (
     "imperfect_disordered_hubspot", "imperfect_doubled_drafte", "imperfect_adjacent_senf_mesage",
     "imperfect_thansk_then_task", "imperfect_voice_um_email", "imperfect_voice_runon_list",
 )
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    """Offline by construction: refuse and count every outbound connection.
+
+    The token counter would otherwise fetch a tiktoken encoding over the network;
+    its own fallback (len // 4) is used instead.
+    """
+    attempts = []
+
+    def refuse(self, address, *args, **kwargs):
+        attempts.append(address)
+        raise ConnectionRefusedError("outbound connections are disabled in this test")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+    from app.services import real_token_counter
+
+    monkeypatch.setattr(real_token_counter, "_get_encoding", lambda name: None)
+    yield
+    assert attempts == [], f"{len(attempts)} outbound connection attempt(s)"
 
 
 class BadRequestError(Exception):
