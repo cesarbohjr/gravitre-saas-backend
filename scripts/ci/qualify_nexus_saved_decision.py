@@ -44,7 +44,11 @@ def _late(world, i, action):
     assert metadata["measurement_source"] == action["metadata"]["governed_receipt"]["source"]
     [vote] = [v for v in world.ledger() if v["metadata"]["verified_result_id"] == result["id"]]
     assert vote["outcome_polarity"] == "loss"
-    assert vote["metadata"]["verified_recommendation_id"] == result["recommendation_id"] == f"rec-{i}"
+    # The measured result retains the observed identity. Only counted successes
+    # can earn recommendation credit (verified_play_learning.credited_recommendation_id).
+    assert result["recommendation_id"] == action["recommendation_id"]
+    assert "verified_recommendation_id" not in vote["metadata"]
+    assert vote["metadata"]["measurement_environment_id"] == ENV
     assert vote["metadata"]["governed_receipt_id"] == chain._ids(i)[1]
     return vote
 
