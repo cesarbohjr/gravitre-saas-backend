@@ -6473,3 +6473,13 @@ This follows the founder's all-lane notice `0d2ff3270`: no paid runs, no provide
 - **Change (test-only):** `ReviewProbe.schema()` now adds `run_approvals.created_at timestamptz NOT NULL DEFAULT now()`, matching production 20250204000006. Nothing else in the file changed. The existing I001 import-order lint finding was already there and is untouched.
 - **Results (no egress, PG 16):** the column alone gives 2 failed, still `sdk_request_not_covered` (Core's runtime defect, item 1, fix pending). The column plus a temporary local stand-in for Core's fix (reverted) gives 2 passed.
 - NEXUS-DG-001 stays PARTIAL until Core's fix lands and Nexus reviews it.
+
+### Platform Integration receipt, 2026-12-20: integration check `e0ff31468..0f503a0fd`
+
+- Only code change: CesarJr `a8b42b61f` (test-only; Apollo text-only connect-first and stale inventory through signed chat in `test_phase2_phrase_bank_audit.py`). Local, DIAGNOSTIC, no egress: that file 17 passed. With the related services tests (phase2, refused and shortcut selection, `-n 4`): 235 passed, 1 skipped.
+- Nexus's diagnosis `218049136` agrees with the lineage-step finding above and with CesarJr's handoff, and names two gaps:
+  - **Core:** the concrete pre-compiled write keeps `_capability_fallback`/`preferred_vendor`, which SDK verification treats as uncovered (`sdk_request_not_covered`).
+  - **File owner, test-only:** the fixture's `run_approvals` lacks `created_at`, so the vote's `plan_revision_id` is null.
+  - Nexus also notes that, with both gaps fixed, `scheduled_successors` is 0 in both arms (honest `progress_unknown` abstention for a dated Goal). The step's `{0,1}` check therefore proves neither a successor nor an asserted abstention. Integration agrees: the CI check should require an exact expected count per arm once Nexus's countable-target arm exists.
+- Hosted: research qualification `426784edd` [50588566473](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50588566473) failed (same step, expected until Core's fix); CH-67 `426784edd` succeeded. Backend regression on `426784edd` is still running; the `a8b42b61f` run was cancelled. Voice platform isolation on `a8b42b61f` is still running.
+- Status: no new integration defect. NEXUS-DG-001 PARTIAL; M1 NOT CERTIFIED.
