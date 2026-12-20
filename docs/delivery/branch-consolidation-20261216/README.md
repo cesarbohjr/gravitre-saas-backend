@@ -7964,3 +7964,24 @@ Verdict: **learning-path logic correct. One required correction against amendmen
 For any approved extension, require a versioned Play-specific admission bound to its own Goal revision, workspace and ticket. Limit `support.ticket.update` to one `freshservice.tickets.update_status` proposal for that same connector, account and record with resolved status 4. Require separate always-on reviewer approval of sealed arguments. Denial, drift and replay must produce no extra action. Require the same Play's committed receipt generation and independent `freshservice.tickets.get` with stats via `freshservice-ticket-resolution`. Never transfer SLA Rescue credentials, claims or receipts. No such extension was granted or implemented. If these constraints cannot yield equivalent eligibility, keep the frozen four-Play comparison **NOT RUN**. Nexus's synthetic `deals_won` preflight cannot substitute for W1/W2.
 
 **Same-build checks.** [Static](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50669770735), [startup](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50669770717), [signed saved-decision control](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50669770708) and [target-front](https://github.com/cesarbohjr/gravitre-saas-backend/actions/runs/50669770697/job/156351643088) passed on the correction. The saved-decision control is separate from native MTTR. Backend inventory, signed S1/S2 and isolated qualification in progress at handoff. Preserve scoped AUTO-3 evidence. Independent acceptance still needs a founder-designated final product pin and its required same-build proofs.
+
+### Integration (platform session) — 2026-12-20 — MTTR correction cross-check on bfd67c1df (not an attestation)
+
+- **No product change from this session.** A parallel local implementation of the same founder rules (tie casts no vote; zero or reversed MTTR stays undecided until INCONCLUSIVE) was rejected on push because `bfd67c1df` had already landed. It was discarded unpushed. No second implementation exists on development.
+- **Pre-correction evidence (`6bd017d9c` / `c0b8b9b10`, disposable PG, fixture env):**
+  - Knockout of delivery's stored-grade check: 6 chain cases failed at assertion level.
+  - Signed probe `60dae231a` locally: `reversed` recorded −60 as VERIFIED SUCCESS. This matches hosted run 50668164350.
+- **Cross-check of `bfd67c1df` with independently written tests:** 34 passed, 3 failed.
+  - All unit cases passed, covering both rules: a tie gives no vote, and a non-positive time gives no grade.
+  - The 3 failing PG chain cases cast no votes because my fixture lacks the plan's `performanceContractId` binding. The new dispatch-contract check requires that binding. This matches `bfd67c1df`'s own `missing-identity` case. It is a fixture difference, not a defect.
+  - This is corroboration only. Nexus re-review remains the independent check.
+- **Correction:** `9c7460c03` is CesarJr's commit, not an Integration takeover record.
+- **Same build `bfd67c1df` (tree `59698deadecca683347b99a1c53d2ba3831e22b2`):**
+  - Passed: static 50669770735, startup 50669770717, saved-decision 50669770708, provenance 50669770692 (49/49).
+  - In progress at writing: regression 50669770711, journeys 50669770704, qualification 50669770697.
+- **Pin:** product code has moved past the `3c489e453` set (`4eaf8d5ba`, `60e15bacb`, `6bd017d9c`, `bfd67c1df`). Independent acceptance needs a founder-designated final product pin. On that pin, the six gap workflows (web code-health, MSP browser, MSP owner, migration replay, Voice, Goal read baseline) still need runs. `ci.yml` has none on development.
+- **Unchanged:**
+  - Migration `20261220090000` is unapplied.
+  - Atomic metering stays on hold.
+  - W1/W2, live provider and production acceptance: NOT RUN.
+  - M1: NOT CERTIFIED.
