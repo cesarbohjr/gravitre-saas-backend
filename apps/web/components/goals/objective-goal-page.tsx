@@ -513,7 +513,9 @@ export function ObjectiveGoalPage({ goalId }: { goalId: string }) {
                                   ? " · Advice only. This action cannot verify the goal metric."
                                   : step.measurementEligibility === "receipt_required"
                                     ? " · Counts only after independent verification"
-                                    : step.movesPrimary ? " · Targets the main number" : " · Supporting"}
+                                    : step.measurementEligibility === "supporting"
+                                      ? " · Supporting action only. The goal uses a different source."
+                                      : step.movesPrimary ? " · Targets the main number" : " · Supporting"}
                               </p>
                               {step.why ? <p>{step.why}</p> : null}
                             </div>

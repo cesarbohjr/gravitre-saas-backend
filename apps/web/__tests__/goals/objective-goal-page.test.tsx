@@ -383,6 +383,16 @@ async function startSteps() {
 }
 
 describe("Goal measurement eligibility", () => {
+  it("separates a partner action that targets the KPI from source verification", async () => {
+    mocks.progress.mockResolvedValue(progress({
+      plan: [{ playKey: "sla-rescue", name: "SLA Rescue", why: "Review", status: "ready",
+        movesPrimary: true, measurementEligibility: "supporting" }],
+    }))
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    expect(text()).toContain("Supporting action only")
+    expect(text()).not.toContain("Counts only after independent verification")
+  })
+
   it("keeps advice visible without promising progress or offering a start", async () => {
     mocks.progress.mockResolvedValue(progress({
       plan: [{ playKey: "deal-risk-review", name: "Deal Risk Review", why: "Follow up", status: "ready",

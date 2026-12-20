@@ -447,3 +447,21 @@ def test_registered_measurement_scope():
                    "hubspot.deals.update", "hubspot") == "advisory"
     assert project("tickets_rescued", "sla-rescue", "support.ticket.update",
                    "freshservice.tickets.update_status", "freshservice") == "receipt_required"
+
+    # Cross-system intent cannot elevate advice or inherit another source's receipt.
+    contract = {"metricKey": "deals_won", "verificationRecipe": "crm-deal-progress",
+                "sourceRecordType": "deal", "sourceSystem": "hubspot"}
+    step = {"playKey": deal[0], "name": "Progress", "status": "ready", "movesPrimary": True,
+            "capabilityActions": {deal[1]: "salesforce.opportunities.update"},
+            "capabilityVendors": {deal[1]: "salesforce"}, "measurement": [{"recipe": "crm-deal-progress"}]}
+    install = {deal[0]: {"id": "installed", "operating_mode": "ACT WITH APPROVAL"}}
+    cross, = fx.composer.measurement_steps([step], contract)
+    assert cross["movesPrimary"] and cross["measurementEligibility"] == "advisory"
+    assert cross["measurement"] == []
+    assert fx.composer.execution_requests([cross], install, "goal")[0]["state"] == "not_started"
+    for previous in ("supporting", "advisory"):
+        drifted = {**step, "measurementEligibility": previous, "capabilityActions": {deal[1]: deal[2]},
+                   "capabilityVendors": {deal[1]: deal[3]}}
+        projected, = fx.composer.measurement_steps([drifted], contract)
+        assert projected["measurementEligibility"] == "advisory" and not projected["movesPrimary"]
+        assert fx.composer.execution_requests([projected], install, "goal")[0]["state"] == "not_started"
