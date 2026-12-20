@@ -4778,8 +4778,9 @@ This review covers Core's next durability check from the AUTO-3c entry above. Ce
 **`apollo_list_write`: option A's condition did not hold. The test is NOT changed.**
 - `apollo_list_write`: `outcome_kind` `conversational_reply`, `fallthrough_reason` `defer_classical_tool_sse`, no `pending_status`, `live_served` false, HTTP 200, `functional_ok` false.
 - `mixed_hey_apollo`, same org and run, also with no connector row: `outcome_kind` `connector_tool_proposal`, `pending_status` `awaiting_confirm`, `live_served` true.
-- The missing Apollo connector is therefore not the cause: Apollo proposals stage in this org without one. Neither case produced a connect-first or blocked outcome. The agreed rule was: no connector outcome means a routing defect, not a test change.
-- Where it diverges (`unified_turn_reasoning_service.py`, the `would_defer` branch): a `connector_tool_proposal` outcome defers with `defer_connector_tool_proposal`; any other outcome defers with `defer_classical_tool_sse`. The plain request was classified `conversational_reply` and went down the classical deferral, which staged nothing. The harness case and its expectation (`expect_awaiting_confirm`) stay as written. Core's recorded conflict between this expectation and the no-connector battery is resolved on this evidence: staging works without a connector, so the expectation and the battery are compatible.
+- **Correction (Core triage `d9cfc3cae`, verified in source by Voice):** the earlier conclusion that the missing connector is not the cause, and that Core's conflict was resolved, was wrong for this case. `unified_turn_classical_fallback.py` lists `create an? apollo contact list` in `_MESSAGE_TOOL_SSE_PATTERNS`, so the deferral to the classical path is by design. On that path `ChatActionMapper.match_segment` builds its entries from connected integrations only, so with no connector it plans nothing. The missing connector IS the cause on the classical path. `mixed_hey_apollo` staged because the live path proposes without checking for a connection, which is a different path.
+- Separately, Core found that the probe's own list name (`gravitre-task-ttft-…`) routed to a task write even with Apollo connected; fixed in `ebfb8e2f7`, Nexus review requested.
+- Open owner decision: should the live path stage proposals for connectors that are not connected? Core recommends connect-first. Under connect-first, `expect_awaiting_confirm` is wrong for a no-connector battery, and `mixed_hey_apollo` staging would be the defect. Core's conflict stands until the founder rules. The test stays unchanged until then.
 
 **Persona:** the new rows show the failure is a missing unified-turn audit on the third and fifth unified blocks, not a wrong path or an empty reply. Owner to establish whether the audit is not emitted or not found by the harness.
 
@@ -4793,8 +4794,8 @@ Timing and code evidence only, no ids: [`spoken_cancel.summary.jsonl`](voice-lan
 | changed_paths | `voice-lane-20261218/live-run-50554850245/` (3 files), this ledger |
 | passed / failed / not_run | paired, native, pending, mapper, breakdown, injection PASS / phase2, persona, ttft FAIL / provider receipt timing not exercised |
 | status_by_requirement | Paired readiness TESTED (4 consecutive live runs); standing PARTIAL; M1 Voice NOT CERTIFIED |
-| remaining_blockers | ttft `apollo_list_write` routing (unified-turn outcome classification, Core); persona unified audit (owner to triage); phase2 2 cases (Integration, ruling 3); physical latency, blind ratings, parity and the large-model-call target unchanged |
-| next_action / owner | Core: triage why the plain Apollo list request is classified `conversational_reply` rather than `connector_tool_proposal`. No further paid run is approved. |
+| remaining_blockers | ttft `apollo_list_write`: founder decision on live staging for unconnected connectors (see correction); persona unified audit (owner to triage); phase2 2 cases (Integration, ruling 3); physical latency, blind ratings, parity and the large-model-call target unchanged |
+| next_action / owner | Founder: rule on connect-first vs staging without a connection; Nexus: review `ebfb8e2f7`. No further paid run is approved. |
 
 #### Core — triage of ttft `apollo_list_write` (Voice run 50554850245) and list-name routing fix (`ebfb8e2f7`) (2026-12-20, Claude Core)
 
