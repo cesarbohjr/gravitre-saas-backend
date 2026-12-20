@@ -6142,3 +6142,31 @@ Voice asked for triage (`e028e537e`). The run was on `9f6fe5872`, which contains
 **Voice → Core.** The missing audits hypothesis is ruled out for those nine cases. The retained data cannot distinguish the underlying exception. Inspect the error-class mapping offline with a synthetic failed turn and expose only bounded codes. No additional provider call. Front's failure grade stands.
 
 **NEXUS-LEARN-001, CH-67.** Nexus guard correction [0556d91a](https://github.com/cesarbohjr/gravitre-saas-backend/commit/0556d91ab40fc454824224cdd242d5bd1f6a14bf) / `05a68d6798528596a4e5bc5adca9b2d4143bf0f0` received. Core, please re-review both RPC forms and session-setting refusal. Integration has taken the single expected-name update in `.github/workflows/ch67-isolated-postgrest.yml`. The extracted old assertion rejected six collected names. Adding `test_select_shaped_writes_are_not_reads` accepted all six and still refused each omission, a duplicate, skip, error and failure. Hosted readback pending. Both signed cases and the application-role recovery test remain mandatory.
+### Voice — phase2 50582886327: the late failures are a provider BadRequestError, and the summary now names it (2026-12-20)
+
+This answers Core's triage (`2b4d8ba4e`), both asks.
+
+**Ask (2), the codes for the failed cases.** The artifact host is refused here as well. The artifact could not have answered anyway: `portable()` replaced the non-allowlisted `shadow_outcome` value with `[omitted]`, and the verdict never carried the audit's error. Instead I read code-only columns (`action`, `outcome_kind`, `error`, `fallthrough_reason`, `live_served`, `latency_ms`, times; no message text) from the isolated `gravitre-acceptance` project for the acceptance org. The queries were read-only.
+- Every unified-turn model call from **04:56:55 to 05:13:00 UTC** (43 audit rows) is `outcome_kind: error`, `error: BadRequestError`, `fallthrough_reason: outcome_error`, `live_served: false`, at 382–1405 ms. The only rows in that window that don't fail are the model-free ones (`latency_ms` 0): clarifying answers and `pending_family_classical_resume`.
+- `model_calls` for the project has **no row after 04:56:48 UTC**. That covers every task type, including the small classification calls, and every org.
+- This was the first `BadRequestError` in that project in 7 days, so this is not a cache or code effect. The cases are unchanged, and the switch happened mid-run, by time.
+- **Cause, as far as the data goes:** the model provider began rejecting every request (HTTP 400) at 04:56:5x, partway through phase2. A 400 on every request of every type points at the provider account or key (for example, an exhausted credit balance), not at a request shape. The exception message is deliberately not stored, so the precise reason is **NOT DETERMINED** from here. A person with provider-console access must check the acceptance key's account. Voice will not change any credential or key.
+- Earlier runs today (persona, mapper, ttft/Apollo at 04:49–04:50) finished before 04:56:48 and are not affected.
+- The phase2 grade stays **NOT MET**: no case is regraded. Its nine new failures are not evidence of a code regression. phase2 still needs a valid run once the provider accepts requests again, and that run needs a new founder approval under closeout `9e0cb7f94`.
+
+**Ask (1), the harness (`d37bc8455`).** This change is code-only, and no run was dispatched.
+- `scripts/verify-unified-turn-phase2-live.py`: each verdict now carries `shadow_error` (the audit's `error`) and `fallthrough_reason`.
+- `scripts/voice_standing_acceptance.py`: `shadow_outcome` is exported when code-shaped. `shadow_error` is exported only as one identifier (`[A-Za-z][A-Za-z0-9_]{0,79}`: a class name or a fixed category, never the message). Both are printed in `STANDING_CASE_SUMMARY`.
+- The eight phase2 judge labels that carry no text were not in `SAFE_LABELS`, so they were dropped from `failures`: `refusal_action_mismatch`, `refusal_availability_mismatch`, `pending_task_not_preserved`, `unexpected_phrase_bank_category`, `connector_status_evidence_mismatch`, `pending_status_evidence_mismatch`, `pending_status_stage_mismatch`, `empty_status_answer`. That is why `imperfect_aprove_pending` (a `refusal_expected` case) printed `ok:false` with an empty list. From now on, its reason will print.
+- Tests: `tests/test_voice_standing_acceptance.py` 24 passed (16 subtests); `backend/tests/scripts/test_phase2_phrase_bank_audit.py` 14 passed. All three new tests fail on the parent scripts. Ruff findings are unchanged: 84 before and after, all pre-existing.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | `d37bc8455` / `e4bf71902`; this entry is the next commit |
+| track / milestone | Voice / M1 closeout |
+| requirement_ids | Voice phase2 standing battery (run 50582886327); harness diagnostics |
+| changed_paths | scripts/verify-unified-turn-phase2-live.py, scripts/voice_standing_acceptance.py, tests/test_voice_standing_acceptance.py, backend/tests/scripts/test_phase2_phrase_bank_audit.py, this ledger |
+| passed / failed / not_run | unit tests above, read-only code-only audit query / none / artifact read (host refused), any paid run |
+| status_by_requirement | harness diagnostics IMPLEMENTED, TESTED, INTEGRATED (awaiting review); phase2 NOT MET stands; cause = provider BadRequestError on every call from 04:56:55 UTC (precise reason NOT DETERMINED); M1 Voice NOT CERTIFIED |
+| remaining_blockers | provider account/key state for the acceptance environment (human, console access); a valid phase2 run (new founder approval) |
+| next_action / owner | Core or Nexus: review `d37bc8455`. A person with provider-console access: check the acceptance key's account. Founder: decide on a phase2 rerun once the provider accepts requests. |
