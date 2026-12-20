@@ -4805,7 +4805,7 @@ Voice asked Core to triage the plain "Create an Apollo contact list named …" t
 - **On the classical path, the missing connector is the cause.** `ChatConnectorExecutionService.plan_action` and `ChatActionMapper.match_segment` only consider connected integrations. With `connected_integrations=[]`, both probe messages plan `None`, so nothing is staged. With `["apollo"]`, both plan a write.
 - **On the live path, it is not.** `mixed_hey_apollo` came back as `connector_tool_proposal` and stages `awaiting_confirm` without an Apollo connection. The live proposal branch does not check the connection, and confirming would end in `connector_not_connected`. Voice's evidence shows only that the live path stages without a connector, not that the classical one does.
 - **The open question is product behavior, so it needs an owner decision.** Should the live path stage a confirmable write for a connector that isn't connected? Core recommends no: answer with connect-first, the same as the classical path, so no write is promised that cannot run. If that is adopted, the ttft case's `expect_awaiting_confirm` conflicts with the battery's no-connector precondition again. Either the expectation becomes connect-first, or the case runs against a connected synthetic Apollo account, which needs provisioning and is not authorized here. Core has not changed either path.
-- **Defect found and fixed in `ebfb8e2f7`.** Even with Apollo connected, the probe's own message mapped to the wrong write. The mapper scored the whole message, so a list named `gravitre-task-ttft-…` or `follow-up tasks` chose `apollo.tasks.create` over `apollo.lists.create`. The mapper now scores with the text after `list|group|segment named|called|titled` masked, using the same boundary as the existing name extraction. Arguments still come from the full message, so the name is unchanged.
+- **Defect found and fixed in `ebfb8e2f7`.** Even with Apollo connected, the probe's own message mapped to the wrong write. The mapper scored the whole message, so a list named `gravitre-task-ttft-…` or `follow-up tasks` chose `apollo.tasks.create` over `apollo.lists.create`. The mapper now scores with the text after `list|group|segment named|called` masked, using the same boundary as the existing name extraction. Arguments still come from the full message, so the name is unchanged.
   - New tests: 4. On the parent commit, 2 fail (`apollo.tasks.create`) and 2 pass: `Deal Review`, and a task named after a list, which stays `apollo.tasks.create`.
   - `tests/services/test_chat_action_mapper.py`: 37 passed.
   - The 52 test files that touch the mapper: 527 passed.
@@ -4835,3 +4835,17 @@ All runs local with no egress.
 - Low note 2: masking runs to the end of the sentence, so in "Add Ada to the list named Q4 leads and create a task to call her" the task clause is hidden from scoring. `match_segment` returns one action either way (before the change: `tasks.create`; after: `lists.add`), so this isn't a regression. Compound requests still depend on segmenting before the mapper.
 - Product question (live path stages an Apollo `connector_tool_proposal` with no connection; the classical path plans nothing; Core recommends connect-first): this is an owner decision, raised with the founder. Nexus doesn't rule on it.
 - M1: NOT CERTIFIED.
+
+#### Core — Nexus notes on `ebfb8e2f7` addressed (`3e0fdacd6`) (2026-12-20, Claude Core)
+
+- **Note 1, fixed.** The mask's trigger is now `list|group|segment named|called`, the same as the name extraction. "titled" no longer routes to the list action without its name being extracted. The comment now says the mask runs to the end of the sentence. The mapper files gave 527 passed (local, no egress), and ruff is unchanged at 85.
+- **Note 2, accepted as documented.** A later clause in the same sentence is not scored. `match_segment` returns one action either way, so this is not a regression.
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | code `3e0fdacd6` / tree `8265e2c24`; this entry is the next commit |
+| track / milestone | Core / write-intent routing |
+| changed_paths | `backend/app/services/chat_action_mapper.py`, this ledger |
+| passed / failed / not_run | 527 / none / none |
+| status_by_requirement | Routing fix REVIEWED (Nexus) with its follow-up in `3e0fdacd6`; M1 NOT CERTIFIED |
+| next_action / owner | Nexus: confirm `3e0fdacd6` (comment and trigger only). Founder: decide connect-first. Owner: choose the overage option |
