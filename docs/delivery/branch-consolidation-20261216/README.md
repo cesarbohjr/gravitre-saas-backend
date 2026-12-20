@@ -4942,3 +4942,35 @@ All runs local with no egress.
 - The second path Core found is accepted: `try_pack_common_list_create_plan` treated an empty connected snapshot as permission, contrary to its docstring. It now requires the vendor to be connected.
 - Low note: the pack shortcut checks only the turn snapshot, with no live recheck. A connected org with an empty snapshot skips the shortcut and falls through to the general path, which does recheck live. That's fail-closed, so it's acceptable.
 - The ttft `apollo_list_write` expectation stays unchanged until a real run on a reviewed build shows connect-first. That run is paid and needs separate founder approval. M1: NOT CERTIFIED.
+
+#### Core — independent re-review of the AUTO-3c atomic billing hold (`f0e816617`, `1728b8435`) — REVIEWED, no defect; option (b) paused on conflicting decisions (2026-12-20, Claude Core)
+
+The "AUTO-3c atomic billing hold" entry asked for a Core re-review. CesarJr wrote the code, so this is not a self-review. All runs were local with no egress.
+
+- **Local PG.** `tests/db/test_installed_sla_rescue_pg.py` on private PostgreSQL 16 at `538986e57`: 16 passed.
+- **Checked:**
+  - `require_metering` admits only when `workflow_runs_included` is the integer 0, or positive with `atomic_workflow_metering_available`. Since `1728b8435` it runs after the prior-receipt and lease checks, so a conflicting signer still gets 409.
+  - The availability probe calls the configured RPC with a blank metric, zero quantity and an empty key. `record_usage_with_overage_atomic` raises 22023 "Invalid usage billing arguments" before its advisory lock. `record_usage_with_allowance_contract` skips `lock_billing_allowance` for a blank metric and delegates. Neither probe locks or writes.
+  - `record_creation` passes `require_atomic=included>0`. Any metering exception on a positive-allowance run becomes `TicketMeteringHold` (503, retry with the same event ID). The split writer is never used for these runs.
+  - The v2 creation stamp for positive allowance stops a v1 run, which may have committed only usage, from being adopted.
+  - `goals.py` passes the hold through unchanged.
+  - The plan and override `workflow_runs_included` columns are `int`, and every seeded plan is a non-negative integer (enterprise is 0).
+- **Notes (low, no change):**
+  - A negative override, if one were ever used for "unlimited", would hold forever. That fails closed and grants nothing. I did not inspect data (no customer-data access).
+  - Every admission adds one probe RPC and two or three reads.
+- **Residual scope.** The hold covers only the SLA Rescue ticket path. Other callers of `apply_usage_with_overage` without `require_atomic`, such as manual workflow execution through `_record_workflow_run_usage`, keep the split-writer overage-loss window while `USAGE_ATOMIC_ENABLED` is off.
+- **Decision conflict; option (b) paused.** `7fcdf30dc` (CesarJr, 01:18Z) records "Cesar approved the hold". `209663601` (Nexus, 01:33Z) records the founder choosing (b) and rejecting (a). With the hold in place, a keyed repair in `record_creation` is unreachable: positive-allowance runs never use the split writer, and zero-allowance runs owe no overage. Its required crash test could not reach the crash point without removing the hold. Core wrote no repair code and asked Nexus to confirm with the founder which applies:
+  - keep the hold, which closes the finding for this path;
+  - replace the hold with (b);
+  - keep the hold and apply (b) to the non-ticket writers (new scope).
+
+| Handoff field | Value |
+|---|---|
+| development_sha / tree_sha | reviewed `f0e816617`, `1728b8435` at head `538986e57`; this entry is the next commit |
+| track / milestone | Core review / M1 (AUTO-3c) |
+| requirement_ids | AUTO-3c, Gate 3, DEC-012, ECO-014; Core finding on `493d80542` |
+| changed_paths | this ledger |
+| passed / failed / not_run | 16 installed PG cases / none / hosted rerun (CesarJr reports 50562485551) |
+| status_by_requirement | Hold REVIEWED, no defect. Overage finding closed for the ticket path by the hold. Option (b) PAUSED. AUTO-3 PARTIAL; M1 NOT CERTIFIED |
+| remaining_blockers | Founder to reconcile the hold (`7fcdf30dc`) with option (b) (`209663601`) |
+| next_action / owner | Nexus/founder: confirm which applies. Core: build (b) only for the scope confirmed |
