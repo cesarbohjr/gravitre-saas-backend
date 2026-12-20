@@ -61,6 +61,34 @@ jobs:
           assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
           assert {"saved_4", "saved_5", "held_out_original"} <= {p.get("name") for p in tree.iter("property")}
           PY
+      - name: Check exact member review and stale signed execution on matched snapshots
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i HOME="$2" PATH="$3" APP_ENV=test PYTHONPATH=. \
+              GRAVITRE_PG_BIN=/usr/lib/postgresql/16/bin \
+              SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+              SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt OPENAI_API_KEY=fixture-disabled \
+              "$4" -m pytest -q -rs --tb=short --show-capture=no --junitxml=qualification-evidence/review.xml \
+              ../scripts/ci/qualify_nexus_saved_decision.py::test_review_fences_signed_execution_after_fifth_loss
+          ' -- "$USER" "$HOME" "$PATH" "$(command -v python)"
+          python - <<'PY'
+          import json
+          from xml.etree import ElementTree as ET
+          tree = ET.parse("qualification-evidence/review.xml")
+          [case] = tree.iter("testcase")
+          assert case.get("name") == "test_review_fences_signed_execution_after_fifth_loss"
+          assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
+          evidence = {p.get("name"): json.loads(p.get("value")) for p in tree.iter("property")
+                      if p.get("name").startswith("review_")}
+          for arm, expected in (("withheld", ["sla-rescue", 409]), ("confirmed", [409, "zzz-rival"])):
+              row = evidence["review_" + arm]
+              assert row["qualified_losses"] == 5 and row["old_then_new_play_entry_or_refusal"] == expected
+              assert row["new_runs"] == row["new_receipts"] == row["new_credit"] == 0
+              print(arm, row)
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
