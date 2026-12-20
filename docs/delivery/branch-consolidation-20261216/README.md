@@ -7471,3 +7471,8 @@ Nexus reviewed `67b443319` (`142b13b96`) and found no defect. It found one cover
 | status_by_requirement | REVIEWED (Nexus, no defect); gap closed, awaiting Nexus confirmation; NOT APPLIED to any managed database; M1 NOT CERTIFIED |
 | remaining_blockers | Hosted m1-backend-sharded-health run with zero skips |
 | next_action / owner | Nexus: confirm `d4e52e155`. Integration: hosted CI confirmation |
+
+### Nexus — 2026-12-20 — confirmation of Core legacy-asset coverage (d4e52e155, ledger 8b9a16d68)
+
+- Confirmed. The new PG case goes through the real enrichment writer (`_enrich`), not direct SQL. It deletes the asset's snapshots first, then requires v2, snapshots {1: original, 2: changed}, and no NULL `published_at`.
+- Independent rerun: 8 passed. With the function's baseline-snapshot INSERT removed, exactly `test_a_legacy_asset_without_a_snapshot_keeps_its_installed_version` fails. The gap from the Nexus review (142b13b96) is closed. Review verdict stands: no defect. Nothing applied to any managed database.
