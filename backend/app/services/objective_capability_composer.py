@@ -2331,6 +2331,10 @@ def replan_below_target(client: Any, org_id: str, objective_id: str, *, settings
     if not replanned["changed"]:
         # Every runnable alternative has been tried: no repeat revision; a member decides next.
         outcome["outcome"] = "no_alternative"
+        # A separate scheduled review can still save the verified shortfall.
+        # Bind its evidence to this workspace and observation across the reload.
+        if trigger == "schedule" and evidence:
+            outcome.update({"shortfallSignal": evidence, "environmentId": bound_id})
     else:
         outcome.update({"outcome": "replanned", "revisionId": replanned["revisionId"],
                         "changes": replanned["changes"]})
@@ -2485,6 +2489,18 @@ def _scheduled_shortfall(contract: dict[str, Any], progress: dict[str, Any] | No
     return same_progress, agreed, outcome, signal
 
 
+def _shortfall_lineage(below: dict[str, Any], progress: dict[str, Any], *, objective_id: str,
+                       bound_id: str, revision_id: str, signal: str) -> dict[str, Any] | None:
+    """Carry the settled revision's measurement only across an identical scheduled shortfall."""
+    if (not signal or below.get("outcome") != "no_alternative" or below.get("trigger") != "schedule"
+            or below.get("objectiveId") != objective_id or below.get("environmentId") != bound_id
+            or below.get("previousRevisionId") != revision_id or progress.get("revisionId") != revision_id
+            or below.get("shortfallSignal") != signal or not below.get("basedOnMeasurementId")):
+        return None
+    return {"basedOnMeasurementId": below["basedOnMeasurementId"], "trigger": "schedule",
+            "measured": {key: progress.get(key) for key in ("current", "target", "remaining", "metricKey")}}
+
+
 def replan_due_objectives(
     client: Any,
     *,
@@ -2629,6 +2645,10 @@ def replan_due_objectives(
             adaptive = bool((signal or unknown_progress)
                             and _verified_reuse_qualification(environment_name, settings, client=client, org_id=goal_org))
             if stale or uses_blocked or below_target or adaptive or verdict:
+                lineage = None
+                if below_target and not uses_blocked and signal and progress:
+                    lineage = _shortfall_lineage(below, progress, objective_id=str(goal["id"]),
+                                                 bound_id=bound_id, revision_id=revision_id, signal=signal)
                 result = replan_objective(
                     client, goal_org, str(goal["id"]), environment_name=environment_name, settings=settings,
                     reason=("provider_unavailable" if uses_blocked else "below_target" if below_target
@@ -2637,6 +2657,7 @@ def replan_due_objectives(
                     shortfall_signal=signal if below_target else None, expected_revision=revision_id,
                     verified_progress=progress if signal or adaptive or verdict else None,
                     decision_at=now,
+                    **({"lineage": lineage} if lineage else {}),
                     **({"dated_verdict": verdict} if verdict else {}),
                 )
                 replanned += int(bool(result and result.get("revisionId") and result["revisionId"] != revision_id))

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from app.core.safe_dict import safe_normalize_stored_dict
 
-import re
 import time
 from datetime import datetime
 from typing import Any
@@ -19,6 +18,11 @@ from app.connectors.nango_client import proxy_request, scoped_connection
 from app.connectors.repository import get_connector, get_connector_by_type
 from app.connectors.dispatch import connector_capacity
 from app.connectors.rate_limit import RateLimitError, enforce_rate_limit, note_connector_admitted
+from app.services.approved_measurement_source import (
+    FRESHSERVICE_STATUS_WRITE,
+    freshservice_account,
+    freshservice_provider_id,
+)
 from app.services.tool_types import (
     NormalizedResult,
     ToolAuthExpiredError,
@@ -26,17 +30,6 @@ from app.services.tool_types import (
     ToolError,
     ToolValidationError,
 )
-
-
-# Nango's published Freshservice provider: the account is the connection's
-# ``connection_config.subdomain`` (proxy base ``https://{subdomain}.freshservice.com``).
-_FRESHSERVICE_SUBDOMAIN = re.compile(r"[a-z0-9_-]+")
-FRESHSERVICE_STATUS_WRITE = "freshservice.tickets.update_status"
-
-
-def freshservice_account(value: Any) -> str | None:
-    """A well-formed Freshservice account subdomain, or None."""
-    return value if isinstance(value, str) and _FRESHSERVICE_SUBDOMAIN.fullmatch(value) else None
 
 
 def _reported_account(remote: Any) -> str | None:
@@ -332,17 +325,9 @@ def _refuse(scope: str, message: str) -> ToolValidationError:
     return ToolValidationError(message, code=f"freshservice_binding_{scope}")
 
 
-def provider_id(value: Any) -> int | None:
-    """Provider ids are positive integers. Booleans and blanks never match."""
-    if type(value) is int and value > 0:
-        return value
-    if isinstance(value, str) and value.isascii() and value.isdigit() and int(value) > 0:
-        return int(value)
-    return None
-
-
 def _same_id(observed: Any, bound: Any) -> bool:
-    return provider_id(observed) is not None and provider_id(observed) == provider_id(bound)
+    identifier = freshservice_provider_id(observed)
+    return identifier is not None and identifier == freshservice_provider_id(bound)
 
 
 def _same_instant(observed: Any, bound: Any) -> bool:

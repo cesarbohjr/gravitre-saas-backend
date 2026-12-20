@@ -307,8 +307,8 @@ class TicketTrigger:
         """
         if vendors.get("support.ticket.update") != "freshservice":
             return None
-        from app.services.managed_service_desk_tools import (
-            FRESHSERVICE_STATUS_WRITE, freshservice_account, provider_id,
+        from app.services.approved_measurement_source import (
+            FRESHSERVICE_STATUS_WRITE, freshservice_account, freshservice_provider_id,
         )
 
         connector = str(self.scope.connector_id)
@@ -322,7 +322,7 @@ class TicketTrigger:
         workspace = config.get("freshservice_workspace_id")
         customer = config.get("freshservice_client_id")
         revision = rows[0].get("updated_at")
-        if not (account and revision and provider_id(workspace) and provider_id(customer)):
+        if not (account and revision and freshservice_provider_id(workspace) and freshservice_provider_id(customer)):
             return None
         return {
             "action": FRESHSERVICE_STATUS_WRITE, "connectorRevision": revision,

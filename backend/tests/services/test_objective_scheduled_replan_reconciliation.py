@@ -86,6 +86,23 @@ def setup(monkeypatch):
     return db, progress, calls
 
 
+def test_scheduled_shortfall_carries_only_same_observation_after_reload(setup):
+    _, progress, _ = setup
+    scope = dict(objective_id=GOAL, bound_id=ENV, revision_id=FIRST, signal="same")
+    settled = dict(outcome="no_alternative", trigger="schedule", objectiveId=GOAL,
+                   previousRevisionId=FIRST, environmentId=ENV, shortfallSignal="same", basedOnMeasurementId="m1")
+    current = {**progress, "revisionId": FIRST}
+    assert c._shortfall_lineage(settled, current, **scope) == {
+        "basedOnMeasurementId": "m1", "trigger": "schedule",
+        "measured": {"metricKey": "tickets_resolved", "current": 4, "remaining": 6, "target": 10},
+    }
+    for key in settled:
+        assert c._shortfall_lineage({**settled, key: None}, current, **scope) is None, key
+    assert c._shortfall_lineage(settled, {**current, "revisionId": "new"}, **scope) is None
+    for key in ("shortfallSignal", "environmentId", "previousRevisionId", "objectiveId"):
+        assert c._shortfall_lineage({**settled, key: "changed"}, current, **scope) is None, key
+
+
 def test_fresh_verified_shortfall_replans_in_original_workspace_and_replay_is_noop(setup):
     db, progress, calls = setup
     assert c.replan_due_objectives(db, org_id=ORG, now=NOW) == {"scanned": 1, "replanned": 1}

@@ -194,12 +194,14 @@ class FreshserviceTriggerProbe(ReviewProbe):
         # clients. Exercise all three with the same disposable HTTP peer.
         connection_path = "/connections/" + config["managed_connection_id"]
         self.health_reads = 0
+        self.connection_reads = 0
 
         def respond(request):
             assert request.url.host == "127.0.0.1" and request.url.port == 1
             method = request.method
             if request.url.path == connection_path:
                 assert method == "GET" and request.url.params["provider_config_key"] == "freshservice"
+                self.connection_reads += 1
                 return httpx.Response(200, json=provider.connection)
             assert request.headers["Connection-Id"] == config["managed_connection_id"]
             assert request.headers["Provider-Config-Key"] == "freshservice"
@@ -333,9 +335,10 @@ class FreshserviceTriggerProbe(ReviewProbe):
             assert not events("VERIFIED SUCCESS") and not _votes(db)
 
         before = len(calls)
+        connection_reads = self.connection_reads
         with patch.dict(self.provider.connection["connection_config"], subdomain="other-msp"):
             refused()
-            assert len(calls) == before
+            assert self.connection_reads > connection_reads and len(calls) == before
         with patch.dict(self.provider.ticket["ticket"], workspace_id=8):
             refused()
             assert calls[before:] == [self.read_action]
@@ -377,6 +380,9 @@ class FreshserviceTriggerProbe(ReviewProbe):
         before = list(calls)
         with patch.object(composer, "_now", return_value=now):
             assert progress()[0] == self.revision
+            settled = composer.revision_results(client, ORG, composer.load_objective(client, ORG, self.goal))
+            assert settled and settled["settled"] and settled["revisionId"] == self.revision
+            assert settled["measurementId"] in {row["id"] for row in verified}
             assert composer.replan_due_objectives(client, org_id=ORG, settings=settings, now=now) == {
                 "scanned": 1, "replanned": 1}
             saved = plans()
@@ -385,7 +391,8 @@ class FreshserviceTriggerProbe(ReviewProbe):
             assert impact["revision"] == 2 and impact["environmentId"] == installed.ENV_ID
             assert impact["predecessorId"] == first and impact["reason"] == "below_target"
             lineage = impact["replanLineage"]
-            assert lineage["basedOnMeasurementId"] in {row["id"] for row in verified}
+            assert lineage["basedOnMeasurementId"] == settled["measurementId"]
+            assert lineage["previousRevisionId"] == self.revision
             assert lineage["trigger"] == "schedule"
             assert lineage["measured"] == {"current": 1.0, "target": 3, "remaining": 2.0, "metricKey": metric}
             view = progress()

@@ -8,6 +8,26 @@ RECEIPT_SOURCE_ARG = "_approved_measurement_source"
 READ_EXPECTED_SOURCE = "_expected_measurement_source"
 
 
+# Nango's published Freshservice provider: the account is the connection's
+# ``connection_config.subdomain`` (proxy base ``https://{subdomain}.freshservice.com``).
+_FRESHSERVICE_SUBDOMAIN = re.compile(r"[a-z0-9_-]+")
+FRESHSERVICE_STATUS_WRITE = "freshservice.tickets.update_status"
+
+
+def freshservice_account(value: Any) -> str | None:
+    """A well-formed Freshservice account subdomain, or None."""
+    return value if isinstance(value, str) and _FRESHSERVICE_SUBDOMAIN.fullmatch(value) else None
+
+
+def freshservice_provider_id(value: Any) -> int | None:
+    """Provider ids are positive integers. Booleans and blanks never match."""
+    if type(value) is int and value > 0:
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdigit() and int(value) > 0:
+        return int(value)
+    return None
+
+
 def measurement_source(value: Any) -> dict[str, str] | None:
     """Copy only the four typed source identifiers; missing proof never matches."""
     if not isinstance(value, dict):
