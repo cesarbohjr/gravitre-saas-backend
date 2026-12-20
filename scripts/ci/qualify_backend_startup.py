@@ -1,0 +1,99 @@
+"""CH-23. Run in a fresh network-isolated interpreter from backend/ with tests.offline_network_guard."""
+import ast
+from contextlib import suppress
+from importlib import import_module
+from importlib.util import spec_from_loader
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+
+# CH-02 removed only the duplicate completion. Analytics property helpers stay live.
+RETIRED = "complete_google_analytics_oauth_connection"
+
+
+def retired_references(source, path):
+    for node in ast.walk(ast.parse(source, filename=path)):
+        if ((isinstance(node, ast.ImportFrom) and any(a.name == RETIRED for a in node.names))
+                or (isinstance(node, ast.Attribute) and node.attr == RETIRED)
+                or (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == "getattr" and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant) and node.args[1].value == RETIRED)):
+            yield f"{path}:{node.lineno}"
+
+
+def test_no_import_of_retired_analytics_completion(record_testsuite_property):
+    for probe in (
+        f"def later():\n    from .google_analytics_oauth import {RETIRED} as complete",
+        f"from app.connectors import google_analytics_oauth as ga\nga.{RETIRED}()",
+        f"getattr(module, '{RETIRED}')",
+    ):
+        assert list(retired_references(probe, "negative"))
+    assert not list(retired_references(
+        "from app.connectors.google_analytics_oauth import link_ga4_property\n"
+        "from app.connectors.google_vendor_oauth import complete_google_vendor_oauth_connection", "live"))
+    paths = subprocess.check_output(["git", "ls-files", "-z", "--", "app/*.py"], text=True).strip("\0").split("\0")
+    assert "app/routers/connector_oauth.py" in paths
+    violations = []
+    for name in paths:
+        path = Path(name)
+        assert path.is_file() and not path.is_symlink()
+        source = path.read_text(encoding="utf-8")
+        if RETIRED in source:
+            violations.extend(retired_references(source, name))
+    assert not violations, violations
+    record_testsuite_property("tracked_app_files", len(paths))
+
+
+class EncoderFence:
+    """Allow availability probes. Record and stop actual imports even if the caller catches ImportError."""
+
+    def __init__(self):
+        self.loads = []
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "sentence_transformers":
+            return spec_from_loader(fullname, self, is_package=True)
+        return None
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        self.loads.append(module.__name__)
+        raise ModuleNotFoundError(module.__name__)
+
+    def require_lazy(self):
+        if self.loads:
+            raise AssertionError("STA-150 cross-encoder dependency loaded before retrieval")
+
+
+def test_registered_startup_keeps_reranker_lazy(monkeypatch, record_testsuite_property):
+    assert {"app.main", "app.rag.hybrid_rerank", "sentence_transformers"}.isdisjoint(sys.modules)
+    # Knockout in this process, with the same finder as the real boot.
+    fence = EncoderFence()
+    monkeypatch.setattr(sys, "meta_path", [fence, *sys.meta_path])
+    with suppress(ImportError):
+        import_module("sentence_transformers")
+    with pytest.raises(AssertionError, match="before retrieval"):
+        fence.require_lazy()
+    assert fence.loads == ["sentence_transformers"] and "sentence_transformers" not in sys.modules
+    fence.loads.clear()
+
+    from app.main import app
+    from fastapi.testclient import TestClient
+
+    fence.require_lazy()
+    with TestClient(app) as client:
+        assert client.get("/").json() == {"status": "running"}
+        assert client.post("/api/rag/retrieve", json={"query": "fixture"}).status_code == 401
+        # Inspect the modules actually loaded by registration, without importing a missing route here.
+        callback = sys.modules["app.routers.connector_oauth"]
+        shared = sys.modules["app.connectors.google_vendor_oauth"]
+        assert callback.complete_google_vendor_oauth_connection is shared.complete_google_vendor_oauth_connection
+        assert sys.modules["app.rag.hybrid_rerank"]._cross_encoder_model is None
+        fence.require_lazy()
+    fence.require_lazy()
+    record_testsuite_property("encoder_loads_through_shutdown", len(fence.loads))

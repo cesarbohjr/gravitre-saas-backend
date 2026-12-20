@@ -1,0 +1,64 @@
+name: M1 backend startup and retired imports
+
+on:
+  push:
+    branches: [development]
+    paths:
+      - '.github/workflows/m1-backend-startup.yml'
+      - 'scripts/ci/qualify_backend_startup.py'
+      - 'backend/app/**/*.py'
+      - 'backend/tests/offline_network_guard.py'
+      - 'backend/requirements*.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  startup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.16'
+      - name: Pin the push and install existing test requirements
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/development
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          mkdir startup-evidence
+          git rev-parse HEAD HEAD^{tree} | tee startup-evidence/source.txt
+          python -m pip install --no-cache-dir --no-compile -r requirements-dev.txt
+          python -m pip check
+      - name: Check retired references and boot the registered app offline
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- runuser -u "$USER" -- env -i HOME="$HOME" PATH="$PATH" \
+            APP_ENV=test PYTHONPATH=. DISABLE_AI=true HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+            SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=fixture-anon \
+            SUPABASE_SERVICE_ROLE_KEY=fixture-service SUPABASE_JWT_SECRET=fixture-jwt \
+            "$(command -v python)" -m pytest -q -rs --tb=short --show-capture=no \
+              -p tests.offline_network_guard --junitxml=startup-evidence/startup.xml \
+              ../scripts/ci/qualify_backend_startup.py
+          python - <<'PY'
+          from xml.etree import ElementTree as ET
+          tree = ET.parse("startup-evidence/startup.xml")
+          assert sorted(c.get("name") for c in tree.iter("testcase")) == [
+              "test_no_import_of_retired_analytics_completion", "test_registered_startup_keeps_reranker_lazy"]
+          assert not any(tree.find(".//" + k) is not None for k in ("skipped", "error", "failure"))
+          values = {p.get("name"): p.get("value") for p in tree.iter("property")}
+          assert int(values["tracked_app_files"]) > 0 and values["encoder_loads_through_shutdown"] == "0"
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: startup-${{ github.sha }}
+          path: backend/startup-evidence/
+          if-no-files-found: error
