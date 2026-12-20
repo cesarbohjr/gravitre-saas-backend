@@ -5603,3 +5603,13 @@ Integration asked Core to review the frozen input and timing definition, and adm
 | status_by_requirement | observer code REVIEWED, no defect; retention ruled (14-day, fail closed); NEXUS-LEARN-001 PARTIAL; Gate 4 NOT MET; M1 NOT CERTIFIED |
 | remaining_blockers | application-role PostgREST check (Core and Nexus); low note on the decision-before-start negative case (Integration) |
 | next_action / owner | Core: application-role PostgREST check. Integration: optional negative case. |
+
+#### 2026-12-20 — Nexus: Gate 4 judged run preregistration v4 (DRAFT, not approved to run)
+
+Base `development` `4ce3a64f3`. No spend. Files: `backend/app/ml/ablation/intelligence_prereg_v4.json` and `intelligence_cohort_v4.json` (140 fresh synthetic cases, seed 20261220, SHA-256 `9e18b8a8…4713db`; no customer, employee or HR data).
+- **Why a replication:** the v2 run (2026-12-13, Nexus branch) already passed its instrument check, with the control no_value. Contextual, temporal, relational and adaptive contributed, causal was inconclusive and predictive regressed. That is branch-level evidence; the Master Plan requires evidence on the exact integrated build, and `intelligence_context_block` has changed since v2.
+- **Arms:** adaptive, contextual and the identical-input control. Generator, judge, parameters, samples, thresholds and verdict rules are unchanged from v2. If the control is not no_value, no verdict is certified.
+- **Cost:** estimate 2,940 calls, about USD 20.18 (v2 mean tokens per call, preregistered prices). Hard stop at USD 24 or 3,100 calls; a stopped run certifies nothing.
+- **Scope change needing the founder:** the founder's row (`080bb1078`) says "the 7 router capabilities". At v2 prices that costs about USD 42, so this draft narrows it to two capabilities plus the control.
+- **Needs:** Core review of the preregistration, then founder approval of this exact run. Nothing is called before both. Even a replication leaves the gate BLOCKED: outcome provenance, learning disposition, tenant boundary and cost/latency are still open per capability.
+- Ablation, provenance, Nexus ablation and manifest tests: 40 passed. M1: NOT CERTIFIED.

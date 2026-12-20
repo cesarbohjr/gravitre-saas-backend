@@ -1,0 +1,90 @@
+{
+ "id": "NEXUS-DG-001/router-intelligences/live-pairwise/v4-exact-head-replication",
+ "registered_at": "2026-12-20",
+ "status": "DRAFT - not approved to run. Requires Core review of this preregistration and the founder's approval of this exact run under the USD 25 Gate 4 row (ledger 080bb1078).",
+ "decision": "workspace assistant answer: intelligence_context_block evidence fed to the production default chat model",
+ "question": "Does the v2 result (adaptive and contextual contribute; identical-input control no_value) replicate on the current development build, whose intelligence_context_block has changed since v2 (registered on the Nexus branch at 1eb15ae83)?",
+ "build": {
+  "development_base": "4ce3a64f3",
+  "rule": "The run must execute on one pinned development commit recorded in the ledger before the first call; the result records that commit."
+ },
+ "components": [
+  "adaptive",
+  "contextual",
+  "control_identical_input"
+ ],
+ "component_notes": {
+  "adaptive": "Verified past strategy outcomes slot. v2: net 0.545, CI [0.374, 0.694], contributes.",
+  "contextual": "Connected systems, current vs target slot. v2: net 0.207, CI [0.038, 0.371], contributes.",
+  "control_identical_input": "Full and 'ablated' prompts are identical. Must be no_value or no verdict is certified (v2: net 0.010, CI [-0.067, 0.086])."
+ },
+ "not_measured": {
+  "temporal, relational, causal, predictive": "Not in this run: the USD 25 row covers about three arms at v2 power (estimate below). Present in every prompt, not ablated. v2 and v3 results for them stand as branch-level evidence only.",
+  "sentiment": "Never runs on workspace surfaces (founder decision 2026-12-13)."
+ },
+ "scope_change": "The founder's row (080bb1078) names 'the 7 router capabilities'. At v2 prices that would cost about USD 42 (v2 spend). This draft narrows it to adaptive + contextual + control, which needs the founder's approval.",
+ "metric": "net_pairwise_preference",
+ "metric_definition": "For each case and arm, 3 independent full/ablated generation pairs are judged (each pair blinded, both A/B orders; +1 / -1 only if both orders agree, else 0). Case score = mean of the 3 pair scores. Arm score = mean of case scores; 95% CI by seeded bootstrap (2000 resamples).",
+ "cohort": "intelligence_cohort_v4.json",
+ "cohort_sha256": "9e18b8a8b4c5310450b02c0f81ae7f3754aae3da9a31140d7b7b82badd4713db",
+ "cohort_generator": "scripts/generate_intelligence_ablation_cohort.py 20261220 140 (fresh seed, 140 synthetic cases, no customer, employee or HR data; not the v1-v3 cohorts). Informative cases: adaptive 67, contextual 73.",
+ "generator": {
+  "model": "gpt-4o-mini",
+  "why": "production default for unified chat turns (unified_turn_task_model_tier empty)",
+  "params": {
+   "temperature": 0,
+   "max_completion_tokens": 350,
+   "seed": 7
+  }
+ },
+ "judge": {
+  "model": "gpt-5.5",
+  "why": "stronger than the generator; blinded to which answer had full evidence; both orders",
+  "params": {
+   "reasoning_effort": "low",
+   "max_completion_tokens": 1500
+  }
+ },
+ "matched_budget": "Full and ablated answers use the same generator model, temperature, seed and token cap; every pair gets exactly two judge calls with the same cap.",
+ "samples": 3,
+ "analysis_seed": 20261220,
+ "thresholds": {
+  "min_cases": 100,
+  "min_cases_per_arm": 40,
+  "min_influence_rate": 0.1,
+  "min_quality_gain": 0.1,
+  "max_regression": 0.0
+ },
+ "verdict_rules": {
+  "contributes": "net >= min_quality_gain and CI low > 0",
+  "regresses": "net < 0 and CI high < 0",
+  "no_value": "CI inside (-min_quality_gain, +min_quality_gain)",
+  "inconclusive": "otherwise, or fewer than min_cases_per_arm cases"
+ },
+ "instrument_rule": "If the control is not no_value, no arm verdict is certified, whatever its CI.",
+ "prices": {
+  "gpt-4o-mini": {
+   "input_per_mtok": 0.15,
+   "output_per_mtok": 0.6
+  },
+  "gpt-5.5": {
+   "input_per_mtok": 5.0,
+   "output_per_mtok": 40.0
+  }
+ },
+ "estimate": {
+  "calls": 2940,
+  "usd": 20.18,
+  "basis": "v2 mean tokens per call: gpt-4o-mini 394 in / 180 out; gpt-5.5 873 in / 188 out; preregistered prices."
+ },
+ "budget": {
+  "max_calls": 3100,
+  "max_usd": 24.0,
+  "note": "Hard stop before the next call once either limit is reached; USD may overshoot only by calls in flight. A stopped run is incomplete and certifies no verdict. The founder's row is USD 25."
+ },
+ "follow_up": {
+  "replicates": "Record exact-head decision-influence evidence for the two capabilities in the manifest; gate stays BLOCKED (outcome provenance, learning disposition, tenant boundary and cost/latency still open).",
+  "does_not_replicate": "Record the discrepancy and investigate the context-block change since v2 before any further judged run."
+ },
+ "gateClosure": false
+}
