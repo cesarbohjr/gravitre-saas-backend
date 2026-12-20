@@ -7732,3 +7732,34 @@ The independent reviewer withheld M1 on 3c489e45 because no evidence shows learn
 **Decision needed for the proposed MTTR comparison.** [Nexus's catalog finding](https://github.com/cesarbohjr/gravitre-saas-backend/commit/95dc3592aff982ef22a9878bbd831abdc1d29b33) identifies four registered Plays for `resolve-faster`. [Registration](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3c489e453e7f0a72bed373ae4d8219703ed881dc/backend/app/marketplace/marketplace3/msp_service_desk.py#L393-L555) still requires [workspace readiness](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3c489e453e7f0a72bed373ae4d8219703ed881dc/backend/app/services/objective_capability_composer.py#L764-L809). Source check on the designated build found a limit. The [MTTR contribution](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3c489e453e7f0a72bed373ae4d8219703ed881dc/backend/app/marketplace/marketplace3/msp_service_desk.py#L200-L204) records minutes on resolution. With its [default constant baseline](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3c489e453e7f0a72bed373ae4d8219703ed881dc/backend/app/marketplace/schemas.py#L239-L245), the [evaluator](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3c489e453e7f0a72bed373ae4d8219703ed881dc/backend/app/services/play_outcome_measurement.py#L374-L381) skips direction comparison. The [learning event](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3c489e453e7f0a72bed373ae4d8219703ed881dc/backend/app/services/verified_play_learning.py#L419-L421) maps verified success to an [improved signal](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3c489e453e7f0a72bed373ae4d8219703ed881dc/backend/app/services/learning_signal_aggregator.py#L38). The [planner ranks win rate](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3c489e453e7f0a72bed373ae4d8219703ed881dc/backend/app/services/objective_capability_composer.py#L998-L1020) at or above the [five-vote floor](https://github.com/cesarbohjr/gravitre-saas-backend/blob/3c489e453e7f0a72bed373ae4d8219703ed881dc/backend/app/services/strategy_performance_ledger.py#L29). Equally qualified histories of successful resolutions can therefore tie even when durations differ. This is a source finding. No MTTR trial ran.
 
 Recommendation for founder and Nexus review: allow a separate native MTTR mechanism test only. Predeclare lower independently read mean minutes on the same held-out tickets, require matched readiness, approval, sample counts and policy, and retain a tie as no demonstrated improvement. Keep `tickets_rescued` and real benefit open. Any change to how a vote is earned needs its own decision. No synthetic result can authorize production learning.
+
+### Nexus — 2026-12-20 — NEXUS-DG-001 MTTR comparative learning test: preregistration (fixed before any run)
+
+Founder decision (2026-12-20): use the native MTTR Goal for the comparative learning test only. The `tickets_rescued` journey, its acceptance criteria and its evidence (attribution, replay, member review) are unchanged. This preregistration is committed before any test code exists and before any result. Amendments must be new dated entries; this text is not edited.
+
+**Hypothesis.** With identical workspace, Plays, approvals and evidence, Nexus's use of verified synthetic MTTR outcomes produces a saved decision with measurably lower verified MTTR on held-out tickets than the same planner without that use.
+
+**Fixed setup**
+- One org and one synthetic workspace. Native Goal "Resolve tickets faster": `mttr`, decrease, Freshservice, recipe `freshservice-ticket-resolution`, weekly target.
+- Candidates: the four registered native MTTR Plays (`resolution-copilot`, `service-desk-optimization-review`, `sla-rescue`, `stale-ticket-recovery`). All are ready, carry the same approval gate (`always`) and use the same connector. No supplied rival and no broadened eligibility.
+- A seeded synthetic world fixes each Play's resolution time. Every outcome goes through the real chain: approved run → committed receipt → recipe measurement → credit → learning delivery. Disposable PostgreSQL only. No live provider, no production learning, no managed change.
+- Training is chronological: at least 5 verified outcomes per Play (the runtime evidence minimum).
+- After training the database is cloned into two arms. The arms differ only in whether verified outcomes may be reused (`objective_verified_reuse_qualification_enabled` on vs off, in this disposable test). Each arm saves a decision through the same signed replan and identical member confirmation.
+- Held out: 10 later tickets per arm. Each is executed by the saved decision's first Play and measured by the real recipe from the same seeded world.
+- Two worlds:
+  - **W1:** the default (no-evidence) first Play is the slowest. Tests benefit.
+  - **W2:** the default first Play is the fastest. Tests that learning causes no harm.
+
+**Pass, all required**
+- **W1:** held-out mean verified MTTR in the learning arm is at least 20% lower and at least 60 minutes lower than in the control arm.
+- **W2:** held-out mean verified MTTR in the learning arm is no worse than in the control arm.
+- **Both worlds:** every held-out ticket is verified; approvals, execution counts and workspace scope are identical across arms; no duplicate credit; zero skips.
+- A different ranking without the held-out improvement is a FAIL. An unchanged plan is a FAIL for W1.
+
+**Reporting.** On pass: "mechanism proven on synthetic data; real-world benefit NOT RUN". On fail: report the failing criterion. This does not certify M1.
+
+**Prediction recorded before building: W1 FAILS on current development (95dc3592a), because of missing wiring.**
+- The recipe's `mttr` contribution has no failure condition and a constant baseline of 0. `evaluate_contribution` therefore returns `success` for any resolved ticket.
+- Checked directly: 60 min → success; 2000 min → success.
+- The learning ledger records polarity only, so every resolving Play gets win rate 1.0. The learner cannot tell a faster Play from a slower one.
+- Clearing this needs a Core runtime/catalog change to how an MTTR outcome is graded. That is under the product-code freeze and needs founder approval.
