@@ -123,7 +123,9 @@ async def test_learning_status_filters_intel_runs_by_started_at(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_registry_runtime_status_reports_audited_dormancy() -> None:
-    """CH-79: an entry nothing in app/ imports is not reported live or partial."""
+    """CH-80: audited dormancy overrides the declared architecture status."""
+    from collections import Counter
+
     from app.ml.genome_coverage import load_manifest
 
     audited = {
@@ -133,12 +135,20 @@ async def test_registry_runtime_status_reports_audited_dormancy() -> None:
     }
     result = await AIArchitectureStatusService(SimpleNamespace()).get_registry_with_runtime("org-1")
     registry = result["registry"]
-    for key in ("digital_twin", "multi_agent_swarms", "agent_protocols", "business_digital_twin", "rads"):
+    assert registry.keys() == audited.keys()
+    for key in (
+        "digital_twin", "multi_agent_swarms", "agent_protocols", "business_digital_twin",
+        "rads", "ai_os_layer", "continuous_learning",
+    ):
         assert audited[key] == "dormant"
         assert registry[key]["runtime_status"] == "dormant"
         assert registry[key]["declared_status"] in {"live", "partial"}
+    expected_counts: Counter[str] = Counter()
     for key, row in registry.items():
-        if audited[key] not in {"dormant", "retired"}:
-            assert row["runtime_status"] == row["declared_status"]
+        state = audited[key]
+        assert row["audited_state"] == state
+        expected = state if state in {"dormant", "retired"} else row["declared_status"]
+        assert row["runtime_status"] == expected
+        expected_counts[expected] += 1
     assert sum(result["runtime_counts"].values()) == len(registry)
-    assert result["runtime_counts"].get("dormant") == 5
+    assert result["runtime_counts"] == dict(expected_counts)
