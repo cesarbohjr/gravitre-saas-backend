@@ -57,6 +57,11 @@ const REVISION_REASON: Record<string, string> = {
   verified_evidence_order: "Verified outcomes changed the order of the recommended Plays",
   provider_unavailable: "A connected provider became unavailable",
   legacy_promotion: "Made measurable from an earlier goal",
+  // Core's scheduled review (objective_capability_composer). None of these says the plan caused the
+  // result or that the target was met: a dated verdict is saved whether the window closed short or met.
+  below_target: "Verified progress was below the target",
+  verified_strategy_change: "Verified outcomes from comparable Plays changed the recommended order",
+  dated_outcome_verdict: "The measurement window closed and its verified result was recorded",
 }
 
 /** Core `goals_status_check`. "completed" is a status someone set, not proof the target was met. */

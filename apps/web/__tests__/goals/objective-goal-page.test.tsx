@@ -197,6 +197,24 @@ describe("goal plan revisions", () => {
     expect(text()).toContain("Verified outcomes changed the order of the recommended Plays")
     expect(text()).toContain("Reason not recorded")
   })
+
+  it("names the reasons Core's scheduled review saves without claiming cause or a met target", async () => {
+    mocks.progress.mockResolvedValue(progress({
+      planHistory: [
+        { revision: 4, reason: "dated_outcome_verdict" },
+        { revision: 3, reason: "verified_strategy_change" },
+        { revision: 2, reason: "below_target" },
+        { revision: 1, reason: "initial" },
+      ],
+    }))
+    await render(<ObjectiveGoalPage goalId="goal-1" />)
+    const history = text()
+    expect(history).toContain("Revision 4: The measurement window closed and its verified result was recorded (current)")
+    expect(history).toContain("Revision 3: Verified outcomes from comparable Plays changed the recommended order")
+    expect(history).toContain("Revision 2: Verified progress was below the target")
+    expect(history).not.toContain("Reason not recorded")
+    expect(history).not.toMatch(/target (was )?(met|reached)|because of|caused/i)
+  })
 })
 
 describe("ledger from linked records", () => {
