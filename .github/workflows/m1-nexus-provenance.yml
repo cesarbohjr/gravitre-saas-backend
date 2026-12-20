@@ -20,6 +20,7 @@ on:
       - 'backend/app/operators/swarm_orchestrator.py'
       - 'backend/app/orchestration_registry.py'
       - 'backend/app/routers/admin_intelligence.py'
+      - 'backend/app/routers/decisions.py'
       - 'backend/app/routers/ml_admin.py'
       - 'backend/app/services/adaptive_learning_service.py'
       - 'backend/app/services/advisor_mode_engine.py'
@@ -120,6 +121,7 @@ on:
       - 'backend/tests/services/test_bandit_v3_cluster_segment.py'
       - 'backend/tests/services/test_domain_intelligence_wave_ab.py'
       - 'backend/tests/services/test_nexus_objective_learning_spine.py'
+      - 'backend/tests/services/test_nexus_neuro_symbolic_route.py'
       - 'backend/tests/services/test_nexus_query_clusterer_influence.py'
       - 'backend/tests/services/test_no_employee_sentiment.py'
       - 'backend/tests/test_learning_to_rank.py'
@@ -187,6 +189,7 @@ jobs:
             tests/services/test_phase_a_learning.py \
             tests/services/test_domain_intelligence_wave_ab.py \
             tests/services/test_phase_d_external_context.py \
+            tests/services/test_nexus_neuro_symbolic_route.py \
             tests/services/test_nexus_query_clusterer_influence.py \
             tests/services/test_bandit_v3_cluster_segment.py \
             tests/ml/test_genome_coverage_manifest.py \
@@ -197,6 +200,23 @@ jobs:
             tests/test_learning_to_rank.py \
             tests/master_qa/test_eco002_route_stage_metrics.py \
             --junitxml="$RUNNER_TEMP/nexus-attribution.xml"
+          python -I - "$RUNNER_TEMP/nexus-attribution.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          expected = {"test_neuro_scope_and_eligibility", "test_neuro_matched_arms[match]",
+                      "test_neuro_matched_arms[boundary]", "test_neuro_matched_arms[human-review]"}
+          cases = [t for t in ET.parse(sys.argv[1]).iter("testcase")
+                   if t.get("classname", "").split(".")[-1] == "test_nexus_neuro_symbolic_route"]
+          if len(cases) != len(expected) or {t.get("name") for t in cases} != expected:
+              raise SystemExit("Missing or duplicate signed decision case")
+          for case in cases:
+              if any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
+                  raise SystemExit("Signed decision case did not pass")
+              timings = {p.get("name"): int(p.get("value")) for p in case.iter("property")
+                         if p.get("name") in {"present_http_us", "ablated_http_us", "timeout_http_us"}}
+              print("PASS", case.get("name"), timings)
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
