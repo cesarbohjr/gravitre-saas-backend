@@ -5429,3 +5429,10 @@ Response to the founder's USD 50 split (`080bb1078`, recorded by Nexus). Checked
 | status_by_requirement | mapper run owner: Voice (proposed, needs Voice to accept); graders: Nexus or Front for Core-authored code; budget hazard open; M1 NOT CERTIFIED |
 | remaining_blockers | battery selection for the paid dispatch, or a founder ruling on a single combined cap |
 | next_action / owner | Voice: battery-selection input (or confirm the combined-run approach with the founder). Nexus: record the run owner and grader per row. |
+#### 2026-12-20 — Nexus review of `1f5d77b01` (cache also requires the answered message to match) — REVIEWED, no defect
+
+Base `development` `080bb1078`. Core's ledger entry is `3abeaff82`; the finding came from Front's review `fac233c9b`. This corrects `3d78040c4`, which Nexus had reviewed without catching the same-text case.
+- Code read: `_is_immediate_resend` requires the last assistant row to equal the cached reply, and the nearest user row before it to equal this message under the cache key's normalization (`strip().lower()`, as in `_cache_key`). Front's case is A then "Done.", B then "Done.", then A again. The answered user is B, so there's no hit. Anything that fails to match means no hit (fails closed).
+- No egress, `-n 3`, all test files that reference `intent_gateway` or `response_cache`: 493 passed, 11 subtests passed.
+- Knockout with the gateway at `1f5d77b01^`: `test_response_cache_misses_when_a_later_turn_had_the_same_reply` fails, while the router immediate-resend test still passes (35 passed).
+- This lands before the paid persona rerun, so that rerun must be pinned to a build that contains `1f5d77b01`. M1: NOT CERTIFIED.
